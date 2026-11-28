@@ -3,8 +3,9 @@ title: ADR 0107 — Git lists a repository's files; WSL repositories through the
 description: Inside a git repository the scan indexes only what git lists, a WSL repository is listed by its distribution's git, and a repository git cannot list fails the scan.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-10-28
+- Amended by: [ADR 0242](0242-a-git-entry-git-passes-over-makes-no-repository.md) — what counts as a repository: a `.git` directory without `HEAD`, and a root git finds no repository for, are plain folders instead of failing the scan
 - Related: [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md), [ADR 0026](0026-windows-installer-wsl-client-bridge.md)
 
 ## Context

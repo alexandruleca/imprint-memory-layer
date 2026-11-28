@@ -1,6 +1,7 @@
 import contextlib
 import io
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -148,7 +149,8 @@ class FingerprintTests(unittest.TestCase):
                 patch('subprocess.run', return_value=listed) as run:
             files = cli_index._git_tracked_files(r'\\wsl.localhost\Ubuntu\home\me\project')
         self.assertEqual(files, {'src/app.py', 'README.md'})
-        self.assertEqual(run.call_args.args[0], ['wsl.exe', '-d', 'Ubuntu', '--exec', 'git', '-C', '/home/me/project',
+        self.assertEqual(run.call_args.args[0], ['wsl.exe', '-d', 'Ubuntu', '--exec', 'env', 'LC_ALL=C',
+                                                 'git', '-C', '/home/me/project',
                                                  'ls-files', '--cached', '--others', '--exclude-standard', '-z'])
         self.assertEqual(run.call_args.kwargs['env']['WSL_UTF8'], '1')
 
@@ -161,6 +163,7 @@ class FingerprintTests(unittest.TestCase):
                 self.assertIsNone(cli_index._git_tracked_files(str(nested)))
             run.assert_not_called()
             (Path(directory) / '.git').mkdir()
+            (Path(directory) / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
             with patch('subprocess.run', side_effect=FileNotFoundError), \
                     self.assertRaisesRegex(OSError, 'git is not installed'):
                 cli_index.scan_dir(str(nested))
@@ -168,6 +171,48 @@ class FingerprintTests(unittest.TestCase):
             with patch('subprocess.run', return_value=refused), \
                     self.assertRaisesRegex(OSError, 'dubious ownership'):
                 cli_index.scan_dir(str(nested))
+            # A worktree whose link points nowhere is a broken repository, not a plain folder.
+            broken = subprocess.CompletedProcess([], 128, b'', b"fatal: not a git repository: '/repo/.git/worktrees/gone'")
+            with patch('subprocess.run', return_value=broken), \
+                    self.assertRaisesRegex(OSError, 'worktrees/gone'):
+                cli_index.scan_dir(str(nested))
+
+    def test_a_folder_under_a_stray_git_directory_is_a_plain_folder(self):
+        # An empty .git directory above the root (one appeared in /tmp, ADR
+        # 0242) is no repository to git, which passes over it; nor to the scan.
+        from imprint import cli_index
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / '.git').mkdir()
+            nested = Path(directory) / 'project'
+            (nested / 'node_modules').mkdir(parents=True)
+            (nested / 'node_modules' / 'lib.js').write_text('x = 1\n')
+            (nested / 'app.py').write_text('x = 1\n')
+            with patch('subprocess.run') as run:
+                self.assertIsNone(cli_index._git_tracked_files(str(nested)))
+                files = cli_index.scan_dir(str(nested))
+            run.assert_not_called()
+            self.assertEqual(files, [('app.py', str(nested / 'app.py'))])
+
+    def test_a_folder_git_finds_no_repository_for_is_a_plain_folder(self):
+        from imprint import cli_index
+        with tempfile.TemporaryDirectory() as directory:
+            # HEAD alone, without objects or refs, is no git directory either.
+            (Path(directory) / '.git').mkdir()
+            (Path(directory) / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
+            nested = Path(directory) / 'project'
+            nested.mkdir()
+            (nested / 'app.py').write_text('x = 1\n')
+            for answer in (b'fatal: not a git repository (or any of the parent directories): .git\n',
+                           b'fatal: not a git repository (or any parent up to mount point /)\n'
+                           b'Stopping at filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n'):
+                with patch('subprocess.run', return_value=subprocess.CompletedProcess([], 128, b'', answer)) as run:
+                    self.assertIsNone(cli_index._git_tracked_files(str(nested)))
+                # Its answer untranslated, whatever the user's locale.
+                self.assertEqual(run.call_args.kwargs['env']['LC_ALL'], 'C')
+            if shutil.which('git'):
+                with patch.dict(os.environ, {'LANGUAGE': 'de', 'LANG': 'de_DE.UTF-8'}):
+                    self.assertIsNone(cli_index._git_tracked_files(str(nested)))
+                self.assertEqual(cli_index.scan_dir(str(nested)), [('app.py', str(nested / 'app.py'))])
 
 
 class StorageTests(unittest.TestCase):
@@ -344,6 +389,7 @@ class StorageTests(unittest.TestCase):
         from imprint import cli_index
         with tempfile.TemporaryDirectory() as directory:
             (Path(directory) / '.git').mkdir()
+            (Path(directory) / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
             (Path(directory) / 'app.py').write_text('x = 1\n')
             stderr = io.StringIO()
             with patch('sys.argv', ['index', directory, directory + ':fixture']), \
