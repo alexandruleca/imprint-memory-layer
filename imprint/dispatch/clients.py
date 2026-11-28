@@ -2,8 +2,9 @@
 
 A client is available when its binary is found, its ``--help`` lists the
 safety flags its runner passes (an older version is refused rather than
-run with less safety), and Imprint is connected to it, so the session can
-take its claim over. Every available client is allowed until the person
+run with less safety), nothing else keeps it from running there (Cursor
+CLI's sandbox, ADR 0237), and Imprint is connected to it, so the session
+can take its claim over. Every available client is allowed until the person
 unticks it (``dispatch.excluded_clients``); the default client is
 ``dispatch.default_client``, else the first allowed one in the runners'
 order. The check runs when the dashboard server starts, every hour, and
@@ -46,9 +47,22 @@ def _run(argv: list[str], where: str | None = None) -> str:
     if where:
         from . import wsl
         return wsl.run(where, argv, timeout=TIMEOUT)
+    return _call(argv)[1]
+
+
+def _call(argv: list[str], where: str | None = None) -> tuple[int, str]:
+    """(exit code, output) of ``argv`` here, or in the WSL distribution ``where``."""
+    if where:
+        from . import wsl
+        code, out, err = wsl.call(where, argv, timeout=TIMEOUT)
+        return code, out + err
     options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
-    done = subprocess.run(argv, capture_output=True, timeout=TIMEOUT, check=False, stdin=subprocess.DEVNULL, **options)
-    return (done.stdout + done.stderr).decode('utf-8', 'replace')
+    try:
+        done = subprocess.run(argv, capture_output=True, timeout=TIMEOUT, check=False, stdin=subprocess.DEVNULL,
+                              **options)
+    except subprocess.SubprocessError as error:
+        raise RuntimeError(str(error)) from None
+    return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace')
 
 
 def binary(runner: runners.Runner, where: str | None = None) -> str | None:
@@ -61,7 +75,7 @@ def binary(runner: runners.Runner, where: str | None = None) -> str | None:
     configured = _setting(runner.setting)
     if configured.startswith('/'):
         return configured if wsl.is_file(where, configured) else None
-    found = wsl.which(where, runner.binary)
+    found = next((path for name in runner.names if (path := wsl.which(where, name))), None)
     if found:
         return found
     bundled = wsl.bundled(where, runner)
@@ -80,6 +94,8 @@ def connected(runner: runners.Runner, where: str | None = None) -> bool:
             if runner.client == 'codex':
                 text = wsl.read(where, home + '/.codex/config.toml')
                 return bool(text) and 'imprint' in (tomllib.loads(text).get('mcp_servers') or {})
+            if runner.client == 'cursor':
+                return _cursor_has_imprint(wsl.read(where, home + '/.cursor/mcp.json'))
         except (ValueError, tomllib.TOMLDecodeError):
             return False
         return False
@@ -95,9 +111,21 @@ def connected(runner: runners.Runner, where: str | None = None) -> bool:
         if runner.client == 'codex':
             path = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'config.toml'
             return path.is_file() and 'imprint' in (tomllib.loads(path.read_text(encoding='utf-8')).get('mcp_servers') or {})
+        if runner.client == 'cursor':
+            path = Path.home() / '.cursor' / 'mcp.json'  # always the home's: CURSOR_CONFIG_DIR does not move it
+            return path.is_file() and _cursor_has_imprint(path.read_text(encoding='utf-8'))
     except (OSError, ValueError, tomllib.TOMLDecodeError):
         return False
     return False
+
+
+def _cursor_has_imprint(text: str | None) -> bool:
+    """Whether Cursor's user ``mcp.json`` starts Imprint's server: user servers
+    need no approval, so a Dispatched session reaches it (ADR 0237)."""
+    if not text:
+        return False
+    found = json.loads(text)
+    return isinstance(found, dict) and isinstance(found.get('mcpServers'), dict) and 'imprint' in found['mcpServers']
 
 
 def detect(runner: runners.Runner, where: str | None = None) -> dict:
@@ -110,7 +138,8 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     except RuntimeError as error:
         return {**found, 'reason': str(error)}
     if not binary:
-        return {**found, 'reason': f'not installed: no {runner.binary} on PATH or in VS Code, and {runner.setting} is not set'}
+        places = 'on PATH or in VS Code' if runner.extension else 'on PATH'
+        return {**found, 'reason': f'not installed: no {runner.names_text} {places}, and {runner.setting} is not set'}
     found['binary'] = binary
     try:
         found['version'] = (_run([binary, '--version'], where).strip().splitlines() or [''])[0][:80] or None
@@ -120,6 +149,9 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     missing = [flag for flag in runner.required if flag not in text]
     if missing:
         return {**found, 'reason': f'this version lacks {", ".join(missing)}, which Dispatched sessions need: update it'}
+    problem = runner.problem(binary, lambda argv: _call(argv, where), where)
+    if problem:
+        return {**found, 'reason': problem}
     if not connected(runner, where):
         return {**found, 'reason': f'Imprint is not connected to {runner.label}: run `imprint connect {runner.client}`'}
     return {**found, 'available': True}

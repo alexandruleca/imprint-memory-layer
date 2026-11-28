@@ -7,6 +7,7 @@ checked by hand (see Dispatcher 6's checkpoint)."""
 import os
 import subprocess
 import sys
+import unittest
 from unittest.mock import patch
 
 from imprint import tasks, workspace_policy
@@ -30,6 +31,11 @@ class WslCommandTests(DispatchCase):
         env = wsl.launch_env({'IMPRINT_WORKSPACE': 'default', 'IMPRINT_DISPATCH_RUN': 'r', 'WSLENV': 'USERPROFILE/p'})
         self.assertEqual(env['WSLENV'], 'USERPROFILE/p:IMPRINT_WORKSPACE:IMPRINT_DISPATCH_RUN')
 
+    def test_a_runners_own_variables_cross_into_the_distribution_as_they_are(self):
+        env = wsl.launch_env({'IMPRINT_WORKSPACE': 'default', 'IMPRINT_DISPATCH_RUN': 'r',
+                              'CURSOR_CONFIG_DIR': '/mnt/c/data/dispatch/r.client'}, carry=('CURSOR_CONFIG_DIR',))
+        self.assertEqual(env['WSLENV'], 'IMPRINT_WORKSPACE:IMPRINT_DISPATCH_RUN:CURSOR_CONFIG_DIR')
+
     def test_a_worktree_goes_under_the_distributions_home(self):
         with patch.object(wsl, 'home', return_value='/home/me'):
             self.assertEqual(worktrees.location(FOLDER, 'T-1'), '/home/me/.imprint/worktrees/shop/T-1')
@@ -41,6 +47,33 @@ class WslCommandTests(DispatchCase):
         self.assertIn('/tmp/imprint-dispatch-run1.pid', script)
         self.assertIn('/bin/kill -s TERM -- "-$pgid"', script)  # procps: dash's builtin refuses "--"
         self.assertIn('else kill -TERM "-$pgid"', script)
+
+
+class WslMarkedTests(DispatchCase):
+    @unittest.skipUnless(sys.platform.startswith('linux'), "runs the distribution's script with this system's sh and /proc")
+    def test_stopping_inside_the_distribution_ends_what_carries_the_runs_marker(self):
+        """Cursor CLI runs its shell commands in sessions of their own, which
+        outlive the client's group; the run's marker finds them (ADR 0237)."""
+        from test_dispatch_run import end
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], start_new_session=True,
+                                 env={**os.environ, 'IMPRINT_DISPATCH_RUN': 'runmark1'})
+        self.addCleanup(end, child.pid)
+        unmarked = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], start_new_session=True,
+                                    env={**os.environ, 'IMPRINT_DISPATCH_RUN': 'runmark10'})
+        self.addCleanup(lambda: (unmarked.kill(), unmarked.wait()))
+
+        def here(distro, argv, timeout=30):  # wsl.run, on this system
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+            if done.returncode:
+                raise RuntimeError(done.stderr or f'exit {done.returncode}')
+            return done.stdout
+        with patch.object(wsl, 'run', side_effect=here):
+            self.assertTrue(wsl.group_alive(DISTRO, 'runmark1'))  # no pid file: found by its marker alone
+            self.assertTrue(wsl.kill(DISTRO, 'runmark1', force=False))
+            child.wait(timeout=10)
+            self.assertFalse(wsl.group_alive(DISTRO, 'runmark1'))
+            self.assertFalse(wsl.kill(DISTRO, 'runmark1', force=False))
+        self.assertIsNone(unmarked.poll())  # another run's marker is not this one's
 
 
 class WslClientTests(DispatchCase):
@@ -132,6 +165,52 @@ class WslStartTests(DispatchCase):
         self.assertIn(['rm', '-f', f"/tmp/imprint-dispatch-{run['id']}.pid"], [c.args[1] for c in ran.call_args_list])
         first = next(e for e in tasks.history(self.task) if e['kind'] == 'checkpoint')
         self.assertIn(f'on this device in {DISTRO}', first['data']['text'])
+
+    def test_cursor_cli_in_a_distribution_reads_its_own_settings_through_the_windows_folder(self):
+        """Cursor CLI's run settings are written beside the run's log on this
+        runtime and reach the client in the distribution as a Linux path
+        (ADR 0237), built from the person's settings in the distribution."""
+        import json
+        worktree = {'path': '/home/me/.imprint/worktrees/shop/T-1', 'cwd': '/home/me/.imprint/worktrees/shop/T-1',
+                    'branch': 'task/1-x', 'base': 'dev', 'base_commit': 'a' * 40, 'tip': 'a' * 40, 'fresh': True,
+                    'git_dir': '/home/me/code/shop/.git', 'created': True}
+        person = {'approvalMode': 'unrestricted', 'permissions': {'allow': [], 'deny': ['Shell(rm)']}}
+        started = {}
+        real_popen = subprocess.Popen
+
+        def popen(argv, **options):
+            if argv[0] != 'wsl.exe':
+                return real_popen(argv, **options)
+            run_id = argv[argv.index('setsid') + 5].rsplit('-', 1)[-1][:-len('.pid')]  # the pid file's name
+            written = dispatched.client_dir_path(run_id) / 'cli-config.json'
+            started.update(argv=argv, env=options['env'], config=json.loads(written.read_text()))
+            return real_popen([sys.executable, '-c', 'import sys, time; sys.stdin.read(); time.sleep(30)'],
+                              **{**options, 'cwd': None})
+
+        with patch.object(folders, 'resolve', return_value=FOLDER), \
+             patch.object(worktrees, 'prepare', return_value=worktree), \
+             patch.object(clients, 'detected', return_value=[{'client': 'cursor', 'available': True}]), \
+             patch.object(clients, 'binary', return_value='/home/me/.local/bin/agent'), \
+             patch.object(wsl, 'linux_path', return_value='/mnt/c/data/dispatch/r.last'), \
+             patch.object(wsl, 'home', return_value='/home/me'), \
+             patch.object(wsl, 'read', side_effect=lambda d, p: json.dumps(person)
+                          if p == '/home/me/.cursor/cli-config.json' else None), \
+             patch.object(dispatched.subprocess, 'Popen', side_effect=popen), \
+             patch.object(wsl, 'kill', return_value=True), \
+             patch.object(wsl, 'group_alive', side_effect=[True, False, False]), \
+             patch.object(wsl, 'run', return_value=''):
+            run, proc = dispatched.start(self.task, client='cursor')
+            session = dispatched.Session(run, proc)
+            session.stop('was stopped by the person')
+            session.step()
+
+        self.assertEqual(started['argv'][-7:], ['/home/me/.local/bin/agent', '-p', '--output-format', 'stream-json',
+                                                '--sandbox', 'enabled', '--trust'])
+        self.assertEqual(started['env']['CURSOR_CONFIG_DIR'], '/mnt/c/data/dispatch/r.client')
+        self.assertIn('CURSOR_CONFIG_DIR', started['env']['WSLENV'].split(':'))
+        self.assertEqual(started['config']['approvalMode'], 'allowlist')
+        self.assertEqual(started['config']['permissions'], {'allow': ['Mcp(imprint:*)'], 'deny': ['Shell(rm)']})
+        self.assertFalse(dispatched.client_dir_path(run['id']).exists())  # gone with the run
 
 
 

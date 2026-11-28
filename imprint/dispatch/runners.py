@@ -4,14 +4,17 @@ A client is started only through a one-shot mode that has an OS sandbox or
 a check of each action, and never with one of its bypass flags. Each
 runner says how to find the client's binary, which flags its ``--help``
 must list for it to be used (an older client without them is refused, not
-run with less safety), and builds its exact command line; every command
-line is checked against the refused flags before it runs. Adding a client
-is one entry in ``RUNNERS``.
+run with less safety), whatever else keeps it from running where it was
+found (Cursor CLI's sandbox), what a run needs written before it starts
+(Cursor CLI's own settings, ADR 0237), and builds its exact command line;
+every command line is checked against the refused flags before it runs.
+Adding a client is one entry in ``RUNNERS``.
 """
 
 from __future__ import annotations
 
 import glob
+import json
 import os
 import platform
 import re
@@ -20,14 +23,17 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-# Flags and values that switch a client's safety off (ADR 0222's table). No
-# runner passes them; `check` refuses a command line that contains one.
+# Flags and values that switch a client's safety off (ADR 0222's table, and
+# Cursor CLI's --approve-mcps, ADR 0237). No runner passes them; `check`
+# refuses a command line that contains one.
 REFUSED = frozenset({
     '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', 'bypassPermissions',
     '--dangerously-bypass-approvals-and-sandbox', '--dangerously-bypass-hook-trust', 'danger-full-access',
     '--yolo', '--force', '-f', '--allow-all', '--allow-all-tools', '--allow-all-paths', '--allow-all-urls',
-    '--auto',
+    '--auto', '--approve-mcps',
 })
+# Options whose value switches the safety off: ``--sandbox disabled`` and ``--sandbox=disabled``.
+REFUSED_VALUES = {'--sandbox': frozenset({'disabled'})}
 # Variables that do the same.
 REFUSED_ENV = frozenset({'COPILOT_ALLOW_ALL'})
 
@@ -46,12 +52,36 @@ class Runner:
     inside: str = ''
     # What a session of this client needs to know about its own sandbox, added to the prompt.
     note: str = ''
+    # Other names of the same command on PATH, looked for after ``binary``.
+    also: tuple[str, ...] = ()
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        return (self.binary, *self.also)
+
+    @property
+    def names_text(self) -> str:
+        return ' or '.join(self.names)
 
     def argv(self, binary: str, context: dict) -> list[str]:
         """The command line; ``context`` holds ``session_id``, ``cwd``,
-        ``git_dir`` (the repository's git folder, which commits write to) and
-        ``last_message`` (a file for the client's final message)."""
+        ``git_dir`` (the repository's git folder, which commits write to),
+        ``last_message`` (a file for the client's final message) and
+        ``client_dir`` (a folder of this run's own, as the client sees it)."""
         raise NotImplementedError
+
+    def prepare(self, folder: Path, context: dict, where: str | None = None) -> dict[str, str]:
+        """Write what the run needs before its client starts into ``folder``
+        (``context['client_dir']`` as this runtime writes it), and return the
+        variables the client gets beside the Dispatcher's. ``where`` is the
+        WSL distribution the client runs in, or None. Nothing by default."""
+        return {}
+
+    def problem(self, binary: str, call, where: str | None = None) -> str | None:
+        """Why this client cannot run Dispatched sessions where it was found,
+        although it is new enough (its sandbox cannot run there, for one), or
+        None. ``call(argv)`` runs a command there: (exit code, output)."""
+        return None
 
     def bundle(self, system: str | None = None) -> tuple[str, str] | None:
         """(extension folder glob, binary inside it) on ``system`` (VS Code's
@@ -120,6 +150,96 @@ class Codex(Runner):
                 '--output-last-message', context['last_message']]
 
 
+# Cursor CLI's own check of its sandbox, run where the client runs: its helper
+# sits beside the real binary (the names on PATH are links to it), and
+# --preflight-only exits 0 where it can confine a command, 2 where it cannot
+# (on Linux, a kernel without Landlock). 3: no helper there.
+CURSOR_PROBE = ('helper="$(dirname "$(readlink -f "$0")")/cursorsandbox"; [ -x "$helper" ] || exit 3; '
+                'printf %s "$1" | "$helper" --policy /dev/stdin --preflight-only -- /bin/true')
+CURSOR_POLICY = '{"sandbox":{"type":"workspace_readwrite","cwd":"/tmp"}}'
+# Imprint's tools, which print mode refuses unless the allow-list names them (ADR 0237).
+CURSOR_IMPRINT_TOOLS = 'Mcp(imprint:*)'
+
+
+def cursor_config(person: dict | None) -> dict:
+    """A Dispatched Cursor session's ``cli-config.json``: the person's own
+    settings (their model, allow and deny lists) with the allow-list mode
+    whatever theirs, the sandbox on, Imprint's tools allowed, and commits and
+    pull requests not attributed to the agent (ADR 0237)."""
+    config = json.loads(json.dumps(person)) if isinstance(person, dict) else {}
+    config.setdefault('version', 1)
+    config['approvalMode'] = 'allowlist'  # never "unrestricted", Cursor's Run Everything
+    sandbox = config.get('sandbox') if isinstance(config.get('sandbox'), dict) else {}
+    config['sandbox'] = {**sandbox, 'mode': 'enabled'}
+    config['attribution'] = {'attributeCommitsToAgent': False, 'attributePRsToAgent': False}
+    permissions = config.get('permissions') if isinstance(config.get('permissions'), dict) else {}
+    allow = [rule for rule in permissions.get('allow') or [] if isinstance(rule, str)]
+    deny = [rule for rule in permissions.get('deny') or [] if isinstance(rule, str)]
+    config['permissions'] = {'allow': allow + [CURSOR_IMPRINT_TOOLS] * (CURSOR_IMPRINT_TOOLS not in allow), 'deny': deny}
+    return config
+
+
+def _cursor_settings(where: str | None) -> dict | None:
+    """The person's own ``cli-config.json``, where Cursor CLI reads it, or None."""
+    if where:
+        from . import wsl
+        text = wsl.read(where, wsl.home(where) + '/.cursor/cli-config.json')
+    else:
+        folder = os.environ.get('CURSOR_CONFIG_DIR', '').strip() or (
+            os.path.join(os.environ['XDG_CONFIG_HOME'], 'cursor') if os.environ.get('XDG_CONFIG_HOME', '').strip()
+            else str(Path.home() / '.cursor'))
+        try:
+            text = Path(folder, 'cli-config.json').read_text(encoding='utf-8')
+        except OSError:
+            text = None
+    try:
+        found = json.loads(text) if text else None
+    except ValueError:
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def _linux() -> bool:
+    return sys.platform.startswith('linux')
+
+
+class Cursor(Runner):
+    def argv(self, binary: str, context: dict) -> list[str]:
+        # The prompt goes in on stdin. Print mode refuses a folder it has not
+        # trusted, and every worktree is a new one: --trust. --sandbox enabled
+        # confines its shell to the worktree, whatever the person's own
+        # setting; the run's own settings (``prepare``) keep the allow-list,
+        # allow Imprint's tools and attribute nothing to the agent (ADR 0237).
+        return [binary, '-p', '--output-format', 'stream-json', '--sandbox', 'enabled', '--trust']
+
+    def prepare(self, folder: Path, context: dict, where: str | None = None) -> dict[str, str]:
+        # The person's cli-config.json is never written: the run reads its own
+        # copy from CURSOR_CONFIG_DIR. Their MCP servers (~/.cursor/mcp.json)
+        # and sign-in (~/.config/cursor) stay where Cursor reads them.
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'cli-config.json').write_text(json.dumps(cursor_config(_cursor_settings(where)), indent=2) + '\n',
+                                                encoding='utf-8')
+        return {'CURSOR_CONFIG_DIR': context['client_dir']}
+
+    def problem(self, binary: str, call, where: str | None = None) -> str | None:
+        if not where and not _linux():
+            system = 'macOS' if sys.platform == 'darwin' else 'Windows'
+            return f'its sandbox has been tried on Linux only, so the Dispatcher does not start it on {system} yet'
+        try:
+            code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY])
+        except (OSError, RuntimeError, ValueError) as error:
+            return f'its sandbox could not be checked: {error}'
+        detail = ' '.join(str(output).split())[:200]
+        if code == 0:
+            return None
+        if code == 2:
+            return ("its sandbox cannot run here (on Linux it needs Landlock in the kernel)"
+                    + (f': {detail}' if detail else ''))
+        if code == 3:
+            return f'its sandbox helper, cursorsandbox, is not beside {binary}'
+        return f'its sandbox check failed (exit {code})' + (f': {detail}' if detail else '')
+
+
 CLAUDE_CODE = ClaudeCode('claude-code', 'Claude Code', 'claude', 'dispatch.claude_code.command',
                          required=('--permission-mode', 'auto', '--session-id', '--output-format'),
                          extension='anthropic.claude-code', inside='resources/native-binary/claude{exe}')
@@ -130,8 +250,14 @@ CODEX = Codex('codex', 'Codex', 'codex', 'dispatch.codex.command', help_args=('e
                     '"Permission denied" on an index.lock. Run each git command that writes (add, commit) with '
                     'escalated permissions: the reviewer approves commits on your task branch in your worktree. '
                     'Never escalate a push, a merge, or a command outside your worktree.'))
+# Cursor's installer puts both names on PATH; cursor-agent first, since another tool may be called agent.
+CURSOR = Cursor('cursor', 'Cursor CLI', 'cursor-agent', 'dispatch.cursor.command', also=('agent',),
+                required=('--print', '--output-format', 'stream-json', '--sandbox', '--trust'),
+                note=('Your shell runs in Cursor\'s sandbox: it writes in your worktree, the repository\'s git folder '
+                      'and /tmp, and nowhere else. Commit with the person\'s git identity alone: add no '
+                      'Co-authored-by trailer and no other mention of Cursor to commits.'))
 # In the default order: the first allowed one is the default client (ADR 0222).
-RUNNERS = {runner.client: runner for runner in (CLAUDE_CODE, CODEX)}
+RUNNERS = {runner.client: runner for runner in (CLAUDE_CODE, CODEX, CURSOR)}
 
 
 def get(client: str) -> Runner:
@@ -148,7 +274,7 @@ def find(runner: Runner) -> str | None:
     configured = str(resolve(runner.setting)[0] or '').strip()
     if configured:
         return configured if os.path.isfile(configured) else shutil.which(configured)
-    found = shutil.which(runner.binary)
+    found = next((path for name in runner.names if (path := shutil.which(name))), None)
     if found:
         return found
     bundled = runner.bundled()
@@ -159,6 +285,12 @@ def check(argv: list[str], env: dict | None = None) -> list[str]:
     """``argv`` when it holds none of the refused flags; ValueError otherwise."""
     refused = [arg for arg in argv[1:] if arg in REFUSED or arg.split('=', 1)[0] in REFUSED
                or arg.split('=', 1)[-1] in REFUSED]
+    for at, arg in enumerate(argv[1:], start=1):
+        option, joined, value = arg.partition('=')
+        if not joined:
+            value = argv[at + 1] if at + 1 < len(argv) else ''
+        if value in REFUSED_VALUES.get(option, ()):
+            refused.append(f'{option} {value}')
     refused += sorted(name for name in REFUSED_ENV if (env or {}).get(name))
     if refused:
         raise ValueError(f'A Dispatched session never runs with {", ".join(refused)} (ADR 0222)')
@@ -170,5 +302,5 @@ def command(runner: Runner, context: dict) -> list[str]:
     when its binary is not found."""
     binary = find(runner)
     if not binary:
-        raise LookupError(f'{runner.label} was not found: put {runner.binary} on PATH or set {runner.setting}')
+        raise LookupError(f'{runner.label} was not found: put {runner.names_text} on PATH or set {runner.setting}')
     return check(runner.argv(binary, context))

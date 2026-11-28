@@ -421,6 +421,8 @@ SETTINGS: list[Setting] = [
             "Claude Code's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.codex.command",       "IMPRINT_DISPATCH_CODEX_COMMAND",       "", str,
             "Codex's binary for Dispatched sessions when it is not on PATH"),
+    Setting("dispatch.cursor.command",      "IMPRINT_DISPATCH_CURSOR_COMMAND",      "", str,
+            "Cursor CLI's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.default_client",      "IMPRINT_DISPATCH_DEFAULT_CLIENT",      "", str,
             "The client Dispatched sessions use for a Task assigned to none; empty: the first allowed"),
     Setting("dispatch.excluded_clients",    "IMPRINT_DISPATCH_EXCLUDED_CLIENTS",    "", str,

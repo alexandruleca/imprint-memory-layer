@@ -211,8 +211,9 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
          distro: str | None = None, run_id: str | None = None, identity: str | None = None) -> None:
     """End a client and everything it started: SIGTERM to its process group
     (a tree kill on Windows; the group inside its WSL distribution for a
-    project there), then SIGKILL after ``grace`` seconds. Works on a
-    session another process started, by its pid and the ``identity`` it
+    project there), then SIGKILL after ``grace`` seconds; the same for what
+    it started outside its group, found by its run's marker on Linux and
+    inside the distribution (ADR 0237). Works on a session another process started, by its pid and the ``identity`` it
     started with (``processes.started``): a pid that now belongs to another
     process, or one whose identity is unknown, is never signalled."""
     def alive():
@@ -226,18 +227,57 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
                 time.sleep(0.2)
             if wsl.group_alive(distro, run_id):
                 wsl.kill(distro, run_id, force=True)
-    if not pid or not alive():
-        if proc:
-            proc.wait()
-        return
-    _signal_group(pid, force=False)
-    deadline = time.monotonic() + grace
-    while alive() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    if alive():
-        _signal_group(pid, force=True)
+    if pid and alive():
+        _signal_group(pid, force=False)
+        deadline = time.monotonic() + grace
+        while alive() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if alive():
+            _signal_group(pid, force=True)
     if proc:
         proc.wait()
+    if not distro:
+        _end_marked(run_id, grace)  # what it started outside its group
+
+
+def marked(run_id: str | None) -> list[int]:
+    """Processes on this Linux system, this one aside, whose environment
+    carries the run's ``IMPRINT_DISPATCH_RUN``: what its client started in
+    sessions of their own, as Cursor CLI's sandboxed shell does, which
+    outlive its process group (ADR 0237). Empty elsewhere."""
+    if not run_id or not sys.platform.startswith('linux'):
+        return []
+    marker, found = f'IMPRINT_DISPATCH_RUN={run_id}'.encode(), []
+    try:
+        entries = [entry.name for entry in os.scandir('/proc') if entry.name.isdigit()]
+    except OSError:
+        return []
+    for name in entries:
+        if int(name) == os.getpid():
+            continue
+        try:
+            with open(f'/proc/{name}/environ', 'rb') as environ:
+                if marker in environ.read().split(b'\0'):
+                    found.append(int(name))
+        except OSError:
+            continue
+    return found
+
+
+def _end_marked(run_id: str | None, grace: float = STOP_GRACE) -> None:
+    """SIGTERM to the run's marked processes, then SIGKILL after ``grace`` seconds."""
+    for force in (False, True):
+        left = marked(run_id)
+        if not left:
+            return
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
+            except OSError:
+                pass
+        deadline = time.monotonic() + grace
+        while marked(run_id) and time.monotonic() < deadline and not force:
+            time.sleep(0.1)
 
 
 def _group_alive(pgid: int) -> bool:
@@ -256,7 +296,8 @@ def end_leftovers(run: dict, grace: float = STOP_GRACE) -> None:
     keep its worktree in use (T-2tsmh). Called as soon as the client is
     seen to end: a group with members keeps its id, so it is never another
     process's. On Windows the group cannot be found once its first process
-    has ended, and nothing is done."""
+    has ended, and nothing is done. On Linux, processes carrying the run's
+    marker go too, whatever their group (ADR 0237)."""
     try:
         if run.get('distro'):
             from . import wsl
@@ -264,18 +305,18 @@ def end_leftovers(run: dict, grace: float = STOP_GRACE) -> None:
                 kill(0, grace=grace, distro=run['distro'], run_id=run['id'])
             return
         pgid = run.get('pid')
-        if sys.platform == 'win32' or not pgid or not _group_alive(pgid):
-            return
-        for force in (False, True):
-            try:
-                os.killpg(pgid, signal.SIGKILL if force else signal.SIGTERM)
-            except OSError:
-                return
-            deadline = time.monotonic() + grace
-            while _group_alive(pgid) and time.monotonic() < deadline:
-                time.sleep(0.1)
-            if not _group_alive(pgid):
-                return
+        if sys.platform != 'win32' and pgid and _group_alive(pgid):
+            for force in (False, True):
+                try:
+                    os.killpg(pgid, signal.SIGKILL if force else signal.SIGTERM)
+                except OSError:
+                    break
+                deadline = time.monotonic() + grace
+                while _group_alive(pgid) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                if not _group_alive(pgid):
+                    break
+        _end_marked(run.get('id'), grace)  # and what it started outside its group (ADR 0237)
     except Exception as error:  # what it left must not keep the run from being recorded
         print(f"[imprint] dispatcher could not end what run {run.get('id')} left running: {error}",
               file=sys.stderr, flush=True)
@@ -284,6 +325,17 @@ def end_leftovers(run: dict, grace: float = STOP_GRACE) -> None:
 def last_message_path(run_id: str):
     """Where a client that writes its final message to a file (Codex) puts it."""
     return store.log_path(run_id).with_suffix('.last')
+
+
+def client_dir_path(run_id: str):
+    """A folder of the run's own for its client (Cursor CLI's settings,
+    ADR 0237), beside its log; it goes when the run ends."""
+    return store.log_path(run_id).with_suffix('.client')
+
+
+def _remove_client_dir(run_id: str) -> None:
+    import shutil
+    shutil.rmtree(client_dir_path(run_id), ignore_errors=True)  # a file still open on Windows stays: harmless
 
 
 def log_tail(path, limit: int = LOG_TAIL) -> str:
@@ -388,7 +440,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                           f"{(found or {}).get('reason') or 'no runner checked it'}")
     binary = clients.binary(runner, distro)  # before claiming: a missing client claims nothing
     if not binary:
-        raise LookupError(f'{runner.label} was not found{where}: put {runner.binary} on PATH or set {runner.setting}')
+        raise LookupError(f'{runner.label} was not found{where}: put {runner.names_text} on PATH or set {runner.setting}')
     # A Task worked on before continues from its Handoff: on its own task
     # branch, at its last commit when that branch is not here yet (ADR 0223).
     handoff = tasks.handoff(state['id'], workspace=workspace) if state.get('checkpoints') and role != 'refine' else None
@@ -406,8 +458,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if distro:
         from . import wsl
         last_message = wsl.linux_path(distro, last_message)
-    argv = runners.check(runner.argv(binary, {'session_id': conversation, 'cwd': worktree['cwd'],
-                                              'git_dir': worktree['git_dir'], 'last_message': last_message}))
+    # The client's own folder beside the .last file, as the client sees it.
+    context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
+               'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client'}
+    argv = runners.check(runner.argv(binary, context))
     if distro:
         argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
     actor = tasks.agent(session_of(run_id), client=runner.client)
@@ -463,8 +517,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
         env = _env(workspace, run_id)
+        own = runner.prepare(client_dir_path(run_id), context, distro)  # Cursor CLI: the run's own settings
+        env.update(own)
         if distro:
-            env = wsl.launch_env(env)  # wsl.exe starts the client in its worktree inside the distribution
+            env = wsl.launch_env(env, carry=tuple(own))  # wsl.exe starts the client in its worktree inside the distribution
         with open(log, 'wb') as output:
             proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
                                     stdout=output, stderr=subprocess.STDOUT, env=env, **_group())
@@ -663,6 +719,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     if run['ended_at'] is not None:
         return run  # Already recorded, by whoever saw it end first.
     workspace, task = run['workspace'], run['task']
+    _remove_client_dir(run_id)  # the client has ended, or never started
     if lost:
         detail = _lost(run, lost, started)
         store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome='lost', detail=detail)
