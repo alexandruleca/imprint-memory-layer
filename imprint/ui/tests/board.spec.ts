@@ -196,6 +196,32 @@ test('filters and grouping survive a reload', async ({ page }) => {
   expect(asked.filter(a => a.path === '/api/tasks/board').at(-1)?.query.get('tag')).toBe('cart');
 });
 
+test('the search filters the cards on screen as you type, without reloading the Board', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockBoard(page, board());
+  await page.goto('/agents/#board');
+  await expect(page.locator('li[data-task="T-aaaa1"]')).toBeVisible();
+  const before = asked.filter(a => a.path === '/api/tasks/board').length;
+  const search = page.getByLabel('Find tasks by id, title, description, criteria or tag');
+  await search.pressSequentially('upload', { delay: 40 });
+  // Only the match stays, and the Board never fell back to its loading state.
+  await expect(page.locator('li[data-task="T-cccc3"]')).toBeVisible();
+  await expect(page.locator('li[data-task]')).toHaveCount(1);
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  await search.fill('T-BBBB2');  // ids, any case
+  await expect(page.locator('li[data-task]')).toHaveCount(1);
+  await expect(page.locator('li[data-task="T-bbbb2"]')).toBeVisible();
+  await search.fill('nothing like this');
+  await expect(page.getByText('No tasks match.')).toBeVisible();
+  // Typing asked the API nothing new: the search is not one of its filters.
+  const boards = asked.filter(a => a.path === '/api/tasks/board');
+  expect(boards.every(a => !a.query.has('text'))).toBe(true);
+  expect(boards.length - before).toBeLessThanOrEqual(1);  // at most the Board's own 5-second refresh
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('imprint.board.view'))).toContain('nothing like this');
+  await page.reload();  // The search is kept, as the other filters are.
+  await expect(search).toHaveValue('nothing like this');
+});
+
 test("the drawer shows a Task and sends a comment to its holder's agent", async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const asked = await mockBoard(page, board());

@@ -115,7 +115,12 @@ export function BoardView() {
   const linked = useLinkedTask();
   const { open } = linked;
 
-  const board = useCached<BoardData>(`tasks-board:${JSON.stringify(view.filters)}`, () => getBoard(view.filters), { refreshInterval: 5000 });
+  // The search filters the Tasks on screen as the viewer types; only the other filters ask the API again.
+  const query = useMemo(() => ({ ...view.filters, text: undefined }), [view.filters]);
+  const board = useCached<BoardData>(`tasks-board:${JSON.stringify(query)}`, () => getBoard(query), { refreshInterval: 5000 });
+  // While another filter's Tasks load, the last ones stay on screen rather than an empty Board.
+  const [last, setLast] = useState<BoardData | null>(null);
+  if (board.data?.columns && board.data !== last) setLast(board.data);
   const [creating, setCreating] = useState(false);
   const [attention, setAttention] = useState<Attention | null>(null);
   // The same list Home shows, cached once for both (ADR 0241).
@@ -167,7 +172,8 @@ export function BoardView() {
     void move(task, status);
   }
 
-  if (!board.data?.columns) {
+  const loaded = board.data?.columns ? board.data : last;
+  if (!loaded?.columns) {
     return (
       <div className="space-y-4 px-4 sm:px-8" aria-busy={!board.error}>
         {board.error ? (
@@ -183,11 +189,14 @@ export function BoardView() {
     );
   }
 
-  const data = board.data;
+  const needle = text.trim().toLowerCase();
+  const found = (t: BoardTask) => !needle || [t.id, ...(t.former_ids ?? []), t.title, t.description, ...t.acceptance, ...t.tags]
+    .join(" ").toLowerCase().includes(needle);
+  const data: BoardData = { ...loaded, columns: Object.fromEntries(TASK_STATUSES.map((s) => [s, loaded.columns[s].filter(found)])) as BoardData["columns"] };
   const options = data.options;
   const activeFilters = (Object.entries(view.filters) as [string, string][]).filter(([name, value]) => value && name in FILTER_NAMES);
-  const filtered = activeFilters.length > 0 || !!view.filters.text;
-  const nothingYet = data.total === 0 && !filtered && !view.filters.archived;
+  const filtered = activeFilters.length > 0 || !!needle;
+  const nothingYet = loaded.total === 0 && !filtered && !view.filters.archived;
   const everything = TASK_STATUSES.flatMap((s) => data.columns[s]);
   const commented = new Set((needsYou.data?.rows ?? [])
     .filter((row) => row.kind === "comment" && row.task && row.workspace === needsYou.data?.workspace).map((row) => row.task as string));
@@ -286,7 +295,7 @@ export function BoardView() {
                 onDragEnd={() => { setDragging(null); setOver(null); }} />
             ))}
           </div>
-          {filtered && data.total === 0 && (
+          {filtered && everything.length === 0 && (
             <p className="px-4 text-sm text-muted-foreground sm:px-8">No tasks match. <Button variant="link" size="sm" className="px-0" onClick={clear}>Clear filters</Button></p>
           )}
           <div className="space-y-1 px-4 text-xs text-muted-foreground sm:px-8">
