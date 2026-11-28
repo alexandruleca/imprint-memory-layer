@@ -27,6 +27,8 @@ class TasksToolTests(unittest.TestCase):
                                                      'project': '/home/u/code/imprint'})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Not a Dispatched session, even when the suite runs in one (the patched environment comes back on stop).
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
 
     def call(self, *calls, client='claude-code'):
         from fastmcp import Client

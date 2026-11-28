@@ -180,6 +180,8 @@ class DispatchCase(unittest.TestCase):
                                       'FAKE_MODE': 'review'})
         env.start()
         self.addCleanup(env.stop)
+        # The person's own shell, even when the suite runs in a Dispatched session (ADR 0229 refuses that one).
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
         agent_activity.close()
         self.addCleanup(agent_activity.close)
         # Imprint is connected to the fake client, and clients are checked afresh in each test.
