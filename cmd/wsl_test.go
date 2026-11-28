@@ -447,6 +447,10 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	if entry["command"] != launcher || !slices.Equal(entry["args"].([]any), []any{"mcp"}) || servers["other"] == nil || data["keep"] != true {
 		t.Fatalf("mcp.json = %v", data)
 	}
+	// It forwards the session's workspace pin and run marker as the native entry does (ADR 0242).
+	if env, _ := json.Marshal(entry["env"]); string(env) != `{"IMPRINT_DISPATCH_RUN":"${env:IMPRINT_DISPATCH_RUN}","IMPRINT_WORKSPACE":"${env:IMPRINT_WORKSPACE}"}` {
+		t.Fatalf("mcp.json env = %s", env)
+	}
 	if !strings.HasPrefix(first[2], "#!/bin/sh\n"+wslBridgeMarker+" (imprint-wsl).\n") || !strings.Contains(first[2], shellQuote(wslBridge(project))) {
 		t.Fatalf("launcher = %s", first[2])
 	}

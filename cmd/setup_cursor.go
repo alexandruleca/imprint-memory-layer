@@ -34,13 +34,13 @@ func SetupCursor(backend func() backendPaths) {
 	// Step: register MCP server globally in ~/.cursor/mcp.json.
 	mcpPath := platform.CursorMCPPath()
 	output.Info("Checking Cursor MCP registration...")
+	env := cursorSessionEnv()
+	env["PYTHONPATH"] = bp.ProjectDir
+	env["IMPRINT_DATA_DIR"] = bp.DataDir
 	spec := map[string]any{
 		"command": bp.VenvPython,
 		"args":    []any{"-m", "imprint"},
-		"env": map[string]any{
-			"PYTHONPATH":       bp.ProjectDir,
-			"IMPRINT_DATA_DIR": bp.DataDir,
-		},
+		"env":     env,
 	}
 	added, err := jsonutil.EnsureMCPServer(mcpPath, "imprint", spec)
 	if err != nil {
@@ -113,6 +113,19 @@ func SetupCursor(backend func() backendPaths) {
 	output.Info("  1. Restart Cursor to pick up the new MCP server + hooks")
 	output.Info("  2. In Cursor settings, verify the 'imprint' MCP server is listed")
 	output.Info("  3. Use 'imprint ingest <dir>' to index your project directories")
+}
+
+// cursorSessionEnv is the env that Imprint's Cursor MCP entries forward from
+// the session, natively and in a WSL profile (ADR 0242). Cursor CLI starts
+// stdio servers with a reduced environment, so the Dispatcher's workspace pin
+// and run marker reach the server only through these references. Cursor
+// leaves a reference to an unset variable as written. The server treats that
+// value as unset (imprint/session_env.py).
+func cursorSessionEnv() map[string]any {
+	return map[string]any{
+		"IMPRINT_WORKSPACE":    "${env:IMPRINT_WORKSPACE}",
+		"IMPRINT_DISPATCH_RUN": "${env:IMPRINT_DISPATCH_RUN}",
+	}
 }
 
 type cursorHook struct{ event, matcher, command string }
