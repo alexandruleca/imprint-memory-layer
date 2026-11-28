@@ -309,6 +309,9 @@ Under consideration; not current behavior.
 
 - [ADR 0009](0009-model-profiles-and-embedding-identity.md) **Model profiles and embedding identity.** Evaluate local model profiles with explicit embedding identity and safe re-embedding.
 - [ADR 0242](0242-a-features-status-follows-its-tasks.md) **A Feature's status follows its Tasks.** A Feature is created as one or becomes one when a Task is linked to it; its status is computed from its Tasks, only Cancelled is set by hand, agents neither claim nor take it, and the Board shows it beside its columns.
+- [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) **An agent's whole conversation shows in a side panel while it is open.** Prompts and replies in full, tool calls folded, thinking left out, redacted; read from the transcript only while open, new complete lines every 2.5 s; the person's messages with their states.
+- [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) **The person's messages reach an agent session through its inbox or its next Imprint call.** Any running session on this device; Claude Code's inbox first, confirmed by the transcript, held or failed after 30 s to the notice path; a copy on the Task it holds, told once.
+- [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) **Live tells which agents need the person's answer, by three rules.** A pending choice question, a turn that ended on a question, or a call that usually needs approval without a result for a minute; sorted first, counted by the orb, the tray and Needs you.
 
 ## Decision log
 
@@ -559,6 +562,9 @@ Every record in number order. *Date* is when the decision was made.
 | [0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) | 2026-11-28 | Accepted | A Needs-you list shows what waits for the person |
 | [0242](0242-a-features-status-follows-its-tasks.md) | 2026-11-28 | Proposed | A Feature's status follows its Tasks |
 | [0243](0243-a-dispatched-session-that-releases-its-task-at-the-persons-word-ends-as-stopped.md) | 2026-11-28 | Accepted | A Dispatched session that releases its Task at the person's word ends as stopped |
+| [0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) | 2026-11-28 | Proposed | An agent's whole conversation shows in a side panel while it is open |
+| [0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) | 2026-11-28 | Proposed | The person's messages reach an agent session through its inbox or its next Imprint call |
+| [0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) | 2026-11-28 | Proposed | Live tells which agents need the person's answer, by three rules |
 
 ## How to write and maintain ADRs
 
