@@ -145,6 +145,79 @@ class DeliveryTests(MessagesCase):
             self.assertEqual(tasks_tool.notices(client='claude-code'), '')
 
 
+class InboxTests(MessagesCase):
+    """A Claude Code session's own server writes new messages into its inbox
+    and settles them by its transcript (ADR 0245)."""
+
+    def setUp(self):
+        super().setUp()
+        self.session()
+        self.transcript = self.data / 'transcript.jsonl'
+        self.transcript.write_text(json.dumps({'type': 'user', 'message': {'role': 'user', 'content': 'Go'}}) + '\n',
+                                   encoding='utf-8')
+        aa.record_transcript(CONVERSATION, 'claude-code', '/home/alex/code/shop', str(self.transcript))
+        self.sent = []
+        for patcher in (patch.object(agent_messages.time, 'time', return_value=1_800_000_000.0),
+                        patch('imprint.claude_inbox.address', return_value={'socket': '/s.sock', 'token': 't', 'relay': None}),
+                        patch('imprint.claude_inbox.send', side_effect=lambda text, inbox: self.sent.append(text))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def queued(self, text, kind='attachment'):
+        record = ({'type': 'attachment', 'attachment': {'type': 'queued_command', 'prompt': f'From the user:\n{text}',
+                                                        'origin': {'kind': 'peer'}}} if kind == 'attachment'
+                  else {'type': 'system', 'subtype': 'peer_message_held', 'content': text})
+        with open(self.transcript, 'a', encoding='utf-8') as handle:
+            handle.write(json.dumps(record) + '\n')
+
+    def test_a_message_goes_to_the_inbox_and_is_delivered_once_the_transcript_shows_it_queued(self):
+        sent = agent_messages.send(BOARD, 'Use the new tax table')
+        agent_messages.by_inbox(BOARD)
+        self.assertEqual(self.sent, ['Use the new tax table'])
+        self.assertEqual(agent_messages.messages(BOARD)[0]['state'], 'inbox')
+        with self.claude():
+            self.assertEqual(tasks_tool.notices(client='claude-code'), '')  # Out in the inbox: not told twice.
+        self.queued('Use the new tax table')
+        agent_messages.by_inbox(BOARD)
+        [kept] = agent_messages.messages(BOARD)
+        self.assertEqual((kept['id'], kept['state'], kept['via']), (sent['id'], 'delivered', 'inbox'))
+        agent_messages.by_inbox(BOARD)
+        self.assertEqual(len(self.sent), 1)
+
+    def test_one_claude_code_does_not_take_in_is_held_and_told_on_its_next_imprint_call(self):
+        agent_messages.send(BOARD, 'Pause after this step')
+        agent_messages.by_inbox(BOARD)
+        self.queued('Pause after this step', kind='held')  # A notice that it was held does not count.
+        with patch.object(agent_messages.time, 'time', return_value=1_800_000_000.0 + agent_messages.INBOX_WAIT + 1):
+            agent_messages.by_inbox(BOARD)
+            [kept] = agent_messages.messages(BOARD)
+            self.assertEqual((kept['state'], kept['note']), ('held', agent_messages.HELD_NOTE))
+            with self.claude():
+                self.assertIn('Pause after this step', tasks_tool.notices(client='claude-code'))
+        self.assertEqual(agent_messages.messages(BOARD)[0]['via'], 'reply')
+
+    def test_a_send_that_fails_leaves_the_message_to_the_notice_path(self):
+        agent_messages.send(BOARD, 'Check the CSV import')
+        with patch('imprint.claude_inbox.send', side_effect=OSError('nothing listens')):
+            agent_messages.by_inbox(BOARD)
+        [kept] = agent_messages.messages(BOARD)
+        self.assertEqual(kept['state'], 'failed')
+        self.assertIn('nothing listens', kept['note'])
+        with self.claude():
+            self.assertIn('Check the CSV import', tasks_tool.notices(client='claude-code'))
+
+    def test_without_a_transcript_to_confirm_by_or_an_inbox_nothing_is_sent(self):
+        aa._write('DELETE FROM agent_transcripts', ())
+        agent_messages.send(BOARD, 'Hello')
+        agent_messages.by_inbox(BOARD)
+        self.assertEqual((self.sent, agent_messages.messages(BOARD)[0]['state']), ([], 'waiting'))
+        aa.record_transcript(CONVERSATION, 'claude-code', '/home/alex/code/shop', str(self.transcript))
+        with patch('imprint.claude_inbox.address', return_value=None):
+            agent_messages.by_inbox(BOARD)
+        self.assertEqual(self.sent, [])
+        agent_messages.by_inbox('process:1234')  # Not a Claude Code conversation.
+        self.assertEqual(self.sent, [])
+
 class ApiTests(MessagesCase):
     def setUp(self):
         super().setUp()

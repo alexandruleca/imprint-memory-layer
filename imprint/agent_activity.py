@@ -98,7 +98,8 @@ def _connect() -> sqlite3.Connection:
             seen_at       REAL,
             note          TEXT,
             task          TEXT,
-            workspace     TEXT
+            workspace     TEXT,
+            inbox_at      REAL
         );
         CREATE INDEX IF NOT EXISTS idx_agent_messages_session
             ON agent_messages(board_session, sent_at);
@@ -108,6 +109,9 @@ def _connect() -> sqlite3.Connection:
     for column in ("board_session", "agent_name"):  # The Board's session and the name it chose (ADR 0216).
         if column not in columns:
             conn.execute(f"ALTER TABLE agent_sessions ADD COLUMN {column} TEXT")
+    message_columns = {row[1] for row in conn.execute("PRAGMA table_info(agent_messages)")}
+    if "inbox_at" not in message_columns:  # When a message went to Claude Code's inbox (ADR 0245).
+        conn.execute("ALTER TABLE agent_messages ADD COLUMN inbox_at REAL")
     # A finished session's model and token totals, read once from its transcript (ADR 0233).
     for column, kind in (("model", "TEXT"), ("transcript", "TEXT"), ("tokens_new", "INTEGER"), ("tokens_cached", "INTEGER"),
                          ("tokens_out", "INTEGER"), ("totals_at", "REAL")):

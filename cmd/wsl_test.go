@@ -159,7 +159,9 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	script := wslLauncher(p, bp, "imprint-wsl")
 	for _, part := range []string{"wslpath -u", "exec \"$python\"", "--data-dir", "--cwd \"$PWD\"", "\"$@\"",
 		// Claude Code's conversation, so the Windows server holds claims as it (ADR 0210).
-		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\""} {
+		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\"",
+		// Claude Code's inbox reaches the Windows server, which relays messages to it (ADR 0245).
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN\""} {
 		if !strings.Contains(script, part) {
 			t.Fatalf("missing %s", part)
 		}

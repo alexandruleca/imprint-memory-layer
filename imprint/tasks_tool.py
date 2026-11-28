@@ -95,6 +95,11 @@ def start_renewing(interval: float = 60) -> None:
     def loop():
         renewed = None
         while True:
+            try:  # The person's messages go to Claude Code's inbox first, when it has one (ADR 0245).
+                from . import agent_messages
+                agent_messages.by_inbox(session())
+            except Exception:  # The notice path still tells them.
+                pass
             try:
                 if renewed is None or time.monotonic() - renewed >= interval:
                     renewed = time.monotonic()
