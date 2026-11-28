@@ -10,13 +10,13 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTi
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/components/timestamp";
 import {
-  TASK_STATUSES, changeTask, getBoard, setAutonomy, type Autonomy, type BoardData, type BoardFilters, type BoardTask,
-  type TaskStatus,
+  TASK_STATUSES, changeTask, getBoard, getNeedsYou, setAutonomy, type Autonomy, type BoardData, type BoardFilters, type BoardTask,
+  type NeedsYouList, type TaskStatus,
 } from "@/lib/api";
+import { NeedsYou } from "@/components/home/needs-you";
 import { useUiMode } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
@@ -25,7 +25,7 @@ import { DispatcherStrip } from "./dispatcher-strip";
 import { NewTaskDialog } from "./new-task-dialog";
 import { ProgressPanel } from "./progress";
 import { TaskCard } from "./task-card";
-import { TaskDrawer } from "./task-drawer";
+import { TaskSheet, useLinkedTask } from "./task-sheet";
 
 type Group = "none" | "project" | "feature";
 /** The viewer's filters and grouping, and the ended columns they unfolded. */
@@ -39,6 +39,8 @@ const FILTER_NAMES: Record<string, string> = { project: "Project", feature: "Fea
 
 /** What needs the user, or is stuck: each one a way to look at only those Tasks. */
 const ATTENTION = {
+  // Tasks with comments written to you and still unread, from the Needs-you list (ADR 0241).
+  comments: { label: "comments for you", tone: "", test: (t: BoardTask, comments?: Set<string>) => !!comments?.has(t.id) },
   review: { label: "to review", tone: "", test: (t: BoardTask) => t.status === "review" },
   mine: { label: "assigned to you", tone: "", test: (t: BoardTask) => t.assignees.includes("user") && t.status !== "done" && t.status !== "cancelled" },
   stale: { label: "stale", tone: "text-destructive", test: (t: BoardTask) => t.stale },
@@ -78,18 +80,15 @@ function parseView(raw: string): View {
   return EMPTY_VIEW;
 }
 
-// The Task the address opens (/agents/?task=T-…#board): a notification or a
-// link opens it, and opening or closing one updates the address.
-const TASK_EVENT = "imprint:board-task";
-
-function linkedTask(): string | null {
-  return new URLSearchParams(window.location.search).get("task");
-}
-
-function subscribeTask(notify: () => void) {
-  window.addEventListener("popstate", notify);
-  window.addEventListener(TASK_EVENT, notify);
-  return () => { window.removeEventListener("popstate", notify); window.removeEventListener(TASK_EVENT, notify); };
+/** Open the Board on one Feature's Tasks, keeping how the viewer groups it. */
+export function showFeatureOnBoard(feature: string) {
+  const current = parseView(readView());
+  writeView({ ...current, filters: { feature } });
+  const url = new URL(window.location.href);
+  url.searchParams.delete("task");
+  url.hash = "board";
+  window.history.replaceState(null, "", url);
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
 /** The workspace's Board: what needs the user, a column per status, cards
@@ -113,41 +112,27 @@ export function BoardView() {
     }, 250);
     return () => clearTimeout(timer);
   }, [typed]);
-  const openTask = useSyncExternalStore(subscribeTask, linkedTask, () => null);
+  const linked = useLinkedTask();
+  const { open } = linked;
 
-  const board = useCached<BoardData>(`tasks-board:${JSON.stringify(view.filters)}`, () => getBoard(view.filters), { refreshInterval: 5000 });
+  // The search filters the Tasks on screen as the viewer types; only the other filters ask the API again.
+  const query = useMemo(() => ({ ...view.filters, text: undefined }), [view.filters]);
+  const board = useCached<BoardData>(`tasks-board:${JSON.stringify(query)}`, () => getBoard(query), { refreshInterval: 5000 });
+  // While another filter's Tasks load, the last ones stay on screen rather than an empty Board.
+  const [last, setLast] = useState<BoardData | null>(null);
+  if (board.data?.columns && board.data !== last) setLast(board.data);
   const [creating, setCreating] = useState(false);
   const [attention, setAttention] = useState<Attention | null>(null);
+  // The same list Home shows, cached once for both (ADR 0241).
+  const needsYou = useCached<NeedsYouList>("tasks-needs-you", () => getNeedsYou(), { refreshInterval: 15_000, persist: false });
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<TaskStatus | null>(null);
-  // The Tasks the drawer came through, to go back to: opening a linked Task adds one.
-  const [trail, setTrail] = useState<string[]>([]);
 
   const setFilter = (name: keyof BoardFilters, value: string) =>
     setView((v) => ({ ...v, filters: { ...v.filters, [name]: value || undefined } }));
   const clear = () => { setText(""); setAttention(null); setView((v) => ({ ...v, filters: {} })); };
   const fold = (status: TaskStatus, open: boolean) => setView((v) => ({
     ...v, unfolded: open ? [...new Set([...v.unfolded, status])] : v.unfolded.filter((s) => s !== status) }));
-
-  function open(id: string | null) {
-    const url = new URL(window.location.href);
-    if (id) url.searchParams.set("task", id); else url.searchParams.delete("task");
-    window.history.replaceState(null, "", url);
-    window.dispatchEvent(new Event(TASK_EVENT));
-    if (!id) setTrail([]);
-  }
-
-  /** Open a Task the open one links to, remembering the way back. */
-  function openLinked(id: string) {
-    if (openTask && openTask !== id) setTrail((t) => [...t, openTask]);
-    open(id);
-  }
-
-  function back() {
-    const previous = trail.at(-1);
-    setTrail((t) => t.slice(0, -1));
-    open(previous ?? null);
-  }
 
   async function move(task: BoardTask, status: TaskStatus, position?: number) {
     if (!board.data || (task.status === status && position === undefined)) return;
@@ -187,7 +172,8 @@ export function BoardView() {
     void move(task, status);
   }
 
-  if (!board.data?.columns) {
+  const loaded = board.data?.columns ? board.data : last;
+  if (!loaded?.columns) {
     return (
       <div className="space-y-4 px-4 sm:px-8" aria-busy={!board.error}>
         {board.error ? (
@@ -203,15 +189,21 @@ export function BoardView() {
     );
   }
 
-  const data = board.data;
+  const needle = text.trim().toLowerCase();
+  const found = (t: BoardTask) => !needle || [t.id, ...(t.former_ids ?? []), t.title, t.description, ...t.acceptance, ...t.tags]
+    .join(" ").toLowerCase().includes(needle);
+  const data: BoardData = { ...loaded, columns: Object.fromEntries(TASK_STATUSES.map((s) => [s, loaded.columns[s].filter(found)])) as BoardData["columns"] };
   const options = data.options;
   const activeFilters = (Object.entries(view.filters) as [string, string][]).filter(([name, value]) => value && name in FILTER_NAMES);
-  const filtered = activeFilters.length > 0 || !!view.filters.text;
-  const nothingYet = data.total === 0 && !filtered && !view.filters.archived;
+  const filtered = activeFilters.length > 0 || !!needle;
+  const nothingYet = loaded.total === 0 && !filtered && !view.filters.archived;
   const everything = TASK_STATUSES.flatMap((s) => data.columns[s]);
+  const commented = new Set((needsYou.data?.rows ?? [])
+    .filter((row) => row.kind === "comment" && row.task && row.workspace === needsYou.data?.workspace).map((row) => row.task as string));
   const needs = (Object.keys(ATTENTION) as Attention[])
-    .map((key) => ({ key, count: everything.filter(ATTENTION[key].test).length })).filter((n) => n.count > 0);
-  const shownIn = (status: TaskStatus) => attention ? data.columns[status].filter(ATTENTION[attention].test) : data.columns[status];
+    .map((key) => ({ key, count: everything.filter((t) => ATTENTION[key].test(t, commented)).length })).filter((n) => n.count > 0);
+  const shownIn = (status: TaskStatus) => attention
+    ? data.columns[status].filter((t) => ATTENTION[attention].test(t, commented)) : data.columns[status];
   const featureName = (id: string) => options.features.find((f) => f.id === id)?.title ?? id;
 
   return (
@@ -277,6 +269,7 @@ export function BoardView() {
               <Button variant="link" size="sm" className="h-auto px-1 text-xs" onClick={clear}>Clear all</Button>
             </div>
           )}
+          <div className="px-4 sm:px-8"><NeedsYou foldable onOpen={open} /></div>
           <div className="flex flex-wrap items-center gap-1.5 px-4 sm:px-8" role="group" aria-label="What needs you" data-tour="board-attention">
             {needs.length === 0 ? (
               <span className="text-xs text-muted-foreground">Nothing waits for you, and nothing is stuck.</span>
@@ -302,7 +295,7 @@ export function BoardView() {
                 onDragEnd={() => { setDragging(null); setOver(null); }} />
             ))}
           </div>
-          {filtered && data.total === 0 && (
+          {filtered && everything.length === 0 && (
             <p className="px-4 text-sm text-muted-foreground sm:px-8">No tasks match. <Button variant="link" size="sm" className="px-0" onClick={clear}>Clear filters</Button></p>
           )}
           <div className="space-y-1 px-4 text-xs text-muted-foreground sm:px-8">
@@ -335,13 +328,7 @@ export function BoardView() {
       <NewTaskDialog open={creating} onOpenChange={setCreating} options={options}
         defaultProject={view.filters.project ?? (options.projects.length === 1 ? options.projects[0] : "")}
         onCreated={(task) => { void board.refresh(); open(task.id); }} />
-      <Sheet open={!!openTask} onOpenChange={(o) => { if (!o) open(null); }}>
-        <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
-          {openTask && <TaskDrawer key={openTask} taskId={openTask} options={options} known={everything} now={now} simple={simple}
-            backTo={trail.at(-1)} onOpenTask={openLinked} onBack={back}
-            onChanged={() => void board.refresh()} onClose={() => open(null)} />}
-        </SheetContent>
-      </Sheet>
+      <TaskSheet linked={linked} options={options} known={everything} now={now} simple={simple} onChanged={() => void board.refresh()} />
     </div>
   );
 }
@@ -376,7 +363,7 @@ function Column({ status, tasks, group, now, simple, showProject, folded, onFold
     if (group === "none") return [{ key: "", tasks }];
     const by = new Map<string, BoardTask[]>();
     for (const task of tasks) {
-      const name = group === "project" ? task.project : (task.feature_title ?? (task.tasks.length ? task.title : "No Feature"));
+      const name = group === "project" ? task.project : (task.feature_title ?? "No Feature");
       by.set(name, [...(by.get(name) ?? []), task]);
     }
     return [...by.entries()].map(([key, list]) => ({ key, tasks: list }));

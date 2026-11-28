@@ -110,7 +110,7 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     dispatched = tasks.dispatched_sessions(workspace)
     busy = _under_way(workspace)
     for state in tasks.listing(status='review', workspace=workspace):
-        if 'user' in state['assignees'] or state.get('feature') or state.get('tasks') or state.get('holder'):
+        if 'user' in state['assignees'] or state.get('feature') or state.get('kind') == 'feature' or state.get('holder'):
             continue
         if state.get('blocked') or state.get('open_blockers') or state['id'] in busy:
             continue
@@ -136,7 +136,8 @@ def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dic
     found = []
     busy = _under_way(workspace)
     for state in tasks.listing(status='backlog', workspace=workspace):
-        if state['acceptance'] or 'user' in state['assignees'] or state.get('tasks') or state.get('holder'):
+        # A Feature, with Tasks or not yet, is worked through its Tasks (ADR 0242).
+        if state['acceptance'] or 'user' in state['assignees'] or state.get('kind') == 'feature' or state.get('holder'):
             continue
         if state['id'] in busy:
             continue
@@ -282,22 +283,43 @@ class Dispatcher:
 
     def dispatch(self) -> dict | None:
         """Start one Dispatched session when there is room and work: the
-        started run, or None. Reviews, then Stale and Ready Tasks, in the
-        workspaces switched on; only when none of them started, a Backlog
-        refinement in the workspaces it is switched on for (ADR 0230)."""
-        if len(running_runs()) >= max(0, int(_setting('dispatch.concurrency'))) or guards.held():
+        started run, or None. Reviews where the Review role is on, then Stale
+        and Ready Tasks where the Work role is on; only when none of them
+        started, a Backlog refinement where the Refine role is on (ADRs 0230,
+        0237)."""
+        self.deploy()  # starts no session, so neither limit holds it (ADR 0239)
+        if len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held():
             return None
         self.skipped = {}
         for workspace in store.switched_on_workspaces():
-            for state in [*reviews(workspace), *candidates(workspace)]:  # reviews first (ADR 0221)
+            roles = store.roles(workspace)
+            for state in [*(reviews(workspace) if 'review' in roles else []),  # reviews first (ADR 0221)
+                          *(candidates(workspace) if 'work' in roles else [])]:
                 started = self._start(state, workspace)
                 if started is not _PASSED:
                     return started
-        for workspace in store.refining_workspaces():
+        for workspace in store.workspaces_with('refine'):
             for state in refinements(workspace):
                 started = self._start(state, workspace)
                 if started is not _PASSED:
                     return started
+        return None
+
+    def deploy(self) -> dict | None:
+        """Deploy one Task a Dispatched review passed, in the workspaces whose
+        Deploy role is on (ADR 0239): its run record, or None."""
+        from . import deploy
+        for workspace in store.workspaces_with('deploy'):
+            for state in deploy.candidates(workspace):
+                if self._stopping.is_set():
+                    return None
+                try:
+                    run = deploy.deploy(state, workspace)
+                except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
+                    print(f"[imprint] dispatcher did not deploy {state['id']}: {error}", file=sys.stderr, flush=True)
+                    continue
+                if run is not None:
+                    return run
         return None
 
     def _start(self, state: dict, workspace: str):
@@ -338,9 +360,15 @@ class Dispatcher:
         """Why a run waiting for its claim to travel must not start after all (T-2tsmh)."""
         if self._stopping.is_set():
             return 'the dashboard server is stopping'
+        roles = store.roles(workspace)
+        if role in roles:
+            return None
         if role == 'refine':
-            return None if store.refining(workspace) else 'Backlog refinement was switched off'
-        return None if store.switched_on(workspace) else 'the Dispatcher was switched off'
+            return 'Backlog refinement was switched off'
+        if not roles:
+            return 'the Dispatcher was switched off'
+        return {'review': 'reviews were switched off',
+                'work': 'work on Tasks was switched off'}.get(role, f'its role ({role}) was switched off')
 
 
 _PASSED = object()  # a Task the pass went past, unlike None, which ends the pass

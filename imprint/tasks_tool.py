@@ -88,16 +88,27 @@ def renew_now() -> int:
 
 def start_renewing(interval: float = 60) -> None:
     """Renew this session's leases now and then every ``interval`` seconds,
-    for as long as the process runs."""
+    for as long as the process runs, and prepare its notices again within
+    ``POKE_SECONDS`` of a poke (ADR 0240)."""
     import threading
 
     def loop():
+        renewed = None
         while True:
+            try:  # The person's messages go to Claude Code's inbox first, when it has one (ADR 0245).
+                from . import agent_messages
+                agent_messages.by_inbox(session())
+            except Exception:  # The notice path still tells them.
+                pass
             try:
-                renew_now()
+                if renewed is None or time.monotonic() - renewed >= interval:
+                    renewed = time.monotonic()
+                    renew_now()
+                elif poked():
+                    refresh_prompt_notices()
             except Exception:  # A busy or missing store must not end the renewals.
                 pass
-            time.sleep(interval)
+            time.sleep(min(POKE_SECONDS, interval))
     threading.Thread(target=loop, name='imprint-task-leases', daemon=True).start()
 
 
@@ -150,116 +161,133 @@ def _pending(me: dict, workspace: str | None) -> tuple[list[str], list[str]]:
     return keys, lines
 
 
+def _board_section(me: dict, workspace: str | None):
+    """The Board's part of a notice (ADRs 0212, 0240); nothing on a
+    workspace without a Board."""
+    from . import notices as registry
+    if not board_exists(workspace or ''):
+        return None
+    keys, lines = _pending(me, workspace)
+    return registry.Section('From the Imprint Board:', keys, lines,
+                            more='More waits on the Imprint Board: tasks(action="inbox").') if keys else None
+
+
+def _board_settle(keys: list[str], session: str, via: str, at: float, *, workspace: str | None = None) -> list[str]:
+    return tasks.take_unseen(session, keys, workspace=workspace)
+
+
+def _register() -> None:
+    from . import notices as registry
+    registry.register_provider('board', _board_section)
+    for prefix in BOARD_KEYS:
+        registry.register_settler(prefix, _board_settle)
+
+
+# The prefixes of what the Board tells a session: claims it lost, comments, Stalling claims.
+BOARD_KEYS = ('lost', 'notified', 'stalling')
+_register()
+
+
 def notices(workspace: str | None = None, client: str | None = None) -> str:
-    """What this session should hear on its next reply, each thing once:
-    claims it lost, new comments addressed to it, and its claims that are
-    Stalling. What its prompt file held, unless the prompt hook took it
-    first, is told here instead."""
+    """What this session should hear on its next reply, each thing once,
+    from every source in the registry (ADR 0240): claims it lost, new
+    comments addressed to it, its Stalling claims, other sessions'
+    messages. What its notice file held, unless a hook printed it first,
+    is told here instead."""
+    from . import notices as registry
     me = actor(client, workspace or '')
     workspace = workspace or None
     _settle_prompt_file(me['session'], workspace)
-    keys, lines = _pending(me, workspace)
+    keys, text = registry.gather(me, workspace)
     if not keys:
         return ''
-    told = set(tasks.take_unseen(me['session'], keys, workspace=workspace))
-    if not told:  # Another reply told it meanwhile.
-        return ''
-    return '\n'.join(lines)
+    if not registry.settle(keys, me['session'], 'reply', workspace=workspace):
+        return ''  # Another reply or a hook told it meanwhile.
+    return text
 
 
-# ── Claude Code's prompt hook (ADR 0212) ─────────────────────────
+# ── Claude Code's hooks (ADRs 0212, 0240) ────────────────────────
 #
-# Claude Code runs a hook on each prompt, before the model reads it; a shell
-# script (prompt_notices.sh) prints `<conversation>.json` from this folder
-# and removes it, without starting Python. This server keeps the file
-# current on each renewal tick. `<conversation>.keys` holds what the file
-# says; a keys file whose notice file is gone means the hook took it.
+# After each tool call and on each prompt, Claude Code runs a shell script
+# (prompt_notices.sh) that prints `<conversation>.notice` from
+# data/prompt-notices as the hook's reply, without starting Python. This
+# server keeps the file current on each renewal and when poked
+# (imprint/notices.py).
 
-PROMPT_DIR = 'prompt-notices'
-_CONVERSATION_ID = re.compile(r'[A-Za-z0-9-]{8,128}')
-
-
-def _prompt_paths(board_session: str):
-    kind, _, conversation = board_session.partition(':')
-    if kind != 'conversation' or not _CONVERSATION_ID.fullmatch(conversation):
-        return None
-    from . import config
-    folder = Path(config.get_data_dir()) / PROMPT_DIR
-    return folder, folder / f'{conversation}.json', folder / f'{conversation}.keys'
+POKE_SECONDS = 2.0
+_refreshed = {'at': 0.0}
 
 
 def _settle_prompt_file(board_session: str, workspace: str | None) -> None:
-    """Take back the prompt file, or, if the hook printed it, mark told what
-    it said."""
-    paths = _prompt_paths(board_session)
-    if paths is None:
+    """Take back the notice file, or, if a hook printed it, mark told what
+    it said, by the hook's path and when."""
+    from . import notices as registry
+    found = registry.files(board_session)
+    if found is None:
         return
-    _, notice, keys = paths
-    taken = notice.with_name(f'{notice.name}.{os.getpid()}.back')
-    try:
-        os.replace(notice, taken)
-        taken.unlink(missing_ok=True)
-        printed = False
-    except FileNotFoundError:
-        printed = True
-    except OSError:  # Windows: the hook has it open this moment; settle it next time.
-        return
-    if printed and keys.exists():
-        try:
-            said = json.loads(keys.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            said = []
-        if isinstance(said, list):
-            tasks.take_unseen(board_session, [key for key in said if isinstance(key, str)], workspace=workspace)
-    keys.unlink(missing_ok=True)
-
-
-PROMPT_FILE_DAYS = 1
-_swept = {'at': 0.0}
-
-
-def _sweep(folder: Path) -> None:
-    """Remove, hourly, what conversations that ended left in the folder."""
-    now = time.time()
-    if now - _swept['at'] < 3600 or not folder.is_dir():
-        return
-    _swept['at'] = now
-    for path in folder.iterdir():
-        try:
-            if now - path.stat().st_mtime > PROMPT_FILE_DAYS * 86400:
-                path.unlink()
-        except OSError:
-            pass
-
-
-def _write(path: Path, text: str) -> None:
-    temporary = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-    temporary.write_text(text, encoding='utf-8')
-    os.replace(temporary, path)
+    said, via, at = registry.take_back(found)
+    if said:
+        registry.settle(said, board_session, via or 'prompt', at, workspace=workspace)
 
 
 def refresh_prompt_notices(workspace: str | None = None, client: str | None = None) -> None:
-    """Prepare what this conversation's next prompt should carry, for the
-    prompt hook to print: the notice file first, then its keys, so a keys
-    file never claims a notice that was not there to print."""
-    paths = _prompt_paths(session())
-    if paths is None:
+    """Prepare what this conversation's hooks should print next: the notice
+    file first, then its keys, so a keys file never claims a notice that
+    was not there to print."""
+    from . import notices as registry
+    _refreshed['at'] = time.time()
+    found = registry.files(session())
+    if found is None:
         return
-    folder, notice, keys_file = paths
-    _sweep(folder)
-    if not board_exists(workspace or ''):
-        return
+    registry.sweep(found.folder)
+    # Not only the Board speaks: the person's messages reach sessions on any workspace (ADR 0245).
     me = actor(client, workspace or '')
     workspace = workspace or None
     _settle_prompt_file(me['session'], workspace)
-    keys, lines = _pending(me, workspace)
-    if not keys:
-        return
-    folder.mkdir(parents=True, exist_ok=True)
-    context = 'From the Imprint Board:\n' + '\n'.join(lines)
-    _write(notice, json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit',
-                                                      'additionalContext': context}}))
-    _write(keys_file, json.dumps(keys))
+    keys, text = registry.gather(me, workspace)
+    if keys:
+        registry.write(found, keys, text)
+
+
+def poked() -> bool:
+    """Whether a comment or a message for this conversation arrived since the
+    notice file was last prepared (its ``.poke`` is newer)."""
+    from . import notices as registry
+    found = registry.files(session())
+    if found is None:
+        return False
+    try:
+        return found.poke.stat().st_mtime > _refreshed['at']
+    except OSError:
+        return False
+
+
+def persons_comments(task: str, board_session: str, workspace: str | None) -> str:
+    """The person's comments on ``task`` this session has not been told or
+    read, whole, newest kept within the notice cap, marked told (ADR 0240):
+    what a new holder must hear first. '' when there are none."""
+    from . import notices as registry
+    items = [e for e in tasks.history(task, workspace=workspace)
+             if e['kind'] == 'comment' and e['actor'] == 'user' and e['data'].get('text')]
+    if not items:
+        return ''
+    told = set(tasks.unseen(board_session, [f"notified:{e['id']}" for e in items], workspace=workspace))
+    read = set(tasks.unseen(board_session, [f"read:{e['id']}" for e in items], workspace=workspace))
+    items = [e for e in items if f"notified:{e['id']}" in told and f"read:{e['id']}" in read]
+    shown, used = [], 0
+    for event in reversed(items):  # the newest first, within the cap
+        line = f"- {_when(event['recorded_at'])}: {event['data']['text']}"
+        if used + len(line) > registry.CAP and shown:
+            break
+        shown.insert(0, (event, line))
+        used += len(line) + 1
+    if not shown:
+        return ''
+    tasks.take_unseen(board_session, [f"notified:{e['id']}" for e, _ in shown], workspace=workspace)
+    earlier = len(items) - len(shown)
+    return ("From the person on this Task, which outranks your plan: act on it and reply on the Task before going on."
+            + (f' ({earlier} earlier: tasks(action="get"))' if earlier else '') + '\n'
+            + '\n'.join(line for _, line in shown) + '\n')
 
 
 def inbox_text(items: list[dict]) -> str:
@@ -284,7 +312,7 @@ def session_start(cwd: str, workspace: str, conversation: str | None, project_na
         project_name = derive_project(cwd) if cwd else ''
     if not project_name:
         return ''
-    states = tasks.listing(project=project_name, workspace=workspace)
+    states = [s for s in tasks.listing(project=project_name, workspace=workspace) if s['kind'] != 'feature']
     if not states:
         return ''
     open_ones = [s for s in states if s['status'] == 'ready' or s.get('stale')]
@@ -345,6 +373,10 @@ def line(state: dict) -> str:
     """One Task on one line: id, priority, title, project, tags, assignees and
     what holds it up."""
     text = f"{state['id']} {state['priority']} {state['title']} · {state['project']}"
+    progress = state.get('progress') if state.get('kind') == 'feature' else None
+    if progress is not None:
+        text += (f" (Feature, {STATUS_LABELS[state['status']]}: {progress['done']} of {progress['total']} done"
+                 f"{', ' + str(progress['working']) + ' in progress' if progress['working'] else ''})")
     if state.get('tags'):
         text += ' ' + ' '.join(f'#{tag}' for tag in state['tags'])
     if state.get('assignees'):
@@ -365,6 +397,8 @@ def detail(state: dict) -> str:
              f"Status: {STATUS_LABELS[state['status']]} · Priority: {state['priority']} · Project: {state['project']}"]
     if state.get('feature'):
         lines.append(f"Feature: {state['feature']} {state.get('feature_title') or ''}".rstrip())
+    if state.get('kind') == 'feature':
+        lines.append('A Feature: its status follows its Tasks' + ('' if state.get('tasks') else ', and it has none yet'))
     if state.get('tasks'):
         lines.append('Tasks: ' + ', '.join(state['tasks']))
     if state.get('tags'):
@@ -419,7 +453,7 @@ def detail(state: dict) -> str:
 def board_text(board: dict, project: str | None = None) -> str:
     total = sum(len(column) for column in board['columns'].values())
     scope = f" (project {project})" if project else ''
-    if not total:
+    if not total and not board.get('features'):
         return (f"No tasks yet on workspace {board['workspace']}'s Board{scope}. "
                 'Create one with task_edit(action="create", title="...").')
     lines = [f"Board of workspace {board['workspace']}{scope}: {total} tasks"]
@@ -428,6 +462,13 @@ def board_text(board: dict, project: str | None = None) -> str:
         lines.extend(f'- {line(state)}' for state in column[:COLUMN_LINES])
         if len(column) > COLUMN_LINES:
             lines.append(f'- and {len(column) - COLUMN_LINES} more: tasks(action="list", status="{status}")')
+    features = [f for f in board.get('features', []) if f['status'] not in ('done', 'cancelled')]
+    if features:
+        # A Feature's status follows its Tasks (ADR 0242): listed apart, with how far it is.
+        lines.append(f'Features ({len(features)})')
+        lines.extend(f'- {line(state)}' for state in features[:COLUMN_LINES])
+        if len(features) > COLUMN_LINES:
+            lines.append(f'- and {len(features) - COLUMN_LINES} more: tasks(action="progress")')
     return '\n'.join(lines)
 
 
@@ -594,8 +635,8 @@ def _dispatched(actor: dict, workspace: str) -> bool:
 
 
 def create(*, title: str, project: str, description: str = '', status: str = '', priority: str = '',
-           acceptance=None, tags=None, assignees=None, feature: str = '', blockers=None, actor: dict,
-           workspace: str = '') -> str:
+           acceptance=None, tags=None, assignees=None, feature: str = '', blockers=None, kind: str = '',
+           actor: dict, workspace: str = '') -> str:
     note = ''
     if status and tasks.status_ref(status) == 'ready' and _dispatched(actor, workspace):
         # Dispatched work cannot feed itself: the person readies what a Dispatched session finds.
@@ -603,13 +644,15 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
     made = tasks.create(title, project=project, description=description or '',
                         status=tasks.status_ref(status) if status else 'backlog', priority=priority or 'P2',
                         acceptance=acceptance or (), tags=tags or (), assignees=assignees or (),
-                        feature=feature or None, blockers=blockers or (), actor=actor, workspace=workspace or None)
+                        feature=feature or None, blockers=blockers or (), kind=kind or 'task', actor=actor,
+                        workspace=workspace or None)
     return f"{note}Created {made['id']}.\n{detail(made)}"
 
 
 def change(action: str, task: str, *, actor: dict, workspace: str = '', title=None, description=None,
            project=None, status='', priority=None, position=None, acceptance=None, feature=None,
-           add=None, remove=None, text='', token='', branch='', commit='', files=None, next_step='', to=None) -> str:
+           add=None, remove=None, text='', token='', branch='', commit='', files=None, next_step='', to=None,
+           kind=None) -> str:
     """Every task_edit action but create, on one existing Task."""
     if not task:
         raise ValueError('Name the task: task="T-…"')
@@ -618,12 +661,13 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
         actor, told = _named(actor, workspace)
         claimed = tasks.claim(task, actor=actor, token=token or None, workspace=workspace or None)
         state = claimed['task']
+        said = persons_comments(state['id'], actor['session'], workspace or None)
         if not claimed['token']:
-            return f"{told}You already hold {state['id']}.\n{detail(state)}"
+            return f"{told}You already hold {state['id']}.\n{said}{detail(state)}"
         return (f"{told}Claimed {state['id']}. Your claim token: {claimed['token']}\n"
                 'Keep the token in this conversation, not on the Board; if your session restarts, take the '
                 f'claim back with task_edit(action="claim", task="{state["id"]}", token="…"). Record a '
-                'checkpoint at each step and at least every 30 minutes.\n' + detail(state))
+                'checkpoint at each step and at least every 30 minutes.\n' + said + detail(state))
     if action == 'comment':
         actor, told = _named(actor, workspace)
         state = tasks.comment(task, text, to=to or (), **{**where, 'actor': actor})
@@ -635,7 +679,8 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
         state = tasks.release(task, status=tasks.status_ref(status) if status else None, **where)
     elif action == 'edit':
         fields = {k: v for k, v in {'title': title, 'description': description, 'project': project,
-                                    'priority': priority, 'acceptance': acceptance, 'position': position}.items()
+                                    'priority': priority, 'acceptance': acceptance, 'position': position,
+                                    'kind': kind or None}.items()
                   if v is not None}
         state = tasks.edit(task, **fields, **where)
     elif action == 'append':

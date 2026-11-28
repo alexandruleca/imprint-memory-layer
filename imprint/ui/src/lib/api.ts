@@ -1221,6 +1221,8 @@ export type LiveActivity = {
   label: string; detail: string; since: number;
   /** A call without a result for a minute: it may be waiting for approval. */
   long: boolean;
+  /** When it needs the person's answer (ADR 0246): by which rule, what it asks, its choices and where to answer. */
+  rule?: "choice" | "permission" | "question"; question?: string | null; options?: string[]; hint?: string;
 };
 export type LiveAction = { kind: LiveActivity["kind"]; label: string; detail: string; at: number | null; running: boolean };
 export type LiveTokens = {
@@ -1231,17 +1233,51 @@ export type LiveTokens = {
 export type LiveAgent = {
   id: string; board_session: string | null; name: string | null; client: string; client_version: string | null;
   model: string | null; directory: string | null; project: string; workspace: string | null; pid: number;
-  started_at: number; last_seen: number; state: "working" | "waiting" | "idle"; activity: LiveActivity;
+  started_at: number; last_seen: number; state: "needs_answer" | "working" | "waiting" | "idle"; activity: LiveActivity;
+  /** What it asks the person, while it needs their answer (ADR 0246). */
+  question?: string | null; since?: number | null;
   task: { id: string; title: string; status: TaskStatus; role: "working" | "reviewing" | "taking-over" | "refining";
     stalling: boolean; next: string | null; checkpoint_at: number | null } | null;
   dispatched: { run: string; role: string | null } | null;
   actions: LiveAction[]; tokens: LiveTokens | null; transcript: boolean; last_call_at: number | null;
+  /** The person's last messages to it, oldest first (ADR 0245). */
+  messages?: AgentMessage[];
 };
+/** One of the person's messages to an agent session, and how far it got (ADR 0245). */
+export type AgentMessage = {
+  id: string; text: string; sent_at: number; state: "waiting" | "delivered" | "held" | "refused" | "failed";
+  /** How it was told: on an Imprint tool reply, after a tool call, on a prompt, or through Claude Code's inbox. */
+  via: "reply" | "tool" | "prompt" | "inbox" | null; delivered_at: number | null; note: string | null; task: string | null;
+  seen_at?: number | null;
+};
+/** Send the person's message to a running agent session on this device. */
+export function sendAgentMessage(sessionId: string, text: string) {
+  return fetchAPI<{ message: AgentMessage }>(`/api/agents/${encodeURIComponent(sessionId)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
+}
+export function getAgentMessages(sessionId: string) {
+  return fetchAPI<{ messages: AgentMessage[] }>(`/api/agents/${encodeURIComponent(sessionId)}/messages`);
+}
+/** One part of a session's conversation, read from its transcript (ADR 0244). */
+export type ConversationEntry = {
+  kind: "prompt" | "reply" | "tool" | "result" | "context"; id: string; at: number | null;
+  text?: string; call?: string; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
+};
+export type ConversationPart = {
+  client: "claude" | "codex" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
+  messages: AgentMessage[]; transcript: boolean;
+};
+/** A running session's conversation: its end, an earlier part (`before`), or what was written since `after`. */
+export function getConversation(sessionId: string, at: { after?: number; before?: number } = {}) {
+  const qs = new URLSearchParams();
+  if (at.after !== undefined) qs.set("after", String(at.after));
+  if (at.before !== undefined) qs.set("before", String(at.before));
+  return fetchAPI<ConversationPart>(`/api/agents/${encodeURIComponent(sessionId)}/conversation${qs.size ? `?${qs}` : ""}`);
+}
 export type LiveOther = { name: string | null; client: string | null; device: string | null; task: string; title: string;
   project: string; status: TaskStatus; next: string | null; progress_at: number | null; stalling: boolean };
 export type LiveReport = {
   now: number; device: string; agents: LiveAgent[]; others: LiveOther[];
-  counts: { working: number; waiting: number; idle: number; others: number };
+  counts: { needs_answer?: number; working: number; waiting: number; idle: number; others: number };
   today: { client: string; new_input: number; cached_input: number; output: number }[];
 };
 
@@ -1283,6 +1319,8 @@ export type TaskComment = { id: string; text: string; to: string[]; by: TaskPers
 export type TaskCheckpoint = { text: string; next?: string; branch?: string; commit?: string; files?: string[]; by: TaskPerson; at: number };
 export type BoardTask = {
   id: string; title: string; description: string; project: string; status: TaskStatus; priority: TaskPriority;
+  /** A Feature groups Tasks, and its status follows theirs (ADR 0242). */
+  kind: "task" | "feature";
   position: number | null; acceptance: string[]; tags: string[]; assignees: string[];
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
   /** The Tasks that wait on this one. */
@@ -1320,16 +1358,40 @@ export type TaskDetails = { task: BoardTask; history: TaskEvent[]; handoff: Task
   /** Its Feature, the Feature's Tasks, the Tasks it waits on and those waiting on it, by id. */
   related?: Record<string, RelatedTask> };
 export type NewTask = { title: string; project: string; description?: string; status?: "backlog" | "ready"; priority?: TaskPriority;
-  acceptance?: string[]; tags?: string[]; assignees?: string[]; feature?: string };
+  acceptance?: string[]; tags?: string[]; assignees?: string[]; feature?: string; kind?: "task" | "feature" };
+/** A Feature, how far it is, and its Tasks in the order they can be worked in. */
+export type FeatureEntry = { feature: BoardTask; summary: ProgressEntry; tasks: BoardTask[] };
+export type FeaturesData = { workspace: string; features: FeatureEntry[] };
 export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assignees" | "link" | "block" | "unblock" | "release";
 /** Comments to the user from every workspace (each names its own), and the Tasks in Review on the workspace on show. */
 export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: string; title: string; workspace?: string })[]; review: BoardTask[] };
+
+/** One thing waiting for the person, with its reason (ADR 0241). */
+export type NeedsYouRow = {
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "dispatcher" | "answer";
+  id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
+};
+export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
+export function getNeedsYou() {
+  return fetchAPI<NeedsYouList>("/api/tasks/needs-you");
+}
+/** Dismiss one row: a comment is read; another row hides until its Task changes. */
+export function dismissNeedsYou(row: Pick<NeedsYouRow, "id" | "workspace">) {
+  return fetchAPI<{ dismissed: boolean }>("/api/tasks/needs-you/dismiss", { method: "POST", body: JSON.stringify({ id: row.id, workspace: row.workspace }) });
+}
 
 /** The workspace's Board by status, filtered, with what every filter offers. */
 export function getBoard(filters: BoardFilters = {}) {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(filters)) if (value) qs.set(key, String(value));
   return fetchAPI<BoardData>(`/api/tasks/board${qs.size ? `?${qs}` : ""}`);
+}
+/** Every Feature with its Tasks; those that ended over 14 days ago only with `archived`. */
+export function getFeatures(filters: { project?: string; archived?: boolean } = {}) {
+  const qs = new URLSearchParams();
+  if (filters.project) qs.set("project", filters.project);
+  if (filters.archived) qs.set("archived", "true");
+  return fetchAPI<FeaturesData>(`/api/tasks/features${qs.size ? `?${qs}` : ""}`);
 }
 export function getTask(id: string) {
   return fetchAPI<TaskDetails>(`/api/tasks/${encodeURIComponent(id)}`);
@@ -1358,32 +1420,39 @@ export function setAutonomy(value: Autonomy) {
 export type DispatchRun = {
   id: string; workspace: string; task: string; title: string; project: string; client: string; role: string;
   pid: number | null; worktree: string | null; branch: string | null; base: string | null; started_at: number;
-  ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | null; detail: string | null;
+  ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "conflict" | null; detail: string | null;
 };
+/** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
+export type DispatchRole = "work" | "review" | "refine" | "deploy";
 /** This device's Dispatcher for the active workspace: the Board's strip. */
 export type DispatchStatus = {
   workspace: string; on: boolean; server: boolean; autonomy: Autonomy; running: DispatchRun[]; recent: DispatchRun[];
-  /** Whether Backlog refinement is on for this device (ADR 0230): its own switch, off by default. */
+  /** The roles on for this device (ADR 0237); `on` is true when any is. An older API answers without them. */
+  roles?: DispatchRole[];
+  /** Whether the Refine role, Backlog refinement, is on for this device (ADR 0230). */
   refine: boolean;
   /** Why it starts nothing now although it is on, such as the daily limit. */
   held: string | null;
+  /** Sessions started today against `dispatch.daily_limit`, and `dispatch.concurrency`; an older API omits it. */
+  limits?: { today: number; daily: number; concurrency: number };
   /** The clients the person unticked (dispatch.excluded_clients), also those this device cannot start right now. */
   excluded?: string[];
-  next: { id: string; title: string; project: string; client: string; role: "work" | "review" | "refine" }[];
+  next: { id: string; title: string; project: string; client: string; role: DispatchRole }[];
   /** The clients it can start here (ADR 0222): available ones with a version, the rest with the reason. */
   clients: { client: string; label: string; available: boolean; version: string | null; reason: string | null;
     allowed: boolean; default: boolean;
     /** The WSL distribution it was found in, or null for this system. */
     where: string | null }[];
-  /** Other paired devices whose Dispatcher is on for this workspace. */
-  devices: { device: string; name: string; on: boolean; at: number }[];
+  /** Other paired devices whose Dispatcher is on for this workspace, with the roles each announced. */
+  devices: { device: string; name: string; on: boolean; roles?: string[]; at: number }[];
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */
 export function getDispatch(refresh = false) {
   return fetchAPI<DispatchStatus>(`/api/tasks/dispatch${refresh ? "?refresh=true" : ""}`);
 }
-/** Switch this device's Dispatcher, or its Backlog refinement, for the active workspace; the person's choice only. */
-export function setDispatch(change: { on?: boolean; refine?: boolean }) {
+/** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), or the older
+ * on/refine switches; the person's choice only. */
+export function setDispatch(change: { roles?: DispatchRole[]; on?: boolean; refine?: boolean }) {
   return fetchAPI<DispatchStatus>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });
 }
 export function stopDispatched(id: string) {

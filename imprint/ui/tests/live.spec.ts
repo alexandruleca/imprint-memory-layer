@@ -20,7 +20,8 @@ function agent(over: Record<string, unknown>) {
 
 const report = (agents: { state: unknown }[], others: unknown[] = []) => ({
   now, device: 'device-a', agents, others,
-  counts: { working: agents.filter(a => a.state === 'working').length, waiting: agents.filter(a => a.state === 'waiting').length,
+  counts: { needs_answer: agents.filter(a => a.state === 'needs_answer').length,
+    working: agents.filter(a => a.state === 'working').length, waiting: agents.filter(a => a.state === 'waiting').length,
     idle: agents.filter(a => a.state === 'idle').length, others: others.length },
   today: [{ client: 'claude-code', new_input: 1_000_000, cached_input: 19_000_000, output: 100_000 }],
 });
@@ -49,6 +50,16 @@ async function mockLive(page: Page, data = report(agents(), [{ name: 'anvil', cl
   await page.route(/\/api\/agents\?/, route => route.fulfill({ json: { running: [session], sessions: [], next: null, total: 0,
     clients: [{ client: 'claude-code', sessions: 1, connected: 1, calls: 3, errors: 0, last_seen: now }] } }));
   await page.route('**/api/agents/w1/calls**', route => route.fulfill({ json: { session, calls: [] } }));
+  // The person's messages to a session (ADR 0245).
+  await page.route(/\/api\/agents\/[^/]+\/messages$/, route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const body = request.postData() ? JSON.parse(request.postData()!) : null;
+    asked.push({ method: request.method(), path: url.pathname, body });
+    if (request.method() !== 'POST') return route.fulfill({ json: { messages: [] } });
+    return route.fulfill({ json: { message: { id: 'm1', text: body.text, sent_at: now, state: 'waiting', via: null, delivered_at: null,
+      note: null, task: url.pathname.includes('/w1/') ? 'T-aaaa1' : null } } });
+  });
   await page.route('**/api/tasks/**', route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -102,12 +113,17 @@ test('Live opens a Task, a History entry, messages an agent and stops only a Dis
   const working = page.locator('li[data-agent="w1"]');
   await expect(working.getByRole('button', { name: 'Stop' })).toHaveCount(0);
   await page.getByRole('button', { name: '1 idle for over 30 minutes' }).click();
-  await expect(page.locator('li[data-agent="i1"]').getByRole('button', { name: 'Message' })).toBeDisabled();
   await working.getByRole('button', { name: 'Message' }).click();
   await working.getByLabel('Message to grimforge').fill('Use the new tax table');
   await working.getByRole('button', { name: 'Send' }).click();
-  await expect(page.getByText('Sent to grimforge on T-aaaa1')).toBeVisible();
-  expect(asked.find(a => a.path === '/api/tasks/T-aaaa1/comment')?.body).toEqual({ text: 'Use the new tax table', to: ['grimforge'] });
+  await expect(page.getByText('Sent to grimforge')).toBeVisible();
+  expect(asked.find(a => a.path === '/api/agents/w1/messages' && a.method === 'POST')?.body).toEqual({ text: 'Use the new tax table' });
+  // An agent without a Task is messaged too (ADR 0245).
+  const idle = page.locator('li[data-agent="i1"]');
+  await idle.getByRole('button', { name: 'Message' }).click();
+  await idle.getByLabel('Message to the agent').fill('Are you still there?');
+  await idle.getByRole('button', { name: 'Send' }).click();
+  expect(asked.find(a => a.path === '/api/agents/i1/messages' && a.method === 'POST')?.body).toEqual({ text: 'Are you still there?' });
   const reviewing = page.locator('li[data-agent="q1"]');
   await reviewing.getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Stop' }).click();
@@ -150,3 +166,98 @@ test('Live says when nothing runs and fits a phone in the dark', async ({ page }
   await page.reload();
   await expect(page.getByText('No agents are running on this device.')).toBeVisible();
 });
+
+test("a card shows the person's last messages and how far each got (ADR 0245)", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const list: { state: unknown; [key: string]: unknown }[] = agents();
+  list[0] = { ...list[0], messages: [
+    { id: 'm1', text: 'Use the new tax table', sent_at: now - 120, state: 'delivered', via: 'tool', delivered_at: now - 100, note: null, task: 'T-aaaa1' },
+    { id: 'm2', text: 'Then run the tests', sent_at: now - 30, state: 'waiting', via: null, delivered_at: null, note: null, task: null },
+  ] };
+  await mockLive(page, report(list));
+  await page.goto('/agents/#live');
+  const sent = page.locator('li[data-agent="w1"]').getByRole('list', { name: 'Your messages' });
+  await expect(sent.getByRole('listitem')).toHaveCount(2);
+  await expect(sent.getByRole('listitem').first()).toContainText('Told after its next tool call');
+  await expect(sent.getByRole('listitem').first()).toContainText('also on T-aaaa1');
+  await expect(sent.getByRole('listitem').last()).toContainText('Waiting for its next Imprint call');
+});
+
+test('an agent that needs your answer comes first and says what it asks (ADR 0246)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const list: { state: unknown; [key: string]: unknown }[] = agents();
+  list.push(agent({ id: 'n1', name: 'anvil', state: 'needs_answer', question: 'Which database should it use?', since: now - 50,
+    activity: { kind: 'asking', label: 'Asks you to choose', detail: '', since: now - 50, long: false, rule: 'choice',
+      question: 'Which database should it use?', options: ['Postgres', 'SQLite'], hint: 'Answer it in its terminal' } }));
+  list.push(agent({ id: 'n2', name: 'quartz', state: 'needs_answer', question: 'Should I also update the docs?', since: now - 20,
+    activity: { kind: 'asking', label: 'Asked you something', detail: '', since: now - 20, long: false, rule: 'question',
+      question: 'Should I also update the docs?', options: [], hint: 'Asked you something' } }));
+  await mockLive(page, report(list));
+  await page.goto('/agents/#live');
+  await expect(page.getByRole('group', { name: 'Agents right now' })).toContainText('2 need your answer');
+  const shop = page.getByRole('region', { name: /^shop,/ });
+  await expect(shop.locator('li[data-agent]').first()).toHaveAttribute('data-agent', /^n[12]$/);
+  const choosing = page.locator('li[data-agent="n1"]').getByTestId('needs-answer');
+  await expect(choosing).toContainText('Which database should it use?');
+  await expect(choosing.getByRole('list', { name: 'Its choices' }).getByRole('listitem')).toHaveText(['Postgres', 'SQLite']);
+  await expect(choosing).toContainText('Answer it in its terminal.');
+  const asked = page.locator('li[data-agent="n2"]').getByTestId('needs-answer');
+  await expect(asked).toContainText('Should I also update the docs?');
+  await expect(asked).toContainText('Answer it in its terminal, or send it a message.');
+});
+
+// The conversation panel (ADR 0244): the whole trail from the transcript, tool
+// calls folded, the person's messages with how far each got, and a box to send.
+async function mockConversation(page: Page) {
+  let polls = 0;
+  const entries = [
+    { kind: 'prompt', id: '0:p', at: now - 300, text: 'Fix the tax rounding' },
+    { kind: 'reply', id: '100:0', at: now - 290, text: 'Running the **tests** first.' },
+    { kind: 'tool', id: '100:c1', at: now - 289, call: 'c1', tool: 'Bash', label: 'Testing', detail: 'pytest -q', input: '{"command": "pytest -q"}' },
+    { kind: 'result', id: '200:c1', at: now - 280, call: 'c1', text: '3 passed', error: false },
+    { kind: 'context', id: '300:c', at: now - 200, text: "From the user, sent from Imprint's dashboard:\n- Use the new tax table", origin: 'peer' },
+  ];
+  const messages = [{ id: 'm1', text: 'Use the new tax table', sent_at: now - 210, state: 'delivered', via: 'inbox', delivered_at: now - 205,
+    note: null, task: 'T-aaaa1', seen_at: now - 200 }];
+  await page.route(/\/api\/agents\/w1\/conversation/, route => {
+    const after = new URL(route.request().url()).searchParams.get('after');
+    if (after === null) {
+      return route.fulfill({ json: { client: 'claude', entries, start: 0, next: 400, size: 400, more_before: false, messages, transcript: true } });
+    }
+    polls += 1;
+    const fresh = polls === 1 ? [{ kind: 'reply', id: '400:0', at: now - 5, text: 'Switched to the new table.' }] : [];
+    return route.fulfill({ json: { client: 'claude', entries: fresh, start: Number(after), next: 500, size: 500, more_before: false,
+      messages, transcript: true } });
+  });
+}
+
+for (const [mode, width] of [['advanced', 1280], ['simple', 390]] as const) {
+  test(`${mode} at ${width}px: the conversation panel shows the whole trail and sends a message (ADR 0244)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await base(page, { mode, tutorials: false });
+    const asked = await mockLive(page);
+    await mockConversation(page);
+    await page.goto('/agents/#live');
+    await page.locator('li[data-agent="w1"]').getByRole('button', { name: 'Conversation' }).click();
+    const panel = page.getByRole('dialog', { name: 'grimforge' });
+    const trail = panel.getByRole('log', { name: 'Conversation with grimforge' });
+    await expect(trail.getByRole('article', { name: 'Prompt' })).toContainText('Fix the tax rounding');
+    await expect(trail.getByRole('article', { name: 'Reply' }).first()).toContainText('Running the tests first.');
+    // A tool call is one line until opened, with its result inside.
+    const tool = trail.getByRole('button', { name: /Testing\s*pytest -q/ });
+    await expect(tool).toHaveAttribute('aria-expanded', 'false');
+    await expect(trail.getByText('3 passed')).toHaveCount(0);
+    await tool.click();
+    await expect(trail.getByText('3 passed')).toBeVisible();
+    await expect(trail.getByRole('button', { name: /A message delivered to its inbox/ })).toBeVisible();
+    await expect(trail.getByRole('article', { name: 'Your message' }).getByTestId('message-state'))
+      .toHaveText('Delivered as a peer message · seen · also on T-aaaa1');
+    // What was written since shows while the panel is open.
+    await expect(trail.getByText('Switched to the new table.')).toBeVisible();
+    await panel.getByLabel('Message to grimforge').fill('Then run the linter');
+    await panel.getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => asked.find(a => a.path === '/api/agents/w1/messages' && a.method === 'POST')?.body).toEqual({ text: 'Then run the linter' });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+}

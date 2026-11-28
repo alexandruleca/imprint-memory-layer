@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 import {
   Bot, BookOpen, Brain, Clock, Eye, FlaskConical, Globe, Hammer, Hourglass, KanbanSquare, Library, MessageCircleQuestion,
-  MessageSquare, Moon, PencilLine, RotateCw, Send, Split, Square, Terminal, type LucideIcon,
+  MessageSquare, MessagesSquare, Moon, PencilLine, RotateCw, Send, Split, Square, Terminal, type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -16,13 +16,15 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/components/timestamp";
-import { changeTask, getLive, stopDispatched, type LiveAgent, type LiveReport, type LiveTokens } from "@/lib/api";
+import { getLive, sendAgentMessage, stopDispatched, type AgentMessage, type LiveAgent, type LiveReport, type LiveTokens } from "@/lib/api";
 import { useUiMode } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
-import { clientName, folderName } from "./format";
+import { ConversationPanel } from "./conversation";
+import { clientName, folderName, messageState } from "./format";
 import { ago } from "./board/format";
 import { TaskLink } from "./board/links";
 
@@ -36,10 +38,10 @@ const ACTIVITY_ICONS: Record<string, LucideIcon> = {
   waiting: Hourglass, idle: Moon, other: Bot,
 };
 const STATE_TONE: Record<LiveAgent["state"], string> = {
-  waiting: "bg-amber-500", working: "bg-emerald-500", idle: "bg-muted-foreground/40",
+  needs_answer: "bg-rose-500", waiting: "bg-amber-500", working: "bg-emerald-500", idle: "bg-muted-foreground/40",
 };
-/** Agents waiting for you first, then working, then idle. */
-const STATE_ORDER: Record<LiveAgent["state"], number> = { waiting: 0, working: 1, idle: 2 };
+/** Agents that need your answer first, then those waiting for you, then working, then idle (ADR 0246). */
+const STATE_ORDER: Record<LiveAgent["state"], number> = { needs_answer: 0, waiting: 1, working: 2, idle: 3 };
 const ROLE_LABELS: Record<NonNullable<LiveAgent["task"]>["role"], string> = {
   working: "Working on", reviewing: "Reviewing", "taking-over": "Taking over", refining: "Refining",
 };
@@ -101,6 +103,8 @@ export function LiveView() {
   const { simple } = useUiMode();
   const now = useNow(1000);
   const live = useCached<LiveReport>("agents-live", getLive, { refreshInterval: POLL_MS, persist: false });
+  // The session whose conversation is open in the side panel (ADR 0244).
+  const [talking, setTalking] = useState<string | null>(null);
   if (!live.data) {
     return (
       <div className="space-y-4 px-4 sm:px-8" aria-busy={!live.error}>
@@ -120,6 +124,7 @@ export function LiveView() {
   const data: LiveReport = { ...live.data, agents: live.data.agents ?? [], others: live.data.others ?? [], today: live.data.today ?? [],
     counts: { working: 0, waiting: 0, idle: 0, others: 0, ...(live.data.counts as Partial<LiveReport["counts"]> | undefined) } };
   const projects = [...new Set(data.agents.map((a) => a.project || ""))];
+  const open = talking ? data.agents.find((a) => a.id === talking) ?? null : null;
   return (
     <div className="space-y-5 px-4 pb-10 sm:px-8">
       <Summary data={data} simple={simple} />
@@ -140,7 +145,8 @@ export function LiveView() {
         // Agents idle for over 30 minutes (a client left open) fold away, so those at work come first.
         const quiet = agents.filter((a) => quietFor(a, now));
         const active = agents.filter((a) => !quietFor(a, now));
-        const card = (agent: LiveAgent) => <AgentCard key={agent.id} agent={agent} now={now} simple={simple} onChanged={() => void live.refresh()} />;
+        const card = (agent: LiveAgent) => <AgentCard key={agent.id} agent={agent} now={now} simple={simple} onChanged={() => void live.refresh()}
+          onConversation={() => setTalking(agent.id)} />;
         return (
           <section key={project || "none"} aria-label={`${project || "No project"}, ${agents.length} ${agents.length === 1 ? "agent" : "agents"}`} className="space-y-2">
             <h2 className="flex items-baseline gap-2 text-sm font-semibold">
@@ -160,6 +166,11 @@ export function LiveView() {
         );
       })}
       {data.others.length > 0 && <Others data={data} now={now} />}
+      <Sheet open={!!open} onOpenChange={(o) => { if (!o) setTalking(null); }}>
+        <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+          {open && <ConversationPanel key={open.id} agent={open} now={now} />}
+        </SheetContent>
+      </Sheet>
       <p className="text-xs text-muted-foreground">
         Read from each agent&apos;s own transcript while this page is open; nothing is sent anywhere, and no model is asked. Commands and
         files are shortened and redacted.
@@ -170,6 +181,7 @@ export function LiveView() {
 
 function Summary({ data, simple }: { data: LiveReport; simple: boolean }) {
   const chips: { key: string; count: number; label: string; tone: string }[] = [
+    { key: "needs_answer", count: data.counts.needs_answer ?? 0, label: "need your answer", tone: "text-rose-700 dark:text-rose-300" },
     { key: "waiting", count: data.counts.waiting, label: "waiting for you", tone: "text-amber-700 dark:text-amber-300" },
     { key: "working", count: data.counts.working, label: "working", tone: "text-emerald-700 dark:text-emerald-300" },
     { key: "idle", count: data.counts.idle, label: "idle", tone: "text-muted-foreground" },
@@ -203,7 +215,9 @@ function Summary({ data, simple }: { data: LiveReport; simple: boolean }) {
   );
 }
 
-function AgentCard({ agent, now, simple, onChanged }: { agent: LiveAgent; now: Date; simple: boolean; onChanged: () => void }) {
+function AgentCard({ agent, now, simple, onChanged, onConversation }: {
+  agent: LiveAgent; now: Date; simple: boolean; onChanged: () => void; onConversation: () => void;
+}) {
   const seconds = now.getTime() / 1000;
   const Icon = ACTIVITY_ICONS[agent.activity.kind] ?? Bot;
   const name = agent.name || clientName(agent.client);
@@ -213,7 +227,7 @@ function AgentCard({ agent, now, simple, onChanged }: { agent: LiveAgent; now: D
   return (
     <li data-agent={agent.id} aria-label={`${name}, ${agent.activity.label}`}
       className={cn("flex min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-card p-3.5 shadow-xs transition-opacity",
-        agent.state === "waiting" && "border-amber-500/40", dim && "opacity-60")}>
+        agent.state === "waiting" && "border-amber-500/40", agent.state === "needs_answer" && "border-rose-500/50", dim && "opacity-60")}>
       <div className="flex min-w-0 items-start gap-2">
         <span className={cn("mt-1.5 size-2 shrink-0 rounded-full", STATE_TONE[agent.state], agent.state === "working" && "animate-pulse")} aria-hidden />
         <div className="min-w-0 flex-1">
@@ -228,7 +242,8 @@ function AgentCard({ agent, now, simple, onChanged }: { agent: LiveAgent; now: D
       </div>
 
       <div className={cn("flex min-w-0 items-start gap-2 rounded-lg px-2.5 py-2 text-sm",
-        agent.state === "waiting" ? "bg-amber-500/10" : agent.state === "working" ? "bg-emerald-500/10" : "bg-muted/60")}>
+        agent.state === "needs_answer" ? "bg-rose-500/10" : agent.state === "waiting" ? "bg-amber-500/10"
+          : agent.state === "working" ? "bg-emerald-500/10" : "bg-muted/60")}>
         <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
         <div className="min-w-0 flex-1">
           <p className="font-medium">
@@ -237,8 +252,10 @@ function AgentCard({ agent, now, simple, onChanged }: { agent: LiveAgent; now: D
               {agent.state === "idle" ? ` ${lasting(seconds - agent.activity.since)}` : ` · ${lasting(seconds - agent.activity.since)}`}
             </span>
           </p>
-          {agent.activity.detail && <p className="truncate font-mono text-xs text-muted-foreground" title={agent.activity.detail}>{agent.activity.detail}</p>}
-          {agent.activity.long && <p className="text-xs text-amber-800 dark:text-amber-200">No result for a while: it may be waiting for your approval.</p>}
+          {agent.state === "needs_answer" ? <NeedsAnswer activity={agent.activity} /> : <>
+            {agent.activity.detail && <p className="truncate font-mono text-xs text-muted-foreground" title={agent.activity.detail}>{agent.activity.detail}</p>}
+            {agent.activity.long && <p className="text-xs text-amber-800 dark:text-amber-200">No result for a while: it may be waiting for your approval.</p>}
+          </>}
         </div>
       </div>
 
@@ -287,8 +304,8 @@ function AgentCard({ agent, now, simple, onChanged }: { agent: LiveAgent; now: D
       <div className="mt-auto flex flex-wrap items-center gap-1 border-t border-border pt-2">
         {agent.task && <Button variant="ghost" size="xs" onClick={() => openTask(agent.task!.id)}><KanbanSquare aria-hidden /> Open Task</Button>}
         <Button variant="ghost" size="xs" onClick={() => openHistory(agent.id)}><Clock aria-hidden /> History</Button>
-        <Button variant="ghost" size="xs" disabled={!agent.task} title={agent.task ? undefined : "Messages go on a Task, and it holds none"}
-          onClick={() => setMessaging((m) => !m)} aria-expanded={messaging}>
+        <Button variant="ghost" size="xs" onClick={onConversation}><MessagesSquare aria-hidden /> Conversation</Button>
+        <Button variant="ghost" size="xs" onClick={() => setMessaging((m) => !m)} aria-expanded={messaging}>
           <MessageSquare aria-hidden /> Message
         </Button>
         {agent.dispatched && (
@@ -297,7 +314,8 @@ function AgentCard({ agent, now, simple, onChanged }: { agent: LiveAgent; now: D
           </Button>
         )}
       </div>
-      {messaging && agent.task && (
+      {agent.messages && agent.messages.length > 0 && <SentMessages messages={agent.messages} now={now} />}
+      {messaging && (
         <MessageForm agent={agent} onSent={() => { setMessaging(false); onChanged(); }} onCancel={() => setMessaging(false)} />
       )}
       {agent.dispatched && (
@@ -321,6 +339,22 @@ function AgentCard({ agent, now, simple, onChanged }: { agent: LiveAgent; now: D
         </AlertDialog>
       )}
     </li>
+  );
+}
+
+/** What an agent asks the person, and where to answer (ADR 0246). */
+function NeedsAnswer({ activity }: { activity: LiveAgent["activity"] }) {
+  return (
+    <div className="grid gap-1" data-testid="needs-answer">
+      {activity.question && <p className="text-sm break-words whitespace-pre-wrap">{activity.question}</p>}
+      {activity.options && activity.options.length > 0 && (
+        <ul className="flex flex-wrap gap-1" aria-label="Its choices">
+          {activity.options.map((option) => <li key={option}><Badge variant="outline" className="h-5 font-normal">{option}</Badge></li>)}
+        </ul>
+      )}
+      {activity.rule !== "question" && activity.hint && <p className="text-xs text-rose-800 dark:text-rose-200">{activity.hint}.</p>}
+      {activity.rule === "question" && <p className="text-xs text-muted-foreground">Answer it in its terminal, or send it a message.</p>}
+    </div>
   );
 }
 
@@ -353,25 +387,45 @@ function TokenFigures({ figures }: { figures: LiveTokens }) {
   );
 }
 
+/** The person's last messages to this agent, each with how far it got. */
+function SentMessages({ messages, now }: { messages: AgentMessage[]; now: Date }) {
+  return (
+    <ul className="grid gap-1 border-t border-border pt-2 text-xs" aria-label="Your messages">
+      {messages.map((m) => (
+        <li key={m.id} className="grid gap-0.5">
+          <span className="line-clamp-2 break-words" title={m.text}>{m.text}</span>
+          <span className={cn("text-[11px] text-muted-foreground", m.state !== "delivered" && m.state !== "waiting" && "text-amber-700 dark:text-amber-300")}>
+            {messageState(m)} · {ago(m.delivered_at ?? m.sent_at, now)}{m.task && ` · also on ${m.task}`}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function MessageForm({ agent, onSent, onCancel }: { agent: LiveAgent; onSent: () => void; onCancel: () => void }) {
   const id = useId();
   const [text, setText] = useState("");
-  const to = agent.name ? [agent.name] : ["holder"];
+  const [busy, setBusy] = useState(false);
+  const name = agent.name ?? "the agent";
   return (
     <form className="flex gap-2" onSubmit={async (e) => {
       e.preventDefault();
+      setBusy(true);
       try {
-        await changeTask(agent.task!.id, "comment", { text, to });
-        toast.success(`Sent to ${agent.name ?? "its holder"} on ${agent.task!.id}`);
+        const { message } = await sendAgentMessage(agent.id, text);
+        toast.success(`Sent to ${name}`, { description: message.task ? `Also on ${message.task}. ${messageState(message)}.` : `${messageState(message)}.` });
         onSent();
       } catch (err) {
         toast.error("Not sent", { description: err instanceof Error ? err.message : String(err) });
+      } finally {
+        setBusy(false);
       }
     }}>
-      <label htmlFor={id} className="sr-only">Message to {agent.name ?? "the agent"}</label>
-      <Input id={id} value={text} onChange={(e) => setText(e.target.value)} placeholder={`To ${agent.name ?? "the agent"}, on ${agent.task!.id}`}
+      <label htmlFor={id} className="sr-only">Message to {name}</label>
+      <Input id={id} value={text} onChange={(e) => setText(e.target.value)} placeholder={`To ${name}`} maxLength={4000}
         className="h-8 text-xs" autoFocus onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); onCancel(); } }} />
-      <Button type="submit" size="sm" disabled={!text.trim()}><Send aria-hidden /> Send</Button>
+      <Button type="submit" size="sm" disabled={busy || !text.trim()}><Send aria-hidden /> Send</Button>
     </form>
   );
 }

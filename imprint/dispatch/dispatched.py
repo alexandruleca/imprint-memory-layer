@@ -99,6 +99,48 @@ def _block(text) -> str:
     return '\n'.join([lines[0], *(f'  {line}' if line else '' for line in lines[1:])]) if lines else ''
 
 
+def persons_comments(task: str, workspace: str) -> list[str]:
+    """The person's comments on ``task`` since its last Dispatched run ended,
+    on any paired device, or since it was created; each a prompt line with
+    its time, kept under its bullet, the newest within the notice cap (ADR 0240)."""
+    from ..notices import CAP
+    history = tasks.history(task, workspace=workspace)
+    since = max([e['recorded_at'] for e in history if e['kind'] == 'comment' and e['actor'] == 'system'
+                 and isinstance(e['data'].get('dispatch'), dict)]
+                + [r['ended_at'] for r in store.runs_of(task) if r['ended_at'] and r['workspace'] == workspace]
+                + [0.0])
+    lines = [f"- {time.strftime('%Y-%m-%d %H:%M', time.localtime(e['recorded_at']))}: {_block(e['data']['text'])}"
+             for e in history if e['kind'] == 'comment' and e['actor'] == 'user' and e['recorded_at'] > since
+             and e['data'].get('text')]
+    kept, used = [], 0
+    for line in reversed(lines):
+        if used + len(line) > CAP and kept:
+            break
+        kept.insert(0, line)
+        used += len(line) + 1
+    return kept
+
+
+def _released_at_persons_word(run: dict) -> bool:
+    """Whether this run's session released its claim after a comment from
+    the person, as the skill tells it to on "stop" or "hold" (ADR 0243): a
+    stop, not a failure."""
+    try:
+        history = tasks.history(run['task'], workspace=run['workspace'])
+    except LookupError:
+        return False
+    ours = _our_sessions(run['task'], run['id'], run['workspace'])
+    said = False
+    for event in history:
+        if event['recorded_at'] < run['started_at']:
+            continue
+        if event['kind'] == 'comment' and event['actor'] == 'user':
+            said = True
+        elif event['kind'] == 'released' and said and event['session'] in ours:
+            return True
+    return False
+
+
 def handoff_lines(handoff: dict | None, project: str) -> list[str]:
     """Earlier work on the Task, from its Handoff: where the session continues."""
     if not handoff or not handoff.get('checkpoints'):
@@ -123,7 +165,7 @@ def handoff_lines(handoff: dict | None, project: str) -> list[str]:
 
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
-           note: str = '', handoff: dict | None = None, base: str | None = None) -> str:
+           note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = ()) -> str:
     """The Dispatched session's prompt: the Task, where to work, the claim
     token, its Handoff when it was worked on before, its client's ``note``
     about its own sandbox, and the instructions of ``imprint-dispatch``."""
@@ -149,6 +191,8 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
         *handoff_lines(handoff, state['project']),
+        *(['', "The person's comments on this Task since its last Dispatched run, which outrank the Task and your "
+               'plan: follow them, and reply on the Task.', *said] if said else []),
         *(['', note] if note else []),
         '',
         'Follow these instructions:',
@@ -396,7 +440,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     on_branch = (handoff or {}).get('branch') or ''
     if handoff and handoff.get('commit') and (role == 'review' or on_branch.startswith(worktrees.branch_prefix(state['id']))):
         # A review checks the work where it ends, on whatever branch it was done.
-        from . import git
+        from . import git, guards
+        guards.fetch_work(state['id'], folder, workspace, handoff)  # from the remote, when not here (ADR 0238)
         start_at = handoff['commit'] if git.has_commit(folder['path'], handoff['commit']) else None
     worktree = (worktrees.scratch(folder, state['id']) if role == 'refine'  # read only, no branch (ADR 0230)
                 else worktrees.prepare(folder, state['id'], state['title'], start=start_at))
@@ -458,7 +503,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             base = guards.review_base(state, workspace, folder=folder, tip=worktree['tip']) or \
                 f"the merge base of HEAD and {folder.get('branch') or 'the main branch'}"
         text = prompt(claimed['task'], workspace=workspace, worktree=worktree, token=claimed['token'], role=role,
-                      note=runner.note, handoff=handoff, base=base)
+                      note=runner.note, handoff=handoff, base=base, said=persons_comments(state['id'], workspace))
         _call_off(cancelled)  # the last moment it can be called off
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -505,9 +550,9 @@ class Session:
     records the outcome once it has ended."""
 
     def __init__(self, run: dict, proc: subprocess.Popen | None = None, *, minutes: float | None = None):
-        from ..config_schema import resolve
+        from . import guards
         self.run, self.proc, self.pid = run, proc, run['pid']
-        self.limit = 60 * float(minutes if minutes is not None else resolve('dispatch.session_minutes')[0])
+        self.limit = 60 * float(minutes if minutes is not None else guards.limit('dispatch.session_minutes'))
         self.renewed, self.reason, self.stopped, self.lost = time.monotonic(), None, False, None
         self.checked = time.monotonic()
 
@@ -552,6 +597,8 @@ class Session:
             self.lost = who
             return f'lost its claim to {who} and was stopped', False
         if verdict == claimcheck.RELEASED:
+            if _released_at_persons_word(self.run):
+                return "released its claim at the person's word and was stopped", True
             return 'released its claim without finishing and was stopped', False
         if verdict == claimcheck.ENDED:
             return f'was stopped: {who}', True
@@ -652,6 +699,29 @@ def _lost(run: dict, winner: str, started: bool) -> str:
     return detail
 
 
+def _push(run: dict) -> str:
+    """Push a run's Task branch to the remote its base tracks, never with
+    force, as Imprint and not as the session (ADR 0238); what happened, or
+    '' when there is nowhere to push. A failed push tells the person."""
+    from . import git, guards
+    if not run.get('branch'):
+        return ''
+    folder = folders.resolve(run['project'], run['workspace'])
+    if not folder.get('ok'):
+        return ''
+    remote = guards.remote_of(folder, run.get('base'))
+    if not remote:
+        return ''
+    try:
+        git.push_branch(folder['path'], remote, run['branch'])
+    except git.GitError as error:
+        tasks.comment(run['task'], f"Imprint could not push {run['branch']} to {remote}: {error}. Other devices "
+                      'cannot review or take over this work until the branch is pushed.', to=['user'], actor=SYSTEM,
+                      workspace=run['workspace'])
+        return f"could not push {run['branch']} to {remote}"
+    return f"pushed {run['branch']} to {remote}"
+
+
 def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, stopped: bool = False,
            lost: str | None = None, started: bool = True) -> dict:
     """Record how the run ended. A worker whose Task is in Review succeeded;
@@ -676,6 +746,9 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         outcome, detail = 'stopped', reason or f'ended: {GONE}'
     elif not reason and run['role'] == 'work' and state['status'] == 'review':
         outcome, detail = 'review', 'moved the Task to Review'
+        pushed = _push(run)  # so another device can review it (ADR 0238)
+        if pushed:
+            detail = f'{detail}; {pushed}'
     elif not reason and run['role'] == 'review' and state['status'] in ('done', 'ready'):
         from . import guards
         if state['status'] == 'done':
@@ -696,6 +769,8 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     elif not reason and run['role'] == 'refine':
         outcome, detail = _refinement_ended(run, state, label)
     else:
+        if not stopped and not reason and run['role'] == 'work' and _released_at_persons_word(run):
+            stopped, reason = True, "released its claim at the person's word"
         outcome = 'stopped' if stopped else 'failed'
         detail = reason or (f'ended (exit code {exit_code}) without moving the Task to Review'
                             if run['role'] == 'work' else f'ended (exit code {exit_code}) without deciding the review')
