@@ -65,8 +65,12 @@ In WSL each command is the profile launcher's: `'<home>/.cursor/imprint-wsl' hoo
 **Commands.** Outside Windows, each command is byte for byte the one Claude Code gets for the same action, so Cursor drops Claude Code's copy. On Windows each command uses PowerShell's call operator: `& '<python>' '<hook_entry.py>' <action> '<data>'`. That is the form Copilot's hooks already use ([ADR 0057](0057-copilot-home-as-store-config-and-hook-root.md)).
 
 **One hook per event.** When the payload is Cursor's (it carries `cursor_version`), the `session-start`, `pre-compact` and `stop` actions first claim the event:
-- The claim is a file under the data folder's `.sessions/once`, named by the hash of the session, event, generation and current minute, and created exclusively.
-- The hook that creates the claim acts. A hook that finds it already there prints `{}` and stops.
+- The claim is a file under the data folder's `.sessions/once`, named by the hash of the session, event and generation, and created exclusively.
+- The hook that creates the claim acts. A hook that finds a claim younger than a minute prints `{}` and stops.
+- A claim older than a minute belongs to an earlier occurrence of the event. One example is a resumed session's sessionStart, whose generation id is the conversation id. A hook takes such a claim over: it moves the file to a name of its own, deletes it and creates the claim again, exclusively.
+  - Only one hook can move a given file.
+  - A hook that moves a claim younger than a minute has lost the race to another hook that took the old one over first. It puts the claim back and stops.
+  - On Windows a claim still open in the hook creating it cannot be moved. The hook that tried stops.
 - Claims older than a day are removed at the next sessionStart.
 
 This covers the cases Cursor's duplicate rule cannot:
@@ -83,7 +87,8 @@ This covers the cases Cursor's duplicate rule cannot:
 - **Make Imprint's Claude Code hooks do nothing for a Cursor payload.** A Cursor session would then lose everything wherever Imprint's Cursor hooks are missing or do not run. Windows was such a case until this change. The hook also cannot tell whether Cursor's own hooks are installed: in WSL that would mean reading the profile's `hooks.json` from Windows on every hook.
 - **Rely on Cursor's duplicate rule alone.** The probe showed that it compares command text only. WSL launchers differ per client (`~/.claude/imprint-wsl` and `~/.cursor/imprint-wsl`). On Windows, PowerShell's call operator is a syntax error in the Git Bash that Claude Code runs hooks in, so the two commands cannot be the same.
 - **Point Cursor's WSL hooks at Claude Code's launcher, so the texts match.** That ties Cursor's registration to Claude Code's: disconnecting Claude Code removes the launcher Cursor's hooks run.
-- **Claim by session and event without the minute.** At sessionStart the generation id equals the conversation id. A resumed session would therefore claim the same name again and get no reminder.
+- **Claim by session, event and generation with no age.** At sessionStart the generation id equals the conversation id. A resumed session would therefore find its first claim and get no reminder.
+- **Put the current minute in the claim's name.** The first version of this change did this. Two copies of one event that start either side of a minute, even 200 ms apart, then claim different names and both act: two reminders, or two learners for one stop. The review of T-qhy1a reproduced it with one sessionStart payload at 59.9 and 60.1 seconds.
 - **Keep the double-quoted command on Windows.** It fails to parse in Cursor's PowerShell wrapper (Context).
 
 ## Consequences
@@ -109,8 +114,8 @@ This covers the cases Cursor's duplicate rule cannot:
 - If Cursor's payloads lose `workspace_roots`, the session-start context loses its workspace again.
 - If Cursor's payloads stop carrying `cursor_version`, Cursor's payloads must be told apart another way (a camelCase `hook_event_name`), or the claims and the `user_message` answer stop applying.
 - If Cursor on Windows runs hook commands in a shell other than PowerShell, the Windows commands follow that shell.
-- If two of Imprint's hooks for one event can start more than a minute apart, for example behind a slow bridge, both act. The claim would then need an age check in place of the minute in its name.
-- If a resumed Cursor session turns out to fire sessionStart with a new generation id, the minute can leave the claim's name.
+- If two of Imprint's hooks for one event can start more than a minute apart, for example behind a slow bridge, both act. The claim's age limit would then have to grow, and a session resumed within it would not be told again.
+- If a resumed Cursor session turns out to fire sessionStart with a new generation id, and no other event repeats with the same one, claims need no age check.
 
 ## Validation
 
@@ -130,6 +135,8 @@ This covers the cases Cursor's duplicate rule cannot:
   - `TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks`: writing, re-running and removing the WSL hooks beside a user's hook;
   - `TestCursorHookCommandsExecuteInCursorsShell`.
 - **Python**: `tests/test_hooks.py` (Cursor's root as the directory, one answer per event, one learner per transcript, the byte order mark) and `tests/test_wsl_bridge.py` (Cursor's hook and roots through the bridge).
+  - The claim's age check is covered by `test_a_cursor_events_claim_holds_across_a_minute_boundary` (copies at 59.9 and 60.1 seconds give one answer, and the same event 61 seconds later is answered again) and `test_one_hook_takes_over_an_earlier_occurrences_claim` (two hooks race to take over an old claim, and one wins). The first test fails with the minute in the claim's name.
+  - The device runs above used that first version. The age check has been tested only by these Python tests, not on a device.
 - **Not run:**
   - the Cursor app on any platform;
   - Cursor CLI on macOS and on Windows;
