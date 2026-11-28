@@ -35,7 +35,8 @@ class QdrantBoundaryTests(unittest.TestCase):
                     patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory,
                                            'QDRANT__SERVICE__HOST': '0.0.0.0',
                                            'QDRANT__CLUSTER__ENABLED': 'true',
-                                           'QDRANT__SERVICE__ENABLE_CORS': 'true'}), \
+                                           'QDRANT__SERVICE__ENABLE_CORS': 'true',
+                                           'IMPRINT_DISPATCH_RUN': 'run1'}), \
                     patch.object(runner, 'QDRANT_HOST', host), \
                     patch.object(runner.subprocess, 'Popen') as spawn:
                 spawn.return_value.pid = 1234
@@ -50,6 +51,8 @@ class QdrantBoundaryTests(unittest.TestCase):
                     self.assertEqual(env['QDRANT__SERVICE__GRPC_PORT'], str(runner.QDRANT_GRPC_PORT))
                     # Every HTTP request at info filled a log with 1.26 GB in three days (ADR 0204).
                     self.assertEqual(env['QDRANT__LOG_LEVEL'], 'info,actix_web=warn')
+                    # A Dispatched run's stop ends what carries its marker: never the shared daemon (ADR 0237).
+                    self.assertNotIn('IMPRINT_DISPATCH_RUN', env)
                 finally:
                     options['stdout'].close()
 

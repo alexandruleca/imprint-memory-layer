@@ -33,11 +33,14 @@ def learn_later(transcript, *options):
 
     The learner is detached on purpose: it may wait behind other jobs for the
     queue lock, and clients stop a hook that outlives its timeout but not the
-    processes it started. It inherits the session's workspace and paths."""
+    processes it started. It inherits the session's workspace and paths, but
+    not a Dispatched run's marker: stopping the run ends what carries it, and
+    the learner is meant to outlive the session (ADR 0237)."""
     detach = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
               if os.name == 'nt' else {'start_new_session': True})
+    env = {key: value for key, value in os.environ.items() if key != 'IMPRINT_DISPATCH_RUN'}
     subprocess.Popen([sys.executable, '-m', 'imprint.session_learn', *options, transcript], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach)
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **detach)
 
 
 def remember_transcript(payload):

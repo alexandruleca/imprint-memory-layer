@@ -50,6 +50,8 @@ The person's own `cli-config.json` is never written. The folder goes when the ru
 - **In a WSL distribution**, `wsl.kill` and `wsl.group_alive` find the marked processes from `/proc/*/environ`.
 - **On a Linux runtime**, the Dispatcher finds them the same way, both when it stops a session and once a session has ended.
 
+Imprint's own processes that are meant to outlive a session are started without the marker. These are the Stop hook's learner ([ADR 0077](0077-stop-hook-hands-turns-to-one-waiting-learner.md)) and the Qdrant daemon a session's server starts when none runs ([ADR 0063](0063-auto-spawned-local-qdrant-server.md)). Both inherit the session's environment and run in sessions of their own. Without this, a run's end would end the learner before it learns the conversation, and would end the daemon every client shares.
+
 `--auto-review` is not passed.
 
 ## Rejected alternatives
@@ -76,6 +78,7 @@ The person's own `cli-config.json` is never written. The folder goes when the ru
 - **What stays and what goes.** The chat's resume store, which Cursor keeps in the settings folder, goes with the run. Its transcript stays in `~/.cursor/projects/<folder>/agent-transcripts`, where learning reads it. Each worktree leaves Cursor's own small per-folder state there.
 - **Live view.** Live shows a Cursor session without what its transcript says, since it reads Claude Code's and Codex's transcripts only.
 - **What the marker cannot reach.** A process that clears its environment, or that hides it from `/proc` as Cursor's worker server does, is found only through its process group. On macOS and Windows, stopping ends the process group only, as before.
+- **What the marker reaches too far.** A long-lived process a session starts carries the marker unless it is started without it, as the learner and the Qdrant daemon are. The dashboard server, if a session started it with `imprint ui start`, would end with the run. The Dispatcher runs inside that server, so it is already running whenever a session starts.
 - **Two stray worker servers.** During the experiments, two Cursor worker servers ran outside any client's group and outlived their runs. Where they came from was not found, and `local-worker kill` reached only one of them.
 
 ## Invalidation conditions
@@ -129,6 +132,7 @@ What the runs showed:
   - the settings folder's Linux path carried into the distribution;
   - the distribution's stop script, run with this system's `sh`, ending a marked process in a session of its own and sparing another run's.
 - `tests/test_dispatch_run.py`: on Linux, a child a session starts in a session of its own ends with the session, whether it is stopped or ends by itself.
+- `tests/test_hooks.py` and `tests/test_qdrant_security.py`: the learner and the Qdrant daemon are started without the run's marker, and the learner keeps the session's workspace.
 
 **Not run.**
 
