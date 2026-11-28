@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from imprint import tagger, vectorstore as vs
 from imprint import data_files, extractors
 from imprint.progress import Task
+from imprint.git_marker import is_repository_marker
 from imprint.long_paths import os_path
 from imprint.source_state import (allowed_source, secret_name, fingerprint, stamp_records, unchanged, missing_sources,
                                   extraction_profile, no_text_reason, known_no_text, remember_no_text)
@@ -234,20 +235,16 @@ def summarize_file(content: str, rel_path: str, max_len: int = 1500) -> str:
 
 def _in_git_repository(dir_path: str) -> bool:
     """Whether dir_path or a folder above it holds a .git entry git may take
-    for a repository's: the file of a worktree or submodule, or a directory
-    holding HEAD. Found without running git, so a missing git cannot make a
-    repository look like a plain folder (ADR 0107). git passes over a .git
-    directory without HEAD on its way up, and so does this (ADR 0242)."""
+    for a repository's (a worktree's or submodule's file, or a directory
+    holding HEAD; ADR 0242). Found without running git, so a missing git
+    cannot make a repository look like a plain folder (ADR 0107)."""
     path = os.path.abspath(dir_path)
-    while True:
-        marker = os.path.join(path, ".git")
-        if os.path.lexists(os_path(marker)) and (
-                not os.path.isdir(os_path(marker)) or os.path.lexists(os_path(os.path.join(marker, "HEAD")))):
-            return True
+    while not is_repository_marker(os_path(os.path.join(path, ".git"))):
         parent = os.path.dirname(path)
         if parent == path:
             return False
         path = parent
+    return True
 
 
 def _git_tracked_files(dir_path: str) -> set[str] | None:

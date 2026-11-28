@@ -41,6 +41,7 @@ class Fixture(unittest.TestCase):
     def repo(self, *parts):
         path = self.home.joinpath(*parts)
         (path / '.git').mkdir(parents=True)
+        (path / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
         return path
 
     def propose(self, directory, content):
@@ -100,6 +101,7 @@ class DirectoryWorkspaceTests(Fixture):
         # A project file in the home directory never counts; home is no project.
         self.propose(self.home, {'workspace': 'beta'})
         (self.home / '.git').mkdir()
+        (self.home / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
         plain = self.home / 'notes'
         plain.mkdir()
         where = policy.place(policy.canonical(str(plain)))
@@ -114,10 +116,26 @@ class DirectoryWorkspaceTests(Fixture):
         self.assertEqual(list(policy._candidates(elsewhere)), [elsewhere, elsewhere.parent])
         self.assertEqual(list(policy._candidates(self.root / 'x')), [self.root / 'x'])
 
+    def test_a_git_directory_git_passes_over_makes_no_project(self):
+        # An empty .git (one appeared in /tmp) is no repository to git, which
+        # looks further up; nor to a session's project (ADR 0242).
+        scratch = self.home / 'scratch'
+        (scratch / '.git').mkdir(parents=True)
+        (scratch / 'notes').mkdir()
+        self.assertIsNone(policy.place(scratch / 'notes').project)
+        (scratch / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
+        self.assertEqual(policy.place(scratch / 'notes').project, scratch)
+        # A worktree's or submodule's .git file still marks its root.
+        worktree = self.home / 'worktree'
+        (worktree / 'src').mkdir(parents=True)
+        (worktree / '.git').write_text('gitdir: /elsewhere/.git/worktrees/w\n')
+        self.assertEqual(policy.place(worktree / 'src').project, worktree)
+
     def test_wsl_client_home_is_a_boundary_too(self):
         client_home = self.root / 'wsl-home'
         (client_home / 'proj').mkdir(parents=True)
         (client_home / '.git').mkdir()
+        (client_home / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
         self.assertEqual(policy.place(client_home / 'proj').project, client_home)
         with patch.dict(os.environ, {'IMPRINT_WSL_HOME': str(client_home)}):
             self.assertIsNone(policy.place(client_home / 'proj').project)
