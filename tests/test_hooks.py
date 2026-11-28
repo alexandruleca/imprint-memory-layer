@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -182,6 +183,45 @@ class HookTests(unittest.TestCase):
             for _ in range(2):
                 self.assertIn('systemMessage', json.loads(self.run_hook('pre-compact', directory, claude).stdout))
             self.assertEqual(len(list((Path(directory) / '.sessions' / 'once').iterdir())), 3)
+
+    def test_a_cursor_events_claim_holds_across_a_minute_boundary(self):
+        # Copies of one event either side of a minute are one occurrence; the
+        # same event over a minute later is another, so a resumed session,
+        # whose sessionStart repeats its generation id, is told again.
+        from unittest.mock import patch
+        from imprint import hook_entry
+        start = self.cursor_payload('sessionStart', generation_id='c1')
+        minute = 1_800_000_000  # a multiple of 60
+        with tempfile.TemporaryDirectory() as directory:
+            def first(at):
+                with patch.object(hook_entry.time, 'time', return_value=at):
+                    return hook_entry.first_hook(start, directory)
+            answers = [first(minute + offset) for offset in (-0.1, 0.1, 59.8, 60.9, 61.0, 120.8)]
+            self.assertEqual(answers, [True, False, False, True, False, False])
+            self.assertEqual(len(list((Path(directory) / '.sessions' / 'once').iterdir())), 1)
+
+    def test_one_hook_takes_over_an_earlier_occurrences_claim(self):
+        # Both copies of a repeated event find the earlier claim old. The one
+        # that moves it away after the other took it over finds the new claim
+        # fresh, puts it back and stays silent.
+        from unittest.mock import patch
+        from imprint import hook_entry
+        with tempfile.TemporaryDirectory() as directory:
+            claim = Path(directory) / 'claim'
+            claim.touch()
+            os.utime(claim, (1000.0, 1000.0))
+            rename, answers, interleaved = os.rename, [], []
+
+            def other_hook_first(source, target):
+                if not interleaved:  # the other hook runs whole between this one's stat and rename
+                    interleaved.append(True)
+                    answers.append(hook_entry._claim_event(claim, 1100.0))
+                return rename(source, target)
+            with patch.object(hook_entry.os, 'rename', side_effect=other_hook_first):
+                answers.append(hook_entry._claim_event(claim, 1100.0))
+            self.assertEqual(answers, [True, False])
+            self.assertEqual([path.name for path in Path(directory).iterdir()], ['claim'])
+            self.assertEqual(claim.stat().st_mtime, 1100.0)
 
     def test_a_cursor_stop_learns_its_transcript_once(self):
         from unittest.mock import patch

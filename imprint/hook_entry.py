@@ -43,13 +43,63 @@ ONCE_SECONDS = 60
 ONCE_KEEP_SECONDS = 86400
 
 
+def _create_claim(claim, now):
+    """Create the claim, stamped with the clock its age is measured by; False
+    when one is there already."""
+    try:
+        os.close(os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except FileExistsError:
+        return False
+    try:
+        os.utime(claim, (now, now))
+    except OSError:
+        pass  # moved away meanwhile by a hook that then finds it fresh and yields
+    return True
+
+
+def _claim_event(claim, now):
+    """Claim one occurrence of an event: create the claim, or take over one
+    left by an earlier occurrence (older than ONCE_SECONDS). Of the hooks that
+    race for it, exactly one gets True."""
+    if _create_claim(claim, now):
+        return True
+    try:
+        if now - claim.stat().st_mtime < ONCE_SECONDS:
+            return False  # the other copy of this occurrence has it
+    except FileNotFoundError:
+        pass  # another hook is taking an earlier claim over; race it to the create
+    # Only one hook can move a given claim away. One that moved a fresh claim
+    # (another hook took the old one over first) puts it back and yields.
+    moved = claim.with_name(f'{claim.name}.{os.getpid()}.{time.monotonic_ns()}')
+    try:
+        os.rename(claim, moved)
+    except FileNotFoundError:
+        pass
+    except PermissionError:
+        return False  # Windows: still open in the hook creating it this moment
+    else:
+        try:
+            fresh = now - moved.stat().st_mtime < ONCE_SECONDS
+        except FileNotFoundError:
+            fresh = False  # a day old, and removed meanwhile by a sessionStart's sweep
+        if fresh:
+            try:
+                os.replace(moved, claim)
+            except OSError:
+                moved.unlink(missing_ok=True)
+            return False
+        moved.unlink(missing_ok=True)
+    return _create_claim(claim, now)
+
+
 def first_hook(payload, data_dir):
     """Whether this is the first of Imprint's hooks to answer this event of a
     Cursor turn. Cursor also runs Claude Code's hooks, so where both clients
     are connected Imprint's hook for an event runs twice, at the same moment;
-    the first one acts and the other stays silent (ADR 0236). Claims are kept
-    per minute, so a resumed session is told again; other clients' payloads,
-    and anything that cannot be told apart, always act."""
+    the first one acts and the other stays silent (ADR 0236). The claim names
+    the session, event and generation; one older than ONCE_SECONDS belongs
+    to an earlier occurrence, so a resumed session is told again. Other
+    clients' payloads, and anything that cannot be told apart, always act."""
     if not isinstance(payload, dict) or 'cursor_version' not in payload:
         return True
     session = payload.get('session_id') or payload.get('conversation_id')
@@ -57,13 +107,12 @@ def first_hook(payload, data_dir):
     if not (isinstance(session, str) and session and isinstance(event, str) and event):
         return True
     now = time.time()
-    key = '\n'.join((session, event, str(payload.get('generation_id') or ''), str(int(now // ONCE_SECONDS))))
+    key = '\n'.join((session, event, str(payload.get('generation_id') or '')))
     claims = Path(data_dir) / '.sessions' / 'once'
     try:
         claims.mkdir(parents=True, exist_ok=True)
-        os.close(os.open(claims / hashlib.sha256(key.encode()).hexdigest(), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-    except FileExistsError:
-        return False
+        if not _claim_event(claims / hashlib.sha256(key.encode()).hexdigest(), now):
+            return False
     except OSError:
         return True  # a second reminder is better than none
     if event == 'sessionStart':
