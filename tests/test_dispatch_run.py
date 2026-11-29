@@ -521,14 +521,15 @@ class RunnerTests(unittest.TestCase):
     @staticmethod
     def codex_at(probe, listing=LISTING, code=0, calls=None):
         """A ``call`` where Codex runs: ``probe`` answers ``runners.LINUX_PROBE``
-        (an exception to raise, or its output), ``listing`` ``features list``."""
+        (an exception to raise, its answer, put between its markers, or an
+        (exit code, output) pair as given), ``listing`` ``features list``."""
         def call(argv):
             if calls is not None:
                 calls.append(argv)
             if argv[:2] == ['sh', '-c']:
                 if isinstance(probe, Exception):
                     raise probe
-                return (0, probe) if isinstance(probe, str) else probe
+                return (0, f'@probe\n{probe}@end\n') if isinstance(probe, str) else probe
             return code, listing
         return call
 
@@ -569,6 +570,10 @@ class RunnerTests(unittest.TestCase):
             "Codex's npm launcher under node": ('/usr/lib/node_modules/@openai/codex/bin/codex.js\n23212f75\nnode\n'
                                                 '/usr/bin/node\n7f454c46\n'),
             'the launcher naming node by its path': '/opt/codex.js\n23212f75\n/usr/bin/nodejs\n/usr/bin/nodejs\n7f454c46\n',
+            # The answer between the probe's markers: a warning wsl.exe prints on every call does not turn loopback off.
+            'an ELF, with wsl.exe warnings around it': (0, 'wsl: A localhost proxy configuration was detected but not '
+                                                           'mirrored into WSL.\n@probe\n/usr/bin/codex\n7f454c46\n'
+                                                           '@end\nwsl: Failed to translate a path\n'),
         }
         refused = {
             'a Windows executable WSL would run': '/mnt/c/Users/a/codex.exe\n4d5a9000\n',
@@ -583,6 +588,9 @@ class RunnerTests(unittest.TestCase):
             'a relative answer': 'codex\n7f454c46\n',
             'more than the probe says': '/usr/bin/codex\n7f454c46\nextra\n',
             'nothing': '',
+            'an answer without its markers': (0, '/usr/bin/codex\n7f454c46\n'),
+            'an answer cut short': (0, '@probe\n/usr/bin/codex\n7f454c46\n'),
+            'an ELF answer from a probe that failed': (1, '@probe\n/usr/bin/codex\n7f454c46\n@end\n'),
             'a probe that cannot run': RuntimeError('wsl.exe could not run in Ubuntu-26.04'),
         }
         for linux, where in ((True, None), (False, 'Ubuntu-26.04'), (True, 'Ubuntu-26.04')):
@@ -633,7 +641,7 @@ class RunnerTests(unittest.TestCase):
                     self.assertIs(runners.linux_program(str(root / name), where(*paths)), expected)
             # The probe's own answer, as linux_program reads it.
             code, output = where()(['sh', '-c', runners.LINUX_PROBE, 'sh', str(root / 'link')])
-            self.assertEqual((code, output.splitlines()), (0, [true, runners.ELF]))
+            self.assertEqual((code, output.splitlines()), (0, ['@probe', true, runners.ELF, '@end']))
 
     def test_codex_gets_its_git_folder_as_one_toml_string_whatever_the_path(self):
         for git_dir in ("/home/o'brien/repo/.git", 'C:\\Users\\a "b"\\repo\\.git', '/tmp/ünï/😀/.git'):

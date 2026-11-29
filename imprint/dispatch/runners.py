@@ -185,9 +185,11 @@ def live_feature(listing: str, name: str) -> bool:
 # What a binary is, asked where it runs (ADR 0260): the file it names with its
 # links followed, and that file's first four bytes in hex; for a "#!" script,
 # also the one program its first line names (through env, on PATH), that
-# program's file and its first four bytes. Errors stay silent: an answer
-# other than these lines is no.
-LINUX_PROBE = ('exec 2>/dev/null; magic() { od -An -N4 -tx1 "$1" | tr -dc 0-9a-f; }; '
+# program's file and its first four bytes. Its own errors stay silent, and the
+# answer comes between @probe and @end, so a warning wsl.exe adds is left
+# out; any other answer is no.
+LINUX_PROBE = ('exec 2>/dev/null; trap \'echo @end\' EXIT; echo @probe; '
+               'magic() { od -An -N4 -tx1 "$1" | tr -dc 0-9a-f; }; '
                'real=$(readlink -f -- "$1") && [ -f "$real" ] || exit 3; '
                'head=$(magic "$real"); printf \'%s\\n\' "$real" "$head"; '
                'case $head in 2321*) ;; *) exit 0;; esac; '
@@ -214,6 +216,10 @@ def linux_program(binary: str, call) -> bool:
     except (OSError, RuntimeError, ValueError):
         return False
     lines = str(output).splitlines()
+    try:
+        lines = lines[lines.index('@probe') + 1:lines.index('@end')]
+    except ValueError:
+        return False
     if code != 0 or not lines or not lines[0].startswith('/'):
         return False
     if lines[1:] == [ELF]:
