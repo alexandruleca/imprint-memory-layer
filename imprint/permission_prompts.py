@@ -24,6 +24,7 @@ Stdlib only, Imprint's own included (``redaction`` is): the hook imports it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -31,6 +32,7 @@ import secrets
 import signal
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 FOLDER = 'prompts'
@@ -166,8 +168,19 @@ def describe(payload: dict, now: float | None = None, pid: int | None = None) ->
         'description': _short(description) if description else None,
         'preview': '' if questions else _preview(tool, tool_input), 'questions': questions,
         'suggestions': [suggestion_label(s) for s in suggestions],
+        'digest': _digest(tool_input),
         'pid': os.getpid() if pid is None else pid, 'created_at': now, 'expires_at': now + WAIT_SECONDS,
     }
+
+
+def _digest(tool_input) -> str:
+    """The same for identical inputs, so the prompts of identical calls
+    find each other; taken over the redacted input, so it holds no secret."""
+    try:
+        text = json.dumps(tool_input, sort_keys=True, ensure_ascii=False)
+    except (TypeError, ValueError):
+        text = str(tool_input)
+    return hashlib.sha256(_redact(text).encode('utf-8')).hexdigest()[:16]
 
 
 # ── The dashboard's answer ────────────────────────────────────────────
@@ -306,7 +319,7 @@ def pending(data_dir, now: float | None = None, alive=None) -> list[dict]:
         return []
     for path in paths:
         stem, _, suffix = path.name.partition('.')
-        if suffix in ('answer.json', 'taken.json') and _ID.fullmatch(stem):
+        if suffix in ('answer.json', 'taken.json', 'answered.json') and _ID.fullmatch(stem):
             try:
                 orphan = not path.with_name(f'{stem}.json').exists() and path.stat().st_mtime < now - ORPHAN_SECONDS
             except OSError:
@@ -388,13 +401,16 @@ class Settlement:
 
     Claude Code 2.1's PermissionRequest names no tool-use id, so the asking
     call is the one of this tool and exactly this input still without a
-    result (else, any of this tool). When several could be it, as with two
-    identical calls in parallel, one result does not tell which prompt it
-    settled: the prompt stays until every one of them has its result. A
-    payload's ``tool_use_id``, where Claude Code gives one, is the call."""
+    result (else, any of this tool). Claude Code asks for identical calls of
+    one message one at a time, so the first result settles the prompt. When
+    another prompt for the same calls was waiting as the result came, or was
+    just answered from the dashboard (``shared(at)`` tells), the result does
+    not tell which prompt it settled: the prompt stays until every one of
+    them has its result. A payload's ``tool_use_id``, where Claude Code gives
+    one, is the call."""
 
     def __init__(self, transcript: str | None, tool: str, tool_input, started: float | None = None,
-                 call: str | None = None):
+                 call: str | None = None, shared=None):
         self.tool = tool
         self.input = tool_input if isinstance(tool_input, dict) else {}
         self.started = time.time() if started is None else started
@@ -404,6 +420,7 @@ class Settlement:
         self.ids: set[str] = {self.call} if self.call else set()  # calls that may be the asking one
         self.near: set[str] = set()    # calls of the same tool, should none match exactly
         self.done: set[str] = set()    # calls whose result came after the hook started
+        self.shared = shared or (lambda at: False)
         self.main = Path(transcript) if transcript else None
         self.baseline: dict[Path, int] = {}
         if self.main is not None:
@@ -478,6 +495,8 @@ class Settlement:
         if isinstance(content, list):
             results = {str(b.get('tool_use_id')) for b in content if isinstance(b, dict) and b.get('type') == 'tool_result'}
             if results:
+                # Claude Code may write a line after stamping it: one stamped before the hook started is old.
+                new = new and _when(record) >= self.started
                 if not new:  # calls that ended before the prompt are not the one that asks
                     if not self.call:
                         self.ids -= results
@@ -486,7 +505,9 @@ class Settlement:
                 self.done |= results
                 # Without a call of exactly this input, a call of the same tool stands for it.
                 calls = self.ids or self.near
-                return bool(calls) and calls <= self.done
+                if not results & calls:
+                    return False
+                return bool(self.call) or calls <= self.done or not self.shared(_when(record))
             texts = [b.get('text') for b in content if isinstance(b, dict) and b.get('type') == 'text']
         else:
             texts = [content]
@@ -498,6 +519,37 @@ class Settlement:
             self.ids.clear()
             self.near.clear()
         return prompted and new
+
+
+def _when(record: dict) -> float:
+    """When Claude Code wrote a transcript line, else now."""
+    stamp = record.get('timestamp')
+    if isinstance(stamp, str):
+        try:
+            return datetime.fromisoformat(stamp.replace('Z', '+00:00')).timestamp()
+        except ValueError:
+            pass
+    return time.time()
+
+
+def _shared(data_dir, record: dict, at: float) -> bool:
+    """Whether another prompt for the same calls (this session, tool and
+    input) was waiting at ``at``, or had been answered from the dashboard by
+    then: a result written at ``at`` may be its call's."""
+    try:
+        paths = list(folder(data_dir).glob('*.json'))
+    except OSError:
+        return False
+    for path in paths:
+        stem, _, suffix = path.name.partition('.')
+        if stem == record['id'] or suffix not in ('json', 'answered.json') or not _ID.fullmatch(stem):
+            continue
+        other = _read(path)
+        if other is None or any(other.get(k) != record.get(k) for k in ('session', 'tool', 'digest')):
+            continue
+        if (other.get('created_at') or 0) < at and (suffix == 'json' or (other.get('answered_at') or 0) <= at):
+            return True
+    return False
 
 
 # ── The hook ──────────────────────────────────────────────────────────
@@ -521,7 +573,8 @@ def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: floa
     path = folder(data_dir) / f"{record['id']}.json"
     answer_path, taken = _answer_paths(path)
     settlement = Settlement(payload.get('transcript_path'), payload['tool_name'], payload.get('tool_input'),
-                            started=record['created_at'], call=payload.get('tool_use_id'))
+                            started=record['created_at'], call=payload.get('tool_use_id'),
+                            shared=lambda at: _shared(data_dir, record, at))
     parent = os.getppid() if os.name != 'nt' else None
     handlers = {}
     for name in ('SIGTERM', 'SIGHUP', 'SIGINT'):
@@ -548,6 +601,9 @@ def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: floa
                     except OSError:  # held open on Windows: looked at again next time
                         pass
                     else:
+                        # Its call's result is coming: prompts for identical calls must not take it as theirs.
+                        _write(path.with_name(f"{record['id']}.answered.json"),
+                               {k: record[k] for k in ('session', 'tool', 'digest', 'created_at')} | {'answered_at': time.time()})
                         return output(payload, kept)
             if settlement.settled():
                 return None
