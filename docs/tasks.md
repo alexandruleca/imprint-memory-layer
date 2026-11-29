@@ -28,6 +28,12 @@ The project is a name. A folder given for it, as an agent passing its working di
 
 Every change is an event in the Task's history (`imprint tasks history T-…`). Text is redacted before it is stored, like every other write ([secret redaction](redaction.md)). Agents can cancel a Task; only you delete one, and a deletion leaves only a tombstone. Done and Cancelled Tasks leave the Board 14 days after they end and stay readable with `--archived`.
 
+## Features
+
+A Feature groups Tasks and does not nest. Create one with `kind="feature"` (or `imprint tasks create --kind feature`); linking a Task to an ordinary Task also makes the latter a Feature. Its status is computed from its Tasks: Backlog with no Tasks or only Backlog or Cancelled Tasks, Ready when work is ready but none started, In progress when work has started, and Done when all non-cancelled Tasks are Done. Adding or reopening a Task reopens it. Cancelled is set by hand; reopening returns status to the computed value. Features cannot be claimed or moved to another status by hand ([ADR 0242](adr/0242-a-features-status-follows-its-tasks.md)).
+
+The dashboard's **Features** tab shows each Feature's status, progress and Tasks; **Show on Board** filters the Board to those Tasks. Board columns contain Tasks, while the terminal Board lists Features beside the columns. Finished Features are folded separately and, like finished Tasks, are archived after 14 days.
+
 ## Claims
 
 An agent takes a Task by **claiming** it, which moves a Backlog or Ready Task to In progress. The claim belongs to the agent's session: the client's own conversation when the client says which one it is (Claude Code does), otherwise the Imprint server process serving it. Claiming returns a **claim token** the agent keeps in its conversation; after a restart it takes the claim back with it.

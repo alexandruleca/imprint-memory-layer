@@ -3,9 +3,12 @@ title: ADR 0242 — A Feature's status follows its Tasks
 description: A Feature is created as one or becomes one when a Task is linked to it; its status is computed from its Tasks on every read, only Cancelled is set by hand, agents neither claim nor take it, and the Board shows it beside its columns rather than in one.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-28
-- Related: [ADR 0208](0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) (Features, which this would amend), [ADR 0219](0219-agents-take-only-standalone-tasks-unasked.md) (what a Feature is when agents take work unasked, which this would amend), [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (a Task's state computed from its events), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher's candidates), [ADR 0250](0250-a-dispatched-run-whose-task-becomes-a-feature-is-stopped.md) (stops a Dispatched run whose held Task becomes a Feature through a link from a paired device, the case this record's refusal cannot reach)
+- Amends:
+  - [ADR 0208](0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) — Feature status and its place on the Board
+  - [ADR 0219](0219-agents-take-only-standalone-tasks-unasked.md) — what counts as a Feature when agents take work unasked
+- Related: [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (a Task's state computed from its events), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher's candidates), [ADR 0250](0250-a-dispatched-run-whose-task-becomes-a-feature-is-stopped.md) (stops a Dispatched run whose held Task becomes a Feature through a link from a paired device, the case this record's refusal cannot reach)
 
 ## Context
 
@@ -79,4 +82,5 @@ A Task added to a Done Feature, or reopened, reopens it. **Cancelled** is the on
   - progress counts a Feature without Tasks as a Feature.
 - `tests/test_tasks_api.py` `test_features_are_created_with_their_kind_and_kept_out_of_the_columns` and `tests/test_tasks_tool.py` `test_an_agent_creates_a_feature_and_reads_it_apart_from_the_columns`.
 - Windows 11 (the installed runtime's Python 3.13, from a native copy of the repository): the Board, tool, API, CLI, progress, sync and Dispatcher loop, refine, review, takeover and Needs-you tests, 209 in all, passed.
-- Not yet run: the full suite, macOS and Linux CI, and the dashboard's Features tab, which T-f5vvc builds.
+- T-f5vvc checked the dashboard Features tab: 62 browser tests passed against a fresh build, with TypeScript and ESLint clean. The desktop Agents window was not checked.
+- The full suite and native macOS validation remain unverified by the model and dashboard work.
