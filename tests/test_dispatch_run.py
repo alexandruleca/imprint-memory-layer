@@ -35,20 +35,31 @@ FAKE_CLAUDE = textwrap.dedent('''\
         print('9.9.9 (Claude Code)'); sys.exit(0)
     if '--help' in args:
         print('--permission-mode <mode> (choices: "acceptEdits", "auto") --session-id <uuid> --output-format'); sys.exit(0)
+    if args[:2] == ['auth', 'status']:
+        signed_in = not os.environ.get('FAKE_SIGNED_OUT')
+        print(json.dumps({{'loggedIn': signed_in, 'authMethod': 'claude.ai'}}, indent=2)); sys.exit(0 if signed_in else 1)
     session = args[args.index('--session-id') + 1]
     prompt = sys.stdin.read()
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd(),
         'workspace': os.environ.get('IMPRINT_WORKSPACE'), 'run': os.environ.get('IMPRINT_DISPATCH_RUN')}}))
     mode = os.environ.get('FAKE_MODE', 'review')
+    if mode == 'signed-out':
+        # What Claude Code printed for T-ja5sb on 2026-11-28, 0.8 s after it started (ADR 0255).
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'is_error': True, 'result': 'Not logged in \\u00b7 Please run /login'}}))
+        sys.exit(1)
+    if mode == 'crash':
+        sys.exit(1)
     if mode == 'hang':
         time.sleep(600)
-    if mode in ('spawn-and-exit', 'spawn-and-hang'):
-        # Starts a child in its process group, as a server or a watcher it starts would be, then
-        # leaves it running (exit) or keeps working beside it (hang).
+    if mode in ('spawn-and-exit', 'spawn-and-hang', 'session-and-exit', 'session-and-hang'):
+        # Starts a child in its process group, as a server or a watcher it starts would be, or in a
+        # session of its own, as Cursor CLI's sandboxed shell does (session-*), then leaves it
+        # running (exit) or keeps working beside it (hang).
         import subprocess
-        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'],
+                                 start_new_session=mode.startswith('session'))
         open(os.environ['FAKE_RECORD'] + '.child', 'w').write(str(child.pid))
-        if mode == 'spawn-and-hang':
+        if mode.endswith('hang'):
             time.sleep(600)
         sys.exit(0)
     task = re.search(r'- Task: (T-[0-9a-z]+)', prompt).group(1)
@@ -184,12 +195,16 @@ class DispatchCase(unittest.TestCase):
         self.record = self.root / 'record.json'
         (self.root / 'bin').mkdir()
         fake = executable(self.root / 'bin' / 'claude', FAKE_CLAUDE.format(python=sys.executable, repo=str(REPO)))
+        # A Cursor CLI installed on the machine running the tests is never found: its tests write a fake.
         env = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.root / 'data'), 'IMPRINT_WORKSPACE': 'default',
                                       'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': str(fake), 'HOME': str(self.home),
+                                      'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'bin' / 'no-cursor'),
                                       'USERPROFILE': str(self.home), 'FAKE_RECORD': str(self.record),
                                       'FAKE_MODE': 'review'})
         env.start()
         self.addCleanup(env.stop)
+        # Run from a Dispatched session, the tests are not one: the CLI would refuse them (ADR 0229).
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)  # patch.dict puts it back
         agent_activity.close()
         self.addCleanup(agent_activity.close)
         # Imprint is connected to the fake client, and clients are checked afresh in each test.
@@ -286,6 +301,32 @@ class DispatchRunTests(DispatchCase):
         while not gone(child) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertTrue(gone(child), "the child the client started outlived the session's stop")
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'the marker is read from /proc')
+    def test_what_a_session_starts_in_a_session_of_its_own_ends_with_it(self):
+        """Cursor CLI's shell commands run in sessions of their own, outside the
+        client's process group: its run's marker finds them (ADR 0247)."""
+        for mode in ('session-and-hang', 'session-and-exit'):
+            with self.subTest(mode=mode), patch.dict(os.environ, {'FAKE_MODE': mode}):
+                self.record.unlink(missing_ok=True)
+                Path(str(self.record) + '.child').unlink(missing_ok=True)
+                task = tasks.create(f'Start a child ({mode})', project='shop', status='ready', acceptance=['ok'])['id']
+                run, proc = dispatched.start(task)
+                session = dispatched.Session(run, proc)
+                child = child_of(self.record)
+                self.assertIsNotNone(child, 'the fake client never started its child')
+                self.addCleanup(end, child)
+                self.assertNotEqual(os.getpgid(child), run['pid'])  # outside the client's group
+                self.assertIn(child, dispatched.marked(run['id']))
+                if mode == 'session-and-hang':
+                    session.stop('was stopped by the test')
+                while (ended := session.step()) is None:
+                    time.sleep(0.1)
+                deadline = time.monotonic() + 10
+                while not gone(child) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                self.assertTrue(gone(child), f'{mode}: the child outlived the session')
+                self.assertEqual(dispatched.marked(run['id']), [])
 
     def test_a_session_past_its_time_limit_is_stopped_and_fails(self):
         with patch.dict(os.environ, {'FAKE_MODE': 'hang'}):
@@ -418,6 +459,27 @@ class RunnerTests(unittest.TestCase):
                 key, value = argv[argv.index('-c') + 1].split('=', 1)
                 self.assertEqual(key, 'sandbox_workspace_write.writable_roots')
                 self.assertEqual(tomllib.loads(f'roots = {value}')['roots'], [git_dir])  # Codex parses it as TOML
+
+    def test_cursor_cli_runs_print_mode_in_its_sandbox_trusting_its_worktree(self):
+        argv = runners.CURSOR.argv('cursor-agent', self.CONTEXT)
+        self.assertEqual(argv, ['cursor-agent', '-p', '--output-format', 'stream-json', '--sandbox', 'enabled',
+                                '--trust'])
+        for flag in ('--force', '-f', '--yolo', '--approve-mcps', '-w', '--worktree', 'disabled', '--auto-review'):
+            self.assertNotIn(flag, argv)
+        self.assertEqual(runners.CURSOR.names, ('cursor-agent', 'agent'))
+
+    def test_approving_every_mcp_server_or_switching_a_sandbox_off_is_refused_for_every_runner(self):
+        for runner in runners.RUNNERS.values():
+            argv = runner.argv(runner.binary, self.CONTEXT)
+            for extra in (['--approve-mcps'], ['--sandbox', 'disabled'], ['--sandbox=disabled']):
+                with self.subTest(runner=runner.client, extra=extra), self.assertRaises(ValueError) as refused:
+                    runners.check([*argv, *extra])
+                self.assertIn('--approve-mcps' if extra == ['--approve-mcps'] else '--sandbox disabled',
+                              str(refused.exception))
+        # The safe value and a value-less option at the end still pass.
+        runners.check(['agent', '-p', '--sandbox', 'enabled', '--trust'])
+        runners.check(['agent', '-p', '--sandbox=enabled'])
+        runners.check(['codex', 'exec', '--sandbox'])
 
     def test_no_bypass_flag_ever_passes(self):
         for flag in ('--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',

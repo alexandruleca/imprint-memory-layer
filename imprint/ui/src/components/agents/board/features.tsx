@@ -8,7 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Timestamp, useNow } from "@/components/timestamp";
-import { getBoard, getFeatures, type BoardData, type BoardOptions, type BoardTask, type FeatureEntry, type FeaturesData } from "@/lib/api";
+import { Switch } from "@/components/ui/switch";
+import { toast } from "sonner";
+import { changeTask, getBoard, getFeatures, type BoardData, type BoardOptions, type BoardTask, type FeatureEntry, type FeaturesData } from "@/lib/api";
 import { useUiMode } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
@@ -72,7 +74,8 @@ export function FeaturesView() {
   const refresh = () => { void list.refresh(); void board.refresh(); };
   const row = (entry: FeatureEntry, unfolded: boolean) => (
     <FeatureRow key={entry.feature.id} entry={entry} now={now} showProject={showProject} unfolded={unfolded}
-      onOpen={linked.open} onAddTask={() => setAdding({ kind: "task", feature: entry.feature.id, project: entry.feature.project })} />
+      onOpen={linked.open} onAddTask={() => setAdding({ kind: "task", feature: entry.feature.id, project: entry.feature.project })}
+      onChanged={refresh} />
   );
 
   return (
@@ -133,11 +136,24 @@ export function FeaturesView() {
 }
 
 /** One Feature: its status, progress and what waits, and its Tasks on demand. */
-function FeatureRow({ entry, now, showProject, unfolded, onOpen, onAddTask }: {
+function FeatureRow({ entry, now, showProject, unfolded, onOpen, onAddTask, onChanged }: {
   entry: FeatureEntry; now: Date; showProject: boolean; unfolded: boolean; onOpen: (id: string) => void; onAddTask: () => void;
+  onChanged: () => void;
 }) {
   const { feature, summary, tasks } = entry;
   const [expanded, setExpanded] = useState(unfolded);
+  const [saving, setSaving] = useState(false);
+  // The person's switch: every device's Dispatcher works this Feature's Tasks while it is on (ADR 0258).
+  async function letDispatcher(on: boolean) {
+    setSaving(true);
+    try {
+      await changeTask(feature.id, "dispatch", { on });
+      toast.success(on ? "The Dispatcher works this feature" : "The Dispatcher leaves this feature to you");
+      onChanged();
+    } catch (e) {
+      toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
+    } finally { setSaving(false); }
+  }
   const mark = STATUS_MARKS[feature.status];
   const Icon = mark.icon;
   const working = summary.counts.in_progress + summary.counts.review;
@@ -178,6 +194,14 @@ function FeatureRow({ entry, now, showProject, unfolded, onOpen, onAddTask }: {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 sm:pl-8">
+          {!ended(feature) && feature.dispatch !== undefined && (
+            <label className="mr-1 inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+              title="While this is on, each device whose Dispatcher has Work or Review on takes this feature's tasks in order and reviews them">
+              <Switch checked={feature.dispatch === true} disabled={saving} onCheckedChange={(on) => void letDispatcher(on)}
+                aria-label={`Let the Dispatcher work ${feature.title}`} />
+              Let the Dispatcher work it
+            </label>
+          )}
           {needs.map((n) => (
             <Badge key={n.key} variant="outline" className={cn("h-5 font-normal", n.tone)}>
               <span className="font-semibold tabular-nums">{n.count}</span> {n.label}

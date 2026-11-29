@@ -44,6 +44,14 @@ _Avoid_: column, state, stage
 A mark on a Task, with a reason, that work on it cannot continue; it is not a Status, so the Task keeps its place.
 _Avoid_: on hold, stuck
 
+**Question**:
+A Blocked mark that asks the person to choose between options and carries the asking agent's recommendation; a plain decision is taken as recommended if the person does not answer in time, while questions of security, data loss, spending or access always wait.
+_Avoid_: prompt, decision request, ask
+
+**Assumption**:
+The recommended answer an agent went ahead with because the person had not answered its Question in time; the person can still overturn it.
+_Avoid_: default, guess
+
 **Blocker**:
 Another Task that must be Done before this one can start.
 _Avoid_: dependency, prerequisite
@@ -119,6 +127,18 @@ _Avoid_: background agent, headless agent, worker, job
 **Refinement**:
 A Dispatched session that grooms one Backlog Task without acceptance criteria (criteria, description, priority, tags), reading a throwaway copy of the project, and leaves the Task in Backlog for the person; switched on as the Refine role, "Refine Backlog" on the Board.
 _Avoid_: enhancement agent, grooming bot, triage
+
+**Generation**:
+How far a Task is from the person's own work: 0 for what the person or an interactive agent session created or moved to Ready, 1 for what a Dispatched session created or took out of Backlog while working a Generation 0 Task, 2 for what a session working a later Generation did; the Dispatcher takes Generations 0 and 1 only, and the person moving or editing a Task makes it 0.
+_Avoid_: depth, level, lineage
+
+**Rotation**:
+The order in which a device's Dispatcher hands new work to the Clients allowed there, one after another.
+_Avoid_: round robin, load balancing
+
+**Imprint clone**:
+A Project's repository that a device's Dispatcher cloned because the device had no folder for the Project.
+_Avoid_: mirror, managed checkout
 
 ### Skills
 

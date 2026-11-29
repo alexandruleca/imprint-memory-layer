@@ -42,8 +42,9 @@ def comment(task: str, text: str, *, to=(), actor: dict | None = None, workspace
             dispatch: dict | None = None) -> dict:
     """Comment on a Task, optionally addressed; ``@name`` in the text
     addresses too. ``dispatch`` tags Imprint's own note at the end of a
-    Dispatched run: ``{'run', 'role', 'outcome', 'started'}``, which every
-    paired device counts (ADR 0234); only Imprint itself may tag a note."""
+    Dispatched run: ``{'run', 'role', 'outcome', 'started'}``, and
+    ``'counted': False`` for a failure outside the Task (ADR 0255), which
+    every paired device counts (ADR 0234); only Imprint itself may tag a note."""
     text = _redacted([_text(text, 'comment', TEXT_CHARS, required=True)])[0]
     data = {'text': text, 'to': _addresses(to, text)}
     if dispatch is not None:
@@ -82,8 +83,13 @@ def _dispatch_tag(tag: dict, actor: dict | None) -> dict:
     if not isinstance(tag, dict) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', str(tag.get('run') or '')) \
             or tag.get('role') not in DISPATCH_ROLES or tag.get('outcome') not in DISPATCH_OUTCOMES \
             or not isinstance(tag.get('started'), bool):
-        raise ValueError('a dispatch tag is {"run", "role", "outcome", "started"}')
-    return {key: tag[key] for key in ('run', 'role', 'outcome', 'started')}
+        raise ValueError('a dispatch tag is {"run", "role", "outcome", "started"}, and "counted": false at most')
+    if 'counted' in tag and tag['counted'] is not False:
+        raise ValueError('a dispatch tag is {"run", "role", "outcome", "started"}, and "counted": false at most')
+    kept = {key: tag[key] for key in ('run', 'role', 'outcome', 'started')}
+    if tag.get('counted') is False:
+        kept['counted'] = False
+    return kept
 
 
 def _addressed(to: list[str], holder: dict | None, session: str, name: str | None, client: str | None,
@@ -112,8 +118,9 @@ def _comment_rows(conn: sqlite3.Connection, view: _View) -> list[tuple[dict, dic
 
 
 def _inbox_item(event: dict, state: dict) -> dict:
-    return {'id': event['id'], 'task': state['id'], 'title': state['title'], 'text': event['data'].get('text', ''),
-            'to': event['data'].get('to', []), 'by': _who(event), 'at': event['recorded_at']}
+    return {'id': event['id'], 'task': state['id'], 'title': state['title'], 'project': state.get('project'),
+            'text': event['data'].get('text', ''), 'to': event['data'].get('to', []), 'by': _who(event),
+            'at': event['recorded_at']}
 
 
 def _unread(reader: str, wanted, mark: bool, workspace: str | None) -> list[dict]:

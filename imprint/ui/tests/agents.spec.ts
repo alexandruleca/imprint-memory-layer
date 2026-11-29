@@ -34,8 +34,10 @@ async function mockApi(page: Page, sessions: Session[], calls: Record<string, un
     const before = url.searchParams.get('before');
     const client = url.searchParams.get('client');
     const q = url.searchParams.get('q')?.toLowerCase();
+    const substantial = url.searchParams.get('substantial') === 'true';
     const match = (s: Session) => (!client || (s.client ?? 'Unknown client') === client)
-      && (!q || [s.directory, s.client, s.workspace].some(v => v?.toLowerCase().includes(q)));
+      && (!q || [s.directory, s.client, s.workspace].some(v => v?.toLowerCase().includes(q)))
+      && (!substantial || s.connected || s.calls > 0 || s.last_seen - s.started_at >= 60);
     const order = (a: Session, b: Session) => b.last_seen - a.last_seen || (a.id < b.id ? 1 : -1);
     let history = sessions.filter(s => !s.connected && match(s)).sort(order);
     const total = history.length;
@@ -65,7 +67,7 @@ test('lists clients and sessions, connected first, with their calls', async ({ p
   await mockApi(page, [
     session({}),
     session({ id: 's2', client: 'cursor-vscode', client_version: null, directory: '/home/user/code/site', connected: false,
-      ended_at: now - 7200, last_seen: now - 7200, calls: 0, errors: 0, last_tool: null }),
+      started_at: now - 7800, ended_at: now - 7200, last_seen: now - 7200, calls: 0, errors: 0, last_tool: null }),
   ], {
     s1: [call({ id: 2, tool: 'store', ok: 0, error: 'ValueError: blank content', arguments: '{}' }), call({})],
   });
@@ -73,7 +75,7 @@ test('lists clients and sessions, connected first, with their calls', async ({ p
 
   await expect(page.getByRole('listitem', { name: 'Claude Code' })).toContainText('1 running');
   await expect(page.getByRole('listitem', { name: 'Claude Code' })).toContainText('2 sessions · 5 calls · 1 error');
-  await expect(page.getByRole('listitem', { name: 'Cursor' })).toContainText('Last active 2 h ago');
+  await expect(page.getByRole('listitem', { name: 'Cursor' })).toContainText('1 session · 0 calls · 2 h ago');
 
   const running = page.getByRole('region', { name: /Running now/ }).getByRole('button', { name: /Show calls$/ });
   await expect(running).toHaveCount(1);
@@ -231,6 +233,29 @@ test.describe('session history', () => {
     await expect(page.getByText('No finished sessions match')).toBeVisible();
     expect(requests.at(-1)?.searchParams.get('q')).toBe('nowhere');
     await page.getByRole('button', { name: 'Clear filters' }).first().click();
+    await expect(rows).toHaveCount(2);
+  });
+
+  test('hides brief sessions that called nothing until asked, and folds a long list of Tasks', async ({ page }) => {
+    await page.clock.setFixedTime(noon * 1000);
+    const tasks = Array.from({ length: 9 }, (_, i) => `T-aaa${i}x`);
+    const requests = await mockApi(page, [
+      ended('busy', noon - 100, { directory: '/code/shop', tasks }),
+      ended('hook', noon - 200, { directory: '/code/blip', calls: 0, started_at: noon - 200.5 }),
+    ]);
+    await page.goto('/agents/#history');
+    const rows = page.getByRole('region', { name: /^History/ }).getByRole('button', { name: /Show calls$/ });
+    await expect(rows).toHaveCount(1);
+    expect(requests.at(-1)?.searchParams.get('substantial')).toBe('true');
+    const busy = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: /^shop/ }) });
+    await expect(busy.getByRole('button', { name: /^T-aaa/ })).toHaveCount(6);
+    await busy.getByRole('button', { name: '+3 more' }).click();
+    await expect(busy.getByRole('button', { name: /^T-aaa/ })).toHaveCount(9);
+
+    await page.getByRole('switch', { name: 'Show brief sessions that called nothing' }).click();
+    await expect(rows).toHaveCount(2);
+    expect(requests.at(-1)?.searchParams.get('substantial')).toBeNull();
+    await page.reload();  // kept in this browser
     await expect(rows).toHaveCount(2);
   });
 

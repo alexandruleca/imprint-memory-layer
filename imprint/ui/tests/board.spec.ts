@@ -288,6 +288,26 @@ test('what needs the user is counted and shows only those Tasks', async ({ page 
   await expect(page.locator('li[data-task="T-cccc3"]')).toBeVisible();
 });
 
+test('a long column scrolls on its own, its header in view', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const many = Array.from({ length: 30 }, (_, i) => task({ id: `T-r${String(i).padStart(4, '0')}`, title: `Ready task ${i}`, status: 'ready', acceptance: ['works'] }));
+  await mockBoard(page, many);
+  await page.goto('/agents/#board');
+  const ready = page.getByRole('region', { name: 'Ready, 30 tasks' });
+  await expect(ready.locator('li[data-task]')).toHaveCount(30);
+  const body = ready.locator('[data-column-body]');
+  const sizes = await body.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+  expect(sizes.scroll).toBeGreaterThan(sizes.client);
+  expect((await ready.boundingBox())!.height).toBeLessThanOrEqual(800);
+  const heading = ready.getByRole('heading', { name: 'Ready' });
+  const before = (await heading.boundingBox())!.y;
+  const last = (await ready.locator('li[data-task="T-r0029"]').boundingBox())!.y;
+  await body.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect.poll(async () => (await ready.locator('li[data-task="T-r0029"]').boundingBox())!.y).toBeLessThan(last);
+  expect((await heading.boundingBox())!.y).toBe(before);  // the header stays while the cards scroll
+});
+
 test('Done and Cancelled unfold, and stay unfolded after a reload', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, [...board(), task({ id: 'T-ffff6', title: 'Shipped thing', status: 'done', ended_at: now - 60 })]);

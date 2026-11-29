@@ -122,12 +122,15 @@ def needs_you():
 
 @router.post("/needs-you/dismiss")
 async def needs_you_dismiss(request: Request):
-    """Dismiss one row: a comment is marked read, any other row is hidden
-    until its Task changes; the mark reaches paired devices (ADR 0241)."""
+    """Dismiss one row (``id``) or several of one workspace (``ids``): a
+    comment is marked read, any other row is hidden until its Task changes;
+    the mark reaches paired devices (ADRs 0241, 0248)."""
     from . import needs_you as listing
     try:
         body = await _body(request)
         workspace = str(body.get('workspace') or '') or None
+        if 'ids' in body:
+            return {'dismissed': listing.dismiss_many(body['ids'], workspace=workspace)}
         return {'dismissed': listing.dismiss(str(body.get('id') or ''), workspace=workspace)}
     except (ValueError, LookupError) as error:
         return _refused(error)
@@ -220,10 +223,10 @@ async def create(request: Request):
 
 @router.get("/{task_id}")
 def details(task_id: str):
-    """One Task, its history, its handoff and the Tasks it links to."""
+    """One Task with its Generation (ADR 0259), its history, its handoff and the Tasks it links to."""
     try:
-        return {'task': tasks.get(task_id), 'history': tasks.history(task_id), 'handoff': tasks.handoff(task_id),
-                'related': tasks.related(task_id)}
+        return {'task': {**tasks.get(task_id), 'generation': tasks.generation(task_id)}, 'history': tasks.history(task_id),
+                'handoff': tasks.handoff(task_id), 'related': tasks.related(task_id)}
     except (ValueError, LookupError) as error:
         return _refused(error)
 
@@ -238,8 +241,8 @@ def delete(task_id: str):
 
 @router.post("/{task_id}/{action}")
 async def change(task_id: str, action: str, request: Request):
-    """move, edit, append, comment, tags, assignees, link, block, unblock or
-    release, as the user."""
+    """move, edit, append, comment, tags, assignees, link, block, unblock,
+    release or dispatch (a Feature, ADR 0258), as the user."""
     try:
         body = await _body(request) if action not in ('unblock', 'release') else {}
         if action == 'move':
@@ -272,8 +275,11 @@ async def change(task_id: str, action: str, request: Request):
             state = tasks.unblock(task_id)
         elif action == 'release':
             state = tasks.release(task_id)
+        elif action == 'dispatch':
+            state = tasks.dispatch_feature(task_id, body.get('on'))
         else:
             return JSONResponse({"error": f"Unknown action {action!r}"}, status_code=404)
+        state = {**state, 'generation': tasks.generation(state['id'])}
     except (ValueError, LookupError, PermissionError) as error:
         return _refused(error)
     return {'task': state}

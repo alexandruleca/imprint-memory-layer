@@ -24,6 +24,7 @@ Usage:
     python -m imprint.cli_tasks unblock|cancel|release TASK
     python -m imprint.cli_tasks delete TASK --yes
     python -m imprint.cli_tasks dispatch on|off|status
+    python -m imprint.cli_tasks dispatch feature TASK on|off
     python -m imprint.cli_tasks dispatch run TASK [--client claude-code] [--minutes N] [--review]
     python -m imprint.cli_tasks dispatch stop RUN
 
@@ -151,6 +152,10 @@ def _parser() -> argparse.ArgumentParser:
     refine = actions.add_parser('refine', parents=[common],
                                 help="Switch the Refine role, Backlog refinement, on or off for the workspace (ADR 0230)")
     refine.add_argument('state', choices=('on', 'off'))
+    feature = actions.add_parser('feature', parents=[common],
+                                 help="Let every device's Dispatcher work a Feature's Tasks, or stop it (ADR 0258)")
+    feature.add_argument('task', help='The Feature, e.g. T-gx3ck')
+    feature.add_argument('state', choices=('on', 'off'))
     actions.add_parser('status', parents=[common], help='What the Dispatcher does on this device')
     actions.add_parser('stop', parents=[common], help='Stop a running Dispatched session').add_argument('run')
     return parser
@@ -201,8 +206,15 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     from .dispatch import dispatched, guards, loop, status as dispatch_status
     from .workspace_policy import workspace_name
     action, name = args.dispatch_command, workspace_name(workspace)
-    if action in ('on', 'run') or (action == 'refine' and args.state == 'on'):
-        _refuse_inside_dispatched('refine on' if action == 'refine' else action)
+    if action in ('on', 'run') or (action in ('refine', 'feature') and args.state == 'on'):
+        _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on'}
+                                  .get(action, action))
+    if action == 'feature':
+        state = tasks.dispatch_feature(args.task, args.state == 'on', workspace=name)
+        _print({'task': state['id'], 'dispatch': state.get('dispatch') is True}, as_json,
+               f"{state['id']} {state['title']}: the Dispatcher {'works' if args.state == 'on' else 'does not work'} "
+               f"its Tasks{' on every device with the Work or Review role on' if args.state == 'on' else ''}.")
+        return
     if action == 'roles':
         wanted = set() if args.roles.strip().lower() == 'none' else \
             {role.strip().lower() for role in args.roles.split(',') if role.strip()}
@@ -277,7 +289,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         _print(states, as_json, tasks_tool.list_text(states))
         return
     if command == 'show':
-        state = tasks.get(args.task, workspace=workspace)
+        state = {**tasks.get(args.task, workspace=workspace), 'generation': tasks.generation(args.task, workspace=workspace)}
         _print(state, as_json, tasks_tool.detail(state))
         return
     if command == 'history':

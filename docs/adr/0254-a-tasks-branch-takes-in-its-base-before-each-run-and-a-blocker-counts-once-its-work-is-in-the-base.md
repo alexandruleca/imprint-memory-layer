@@ -1,0 +1,58 @@
+---
+title: ADR 0254 — A Task's branch takes in its base before each run, and a Blocker counts once its work is in the base
+description: Before every work or review run, Imprint merges the Task's freshly fetched base into its branch and leaves any conflict for the session to resolve, and a Task blocked by another becomes takeable only once that Blocker's work is in the base.
+---
+
+- Status: Proposed
+- Date: 2026-11-29
+- Related: [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (sessions never push or merge, which this would amend), [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) (an unblocked Task is takeable, which this would amend), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches travel through the base's remote), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy merges a reviewed Task into its base)
+
+## Context
+
+A Task's first run makes its branch from the branch checked out in the project's folder. Later runs continue that branch (`imprint/dispatch/worktrees.py`), and nothing brings the base's newer commits into it. Sessions may not merge (ADR 0223). Northrend's runs on 2026-11-29 show what that costs:
+
+- **T-akmbd.** It needed the code of its Blocker T-h7bjp. T-h7bjp was Done on the Board, but its branch was not merged into the base. The session tried to merge that branch into its own, the client's safety check refused, and it stopped without writing code, in two runs.
+- **T-e5zyz and T-942kz.** Their reviews failed on ADR numbering, because each branch was made from a dev that lacked ADRs other branches had since landed (0247–0249), and neither session could merge dev in. T-e5zyz could only be merged by hand.
+
+## Decision
+
+**The base, before every run.** Before each work or review run on an existing Task branch, Imprint's own git code does two things in the worktree:
+
+1. It fetches the Task's base. That is the branch the Task's first run started from, taken from its remote when it tracks one, else the local branch.
+2. It merges the base into the Task's branch with a merge commit under the repository's git identity, as Deploy does (ADR 0239).
+
+It never rebases and never forces a push: Task branches are pushed and other devices fetch them (ADR 0238).
+
+**Conflicts.** When the merge conflicts, Imprint leaves it in progress in the worktree and says so in the session's prompt. The session resolves it and commits as part of its work. The built-in `imprint-dispatch` skill allows a Dispatched session this one merge: the base into its own Task branch. Every other merge, and every push, stays forbidden.
+
+**ADR numbers.** A session whose ADR number the base already took renumbers its own record, as the ADR index says ("whoever merges second renumbers"). A reviewer judges numbering on the merged branch.
+
+**Blockers.** A Task blocked by another becomes takeable only when the Blocker is Done and its work is in the Task's base:
+
+- When the Blocker's last Checkpoint names a commit, that commit must be an ancestor of the base.
+- A Blocker without a commit counts once it is Done.
+
+Until then the Task waits, and the Needs-you entry says which Blocker's work has not reached the base yet.
+
+## Rejected alternatives
+
+- **Rebasing the Task's branch onto the base.** It rewrites a branch that is already pushed and that other devices have fetched, and it needs a forced push.
+- **Leaving the merge to the session.** T-akmbd's client refused it, and the session rightly did not work around the refusal. Imprint's own git code does it the same way every time.
+- **Merging the base only before a review.** The worker would still build on old code, and the reviewer would meet conflicts it may not fix.
+- **Reserving ADR numbers on the Board.** That is a mechanism for one repository's convention. Once the base is merged in, the collision shows in the branch that has to renumber.
+- **A Blocker counts once it is Done, as now.** T-akmbd started twice on a base without its Blocker's work.
+
+## Consequences
+
+- Task branches gain merge commits, and Deploy more often finds a branch that already contains its base.
+- Resolving a conflict becomes part of a session's work, and a review sees the merged result.
+- A Task waits while its Blocker is Done but not yet merged, for example while a pull request to the base waits for the person.
+
+## Invalidation conditions
+
+- If a client's safety check refuses resolving a conflict in a merge Imprint started, a conflicted merge must be handed to the person instead.
+- If a project requires linear history, the base must be rebased in while the branch is unpushed, and merged after that.
+
+## Validation
+
+Not implemented yet.

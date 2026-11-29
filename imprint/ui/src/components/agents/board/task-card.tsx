@@ -80,19 +80,16 @@ export function TaskCard({ task, now, simple, dragging, showProject = true, show
           )}
         </div>
       )}
-      {(task.tags.length > 0 || task.assignees.length > 0) && (
-        <div className="mt-2 flex flex-wrap gap-1">
-          {task.tags.map((tag) => <Badge key={tag} variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">#{tag}</Badge>)}
-          {task.assignees.map((a) => (
-            <Badge key={a} variant="outline" className="h-5 px-1.5 text-[11px] font-normal">{a === "user" ? "→ you" : `→ ${a}`}</Badge>
-          ))}
-        </div>
-      )}
-      {problems.length > 0 && (
+      {/* What holds it up first, then who it is for, then its tags: one wrapping row. */}
+      {(problems.length > 0 || task.tags.length > 0 || task.assignees.length > 0) && (
         <div className="mt-2 flex flex-wrap gap-1">
           {problems.map((p) => (
             <Badge key={p.label} variant="outline" title={p.detail} className={cn("h-5 px-1.5 text-[11px]", TONE[p.tone])}>{p.label}</Badge>
           ))}
+          {task.assignees.map((a) => (
+            <Badge key={a} variant="outline" className="h-5 px-1.5 text-[11px] font-normal">{a === "user" ? "→ you" : `→ ${a}`}</Badge>
+          ))}
+          {task.tags.map((tag) => <Badge key={tag} variant="secondary" className="h-5 px-1.5 text-[11px] font-normal">#{tag}</Badge>)}
         </div>
       )}
       {(holder || task.comment_count > 0) && (

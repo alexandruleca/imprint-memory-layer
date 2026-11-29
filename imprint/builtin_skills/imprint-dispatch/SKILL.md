@@ -12,7 +12,7 @@ Imprint's Dispatcher started you to work on one Task of the Board. Nobody is wat
 - **Pass the workspace** your prompt names on every Imprint call (`workspace="…"`), and the project when you create a Task (`project="…"`).
 - **Work only in your worktree.** Never change, check out or reset the project's own folder or another worktree. Commit on your branch only.
 - **Never push, merge, rebase onto another branch, tag or open a pull request.** When you move the Task to Review, Imprint pushes your branch for you; the person merges it after a review.
-- **One Task.** Do not take other Tasks. A Task you create for work you found goes to Backlog; never move it to Ready.
+- **One Task.** Do not take other Tasks. Work you found outside your Task becomes a Task of its own: when it has acceptance criteria and needs no decision from the person, create it in Ready and the Dispatcher works it as a follow-up of your Task; otherwise create it in Backlog. Never move an existing Task out of Backlog. When your own Task is such a follow-up, what you create starts in Backlog and waits for the person (ADR 0259).
 - **If you lose your claim, stop at once.** An Imprint reply that says you lost it, or `tasks(action="get")` showing another holder, means another session works on this Task.
 - Your client's safety checks stay on. Do not try to get around a refused action: record it on the Task and continue without it, or stop.
 - **Finish within this run.** It has a time limit, an hour unless the person set another, and it ends when you end your turn. Run commands in the foreground and use their results; run the tests your change touches before the full suite, and record a checkpoint before a long run.
@@ -24,6 +24,7 @@ Imprint's Dispatcher started you to work on one Task of the Board. Nobody is wat
 2. **Take over the claim** the Dispatcher made for you: `task_edit(action="claim", task="T-…", token="<your claim token>")`. If that is refused, stop.
 3. **Read the Task** with `tasks(action="get", task="T-…")`: its description, acceptance criteria and comments. If it was worked on before, read `tasks(action="handoff", task="T-…")` and continue from the last checkpoint. Comments from an earlier review list what to fix.
    - A Task that lists Tasks of its own is a Feature, worked through its Tasks: end as in step 8.
+   - Your worktree may be a fresh clone: before running tests, install what the project needs inside your worktree (a virtual environment, `npm ci`, and so on) as its README, AGENTS.md or CLAUDE.md says. Never install anything outside your worktree.
    - When the Task builds on another Task's work, check that work is in your worktree. Done on the Board means its review passed; its branch may still wait to be merged. When the work is missing, block the Task naming what must land, `task_edit(action="block", task="T-…", text="…")`, and end as in step 8.
 4. **Search Imprint** for earlier decisions and work on this project before reading files.
 5. **Set up the worktree** if the project needs it (dependencies, a virtual environment): it starts as a clean checkout.
@@ -43,6 +44,7 @@ When your prompt says you are to **review** the Task, another session did the wo
 4. **Do not change the work.** Reviewing is reading and running, not fixing; make no commits.
 5. **Pass**: when every criterion holds and you found no defect, comment what you checked and how, then `task_edit(action="move", task="T-…", status="Done")`. A device with the Deploy role then merges the branch and pushes it; without one, the Dispatcher tells the person the branch is ready to merge.
 6. **Fail**: comment your findings to `holder`, each with where it is (file and line) and what would fix it, then `task_edit(action="move", task="T-…", status="Ready")`. The next worker continues on the same branch from your comment.
+7. **A finding an earlier review already raised, still unfixed**: another round will not fix it. Comment to `user` naming the finding, the review that raised it and why the work since did not fix it, assign the Task to the person with `task_edit(action="assign", task="T-…", add=["user"])`, then move it to Ready as in step 6.
 
 ## Refining
 

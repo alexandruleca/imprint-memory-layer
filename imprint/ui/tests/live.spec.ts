@@ -97,7 +97,10 @@ test('Live groups agents by project, waiting first, with what each is doing', as
   const reviewing = page.locator('li[data-agent="q1"]');
   await expect(reviewing).toContainText('Reviewing');
   await expect(reviewing.getByRole('meter', { name: 'Context in use' })).toBeVisible();
-  await expect(reviewing).toContainText('12% of the weekly window used');
+  // The rate limit is the account's: once in the summary, not on each card.
+  await expect(page.getByLabel('Tokens today on this device')).toContainText('Codex, 12% of the weekly window used');
+  await expect(reviewing).not.toContainText('weekly');
+  await expect(reviewing).toContainText('164k in · 87% cached · 441 out');
   const idle = page.locator('li[data-agent="i1"]');
   await expect(idle).toHaveCount(0);  // folded away: idle for over 30 minutes
   await page.getByRole('region', { name: 'site, 1 agent' }).getByRole('button', { name: '1 idle for over 30 minutes' }).click();
@@ -128,15 +131,47 @@ test('Live opens a Task, a History entry, messages an agent and stops only a Dis
   await reviewing.getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Stop' }).click();
   await expect.poll(() => asked.some(a => a.path === '/api/tasks/dispatch/run9/stop' && a.method === 'POST')).toBe(true);
-  await working.getByRole('button', { name: 'Open Task' }).click();
+  await working.getByRole('button', { name: 'More for grimforge' }).click();
+  await page.getByRole('menuitem', { name: 'Open Task' }).click();
   await expect(page).toHaveURL(/\?task=T-aaaa1#board$/);
   // The Board's drawer is modal: the tabs behind it are hidden from the accessibility tree.
   await expect(page.getByRole('tab', { name: 'Board', includeHidden: true })).toHaveAttribute('aria-selected', 'true');
   await page.goto('/agents/#live');
-  await page.locator('li[data-agent="w1"]').getByRole('button', { name: 'History' }).click();
+  await page.locator('li[data-agent="w1"]').getByRole('button', { name: 'More for grimforge' }).click();
+  await page.getByRole('menuitem', { name: 'History' }).click();
   await expect(page.getByRole('tab', { name: 'History', includeHidden: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page).toHaveURL(/\?session=w1#history$/);
+});
+
+test('the summary counts filter Live, leave out nothing-counts, and the list shows one row per agent', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page);
+  await page.goto('/agents/#live');
+  const strip = page.getByRole('group', { name: 'Agents right now' });
+  await expect(strip.getByRole('button', { name: /need your answer/ })).toHaveCount(0);  // none: left out
+  await strip.getByRole('button', { name: '1 working' }).click();
+  await expect(strip.getByRole('button', { name: '1 working' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('li[data-agent]')).toHaveCount(1);
+  await expect(page.locator('li[data-agent="w1"]')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'On other devices' })).toHaveCount(0);
+  await strip.getByRole('button', { name: '1 on other devices' }).click();
+  await expect(page.locator('li[data-agent]')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'On other devices' })).toContainText('Upload retries');
+  await strip.getByRole('button', { name: 'Show every agent' }).click();
+  await expect(page.locator('li[data-agent="q1"]')).toBeVisible();
+
+  await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' }).click();
+  const row = page.locator('li[data-agent="w1"]');
+  await expect(row).toContainText('Testing');
+  await expect(row).toContainText('T-aaaa1');
+  await expect(row.getByLabel('Last actions')).toHaveCount(0);  // a row keeps to what it is doing now
+  await row.getByRole('button', { name: 'Message' }).click();
+  await expect(row.getByLabel('Message to grimforge')).toBeVisible();
+  await expect(page.locator('li[data-agent="q1"]').getByRole('button', { name: 'Stop' })).toBeVisible();
+  await page.reload();  // the choice is kept in this browser
+  await expect(page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('li[data-agent="w1"]').getByLabel('Last actions')).toHaveCount(0);
 });
 
 test('simple mode shows Live with token figures behind Details', async ({ page }) => {
@@ -261,3 +296,81 @@ for (const [mode, width] of [['advanced', 1280], ['simple', 390]] as const) {
     expect(overflow).toBeLessThanOrEqual(1);
   });
 }
+
+// Claude Code's permission prompts and questions, answered on the card (ADR 0249).
+const permission = { id: 'aaaa000011112222', tool: 'Bash', kind: 'permission', description: 'Run the tests', preview: 'npm test',
+  questions: [], suggestions: ["Allow Bash(npm test:*) in this project's local settings"], created_at: now - 20, expires_at: now + 3600 };
+const question = { id: 'bbbb000011112222', tool: 'AskUserQuestion', kind: 'question', description: null, preview: '', suggestions: [],
+  questions: [
+    { question: 'Which colour?', header: 'Colour', multi: false, options: [{ label: 'Blue', description: 'Calm' }, { label: 'Red', description: '' }] },
+    { question: 'Which extras?', header: 'Extras', multi: true, options: [{ label: 'Tests', description: '' }, { label: 'Docs', description: '' }] }],
+  created_at: now - 10, expires_at: now + 3600 };
+
+function prompted(id: string, prompt: typeof permission | typeof question) {
+  return agent({ id, name: id === 'p1' ? 'anvil' : 'quill', state: 'needs_answer', prompts: [prompt],
+    activity: { kind: prompt.kind === 'question' ? 'asking' : 'testing', label: prompt.kind === 'question' ? 'Asks you to choose' : 'Asks your permission',
+      detail: '', since: prompt.created_at, long: false, rule: prompt.kind === 'question' ? 'choice' : 'permission', question: 'x', options: [],
+      hint: 'Answer it here or in its terminal', prompt } });
+}
+
+async function mockAnswers(page: Page) {
+  const answered: { id: string; body: unknown }[] = [];
+  await page.route(/\/api\/agents\/prompts\/[^/]+\/answer$/, route => {
+    const id = new URL(route.request().url()).pathname.split('/')[4];
+    answered.push({ id, body: JSON.parse(route.request().postData()!) });
+    return route.fulfill({ json: { state: 'delivered' } });
+  });
+  return answered;
+}
+
+test('Live answers a permission prompt and a question on the card', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, report([prompted('p1', permission), prompted('p2', question)]));
+  const answered = await mockAnswers(page);
+  await page.goto('/agents/#live');
+  await expect(page.getByRole('group', { name: 'Agents right now' })).toContainText('2 need your answer');
+  const asking = page.locator('li[data-agent="p1"]');
+  await expect(asking).toContainText('Asks your permission');
+  await expect(asking).toContainText('Bash: Run the tests');
+  await expect(asking).toContainText('npm test');
+  await expect(asking).toContainText("Allow always: Allow Bash(npm test:*) in this project's local settings.");
+  await asking.getByRole('button', { name: 'Deny' }).click();
+  await asking.getByLabel('Why (optional)').fill('Use make test');
+  await asking.getByRole('button', { name: 'Deny' }).click();
+  await expect(asking.getByTestId('prompt-answered')).toBeVisible();
+  expect(answered[0]).toEqual({ id: permission.id, body: { decision: 'deny', message: 'Use make test' } });
+
+  const choosing = page.locator('li[data-agent="p2"]');
+  const answer = choosing.getByRole('button', { name: 'Answer' });
+  await expect(answer).toBeDisabled();
+  await choosing.getByRole('group', { name: 'Which colour?' }).getByRole('button', { name: 'Blue' }).click();
+  await choosing.getByRole('group', { name: 'Which colour?' }).getByRole('button', { name: 'Red' }).click();
+  await expect(choosing.getByRole('button', { name: 'Red' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(choosing.getByRole('button', { name: 'Blue' })).toHaveAttribute('aria-pressed', 'false');
+  const extras = choosing.getByRole('group', { name: 'Which extras?' });
+  await extras.getByRole('button', { name: 'Tests' }).click();
+  await extras.getByRole('button', { name: 'Docs' }).click();
+  await choosing.getByLabel('Your own answer to: Which extras?').fill('Lint');
+  await answer.click();
+  await expect(choosing.getByTestId('prompt-answered')).toBeVisible();
+  expect(answered[1]).toEqual({ id: question.id, body: { decision: 'answer', answers: [{ options: [1] }, { options: [0, 1], text: 'Lint' }] } });
+});
+
+test('Allow always applies Claude Code\'s suggestion, and a failed answer says why', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, report([prompted('p1', permission)]));
+  let first = true;
+  const bodies: unknown[] = [];
+  await page.route(/\/api\/agents\/prompts\/[^/]+\/answer$/, route => {
+    bodies.push(JSON.parse(route.request().postData()!));
+    if (first) { first = false; return route.fulfill({ status: 409, json: { error: 'This prompt was answered or has ended' } }); }
+    return route.fulfill({ json: { state: 'sent' } });
+  });
+  await page.goto('/agents/#live');
+  const asking = page.locator('li[data-agent="p1"]');
+  await asking.getByRole('button', { name: 'Allow always' }).click();
+  await expect(page.getByText('This prompt was answered or has ended')).toBeVisible();
+  await asking.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(page.getByText('Claude Code takes it within a moment.')).toBeVisible();
+  expect(bodies).toEqual([{ decision: 'allow_always' }, { decision: 'allow' }]);
+});

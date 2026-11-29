@@ -3,12 +3,14 @@
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { Bot, ChevronDown, CircleHelp, Clock, Eye, Hand, MessageSquare, UserRound, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, CircleHelp, Clock, Eye, Hand, MessageSquare, UserRound, X, type LucideIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Timestamp } from "@/components/timestamp";
 import { useNow } from "@/components/home/activity";
-import { dismissNeedsYou, getNeedsYou, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
+import { dismissNeedsYou, dismissNeedsYouRows, getNeedsYou, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
+import { PromptAnswer } from "@/components/agents/prompt-answer";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
@@ -29,15 +31,46 @@ function writeFolded(next: boolean) {
   foldListeners.forEach((notify) => notify());
 }
 
-const KINDS: Record<NeedsYouRow["kind"], { icon: LucideIcon; label: string }> = {
-  comment: { icon: MessageSquare, label: "Comment for you" },
-  answer: { icon: CircleHelp, label: "Waiting for your answer" },
-  assigned: { icon: UserRound, label: "Assigned to you" },
-  review: { icon: Eye, label: "To review" },
-  fed: { icon: Hand, label: "Waiting for your move" },
-  stale: { icon: Clock, label: "Stale" },
-  dispatcher: { icon: Bot, label: "Dispatcher" },
+type Kind = NeedsYouRow["kind"];
+/** Each reason: its icon, what one row of it is, and the filter's name for them, in the order the filters show. */
+export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: string }> = {
+  answer: { icon: CircleHelp, label: "Waiting for your answer", plural: "Answers" },
+  comment: { icon: MessageSquare, label: "Comment for you", plural: "Comments" },
+  assigned: { icon: UserRound, label: "Assigned to you", plural: "Assigned" },
+  review: { icon: Eye, label: "To review", plural: "To review" },
+  fed: { icon: Hand, label: "Waiting for your move", plural: "Your move" },
+  stale: { icon: Clock, label: "Stale", plural: "Stale" },
+  dispatcher: { icon: Bot, label: "Dispatcher", plural: "Dispatcher" },
 };
+export const KIND_ORDER = Object.keys(KINDS) as Kind[];
+
+/** One Task's rows together (or one row without a Task), newest first (ADR 0248). */
+export type NeedsYouEntry = {
+  key: string; task: string | null; title: string; workspace: string; project: string | null;
+  rows: NeedsYouRow[]; since: number | null; kinds: Kind[];
+};
+
+/** The rows grouped by Task, so a Task with three comments and an assignment
+ * is one entry. Agents waiting for an answer come first, as they are blocked;
+ * then the newest. */
+export function groupNeedsYou(rows: NeedsYouRow[]): NeedsYouEntry[] {
+  const byKey = new Map<string, NeedsYouRow[]>();
+  for (const row of rows) {
+    const key = `${row.workspace}\u0000${row.task ?? row.id}`;
+    byKey.set(key, [...(byKey.get(key) ?? []), row]);
+  }
+  const entries = [...byKey.entries()].map(([key, list]): NeedsYouEntry => {
+    const sorted = [...list].sort((a, b) => (b.since ?? 0) - (a.since ?? 0));
+    const first = sorted[0];
+    return {
+      key, task: first.task, title: first.title, workspace: first.workspace,
+      project: sorted.find((r) => r.project)?.project ?? null, rows: sorted, since: first.since,
+      kinds: KIND_ORDER.filter((k) => sorted.some((r) => r.kind === k)),
+    };
+  });
+  const blocked = (e: NeedsYouEntry) => (e.kinds.includes("answer") ? 0 : 1);
+  return entries.sort((a, b) => blocked(a) - blocked(b) || (b.since ?? 0) - (a.since ?? 0));
+}
 
 /** Open a Task where the person works on it: the desktop app's Agents window, else the Board on this page. */
 export function useOpenTask() {
@@ -50,92 +83,203 @@ export function useOpenTask() {
 }
 
 /**
- * What waits for the person, each row with its reason (ADR 0241): comments
- * written to them, tasks assigned to them or waiting for their review or
- * move, stale work left elsewhere, a Dispatcher that switched itself off,
- * and agents waiting for an answer. A row leaves when its reason ends, or
- * when the person dismisses it.
+ * The Needs-you list (ADR 0241), shared by Home, the Board and the Agents
+ * page's tab, which each read the same cached answer: its rows without those
+ * the person just dismissed, grouped into entries, and a dismissal of one
+ * entry or many through one call per workspace (ADR 0248).
  */
-export function NeedsYou({ className, onOpen, foldable = false }: {
-  className?: string;
-  /** Open a Task in place, as the Board does in its drawer; else on the Board page or the Agents window. */
-  onOpen?: (task: string) => void;
-  /** The Board's list folds away, remembered in this browser (ADR 0241). */
-  foldable?: boolean;
-}) {
+export function useNeedsYou() {
   const list = useCached<NeedsYouList>("tasks-needs-you", () => getNeedsYou(), { refreshInterval: 15_000, persist: false });
-  const navigate = useOpenTask();
-  const openTask = (id: string | null) => (id && onOpen ? onOpen(id) : navigate(id));
-  const now = new Date(useNow(30_000));
   const [gone, setGone] = useState<Set<string>>(new Set());
-  const folded = useSyncExternalStore(subscribeFolded, () => foldable && readFolded(), () => false);
-  const fold = writeFolded;
   // An older API answers without the list: nothing to show.
-  if (!list.data || !Array.isArray(list.data.rows)) return null;
-  const rows = list.data.rows.filter((row) => !gone.has(row.id));
-  const here = list.data.workspace;
+  const ready = !!list.data && Array.isArray(list.data.rows);
+  const rows = ready ? list.data!.rows.filter((row) => !gone.has(row.id)) : [];
 
-  async function dismiss(row: NeedsYouRow) {
-    setGone((before) => new Set(before).add(row.id));
+  async function dismiss(dropped: NeedsYouRow[]) {
+    if (!dropped.length) return;
+    const ids = dropped.map((row) => row.id);
+    setGone((before) => new Set([...before, ...ids]));
+    const byWorkspace = new Map<string, NeedsYouRow[]>();
+    for (const row of dropped) byWorkspace.set(row.workspace, [...(byWorkspace.get(row.workspace) ?? []), row]);
     try {
-      await dismissNeedsYou(row);
+      await Promise.all([...byWorkspace.entries()].map(([workspace, some]) =>
+        some.length === 1 ? dismissNeedsYou(some[0]) : dismissNeedsYouRows(some.map((row) => row.id), workspace)));
       void list.refresh();
     } catch (e) {
-      setGone((before) => { const after = new Set(before); after.delete(row.id); return after; });
+      setGone((before) => { const after = new Set(before); ids.forEach((id) => after.delete(id)); return after; });
       toast.error("Not dismissed", { description: e instanceof Error ? e.message : String(e) });
     }
   }
 
+  return { ready, rows, entries: groupNeedsYou(rows), here: list.data?.workspace ?? null, dismiss, refresh: list.refresh };
+}
+
+/** How many entries hold each reason, for the filters and the preview's summary. */
+export function kindCounts(entries: NeedsYouEntry[]): { kind: Kind; count: number }[] {
+  return KIND_ORDER.map((kind) => ({ kind, count: entries.filter((e) => e.kinds.includes(kind)).length })).filter((k) => k.count > 0);
+}
+
+/** One entry: its Task, its newest reason, the others behind "+N more", and one dismissal for all of them. */
+export function NeedsYouItem({ entry, here, now, showProject, dense = false, onOpen, onDismiss, onAnswered }: {
+  entry: NeedsYouEntry; here: string | null; now: Date; showProject: boolean;
+  /** One line, its reason cut short after the title: the previews on Home and the Board. */
+  dense?: boolean;
+  onOpen: (task: string | null) => void; onDismiss: (rows: NeedsYouRow[]) => void;
+  /** After a prompt is answered here (ADR 0249). */
+  onAnswered?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [first, ...rest] = entry.rows;
+  const kind = KINDS[first.kind] ?? KINDS.assigned;
+  const Icon = kind.icon;
+  const elsewhere = !!entry.workspace && !!here && entry.workspace !== here;
+  const count = entry.rows.length;
+  // An agent's prompt is answered in the entry itself, in the previews too: it blocks the agent (ADR 0249).
+  const prompt = entry.rows.find((row) => row.prompt)?.prompt;
   return (
-    <Card className={className} data-tour="home-needs-you" aria-labelledby="needs-you-title">
+    <li className={cn("flex items-start gap-2.5 px-3 text-sm", dense ? "py-1.5" : "py-2.5")} data-entry={entry.task ?? first.id}>
+      <Icon aria-label={kind.label} className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground", first.kind === "answer" && "text-rose-600 dark:text-rose-400")} />
+      <div className="min-w-0 flex-1">
+        <div className={cn("flex min-w-0 items-baseline gap-x-2 gap-y-0.5", dense ? "flex-nowrap" : "flex-wrap")}>
+          {elsewhere ? (
+            <span className="min-w-0 font-medium">
+              {entry.task && <span className="font-mono text-xs">{entry.task} </span>}{entry.title}{" "}
+              <span className="text-xs font-normal text-muted-foreground">(workspace {entry.workspace})</span>
+            </span>
+          ) : (
+            <button type="button" onClick={() => onOpen(entry.task)}
+              className={cn("min-w-0 rounded text-left font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50",
+                dense && "max-w-[60%] shrink-0 truncate")}>
+              {entry.task && <span className="mr-1.5 font-mono text-xs text-muted-foreground">{entry.task}</span>}{entry.title}
+            </button>
+          )}
+          {showProject && entry.project && (
+            <Badge variant="outline" className="h-4 shrink-0 px-1.5 text-[10px] font-normal text-muted-foreground">{entry.project}</Badge>
+          )}
+          {dense && <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={first.reason}>{first.reason}</span>}
+        </div>
+        {!dense && <p className="line-clamp-2 text-xs break-words text-muted-foreground">{first.reason}</p>}
+        {prompt && !elsewhere && <PromptAnswer key={prompt.id} prompt={prompt} onAnswered={onAnswered} className="mt-2" />}
+        {rest.length > 0 && (
+          <>
+            <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+              className={cn("inline-flex items-center gap-0.5 rounded text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50",
+                !dense && "mt-0.5")}>
+              <ChevronDown aria-hidden className={cn("size-3 transition-transform", !open && "-rotate-90")} />
+              {open ? "Show less" : `${rest.length} more`}
+            </button>
+            {open && (
+              <ul className="mt-1 grid gap-1 border-l border-border pl-2.5" aria-label={`More for ${entry.task ?? entry.title}`}>
+                {rest.map((row) => {
+                  const RowIcon = (KINDS[row.kind] ?? KINDS.assigned).icon;
+                  return (
+                    <li key={row.id} className="flex items-start gap-1.5 text-xs text-muted-foreground">
+                      <RowIcon aria-label={(KINDS[row.kind] ?? KINDS.assigned).label} className="mt-0.5 size-3 shrink-0" />
+                      <span className="min-w-0 flex-1 break-words">{row.reason}</span>
+                      {row.since !== null && <Timestamp seconds={row.since} now={now} className="shrink-0 tabular-nums" />}
+                      <Button variant="ghost" size="icon-xs" className="-my-0.5 size-5" aria-label={`Dismiss this one: ${row.reason.slice(0, 60)}`}
+                        title="Dismiss this one" onClick={() => onDismiss([row])}><X aria-hidden /></Button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+      {entry.since !== null && <Timestamp seconds={entry.since} now={now} className="mt-0.5 shrink-0 text-xs text-muted-foreground tabular-nums" />}
+      <Button variant="ghost" size="icon-xs" aria-label={count > 1 ? `Dismiss all ${count}: ${entry.title}` : `Dismiss: ${entry.title}`}
+        title={count > 1 ? `Dismiss all ${count}` : "Dismiss"} onClick={() => onDismiss(entry.rows)}>
+        <X aria-hidden />
+      </Button>
+    </li>
+  );
+}
+
+/**
+ * What waits for the person, at a glance (ADRs 0241, 0248): how many
+ * entries of each reason, the first few, and the way to the whole list on
+ * the Agents page's Needs-you tab. Each entry is one Task's reasons: comments
+ * written to the person, tasks assigned to them or waiting for their review
+ * or move, stale work left elsewhere, a Dispatcher that switched itself off,
+ * and agents waiting for an answer. An entry leaves when its reasons end,
+ * or when the person dismisses it.
+ */
+export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit = 5 }: {
+  className?: string;
+  /** Open a Task in place, as the Board does in its drawer; else on the Board page or the Agents window. */
+  onOpen?: (task: string) => void;
+  /** Show the whole list, filtered to one reason or not; else the Agents page's tab. */
+  onSeeAll?: (kind?: Kind) => void;
+  /** The Board's list folds away, remembered in this browser (ADR 0241). */
+  foldable?: boolean;
+  /** How many entries show here. */
+  limit?: number;
+}) {
+  const { ready, entries, here, dismiss, refresh } = useNeedsYou();
+  const navigate = useOpenTask();
+  const router = useRouter();
+  const openTask = (id: string | null) => (id && onOpen ? onOpen(id) : navigate(id));
+  const seeAll = (kind?: Kind) => (onSeeAll ? onSeeAll(kind)
+    : router.push(`/agents/${kind ? `?needs=${kind}` : ""}#needs-you`));
+  const now = new Date(useNow(30_000));
+  const folded = useSyncExternalStore(subscribeFolded, () => foldable && readFolded(), () => false);
+  if (!ready) return null;
+  const shown = entries.slice(0, limit);
+  const counts = kindCounts(entries);
+  const projects = new Set(entries.map((e) => e.project).filter(Boolean));
+  const title = `Needs you${entries.length > 0 ? ` (${entries.length})` : ""}`;
+
+  return (
+    <Card className={cn("gap-3", className)} size="sm" data-tour="home-needs-you" aria-labelledby="needs-you-title">
       <CardHeader>
         <CardTitle className="text-sm">
           {foldable ? (
             <h2 id="needs-you-title">
               <Button variant="ghost" size="sm" className="-ml-2 h-auto gap-1 px-2 py-0.5 text-sm font-semibold" aria-expanded={!folded}
-                onClick={() => fold(!folded)}>
+                onClick={() => writeFolded(!folded)}>
                 <ChevronDown aria-hidden className={cn("size-4 transition-transform", folded && "-rotate-90")} />
-                Needs you{rows.length > 0 ? ` (${rows.length})` : ""}
+                {title}
               </Button>
             </h2>
-          ) : <h2 id="needs-you-title">Needs you{rows.length > 0 ? ` (${rows.length})` : ""}</h2>}
+          ) : <h2 id="needs-you-title">{title}</h2>}
         </CardTitle>
-        {!folded && <CardDescription className="text-xs">What your agents and the board are waiting on you for. Each stays until it is dealt with or you dismiss it.</CardDescription>}
-      </CardHeader>
-      {!folded && <CardContent>
-        {rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing waits for you.</p>
-        ) : (
-          <ul className="grid gap-2" aria-label="What needs you">
-            {rows.map((row) => {
-              const kind = KINDS[row.kind] ?? KINDS.assigned;
-              const Icon = kind.icon;
-              const elsewhere = row.workspace && here && row.workspace !== here;
-              return (
-                <li key={row.id} className="flex items-start gap-2 rounded-md border bg-card px-2.5 py-2 text-sm">
-                  <Icon aria-label={kind.label} className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-baseline gap-x-2">
-                      {elsewhere ? (
-                        <span className="font-medium">{row.task ? `${row.task} ` : ""}{row.title} <span className="text-xs font-normal text-muted-foreground">(workspace {row.workspace})</span></span>
-                      ) : (
-                        <Button variant="link" size="sm" className="h-auto px-0 text-left font-medium whitespace-normal" onClick={() => openTask(row.task)}>
-                          {row.task && <span className="font-mono">{row.task}</span>} {row.title}
-                        </Button>
-                      )}
-                      {row.since !== null && <Timestamp seconds={row.since} now={now} className="text-xs text-muted-foreground" />}
-                    </div>
-                    <p className="break-words text-xs text-muted-foreground">{row.reason}</p>
-                  </div>
-                  <Button variant="ghost" size="icon-xs" aria-label={`Dismiss: ${row.title}`} title="Dismiss" onClick={() => void dismiss(row)}>
-                    <X aria-hidden />
+        {entries.length > 0 && (
+          <CardDescription>
+            <ul className="flex flex-wrap gap-1.5" aria-label="Needs you by reason">
+              {counts.map(({ kind, count }) => (
+                <li key={kind}>
+                  <Button variant="outline" size="xs" className="h-6 gap-1 font-normal" onClick={() => seeAll(kind)}
+                    aria-label={`${count} ${KINDS[kind].plural.toLowerCase()}: show them all`}>
+                    <span className="font-semibold tabular-nums">{count}</span> {KINDS[kind].plural.toLowerCase()}
                   </Button>
                 </li>
-              );
-            })}
-          </ul>
+              ))}
+            </ul>
+          </CardDescription>
         )}
-      </CardContent>}
+        {entries.length > limit && (
+          <CardAction>
+            <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => seeAll()}>
+              See all {entries.length} <ArrowRight aria-hidden />
+            </Button>
+          </CardAction>
+        )}
+      </CardHeader>
+      {!folded && (
+        <CardContent>
+          {entries.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing waits for you.</p>
+          ) : (
+            <ul className="divide-y divide-border overflow-hidden rounded-lg border bg-card" aria-label="What needs you">
+              {shown.map((entry) => (
+                <NeedsYouItem key={entry.key} entry={entry} here={here} now={now} showProject={projects.size > 1} dense
+                  onOpen={openTask} onDismiss={(rows) => void dismiss(rows)} onAnswered={() => void refresh()} />
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      )}
     </Card>
   );
 }

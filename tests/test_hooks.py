@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,11 @@ from pathlib import Path
 
 ENTRY = Path(__file__).resolve().parents[1] / 'imprint' / 'hook_entry.py'
 
+
+
+def time_now():
+    import time
+    return time.time()
 
 class HookTests(unittest.TestCase):
     def run_hook(self, action, data_dir, payload):
@@ -132,12 +138,15 @@ class HookTests(unittest.TestCase):
                 patch.object(hook_entry.sys, 'argv', ['hook_entry.py', 'stop', directory]), \
                 patch.object(hook_entry.sys, 'stdin', io.StringIO(json.dumps(payload))), \
                 patch.object(hook_entry.sys, 'stdout', io.StringIO()) as stdout, \
-                patch.dict(hook_entry.os.environ), \
+                patch.dict(hook_entry.os.environ, {'IMPRINT_DISPATCH_RUN': 'run1', 'IMPRINT_WORKSPACE': 'work'}), \
                 patch.object(hook_entry.subprocess, 'Popen') as learner:
             self.assertEqual(hook_entry.main(), 0)
         options = learner.call_args.kwargs
         for stream in ('stdin', 'stdout', 'stderr'):
             self.assertEqual(options[stream], subprocess.DEVNULL)
+        # The workspace goes on; a Dispatched run's marker does not, or its stop would end the learner (ADR 0247).
+        self.assertEqual(options['env']['IMPRINT_WORKSPACE'], 'work')
+        self.assertNotIn('IMPRINT_DISPATCH_RUN', options['env'])
         if sys.platform == 'win32':
             self.assertTrue(options['creationflags'] & subprocess.CREATE_NEW_PROCESS_GROUP)
         else:
@@ -182,6 +191,82 @@ class HookTests(unittest.TestCase):
             for _ in range(2):
                 self.assertIn('systemMessage', json.loads(self.run_hook('pre-compact', directory, claude).stdout))
             self.assertEqual(len(list((Path(directory) / '.sessions' / 'once').iterdir())), 3)
+
+    def test_a_cursor_events_claim_holds_across_a_minute_boundary(self):
+        # Copies of one event either side of a minute are one occurrence; the
+        # same event over a minute later is another, so a resumed session,
+        # whose sessionStart repeats its generation id, is told again.
+        from unittest.mock import patch
+        from imprint import hook_entry
+        start = self.cursor_payload('sessionStart', generation_id='c1')
+        minute = 1_800_000_000  # a multiple of 60
+        with tempfile.TemporaryDirectory() as directory:
+            def first(at):
+                with patch.object(hook_entry.time, 'time', return_value=at):
+                    return hook_entry.first_hook(start, directory)
+            answers = [first(minute + offset) for offset in (-0.1, 0.1, 59.8, 60.9, 61.0, 120.8)]
+            self.assertEqual(answers, [True, False, False, True, False, False])
+            self.assertEqual(len(list((Path(directory) / '.sessions' / 'once').iterdir())), 1)
+
+    def test_one_hook_takes_over_an_earlier_occurrences_claim(self):
+        # Both copies of a repeated event find the earlier claim old. They
+        # decide one at a time, under the claims' lock: one renews it and acts.
+        import threading
+        from unittest.mock import patch
+        from imprint import hook_entry
+        start = self.cursor_payload('sessionStart', generation_id='c1')
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(hook_entry.time, 'time', return_value=time_now() - 3600):
+                self.assertTrue(hook_entry.first_hook(start, directory))  # an hour-old occurrence
+            claims = Path(directory) / '.sessions' / 'once'
+            answers = []
+            copies = [threading.Thread(target=lambda: answers.append(hook_entry.first_hook(start, directory)))
+                      for _ in range(2)]
+            with hook_entry._claims_locked(claims):  # both copies arrive while the lock is held
+                for copy in copies:
+                    copy.start()
+            for copy in copies:
+                copy.join(timeout=30)
+            self.assertEqual(sorted(answers), [False, True])
+            self.assertEqual(len(list(claims.iterdir())), 1)
+
+    def test_a_sweep_never_removes_a_claim_renewed_while_it_ran(self):
+        # T-qhy1a review: another session's sessionStart sweeps a day-old claim.
+        # Between its age check and its delete, the first copy of that claim's
+        # own event arrives. It waits for the sweep, so its renewed claim is not
+        # deleted, and the second copy stays silent.
+        import threading
+        from unittest.mock import patch
+        from imprint import hook_entry
+        resumed = self.cursor_payload('sessionStart', generation_id='c1')
+        other = self.cursor_payload('sessionStart', session_id='c2', conversation_id='c2', generation_id='c2')
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(hook_entry.time, 'time', return_value=time_now() - 2 * 86400):
+                self.assertTrue(hook_entry.first_hook(resumed, directory))
+            claims = Path(directory) / '.sessions' / 'once'
+            (old,) = claims.iterdir()
+            paused, go, unlink = threading.Event(), threading.Event(), Path.unlink
+
+            def slow_unlink(path, *args, **kwargs):
+                if path == old and not paused.is_set():
+                    paused.set()  # the sweep has found it old and is about to delete it
+                    go.wait(timeout=10)
+                return unlink(path, *args, **kwargs)
+            answers = {}
+            with patch.object(Path, 'unlink', autospec=True, side_effect=slow_unlink):
+                sweep = threading.Thread(target=lambda: answers.setdefault('other', hook_entry.first_hook(other, directory)))
+                sweep.start()
+                self.assertTrue(paused.wait(timeout=10))
+                first = threading.Thread(target=lambda: answers.setdefault('first', hook_entry.first_hook(resumed, directory)))
+                first.start()
+                first.join(timeout=0.5)
+                self.assertTrue(first.is_alive())  # waiting for the sweep to finish
+                go.set()
+                sweep.join(timeout=30)
+                first.join(timeout=30)
+            answers['second'] = hook_entry.first_hook(resumed, directory)
+            self.assertEqual(answers, {'other': True, 'first': True, 'second': False})
+            self.assertEqual(len(list(claims.iterdir())), 2)
 
     def test_a_cursor_stop_learns_its_transcript_once(self):
         from unittest.mock import patch

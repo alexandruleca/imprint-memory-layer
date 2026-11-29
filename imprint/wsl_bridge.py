@@ -90,7 +90,7 @@ def main(argv=None):
         translated = cli_arguments(args.args, args.distribution, args.mounts)
         return subprocess.call([args.cli, *translated])
     allowed = {'session-start', 'copilot-session-start', 'stop', 'pre-compact', 'post-search', 'pre-read',
-               'cursor-post-read'}
+               'cursor-post-read', 'permission-request'}
     if len(args.args) != 1 or args.args[0] not in allowed:
         parser.error('Unknown bridge hook')
     from imprint.hook_entry import read_payload

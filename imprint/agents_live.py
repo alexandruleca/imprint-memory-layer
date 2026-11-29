@@ -197,6 +197,44 @@ def _imprint_activity(tool: str | None) -> dict:
 
 ANSWER_HINTS = {'choice': 'Answer it in its terminal', 'permission': 'May be waiting for your permission in its terminal',
                 'question': 'Asked you something'}
+PROMPT_FIELDS = ('id', 'tool', 'kind', 'description', 'preview', 'questions', 'suggestions', 'created_at', 'expires_at',
+                 'answered')
+
+
+def prompts() -> list[dict]:
+    """Claude Code's permission prompts and questions waiting on this
+    device, as its PermissionRequest hook recorded them (ADR 0249); those
+    whose hook has gone are dropped."""
+    from . import config, permission_prompts, processes
+    try:
+        return permission_prompts.pending(config.get_data_dir(), alive=processes.is_alive)
+    except Exception:  # noqa: BLE001 - Live shows the agents without their prompts rather than nothing
+        return []
+
+
+def _same_path(one: str | None, other: str | None) -> bool:
+    return bool(one and other) and one.replace('\\', '/').casefold() == other.replace('\\', '/').casefold()
+
+
+def _prompt_view(prompt: dict) -> dict:
+    return {key: prompt.get(key) for key in PROMPT_FIELDS}
+
+
+def _prompted(current: dict, prompt: dict) -> tuple[str, dict]:
+    """The session waits for the person's answer to a prompt its client
+    shows (ADR 0249): exactly, so the dashboard can answer it."""
+    if prompt['kind'] == 'question':
+        questions = prompt.get('questions') or []
+        question = questions[0]['question'] if questions else 'It asks you to choose.'
+        state, doing = _needs_answer({**current, 'options': [o['label'] for q in questions[:1] for o in q['options']]},
+                                     prompt['created_at'], 'choice', question)
+    else:
+        said = prompt.get('description') or prompt.get('preview') or prompt['tool']
+        state, doing = _needs_answer(current, prompt['created_at'], 'permission', f"{prompt['tool']}: {said}")
+        doing['label'] = 'Asks your permission'
+    doing.update(hint='Answer it here or in its terminal', prompt=_prompt_view(prompt), long=False)
+    return state, doing
+
 
 
 def _needs_answer(current: dict, since: float, rule: str, question: str | None) -> tuple[str, dict]:
@@ -319,6 +357,8 @@ def live(now: float | None = None) -> dict:
     if len(_firsts) > 5000:
         _firsts.clear()
     calls = _calls([s['id'] for s in sessions])
+    waiting_prompts = prompts()
+    matched: set[str] = set()
     for session in sessions:
         session['last_call_at'] = calls.get(session['id'])
         # A session that never used the Board would claim as its process (tasks_tool.session).
@@ -346,6 +386,12 @@ def live(now: float | None = None) -> dict:
             continue  # ended today: counted in today's tokens only
         status, doing = activity(state, session, now)
         conversation = conversation_id(session.get('board_session'))
+        # Its client's own prompts, recorded by the PermissionRequest hook, come first (ADR 0249).
+        own = [p for p in waiting_prompts if p['id'] not in matched
+               and ((conversation and p.get('session') == conversation) or _same_path(p.get('transcript'), path))]
+        matched.update(p['id'] for p in own)
+        if own:
+            status, doing = _prompted(doing, own[0])
         run = next((r for r in runs if (conversation and r.get('conversation') == conversation)
                     or (r.get('session') and r.get('session') == session.get('board_session'))), None)
         agents.append({
@@ -366,6 +412,8 @@ def live(now: float | None = None) -> dict:
             # The person's last messages to it, with how far each got (ADR 0245).
             'messages': [{key: m[key] for key in ('id', 'text', 'sent_at', 'state', 'via', 'delivered_at', 'note', 'task')}
                          for m in sent.get(session['board_session'], [])],
+            # The prompts its client shows, which the dashboard can answer (ADR 0249).
+            'prompts': [_prompt_view(p) for p in own],
         })
     order = {'needs_answer': 0, 'waiting': 1, 'working': 2, 'idle': 3}
     agents.sort(key=lambda a: (a['project'] or '~', order[a['state']], -(a['activity'].get('since') or 0)))
@@ -375,7 +423,10 @@ def live(now: float | None = None) -> dict:
                'stalling': bool(t.get('stalling'))}
               for tasks_ in boards.values() for t in tasks_ if t['holder'].get('device') not in (device, None)]
     counts = {state: sum(1 for a in agents if a['state'] == state) for state in order}
-    return {'now': now, 'device': device, 'agents': agents, 'others': others,
+    # Prompts of sessions Live does not show (no Imprint server of theirs runs), for Needs you.
+    unmatched = [dict(_prompt_view(p), session=p.get('session'), cwd=p.get('cwd'))
+                 for p in waiting_prompts if p['id'] not in matched]
+    return {'now': now, 'device': device, 'agents': agents, 'others': others, 'prompts': unmatched,
             'counts': {**counts, 'others': len(others)},
             'today': [{'client': client, **totals} for client, totals in sorted(day_tokens.items())]}
 
@@ -387,7 +438,8 @@ def waiting(now: float | None = None) -> dict:
     report = live(now)
     found = [{'id': a['id'], 'name': a['name'], 'client': a['client'], 'project': a['project'],
               'task': {'id': a['task']['id'], 'title': a['task']['title']} if a['task'] else None,
-              'since': a['activity']['since'], 'question': a.get('question')}
+              'since': a['activity']['since'], 'question': a.get('question'),
+              'prompts': len(a.get('prompts') or [])}
              for a in report['agents'] if a['state'] in ('needs_answer', 'waiting')]
     return {'count': len(found), 'agents': found}
 

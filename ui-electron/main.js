@@ -932,13 +932,13 @@ function trayMenu(activity) {
   ]);
 }
 
-// On a Task, or on the Board, where the Needs-you list is, when rows of it
-// wait (ADR 0241); else on Live.
-function agentsURL(task, board = false) {
+// On a Task's drawer on the Board, or on the Needs-you tab when something
+// waits for the person (ADRs 0241, 0248); else on Live.
+function agentsURL(task, needsYou = false) {
   const url = new URL('/agents/', UI_ORIGIN);
   url.searchParams.set('window', 'agents');
   if (task) url.searchParams.set('task', task);
-  url.hash = task || board ? 'board' : 'live';
+  url.hash = task ? 'board' : needsYou ? 'needs-you' : 'live';
   return url.toString();
 }
 

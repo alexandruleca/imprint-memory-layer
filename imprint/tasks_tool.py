@@ -392,6 +392,15 @@ def line(state: dict) -> str:
     return text
 
 
+def generation_text(generation: int) -> str:
+    """What a Task's Generation means (ADR 0259); Generation 0, the person's own work, goes unsaid."""
+    if generation >= tasks.LAST_GENERATION:
+        return (f'Generation {generation}: a Dispatched session working on a follow-up made or moved it, so the '
+                'Dispatcher leaves it to the person until they move or edit it')
+    return (f'Generation {generation}: a follow-up a Dispatched session made or moved while working on the '
+            "person's work; the Dispatcher works it, and what its sessions make waits for the person")
+
+
 def detail(state: dict) -> str:
     lines = [f"{state['id']} · {state['title']}",
              f"Status: {STATUS_LABELS[state['status']]} · Priority: {state['priority']} · Project: {state['project']}"]
@@ -413,6 +422,8 @@ def detail(state: dict) -> str:
         lines.append('Blocks: ' + ', '.join(state['blocking']))
     if state.get('blocked'):
         lines.append(f"Blocked: {state['blocked']['reason']} ({_who(state['blocked']['by'])})")
+    if state.get('generation'):
+        lines.append(generation_text(state['generation']))
     holder = state.get('holder')
     if holder:
         lines.append(f"Held by {tasks.label(holder)} on {holder['device']} since {_when(holder['since'])}, "
@@ -619,7 +630,7 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
     if not task:
         raise ValueError(f'Name the task: task="T-…"')
     if action == 'get':
-        return detail(tasks.get(task, workspace=workspace))
+        return detail({**tasks.get(task, workspace=workspace), 'generation': tasks.generation(task, workspace=workspace)})
     if action == 'history':
         return history_text(tasks.history(task, workspace=workspace))
     if action == 'handoff':
@@ -627,25 +638,31 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
     raise ValueError(f'Unknown action {action!r}')
 
 
-def _dispatched(actor: dict, workspace: str) -> bool:
-    """Whether this agent is a Dispatched session (ADR 0220): the Dispatcher
-    marks the sessions it starts, and the Board's history names them."""
-    return bool(os.environ.get('IMPRINT_DISPATCH_RUN')) or \
-        actor.get('session') in tasks.dispatched_sessions(workspace or None)
+def _follow_up(actor: dict, workspace: str) -> int:
+    """The Generation of a Task this agent creates now (ADR 0259): 0 for a
+    session that is not Dispatched, else one past the Task it works. A
+    session the Dispatcher started that the Board does not know by its claim
+    yet counts as working on a follow-up."""
+    generation = tasks.follow_up_generation(actor.get('session'), workspace or None)
+    if not generation and os.environ.get('IMPRINT_DISPATCH_RUN'):
+        return tasks.LAST_GENERATION
+    return generation
 
 
 def create(*, title: str, project: str, description: str = '', status: str = '', priority: str = '',
            acceptance=None, tags=None, assignees=None, feature: str = '', blockers=None, kind: str = '',
            actor: dict, workspace: str = '') -> str:
     note = ''
-    if status and tasks.status_ref(status) == 'ready' and _dispatched(actor, workspace):
-        # Dispatched work cannot feed itself: the person readies what a Dispatched session finds.
-        status, note = 'backlog', 'A Dispatched session\'s Tasks start in Backlog; the person moves them to Ready.\n'
+    if status and tasks.status_ref(status) == 'ready' and _follow_up(actor, workspace) >= tasks.LAST_GENERATION:
+        # A follow-up's own follow-ups wait for the person: dispatched work cannot feed itself without end.
+        status, note = 'backlog', ("This session works on a follow-up of the person's work, so the Tasks it creates "
+                                   'start in Backlog; the person moves them to Ready (ADR 0259).\n')
     made = tasks.create(title, project=project, description=description or '',
                         status=tasks.status_ref(status) if status else 'backlog', priority=priority or 'P2',
                         acceptance=acceptance or (), tags=tags or (), assignees=assignees or (),
                         feature=feature or None, blockers=blockers or (), kind=kind or 'task', actor=actor,
                         workspace=workspace or None)
+    made['generation'] = tasks.generation(made['id'], workspace=workspace or None)
     return f"{note}Created {made['id']}.\n{detail(made)}"
 
 
