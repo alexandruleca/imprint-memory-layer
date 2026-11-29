@@ -452,6 +452,87 @@ class RunnerTests(unittest.TestCase):
                           '-c', 'sandbox_workspace_write.writable_roots=["/repo/.git"]', '--json',
                           '--output-last-message', '/data/run.last'])
 
+    def test_codex_may_use_loopback_behind_its_proxy_where_its_detection_offers_it(self):
+        argv = runners.CODEX.argv('codex', {**self.CONTEXT, 'loopback': True})
+        self.assertEqual(argv, ['codex', 'exec', '--approve-for-me', '-C', '/wt',
+                                '-c', 'sandbox_workspace_write.writable_roots=["/repo/.git"]',
+                                '--enable', 'network_proxy',
+                                '-c', 'default_permissions="imprint-dispatch"',
+                                '-c', 'permissions.imprint-dispatch.extends=":workspace"',
+                                '-c', 'permissions.imprint-dispatch.network.enabled=true',
+                                '-c', 'permissions.imprint-dispatch.network.allow_local_binding=true',
+                                '--json', '--output-last-message', '/data/run.last'])
+        self.assertEqual(runners.check(argv), argv)
+        settings = [argv[at + 1] for at, arg in enumerate(argv) if arg == '-c']
+        parsed = {}
+        for setting in settings:  # each value is TOML, as Codex parses it
+            key, value = setting.split('=', 1)
+            parsed[key] = tomllib.loads(f'v = {value}')['v']
+        self.assertEqual(parsed['default_permissions'], 'imprint-dispatch')
+        self.assertEqual(parsed['permissions.imprint-dispatch.extends'], ':workspace')
+        self.assertIs(parsed['permissions.imprint-dispatch.network.enabled'], True)
+        self.assertIs(parsed['permissions.imprint-dispatch.network.allow_local_binding'], True)
+        self.assertNotIn('--sandbox', argv)  # Codex refuses it beside --approve-for-me
+
+    def test_codex_still_never_runs_with_network_access_or_danger_full_access(self):
+        safe = runners.CODEX.argv('codex', {**self.CONTEXT, 'loopback': True})
+        plain = runners.CODEX.argv('codex', self.CONTEXT)
+        at = safe.index('--json')
+        for extra in (['-c', 'sandbox_workspace_write.network_access=true'],
+                      ['--config', 'sandbox_workspace_write.network_access=true'],
+                      ['-c=sandbox_workspace_write.network_access=true'],
+                      ['-c', 'sandbox_workspace_write.network_access = "true"'],
+                      ['-s', 'danger-full-access'], ['--sandbox=danger-full-access'],
+                      ['-c', 'sandbox_mode="danger-full-access"'], ['-c', "sandbox_mode='danger-full-access'"],
+                      ['-c', 'default_permissions=":danger-full-access"'],
+                      ['--disable', 'network_proxy'], ['--disable=network_proxy'],
+                      ['-c', 'features.network_proxy=false'],
+                      ['-c', 'permissions.imprint-dispatch.network.dangerously_allow_non_loopback_proxy=true'],
+                      ['-c', 'permissions.imprint-dispatch.network.dangerously_allow_all_unix_sockets=true'],
+                      ['-c', 'permissions.imprint-dispatch.network.domains={"example.com"="allow"}'],
+                      ['-c', 'permissions.imprint-dispatch.network.allowed_domains=["example.com"]']):
+            for argv in (safe, plain):
+                with self.subTest(extra=extra, loopback=argv is safe), self.assertRaises(ValueError) as refused:
+                    runners.check([*argv[:at], *extra, *argv[at:]])
+                self.assertIn('never runs with', str(refused.exception))
+        # Network enabled without Codex's proxy opens all network: refused, wherever it comes from.
+        without_proxy = [arg for arg in safe if arg not in ('--enable', 'network_proxy')]
+        with self.assertRaises(ValueError) as refused:
+            runners.check(without_proxy)
+        self.assertIn('permissions.imprint-dispatch.network.enabled=true', str(refused.exception))
+        # Saying "off" stays allowed.
+        runners.check([*plain, '-c', 'sandbox_workspace_write.network_access=false'])
+        runners.check([*safe, '-c', 'permissions.imprint-dispatch.network.dangerously_allow_all_unix_sockets=false'])
+
+    def test_codex_offers_loopback_on_linux_while_its_proxy_feature_is_live(self):
+        listing = ('memories                     experimental       false\n'
+                   'network_proxy                experimental       false\n')
+        calls = []
+
+        def call(argv, code=0, output=listing):
+            calls.append(argv)
+            return code, output
+        with patch.object(runners, '_linux', return_value=True):
+            self.assertEqual(runners.CODEX.offers('/bin/codex', call), {'loopback': True})
+            self.assertEqual(calls, [['/bin/codex', 'features', 'list']])
+            for output in ('network_proxy   stable   true', 'network_proxy   under development   false'):
+                self.assertEqual(runners.CODEX.offers('/bin/codex', lambda argv: (0, output)), {'loopback': True})
+            for output in ('network_proxy   removed   false', 'memories   experimental   false', '', 'network_proxy'):
+                with self.subTest(output=output):
+                    self.assertEqual(runners.CODEX.offers('/bin/codex', lambda argv: (0, output)), {})
+            self.assertEqual(runners.CODEX.offers('/bin/codex', lambda argv: (2, listing)), {})
+
+            def fails(argv):
+                raise RuntimeError('timed out')
+            self.assertEqual(runners.CODEX.offers('/bin/codex', fails), {})
+        with patch.object(runners, '_linux', return_value=False):
+            calls.clear()
+            self.assertEqual(runners.CODEX.offers('C:\\codex.exe', call), {})  # Windows, macOS: never
+            self.assertEqual(calls, [])
+            self.assertEqual(runners.CODEX.offers('/usr/bin/codex', call, 'Ubuntu-26.04'), {'loopback': True})  # WSL
+        for runner in (runners.CLAUDE_CODE, runners.CURSOR):
+            self.assertEqual(runner.offers(runner.binary, call), {})
+
     def test_codex_gets_its_git_folder_as_one_toml_string_whatever_the_path(self):
         for git_dir in ("/home/o'brien/repo/.git", 'C:\\Users\\a "b"\\repo\\.git', '/tmp/ünï/😀/.git'):
             with self.subTest(git_dir=git_dir):

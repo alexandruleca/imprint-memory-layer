@@ -27,6 +27,8 @@ FAKE_CODEX = textwrap.dedent('''\
     if args[:2] == ['login', 'status']:
         signed_in = not os.environ.get('FAKE_SIGNED_OUT')
         print('Logged in using ChatGPT' if signed_in else 'Not logged in'); sys.exit(0 if signed_in else 1)
+    if args[:2] == ['features', 'list']:
+        print(os.environ.get('FAKE_FEATURES', {features!r})); sys.exit(0)
     prompt = sys.stdin.read()
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd()}}))
     from imprint import tasks
@@ -55,6 +57,10 @@ FAKE_CODEX = textwrap.dedent('''\
     sys.exit(1)
 ''')
 CODEX_HELP = '--sandbox <SANDBOX_MODE> [possible values: read-only, workspace-write] --approve-for-me --json --output-last-message'
+# As Codex 0.171 lists them: name, stage, enabled.
+CODEX_FEATURES = ('memories                                 experimental       false\n'
+                  'network_proxy                            experimental       false\n'
+                  'use_linux_sandbox_bwrap                  removed            false')
 
 
 class ClientsCase(DispatchCase):
@@ -70,7 +76,8 @@ class ClientsCase(DispatchCase):
 
     def write_codex(self, help_text, version='0.171.0'):
         self.codex_command = executable(self.codex, FAKE_CODEX.format(python=sys.executable, repo=str(REPO),
-                                                                      help=help_text, version=version))
+                                                                      help=help_text, version=version,
+                                                                      features=CODEX_FEATURES))
         clients._cache.clear()
 
 
@@ -201,6 +208,30 @@ class CodexRunTests(ClientsCase):
         tasks.assign(self.task, add=['codex'])
         run = dispatched.run(self.task)
         self.assertEqual(run['client'], 'codex')
+
+    def _run_argv(self, *, linux, features=None, task=None):
+        clients._cache.clear()
+        with patch.object(runners, '_linux', return_value=linux), \
+             patch.dict(os.environ, {'FAKE_FEATURES': features} if features is not None else {}):
+            run = dispatched.run(task or self.task, client='codex')
+        self.assertEqual(run['outcome'], 'review', run)
+        return json.loads(self.record.read_text())['argv']
+
+    def test_on_linux_codex_may_use_loopback_behind_its_proxy(self):
+        argv = self._run_argv(linux=True)
+        at = argv.index('--enable')
+        self.assertEqual(argv[at:at + len(runners.CODEX_LOOPBACK)], list(runners.CODEX_LOOPBACK))
+        self.assertEqual(argv[-3:], ['--json', '--output-last-message', argv[-1]])
+        runners.check(['codex', *argv])  # the command line the run used passes the check
+
+    def test_codex_keeps_loopback_shut_off_linux_or_once_its_proxy_feature_is_gone(self):
+        for linux, features in ((False, None), (True, 'network_proxy   removed   false'), (True, 'memories  stable  true')):
+            with self.subTest(linux=linux, features=features):
+                task = tasks.create(f'Add a done file ({linux}, {features})', project='shop', status='ready',
+                                    acceptance=['done.txt exists'])['id']
+                argv = self._run_argv(linux=linux, features=features, task=task)
+                self.assertNotIn('--enable', argv)
+                self.assertFalse([arg for arg in argv if 'network' in arg or 'permissions' in arg], argv)
 
 
 

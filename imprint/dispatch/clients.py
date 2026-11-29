@@ -141,7 +141,8 @@ def _cursor_has_imprint(text: str | None) -> bool:
 
 def detect(runner: runners.Runner, where: str | None = None) -> dict:
     """``{'client', 'label', 'where', 'available', 'version', 'binary',
-    'reason'}`` for one client on this system, or in the WSL distribution ``where``."""
+    'reason'}`` for one client on this system, or in the WSL distribution
+    ``where``, with ``offers`` (``Runner.offers``) once it passed its checks."""
     found = {'client': runner.client, 'label': runner.label, 'where': where, 'available': False, 'version': None,
              'binary': None, 'reason': None}
     try:
@@ -163,6 +164,7 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     problem = runner.problem(binary, lambda argv: _call(argv, where), where)
     if problem:
         return {**found, 'reason': problem}
+    found['offers'] = runner.offers(binary, lambda argv: _call(argv, where), where)  # into its runs' context (ADR 0260)
     if not connected(runner, where):
         return {**found, 'reason': f'Imprint is not connected to {runner.label}: run `imprint connect {runner.client}`'}
     if runner.auth:

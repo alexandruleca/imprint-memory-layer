@@ -92,6 +92,12 @@ class Runner:
         None. ``call(argv)`` runs a command there: (exit code, output)."""
         return None
 
+    def offers(self, binary: str, call, where: str | None = None) -> dict:
+        """What this client can do safely where it was found beyond what every
+        run gets, as entries for its runs' ``context`` (Codex: loopback inside
+        its sandbox, ADR 0260); checked with the client, as ``problem``. Nothing by default."""
+        return {}
+
     def bundle(self, system: str | None = None) -> tuple[str, str] | None:
         """(extension folder glob, binary inside it) on ``system`` (VS Code's
         name, ``linux-x64``; default: this one), or None without an extension."""
@@ -148,15 +154,56 @@ def toml_string(text: str) -> str:
     return f'"{escaped}"'
 
 
+# Codex's permission profile for a Dispatched session that may use loopback
+# (ADR 0260): the workspace-write sandbox, with network "enabled" only behind
+# Codex's managed proxy. On Linux the proxy puts commands in a network
+# namespace of their own: they bind and connect on its loopback, the device's
+# own loopback services and every outside address stay unreachable, and the
+# proxy, which allows no domain, refuses them all. allow_local_binding keeps
+# local addresses off the proxy (NO_PROXY), so clients that honour the proxy
+# variables reach the servers a test started. Without the proxy feature,
+# network.enabled opens all network: ``check`` refuses it alone.
+CODEX_PROFILE = 'imprint-dispatch'
+CODEX_PROXY = 'network_proxy'
+CODEX_LOOPBACK = ('--enable', CODEX_PROXY, '-c', f'default_permissions="{CODEX_PROFILE}"',
+                  '-c', f'permissions.{CODEX_PROFILE}.extends=":workspace"',
+                  '-c', f'permissions.{CODEX_PROFILE}.network.enabled=true',
+                  '-c', f'permissions.{CODEX_PROFILE}.network.allow_local_binding=true')
+
+
+def live_feature(listing: str, name: str) -> bool:
+    """Whether ``codex features list`` lists ``name`` at a stage other than
+    removed: Codex accepts a removed feature's name silently, but drops what it did."""
+    for line in listing.splitlines():
+        words = line.split()
+        if words and words[0] == name:
+            return len(words) >= 3 and 'removed' not in words[1:-1]
+    return False
+
+
 class Codex(Runner):
     def argv(self, binary: str, context: dict) -> list[str]:
         # The prompt goes in on stdin. --approve-for-me runs commands in the
         # workspace-write sandbox and has approval requests reviewed for it
         # (Codex refuses --sandbox beside it). The sandbox writes in the
-        # worktree only, plus the repository's git folder its commits go to.
+        # worktree only, plus the repository's git folder its commits go to;
+        # where ``offers`` found it safe, its commands may use loopback (ADR 0260).
         writable = f"sandbox_workspace_write.writable_roots=[{toml_string(context['git_dir'])}]"
-        return [binary, 'exec', '--approve-for-me', '-C', context['cwd'], '-c', writable, '--json',
+        loopback = list(CODEX_LOOPBACK) if context.get('loopback') else []
+        return [binary, 'exec', '--approve-for-me', '-C', context['cwd'], '-c', writable, *loopback, '--json',
                 '--output-last-message', context['last_message']]
+
+    def offers(self, binary: str, call, where: str | None = None) -> dict:
+        # Linux only (WSL included): on Windows its sandbox already reaches
+        # loopback, the device's services too, and the profile there opens all
+        # network; on macOS it was never tried (ADR 0260).
+        if not (where or _linux()):
+            return {}
+        try:
+            code, listing = call([binary, 'features', 'list'])
+        except (OSError, RuntimeError, ValueError):
+            return {}
+        return {'loopback': True} if code == 0 and live_feature(str(listing), CODEX_PROXY) else {}
 
 
 # Cursor CLI's own check of its sandbox, run where the client runs: its helper
@@ -295,19 +342,55 @@ def find(runner: Runner) -> str | None:
     return bundled[0] if bundled else None
 
 
+def _bare(value: str) -> str:
+    """A setting's value as a word: TOML's quotes and a built-in profile's colon
+    taken off (``":danger-full-access"`` is ``danger-full-access``)."""
+    return value.strip().strip('"\'').lstrip(':')
+
+
+def _network_opened(argv: list[str]) -> list[str]:
+    """The Codex settings and feature switches in ``argv`` that would let a
+    session reach beyond loopback (ADR 0260): network access in the sandbox,
+    the managed proxy switched off or network enabled without it, a domain
+    allowed through it, or one of its ``dangerously_`` settings."""
+    settings, enabled, disabled = [], set(), set()
+    for at, arg in enumerate(argv[1:], start=1):
+        option, joined, value = arg.partition('=')
+        if not joined:
+            value = argv[at + 1] if at + 1 < len(argv) else ''
+        if option in ('-c', '--config'):
+            settings.append(value)
+        elif option in ('--enable', '--disable'):
+            (enabled if option == '--enable' else disabled).add(value)
+    opened = [f'--disable {CODEX_PROXY}'] if CODEX_PROXY in disabled else []
+    for setting in settings:
+        key, _, value = setting.partition('=')
+        key, value = key.strip(), _bare(value).lower()
+        name = key.rsplit('.', 1)[-1]
+        if ((key == 'sandbox_workspace_write.network_access' and value != 'false')
+                or (key == f'features.{CODEX_PROXY}' and value == 'false')
+                or (name == 'enabled' and key.endswith('network.enabled') and value != 'false'
+                    and CODEX_PROXY not in enabled)
+                or (name.startswith('dangerously_') and value != 'false')
+                or (name in ('domains', 'allowed_domains') and '.network.' in f'.{key}')):
+            opened.append(setting)
+    return opened
+
+
 def check(argv: list[str], env: dict | None = None) -> list[str]:
     """``argv`` when it holds none of the refused flags; ValueError otherwise."""
     refused = [arg for arg in argv[1:] if arg in REFUSED or arg.split('=', 1)[0] in REFUSED
-               or arg.split('=', 1)[-1] in REFUSED]
+               or _bare(arg.split('=', 1)[-1]) in REFUSED]
     for at, arg in enumerate(argv[1:], start=1):
         option, joined, value = arg.partition('=')
         if not joined:
             value = argv[at + 1] if at + 1 < len(argv) else ''
         if value in REFUSED_VALUES.get(option, ()):
             refused.append(f'{option} {value}')
+    refused += _network_opened(argv)
     refused += sorted(name for name in REFUSED_ENV if (env or {}).get(name))
     if refused:
-        raise ValueError(f'A Dispatched session never runs with {", ".join(refused)} (ADR 0222)')
+        raise ValueError(f'A Dispatched session never runs with {", ".join(refused)} (ADRs 0222, 0260)')
     return argv
 
 

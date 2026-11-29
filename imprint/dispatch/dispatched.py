@@ -510,9 +510,11 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if distro:
         from . import wsl
         last_message = wsl.linux_path(distro, last_message)
-    # The client's own folder beside the .last file, as the client sees it.
-    context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
-               'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client'}
+    # The client's own folder beside the .last file, as the client sees it; what
+    # its detection found it may do where it runs (Codex: loopback, ADR 0260).
+    context = {**(found.get('offers') or {}), 'session_id': conversation, 'cwd': worktree['cwd'],
+               'git_dir': worktree['git_dir'], 'last_message': last_message,
+               'client_dir': last_message[:-len('.last')] + '.client'}
     argv = runners.check(runner.argv(binary, context))
     if distro:
         argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
