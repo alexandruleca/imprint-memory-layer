@@ -116,38 +116,38 @@ class ReviewBaseTests(LoopCase):
         prompt = json.loads(self.record.read_text())['prompt']
         return re.search(r'- Review against: (\S+)', prompt).group(1)
 
-    def test_a_reviewer_of_dispatched_work_diffs_against_where_its_branch_was_made(self):
-        base = subprocess.run(['git', '-C', str(self.repo), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+    def test_a_reviewer_of_dispatched_work_diffs_against_the_base_that_was_merged(self):
         dispatched.run(self.task)
-        self._commit('later.txt')  # the checked-out branch moves on meanwhile
+        base = self._commit('later.txt')
         dispatched.run(self.task, role='review')
         self.assertEqual(self._review_against(), base)
 
-    def test_a_reviewer_of_interactive_work_diffs_against_its_merge_base(self):
-        fork = subprocess.run(['git', '-C', str(self.repo), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
+    def test_a_reviewer_of_interactive_work_diffs_against_the_base_that_was_merged(self):
         _git(self.repo, 'checkout', '-q', '-b', 'feature/x')
         tip = self._commit('work.txt')
         _git(self.repo, 'checkout', '-q', 'dev')
-        self._commit('later.txt')
+        base = self._commit('later.txt')
         me = tasks.agent('conversation:interactive', client='codex')
         tasks.claim(self.task, actor=me)
         tasks.checkpoint(self.task, 'Done on feature/x', branch='feature/x', commit=tip, actor=me)
         tasks.move(self.task, 'review', actor=me)
 
         dispatched.run(self.task, role='review')
-        self.assertEqual(self._review_against(), fork)
-        self.assertNotEqual(fork, tip)
+        self.assertEqual(self._review_against(), base)
 
-    def test_a_continued_branch_is_checkpointed_at_its_own_last_commit(self):
+    def test_a_continued_branch_is_checkpointed_after_merging_its_base(self):
         worked = dispatched.run(self.task)
         tip = self._commit('more.txt', where=worked['worktree'])
         with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
             dispatched.run(self.task, role='review')
-        self._commit('later.txt')  # the project's HEAD is elsewhere now
+        base = self._commit('later.txt')
         dispatched.run(self.task)
         mine = [e for e in tasks.history(self.task) if e['kind'] == 'checkpoint' and e['session'].startswith('dispatch:')]
-        self.assertEqual(mine[-1]['data']['commit'], tip)
-        self.assertIn(f'continuing at {tip}', mine[-1]['data']['text'])
+        merged = mine[-1]['data']['commit']
+        parents = subprocess.check_output(['git', '-C', str(self.repo), 'show', '-s', '--format=%P', merged],
+                                          text=True).split()
+        self.assertEqual(parents, [tip, base])
+        self.assertIn(f'continuing at {merged}', mine[-1]['data']['text'])
 
 
 class CrossClientTests(ClientsCase):

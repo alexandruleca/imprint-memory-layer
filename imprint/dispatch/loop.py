@@ -80,7 +80,9 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     known: dict = {}
     found, seen = [], set()
     for client in (choices if choices is not None else runners.RUNNERS):
-        for state in tasks.takeable(client=client, device=device, workspace=workspace, features=True):
+        # A cached base could be behind its upstream. Start checks against a fresh fetch.
+        for state in tasks.takeable(client=client, device=device, workspace=workspace, features=True,
+                                   check_base=False):
             if state['id'] not in seen and (state['stale'] or state['status'] == 'ready'):
                 seen.add(state['id'])
                 found.append(state)

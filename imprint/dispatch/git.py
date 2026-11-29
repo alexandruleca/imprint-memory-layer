@@ -121,6 +121,23 @@ def is_ancestor(path: str, older: str, newer: str) -> bool:
     return code == 0
 
 
+def base_tip(path: str, base: str, *, refresh: bool) -> str:
+    """Resolve the Task's base to one commit, using its configured upstream when present."""
+    remote = upstream_remote(path, base)
+    if remote:
+        code, ref, _ = result(path, 'config', '--get', f'branch.{base}.merge')
+        if code != 0 or not ref.startswith('refs/heads/'):
+            raise GitError(f'Cannot determine the upstream branch for {base}')
+        branch = ref.removeprefix('refs/heads/')
+        if refresh:
+            fetch_branch(path, remote, branch)
+        ref = f'refs/remotes/{remote}/{branch}'
+    else:
+        # A Task first dispatched from a detached HEAD records that commit as its base.
+        ref = base if len(base) in (40, 64) and all(c in '0123456789abcdef' for c in base) else f'refs/heads/{base}'
+    return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}')
+
+
 def default_branch(path: str, remote: str) -> str | None:
     """The branch ``remote``'s HEAD names (its default, often ``main``): from
     the local ``refs/remotes/<remote>/HEAD`` when it is set, else asked of

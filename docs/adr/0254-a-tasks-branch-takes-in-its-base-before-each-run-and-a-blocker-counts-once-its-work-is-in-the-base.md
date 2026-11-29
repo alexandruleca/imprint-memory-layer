@@ -3,9 +3,13 @@ title: ADR 0254 — A Task's branch takes in its base before each run, and a Blo
 description: Before every work or review run, Imprint merges the Task's freshly fetched base into its branch and leaves any conflict for the session to resolve, and a Task blocked by another becomes takeable only once that Blocker's work is in the base.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
-- Related: [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (sessions never push or merge, which this would amend), [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) (an unblocked Task is takeable, which this would amend), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches travel through the base's remote), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy merges a reviewed Task into its base)
+- Amends:
+  - [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — Imprint takes in the base and the session may finish that merge
+  - [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) — Done Blockers with checkpoint commits must be in the base
+  - [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) — Imprint also publishes a base update from review so another device can deploy it
+- Related: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy merges a reviewed Task into its base)
 
 ## Context
 
@@ -24,6 +28,8 @@ A Task's first run makes its branch from the branch checked out in the project's
 It never rebases and never forces a push: Task branches are pushed and other devices fetch them (ADR 0238).
 
 **Conflicts.** When the merge conflicts, Imprint leaves it in progress in the worktree and says so in the session's prompt. The session resolves it and commits as part of its work. The built-in `imprint-dispatch` skill allows a Dispatched session this one merge: the base into its own Task branch. Every other merge, and every push, stays forbidden.
+
+When review updates the Task branch, Imprint publishes the updated branch so a Deploy device can fetch the reviewed commit. A reviewer that finishes a conflicted merge checkpoints the resulting commit before it gives its verdict.
 
 **ADR numbers.** A session whose ADR number the base already took renumbers its own record, as the ADR index says ("whoever merges second renumbers"). A reviewer judges numbering on the merged branch.
 
@@ -55,4 +61,4 @@ Until then the Task waits, and the Needs-you entry says which Blocker's work has
 
 ## Validation
 
-Not implemented yet.
+The Dispatcher tests use disposable repositories and local remotes to cover base updates, merge parents and author identity, review diffs, conflict handoff, and Blocker ancestry. The same tests run in the native Linux and Windows CI matrix. Focused tests passed on Linux. The full Linux suite stalled in the FastAPI TestClient on both the base revision and this branch. Native Windows execution remains to be verified.

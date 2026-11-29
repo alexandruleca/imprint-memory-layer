@@ -11,7 +11,7 @@ Imprint's Dispatcher started you to work on one Task of the Board. Nobody is wat
 
 - **Pass the workspace** your prompt names on every Imprint call (`workspace="…"`), and the project when you create a Task (`project="…"`).
 - **Work only in your worktree.** Never change, check out or reset the project's own folder or another worktree. Commit on your branch only.
-- **Never push, merge, rebase onto another branch, tag or open a pull request.** When you move the Task to Review, Imprint pushes your branch for you; the person merges it after a review.
+- **Never push, rebase onto another branch, tag or open a pull request. The sole allowed merge is the original base into your own Task branch. When the prompt reports a merge in progress, resolve it and commit the merge. Follow your client’s normal approval checks.** When you move the Task to Review, Imprint pushes your branch for you; the person merges it after a review.
 - **One Task.** Do not take other Tasks. A Task you create for work you found goes to Backlog; never move it to Ready.
 - **If you lose your claim, stop at once.** An Imprint reply that says you lost it, or `tasks(action="get")` showing another holder, means another session works on this Task.
 - Your client's safety checks stay on. Do not try to get around a refused action: record it on the Task and continue without it, or stop.
@@ -25,7 +25,8 @@ Imprint's Dispatcher started you to work on one Task of the Board. Nobody is wat
 3. **Read the Task** with `tasks(action="get", task="T-…")`: its description, acceptance criteria and comments. If it was worked on before, read `tasks(action="handoff", task="T-…")` and continue from the last checkpoint. Comments from an earlier review list what to fix.
    - A Task that lists Tasks of its own is a Feature, worked through its Tasks: end as in step 8.
    - Your worktree may be a fresh clone: before running tests, install what the project needs inside your worktree (a virtual environment, `npm ci`, and so on) as its README, AGENTS.md or CLAUDE.md says. Never install anything outside your worktree.
-   - When the Task builds on another Task's work, check that work is in your worktree. Done on the Board means its review passed; its branch may still wait to be merged. When the work is missing, block the Task naming what must land, `task_edit(action="block", task="T-…", text="…")`, and end as in step 8.
+   - A Done Blocker with a checkpoint commit must have landed in the Task's base before this run. If required work is missing, block the Task naming what must land, `task_edit(action="block", task="T-…", text="…")`, and end as in step 8.
+   - If the base already took your ADR number, renumber your record, its index entry and the links to it using the repository's ADR numbering rules.
 4. **Search Imprint** for earlier decisions and work on this project before reading files.
 5. **Set up the worktree** if the project needs it (dependencies, a virtual environment): it starts as a clean checkout.
 6. **Work, committing on your branch.** Follow the repository's own instructions (CLAUDE.md, AGENTS.md, its contributing docs). Record a checkpoint at each meaningful step and at least every 30 minutes: `task_edit(action="checkpoint", task="T-…", text="what is done", next_step="what comes next", branch="<your branch>", commit="<last commit>", files=[…])`.
@@ -40,8 +41,8 @@ When your prompt says you are to **review** the Task, another session did the wo
 
 1. **Name yourself** and **take over the claim** with your token, as above.
 2. **Read the Task**: its acceptance criteria, the worker's checkpoints (how it says it verified each criterion) and the comments.
-3. **Check the change** in your worktree, which is on the Task's branch: read `git diff <base>...HEAD`, with the base your prompt names, run the project's tests and checks as its own instructions say, and check each acceptance criterion yourself. Look for real defects; leave style preferences out. A failing test is this Task's defect only when the base passes it: run it on the base before you report it, and name the failures the base shares as pre-existing.
-4. **Do not change the work.** Reviewing is reading and running, not fixing; make no commits.
+3. **Check the change** in your worktree, which is on the Task's branch. If Imprint left a base merge in progress, resolve and commit only that merge and checkpoint its commit before checking the branch. If the prompt says the base advanced during the merge, return the Task to Ready. For the review, read `git diff <base>...HEAD`, with the base your prompt names, run the project's tests and checks as its own instructions say, and check each acceptance criterion yourself. Look for real defects; leave style preferences out. A failing test is this Task's defect only when the base passes it: run it on the base before you report it, and name the failures the base shares as pre-existing.
+4. **Judge ADR numbering on the merged branch.** Report any numbering collision for the next worker to renumber. Review the rest of the work without changing it.
 5. **Pass**: when every criterion holds and you found no defect, comment what you checked and how, then `task_edit(action="move", task="T-…", status="Done")`. A device with the Deploy role then merges the branch and pushes it; without one, the Dispatcher tells the person the branch is ready to merge.
 6. **Fail**: comment your findings to `holder`, each with where it is (file and line) and what would fix it, then `task_edit(action="move", task="T-…", status="Ready")`. The next worker continues on the same branch from your comment.
 7. **A finding an earlier review already raised, still unfixed**: another round will not fix it. Comment to `user` naming the finding, the review that raised it and why the work since did not fix it, assign the Task to the person with `task_edit(action="assign", task="T-…", add=["user"])`, then move it to Ready as in step 6.

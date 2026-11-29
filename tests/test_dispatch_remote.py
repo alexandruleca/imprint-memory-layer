@@ -116,3 +116,113 @@ class FetchTests(RemoteCase):
             for _ in range(3):
                 guards.takeover(tasks.get(self.task), folder, 'default', doing='review this Task')
         self.assertEqual(fetched.call_count, 1)
+
+
+class BaseRefreshTests(RemoteCase):
+    def advance(self, file, contents):
+        (self.other / file).write_text(contents)
+        _git(self.other, 'add', file)
+        _git(self.other, 'commit', '-qm', 'Move the remote base')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        return git.run(str(self.other), 'rev-parse', 'HEAD')
+
+    def test_review_fetches_and_merges_the_original_base_even_after_the_checkout_switches(self):
+        self.worked_here()
+        first = tasks.handoff(self.task)['commit']
+        target = self.advance('base.txt', 'from dev')
+        _git(self.repo, 'checkout', '-qb', 'elsewhere')
+        before = git.run(str(self.repo), 'rev-parse', 'HEAD')
+
+        review = dispatched.run(self.task, role='review')
+
+        self.assertEqual(review['outcome'], 'passed', review)
+        where = review['worktree']
+        merged = tasks.handoff(self.task)['commit']
+        self.assertEqual(git.run(where, 'show', '-s', '--format=%P', merged).split(), [first, target])
+        self.assertEqual(git.run(where, 'show', '-s', '--format=%an <%ae>', merged), 'Alex Example <alex@example.test>')
+        self.assertIn(f'- Review against: {target}', self.recorded()['prompt'])
+        self.assertEqual(git.run(str(self.bare), 'rev-parse', review['branch']), merged)
+        self.assertEqual(git.run(str(self.repo), 'rev-parse', 'HEAD'), before)
+        self.assertFalse((self.repo / 'base.txt').exists())
+
+    def test_review_of_an_untracked_base_does_not_push_via_another_checkout(self):
+        _git(self.repo, 'branch', '--unset-upstream', 'dev')
+        self.worked_here()
+        (self.repo / 'base.txt').write_text('new local base')
+        _git(self.repo, 'add', 'base.txt')
+        _git(self.repo, 'commit', '-qm', 'Advance dev locally')
+        _git(self.repo, 'checkout', '-qb', 'elsewhere', '--track', 'origin/dev')
+
+        self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [])
+
+    def test_conflict_is_left_in_progress_and_named_in_the_prompt(self):
+        self.worked_here()
+        first = tasks.handoff(self.task)['commit']
+        target = self.advance('done.txt', 'also added in dev')
+        tasks.move(self.task, 'ready', actor=tasks.USER)
+
+        with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+            work = dispatched.run(self.task)
+
+        where = work['worktree']
+        self.assertEqual(git.run(where, 'rev-parse', 'HEAD'), first)
+        self.assertEqual(git.run(where, 'rev-parse', 'MERGE_HEAD'), target)
+        self.assertEqual(git.run(where, 'diff', '--name-only', '--diff-filter=U'), 'done.txt')
+        self.assertIn(f'Base merge in progress: Imprint started merging dev at {target}', self.recorded()['prompt'])
+
+
+class BlockerBaseTests(RemoteCase):
+    def setUp(self):
+        super().setUp()
+        self.blocker = tasks.create('Prerequisite', project='shop')['id']
+        tasks.link(self.task, add_blockers=[self.blocker], actor=tasks.USER)
+        tasks.set_autonomy('ready', workspace='default')
+
+    def done(self, commit=None):
+        worker = tasks.agent('conversation:blocker', client='codex')
+        tasks.claim(self.blocker, actor=worker)
+        tasks.checkpoint(self.blocker, 'Work complete', commit=commit, actor=worker)
+        tasks.move(self.blocker, 'done', actor=tasks.USER)
+
+    def takeable(self):
+        return self.task in [s['id'] for s in tasks.takeable(projects={'shop'}, workspace='default')]
+
+    def blocker_rows(self):
+        from imprint import needs_you
+        return [r for r in needs_you._task_rows('default') if r['kind'] == 'blocker']
+
+    def test_open_blocker_prevents_a_run(self):
+        self.assertFalse(self.takeable())
+        with self.assertRaisesRegex(ValueError, 'Blockers to reach Done'):
+            dispatched.run(self.task)
+
+    def test_done_with_no_checkpoint_commit_is_takeable(self):
+        self.done()
+        self.assertTrue(self.takeable())
+        self.assertEqual(self.blocker_rows(), [])
+        self.assertEqual(dispatched.run(self.task)['outcome'], 'review')
+
+    def test_done_commit_waits_for_the_remote_base(self):
+        _git(self.repo, 'checkout', '-qb', 'prerequisite')
+        (self.repo / 'prerequisite.txt').write_text('work')
+        _git(self.repo, 'add', 'prerequisite.txt')
+        _git(self.repo, 'commit', '-qm', 'Finish prerequisite')
+        commit = git.run(str(self.repo), 'rev-parse', 'HEAD')
+        self.done(commit)
+        _git(self.repo, 'checkout', '-q', 'dev')
+        self.assertFalse(self.takeable())
+        [row] = self.blocker_rows()
+        self.assertIn(self.blocker, row['reason'])
+        with self.assertRaisesRegex(ValueError, self.blocker):
+            dispatched.run(self.task)
+
+        # A direct push lands the commit without updating this checkout's origin/dev.
+        _git(self.repo, 'push', '-q', str(self.bare), 'prerequisite:dev')
+        self.assertFalse(self.takeable())
+        run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'review')
+        self.assertTrue(git.is_ancestor(run['worktree'], commit, 'HEAD'))
+        self.assertEqual(self.blocker_rows(), [])
+        tasks.move(self.task, 'ready', actor=tasks.USER)
+        self.assertTrue(self.takeable())

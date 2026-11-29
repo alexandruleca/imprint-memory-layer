@@ -90,6 +90,15 @@ FAKE_CLAUDE = textwrap.dedent('''\
         sys.exit(0)
     if '- Your role: review' in prompt:
         verdict = os.environ.get('FAKE_REVIEW', 'pass')
+        if verdict == 'resolve':
+            import subprocess
+            open('done.txt', 'w').write('resolved by review')
+            subprocess.run(['git', 'add', 'done.txt'], check=True)
+            subprocess.run(['git', 'commit', '--no-edit'], check=True)
+            commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+            branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()
+            tasks.checkpoint(task, 'Resolved the base merge', branch=branch, commit=commit, actor=me)
+            verdict = 'pass'
         if verdict == 'pass':
             tasks.comment(task, 'Checked both criteria: they hold', actor=me)
             tasks.move(task, 'done', actor=me)
@@ -215,6 +224,8 @@ class DispatchCase(unittest.TestCase):
         self.repo = self.root / 'code' / 'shop'
         self.repo.mkdir(parents=True)
         _git(self.repo, 'init', '-q', '-b', 'dev')
+        _git(self.repo, 'config', 'user.name', 'Alex Example')
+        _git(self.repo, 'config', 'user.email', 'alex@example.test')
         (self.repo / 'README.md').write_text('shop\n')
         _git(self.repo, 'add', 'README.md')
         _git(self.repo, 'commit', '-q', '-m', 'first')

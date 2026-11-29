@@ -4,8 +4,8 @@ A Task's work happens in a git worktree that Imprint makes outside the
 project, at ``~/.imprint/worktrees/<project>/<task id>``, on the Task's
 branch ``task/<id>-<slug>``. The first dispatch makes the branch from the
 branch checked out in the project's folder; later dispatches of the same
-Task continue on it. Dispatched sessions commit there and never push,
-merge, or change the project's own checkout.
+Task take in their original base there (ADR 0254). Dispatched sessions
+commit there and never push or change the project's own checkout.
 """
 
 from __future__ import annotations
@@ -94,43 +94,65 @@ def _task_branch(folder: dict, task_id: str) -> str | None:
     return next((line for line in listed.splitlines() if line.startswith(prefix)), None)
 
 
-def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None) -> dict:
-    """The Task's worktree, made or reused: ``{'path', 'cwd', 'branch',
-    'base', 'base_commit', 'tip', 'fresh', 'git_dir', 'created'}``.
-    ``cwd`` is the project's folder inside the worktree, where the session
-    starts. A new branch starts at ``start`` (a takeover's last commit on
-    its task branch, made on another device) when given, else at the branch
-    checked out in the project's folder: then it is ``fresh``, and
-    ``base_commit`` is where it was made from. ``tip`` is the branch's last
-    commit now."""
+def _merge_base(where: str, base: str, target: str) -> str | None:
+    """Take in the base. Return MERGE_HEAD when the session must finish the merge."""
+    code, pending, _ = git.result(where, 'rev-parse', '--verify', 'MERGE_HEAD')
+    if code == 0:
+        if not git.is_ancestor(where, pending, target):
+            raise git.GitError('The in-progress merge does not come from the Task base')
+        return pending
+    if git.is_ancestor(where, target, 'HEAD'):
+        return None
+    code, out, err = git.result(where, 'merge', '--no-ff', '--no-edit', '-m', f'Merge base {base}', target)
+    if code:
+        _, conflicts, _ = git.result(where, 'diff', '--name-only', '--diff-filter=U')
+        if conflicts and git.run(where, 'rev-parse', '--verify', 'MERGE_HEAD') == target:
+            return target
+        raise git.GitError((err or out or f'git merge exited with {code}').splitlines()[-1])
+    return None
+
+
+def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
+            base: str | None = None, target: str | None = None) -> dict:
+    """Make or reuse the Task's worktree. A continued branch takes in its
+    original base before the session starts. ``start`` is the last recorded
+    work, and ``target`` may pin a base already fetched for Blocker checks."""
     path = location(folder, task_id)
-    base = start or folder.get('branch') or folder['commit']
+    base = base or folder.get('branch') or folder['commit']
     existing = next((branch for listed, branch in _worktrees(folder).items() if _same(folder, listed, path)), None)
-    fresh = False
-    if existing is not None:
-        branch, created = existing or _task_branch(folder, task_id) or branch_name(task_id, title), False
-    else:
+    branch = existing if existing is not None else _task_branch(folder, task_id)
+    if existing is not None and not existing.startswith(branch_prefix(task_id)):
+        raise git.GitError(f'{path} is not on the branch of {task_id}')
+    fresh = not branch and start is None
+    where = wsl_native(folder, path)
+    if target is None:
+        if fresh and base == (folder.get('branch') or folder['commit']):
+            target = folder['commit']
+        else:
+            target = git.base_tip(where if existing is not None else folder['path'], base, refresh=True)
+    if existing is None:
         if _exists(folder, path):
             raise FileExistsError(f'{path} exists and is not a worktree of {folder["repository"]}: move it away')
         _make_parent(folder, path)
-        branch = _task_branch(folder, task_id)
         if branch:
             git.run(folder['path'], 'worktree', 'add', path, branch)
         else:
             branch = branch_name(task_id, title)
-            git.run(folder['path'], 'worktree', 'add', '-b', branch, path, base)
-            fresh = start is None
-        created = True
+            git.run(folder['path'], 'worktree', 'add', '-b', branch, path, start or target)
+    if start and not git.is_ancestor(where, start, 'HEAD'):
+        # Another device may have advanced the Task branch since this worktree was last used.
+        git.run(where, 'merge', '--ff-only', start)
+    before = git.run(where, 'rev-parse', 'HEAD')
+    pending = None if fresh else _merge_base(where, base, target)
+    tip = git.run(where, 'rev-parse', 'HEAD')
     join = posixpath.join if folder.get('distro') else os.path.join
     cwd = join(path, *folder['subfolder'].split('/')) if folder.get('subfolder') else path
-    # The folder a worktree's commits are written to: the repository's own git folder.
-    where = wsl_native(folder, path)
     git_dir = git.run(where, 'rev-parse', '--path-format=absolute', '--git-common-dir')
     if not folder.get('distro'):
         git_dir = os.path.normpath(git_dir)  # Windows git answers with forward slashes; clients get the native form
-    tip = git.run(where, 'rev-parse', 'HEAD')
-    return {'path': path, 'cwd': cwd, 'branch': branch, 'base': base, 'base_commit': start or folder['commit'],
-            'tip': tip, 'fresh': fresh, 'git_dir': git_dir, 'created': created}
+    return {'path': path, 'cwd': cwd, 'branch': branch, 'base': base, 'base_commit': target,
+            'tip': tip, 'fresh': fresh, 'git_dir': git_dir, 'created': existing is None,
+            'merge_pending': pending, 'base_merged': before != tip}
 
 
 def scratch_location(folder: dict, task_id: str) -> str:
