@@ -20,12 +20,14 @@ from . import config, tasks
 
 DISMISSED = 'read:dismissed:'
 REASON_CHARS = 240
+# The most rows one dismissal takes: the list never holds more than a few hundred.
+MANY = 500
 
 
 def _row(kind: str, key: str, task: str | None, title: str, reason: str, since: float | None,
-         workspace: str) -> dict:
+         workspace: str, project: str | None = None) -> dict:
     return {'kind': kind, 'id': key, 'task': task, 'title': title, 'reason': reason, 'since': since,
-            'workspace': workspace}
+            'workspace': workspace, 'project': project}
 
 
 def _short(text: str) -> str:
@@ -39,7 +41,8 @@ def _comments(workspaces: list[str]) -> list[dict]:
         for item in tasks.user_inbox(mark=False, workspace=workspace):
             who = tasks.label(item['by']) if item.get('by', {}).get('kind') != 'system' else 'Imprint'
             found.append(_row('comment', item['id'], item['task'], item['title'],
-                              _short(f"{who} wrote to you: {item['text']}"), item['at'], workspace))
+                              _short(f"{who} wrote to you: {item['text']}"), item['at'], workspace,
+                              item.get('project')))
     return found
 
 
@@ -65,13 +68,13 @@ def _task_rows(workspace: str) -> list[dict]:
     for state in open_states:
         if 'user' in state['assignees']:
             found.append(_row('assigned', _versioned('assigned', state), state['id'], state['title'],
-                              'Assigned to you.', state['updated_at'], workspace))
+                              'Assigned to you.', state['updated_at'], workspace, state.get('project')))
     if not _reviewed_somewhere(workspace):
         for state in open_states:
             if state['status'] == 'review' and not state.get('holder') and 'user' not in state['assignees']:
                 found.append(_row('review', _versioned('review', state), state['id'], state['title'],
                                   "Waiting for review, and no device's Dispatcher reviews this workspace: review it, "
-                                  'or tick Review on a device.', state['status_at'], workspace))
+                                  'or tick Review on a device.', state['status_at'], workspace, state.get('project')))
     dispatched = tasks.dispatched_sessions(workspace)
     for state in open_states:
         # A Feature's status follows its Tasks, so the person never moves one (ADR 0242).
@@ -80,7 +83,7 @@ def _task_rows(workspace: str) -> list[dict]:
                 and guards.fed_by_dispatched(state['id'], workspace, dispatched):
             found.append(_row('fed', _versioned('fed', state), state['id'], state['title'],
                               'A Dispatched session made or moved it, so the Dispatcher leaves it until you move it.',
-                              state['updated_at'], workspace))
+                              state['updated_at'], workspace, state.get('project')))
     for state in open_states:
         if not state.get('stale') or 'user' in state['assignees']:
             continue
@@ -90,7 +93,7 @@ def _task_rows(workspace: str) -> list[dict]:
                           for e in tasks.history(state['id'], workspace=workspace)):
             found.append(_row('stale', _versioned('stale', state), state['id'], state['title'],
                               'Stale, and its last commit is on another device: push it, or take it over there.',
-                              state['updated_at'], workspace))
+                              state['updated_at'], workspace, state.get('project')))
     limit = guards.limit('dispatch.failure_limit')
     if limit > 0 and not store.roles(workspace) and guards.failures_in_a_row() >= limit:
         last = store.recent(1)
@@ -121,7 +124,7 @@ def _answers(workspace: str) -> list[dict]:
         found.append(_row('answer', f"answer:{agent['id']}:{since or 0}", task.get('id'),
                           task.get('title') or agent.get('name') or agent.get('client') or 'An agent',
                           _short(f"{agent.get('name') or agent.get('client') or 'An agent'} asks: {question}"),
-                          since, agent.get('workspace') or workspace))
+                          since, agent.get('workspace') or workspace, agent.get('project') or task.get('project')))
     return found
 
 
@@ -145,18 +148,42 @@ def beyond(rows_: list[dict], waiting_ids) -> list[dict]:
     return [r for r in rows_ if not (r['kind'] == 'answer' and r['id'].split(':')[1] in waiting_ids)]
 
 
+def entries(rows_: list[dict]) -> int:
+    """How many entries the dashboard shows for these rows: one per Task of
+    a workspace, and one per row without a Task (ADR 0248)."""
+    return len({(r.get('workspace'), r.get('task') or r['id']) for r in rows_})
+
+
 def _dismissed(rows_: list[dict], workspace: str) -> list[str]:
     keys = [f'{DISMISSED}{r["id"]}' for r in rows_]
     unseen = set(tasks.unseen('user', keys, workspace=workspace)) if keys else set()
     return [r['id'] for r, key in zip(rows_, keys) if key not in unseen]
 
 
+def _checked(row_id) -> str:
+    if not isinstance(row_id, str) or not row_id or len(row_id) > 200:
+        raise ValueError('a row id is a short text')
+    return row_id
+
+
 def dismiss(row_id: str, workspace: str | None = None) -> bool:
     """Dismiss one row: a comment is marked read; any other row is hidden
     until its Task changes. True when it was shown."""
+    return dismiss_many([row_id], workspace) == 1
+
+
+def dismiss_many(row_ids: list[str], workspace: str | None = None) -> int:
+    """Dismiss several rows of one workspace at once, as :func:`dismiss` does
+    each: an entry of the list holding one Task's rows, or every row the
+    person's filter shows. Returns how many were shown; every id is checked
+    before any is dismissed."""
     active = workspace or config.get_active_workspace()
-    if not isinstance(row_id, str) or not row_id or len(row_id) > 200:
-        raise ValueError('a row id is a short text')
-    if ':' not in row_id:  # a comment's id
-        return bool(tasks.mark_user_read([row_id], workspace=active))
-    return bool(tasks.take_unseen('user', [f'{DISMISSED}{row_id}'], workspace=active))
+    if not isinstance(row_ids, list) or len(row_ids) > MANY:
+        raise ValueError(f'dismiss at most {MANY} rows at once')
+    ids = [_checked(row_id) for row_id in row_ids]
+    comments = [i for i in ids if ':' not in i]  # a comment's id has no kind prefix
+    others = [f'{DISMISSED}{i}' for i in ids if ':' in i]
+    done = tasks.mark_user_read(comments, workspace=active) if comments else 0
+    if others:
+        done += len(tasks.take_unseen('user', others, workspace=active))
+    return done

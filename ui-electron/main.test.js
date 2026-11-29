@@ -1262,7 +1262,7 @@ test('the Needs-you rows beyond the waiting agents count too, and the count open
   const entry = h.calls.menu.find(item => item.label.startsWith('Open Agents'));
   assert.equal(entry.label, 'Open Agents (3 need you)');
   entry.click(); await settle();
-  assert.equal(h.windows.at(-1).url, `${ORIGIN}/agents/?window=agents#board`);
+  assert.equal(h.windows.at(-1).url, `${ORIGIN}/agents/?window=agents#needs-you`);
   dashboard.emit('minimize'); await settle();
   const orb = h.windows.find(window => window.url === `${ORIGIN}/launcher/`);
   const state = await h.invoke('launcher-state', orb);

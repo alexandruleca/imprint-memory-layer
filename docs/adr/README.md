@@ -191,7 +191,8 @@ The records in force, by area. An amended record is listed with the records that
 
 ### Dashboard and desktop
 
-- [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) **A Needs-you list shows what waits for the person.** Home and the top of the Board list comments to the person, Tasks to review, move or take back, a Dispatcher that switched itself off and agents waiting for an answer, each with its reason, until it ends or is dismissed (a synced read mark); the orb and tray count it; closing a toast no longer reads a comment.
+- [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) **A Needs-you list shows what waits for the person.** Home and the top of the Board list comments to the person, Tasks to review, move or take back, a Dispatcher that switched itself off and agents waiting for an answer, each with its reason, until it ends or is dismissed (a synced read mark); the orb and tray count it; closing a toast no longer reads a comment. Amended by [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) (one entry per Task, the whole list on its own tab).
+- [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) **Needs you shows one entry per Task, on its own tab.** A Task's reasons are one entry, blocked agents first; Home and the Board show the first five, and the Agents page's Needs-you tab the whole list, filtered by reason, project and text, ten a page; an entry's dismissal or "Dismiss all" after a confirmation in one call; the orb and tray count entries and open the tab.
 - [ADR 0008](0008-dashboard-retrieval-and-accessibility.md) **Dashboard retrieval and accessibility.** Same-origin dashboard, usable search states and accessible modal behavior. Amended by [ADR 0039](0039-shadcn-overlays-and-desktop-drag-handles.md) (dialog primitive) and [ADR 0154](0154-the-dashboard-and-desktop-app-follow-a-light-dark-or-system-theme.md) (light, dark or system theme).
 - [ADR 0025](0025-desktop-owned-background-service.md) **Desktop-owned background service.** Open the splash before Python startup, hide the dashboard independently and stop its owned API on explicit Quit. Amended by [ADR 0050](0050-registered-dashboard-server-and-supervised-restart.md) (service registration).
 - [ADR 0039](0039-shadcn-overlays-and-desktop-drag-handles.md) **shadcn overlays and desktop drag handles.** Dashboard overlays and controls use the vendored shadcn (Base UI) components; the frameless window's drag handles stand down while an overlay is open.
@@ -560,13 +561,14 @@ Every record in number order. *Date* is when the decision was made.
 | [0238](0238-task-branches-travel-through-the-base-branchs-remote.md) | 2026-11-28 | Accepted | Task branches travel through the base branch's remote |
 | [0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) | 2026-11-28 | Accepted | The Dispatcher deploys Tasks a Dispatched review passed |
 | [0240](0240-the-persons-comments-reach-a-working-agent-after-its-next-tool-call.md) | 2026-11-28 | Accepted | The person's comments reach a working agent after its next tool call |
-| [0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) | 2026-11-28 | Accepted | A Needs-you list shows what waits for the person |
+| [0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) | 2026-11-28 | Amended by [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) | A Needs-you list shows what waits for the person |
 | [0242](0242-a-features-status-follows-its-tasks.md) | 2026-11-28 | Proposed | A Feature's status follows its Tasks |
 | [0243](0243-a-dispatched-session-that-releases-its-task-at-the-persons-word-ends-as-stopped.md) | 2026-11-28 | Accepted | A Dispatched session that releases its Task at the person's word ends as stopped |
 | [0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) | 2026-11-28 | Proposed | An agent's whole conversation shows in a side panel while it is open |
 | [0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) | 2026-11-28 | Proposed | The person's messages reach an agent session through its inbox or its next Imprint call |
 | [0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) | 2026-11-28 | Proposed | Live tells which agents need the person's answer, by three rules |
 | [0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) | 2026-11-28 | Accepted | The Dispatcher starts Cursor CLI with settings of the run's own, in its sandbox |
+| [0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) | 2026-11-29 | Accepted | Needs you shows one entry per Task, on its own tab |
 
 ## How to write and maintain ADRs
 

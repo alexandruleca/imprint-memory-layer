@@ -112,8 +112,9 @@ def _comment_rows(conn: sqlite3.Connection, view: _View) -> list[tuple[dict, dic
 
 
 def _inbox_item(event: dict, state: dict) -> dict:
-    return {'id': event['id'], 'task': state['id'], 'title': state['title'], 'text': event['data'].get('text', ''),
-            'to': event['data'].get('to', []), 'by': _who(event), 'at': event['recorded_at']}
+    return {'id': event['id'], 'task': state['id'], 'title': state['title'], 'project': state.get('project'),
+            'text': event['data'].get('text', ''), 'to': event['data'].get('to', []), 'by': _who(event),
+            'at': event['recorded_at']}
 
 
 def _unread(reader: str, wanted, mark: bool, workspace: str | None) -> list[dict]:
