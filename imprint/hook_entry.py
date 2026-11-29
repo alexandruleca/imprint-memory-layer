@@ -99,18 +99,26 @@ def learn_later(transcript, *options):
 def remember_transcript(payload):
     """Record where the client keeps this conversation's transcript, for the
     Agents page's Live view (ADR 0233). One small write; it never fails the
-    hook. A WSL client's path is kept as this runtime reads it."""
+    hook. A WSL client's path is kept as this runtime reads it.
+
+    Cursor names no transcript at sessionStart: its conversation is recorded
+    then without one, so the record's time is the session's start, and its
+    first stop names the path (ADR 0250)."""
     try:
         session = payload.get('session_id') or payload.get('conversation_id')
         transcript = payload.get('transcript_path')
-        if not (isinstance(session, str) and session and isinstance(transcript, str) and transcript):
+        cursor = 'cursor_version' in payload
+        if not (isinstance(session, str) and session and (cursor or isinstance(transcript, str) and transcript)):
             return
+        transcript = transcript if isinstance(transcript, str) else ''
         from imprint import agent_activity
         from imprint.wsl_paths import native_path
         normalized = transcript.replace('\\', '/')
-        client = 'codex' if '/.codex/' in normalized else 'claude-code' if '/.claude/' in normalized else None
+        client = ('cursor' if cursor else 'codex' if '/.codex/' in normalized
+                  else 'claude-code' if '/.claude/' in normalized else None)
         cwd = _cwd(payload)
-        agent_activity.record_transcript(session, client, native_path(cwd) if cwd else None, native_path(transcript))
+        agent_activity.record_transcript(session, client, native_path(cwd) if cwd else None,
+                                         native_path(transcript) if transcript else '')
         agent_activity.close()
     except Exception:  # noqa: BLE001 - the session's reminder matters more
         pass

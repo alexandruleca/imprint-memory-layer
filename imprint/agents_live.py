@@ -13,8 +13,10 @@ Joins what Imprint already has, without asking any model:
 
 Transcripts are found by the path the client's SessionStart or Stop hook
 recorded, else by Claude Code's layout (folder and conversation id), else,
-for Codex, by matching the folder and start time to a rollout. They are read
-only when Live is asked for, and only the bytes added since the last read.
+for Codex, by matching the folder and start time to a rollout, and for
+Cursor to a transcript in its folder's ``agent-transcripts`` (ADR 0250).
+They are read only when Live is asked for, and only the bytes added since
+the last read.
 """
 
 from __future__ import annotations
@@ -89,6 +91,45 @@ def _claude_path(directory: str | None, conversation: str) -> str | None:
     return candidate if Path(candidate).is_file() else None
 
 
+def _reader(client: str) -> str:
+    """How a client's transcript is read: ``codex``, ``cursor`` or ``claude``."""
+    return client if client in ('codex', 'cursor') else 'claude'
+
+
+def _cursor_path(directory: str | None, conversation: str) -> str | None:
+    """Where Cursor keeps a conversation's transcript, once its first turn has
+    written it: ``~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl``."""
+    from .transcripts import folder_name
+    home, folder = _home(directory)
+    if not home or not re.fullmatch(r'[A-Za-z0-9-]{1,80}', conversation or ''):
+        return None
+    candidate = _join(home, '.cursor', 'projects', folder_name(folder), 'agent-transcripts', conversation, f'{conversation}.jsonl')
+    return candidate if Path(candidate).is_file() else None
+
+
+def _cursor_first(path: str) -> float | None:
+    """When a Cursor transcript's first prompt was sent, by its ``<timestamp>``
+    (to the minute); Cursor's records carry no other time. Read once per file."""
+    if path not in _firsts:
+        found = None
+        try:
+            with open(path, encoding='utf-8', errors='replace') as handle:
+                for number, line in enumerate(handle):
+                    if number > 20:
+                        break
+                    try:
+                        record = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(record, dict) and record.get('role') == 'user':
+                        found = live_transcripts.prompt_time(json.dumps(record.get('message'), ensure_ascii=False))
+                        break
+        except OSError:
+            return None
+        _firsts[path] = (found, None)
+    return _firsts[path][0]
+
+
 def _first(path: str) -> tuple[float | None, str | None]:
     """When a transcript's first timestamped record was written, and the
     folder it names (Codex's session_meta). Read once per file."""
@@ -116,13 +157,17 @@ def _first(path: str) -> tuple[float | None, str | None]:
 
 def _candidates(client: str, directory: str | None, started: float) -> list[str]:
     """Transcripts this session's client may be writing: Claude Code's in the
-    folder's projects entry, Codex's rollouts of the days around its start."""
+    folder's projects entry, Codex's rollouts of the days around its start,
+    Cursor's in its folder's agent-transcripts."""
     home, folder = _home(directory)
     if not home:
         return []
     try:
         if client == 'claude-code':
             paths = list(Path(_join(home, '.claude', 'projects', _FOLDER.sub('-', folder))).glob('*.jsonl'))
+        elif client == 'cursor':
+            from .transcripts import folder_name
+            paths = list(Path(_join(home, '.cursor', 'projects', folder_name(folder), 'agent-transcripts')).glob('*/*.jsonl'))
         elif client == 'codex':
             root = Path(_join(home, '.codex', 'sessions'))
             days = {time.strftime('%Y/%m/%d', time.localtime(started + offset)) for offset in (-86400, 0)}
@@ -139,7 +184,14 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
     Code's conversation id, else the path its hook recorded, else the
     transcript whose first record is nearest the session's start (within
     :data:`MATCH`). Matches are kept; a session without one is looked for
-    again after :data:`RESCAN`."""
+    again after :data:`RESCAN`.
+
+    Cursor passes its Imprint server no conversation id, and its sessions
+    wait for the person's first prompt, so a Cursor session takes the
+    nearest of its folder's conversations that began no earlier than
+    :data:`MATCH` before it: by the hook's record of its sessionStart, its
+    transcript once the first turn has written it, else by a transcript's
+    first prompt (ADR 0250)."""
     from .tasks.sessions import conversation_id
     found: dict[str, str] = {}
     for session in sessions:
@@ -156,14 +208,20 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
         if session['id'] in found or now - _looked.get(session['id'], 0) < RESCAN:
             continue
         client, started = _client(session.get('client')), session['started_at']
-        options = [(abs(t['recorded_at'] - started), t['path']) for t in hooks
-                   if t.get('client') == client and t.get('cwd') == session.get('directory')]
+        options = []
+        for t in hooks:
+            if t.get('client') != client or t.get('cwd') != session.get('directory'):
+                continue
+            path = t['path'] or (_cursor_path(t['cwd'], t['conversation']) if client == 'cursor' else None)
+            if path:
+                options.append((t['recorded_at'], path))
         _, folder = _home(session.get('directory'))
         for path in _candidates(client, session.get('directory'), started):
-            at, cwd = _first(path)
+            at, cwd = (_cursor_first(path), None) if client == 'cursor' else _first(path)
             if at is not None and (client != 'codex' or cwd == folder):
-                options.append((abs(at - started), path))
-        pairs += [(distance, session['id'], path) for distance, path in options if distance <= MATCH]
+                options.append((at, path))
+        pairs += [(abs(at - started), session['id'], path) for at, path in options
+                  if (at >= started - MATCH if client == 'cursor' else abs(at - started) <= MATCH)]
         _looked[session['id']] = now
     for distance, session_id, path in sorted(pairs):
         if session_id not in found and path not in taken:
@@ -176,14 +234,15 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
 def transcript_for(session_id: str) -> tuple[str, str] | None:
     """The transcript of a running session on this device and how to read it
     (``claude`` or ``codex``), for its conversation panel (ADR 0244); None
-    while none is found."""
+    while none is found, and for Cursor, whose conversation the panel does
+    not read yet (ADR 0250)."""
     if session_id not in _found:
         live()  # finds and keeps every running session's transcript
     path = _found.get(session_id)
     if not path:
         return None
     session = next((s for s in agent_activity.connected_sessions() if s['id'] == session_id), None)
-    if session is None:
+    if session is None or _client(session.get('client')) == 'cursor':
         return None
     return path, 'codex' if _client(session.get('client')) == 'codex' else 'claude'
 
@@ -245,6 +304,23 @@ def activity(state: live_transcripts.State | None, session: dict, now: float) ->
         return 'working', {**_imprint_activity(session.get('last_tool')), 'since': last_call, 'long': False}
     since = last_call or session.get('last_seen') or session.get('started_at') or now
     return 'idle', {'kind': 'idle', 'label': 'Idle', 'detail': '', 'since': since, 'long': False}
+
+
+TOKENLESS = {'cursor'}     # clients whose transcripts record no model and no tokens (ADR 0250)
+
+
+def _within(at: float | None, low: float, high: float) -> float | None:
+    return None if at is None else min(max(at, low), high)
+
+
+def _bounded(doing: dict, actions: list[dict], session: dict, now: float) -> None:
+    """Keep a Cursor card's times within its session: its records are timed
+    by when they were read, and a resumed conversation's by an earlier
+    session (ADR 0250)."""
+    low = min(session['started_at'], now)
+    doing['since'] = _within(doing.get('since'), low, now)
+    for action in actions:
+        action['at'] = _within(action.get('at'), low, now)
 
 
 # ── The Board and the Dispatcher ──────────────────────────────────────
@@ -337,14 +413,17 @@ def live(now: float | None = None) -> dict:
     for session in sessions:
         client = _client(session.get('client'))
         path = paths.get(session['id'])
-        state = live_transcripts.read(path, 'codex' if client == 'codex' else 'claude') if path else None
-        if state is not None:
+        state = live_transcripts.read(path, _reader(client)) if path else None
+        if state is not None and client not in TOKENLESS:
             totals = day_tokens.setdefault(client, {'new_input': 0, 'cached_input': 0, 'output': 0})
             for key, value in state.day_tokens(today).items():
                 totals[key] += value
         if not session['connected']:
             continue  # ended today: counted in today's tokens only
         status, doing = activity(state, session, now)
+        actions = state.actions(now) if state else []
+        if client == 'cursor':
+            _bounded(doing, actions, session, now)
         conversation = conversation_id(session.get('board_session'))
         run = next((r for r in runs if (conversation and r.get('conversation') == conversation)
                     or (r.get('session') and r.get('session') == session.get('board_session'))), None)
@@ -360,8 +439,8 @@ def live(now: float | None = None) -> dict:
             'since': doing.get('since') if status == 'needs_answer' else None,
             'task': _task(held.get(session.get('board_session')), run),
             'dispatched': {'run': run['id'], 'role': run.get('role')} if run else None,
-            'actions': state.actions(now) if state else [],
-            'tokens': state.tokens() if state else None, 'transcript': path is not None,
+            'actions': actions,
+            'tokens': state.tokens() if state and client not in TOKENLESS else None, 'transcript': path is not None,
             'last_call_at': session.get('last_call_at'),
             # The person's last messages to it, with how far each got (ADR 0245).
             'messages': [{key: m[key] for key in ('id', 'text', 'sent_at', 'state', 'via', 'delivered_at', 'note', 'task')}
@@ -455,9 +534,9 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         paths = _resolve(pending, recorded, hooks, now)
         for session in pending:
             path = paths.get(session['id'])
-            client = 'codex' if _client(session.get('client')) == 'codex' else 'claude'
-            state = live_transcripts.summarize(path, client) if path else None
-            figures = state.tokens() if state else None
+            client = _client(session.get('client'))
+            state = live_transcripts.summarize(path, _reader(client)) if path else None
+            figures = state.tokens() if state and client not in TOKENLESS else None
             agent_activity.save_totals(session['id'], model=state.model if state else None, transcript=path if state else None,
                                        tokens=figures)
             session.update(model=state.model if state else None, transcript=path if state else None, totals_at=now,
@@ -479,10 +558,11 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         session['outcome'] = (run or {}).get('outcome')
         session['dispatched_role'] = (run or {}).get('role')
         if session.get('connected') and session['id'] in _found:  # running: Live's tail, never saved
-            state = live_transcripts.read(_found[session['id']], 'codex' if _client(session.get('client')) == 'codex' else 'claude')
-            figures = state.tokens()
+            client = _client(session.get('client'))
+            state = live_transcripts.read(_found[session['id']], _reader(client))
+            figures = state.tokens() if client not in TOKENLESS else None
             session['model'] = state.model
-            session['tokens'] = {key: figures[key] for key in ('new_input', 'cached_input', 'output')}
+            session['tokens'] = {key: figures[key] for key in ('new_input', 'cached_input', 'output')} if figures else None
         else:
             session['tokens'] = None if session.get('tokens_new') is None else {
                 'new_input': session['tokens_new'], 'cached_input': session.get('tokens_cached') or 0,
