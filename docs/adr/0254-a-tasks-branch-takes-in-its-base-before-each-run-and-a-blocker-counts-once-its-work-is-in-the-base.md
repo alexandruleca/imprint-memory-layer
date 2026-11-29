@@ -7,7 +7,7 @@ description: Before every work or review run, Imprint merges the Task's freshly 
 - Date: 2026-11-29
 - Amends:
   - [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — Imprint takes in the base and the session may finish that merge
-  - [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) — Done Blockers with checkpoint commits must be in the base
+  - [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) — Done Blockers in the same project with checkpoint commits must be in the base
   - [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) — Imprint also publishes a base update from review so another device can deploy it
 - Related: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy merges a reviewed Task into its base)
 
