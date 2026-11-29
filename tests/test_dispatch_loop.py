@@ -89,6 +89,17 @@ class SwitchTests(LoopCase):
         self.assertEqual(loop.candidates('default'), [])
         self.assertIsNone(self.dispatcher.dispatch())
 
+    def test_a_ready_task_made_a_feature_before_its_tasks_exist_is_not_taken(self):
+        # T-e5zyz: the window between a Feature and its first Task (ADRs 0242, 0247).
+        tasks.edit(self.task, kind='feature')
+        made = tasks.create('Checkout', project='shop', kind='feature')['id']
+        store.switch('default', True)
+
+        self.assertEqual(loop.candidates('default'), [])
+        self.assertIsNone(self.dispatcher.dispatch())
+        self.assertFalse(self.record.exists())
+        self.assertEqual([tasks.get(t)['holder'] for t in (self.task, made)], [None, None])
+
     def test_autonomy_off_dispatches_nothing(self):
         tasks.set_autonomy('off')
         store.switch('default', True)

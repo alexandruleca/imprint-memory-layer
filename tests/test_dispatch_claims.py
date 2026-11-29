@@ -42,6 +42,22 @@ def _earlier_claim(task: str, *, by='bedrock-agent') -> None:
     ])
 
 
+def _a_task_of_its_own(task: str) -> None:
+    """A Task another device created with ``task`` as its Feature before this
+    device's claim reached it, arriving by sync: the Board here refuses that
+    link to a held Task, a paired device that has not seen the claim does
+    not (ADR 0247)."""
+    created = next(e for e in tasks.history(task) if e['kind'] == 'created')
+    now = time.time()
+    tasks.sync_import([
+        {'type': 'event', 'id': 'f' * 31 + '2', 'task': 'f' * 32, 'kind': 'created',
+         'hlc': f'{int(now * 1000):013d}.0000', 'device': 'device-b', 'actor': 'agent', 'session': 'conversation:b2',
+         'agent': 'runeforge', 'client': 'codex', 'recorded_at': now,
+         'data': {'id': 'T-b0002', 'title': 'A step of it', 'project': 'shop', 'status': 'ready',
+                  'acceptance': ['ok'], 'feature': created['task']}},
+    ])
+
+
 def _story(task: str, run: dict | None = None) -> str:
     """What the Board recorded for ``task`` and the end of the run's log: a
     failure's message, so a failure on a runner nobody can reach explains itself."""
@@ -140,6 +156,26 @@ class BeforeStartingTests(DispatchCase):
         self.assertFalse(self.record.exists())
         run = store.recent(1)[0]
         self.assertEqual((run['outcome'], run['detail']), ('stopped', 'was not started: the person released its claim'))
+
+    def test_a_task_that_became_a_feature_while_its_claim_travelled_starts_nothing(self):
+        from imprint.dispatch import guards
+        pair = _pair(seen=30)
+
+        def sync_worker():
+            while not (sync_pairs.get(pair['id']) or {}).get('exchange_requested'):
+                time.sleep(0.05)
+            _a_task_of_its_own(self.task)  # the exchange brings a Task that names it as its Feature
+            sync_pairs.update(pair['id'], last_exchange_began=time.time())
+        threading.Thread(target=sync_worker, daemon=True).start()
+        with patch.object(claimcheck, 'POLL', 0.05), self.assertRaises(dispatched.ClaimLost):
+            dispatched.run(self.task)
+        self.assertFalse(self.record.exists())  # the client never started
+        run = store.recent(1)[0]
+        self.assertEqual((run['outcome'], run['detail']),
+                         ('stopped', f'was not started: {dispatched.BECAME_FEATURE}'), _story(self.task, run))
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        state = tasks.get(self.task)
+        self.assertEqual((state['kind'], state['holder']), ('feature', None))
 
     def test_a_pair_of_another_workspace_is_not_waited_for(self):
         _pair(seen=30, workspace='other')
@@ -295,6 +331,33 @@ class ClaimEndedTests(DispatchCase):
     def test_the_persons_done_stops_the_session(self):
         run, ended = self._run_until('hang', lambda: tasks.move(self.task, 'done', actor=tasks.USER))
         self.assertEqual((ended['outcome'], ended['detail']), ('stopped', 'was stopped: the person moved the Task to Done'))
+
+    def test_a_task_that_becomes_a_feature_stops_the_session_without_a_failure(self):
+        # T-e5zyz: a Task linked to the held Task on a paired device that had not seen the claim (ADR 0247).
+        from imprint.dispatch import guards
+        run, ended = self._run_until('take-and-hang', lambda: _a_task_of_its_own(self.task))
+        self.assertEqual((ended['outcome'], ended['detail']), ('stopped', f'was stopped: {dispatched.BECAME_FEATURE}'),
+                         _story(self.task, run))
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        state = tasks.get(self.task)
+        self.assertEqual((state['kind'], state['holder'], state['stale']), ('feature', None, False))
+        self.assertEqual(state['status'], 'ready')  # its Task's status, not the run's In progress
+        note = [e for e in tasks.history(self.task) if e['kind'] == 'comment' and e['actor'] == 'system'][-1]
+        self.assertIn('Its claim is released.', note['data']['text'])
+        self.assertEqual(note['data']['dispatch']['outcome'], 'stopped')
+        self.assertTrue(Path(run['worktree']).exists())  # cleanup removes it once the Feature is Done
+
+    def test_a_session_whose_task_stays_a_task_keeps_running(self):
+        other = tasks.create('Elsewhere', project='shop', status='ready', acceptance=['ok'])['id']
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), patch.object(dispatched, 'LOST_CHECK', 0.0):
+            run, proc = dispatched.start(self.task)
+            session = dispatched.Session(run, proc)
+            _a_task_of_its_own(other)  # another Task becomes a Feature, not the run's
+            self.assertIsNone(session.step())
+            self.assertIsNone(session._claim_ended())
+            session.stop('was stopped because the test ended')
+            while session.step() is None:
+                time.sleep(0.05)
 
     def test_a_lost_claim_removes_the_worktree(self):
         run, ended = self._run_until('hang', lambda: _earlier_claim(self.task))
