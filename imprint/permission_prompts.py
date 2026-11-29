@@ -31,8 +31,7 @@ import time
 from pathlib import Path
 
 FOLDER = 'prompts'
-WAIT_SECONDS = 3600         # how long a prompt waits for the dashboard; the terminal's dialog stays regardless
-HOOK_TIMEOUT = WAIT_SECONDS + 60  # Claude Code's timeout for the hook, registered by setup
+WAIT_SECONDS = 3600         # how long a prompt waits for the dashboard; setup gives Claude Code's timeout a minute more
 POLL = 0.5                  # seconds between looks at the answer file and the transcript
 PREVIEW_CHARS = 1500
 TEXT_CHARS = 300
@@ -252,7 +251,13 @@ def _write(path: Path, data: dict, exclusive: bool = False) -> None:
         partial = path.with_name(f'.{path.name}.{secrets.token_hex(4)}')
         partial.write_text(text, encoding='utf-8')
         try:
-            os.link(partial, path)   # fails when another answer came first
+            os.link(partial, path)   # whole at once; fails when another answer came first
+        except FileExistsError:
+            raise
+        except OSError:  # a filesystem without links: created once, read again until whole
+            descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
+                handle.write(text)
         finally:
             partial.unlink(missing_ok=True)
         return

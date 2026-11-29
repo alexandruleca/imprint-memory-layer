@@ -42,6 +42,7 @@ Imprint registers a `PermissionRequest` hook for Claude Code, `hook_entry.py per
 - Each pending prompt holds a small Python process for as long as it waits, at most an hour. A prompt left longer still waits in the terminal; the dashboard then falls back to ADR 0246's third rule.
 - On Windows, the hook cannot tell that Claude Code ended by its parent; it stops on the transcript or its deadline, and the API drops the record once its process is gone.
 - A subagent's call is matched in `<transcript>/subagents/` files written in the last two minutes. A subagent transcript elsewhere, or a call whose input Claude Code rewrote, falls back to the same tool's calls, which can end the wait early when a parallel call of that tool finishes first; the prompt still waits in the terminal.
+- Answering approves a tool call, so the answer route keeps the dashboard API's boundary for writes: loopback connections, a loopback Host and a local Origin. A local process that can write the data folder could answer a prompt as well; it could equally change Claude Code's settings.
 - Live's count of agents that need the person's answer is exact for Claude Code sessions with a prompt; the minute's silence still applies to other clients and to prompts the hook did not record.
 
 ## Invalidation conditions
