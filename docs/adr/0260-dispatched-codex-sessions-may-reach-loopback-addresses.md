@@ -1,41 +1,81 @@
 ---
 title: ADR 0260 — Dispatched Codex sessions may reach loopback addresses
-description: The Codex runner lets a Dispatched session bind and connect to loopback addresses inside its sandbox, with outside network still off, if a real run shows Codex can allow exactly that.
+description: On Linux and in WSL, the Codex runner turns on Codex's network proxy with a permission profile that allows local binding, so a Dispatched session's commands bind and connect on a loopback of their own while the device's services and every outside address stay unreachable.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
-- Related: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (the runners and their flags, which this would amend), [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) (reviews in another client)
+- Scope: Codex 0.171 on Linux, WSL included. On Windows and macOS the Codex runner's command line is unchanged.
+- Amends: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) — its "Runners": the Codex command line gains Codex's network proxy and a permission profile of Imprint's own where detection offers them; its "Available": a client's check also finds what it may do where it runs; and its refused flags: Codex settings that would open network beyond loopback
+- Related: [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) (reviews in another client), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (what the dashboard's API refuses a Dispatched session)
 
 ## Context
 
-Codex does most Dispatched reviews on Northrend, beside Claude Code's work. Its workspace-write sandbox has no network, loopback included. On 2026-11-29 three reviews said they could not run part of the tests:
+Codex does most Dispatched reviews on Northrend, beside Claude Code's work. On Linux, its workspace-write sandbox refuses every socket, loopback included. On 2026-11-29 three reviews said they could not run part of the tests:
 
 - T-2jctz: "The sandbox blocked Playwright's local server".
 - T-xrrmd: "The sandbox blocked Playwright's local server" and "the broader Go suite hit the sandbox's loopback restriction".
 - T-qhy1a: "The full Go suite was blocked by sandbox restrictions on loopback sockets".
 
-Codex 0.171 has an `allow_local_binding` setting and a loopback network proxy (strings in its binary). It is not yet known whether these allow loopback alone, with outside network still off.
+Codex 0.171 has an `allow_local_binding` setting and a loopback network proxy (strings in its binary). Whether they allow loopback alone, with outside network still off, was found by the runs in *Validation*. What they showed, on WSL Ubuntu 26.04:
+
+| Settings | Loopback inside the sandbox | The device's loopback services | Outside |
+| --- | --- | --- | --- |
+| workspace-write, as the runner ran it | refused (`EPERM`) | refused | refused |
+| a permission profile with `network.enabled = true` alone | open | open | open |
+| that profile with `--enable network_proxy` | open, but clients that honour the proxy variables get 403 from the proxy for their own servers | unreachable | unreachable; the proxy refuses it |
+| that profile with `--enable network_proxy` and `allow_local_binding = true` | open, local addresses in `NO_PROXY` | unreachable | unreachable; the proxy refuses it |
+
+With the proxy, Codex runs commands in a network namespace of their own, so their 127.0.0.1 is not the device's. Its HTTP and SOCKS5 proxies, which allow no domain, refused the device's 127.0.0.1, `localhost`, `::1`, the LAN and the internet with 403 or SOCKS reply 2.
+
+On Windows the sandbox works another way: plain workspace-write already lets commands bind and connect on loopback and reach the device's own services there, while outside addresses are refused, and the same profile with the proxy opened every address.
 
 ## Decision
 
-If a real run shows that a Codex setting allows binding and connecting to loopback addresses and nothing beyond them, the Codex runner passes that setting. The sandbox stays on, and outside network stays off. If no setting allows exactly that, the runner stays as it is, and the reviewer says which tests it could not run, as it does now.
+On Linux and in WSL, the Codex runner adds to its command line:
+
+```
+--enable network_proxy
+-c default_permissions="imprint-dispatch"
+-c permissions.imprint-dispatch.extends=":workspace"
+-c permissions.imprint-dispatch.network.enabled=true
+-c permissions.imprint-dispatch.network.allow_local_binding=true
+```
+
+`imprint-dispatch` is a permission profile of Imprint's own: the workspace-write sandbox, with its writable roots, and network only through Codex's proxy, which allows no domain.
+
+- **Where it is offered.** A client's check (hourly, or when the strip opens) also asks the runner what the client may do where it was found (`Runner.offers`), and a run gets the answer. Codex offers loopback only on Linux or in a WSL distribution, and only while `codex features list` lists `network_proxy` at a stage other than removed: Codex accepts a removed feature's name without a word but drops what it did, and network enabled without the proxy opens everything.
+- **Elsewhere** the command line stays as it was: on Windows the sandbox already reaches loopback, and the profile there opens all network; on macOS it was never run.
+- **Refused for every runner**, as the bypass flags are: `sandbox_workspace_write.network_access` on, network enabled without `--enable network_proxy`, `--disable network_proxy` or `features.network_proxy=false`, a domain allowed through the proxy, any of its `dangerously_` settings, and `danger-full-access` in any form (`-s`, `--sandbox=`, a quoted `-c` value, the built-in `:danger-full-access` profile).
 
 ## Rejected alternatives
 
 - **`sandbox_workspace_write.network_access=true`.** It opens all network to an unattended session.
-- **`danger-full-access`.** It is a refused flag (ADR 0222).
-- **Leaving it as it is** without checking. Reviews would keep skipping browser and server tests.
+- **`danger-full-access`.** It is a refused flag ([ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)).
+- **A permission profile with `network.enabled = true` without the proxy.** The run showed every address open, the device's loopback services, the LAN and the internet.
+- **The proxy without `allow_local_binding`.** Loopback opens, but `NO_PROXY` is empty: clients that honour the proxy variables (Python's urllib, Node with `NODE_USE_ENV_PROXY`, which Codex sets) send requests for their own test servers to the proxy, which answers 403.
+- **The same flags on Windows.** The run there opened every address.
+- **Leaving it as it is.** Reviews would keep skipping browser and server tests.
 
 ## Consequences
 
-- Codex reviews can run Playwright, local API servers and loopback tests.
-- A session can reach any service listening on the device's loopback, such as the dashboard's API.
+- Codex reviews and work on Linux and in WSL can run Playwright, local API servers and the Go suite's loopback tests.
+- A session's loopback is its own: it cannot reach the dashboard's API or any other service on the device's loopback, which it could not reach before either.
+- A test that needs a service already running on the device (a database, the dashboard) still cannot reach it; the reviewer says which tests it could not run.
+- The flags rest on an experimental Codex feature. A Codex release that removes it turns loopback off again rather than opening the network; one that changes what it does is covered by the conditions below.
+- On Windows nothing changes: Codex sessions there already reach loopback, the device's services included.
 
 ## Invalidation conditions
 
-- If services on loopback grant a session more than the sandbox should (for example, the dashboard's API switching the Dispatcher on), then loopback access must exclude their ports or be dropped.
+- If a Codex release lets a command under this profile reach the device's own loopback services or an outside address, stop passing the flags until a new record decides.
+- If Codex's network proxy becomes stable and its profile settings are renamed, update the flags; if the proxy is removed, drop them.
+- If Codex's Windows or macOS sandbox gives commands a loopback of their own with outside network off, pass the matching settings there too.
+- If a test that a Dispatched session must run needs a service on the device's loopback, decide in a new record which ports to open, if any.
 
 ## Validation
 
-Not implemented yet. Which setting allows loopback alone is to be found by a real run.
+- Codex 0.171.0-alpha.13.2 (the VS Code extension's Linux binary) on WSL Ubuntu 26.04, 2026-11-29, a probe that binds and connects on 127.0.0.1 and ::1, connects to 1.1.1.1:443 and the LAN gateway, resolves a name, sends HTTP, CONNECT and SOCKS5 requests to Codex's proxies, and fetches a server on the device's 127.0.0.1, under `codex sandbox` with each row of the table in *Context*; the results are the table's.
+- A real run of `codex exec --approve-for-me` with the runner's command line and these flags, in a throwaway repository: the probe's bind and connect on 127.0.0.1 and ::1 succeeded, 1.1.1.1 and the LAN gave `ENETUNREACH` and no name resolved. A second run, asked to run a folder's tests and to check a dev server on the device: two tests that start an HTTP server on 127.0.0.1 and fetch it by `127.0.0.1` and by `localhost` passed, and `curl` to the server on the device's 127.0.0.1 failed with exit 7. Neither run asked for escalation.
+- The same build's Windows binary, `codex sandbox` from the Windows 11 host: plain workspace-write reached loopback and a server on the device's 127.0.0.1 and refused 1.1.1.1 (`WinError 10013`); with the profile and the proxy, 1.1.1.1 and the LAN were reachable.
+- `tests/test_dispatch_run.py`: the command line with and without loopback, its settings parsed as TOML, every refused form above, and what `offers` returns on Linux, in WSL, elsewhere, with the feature removed or missing, and when `codex features list` fails. `tests/test_dispatch_clients.py`: a run with a faked Codex gets the flags on Linux and not off Linux or once the feature is removed. The `test_dispatch_*` modules pass on Linux and Windows.
+- Not run: a Dispatched Codex review through the Dispatcher itself with these flags, and macOS.
