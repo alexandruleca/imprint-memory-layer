@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -80,7 +81,12 @@ func TestClaudeCodeHooksOfferPermissionPromptsToTheDashboard(t *testing.T) {
 			t.Fatalf("shell=%v: PermissionRequest hooks %+v", shell, found)
 		}
 	}
-	if !strings.HasSuffix(hooks.PermissionRequestCommand(hp), " permission-request '/opt/imprint/data'") {
+	// The data folder is quoted as every hook command quotes it: single quotes, double quotes on Windows.
+	want := " permission-request '/opt/imprint/data'"
+	if runtime.GOOS == "windows" {
+		want = ` permission-request "/opt/imprint/data"`
+	}
+	if !strings.HasSuffix(hooks.PermissionRequestCommand(hp), want) {
 		t.Fatalf("command: %s", hooks.PermissionRequestCommand(hp))
 	}
 	settings := filepath.Join(t.TempDir(), "settings.json")
