@@ -28,8 +28,8 @@ The owner asked for "at least pagination and a better way to view things". In th
 - **One entry per Task.** The rows of one Task in one workspace (comments, assignment, review, the person's move, stale) are one entry. It shows the newest reason, and the others sit behind "N more". A row without a Task (the Dispatcher, an agent asking without a Task) is an entry of its own. Entries whose agent waits for an answer come first, as that agent is blocked; then the newest. Each row now carries its Task's `project`, and an entry shows it when the list spans projects.
 - **Home and the Board show a preview.** Each shows the first five entries, one line each, with a count per reason that opens the tab filtered to that reason, and "See all N". The Board's preview folds as before. An empty Board shows it too, since rows can come from other workspaces and from the Dispatcher.
 - **The whole list is the Agents page's Needs-you tab** (`/agents/#needs-you`), in both dashboards, with the count of entries on the tab. It filters by reason (`?needs=<kind>` in the address), by project and by text, and shows ten entries a page.
-- **Dismissal.** An entry's ✕ dismisses all its rows. "Dismiss all N" dismisses every row the filters show, after the person confirms it; a filter on one reason dismisses only that reason's rows. Both send one call per workspace: `POST /api/tasks/needs-you/dismiss` takes `ids` (at most 500, each checked before any is dismissed) besides the single `id`. What a dismissal means is unchanged from ADR 0241: a comment is read, and another row returns when its Task changes.
-- **Counts.** `/api/agents/waiting` counts entries beyond the waiting agents, not rows, so the orb and tray match the dashboard. A count leads the desktop app's Agents window to the Needs-you tab instead of the Board.
+- **Dismissal.** An entry's ✕ dismisses all its rows. "Dismiss all N" dismisses every row the filters show, after the person confirms it; a filter on one reason dismisses only that reason's rows. Both send one call per workspace: `POST /api/tasks/needs-you/dismiss` takes `ids` (any number, as rows from Tasks have no cap; each checked before any is dismissed) besides the single `id`. What a dismissal means is unchanged from ADR 0241: a comment is read, and another row returns when its Task changes.
+- **Counts.** `/api/agents/waiting` counts entries beyond the waiting agents, not rows, so the orb and tray match the dashboard (`needs_you`). It also says how many entries the tab lists (`needs_you_listed`), an agent's question included, which `needs_you` leaves to the agents so that it counts once. While the tab lists anything, a count leads the desktop app's Agents window to the Needs-you tab instead of the Board; otherwise to Live. An API without `needs_you_listed` leaves the rows beyond the agents to decide.
 
 ## Rejected alternatives
 
@@ -58,10 +58,10 @@ For dismissal, the owner turned down "per Task only" and "one row at a time": a 
 ## Validation
 
 - Python, Linux (`.venv`, Python 3.12):
-  - `tests/test_needs_you.py`: rows name their Task's project; several rows are dismissed in one call; a bulk dismissal checks every id first; the orb counts one entry per Task; rows without a Task count apart.
+  - `tests/test_needs_you.py`: rows name their Task's project; several rows are dismissed in one call; 502 rows (501 assigned Tasks and a comment) are dismissed in one call, which the first 500 cap refused with 400; a bulk dismissal checks every id first; the orb counts one entry per Task; rows without a Task count apart; an asking agent alone counts once and is listed (`needs_you_listed` 1).
   - The Needs-you, session, Board and Live suites: 162 tests OK.
 - Playwright, Chromium on Linux, against a fresh static build:
   - `tests/needs-you.spec.ts`: the first five on Home, one per Task, with the blocked agent first; the reason count opening the filtered tab; filters by reason, project and text with pages of ten; one call for an entry's rows; Dismiss all after a confirmation, per workspace; the Board's one-line preview and its fold; the simple dashboard's tab.
-- `ui-electron/main.test.js`: the count opens the Needs-you tab. 58 tests OK.
+- `ui-electron/main.test.js`: the count opens the Needs-you tab, also when an agent asking a question is all the list holds; nothing listed opens Live. 59 tests OK.
 - Screenshots over a copy of the owner's live Board: the Board with its columns in view, and the tab.
 - Not run: the real desktop app's Agents window.
