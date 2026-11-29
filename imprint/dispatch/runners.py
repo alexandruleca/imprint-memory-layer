@@ -20,6 +20,7 @@ import platform
 import re
 import shutil
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -348,11 +349,37 @@ def _bare(value: str) -> str:
     return value.strip().strip('"\'').lstrip(':')
 
 
-def _network_opened(argv: list[str]) -> list[str]:
+def _leaves(setting: str) -> list[tuple[tuple[str, ...], object]]:
+    """A ``-c key=value`` setting as Codex reads it, as (path, value) pairs:
+    the value parsed as TOML, else taken as a string, and inline tables
+    opened (``network={enabled=true}`` is ``network.enabled``)."""
+    key, _, value = setting.partition('=')
+    key, value = key.strip(), value.strip()
+    try:
+        document = tomllib.loads(f'{key} = {value}')
+    except tomllib.TOMLDecodeError:
+        try:
+            document = tomllib.loads(f'{key} = {toml_string(value)}')
+        except tomllib.TOMLDecodeError:
+            return [(tuple(key.split('.')), value)]
+    found = []
+
+    def walk(path, node):
+        if isinstance(node, dict) and node:
+            for name, inner in node.items():
+                walk((*path, name), inner)
+        else:
+            found.append((path, node))
+    walk((), document)
+    return found
+
+
+def _opened(argv: list[str]) -> list[str]:
     """The Codex settings and feature switches in ``argv`` that would let a
     session reach beyond loopback (ADR 0260): network access in the sandbox,
     the managed proxy switched off or network enabled without it, a domain
-    allowed through it, or one of its ``dangerously_`` settings."""
+    allowed through it, one of its ``dangerously_`` settings, or a refused
+    value inside a setting (``x={sandbox_mode="danger-full-access"}``)."""
     settings, enabled, disabled = [], set(), set()
     for at, arg in enumerate(argv[1:], start=1):
         option, joined, value = arg.partition('=')
@@ -363,18 +390,19 @@ def _network_opened(argv: list[str]) -> list[str]:
         elif option in ('--enable', '--disable'):
             (enabled if option == '--enable' else disabled).add(value)
     opened = [f'--disable {CODEX_PROXY}'] if CODEX_PROXY in disabled else []
-    for setting in settings:
-        key, _, value = setting.partition('=')
-        key, value = key.strip(), _bare(value).lower()
-        name = key.rsplit('.', 1)[-1]
-        if ((key == 'sandbox_workspace_write.network_access' and value != 'false')
-                or (key == f'features.{CODEX_PROXY}' and value == 'false')
-                or (name == 'enabled' and key.endswith('network.enabled') and value != 'false'
-                    and CODEX_PROXY not in enabled)
-                or (name.startswith('dangerously_') and value != 'false')
-                or (name in ('domains', 'allowed_domains') and '.network.' in f'.{key}')):
+    leaves = [(setting, path, value) for setting in settings for path, value in _leaves(setting)]
+    proxy = CODEX_PROXY in enabled or any(path in (('features', CODEX_PROXY), ('features', CODEX_PROXY, 'enabled'))
+                                          and value is True for _, path, value in leaves)
+    for setting, path, value in leaves:
+        after_network = path[path.index('network') + 1:] if 'network' in path else ()
+        if ((path == ('sandbox_workspace_write', 'network_access') and value is not False)
+                or (path[:2] == ('features', CODEX_PROXY) and value is False)
+                or (path[-2:] == ('network', 'enabled') and value is not False and not proxy)
+                or (any(part.startswith('dangerously_') for part in path) and value is not False)
+                or any(part in ('domains', 'allowed_domains') for part in after_network)
+                or (isinstance(value, str) and _bare(value) in REFUSED)):
             opened.append(setting)
-    return opened
+    return list(dict.fromkeys(opened))
 
 
 def check(argv: list[str], env: dict | None = None) -> list[str]:
@@ -387,7 +415,7 @@ def check(argv: list[str], env: dict | None = None) -> list[str]:
             value = argv[at + 1] if at + 1 < len(argv) else ''
         if value in REFUSED_VALUES.get(option, ()):
             refused.append(f'{option} {value}')
-    refused += _network_opened(argv)
+    refused += _opened(argv)
     refused += sorted(name for name in REFUSED_ENV if (env or {}).get(name))
     if refused:
         raise ValueError(f'A Dispatched session never runs with {", ".join(refused)} (ADRs 0222, 0260)')

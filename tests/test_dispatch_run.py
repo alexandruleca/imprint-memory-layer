@@ -485,8 +485,11 @@ class RunnerTests(unittest.TestCase):
                       ['-s', 'danger-full-access'], ['--sandbox=danger-full-access'],
                       ['-c', 'sandbox_mode="danger-full-access"'], ['-c', "sandbox_mode='danger-full-access'"],
                       ['-c', 'default_permissions=":danger-full-access"'],
+                      ['-c', 'profiles.x={sandbox_mode="danger-full-access"}'],
+                      ['-c', 'sandbox_workspace_write={network_access=true}'],
                       ['--disable', 'network_proxy'], ['--disable=network_proxy'],
-                      ['-c', 'features.network_proxy=false'],
+                      ['-c', 'features.network_proxy=false'], ['-c', 'features.network_proxy.enabled=false'],
+                      ['-c', 'features={network_proxy=false}'],
                       ['-c', 'permissions.imprint-dispatch.network.dangerously_allow_non_loopback_proxy=true'],
                       ['-c', 'permissions.imprint-dispatch.network.dangerously_allow_all_unix_sockets=true'],
                       ['-c', 'permissions.imprint-dispatch.network.domains={"example.com"="allow"}'],
@@ -495,11 +498,18 @@ class RunnerTests(unittest.TestCase):
                 with self.subTest(extra=extra, loopback=argv is safe), self.assertRaises(ValueError) as refused:
                     runners.check([*argv[:at], *extra, *argv[at:]])
                 self.assertIn('never runs with', str(refused.exception))
-        # Network enabled without Codex's proxy opens all network: refused, wherever it comes from.
+        # Network enabled without Codex's proxy opens all network: refused, in whichever form it is written.
         without_proxy = [arg for arg in safe if arg not in ('--enable', 'network_proxy')]
         with self.assertRaises(ValueError) as refused:
             runners.check(without_proxy)
         self.assertIn('permissions.imprint-dispatch.network.enabled=true', str(refused.exception))
+        for setting in ('permissions.imprint-dispatch.network={enabled=true}',
+                        'permissions.imprint-dispatch={network={enabled=true, allow_local_binding=true}}',
+                        'permissions."imprint-dispatch".network.enabled = true'):
+            with self.subTest(setting=setting), self.assertRaises(ValueError):
+                runners.check([*plain[:at], '-c', setting, *plain[at:]])
+        runners.check([*plain[:at], '-c', 'features.network_proxy.enabled=true', '-c',
+                       'permissions.imprint-dispatch.network={enabled=true}', *plain[at:]])
         # Saying "off" stays allowed.
         runners.check([*plain, '-c', 'sandbox_workspace_write.network_access=false'])
         runners.check([*safe, '-c', 'permissions.imprint-dispatch.network.dangerously_allow_all_unix_sockets=false'])
