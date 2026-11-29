@@ -3,9 +3,10 @@ title: ADR 0259 — Work a Dispatched session creates is dispatched for one gene
 description: A Ready Task a Dispatched session creates while working a Task of the person's is taken by the Dispatcher, while anything such a follow-up's run creates waits for the person, replacing the rule that all work a Dispatched session creates waits.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
-- Related: [ADR 0227](0227-dispatched-work-never-feeds-the-dispatcher-until-the-person-moves-it.md) (work a Dispatched session creates or moves waits for the person, which this would amend), [ADR 0258](0258-the-person-lets-the-dispatcher-work-a-feature.md) (a Feature the person switches on)
+- Amends: [ADR 0227](0227-dispatched-work-never-feeds-the-dispatcher-until-the-person-moves-it.md) — its guard: only work fed by a session that works on a follow-up (Generation 2) waits for the person, and a Dispatched session may create a Ready Task while it works on the person's
+- Related: [ADR 0258](0258-the-person-lets-the-dispatcher-work-a-feature.md) (a Feature the person switches on), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the daily limit), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you)
 
 ## Context
 
@@ -17,11 +18,18 @@ ADR 0227 keeps the Dispatcher from taking anything a Dispatched session created 
 
 - **0**: the person created it, moved it to Ready or switched it on (a Feature, ADR 0258), or a session that is not Dispatched did so.
 - **1**: a Dispatched session created it, or moved it to Ready, while working a Task of Generation 0.
-- **2**: a Dispatched session created or moved it while working a Task of Generation 1.
+- **2**: a Dispatched session created or moved it while working a Task of Generation 1, or of Generation 2; there is no Generation 3.
 
 **What is dispatched.** The Dispatcher takes Tasks of Generation 0 and 1. A Task of Generation 2 waits for the person, as all fed work waits under ADR 0227 today. The person moving or editing such a Task makes it Generation 0.
 
-The Generation is computed from the Task's events: who created or moved it, and in which run.
+The Generation is computed from the Task's events: who created or moved it, and in which run. In detail ([`generations.py`](../../imprint/tasks/generations.py)):
+
+- **The Task a session works** is the one it was started for: the first claim of its `dispatch:<run>` session, which the client's session takes over with its token.
+- **A move** is what ADR 0227 counts as feeding work: taking a Task out of Backlog, Done or Cancelled, by a move or by a claim that ended in another status; Imprint's release of a Dispatched session's claim counts as that session's. A review that sends its Task back to Ready, and a claim released back to Backlog, change no Generation.
+- **A Dispatched session never lowers a Generation:** a session on the person's Task readying a Generation 2 Task leaves it at 2.
+- **The person's move, release, edit or appended text** makes a Task Generation 0, switching a Feature on included; a comment, a tag or an assignee does not. A session that is not Dispatched moving a Task into Ready makes it 0 as well.
+- **Creating in Ready.** A Dispatched session working a Task of Generation 0 may create a Ready Task (with criteria), which the Dispatcher then works. One working a follow-up, or one the Board does not know by its claim yet, has its new Tasks start in Backlog.
+- **Shown.** The Task view (the Board's drawer, `tasks(action="get")`, `imprint tasks show`) shows a Task's Generation when it is not 0, and the Needs-you list shows each open Generation 2 Task.
 
 ## Rejected alternatives
 
@@ -33,6 +41,9 @@ The Generation is computed from the Task's events: who created or moved it, and 
 
 - A session's follow-ups are worked without the person moving them, one step removed from the person's own work.
 - The daily limit still caps how many runs a day spends.
+- A session on a follow-up cannot reopen a Done Task of the person's to have it worked again: the reopened Task is Generation 2.
+- A switched-on Feature's Tasks keep their own Generations: a Generation 2 Task in it waits until the person moves or edits that Task.
+- The Dispatcher reads the workspace's creations, claims, releases, moves and edits once a pass to compute every Generation, in place of one Task's history per candidate.
 
 ## Invalidation conditions
 
@@ -40,4 +51,14 @@ The Generation is computed from the Task's events: who created or moved it, and 
 
 ## Validation
 
-Not implemented yet.
+- `tests/test_dispatch_generations.py` covers:
+  - Generation 0 for the person's and an interactive session's Tasks, 1 for a follow-up of the person's Task, 2 for a follow-up's own, and no Generation beyond 2;
+  - moves out of Backlog, claims released into Ready, moves straight to Review and reopened Done or Cancelled Tasks as follow-ups, a returned review and a refinement left in Backlog as none;
+  - a Dispatched session never lowering a Generation; the person's move, edit and appended text, a non-Dispatched session's move into Ready and the person switching a Feature on making it 0, the person's comment and tag not;
+  - the Dispatcher's candidates and reviews taking Generation 0 and 1 and leaving Generation 2;
+  - `tasks_tool.create` keeping Ready for a session on the person's Task and Backlog for one on a follow-up or unknown to the Board;
+  - the Generation in `tasks(action="get")` and in `/api/tasks/{id}` and its change responses.
+- `tests/test_dispatch_guards.py` (ADR 0227's cases, now with Generations) and `tests/test_needs_you.py` (a Generation 2 Task is a row, a Generation 1 Task is not) pass.
+- Linux (WSL Ubuntu 26.04, Python 3.12 venv): the `test_dispatch_*`, `test_tasks*`, `test_cli_tasks` and `test_needs_you` modules pass.
+- The dashboard's TypeScript check (`tsc --noEmit`) and ESLint pass for the drawer's Generation panel.
+- **Not run:** the panel rendered in a browser; the suite on Windows; a real chain of Dispatched runs across devices.
