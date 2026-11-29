@@ -753,6 +753,10 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     if run.get('stop_reason'):
         reason, stopped = run['stop_reason'], True
     state = _state_or_none(task, workspace)
+    if state is not None and state.get('kind') == 'feature' and not stopped:
+        # A Feature's status follows its Tasks (ADR 0242), never the run's decision: a run that ended before
+        # its next check, at its time limit or unwatched once its Task became one is stopped too (ADR 0250).
+        reason, stopped = f'was stopped: {BECAME_FEATURE}', True
     label = runners.RUNNERS[run['client']].label if run['client'] in runners.RUNNERS else run['client']
     if state is None:
         # Nothing to release or comment on; cleanup removes its worktree, keeping the branch.

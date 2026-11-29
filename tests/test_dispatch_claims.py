@@ -359,6 +359,47 @@ class ClaimEndedTests(DispatchCase):
             while session.step() is None:
                 time.sleep(0.05)
 
+    def test_a_reviewer_that_ends_before_the_check_does_not_pass_a_feature_its_tasks_finished(self):
+        # T-e5zyz review: the Feature's Done comes from its Task, not from the reviewer (ADRs 0242, 0250).
+        from imprint.dispatch import guards
+        dispatched.run(self.task)  # worked: in Review
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), patch.object(dispatched, 'LOST_CHECK', 3600.0), \
+                patch.object(guards, 'after_review') as after_review:
+            run, proc = dispatched.start(self.task, role='review')
+            session = dispatched.Session(run, proc)
+            _a_task_of_its_own(self.task)
+            tasks.move('T-b0002', 'done', actor=tasks.USER)
+            self.assertEqual(tasks.get(self.task)['status'], 'done')  # what a passing review would leave
+            dispatched.kill(run['pid'], proc, run_id=run['id'], identity=run.get('pid_started'))  # it ends unasked
+            proc.wait(timeout=20)
+            ended = session.step()  # the first look after it ended: no claim check was due
+        self.assertEqual((ended['outcome'], ended['detail']), ('stopped', f'was stopped: {dispatched.BECAME_FEATURE}'),
+                         _story(self.task, run))
+        after_review.assert_not_called()  # nothing a passed review sets off, such as a deploy (ADR 0239)
+        self.assertFalse([c for c in tasks.user_inbox() if 'ready to merge' in c['text']])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        state = tasks.get(self.task)
+        self.assertEqual((state['kind'], state['holder'], state['stale']), ('feature', None, False))
+
+    def test_a_task_that_became_a_feature_by_the_time_limit_is_stopped_not_timed_out(self):
+        # T-e5zyz review: the limit and the check fall due on the same tick (ADR 0250).
+        from imprint.dispatch import guards
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), patch.object(dispatched, 'LOST_CHECK', 0.0):
+            run, proc = dispatched.start(self.task)
+            session = dispatched.Session(run, proc, minutes=1)
+            _a_task_of_its_own(self.task)
+            session.run['started_at'] -= 61  # the next tick is past its one-minute limit
+            deadline, ended = time.monotonic() + 20, None
+            while ended is None and time.monotonic() < deadline:
+                ended = session.step()
+                time.sleep(0.05)
+        self.assertIsNotNone(proc.poll(), 'the session was not stopped')
+        self.assertEqual((ended['outcome'], ended['detail']), ('stopped', f'was stopped: {dispatched.BECAME_FEATURE}'),
+                         _story(self.task, run))
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        state = tasks.get(self.task)
+        self.assertEqual((state['kind'], state['holder']), ('feature', None))
+
     def test_a_lost_claim_removes_the_worktree(self):
         run, ended = self._run_until('hang', lambda: _earlier_claim(self.task))
         self.assertEqual(ended['outcome'], 'lost')
