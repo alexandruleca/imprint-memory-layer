@@ -3,9 +3,12 @@ title: ADR 0245 — The person's messages reach an agent session through its inb
 description: The person messages any running agent session on this device from Live; the message is kept with the session, written into Claude Code's inbox where there is one and confirmed by the transcript, and otherwise told once on the session's next Imprint call; a session holding a Task gets a copy on it, already told.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-28
-- Related: [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (comments on Tasks, which this would amend), [ADR 0240](0240-the-persons-comments-reach-a-working-agent-after-its-next-tool-call.md) (the notice registry this adds a source to, which this would amend), [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (Dispatched sessions' flags, unchanged), [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) (the trail that shows the messages)
+- Amends:
+  - [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) — its "Delivery": the person messages any running session, with or without a Task, and a message to a session holding a Task is copied there as a comment
+  - [ADR 0240](0240-the-persons-comments-reach-a-working-agent-after-its-next-tool-call.md) — its notice registry gains a `msg:` source, and Claude Code's cross-session inbox, which it rejected for comments, carries the person's messages first
+- Related: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (Dispatched sessions' flags, unchanged), [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) (the trail that shows the messages)
 
 ## Context
 
