@@ -1348,6 +1348,8 @@ export type BoardTask = {
   id: string; title: string; description: string; project: string; status: TaskStatus; priority: TaskPriority;
   /** A Feature groups Tasks, and its status follows theirs (ADR 0242). */
   kind: "task" | "feature";
+  /** On a Feature: the person lets the Dispatcher work its Tasks (ADR 0258); an older API omits it. */
+  dispatch?: boolean;
   position: number | null; acceptance: string[]; tags: string[]; assignees: string[];
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
   /** The Tasks that wait on this one. */
@@ -1389,7 +1391,7 @@ export type NewTask = { title: string; project: string; description?: string; st
 /** A Feature, how far it is, and its Tasks in the order they can be worked in. */
 export type FeatureEntry = { feature: BoardTask; summary: ProgressEntry; tasks: BoardTask[] };
 export type FeaturesData = { workspace: string; features: FeatureEntry[] };
-export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assignees" | "link" | "block" | "unblock" | "release";
+export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assignees" | "link" | "block" | "unblock" | "release" | "dispatch";
 /** Comments to the user from every workspace (each names its own), and the Tasks in Review on the workspace on show. */
 export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: string; title: string; workspace?: string })[]; review: BoardTask[] };
 

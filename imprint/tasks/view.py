@@ -120,6 +120,10 @@ class _View:
         children = self.tasks_of.get(state['uid'], [])
         feature = state['uid'] in self.features
         shown['kind'] = 'feature' if feature else 'task'
+        # Whether the person lets the Dispatcher work it, on a Feature only (ADR 0258).
+        shown.pop('dispatch', None)
+        if feature:
+            shown['dispatch'] = state.get('dispatch') is True
         shown['tasks'] = sorted(s['id'] for s in children)
         shown['blocking'] = sorted(s['id'] for s in self.by_uid.values() if state['uid'] in s['blockers'])
         live = [s for s in children if s['status'] != 'cancelled']

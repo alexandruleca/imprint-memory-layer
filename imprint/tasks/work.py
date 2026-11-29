@@ -136,21 +136,29 @@ def _standalone(view: _View, state: dict) -> bool:
     return state['uid'] not in view.features and state['feature'] not in view.by_uid
 
 
+def _dispatched_feature(view: _View, state: dict) -> bool:
+    """A Task of a Feature the person lets the Dispatcher work (ADR 0258)."""
+    feature = view.by_uid.get(state['feature']) if state['feature'] else None
+    return bool(feature and feature.get('dispatch') is True and feature['status'] != 'cancelled')
+
+
 def takeable(*, projects=None, client: str | None = None, device: str | None = None,
-             workspace: str | None = None) -> list[dict]:
+             workspace: str | None = None, features: bool = False) -> list[dict]:
     """Every Task an agent of ``client`` on ``device`` may take unasked, in
     the Board's order (highest priority, then position, then oldest):
     standalone, Ready or Stale as the workspace's autonomy allows, open to a
     claim and for that agent. ``projects`` limits it to those projects; the
     Dispatcher looks across every project with a folder on its device
-    (ADR 0220)."""
+    (ADR 0220). ``features``, for the Dispatcher alone, adds the Tasks of
+    the Features the person lets it work (ADR 0258)."""
     mode = autonomy(workspace)
     if mode == 'off':
         return []
     with _reading(workspace) as conn:
         view = _view(conn)
     found = [s for s in view.by_uid.values()
-             if (projects is None or s['project'] in projects) and _standalone(view, s)
+             if (projects is None or s['project'] in projects)
+             and (_standalone(view, s) or (features and _dispatched_feature(view, s)))
              and _for_agent(s['assignees'], client, device) and _takeable(view, s, ready=mode == 'ready')]
     return [view.public(s) for s in sorted(found, key=_order)]
 

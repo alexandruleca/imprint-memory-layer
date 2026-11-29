@@ -174,6 +174,21 @@ def edit(task: str, *, title=_UNSET, description=_UNSET, project=_UNSET, priorit
     return _change(task, 'edited', fields, actor, workspace, check)
 
 
+def dispatch_feature(task: str, on: bool, *, actor: dict | None = None, workspace: str | None = None) -> dict:
+    """Let the Dispatcher work a Feature, or stop it (ADR 0258): while it is
+    on, devices take the Feature's frontier and review its Tasks. Only the
+    person switches it; agents get no tool for it."""
+    if not isinstance(on, bool):
+        raise ValueError('on is true or false')
+    if (actor or {}).get('kind', 'user') != 'user':
+        raise PermissionError('Only the person lets the Dispatcher work a Feature')
+
+    def check(conn, uid, state):
+        if state.get('kind') != 'feature' and not _is_feature(conn, uid):
+            raise ValueError(f"{state['id']} is not a Feature: the Dispatcher takes a standalone Task by itself")
+    return _change(task, 'edited', {'dispatch': on}, actor, workspace, check)
+
+
 def append(task: str, text: str, *, actor: dict | None = None, workspace: str | None = None) -> dict:
     """Add text to the end of a Task's description. Appends from several
     agents at once all stay (ADR 0209)."""

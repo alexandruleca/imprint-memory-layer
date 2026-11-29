@@ -13,6 +13,7 @@ description: Each device's dashboard server runs a Dispatcher, plain code that s
   - [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md) — its "What it takes, in order": Backlog refinement after reviews and work, under a switch of its own
   - [ADR 0234](0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md) — its "Failures": a Task's two failures are counted on every paired device
   - [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) — its "The switch": four role switches per device and workspace in place of one
+  - [ADR 0258](0258-the-person-lets-the-dispatcher-work-a-feature.md) — its "What it takes, in order": the Tasks of switched-on Features beside standalone ones
 - Related: [ADR 0219](0219-agents-take-only-standalone-tasks-unasked.md) (only standalone Tasks), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (claims and their tokens), [ADR 0213](0213-built-in-skills-ship-with-each-release-and-a-fork-replaces-them.md) (built-in skills and forks), [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) (reviews), [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (which clients), [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (where the work happens), [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) (claims across devices)
 
 ## Context

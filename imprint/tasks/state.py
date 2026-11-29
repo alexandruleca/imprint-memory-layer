@@ -23,11 +23,13 @@ def _created(state: dict | None, event: dict) -> dict:
     }
 
 
-_EDITABLE = ('title', 'description', 'project', 'priority', 'acceptance', 'position', 'kind')
+_EDITABLE = ('title', 'description', 'project', 'priority', 'acceptance', 'position', 'kind', 'dispatch')
 
 
 def _edited(state: dict, event: dict) -> dict:
     for field, value in event['data'].items():
+        if field == 'dispatch' and (event.get('actor') != 'user' or not isinstance(value, bool)):
+            continue  # only the person lets the Dispatcher work a Feature, whatever a device sends (ADR 0258)
         if field in _EDITABLE:
             state[field] = value
             if field == 'description':
