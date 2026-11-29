@@ -1,5 +1,5 @@
 ---
-title: ADR 0247 — A Dispatched run whose Task becomes a Feature is stopped
+title: ADR 0248 — A Dispatched run whose Task becomes a Feature is stopped
 description: When a Task a Dispatched run holds becomes a Feature, through a Task a paired device linked to it before the claim reached that device, the Dispatcher stops the run, or does not start its client, and records it as stopped, not failed, with the claim released.
 ---
 

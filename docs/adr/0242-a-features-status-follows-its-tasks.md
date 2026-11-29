@@ -5,7 +5,7 @@ description: A Feature is created as one or becomes one when a Task is linked to
 
 - Status: Proposed
 - Date: 2026-11-28
-- Related: [ADR 0208](0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) (Features, which this would amend), [ADR 0219](0219-agents-take-only-standalone-tasks-unasked.md) (what a Feature is when agents take work unasked, which this would amend), [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (a Task's state computed from its events), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher's candidates), [ADR 0247](0247-a-dispatched-run-whose-task-becomes-a-feature-is-stopped.md) (stops a Dispatched run whose held Task becomes a Feature through a link from a paired device, the case this record's refusal cannot reach)
+- Related: [ADR 0208](0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) (Features, which this would amend), [ADR 0219](0219-agents-take-only-standalone-tasks-unasked.md) (what a Feature is when agents take work unasked, which this would amend), [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (a Task's state computed from its events), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher's candidates), [ADR 0248](0248-a-dispatched-run-whose-task-becomes-a-feature-is-stopped.md) (stops a Dispatched run whose held Task becomes a Feature through a link from a paired device, the case this record's refusal cannot reach)
 
 ## Context
 
@@ -52,7 +52,7 @@ A Task added to a Done Feature, or reopened, reopens it. **Cancelled** is the on
 ## Consequences
 
 - Features close by themselves and reopen when work is added. The finishing agent no longer moves them, and the built-in `imprint-tasks` skill tells agents to create Features with `kind="feature"` and not to move or claim them.
-- T-e5zyz's first gap is closed for devices on this release. Its second gap cannot arise from this device's Board. A paired device on an older release, or one the claim has not reached yet, can still link a Task to a held one; [ADR 0247](0247-a-dispatched-run-whose-task-becomes-a-feature-is-stopped.md) then stops the Dispatched run.
+- T-e5zyz's first gap is closed for devices on this release. Its second gap cannot arise from this device's Board. A paired device on an older release, or one the claim has not reached yet, can still link a Task to a held one; [ADR 0248](0248-a-dispatched-run-whose-task-becomes-a-feature-is-stopped.md) then stops the Dispatched run.
 - The Dispatcher's Refine role skips Features by `kind` in [`dispatch/loop.py`](../../imprint/dispatch/loop.py), so a Feature created without Tasks is not offered for refinement either (`tests/test_dispatch_refine.py` `test_a_feature_without_tasks_yet_is_not_refined`).
 - Existing Features take their computed status as soon as a device runs this release. A Feature an agent moved by hand ahead of its Tasks shows where its Tasks are.
 - A paired device on an older release still shows and sets a Feature's stored status, and its agents may still take a Feature created with `kind` but no Tasks. Such a Feature is stored as Backlog, which older releases do not offer.

@@ -43,7 +43,7 @@ class ReviewOrderTests(LoopCase):
         self.assertEqual(loop.reviews('default'), [])
 
     def test_a_task_in_review_made_a_feature_is_not_reviewed(self):
-        # T-e5zyz: a Feature is never reviewed, with Tasks or not yet (ADRs 0242, 0247).
+        # T-e5zyz: a Feature is never reviewed, with Tasks or not yet (ADRs 0242, 0248).
         dispatched.run(self.task)  # worked: in Review, its claim ended
         tasks.edit(self.task, kind='feature')
         status.switch('default', True)

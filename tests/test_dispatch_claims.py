@@ -46,7 +46,7 @@ def _a_task_of_its_own(task: str) -> None:
     """A Task another device created with ``task`` as its Feature before this
     device's claim reached it, arriving by sync: the Board here refuses that
     link to a held Task, a paired device that has not seen the claim does
-    not (ADR 0247)."""
+    not (ADR 0248)."""
     created = next(e for e in tasks.history(task) if e['kind'] == 'created')
     now = time.time()
     tasks.sync_import([
@@ -333,7 +333,7 @@ class ClaimEndedTests(DispatchCase):
         self.assertEqual((ended['outcome'], ended['detail']), ('stopped', 'was stopped: the person moved the Task to Done'))
 
     def test_a_task_that_becomes_a_feature_stops_the_session_without_a_failure(self):
-        # T-e5zyz: a Task linked to the held Task on a paired device that had not seen the claim (ADR 0247).
+        # T-e5zyz: a Task linked to the held Task on a paired device that had not seen the claim (ADR 0248).
         from imprint.dispatch import guards
         run, ended = self._run_until('take-and-hang', lambda: _a_task_of_its_own(self.task))
         self.assertEqual((ended['outcome'], ended['detail']), ('stopped', f'was stopped: {dispatched.BECAME_FEATURE}'),
