@@ -4,7 +4,9 @@
 - after ``dispatch.failure_limit`` failures in a row, sessions that failed
   to start included, the Dispatcher switches itself off and tells the
   person (ADR 0228);
-- a Task whose Dispatched sessions fail twice goes to the person;
+- a Task whose Dispatched sessions fail twice, for reasons of the Task's
+  own, goes to the person, as does one returned by
+  ``dispatch.review_rounds`` reviews (ADR 0255);
 - a Task a Dispatched session created, or took out of Backlog, is never
   worked on or reviewed until the person moves it, so dispatched work
   cannot feed itself (ADR 0227).
@@ -80,7 +82,7 @@ def run_ends(task: str, workspace: str) -> dict[str, dict]:
     device: the tags on Imprint's notes at the runs' ends in the Task's
     synced history, and this device's own runs (some may predate the tags),
     each run once (ADR 0234). Only Imprint's own notes count."""
-    ends = {r['id']: {'role': r['role'], 'outcome': r['outcome'], 'started': bool(r['pid'])}
+    ends = {r['id']: {'role': r['role'], 'outcome': r['outcome'], 'started': bool(r['pid']), 'counted': True}
             for r in store.runs_of(task) if r['ended_at'] is not None and r['workspace'] == workspace}
     try:
         history = tasks.history(task, workspace=workspace)
@@ -90,16 +92,20 @@ def run_ends(task: str, workspace: str) -> dict[str, dict]:
         tag = event['data'].get('dispatch') if event['kind'] == 'comment' and event['actor'] == 'system' else None
         if isinstance(tag, dict) and isinstance(tag.get('run'), str):
             ends[tag['run']] = {'role': tag.get('role'), 'outcome': tag.get('outcome'),
-                                'started': tag.get('started') is True}
+                                'started': tag.get('started') is True,
+                                # A failure outside the Task (no sign-in, a crash before the claim) does not count
+                                # (ADR 0255); a note without the flag, from an earlier release, counts.
+                                'counted': tag.get('counted') is not False}
     return ends
 
 
 def after_failure(run: dict) -> None:
     """A Task whose Dispatched sessions failed twice goes to the person. A
     session that never started (no client process) says nothing about the
-    Task and is not counted (ADR 0228)."""
+    Task and is not counted (ADR 0228), nor is one that failed for a reason
+    outside the Task (ADR 0255)."""
     failed = sum(1 for end in run_ends(run['task'], run['workspace']).values()
-                 if end['outcome'] == 'failed' and end['started'])
+                 if end['outcome'] == 'failed' and end['started'] and end['counted'])
     if failed < TASK_FAILURES:
         return
     state = tasks.get(run['task'], workspace=run['workspace'])
@@ -307,16 +313,14 @@ def review_base(state: dict, workspace: str, *, folder: dict | None = None, tip:
         return None
 
 
-REVIEW_ROUNDS = 2
-
-
 def after_review(run: dict, outcome: str) -> None:
-    """A Task sent back by ``REVIEW_ROUNDS`` reviews goes to the person (ADR 0221)."""
+    """A Task sent back by ``dispatch.review_rounds`` reviews, counted on
+    every paired device, goes to the person (ADRs 0221, 0234, 0255)."""
     if outcome != 'returned':
         return
     returned = sum(1 for end in run_ends(run['task'], run['workspace']).values()
                    if end['role'] == 'review' and end['outcome'] == 'returned')
-    if returned < REVIEW_ROUNDS:
+    if returned < max(1, limit('dispatch.review_rounds')):
         return
     state = tasks.get(run['task'], workspace=run['workspace'])
     if 'user' not in state['assignees']:

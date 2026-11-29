@@ -3,9 +3,12 @@ title: ADR 0255 — Four review rounds before the person, and failures that are 
 description: A Task goes to the person after four returned reviews instead of two, or earlier when a review finds an earlier finding still unfixed, and runs that failed for reasons outside the Task (no sign-in, a client that does not start, a crash before the Board was touched) neither count toward its limit nor keep the client available.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
-- Related: [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) (a Task returned by two reviews goes to the person, which this would amend), [ADR 0234](0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md) (rounds and failures are counted across paired devices, which this would amend), [ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md) (a failed start ends the pass)
+- Amends:
+  - [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) — its "Second failed review": `dispatch.review_rounds` (4) returned reviews hand a Task to the person, sooner for an unfixed earlier finding
+  - [ADR 0234](0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md) — what counts: a failure outside the Task is tagged `counted: false` and not counted
+- Related: [ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md) (a failed start ends the pass)
 
 ## Context
 
@@ -47,4 +50,10 @@ description: A Task goes to the person after four returned reviews instead of tw
 
 ## Validation
 
-Not implemented yet.
+- `tests/test_dispatch_guards.py` `OutsideTheTaskTests`:
+  - four returned reviews, two of them from another paired device, hand the Task over, and three do not;
+  - two runs that print Claude Code's "Not logged in · Please run /login" (T-ja5sb's ending) and exit 1 count no failure, their note is tagged `counted: false` and names `claude auth login`, and the client's next check finds it signed out and unavailable, then available again once it is signed in;
+  - two runs that exit with an error before taking the claim over count no failure, while notes from an earlier release without the flag still count.
+- The existing tests that a session which took the claim and gave up still counts (`TaskFailingTwiceTests`) and that another device's rounds count (`PairedDevicesCountTests`, at `dispatch.review_rounds` 2) pass.
+- The sign-in status commands were checked by hand in Ubuntu-26.04 on 2026-11-29: `claude auth status` prints `"loggedIn": true`, `codex login status` prints "Logged in using ChatGPT", and `cursor-agent status` prints "✓ Logged in as …", each exiting 0.
+- **Not run:** a real client signed out on a device, and the reviewer's handing over of a repeated finding, which rests on the skill's instruction.

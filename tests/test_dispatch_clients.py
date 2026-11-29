@@ -24,6 +24,9 @@ FAKE_CODEX = textwrap.dedent('''\
         print('codex-cli {version}'); sys.exit(0)
     if '--help' in args:
         print({help!r}); sys.exit(0)
+    if args[:2] == ['login', 'status']:
+        signed_in = not os.environ.get('FAKE_SIGNED_OUT')
+        print('Logged in using ChatGPT' if signed_in else 'Not logged in'); sys.exit(0 if signed_in else 1)
     prompt = sys.stdin.read()
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd()}}))
     from imprint import tasks
@@ -273,6 +276,9 @@ FAKE_CURSOR = textwrap.dedent('''\
         print('2026.11.22-e9042b2'); sys.exit(0)
     if '--help' in args:
         print({help!r}); sys.exit(0)
+    if args[:1] == ['status']:
+        signed_in = not os.environ.get('FAKE_SIGNED_OUT')
+        print('Logged in as me@example.com' if signed_in else 'Not logged in'); sys.exit(0 if signed_in else 1)
     prompt = sys.stdin.read()
     folder = os.environ.get('CURSOR_CONFIG_DIR', '')
     config = json.load(open(os.path.join(folder, 'cli-config.json'))) if folder else None

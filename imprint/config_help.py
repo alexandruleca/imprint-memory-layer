@@ -418,6 +418,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many Dispatched sessions may fail in a row (end without reaching Review, crash, or run past their time limit) before the Dispatcher switches itself off on this device and tells you in a comment. Sessions you stop do not count. 3 by default; 0 never switches it off.",
         "example": "1: to look at the very first failure before anything else runs.",
     },
+    "dispatch.review_rounds": {
+        "help": "How many times Dispatched reviews may send a Task back to Ready, counted on every paired device, before the Dispatcher hands the Task to you (ADR 0255). A reviewer that finds an earlier round's finding still unfixed hands it to you sooner. 4 by default.",
+        "example": "2: to see a Task after its second failed review.",
+    },
     "dispatch.codex.command": {
         "help": "The Codex binary the Dispatcher starts for Dispatched sessions, when codex is neither on the PATH of the system the project lives on nor bundled with the ChatGPT/Codex VS Code extension. Empty by default.",
         "example": "/opt/codex/bin/codex: when Codex is installed outside PATH.",

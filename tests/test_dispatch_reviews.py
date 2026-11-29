@@ -79,6 +79,7 @@ class ReviewOutcomeTests(LoopCase):
             e['data'].get('text', '') for e in tasks.history(self.task) if e['kind'] == 'comment'))
 
     def test_two_failed_reviews_hand_the_task_to_the_person(self):
+        self.enterContext(patch.dict(os.environ, {'IMPRINT_DISPATCH_REVIEW_ROUNDS': '2'}))  # four by default (ADR 0255)
         with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
             for _ in range(2):
                 dispatched.run(self.task)

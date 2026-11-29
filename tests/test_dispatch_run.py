@@ -35,11 +35,20 @@ FAKE_CLAUDE = textwrap.dedent('''\
         print('9.9.9 (Claude Code)'); sys.exit(0)
     if '--help' in args:
         print('--permission-mode <mode> (choices: "acceptEdits", "auto") --session-id <uuid> --output-format'); sys.exit(0)
+    if args[:2] == ['auth', 'status']:
+        signed_in = not os.environ.get('FAKE_SIGNED_OUT')
+        print(json.dumps({{'loggedIn': signed_in, 'authMethod': 'claude.ai'}}, indent=2)); sys.exit(0 if signed_in else 1)
     session = args[args.index('--session-id') + 1]
     prompt = sys.stdin.read()
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd(),
         'workspace': os.environ.get('IMPRINT_WORKSPACE'), 'run': os.environ.get('IMPRINT_DISPATCH_RUN')}}))
     mode = os.environ.get('FAKE_MODE', 'review')
+    if mode == 'signed-out':
+        # What Claude Code printed for T-ja5sb on 2026-11-28, 0.8 s after it started (ADR 0255).
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'is_error': True, 'result': 'Not logged in \\u00b7 Please run /login'}}))
+        sys.exit(1)
+    if mode == 'crash':
+        sys.exit(1)
     if mode == 'hang':
         time.sleep(600)
     if mode in ('spawn-and-exit', 'spawn-and-hang', 'session-and-exit', 'session-and-hang'):

@@ -54,6 +54,15 @@ class Runner:
     note: str = ''
     # Other names of the same command on PATH, looked for after ``binary``.
     also: tuple[str, ...] = ()
+    # The command that shows whether the client is signed in, how to sign in, and the words with which the
+    # client says it is not, in that command's output or at the end of a session's log (ADR 0255).
+    auth: tuple[str, ...] = ()
+    login: str = ''
+    signed_out_marks: tuple[str, ...] = ()
+
+    def signed_out(self, text: str) -> bool:
+        """Whether ``text`` says the client is not signed in."""
+        return bool(text) and any(mark in text for mark in self.signed_out_marks)
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -242,16 +251,21 @@ class Cursor(Runner):
 
 CLAUDE_CODE = ClaudeCode('claude-code', 'Claude Code', 'claude', 'dispatch.claude_code.command',
                          required=('--permission-mode', 'auto', '--session-id', '--output-format'),
-                         extension='anthropic.claude-code', inside='resources/native-binary/claude{exe}')
+                         extension='anthropic.claude-code', inside='resources/native-binary/claude{exe}',
+                         auth=('auth', 'status'), login='claude auth login',
+                         signed_out_marks=('"loggedIn": false', 'Not logged in', 'Please run /login', 'Invalid API key'))
 CODEX = Codex('codex', 'Codex', 'codex', 'dispatch.codex.command', help_args=('exec', '--help'),
               required=('--sandbox', 'workspace-write', '--approve-for-me', '--json', '--output-last-message'),
               extension='openai.chatgpt', inside='bin/{platform}/codex{exe}',
+              auth=('login', 'status'), login='codex login', signed_out_marks=('Not logged in', '401 Unauthorized'),
               note=('Your sandbox keeps git\'s own folders read-only, so `git add` and `git commit` fail with '
                     '"Permission denied" on an index.lock. Run each git command that writes (add, commit) with '
                     'escalated permissions: the reviewer approves commits on your task branch in your worktree. '
                     'Never escalate a push, a merge, or a command outside your worktree.'))
 # Cursor's installer puts both names on PATH; cursor-agent first, since another tool may be called agent.
 CURSOR = Cursor('cursor', 'Cursor CLI', 'cursor-agent', 'dispatch.cursor.command', also=('agent',),
+                auth=('status',), login='cursor-agent login',
+                signed_out_marks=('Not logged in', 'Authentication required', 'not authenticated'),
                 required=('--print', '--output-format', 'stream-json', '--sandbox', '--trust'),
                 note=('Your shell runs in Cursor\'s sandbox: it writes in your worktree, the repository\'s git folder '
                       'and /tmp, and nowhere else. Commit with the person\'s git identity alone: add no '

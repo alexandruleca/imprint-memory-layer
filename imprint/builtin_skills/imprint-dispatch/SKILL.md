@@ -43,6 +43,7 @@ When your prompt says you are to **review** the Task, another session did the wo
 4. **Do not change the work.** Reviewing is reading and running, not fixing; make no commits.
 5. **Pass**: when every criterion holds and you found no defect, comment what you checked and how, then `task_edit(action="move", task="T-…", status="Done")`. A device with the Deploy role then merges the branch and pushes it; without one, the Dispatcher tells the person the branch is ready to merge.
 6. **Fail**: comment your findings to `holder`, each with where it is (file and line) and what would fix it, then `task_edit(action="move", task="T-…", status="Ready")`. The next worker continues on the same branch from your comment.
+7. **A finding an earlier review already raised, still unfixed**: another round will not fix it. Comment to `user` naming the finding, the review that raised it and why the work since did not fix it, assign the Task to the person with `task_edit(action="assign", task="T-…", add=["user"])`, then move it to Ready as in step 6.
 
 ## Refining
 

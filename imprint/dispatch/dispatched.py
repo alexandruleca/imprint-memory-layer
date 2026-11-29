@@ -711,10 +711,28 @@ def _remove_scratch(run: dict) -> None:
         pass
 
 
-def _tag(run: dict, outcome: str) -> dict:
+def _tag(run: dict, outcome: str, counted: bool = True) -> dict:
     """The tag on Imprint's note at a run's end, which every paired device
-    counts toward handing a Task to the person (ADR 0234)."""
-    return {'run': run['id'], 'role': run['role'], 'outcome': outcome, 'started': bool(run.get('pid'))}
+    counts toward handing a Task to the person (ADR 0234); ``counted`` is
+    False for a failure outside the Task (ADR 0255)."""
+    tag = {'run': run['id'], 'role': run['role'], 'outcome': outcome, 'started': bool(run.get('pid'))}
+    if not counted:
+        tag['counted'] = False
+    return tag
+
+
+def _uncounted(run: dict, exit_code: int | None, tail: str, took_over: bool) -> str | None:
+    """Why a run that failed by itself says nothing about its Task, or None
+    when it counts (ADR 0255): its client was not signed in, or it ended with
+    an error before its session took the claim over."""
+    if took_over:
+        return None
+    runner = runners.RUNNERS.get(run['client'])
+    if runner and runner.signed_out(tail):
+        return f'{runner.label} is not signed in on this device'
+    if exit_code not in (0, None):
+        return 'it ended with an error before its session took the claim over'
+    return None
 
 
 def _refinement_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
@@ -851,20 +869,31 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
                             if run['role'] == 'work' else f'ended (exit code {exit_code}) without deciding the review')
         # A holder whose process ended is Stale at once, and the Board shows it as the previous holder.
         holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
+        ours = _our_sessions(task, run_id, workspace)
+        tail = log_tail(store.log_path(run_id))
+        # Only a failure that ended by itself is judged: a time limit or a stop says what it says.
+        uncounted = (_uncounted(run, exit_code, tail, took_over=bool(ours - {session_of(run_id)}))
+                     if outcome == 'failed' and not reason else None)
         released = False
-        if holder and holder['session'] in _our_sessions(task, run_id, workspace) and \
+        if holder and holder['session'] in ours and \
                 (state['status'] != 'review' or run['role'] == 'review'):
             # A reviewer's release leaves it in Review; a refinement's puts it back in Backlog (ADR 0230).
             tasks.release(task, actor=SYSTEM, workspace=workspace,
                           **({'status': 'backlog'} if run['role'] == 'refine' else {}))
             released = True
-        tail = log_tail(store.log_path(run_id))
         text = f'The Dispatched session ({label}) {detail}.'
         if released:
             text += ' Its claim is released.'
+        if uncounted:
+            text += f' This does not count toward handing the Task to you: {uncounted}.'
+            runner = runners.RUNNERS.get(run['client'])
+            if runner and runner.signed_out(tail):
+                from . import clients
+                clients.forget(run.get('distro'))  # checked again before its next run, so it waits until signed in
+                text += f' The Dispatcher starts it again once `{runner.login}` has signed it in.'
         if tail:
             text += f'\n\nThe end of its log:\n\n{tail}'
-        tasks.comment(task, text, actor=SYSTEM, workspace=workspace, dispatch=_tag(run, outcome))
+        tasks.comment(task, text, actor=SYSTEM, workspace=workspace, dispatch=_tag(run, outcome, not uncounted))
     store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
     if run['role'] == 'refine':
         _remove_scratch(run)

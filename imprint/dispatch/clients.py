@@ -165,6 +165,14 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
         return {**found, 'reason': problem}
     if not connected(runner, where):
         return {**found, 'reason': f'Imprint is not connected to {runner.label}: run `imprint connect {runner.client}`'}
+    if runner.auth:
+        # Only a clear "not signed in" makes it unavailable: an answer it cannot read leaves it available (ADR 0255).
+        try:
+            output = _call([binary, *runner.auth], where)[1]
+        except (OSError, RuntimeError):
+            output = ''
+        if runner.signed_out(output):
+            return {**found, 'reason': f'{runner.label} is not signed in here: run `{runner.login}`'}
     return {**found, 'available': True}
 
 
@@ -196,6 +204,13 @@ def detected(*, refresh: bool = False, where: str | None = None) -> list[dict]:
                       for client, label, name in UNSAFE if (binary := installed(name, where))]
             _cache[where] = cached = {'at': time.monotonic(), 'found': found}
         return [dict(found) for found in cached['found']]
+
+
+def forget(where: str | None = None) -> None:
+    """Check the clients of this system, or of the WSL distribution
+    ``where``, again on their next use: a run found one signed out (ADR 0255)."""
+    with _lock:
+        _cache.pop(where, None)
 
 
 def allowed(*, refresh: bool = False, where: str | None = None) -> list[str]:
