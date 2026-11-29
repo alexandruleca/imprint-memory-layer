@@ -1240,7 +1240,7 @@ export type PromptAnswer =
   | { decision: "answer"; answers: { options: number[]; text?: string }[] };
 /** Claude Code's prompts waiting on this device. */
 export const getAgentPrompts = () => fetchAPI<{ prompts: AgentPrompt[] }>("/api/agents/prompts");
-/** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). */
+/** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). 409 when the terminal answered first. */
 export function answerAgentPrompt(id: string, answer: PromptAnswer) {
   return fetchAPI<{ state: "delivered" | "sent" }>(`/api/agents/prompts/${encodeURIComponent(id)}/answer`, {
     method: "POST", body: JSON.stringify(answer),

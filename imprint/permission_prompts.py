@@ -4,10 +4,13 @@ Claude Code runs a ``PermissionRequest`` hook beside its own dialog: the
 terminal asks as always, and whatever the hook prints first settles the
 prompt. Imprint's hook (``hook_entry.py permission-request``) writes the
 pending prompt to ``data/prompts/<id>.json`` and waits for an answer file
-the dashboard's API writes beside it, ``<id>.answer.json``. It stops waiting
-when the terminal answers first (the tool call's result, an interrupt or a
-new prompt appears in the conversation's transcript), when Claude Code goes
-away, or after :data:`WAIT_SECONDS`, and removes both files as it ends.
+the dashboard's API writes beside it, ``<id>.answer.json``. It takes an
+answer by renaming it to ``<id>.taken.json``, which tells the API the answer
+was delivered; an answer the hook did not take when it ended was not, and
+the API says so. It stops waiting when the terminal answers first (the tool
+call's result, an interrupt or a new prompt appears in the conversation's
+transcript), when Claude Code goes away, or after :data:`WAIT_SECONDS`, and
+removes the record and any answer it did not take as it ends.
 
 The record holds only what the dashboard shows, redacted by Imprint's rules:
 the tool, a preview of its input, a question's text and options, and what
@@ -38,8 +41,11 @@ TEXT_CHARS = 300
 ANSWER_CHARS = 2000
 TAIL_BYTES = 512 * 1024     # how far back the transcript is read for the tool call that asks
 SUBAGENT_RECENT = 120.0     # a subagent transcript written this recently may hold the call
+ORPHAN_SECONDS = 60.0       # an answer or taken answer without its prompt is removed after this
 _ID = re.compile(r'[a-f0-9]{16}')
 DENIED = 'The person declined this from Imprint\'s dashboard.'
+CLOSED = 'This prompt was answered in the terminal or has ended'
+NOTIFICATION = '<task-notification>'   # Claude Code's notice of a background task, written as a user line
 
 
 def folder(data_dir: str | os.PathLike) -> Path:
@@ -274,9 +280,24 @@ def _read(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _answer_paths(path: Path) -> tuple[Path, Path]:
+    """A prompt record's answer file and, once its hook took it, the taken one."""
+    return path.with_name(f'{path.stem}.answer.json'), path.with_name(f'{path.stem}.taken.json')
+
+
+def _unlink(path: Path) -> bool:
+    """Remove a file; whether this call removed it."""
+    try:
+        path.unlink()
+    except OSError:  # gone already, or held open on Windows
+        return False
+    return True
+
+
 def pending(data_dir, now: float | None = None, alive=None) -> list[dict]:
     """The prompts waiting for an answer, oldest first. A record whose hook
-    is gone or past its time is removed (``alive(pid)`` tells, when given)."""
+    is gone or past its time is removed (``alive(pid)`` tells, when given),
+    and so is an answer left without its prompt for :data:`ORPHAN_SECONDS`."""
     now = time.time() if now is None else now
     found = []
     try:
@@ -284,45 +305,76 @@ def pending(data_dir, now: float | None = None, alive=None) -> list[dict]:
     except OSError:
         return []
     for path in paths:
-        if path.name.endswith('.answer.json') or not _ID.fullmatch(path.stem):
+        stem, _, suffix = path.name.partition('.')
+        if suffix in ('answer.json', 'taken.json') and _ID.fullmatch(stem):
+            try:
+                orphan = not path.with_name(f'{stem}.json').exists() and path.stat().st_mtime < now - ORPHAN_SECONDS
+            except OSError:
+                orphan = False
+            if orphan:
+                _unlink(path)
+            continue
+        if suffix != 'json' or not _ID.fullmatch(stem):
             continue
         record = _read(path)
         if record is None:
             continue
         gone = (record.get('expires_at') or 0) < now or (alive is not None and not alive(record.get('pid')))
         if gone:
-            for stale in (path, path.with_name(f'{path.stem}.answer.json')):
-                stale.unlink(missing_ok=True)
+            for stale in (path, *_answer_paths(path)):
+                _unlink(stale)
             continue
-        if path.with_name(f'{path.stem}.answer.json').exists():
+        if any(p.exists() for p in _answer_paths(path)):
             record['answered'] = True
         found.append(record)
     return sorted(found, key=lambda r: r.get('created_at') or 0)
 
 
+def _delivery(path: Path) -> str | None:
+    """Whether the hook took the answer written for its prompt
+    (``"delivered"``), ended without it (``"closed"``) or still waits (None).
+    The hook takes an answer by renaming it and removes its record only after
+    that, so a record gone with the answer still there means nobody will read
+    it: the answer is removed here, and nothing is left behind."""
+    answer_path, taken = _answer_paths(path)
+    if _unlink(taken):
+        return 'delivered'
+    if path.exists():
+        return None
+    if _unlink(answer_path):
+        return 'closed'
+    # Taken just now, or removed by the hook as it ended without it.
+    return 'delivered' if _unlink(taken) else 'closed'
+
+
 def answer(data_dir, prompt_id: str, given, now: float | None = None, settle: float = 3.0) -> dict:
     """Write the dashboard's answer for the hook. ``{"state": "delivered"}``
-    once the hook took it within ``settle`` seconds, else ``"sent"``.
-    LookupError when the prompt was settled already, ValueError for an
-    answer it cannot take."""
+    once the hook took it within ``settle`` seconds, else ``"sent"``: it is
+    waiting for the hook's next look. LookupError when the prompt was settled
+    already, also when the terminal settled it while this answer was being
+    written; ValueError for an answer it cannot take."""
     if not isinstance(prompt_id, str) or not _ID.fullmatch(prompt_id):
         raise LookupError('No such prompt')
     path = folder(data_dir) / f'{prompt_id}.json'
     record = _read(path)
     now = time.time() if now is None else now
     if record is None or (record.get('expires_at') or 0) < now:
-        raise LookupError('This prompt was answered or has ended')
+        raise LookupError(CLOSED)
     kept = check_answer(record, given)
     try:
-        _write(path.with_name(f'{prompt_id}.answer.json'), {**kept, 'at': now}, exclusive=True)
+        _write(_answer_paths(path)[0], {**kept, 'at': now}, exclusive=True)
     except FileExistsError:
         raise LookupError('This prompt was answered already') from None
     deadline = time.monotonic() + settle
-    while time.monotonic() < deadline:
-        if not path.exists():
+    while True:
+        state = _delivery(path)
+        if state == 'closed':
+            raise LookupError(CLOSED)
+        if state == 'delivered':
             return {'state': 'delivered'}
+        if time.monotonic() >= deadline:
+            return {'state': 'sent'}
         time.sleep(0.1)
-    return {'state': 'delivered' if not path.exists() else 'sent'}
 
 
 # ── Whether the terminal answered first ───────────────────────────────
@@ -332,15 +384,26 @@ class Settlement:
     the hook started: the prompt is settled when the asking tool call gets
     its result, or when an interrupt or a new prompt arrives. Only new bytes
     are read; the call itself is looked for in the last :data:`TAIL_BYTES`,
-    in the main transcript and in subagents' recently written ones."""
+    in the main transcript and in subagents' recently written ones.
 
-    def __init__(self, transcript: str | None, tool: str, tool_input, started: float | None = None):
+    Claude Code 2.1's PermissionRequest names no tool-use id, so the asking
+    call is the one of this tool and exactly this input still without a
+    result (else, any of this tool). When several could be it, as with two
+    identical calls in parallel, one result does not tell which prompt it
+    settled: the prompt stays until every one of them has its result. A
+    payload's ``tool_use_id``, where Claude Code gives one, is the call."""
+
+    def __init__(self, transcript: str | None, tool: str, tool_input, started: float | None = None,
+                 call: str | None = None):
         self.tool = tool
         self.input = tool_input if isinstance(tool_input, dict) else {}
         self.started = time.time() if started is None else started
         self.files: dict[Path, int] = {}
-        self.ids: set[str] = set()     # the asking call, when its input matches exactly
-        self.near: set[str] = set()    # calls of the same tool without a result
+        self.call = call if isinstance(call, str) and call else None
+        self.seen = False              # whether the asking call was found in a transcript
+        self.ids: set[str] = {self.call} if self.call else set()  # calls that may be the asking one
+        self.near: set[str] = set()    # calls of the same tool, should none match exactly
+        self.done: set[str] = set()    # calls whose result came after the hook started
         self.main = Path(transcript) if transcript else None
         self.baseline: dict[Path, int] = {}
         if self.main is not None:
@@ -387,7 +450,7 @@ class Settlement:
                 yield record, start >= self.baseline.get(path, 0)
 
     def settled(self) -> bool:
-        if not self.ids:
+        if not self.seen:
             self._subagents()
         for path in list(self.files):
             for record, new in self._lines(path):
@@ -400,8 +463,15 @@ class Settlement:
         content = message.get('content')
         if record.get('type') == 'assistant' and isinstance(content, list):
             for block in content:
-                if isinstance(block, dict) and block.get('type') == 'tool_use' and block.get('name') == self.tool:
-                    (self.ids if block.get('input') == self.input else self.near).add(str(block.get('id')))
+                if not isinstance(block, dict) or block.get('type') != 'tool_use':
+                    continue
+                call = str(block.get('id'))
+                if self.call:
+                    self.seen = self.seen or call == self.call
+                elif block.get('name') == self.tool:
+                    exact = block.get('input') == self.input
+                    (self.ids if exact else self.near).add(call)
+                    self.seen = self.seen or exact
             return False
         if record.get('type') != 'user' or record.get('isMeta'):
             return False
@@ -409,14 +479,25 @@ class Settlement:
             results = {str(b.get('tool_use_id')) for b in content if isinstance(b, dict) and b.get('type') == 'tool_result'}
             if results:
                 if not new:  # calls that ended before the prompt are not the one that asks
-                    self.ids -= results
-                    self.near -= results
+                    if not self.call:
+                        self.ids -= results
+                        self.near -= results
                     return False
+                self.done |= results
                 # Without a call of exactly this input, a call of the same tool stands for it.
-                return bool(results & (self.ids or self.near))
+                calls = self.ids or self.near
+                return bool(calls) and calls <= self.done
             texts = [b.get('text') for b in content if isinstance(b, dict) and b.get('type') == 'text']
-            return new and any(isinstance(t, str) and t.strip() for t in texts)
-        return new and isinstance(content, str) and bool(content.strip())
+        else:
+            texts = [content]
+        # A background task's notice arrives while calls still run; it is not the person.
+        prompted = any(isinstance(t, str) and t.strip() and not t.lstrip().startswith(NOTIFICATION) for t in texts)
+        if prompted and not new and not self.call:
+            # A turn the person began before the prompt: the calls before it
+            # ended then, even those an interrupt left without a result.
+            self.ids.clear()
+            self.near.clear()
+        return prompted and new
 
 
 # ── The hook ──────────────────────────────────────────────────────────
@@ -432,13 +513,15 @@ def _stop(signum, frame):  # noqa: ARG001 - signal handler signature
 def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: float = POLL) -> dict | None:
     """Record the prompt, wait for the dashboard's answer and return the
     hook's output; None when the terminal answered first, Claude Code went
-    away or the time ran out. The record and answer are removed either way."""
+    away or the time ran out. The record and an answer it did not take are
+    removed either way; a taken answer stays for the API to see, and the
+    next listing removes it once it is old (:data:`ORPHAN_SECONDS`)."""
     record = describe(payload)
     record['expires_at'] = record['created_at'] + wait_seconds
     path = folder(data_dir) / f"{record['id']}.json"
-    answer_path = path.with_name(f"{record['id']}.answer.json")
+    answer_path, taken = _answer_paths(path)
     settlement = Settlement(payload.get('transcript_path'), payload['tool_name'], payload.get('tool_input'),
-                            started=record['created_at'])
+                            started=record['created_at'], call=payload.get('tool_use_id'))
     parent = os.getppid() if os.name != 'nt' else None
     handlers = {}
     for name in ('SIGTERM', 'SIGHUP', 'SIGINT'):
@@ -455,10 +538,17 @@ def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: floa
             given = _read(answer_path)
             if given is not None:
                 try:
-                    return output(payload, check_answer(record, given))
+                    kept = check_answer(record, given)
                 except ValueError as error:
                     print(f'Imprint ignored an answer: {error}', file=sys.stderr)
-                    answer_path.unlink(missing_ok=True)
+                    _unlink(answer_path)
+                else:
+                    try:  # taking it is what tells the API it was delivered
+                        os.rename(answer_path, taken)
+                    except OSError:  # held open on Windows: looked at again next time
+                        pass
+                    else:
+                        return output(payload, kept)
             if settlement.settled():
                 return None
             if parent is not None and os.getppid() != parent:
@@ -468,11 +558,10 @@ def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: floa
     except _Stopped:
         return None
     finally:
+        # The record first: once it is gone, an answer still beside it was not
+        # taken, and the API removes it if it comes after this one.
         for stale in (path, answer_path):
-            try:
-                stale.unlink(missing_ok=True)
-            except OSError:
-                pass
+            _unlink(stale)
         for number, previous in handlers.items():
             try:
                 signal.signal(number, previous)

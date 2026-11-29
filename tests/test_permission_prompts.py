@@ -246,6 +246,128 @@ class WaitTests(DataCase):
         self.assertFalse(thread.is_alive())
         self.assertIsNone(found['out'])
 
+    def test_identical_calls_in_parallel_keep_their_prompts_until_each_has_its_result(self):
+        same = {'command': 'npm test', 'description': 'Run the tests'}
+        with open(self.transcript, 'a') as handle:
+            handle.write(line({'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+                {'type': 'tool_use', 'id': 'c1', 'name': 'Bash', 'input': same},
+                {'type': 'tool_use', 'id': 'c2', 'name': 'Bash', 'input': same}]}}))
+        first, first_found = self.wait_async(bash_payload(self.transcript), poll=0.05)
+        second, second_found = self.wait_async(bash_payload(self.transcript), poll=0.05)
+        for _ in range(100):
+            if len(pp.pending(self.data)) == 2:
+                break
+            time.sleep(0.02)
+        with open(self.transcript, 'a') as handle:  # the terminal answers the first call only
+            handle.write(line(tool_result('c1')))
+        time.sleep(0.4)
+        # Nothing tells which prompt that result settled: both stay answerable.
+        self.assertTrue(first.is_alive() and second.is_alive())
+        self.assertEqual(len(pp.pending(self.data)), 2)
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_result('c2')))
+        first.join(5)
+        second.join(5)
+        self.assertFalse(first.is_alive() or second.is_alive())
+        self.assertIsNone(first_found['out'])
+        self.assertIsNone(second_found['out'])
+        self.assertEqual(self.records(), [])
+
+    def test_a_payloads_tool_use_id_is_the_call_that_asks(self):
+        same = {'command': 'npm test', 'description': 'Run the tests'}
+        with open(self.transcript, 'a') as handle:
+            handle.write(line({'type': 'assistant', 'message': {'role': 'assistant', 'content': [
+                {'type': 'tool_use', 'id': 'c1', 'name': 'Bash', 'input': same},
+                {'type': 'tool_use', 'id': 'c2', 'name': 'Bash', 'input': same}]}}))
+        thread, found = self.wait_async(bash_payload(self.transcript, tool_use_id='c2'), poll=0.05)
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_result('c1')))
+        time.sleep(0.3)
+        self.assertTrue(thread.is_alive())
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_result('c2')))
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertIsNone(found['out'])
+
+    def test_a_call_an_earlier_interrupt_ended_does_not_hold_the_prompt(self):
+        same = {'command': 'npm test', 'description': 'Run the tests'}
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_use('old', 'Bash', same)))  # interrupted, never given a result
+            handle.write(line({'type': 'user', 'message': {'role': 'user', 'content': [
+                {'type': 'text', 'text': '[Request interrupted by user]'}]}}))
+            handle.write(line({'type': 'user', 'message': {'role': 'user', 'content': 'Run them again'}}))
+            handle.write(line(tool_use('c1', 'Bash', same)))
+        thread, found = self.wait_async(bash_payload(self.transcript), poll=0.05)
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_result('c1')))
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertIsNone(found['out'])
+
+    def test_a_background_tasks_notice_does_not_end_it(self):
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_use('c1', 'Bash', {'command': 'npm test', 'description': 'Run the tests'})))
+        thread, found = self.wait_async(bash_payload(self.transcript), poll=0.05)
+        with open(self.transcript, 'a') as handle:
+            handle.write(line({'type': 'user', 'message': {'role': 'user', 'content':
+                                '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>'}}))
+        time.sleep(0.3)
+        self.assertTrue(thread.is_alive())
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_result('c1')))
+        thread.join(5)
+        self.assertIsNone(found['out'])
+
+    def test_an_answer_the_terminal_beat_is_reported_closed_and_left_nowhere(self):
+        record = pp.describe(bash_payload(self.transcript))
+        path = pp.folder(self.data) / f"{record['id']}.json"
+        pp._write(path, record)
+        checked = pp.check_answer
+
+        def hook_ends_meanwhile(*args):  # the hook removes its record between the API's read and its write
+            path.unlink()
+            return checked(*args)
+
+        with patch.object(pp, 'check_answer', hook_ends_meanwhile), self.assertRaises(LookupError) as raised:
+            pp.answer(self.data, record['id'], {'decision': 'allow'}, settle=1)
+        self.assertEqual(str(raised.exception), pp.CLOSED)
+        self.assertEqual(list(pp.folder(self.data).iterdir()), [])
+
+    def test_delivered_means_the_hook_took_the_answer(self):
+        record = pp.describe(bash_payload(self.transcript))
+        path = pp.folder(self.data) / f"{record['id']}.json"
+        pp._write(path, record)
+        answer_path, taken = pp._answer_paths(path)
+        # A record whose hook does not look: the answer waits, nothing claims delivery.
+        self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'allow'}, settle=0.3), {'state': 'sent'})
+        self.assertTrue(answer_path.exists())
+        os.rename(answer_path, taken)  # what the hook does as it takes it
+        path.unlink()
+        self.assertEqual(pp._delivery(path), 'delivered')
+        self.assertFalse(taken.exists())
+        # The hook ended without it: its answer is gone and the API reports the prompt closed.
+        pp._write(path, record)
+        pp._write(answer_path, {'decision': 'allow'})
+        path.unlink()
+        self.assertEqual(pp._delivery(path), 'closed')
+        self.assertEqual(list(pp.folder(self.data).iterdir()), [])
+
+    def test_answers_left_without_their_prompt_are_removed_once_old(self):
+        folder = pp.folder(self.data)
+        folder.mkdir(parents=True, exist_ok=True)
+        kept = pp.describe(bash_payload())
+        pp._write(folder / f"{kept['id']}.json", kept)
+        pp._write(folder / f"{kept['id']}.answer.json", {'decision': 'allow'})
+        for name in ('0123456789abcdef.answer.json', 'fedcba9876543210.taken.json'):
+            pp._write(folder / name, {'decision': 'allow'})
+        self.assertEqual(len(pp.pending(self.data)), 1)
+        self.assertEqual(len(list(folder.iterdir())), 4)  # young: the API may still be looking
+        found = pp.pending(self.data, now=time.time() + pp.ORPHAN_SECONDS + 5, alive=lambda pid: True)
+        self.assertEqual([r['id'] for r in found], [kept['id']])
+        self.assertTrue(found[0]['answered'])  # an answer beside its prompt stays for the hook
+        self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted([f"{kept['id']}.json", f"{kept['id']}.answer.json"]))
+
     def test_the_wait_is_bounded_and_cleans_up(self):
         started = time.monotonic()
         self.assertIsNone(pp.wait(bash_payload(self.transcript), self.data, wait_seconds=0.3, poll=0.05))
@@ -275,7 +397,7 @@ class HookProcessTests(DataCase):
             for _ in range(200):
                 found = pp.pending(self.data)
                 if found:
-                    pp.answer(self.data, found[0]['id'], answer_with, settle=0)
+                    self.state = pp.answer(self.data, found[0]['id'], answer_with, settle=10)
                     break
                 time.sleep(0.05)
         out = process.stdout.read()
@@ -296,6 +418,7 @@ class HookProcessTests(DataCase):
                             answer_with={'decision': 'answer', 'answers': [{'options': [1]}, {'options': [1]}]})
         decision = json.loads(out)['hookSpecificOutput']['decision']
         self.assertEqual(decision['updatedInput']['answers'], {'Which colour?': 'Red', 'Which extras?': 'Docs'})
+        self.assertEqual(self.state, {'state': 'delivered'})  # the hook took it, and said so by taking it
         self.assertEqual(list(pp.folder(self.data).iterdir()), [])
 
 
