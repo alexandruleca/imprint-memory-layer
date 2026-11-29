@@ -510,14 +510,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if distro:
         from . import wsl
         last_message = wsl.linux_path(distro, last_message)
-    # The client's own folder beside the .last file, as the client sees it; what
-    # its detection found it may do where it runs (Codex: loopback, ADR 0260).
-    context = {**(found.get('offers') or {}), 'session_id': conversation, 'cwd': worktree['cwd'],
-               'git_dir': worktree['git_dir'], 'last_message': last_message,
-               'client_dir': last_message[:-len('.last')] + '.client'}
-    argv = runners.check(runner.argv(binary, context))
-    if distro:
-        argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
+    # The client's own folder beside the .last file, as the client sees it.
+    context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
+               'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client'}
+    runners.check(runner.argv(binary, context))  # a refused command line claims nothing
     actor = tasks.agent(session_of(run_id), client=runner.client)
     run = store.add({'id': run_id, 'workspace': workspace, 'task': state['id'], 'title': state['title'],
                      'project': state['project'], 'client': runner.client, 'role': role,
@@ -570,6 +566,14 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 f"the merge base of HEAD and {folder.get('branch') or 'the main branch'}"
         text = prompt(claimed['task'], workspace=workspace, worktree=worktree, token=claimed['token'], role=role,
                       note=runner.note, handoff=handoff, base=base, said=persons_comments(state['id'], workspace))
+        # What the client may do where it runs beyond what every run gets
+        # (Codex: loopback behind its proxy), asked of the binary that starts
+        # now: a Codex updated or replaced since its hourly check must not get
+        # network its proxy no longer holds in (ADR 0260).
+        context = {**clients.offers(runner, binary, distro), **context}
+        argv = runners.check(runner.argv(binary, context))
+        if distro:
+            argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
         _call_off(cancelled)  # the last moment it can be called off
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)

@@ -233,6 +233,33 @@ class CodexRunTests(ClientsCase):
                 self.assertNotIn('--enable', argv)
                 self.assertFalse([arg for arg in argv if 'network' in arg or 'permissions' in arg], argv)
 
+    def test_a_codex_replaced_since_its_hourly_check_is_asked_again_as_it_starts(self):
+        """The hourly check saw a Codex whose proxy is live; by the run, the
+        binary at that path, or the one its setting now names, has the proxy
+        removed. The run asks the binary it starts and gets no network
+        profile, which without the proxy would open all network (ADR 0260)."""
+        removed = 'network_proxy                            removed            false'
+        other = self.root / 'other-bin' / 'codex'
+        other.parent.mkdir()
+        for how, path in (('updated in place', self.codex), ('another path set', other)):
+            with self.subTest(how=how):
+                self.write_codex(CODEX_HELP)  # a fresh check, of a Codex whose proxy is live
+                task = tasks.create(f'Add a done file ({how})', project='shop', status='ready',
+                                    acceptance=['done.txt exists'])['id']
+                with patch.object(runners, '_linux', return_value=True):
+                    codex = next(c for c in clients.detected() if c['client'] == 'codex')
+                    self.assertTrue(codex['available'], codex)
+                    command = executable(path, FAKE_CODEX.format(python=sys.executable, repo=str(REPO),
+                                                                 help=CODEX_HELP, version='0.172.0', features=removed))
+                    with patch.dict(os.environ, {'IMPRINT_DISPATCH_CODEX_COMMAND': str(command)}):
+                        warm = next(c for c in clients.detected() if c['client'] == 'codex')
+                        self.assertEqual(warm['version'], 'codex-cli 0.171.0')  # not checked again for an hour
+                        run = dispatched.run(task, client='codex')
+                self.assertEqual(run['outcome'], 'review', run)
+                argv = json.loads(self.record.read_text())['argv']
+                self.assertNotIn('--enable', argv)
+                self.assertFalse([arg for arg in argv if 'network' in arg or 'permissions' in arg], argv)
+
 
 
 class RotationTests(ClientsCase):

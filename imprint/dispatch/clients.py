@@ -141,8 +141,7 @@ def _cursor_has_imprint(text: str | None) -> bool:
 
 def detect(runner: runners.Runner, where: str | None = None) -> dict:
     """``{'client', 'label', 'where', 'available', 'version', 'binary',
-    'reason'}`` for one client on this system, or in the WSL distribution
-    ``where``, with ``offers`` (``Runner.offers``) once it passed its checks."""
+    'reason'}`` for one client on this system, or in the WSL distribution ``where``."""
     found = {'client': runner.client, 'label': runner.label, 'where': where, 'available': False, 'version': None,
              'binary': None, 'reason': None}
     try:
@@ -164,7 +163,6 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     problem = runner.problem(binary, lambda argv: _call(argv, where), where)
     if problem:
         return {**found, 'reason': problem}
-    found['offers'] = runner.offers(binary, lambda argv: _call(argv, where), where)  # into its runs' context (ADR 0260)
     if not connected(runner, where):
         return {**found, 'reason': f'Imprint is not connected to {runner.label}: run `imprint connect {runner.client}`'}
     if runner.auth:
@@ -176,6 +174,13 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
         if runner.signed_out(output):
             return {**found, 'reason': f'{runner.label} is not signed in here: run `{runner.login}`'}
     return {**found, 'available': True}
+
+
+def offers(runner: runners.Runner, binary: str, where: str | None = None) -> dict:
+    """``Runner.offers`` asked now of ``binary``, here or in the WSL
+    distribution ``where``: a run asks the binary it starts as it starts it,
+    never the hourly detection, which may have seen another (ADR 0260)."""
+    return runner.offers(binary, lambda argv: _call(argv, where), where)
 
 
 def installed(name: str, where: str | None = None) -> str | None:
