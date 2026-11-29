@@ -63,8 +63,10 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         # Today's starts against the limits the person set in Settings (T-pngn6).
         'limits': {'today': guards.started_today(), 'daily': guards.limit('dispatch.daily_limit'),
                    'concurrency': guards.limit('dispatch.concurrency')},
-        'clients': clients.listing(refresh=refresh, places=folders.distributions(
+        'clients': clients.listing(refresh=refresh, workspace=workspace, places=folders.distributions(
             workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)),
+        # The client every unassigned Task goes to, or '' when they go to the clients in turn (ADR 0261).
+        'default_client': clients._setting('dispatch.default_client'),
         # The person's exclusions as set, including clients this device cannot start right now.
         'excluded': sorted(clients.excluded()),
         # With no role on, what Work and Review would take: what switching on would start first.

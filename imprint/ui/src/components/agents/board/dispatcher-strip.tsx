@@ -62,11 +62,19 @@ function summary(roles: DispatchRole[], autonomy: DispatchStatus["autonomy"]): s
  * the other devices whose Dispatcher is on, and the last results. Only the
  * person switches it; agents have no tool for it.
  */
-/** The clients the Dispatcher may start here: tick or untick each, and choose the default (ADR 0222). */
+/** "In turn": unassigned Tasks go to the allowed clients one after another (ADR 0261). */
+const IN_TURN = "in-turn";
+
+/** The clients the Dispatcher may start here: tick or untick each, and choose who works unassigned
+ * Tasks, the clients in turn or one of them (ADRs 0222, 0261). */
 function ClientsPicker({ data, onChanged }: { data: DispatchStatus; onChanged: () => void }) {
-  // Ticks and the default are per client, wherever it was found; the list shows each place.
+  // Ticks and the choice are per client, wherever it was found; the list shows each place.
   const allowed = [...new Map(data.clients.filter((c) => c.allowed).map((c) => [c.client, c])).values()];
-  const chosen = data.clients.find((c) => c.allowed && c.default && !c.where) ?? allowed.find((c) => c.default) ?? allowed[0];
+  const fixed = data.default_client && allowed.some((c) => c.client === data.default_client) ? data.default_client : null;
+  const choice = data.default_client === undefined
+    ? (data.clients.find((c) => c.allowed && c.default && !c.where) ?? allowed[0])?.client ?? null  // an older API
+    : fixed ?? IN_TURN;
+  const choices = [{ value: IN_TURN, label: "In turn" }, ...allowed.map((c) => ({ value: c.client, label: c.label }))];
   const places = [...new Set(data.clients.map((c) => c.where))];
   async function save(key: string, value: string, done: string) {
     try { await setConfigValue(key, value); onChanged(); toast.success(done); }
@@ -97,7 +105,8 @@ function ClientsPicker({ data, onChanged }: { data: DispatchStatus; onChanged: (
                   <Checkbox aria-label={`Allow ${c.label}${where ? ` in ${where}` : ""}`} checked={c.allowed} disabled={!c.available}
                     onCheckedChange={(on) => tick(c.client, on === true)} />
                   <div className="min-w-0">
-                    <div className="font-medium">{c.label}{c.version && <span className="ml-1 font-normal text-muted-foreground">{c.version}</span>}</div>
+                    <div className="font-medium">{c.label}{c.version && <span className="ml-1 font-normal text-muted-foreground">{c.version}</span>}
+                      {c.allowed && c.next && !fixed && allowed.length > 1 && <span className="ml-1 font-normal text-muted-foreground">· next</span>}</div>
                     {!c.available && c.reason && <div className="text-muted-foreground">{c.reason}</div>}
                   </div>
                 </li>
@@ -108,10 +117,14 @@ function ClientsPicker({ data, onChanged }: { data: DispatchStatus; onChanged: (
         {allowed.length > 1 && (
           <label className="flex flex-wrap items-center gap-2">
             <span>For tasks assigned to no client:</span>
-            <Select items={allowed.map((c) => ({ value: c.client, label: c.label }))} value={chosen?.client ?? null}
-              onValueChange={(next) => { if (next && next !== chosen?.client) void save("dispatch.default_client", next, "Default client changed"); }}>
-              <SelectTrigger size="sm" className="h-7 text-xs" aria-label="Default client"><SelectValue /></SelectTrigger>
-              <SelectContent>{allowed.map((c) => <SelectItem key={c.client} value={c.client}>{c.label}</SelectItem>)}</SelectContent>
+            <Select items={choices} value={choice}
+              onValueChange={(next) => {
+                if (!next || next === choice) return;
+                void save("dispatch.default_client", next === IN_TURN ? "" : next,
+                  next === IN_TURN ? "Clients take tasks in turn" : "Default client changed");
+              }}>
+              <SelectTrigger size="sm" className="h-7 text-xs" aria-label="Client for unassigned tasks"><SelectValue /></SelectTrigger>
+              <SelectContent>{choices.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
             </Select>
           </label>
         )}

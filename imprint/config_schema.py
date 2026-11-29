@@ -452,7 +452,7 @@ SETTINGS: list[Setting] = [
     Setting("dispatch.cursor.command",      "IMPRINT_DISPATCH_CURSOR_COMMAND",      "", str,
             "Cursor CLI's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.default_client",      "IMPRINT_DISPATCH_DEFAULT_CLIENT",      "", str,
-            "The client Dispatched sessions use for a Task assigned to none; empty: the first allowed"),
+            "The client every Task assigned to none goes to; empty: the allowed clients in turn"),
     Setting("dispatch.excluded_clients",    "IMPRINT_DISPATCH_EXCLUDED_CLIENTS",    "", str,
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,

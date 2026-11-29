@@ -3,9 +3,12 @@ title: ADR 0261 — The Dispatcher hands new work to its clients in turn
 description: Each device's Dispatcher rotates new work and reviews through the clients allowed where the project lives, skipping unavailable or busy ones, while a Task assigned to a client keeps going to it, and dispatch.default_client becomes the opt-out that sends every unassigned Task to one client.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
-- Related: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (the default client is the person's choice or the first allowed, which this would amend), [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) (a review uses another client than the work's, which this would amend), [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) (Cursor CLI as a third client)
+- Amends:
+  - [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) — its default client: unassigned Tasks go to the allowed clients in turn, and `dispatch.default_client` becomes the opt-out
+  - [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) — its reviewer: the next client in the Rotation that did not do the work
+- Related: [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) (Cursor CLI as a third client)
 
 ## Context
 
@@ -41,4 +44,13 @@ A Task assigned to no client goes to `dispatch.default_client`, else to the firs
 
 ## Validation
 
-Not implemented yet.
+- `tests/test_dispatch_clients.py` `RotationTests` covers:
+  - the Rotation per workspace and place, in the runners' order, passing over a client that left the choices;
+  - skipping a client that runs a session at that place while another is free;
+  - a Task assigned to a client keeping it;
+  - `dispatch.default_client` as the opt-out;
+  - a reviewer taking the next client that did not do the work, also when the default client did it;
+  - a started run moving the Rotation on, so the next candidate goes to the next client, and the strip's status naming it.
+- `test_dispatch_*` passes on Linux.
+- The dashboard's TypeScript checks and ESLint pass for the strip's "In turn" choice.
+- **Not run:** the Rotation over a day of real runs, and a review taken by Cursor CLI.

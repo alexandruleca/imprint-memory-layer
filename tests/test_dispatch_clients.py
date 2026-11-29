@@ -200,6 +200,70 @@ class CodexRunTests(ClientsCase):
         self.assertEqual(run['client'], 'codex')
 
 
+
+class RotationTests(ClientsCase):
+    """Unassigned work and reviews go to the allowed clients in turn (ADR 0261)."""
+    THREE = ['claude-code', 'codex', 'cursor']
+
+    def test_unassigned_tasks_go_to_the_clients_in_turn_per_workspace_and_place(self):
+        both = ['claude-code', 'codex']
+        self.assertEqual(clients.default(both, workspace='default'), 'claude-code')  # none started yet: the first
+        store.rotated('default', '', 'claude-code')
+        self.assertEqual(clients.default(both, workspace='default'), 'codex')
+        store.rotated('default', '', 'codex')
+        self.assertEqual(clients.default(both, workspace='default'), 'claude-code')
+        # Each place and workspace has its own Rotation.
+        self.assertEqual(clients.default(both, workspace='default', place='Ubuntu-26.04'), 'claude-code')
+        self.assertEqual(clients.default(both, workspace='other'), 'claude-code')
+        # A client that left the choices is passed over; the order is the runners'.
+        store.rotated('default', '', 'cursor')
+        self.assertEqual(clients.default(self.THREE[::-1], workspace='default'), 'claude-code')
+
+    def test_a_client_running_a_session_here_is_skipped_while_another_is_free(self):
+        both = ['claude-code', 'codex']
+        with patch.object(clients, 'busy', return_value={'claude-code'}):
+            self.assertEqual(clients.default(both, workspace='default'), 'codex')
+        with patch.object(clients, 'busy', return_value={'claude-code', 'codex'}):
+            self.assertEqual(clients.default(both, workspace='default'), 'claude-code')  # all busy: still in turn
+
+    def test_a_task_assigned_to_a_client_keeps_it(self):
+        store.rotated('default', '', 'claude-code')
+        both = ['claude-code', 'codex']
+        self.assertEqual(clients.for_task({'assignees': ['claude-code']}, both, 'here', workspace='default'),
+                         'claude-code')
+        self.assertEqual(clients.for_task({'assignees': []}, both, 'here', workspace='default'), 'codex')
+
+    def test_a_default_client_sends_every_unassigned_task_to_it(self):
+        store.rotated('default', '', 'codex')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            self.assertEqual(clients.default(['claude-code', 'codex'], workspace='default'), 'codex')
+            listed = {c['client']: c for c in clients.listing(workspace='default')}
+            self.assertTrue(listed['codex']['next'])
+
+    def test_a_review_takes_the_next_client_that_did_not_do_the_work(self):
+        from imprint.dispatch import guards
+        store.rotated('default', '', 'claude-code')
+        with patch.object(guards, 'worker_client', return_value='codex'):
+            # After Claude Code comes Codex, which did the work: Cursor CLI reviews.
+            self.assertEqual(guards.reviewer({}, self.THREE, 'default'), 'cursor')
+            # A Default client that did the work is not its own reviewer either.
+            with patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+                self.assertEqual(guards.reviewer({}, self.THREE, 'default'), 'cursor')
+            self.assertEqual(guards.reviewer({}, ['codex'], 'default'), 'codex')  # the only one: a fresh session
+
+    def test_starting_a_run_moves_the_rotation_on(self):
+        status.switch('default', True)
+        self.assertEqual([s['client'] for s in loop.candidates('default')], ['claude-code'])
+        run = dispatched.run(self.task)
+        self.assertEqual((run['client'], run['outcome']), ('claude-code', 'review'), run)
+        self.assertEqual(store.rotation_last('default', ''), 'claude-code')
+        later = tasks.create('Next one', project='shop', status='ready', acceptance=['ok'], priority='P1')['id']
+        self.assertEqual([(s['id'], s['client']) for s in loop.candidates('default')], [(later, 'codex')])
+        shown = status.status('default', projects=False)
+        self.assertEqual(shown['default_client'], '')
+        self.assertTrue({c['client']: c for c in shown['clients'] if not c['where']}['codex']['next'])
+
+
 FAKE_CURSOR = textwrap.dedent('''\
     #!{python}
     import json, os, re, sys, uuid

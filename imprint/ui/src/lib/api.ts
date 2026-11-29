@@ -1476,8 +1476,12 @@ export type DispatchStatus = {
   /** The clients it can start here (ADR 0222): available ones with a version, the rest with the reason. */
   clients: { client: string; label: string; available: boolean; version: string | null; reason: string | null;
     allowed: boolean; default: boolean;
+    /** Whether the next unassigned Task at its place goes to it (ADR 0261); an older API omits it. */
+    next?: boolean;
     /** The WSL distribution it was found in, or null for this system. */
     where: string | null }[];
+  /** The client every unassigned Task goes to, or "" when they go to the clients in turn (ADR 0261); an older API omits it. */
+  default_client?: string;
   /** Other paired devices whose Dispatcher is on for this workspace, with the roles each announced. */
   devices: { device: string; name: string; on: boolean; roles?: string[]; at: number }[];
 };

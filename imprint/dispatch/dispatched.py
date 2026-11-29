@@ -451,8 +451,8 @@ def _our_sessions(task: str, run_id: str, workspace: str) -> set[str]:
 def start(task: str, *, workspace: str | None = None, client: str | None = None,
           role: str = 'work', on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
     """Claim ``task`` and start a Dispatched session of ``client`` on it
-    (by default, the client the Task is assigned to, else the default
-    client, ADR 0222): (the run's record, the client's process).
+    (by default, the client the Task is assigned to, else the next in the
+    device's Rotation, ADR 0261): (the run's record, the client's process).
     ``cancelled`` says why the run must not start after all, or None; it
     is asked while the claim travels and once more before the client
     starts, and an answer raises ``Cancelled``."""
@@ -478,8 +478,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if client is None:
         from . import guards
         choices = clients.allowed(where=distro)
-        client = (guards.reviewer(state, choices, workspace) if role == 'review'
-                  else clients.for_task(state, choices, tasks.device_name()))
+        client = (guards.reviewer(state, choices, workspace, distro) if role == 'review'
+                  else clients.for_task(state, choices, tasks.device_name(), workspace=workspace, place=distro))
         if client is None:
             raise LookupError(f"No client this device may start for {state['id']}{where}: "
                               '`imprint tasks dispatch status` says which are available')
@@ -522,6 +522,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                      'session': session_of(run_id), 'conversation': conversation, 'worktree': worktree['path'],
                      'branch': worktree['branch'], 'base': worktree['base'], 'started_at': time.time(),
                      'watcher': os.getpid(), 'watcher_started': processes.started(os.getpid()), 'distro': distro})
+    store.rotated(workspace, distro or '', runner.client)  # the next unassigned Task goes to the next client (ADR 0261)
     proc = None
     try:
         claimed = tasks.claim(state['id'], actor=actor, pid=os.getpid(), workspace=workspace)

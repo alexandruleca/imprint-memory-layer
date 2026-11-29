@@ -427,8 +427,8 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/home/me/.local/bin/cursor-agent: when Cursor CLI is installed outside PATH.",
     },
     "dispatch.default_client": {
-        "help": "The client a Dispatched session uses for a Task that is not assigned to a client: claude-code, codex or cursor. Empty by default, which picks the first available client you allow: Claude Code, then Codex, then Cursor CLI. A Task assigned to a client always goes to that client, or waits when it is not available here.",
-        "example": "codex: to have Codex work unassigned Tasks, and Claude Code review them.",
+        "help": "Empty by default: Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead. A Task assigned to a client always goes to that client, or waits when it is not available here.",
+        "example": "codex: to have Codex work every unassigned Task, and the other clients review it.",
     },
     "dispatch.deploy_branches": {
         "help": "Deploy, a role of the Dispatcher you tick per device, merges each Task a Dispatched review passed into the branch its work started from and pushes it (ADR 0239). It never pushes to the remote's default branch, usually main, unless that branch is listed here. Empty by default: deploy pushes to working branches such as dev only.",

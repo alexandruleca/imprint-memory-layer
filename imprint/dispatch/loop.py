@@ -49,13 +49,15 @@ def running_runs() -> list[dict]:
     return [run for run in store.unfinished() if dispatched.alive(run)]
 
 
-def _choices_where(project: str, workspace: str, known: dict) -> list[str]:
-    """The clients allowed where ``project`` lives: on this system, or in
-    the WSL distribution its folder is in (ADR 0222). A project without a
+def _choices_where(project: str, workspace: str, known: dict) -> tuple[list[str], str | None]:
+    """The clients allowed for ``project``'s Tasks, here or inside the WSL
+    distribution its folder is in (ADR 0222), and that place (None: this
+    system), whose Rotation picks among them (ADR 0261). A project without a
     folder here gets this system's; the pass skips it anyway."""
     if project not in known:
         folder = folders.resolve(project, workspace)
-        known[project] = clients.allowed(where=folder.get('distro') if folder['ok'] else None)
+        place = folder.get('distro') if folder['ok'] else None
+        known[project] = (clients.allowed(where=place), place)
     return known[project]
 
 
@@ -89,8 +91,8 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     for state in found:
         if state['id'] in busy:
             continue
-        here = choices if choices is not None else _choices_where(state['project'], workspace, known)
-        client = clients.for_task(state, here, device)
+        here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
+        client = clients.for_task(state, here, device, workspace=workspace, place=place)
         if client and not guards.fed_by_dispatched(state['id'], workspace, dispatched):
             chosen.append({**state, 'client': client, 'role': 'work'})
     return chosen
@@ -119,8 +121,8 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
         devices = [a for a in state['assignees'] if '@' in a]
         if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
             continue
-        here = choices if choices is not None else _choices_where(state['project'], workspace, known)
-        client = guards.reviewer(state, here, workspace)
+        here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
+        client = guards.reviewer(state, here, workspace, place)
         if client:
             found.append({**state, 'client': client, 'role': 'review'})
     return sorted(found, key=board_order)
@@ -146,8 +148,8 @@ def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dic
             continue
         if guards.refined_since_change(state['id'], workspace):
             continue
-        here = choices if choices is not None else _choices_where(state['project'], workspace, known)
-        client = clients.for_task(state, here, device)
+        here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
+        client = clients.for_task(state, here, device, workspace=workspace, place=place)
         if client:
             found.append({**state, 'client': client, 'role': 'refine'})
     return sorted(found, key=board_order)

@@ -5,10 +5,11 @@ safety flags its runner passes (an older version is refused rather than
 run with less safety), nothing else keeps it from running there (Cursor
 CLI's sandbox, ADR 0247), and Imprint is connected to it, so the session
 can take its claim over. Every available client is allowed until the person
-unticks it (``dispatch.excluded_clients``); the default client is
-``dispatch.default_client``, else the first allowed one in the runners'
-order. The check runs when the dashboard server starts, every hour, and
-when the Board's strip asks for it.
+unticks it (``dispatch.excluded_clients``). A Task assigned to no client
+goes to the next allowed client in this device's Rotation for the
+workspace and place, in the runners' order, unless ``dispatch.default_client``
+names one (ADR 0261). The check runs when the dashboard server starts,
+every hour, and when the Board's strip asks for it.
 """
 
 from __future__ import annotations
@@ -205,31 +206,62 @@ def allowed(*, refresh: bool = False, where: str | None = None) -> list[str]:
             if found['available'] and found['client'] not in off]
 
 
-def default(choices: list[str] | None = None) -> str | None:
-    """The client for a Task assigned to none: the person's choice when it is allowed, else the first allowed."""
-    choices = allowed() if choices is None else choices
+def rotation(choices: list[str], last: str | None) -> list[str]:
+    """``choices`` in the runners' order, starting after ``last``: the order
+    a Rotation offers them in (ADR 0261)."""
+    order = [c for c in runners.RUNNERS if c in choices] + [c for c in choices if c not in runners.RUNNERS]
+    if last in order:
+        at = order.index(last) + 1
+        order = order[at:] + order[:at]
+    return order
+
+
+def busy(place: str | None = None) -> set[str]:
+    """The clients with a Dispatched session running on this device at
+    ``place`` (this system, or a WSL distribution)."""
+    from . import store
+    return {run['client'] for run in store.unfinished() if (run.get('distro') or '') == (place or '')}
+
+
+def default(choices: list[str] | None = None, *, workspace: str | None = None, place: str | None = None,
+            skip=()) -> str | None:
+    """The client for a Task assigned to none (ADR 0261): the one
+    ``dispatch.default_client`` names, when allowed; else the next in this
+    device's Rotation for ``workspace`` at ``place``, preferring one with no
+    session running there. ``skip``: clients not to choose (a reviewer's
+    worker)."""
+    choices = allowed(where=place) if choices is None else choices
     chosen = _setting('dispatch.default_client')
-    return chosen if chosen in choices else (choices[0] if choices else None)
+    if chosen in choices and chosen not in skip:
+        return chosen
+    from . import store
+    order = [c for c in rotation(choices, store.rotation_last(workspace or '', place or '')) if c not in skip]
+    running = busy(place)
+    return next((c for c in order if c not in running), order[0] if order else None)
 
 
-def listing(*, refresh: bool = False, places=()) -> list[dict]:
+def listing(*, refresh: bool = False, places=(), workspace: str | None = None) -> list[dict]:
     """The clients as the Board's strip shows them, on this system and in
-    each WSL distribution of ``places``, with ``allowed`` and ``default``."""
+    each WSL distribution of ``places``, with ``allowed`` and ``next``, the
+    one an unassigned Task in ``workspace`` would go to (``default``, its
+    earlier name, says the same)."""
     off = excluded()
     shown = []
     for where in (None, *places):
         found = detected(refresh=refresh, where=where)
         choices = [f['client'] for f in found if f['available'] and f['client'] not in off]
-        chosen = default(choices)
-        shown += [{**f, 'allowed': f['available'] and f['client'] not in off, 'default': f['client'] == chosen}
-                  for f in found]
+        chosen = default(choices, workspace=workspace, place=where)
+        shown += [{**f, 'allowed': f['available'] and f['client'] not in off, 'default': f['client'] == chosen,
+                   'next': f['client'] == chosen} for f in found]
     return shown
 
 
-def for_task(state: dict, choices: list[str], device: str) -> str | None:
+def for_task(state: dict, choices: list[str], device: str, *, workspace: str | None = None,
+             place: str | None = None) -> str | None:
     """Which client works ``state``: a client it is assigned to (alone, or
-    on this device) when allowed, else the default client; None when it is
-    assigned only to clients that are not allowed here."""
+    on this device) when allowed, else the next in the Rotation of
+    ``workspace`` at ``place`` (``default``); None when it is assigned only
+    to clients that are not allowed here."""
     named = []
     for assignee in state.get('assignees') or []:
         client, _, on = assignee.partition('@')
@@ -239,4 +271,4 @@ def for_task(state: dict, choices: list[str], device: str) -> str | None:
             named.append(client)  # a client no runner starts: never the default instead
     if named:
         return next((client for client in named if client in choices), None)
-    return default(choices)
+    return default(choices, workspace=workspace, place=place)

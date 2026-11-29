@@ -64,7 +64,26 @@ def _connect() -> sqlite3.Connection:
             for role in SWITCH_ROLES:
                 conn.execute('INSERT INTO roles SELECT workspace, ?, enabled, changed_at FROM switches', (role,))
             conn.execute("INSERT INTO roles SELECT workspace, 'refine', enabled, changed_at FROM refine_switches")
+    conn.execute('CREATE TABLE IF NOT EXISTS rotation (workspace TEXT NOT NULL, place TEXT NOT NULL, last TEXT NOT NULL,'
+                 ' changed_at REAL NOT NULL, PRIMARY KEY (workspace, place))')
     return conn
+
+
+def rotation_last(workspace: str, place: str) -> str | None:
+    """The client this device last started in ``workspace`` at ``place``
+    (this system: '', else a WSL distribution), where its Rotation goes on
+    from (ADR 0261); kept on this device only."""
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT last FROM rotation WHERE workspace = ? AND place = ?', (workspace, place)).fetchone()
+    return row['last'] if row else None
+
+
+def rotated(workspace: str, place: str, client: str) -> None:
+    """Record that this device started ``client`` in ``workspace`` at ``place``."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT INTO rotation (workspace, place, last, changed_at) VALUES (?, ?, ?, ?)'
+                     ' ON CONFLICT(workspace, place) DO UPDATE SET last = excluded.last, changed_at = excluded.changed_at',
+                     (workspace, place, client, time.time()))
 
 
 def roles(workspace: str) -> set[str]:

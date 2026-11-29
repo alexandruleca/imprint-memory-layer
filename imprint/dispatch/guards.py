@@ -270,14 +270,14 @@ def worker_client(state: dict, workspace: str) -> str | None:
     return tasks.client_id(claims[-1]['client']) if claims else None
 
 
-def reviewer(state: dict, choices: list[str], workspace: str) -> str | None:
-    """The client that reviews ``state`` (ADR 0221): an allowed one other
-    than the client that did the work, else that client in a fresh session."""
+def reviewer(state: dict, choices: list[str], workspace: str, place: str | None = None) -> str | None:
+    """The client that reviews ``state`` (ADR 0221): the next allowed one in
+    the Rotation of ``workspace`` at ``place`` other than the client that
+    did the work (ADR 0261), else that client in a fresh session."""
     from . import clients
     did = worker_client(state, workspace)
-    others = [client for client in choices if client != did]
-    if others:
-        return clients.default(others)
+    if any(client != did for client in choices):
+        return clients.default(choices, workspace=workspace, place=place, skip={did})
     return did if did in choices else None
 
 
