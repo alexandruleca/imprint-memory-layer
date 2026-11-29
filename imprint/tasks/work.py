@@ -86,6 +86,84 @@ def dispatching(workspace: str | None = None) -> list[dict]:
     return sorted(found, key=lambda d: d['name'].lower())
 
 
+# Where a project's repository can be cloned from, as a device that has it reported (ADR 0253).
+PROJECT_SOURCE = 'project:'
+_BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,199}')
+_HOST = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}[A-Za-z0-9])?')
+
+
+def clean_remote(url) -> str | None:
+    """A git remote URL as the Board may carry it, or None (ADR 0253):
+    ``https://`` and ``http://`` without a user name or password, query or
+    fragment; ``ssh://`` and ``user@host:path`` with the user ssh logs in
+    as and no password. A local path, ``file://`` or a URL without a host
+    is never carried, so a record cannot make a device read its own disk."""
+    from urllib.parse import urlsplit, urlunsplit
+    if not isinstance(url, str) or not url.strip() or len(url) > 1000 or any(c.isspace() for c in url.strip()):
+        return None
+    url = url.strip()
+    scheme = url.split('://', 1)[0].lower() if '://' in url else ''
+    if scheme in ('https', 'http', 'ssh'):
+        try:
+            parts = urlsplit(url)
+            host, port = parts.hostname, parts.port
+        except ValueError:
+            return None
+        if not host or not _HOST.fullmatch(host) or not parts.path.strip('/'):
+            return None
+        user = parts.username if scheme == 'ssh' and parts.username and '@' not in parts.username else None
+        netloc = (f'{user}@' if user else '') + host + (f':{port}' if port else '')
+        return urlunsplit((scheme, netloc, parts.path, '', ''))
+    scp = re.fullmatch(r'(?:([A-Za-z0-9._-]+)@)?([^:/\\@]+):(?!//)([^\\]+)', url)
+    if scp and not scheme and len(scp.group(2)) > 1 and _HOST.fullmatch(scp.group(2)) \
+            and not scp.group(3).startswith(('-', ':')):
+        return url
+    return None
+
+
+def clean_branch(branch) -> str | None:
+    """A branch name as the Board may carry it, or None."""
+    if not isinstance(branch, str) or not _BRANCH.fullmatch(branch) or '..' in branch or branch.endswith(('.lock', '/')):
+        return None
+    return branch
+
+
+def record_project_source(project: str, remote: str, base: str, workspace: str | None = None) -> bool:
+    """Record, for paired devices that lack ``project``, the remote its
+    repository is cloned from and the branch its work starts from (ADR
+    0253); newest wins. False when either cannot be carried or nothing
+    changed."""
+    remote, base = clean_remote(remote), clean_branch(base)
+    if not remote or not base or not isinstance(project, str) or not project.strip() or len(project) > 256:
+        return False
+    value = json.dumps({'remote': remote, 'base': base})
+    key = f'{PROJECT_SOURCE}{project}'
+    with _writing(workspace) as conn:
+        held = conn.execute('SELECT value FROM settings WHERE key = ?', (key,)).fetchone()
+        if held and held['value'] == value:
+            return False
+        conn.execute('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
+                     'ON CONFLICT (key) DO UPDATE SET value = excluded.value, '
+                     'updated_at = MAX(excluded.updated_at, updated_at + 0.001)', (key, value, time.time()))
+    return True
+
+
+def project_source(project: str, workspace: str | None = None) -> dict | None:
+    """``{'remote', 'base', 'at'}``: where ``project`` is cloned from, as the
+    last device that had it reported, or None."""
+    with _reading(workspace) as conn:
+        row = conn.execute('SELECT value, updated_at FROM settings WHERE key = ?',
+                           (f'{PROJECT_SOURCE}{project}',)).fetchone() if conn else None
+    if not row:
+        return None
+    try:
+        value = json.loads(row['value'])
+        remote, base = clean_remote(value.get('remote')), clean_branch(value.get('base'))
+    except (ValueError, AttributeError):
+        return None
+    return {'remote': remote, 'base': base, 'at': float(row['updated_at'])} if remote and base else None
+
+
 DISPATCH_SESSION = 'dispatch:'
 
 

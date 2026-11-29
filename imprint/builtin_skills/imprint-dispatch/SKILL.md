@@ -24,6 +24,7 @@ Imprint's Dispatcher started you to work on one Task of the Board. Nobody is wat
 2. **Take over the claim** the Dispatcher made for you: `task_edit(action="claim", task="T-…", token="<your claim token>")`. If that is refused, stop.
 3. **Read the Task** with `tasks(action="get", task="T-…")`: its description, acceptance criteria and comments. If it was worked on before, read `tasks(action="handoff", task="T-…")` and continue from the last checkpoint. Comments from an earlier review list what to fix.
    - A Task that lists Tasks of its own is a Feature, worked through its Tasks: end as in step 8.
+   - Your worktree may be a fresh clone: before running tests, install what the project needs inside your worktree (a virtual environment, `npm ci`, and so on) as its README, AGENTS.md or CLAUDE.md says. Never install anything outside your worktree.
    - When the Task builds on another Task's work, check that work is in your worktree. Done on the Board means its review passed; its branch may still wait to be merged. When the work is missing, block the Task naming what must land, `task_edit(action="block", task="T-…", text="…")`, and end as in step 8.
 4. **Search Imprint** for earlier decisions and work on this project before reading files.
 5. **Set up the worktree** if the project needs it (dependencies, a virtual environment): it starts as a clean checkout.

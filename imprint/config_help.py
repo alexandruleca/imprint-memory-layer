@@ -418,6 +418,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many Dispatched sessions may fail in a row (end without reaching Review, crash, or run past their time limit) before the Dispatcher switches itself off on this device and tells you in a comment. Sessions you stop do not count. 3 by default; 0 never switches it off.",
         "example": "1: to look at the very first failure before anything else runs.",
     },
+    "dispatch.setup_projects": {
+        "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Imprint never deletes a clone. On by default.",
+        "example": "false: to keep this device to the projects you set up yourself.",
+    },
     "dispatch.review_rounds": {
         "help": "How many times Dispatched reviews may send a Task back to Ready, counted on every paired device, before the Dispatcher hands the Task to you (ADR 0255). A reviewer that finds an earlier round's finding still unfixed hands it to you sooner. 4 by default.",
         "example": "2: to see a Task after its second failed review.",

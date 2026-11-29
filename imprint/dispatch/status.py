@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from .. import tasks
 from ..device import current
-from . import clients, folders, guards, loop, store
+from . import clients, folders, guards, loop, setup, store
 
 
 def set_roles(workspace: str, roles) -> set[str]:
@@ -65,6 +65,8 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
                    'concurrency': guards.limit('dispatch.concurrency')},
         'clients': clients.listing(refresh=refresh, workspace=workspace, places=folders.distributions(
             workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)),
+        # Projects this device is setting up, failed to set up, or set up (ADR 0253).
+        'setup': setup.status(workspace),
         # The client every unassigned Task goes to, or '' when they go to the clients in turn (ADR 0261).
         'default_client': clients._setting('dispatch.default_client'),
         # The person's exclusions as set, including clients this device cannot start right now.

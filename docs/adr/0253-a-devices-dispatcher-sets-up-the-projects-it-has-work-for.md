@@ -3,9 +3,10 @@ title: ADR 0253 — A device's Dispatcher sets up the projects it has work for
 description: A device whose Dispatcher has a role on clones a project it has work for but no folder for, from the remote and base branch another device recorded on the Board, into a folder of Imprint's, and maps it as the project's folder.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
-- Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher finds a project's folder from its mapping or a recent session, which this would amend), [ADR 0072](0072-projects-name-their-workspace-and-each-device-approves-it.md) (a project folder approved for a workspace), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches travel through the base's remote), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md) (no credential reaches what syncs)
+- Amends: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) — its "Projects": a device clones a project it has work for but no folder for, from the source another device recorded
+- Related: [ADR 0072](0072-projects-name-their-workspace-and-each-device-approves-it.md) (a project folder approved for a workspace), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches travel through the base's remote), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md) (no credential reaches what syncs)
 
 ## Context
 
@@ -21,7 +22,12 @@ The Dispatcher works a Task only in a project it finds a folder for on the devic
 
 ## Decision
 
-**The project's remote on the Board.** A device whose folder for a project is a git repository with a remote records, in the workspace's Board, the project's remote URL and its base branch (the branch checked out in that folder). The record syncs with the Board's Tasks, and the newest report wins. Only git URLs are recorded: `https://…`, `ssh://…` and `user@host:path`. Any user name or password in the URL is dropped before it is recorded. A local path, a `file://` URL or a URL without a host is never recorded.
+**The project's remote on the Board.** A device whose folder for a project of the workspace's open Tasks is a git repository with a remote records, in the workspace's Board, at most hourly (in its active workspace even with no role on, and in every workspace where it has one), the project's remote URL (the remote its branch tracks, else `origin`) and its base branch (the branch checked out in that folder). The record is a Board setting, `project:<name>`, that syncs with the Board and of which the newest report wins. Only git URLs are recorded:
+
+- `https://…` and `http://…`, without user name, password, query or fragment;
+- `ssh://…` and `user@host:path`, with the user ssh logs in as (an account name such as `git`) and no password.
+
+A local path, a `file://` URL, a URL without a host or a path, or a transport such as `ext::` is never recorded. A device checks a record another device sends by the same rules and refuses it otherwise.
 
 **Setup.** A device's Dispatcher, for a workspace where it has a role on, sets up each project that has work for those roles and no folder on the device:
 
@@ -29,7 +35,9 @@ The Dispatcher works a Task only in a project it finds a folder for on the devic
 - Review: Tasks in Review;
 - Refine: Backlog Tasks without criteria.
 
-It clones the recorded remote into `~/.imprint/projects/<project>` and checks out the recorded base branch. On a Windows runtime, the clone goes into the WSL distribution that holds the device's other projects when they all live in one, and on Windows otherwise. `git` runs with the device's own configuration and credentials, with `GIT_TERMINAL_PROMPT=0` so it never waits for a password. The clone is then mapped as the project's folder in that workspace, as `imprint workspace map` maps one. It is not ingested: the project's memories already arrive by sync.
+It clones the recorded remote into `~/.imprint/projects/<project>` (the name with anything but letters, digits, dots, hyphens and underscores made a hyphen) and checks out the recorded base branch. On a Windows runtime, the clone goes into the WSL distribution that holds the device's other projects (its mapped folders and recent sessions) when they all live in one running distribution, and on Windows otherwise. `git` runs with the device's own configuration and credentials, with `GIT_TERMINAL_PROMPT=0` so it never waits for a password, and `GIT_ALLOW_PROTOCOL=https:http:ssh` so it reaches nothing else. The clone's folder is then approved as a root of that workspace and mapped as the project's folder, as `imprint workspace roots add` and `imprint workspace map` do. It is not ingested: the project's memories already arrive by sync.
+
+Recording and setting up run every five minutes, on a thread of their own, so a clone that takes minutes never keeps the Dispatcher from watching its sessions. A project is set up only when no folder at all is known for it on the device, never in place of a mapped folder that is missing or broken.
 
 **Dependencies.** Imprint only clones. The Dispatched session installs what the project needs in its worktree (a virtual environment, `npm ci`), as the project's README or AGENTS.md says. The built-in `imprint-dispatch` skill tells it to.
 
@@ -60,4 +68,13 @@ It clones the recorded remote into `~/.imprint/projects/<project>` and checks ou
 
 ## Validation
 
-Not implemented yet.
+- `tests/test_dispatch_setup.py`:
+  - a source is recorded without user name or password, only as a git URL; local paths, `file://`, Windows paths, `ext::` and an option-like path are refused, as is an option-like branch;
+  - a device records its folder's remote and branch, at most hourly, also with every role off;
+  - a record a paired device sends is refused when it names a local path, and taken when it names a git URL;
+  - only projects with work for the roles on and no folder are set up, per role;
+  - a project is cloned from a test remote, mapped, shown on the strip as an Imprint clone, and its Ready Task is then worked to Review by a Dispatched session in the clone; a second pass keeps the clone;
+  - a project without a recorded source, and a clone that fails, show why and back off;
+  - `dispatch.setup_projects` false sets nothing up;
+  - a Windows device whose projects all live in one running distribution sets up there, and on Windows when one project lives on Windows; the clone inside a distribution runs through `wsl.exe` with the prompts off and the protocols limited.
+- **Not run:** a real clone on bedrock or Outland.local from the remote Northrend records, and a clone inside a distribution on a Windows device. These are Task T-jzp7p's two-device check.

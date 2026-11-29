@@ -203,6 +203,23 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         )}
       </div>
 
+      {(data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone).length > 0 && (
+        <ul className="grid gap-1 text-xs" aria-label="Projects this device sets up">
+          {(data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone).map((s) => (
+            <li key={s.project} className="flex flex-wrap items-center gap-x-2 text-muted-foreground">
+              <span className="font-medium text-foreground">{s.project}</span>
+              {s.state === "cloning" && <span>being cloned from {s.remote}</span>}
+              {s.state === "ready" && <span>set up by Imprint{s.path ? ` at ${s.path}` : ""}</span>}
+              {s.state === "failed" && (
+                <span className="text-destructive">
+                  could not be set up: {s.reason}{s.next_at ? <> · tried again <Timestamp seconds={s.next_at} now={now} /></> : null}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
       {data.running.map((run) => (
         <div key={run.id} className="flex flex-wrap items-center gap-2 text-xs">
           <span className="relative flex size-2"><span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-500 opacity-60" /><span className="relative inline-flex size-2 rounded-full bg-emerald-500" /></span>

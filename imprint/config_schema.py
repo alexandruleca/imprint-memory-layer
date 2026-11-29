@@ -450,6 +450,8 @@ SETTINGS: list[Setting] = [
             "Dispatched sessions the Dispatcher starts a day on this device (0 to 500)"),
     Setting("dispatch.failure_limit",       "IMPRINT_DISPATCH_FAILURE_LIMIT",       3,  dispatch_failure_limit,
             "Failed Dispatched sessions in a row after which the Dispatcher switches itself off; 0 never (up to 100)"),
+    Setting("dispatch.setup_projects",      "IMPRINT_DISPATCH_SETUP_PROJECTS",      True, bool,
+            "Clone the projects this device's Dispatcher has work for but no folder for"),
     Setting("dispatch.review_rounds",       "IMPRINT_DISPATCH_REVIEW_ROUNDS",       4,  dispatch_review_rounds,
             "Returned Dispatched reviews after which a Task goes to the person (1 to 20)"),
     Setting("dispatch.claude_code.command", "IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND", "", str,

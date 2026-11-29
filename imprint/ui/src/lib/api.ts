@@ -1484,6 +1484,9 @@ export type DispatchStatus = {
     where: string | null }[];
   /** The client every unassigned Task goes to, or "" when they go to the clients in turn (ADR 0261); an older API omits it. */
   default_client?: string;
+  /** Projects this device clones because a role has work there and it has no folder (ADR 0253); an older API omits it. */
+  setup?: { project: string; state: "cloning" | "failed" | "ready"; reason?: string; remote?: string; path?: string;
+    distro?: string | null; next_at?: number; at: number; imprint_clone?: boolean }[];
   /** Other paired devices whose Dispatcher is on for this workspace, with the roles each announced. */
   devices: { device: string; name: string; on: boolean; roles?: string[]; at: number }[];
 };

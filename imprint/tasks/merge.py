@@ -150,9 +150,18 @@ def _number(value) -> float:
 
 def _setting_ok(key: str, value) -> bool:
     """The settings a device takes from another: the workspace's autonomy,
-    and whether each device's Dispatcher is on (ADR 0220)."""
+    whether each device's Dispatcher is on (ADR 0220), and where each
+    project is cloned from (ADR 0253)."""
     if key == 'autonomy':
         return value in ('off', 'stale', 'ready')
+    if key.startswith('project:') and 8 < len(key) <= 8 + 256 and isinstance(value, str) and len(value) <= 2048:
+        from .work import clean_branch, clean_remote
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return False
+        return isinstance(parsed, dict) and clean_remote(parsed.get('remote')) == parsed.get('remote') \
+            and clean_branch(parsed.get('base')) == parsed.get('base')
     if re.fullmatch(r'dispatching:[A-Za-z0-9_.-]{1,64}', key) and isinstance(value, str) and len(value) <= 256:
         try:
             parsed = json.loads(value)

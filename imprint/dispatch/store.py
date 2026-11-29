@@ -66,6 +66,9 @@ def _connect() -> sqlite3.Connection:
             conn.execute("INSERT INTO roles SELECT workspace, 'refine', enabled, changed_at FROM refine_switches")
     conn.execute('CREATE TABLE IF NOT EXISTS rotation (workspace TEXT NOT NULL, place TEXT NOT NULL, last TEXT NOT NULL,'
                  ' changed_at REAL NOT NULL, PRIMARY KEY (workspace, place))')
+    # The projects this device's Dispatcher cloned because it had no folder for them (ADR 0253).
+    conn.execute('CREATE TABLE IF NOT EXISTS clones (workspace TEXT NOT NULL, project TEXT NOT NULL, path TEXT NOT NULL,'
+                 ' distro TEXT, remote TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (workspace, project))')
     return conn
 
 
@@ -84,6 +87,20 @@ def rotated(workspace: str, place: str, client: str) -> None:
         conn.execute('INSERT INTO rotation (workspace, place, last, changed_at) VALUES (?, ?, ?, ?)'
                      ' ON CONFLICT(workspace, place) DO UPDATE SET last = excluded.last, changed_at = excluded.changed_at',
                      (workspace, place, client, time.time()))
+
+
+def add_clone(workspace: str, project: str, path: str, distro: str | None, remote: str) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT OR REPLACE INTO clones (workspace, project, path, distro, remote, created_at)'
+                     ' VALUES (?, ?, ?, ?, ?, ?)', (workspace, project, path, distro, remote, time.time()))
+
+
+def clones(workspace: str | None = None) -> list[dict]:
+    """The projects this device's Dispatcher set up (ADR 0253); Imprint never deletes them."""
+    with closing(_connect()) as conn:
+        rows = conn.execute('SELECT * FROM clones' + (' WHERE workspace = ?' if workspace else '') + ' ORDER BY project',
+                            (workspace,) if workspace else ()).fetchall()
+    return [dict(row) for row in rows]
 
 
 def roles(workspace: str) -> set[str]:

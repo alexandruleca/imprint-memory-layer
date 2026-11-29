@@ -27,6 +27,8 @@ from . import clients, dispatched, folders, guards, runners, store, worktrees
 
 PASS_SECONDS = 30.0
 CLEANUP_SECONDS = 600.0
+# How often the device records its projects' sources and sets up the ones it lacks (ADR 0253).
+SETUP_SECONDS = 300.0
 POLL_SECONDS = 2.0
 
 
@@ -207,7 +209,7 @@ class Dispatcher:
         self.skipped: dict[str, str] = {}  # project -> why it was passed over on the last pass
         self._stopping, self._wake = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
-        self._next_pass = self._next_cleanup = 0.0
+        self._next_pass = self._next_cleanup = self._next_setup = 0.0
         self._lock = threading.Lock()
 
     # ── Lifecycle ──────────────────────────────────────────────
@@ -279,6 +281,10 @@ class Dispatcher:
         if time.monotonic() >= self._next_cleanup:
             self._next_cleanup = time.monotonic() + CLEANUP_SECONDS
             cleanup()
+        if time.monotonic() >= self._next_setup:
+            self._next_setup = time.monotonic() + SETUP_SECONDS
+            from . import setup
+            setup.start()  # on a thread of its own: a clone can take minutes (ADR 0253)
 
     def watch(self) -> None:
         for run_id, session in list(self.sessions.items()):
