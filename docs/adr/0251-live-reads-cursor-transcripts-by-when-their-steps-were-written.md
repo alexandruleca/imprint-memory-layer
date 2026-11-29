@@ -1,9 +1,9 @@
 ---
-title: ADR 0250 — Live reads Cursor CLI sessions from their transcripts, timed by when each step was written
-description: Cursor CLI writes a step only once its tools have run and records no time, tool result, model or usage, so Live matches a Cursor session to its folder's conversation by the hook's sessionStart record or the first prompt, times its records by the file's last write, shows Thinking while a turn runs and Waiting for you after turn_ended, and shows no model or tokens.
+title: ADR 0251 — Live reads Cursor CLI sessions from their transcripts, timed by when each step was written
+description: Cursor CLI writes a step only once its tools have run and records no time, tool result, model or usage, so Live matches a Cursor session to its folder's conversation by the hook's sessionStart record, and by a transcript's first prompt only where the hook recorded none, times its records by the file's last write, shows Thinking while a turn runs and Waiting for you after turn_ended, and shows no model or tokens.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 - Amends: [ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md) — its transcripts of Claude Code and Codex: Live reads Cursor's too
 - Related: [ADR 0235](0235-cursor-cli-inside-wsl-gets-imprints-mcp-entry-and-rule.md) (Cursor's MCP servers get no conversation id), [ADR 0236](0236-cursor-gets-imprints-hooks-wherever-it-runs-and-one-hook-answers-each-event.md) (Cursor's hook payloads), [ADR 0052](0052-learn-cursor-conversations-from-their-folder-names.md) (Cursor's transcript folders), [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) (needs your answer), Task T-942kz
@@ -33,11 +33,11 @@ The `Shell` step was written 21.5 s after the prompt, after the 20 s command had
 Live reads Cursor sessions from their transcripts ([`hook_entry.py`](../../imprint/hook_entry.py), [`agents_live.py`](../../imprint/agents_live.py), [`live_transcripts.py`](../../imprint/live_transcripts.py)).
 
 1. **The hook records the conversation at sessionStart.** A payload with `cursor_version` is recorded with client `cursor` and its first workspace root as cwd, with no path yet. The first stop names the path; the record keeps its first time, the session's start. An empty path never replaces a known one.
-2. **One Cursor session, one conversation.** A Cursor session takes the nearest of its folder's conversations that began no earlier than 5 minutes before it, one to one with the other sessions there:
-   - by the hook's record: its path, or, while none is named, `~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl` once the first turn has written it;
-   - else by a transcript in that folder, whose first prompt's `<timestamp>` says when it began.
+2. **One Cursor session, one conversation, by the hook's record first.** Matching runs in two steps:
+   - **The hook's records.** Each Cursor session pairs with the hook's record of its folder's conversation whose sessionStart is nearest its start (no earlier than 5 minutes before it), one to one with the other sessions there. A conversation with no transcript yet is paired too. The pair is found once the transcript is: the record's path, or, while none is named, `~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl` once the first turn has written it. Until then the session shows no transcript and takes no other.
+   - **The folder, only without a record.** A session paired with no record takes the transcript in its folder whose first prompt's `<timestamp>` is nearest its start (no earlier than 5 minutes before it). It never takes a transcript of a conversation the hook recorded or another session holds. A first prompt still being written is read again once whole.
 
-   A Cursor session waits for the person's first prompt, so the match has no upper bound in time, unlike Codex's 5 minutes. A WSL folder is looked up in the distribution's home, as for Claude Code.
+   A Cursor session waits for the person's first prompt, so neither step has an upper bound in time, unlike Codex's 5 minutes. A WSL folder is looked up in the distribution's home, as for Claude Code.
 3. **Cursor's records are timed by when they were written.** Each record read is timed by the file's last write, which is no later than the read. A user record's `<timestamp>` gives the turn's start where it parses (to the minute). A Cursor card's times stay between its session's start and now, so a resumed conversation shows no earlier time.
 4. **What a card shows.** A user record starts a turn and `turn_ended` ends it. A step's tool calls are finished when read: the card shows **Thinking** while a turn runs, with the step's calls among its last actions, labelled by the existing rules (`Shell` as Running, Testing or Building; `Read` and `Grep` as Reading code; `StrReplace`, `Delete` and `EditNotebook` as Editing). After `turn_ended` it shows **Waiting for you** for 15 minutes, then Idle, and `/api/agents/waiting` counts it. A turn that ends on a question needs your answer ([ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)).
 5. **No model and no tokens.** Cursor cards show neither, History keeps no totals for a finished Cursor session, and today's per-client totals leave Cursor out. The hook payloads' `model` and stop's token counts are not taken.
@@ -48,6 +48,7 @@ Cursor's conversation panel ([ADR 0244](0244-an-agents-whole-conversation-shows-
 ## Rejected alternatives
 
 - **A tool call in flight until the next record.** The run showed a step is written after its tools ran. A card would show the finished command as running while the model thinks, and Thinking while the command actually runs.
+- **One nearest match over the hook's records and the first prompts together.** The first implementation (26fc3bb) did this. A review on 2026-11-29 reproduced a permanent swap: session A started at 1000 (its record at 1005), B at 1120 (its record at 1119, no path yet), and A's first prompt was at 1120. B took A's transcript by its first prompt, 0 s from its start against A's record 5 s from A's. Once B's path arrived, A took B's. The prompt's `<timestamp>` is only to the minute and comes whenever the person writes, while the record is written as the session starts. So a record is the better evidence, even before its transcript exists.
 - **Matching within 5 minutes of the session's start, as for Codex.** Cursor's transcript begins at the first prompt, which can come any time after the session starts.
 - **Timing records by when Live read them.** The dashboard may open long after a turn ended. The file's last write is never later and is right for its newest record.
 - **Model and tokens from the hook payloads.** That would mean a new store for each conversation's stop counts. Showing none is honest, and the criteria allow it.
@@ -56,7 +57,8 @@ Cursor's conversation panel ([ADR 0244](0244-an-agents-whole-conversation-shows-
 
 - A Cursor command waiting for approval, or a long one, shows as Thinking: its step is not written yet. The "may be waiting for your permission" rule never fires for Cursor.
 - Times are as good as the file's last write. A first read of a long transcript times every earlier record by that write.
-- A second Cursor client in the same folder without Imprint's MCP server could have its conversation taken by an idle Imprint session there.
+- The hook records every Cursor conversation, Imprint's MCP server or not, so the folder fallback leaves them all alone. It matters only where the hook did not run. There, two sessions of one folder whose first prompts come in the opposite order to their starts can still swap, and a Cursor run without Imprint's server there can have its conversation taken by an idle Imprint session.
+- A session whose own record is missing can be paired, while it has no transcript, with a later session's record, until that session's server connects and is nearer. A pair becomes a match only once the transcript exists, which is after that server has started.
 - A conversation resumed with `--resume` began before the session, so the folder fallback skips it. The hook's record matches it only when its first record falls within the 5 minutes before the session.
 
 ## Invalidation conditions
@@ -73,4 +75,6 @@ Cursor's conversation panel ([ADR 0244](0244-an-agents-whole-conversation-shows-
   - the parser: prompt time, a turn's start, steps finished when read, `turn_ended`, no timestamps, a half-written line;
   - the hook's record at sessionStart with a null path and at stop;
   - one-to-one matching of two sessions in one folder through the hook, and the folder fallback, with a WSL folder;
+  - the review's swap: an earlier session that first prompts as a later one starts keeps its transcript, and the later one gets its own once written;
+  - the folder fallback leaving a conversation the hook recorded alone, and a first prompt read again once written whole. These three tests fail on the first implementation and pass now;
   - the waiting count, a resumed conversation's times, and History.
