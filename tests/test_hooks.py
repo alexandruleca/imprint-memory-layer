@@ -132,12 +132,15 @@ class HookTests(unittest.TestCase):
                 patch.object(hook_entry.sys, 'argv', ['hook_entry.py', 'stop', directory]), \
                 patch.object(hook_entry.sys, 'stdin', io.StringIO(json.dumps(payload))), \
                 patch.object(hook_entry.sys, 'stdout', io.StringIO()) as stdout, \
-                patch.dict(hook_entry.os.environ), \
+                patch.dict(hook_entry.os.environ, {'IMPRINT_DISPATCH_RUN': 'run1', 'IMPRINT_WORKSPACE': 'work'}), \
                 patch.object(hook_entry.subprocess, 'Popen') as learner:
             self.assertEqual(hook_entry.main(), 0)
         options = learner.call_args.kwargs
         for stream in ('stdin', 'stdout', 'stderr'):
             self.assertEqual(options[stream], subprocess.DEVNULL)
+        # The workspace goes on; a Dispatched run's marker does not, or its stop would end the learner (ADR 0247).
+        self.assertEqual(options['env']['IMPRINT_WORKSPACE'], 'work')
+        self.assertNotIn('IMPRINT_DISPATCH_RUN', options['env'])
         if sys.platform == 'win32':
             self.assertTrue(options['creationflags'] & subprocess.CREATE_NEW_PROCESS_GROUP)
         else:
