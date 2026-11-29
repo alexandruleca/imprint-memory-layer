@@ -6,7 +6,7 @@ description: When a Dispatched work run ends in Review, Imprint, not the session
 - Status: Amended
 - Date: 2026-11-28
 - Amends: [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — its "Never push or merge" (Imprint, not the session, pushes the Task's branch) and its "Takeovers from another device" (a device fetches before it checks for the commit)
-- Amended by: [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) — Imprint also publishes a base update from review
+- Amended by: [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) — Imprint also publishes automatic integrations before launching the session
 - Related: [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) (roles), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (deploy)
 
 ## Context

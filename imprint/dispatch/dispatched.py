@@ -206,8 +206,14 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            + ("A base merge is in progress. Preserve any resolution edits before clearing its merge state. "
               if worktree.get('merge_pending') else "")
            + "Set the local changes aside safely, record where to recover them in a Task comment, "
-           "and return the Task to Ready so Imprint can fast-forward it before the next worker reapplies them."
+           "and return the Task to Ready so Imprint can integrate that commit before the next worker reapplies them."
            ] if worktree.get('catch_up') else []),
+        *([f"- Handoff merge in progress: Imprint started integrating checkpoint {worktree['handoff_pending']}. "
+           "Finish and checkpoint the merge Imprint started. If the result is missing the named base, "
+           "return the Task to Ready for another run to take it in."]
+          if worktree.get('handoff_pending') else []),
+        *(["- Imprint could not publish the integrated Task branch. Return the Task to Ready so publication can "
+           "be retried before a passing review."] if role == 'review' and worktree.get('publication_failed') else []),
         f'- Your claim token: {token}',
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
@@ -535,6 +541,16 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         start_at = handoff['commit']
         if not git.has_commit(folder['path'], start_at):
             raise LookupError(f"{state['id']}: checkpoint commit {start_at} is missing here")
+    prior_branch = prior_tip = None
+    if role == 'review' and start_at and not on_branch.startswith(worktrees.branch_prefix(state['id'])):
+        # Keep the published Task history when a different device reviews later interactive work.
+        prior = next((item for item in reversed(handoff['checkpoints'])
+                      if (item.get('branch') or '').startswith(worktrees.branch_prefix(state['id']))
+                      and item.get('commit')), None)
+        if prior:
+            guards.fetch_work(state['id'], folder, workspace, prior)
+            if git.has_commit(folder['path'], prior['commit']):
+                prior_branch, prior_tip = prior['branch'], prior['commit']
     run_id = uuid.uuid4().hex[:12]
     conversation = str(uuid.uuid4())
     last_message = str(last_message_path(run_id))
@@ -580,7 +596,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 raise Cancelled('its Blockers changed while the claim travelled')
         worktree = (worktrees.scratch(folder, state['id']) if role == 'refine'  # read only, no branch (ADR 0230)
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
-                                           base=base, target=target, refresh_error=refresh_error))
+                                           base=base, target=target, refresh_error=refresh_error,
+                                           prior_branch=prior_branch, prior_tip=prior_tip))
         # The client's own folder beside the .last file, as the client sees it.
         context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
                    'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client'}
@@ -588,7 +605,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         if distro:
             argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
         fields = {'worktree': worktree['path'], 'branch': worktree['branch'], 'base': worktree['base']}
-        if worktree.get('base_merged') or worktree.get('merge_pending'):
+        publish_integration = worktree.get('integrated') or (
+            role == 'review' and start_at and not worktree.get('catch_up') and not worktree.get('handoff_pending')
+            and (start_at != worktree['tip'] or on_branch != worktree['branch']))
+        if any(worktree.get(key) for key in ('merge_pending', 'handoff_pending')):
             fields['detail'] = BASE_UPDATED
         store.update(run_id, **fields)
         run.update(fields)
@@ -597,12 +617,22 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     f"of {worktree['base']} at {worktree['base_commit']}.")
             branch = commit = None
         else:
-            # Record the branch tip and the base so either can be used on another device.
+            # Keep the previous Handoff reachable if an integration cannot be published.
             where_from = (f"made from {worktree['base']} at {worktree['base_commit']}" if worktree['fresh']
                           else f"continuing at {worktree['tip']}, base {worktree['base']} at {worktree['base_commit']}")
             text = (f"Dispatched to {runner.label} on this device{where}: worktree {worktree['path']} "
                     f"on {worktree['branch']}, {where_from}.")
-            branch, commit = worktree['branch'], worktree.get('catch_up') or worktree['tip']
+            branch, commit = worktree['branch'], worktree['tip']
+            if worktree.get('catch_up') or worktree.get('handoff_pending'):
+                branch, commit = on_branch, start_at
+            elif publish_integration:
+                _call_off(cancelled)
+                published, _ = _push(run)
+                if published is False:
+                    worktree['publication_failed'] = True
+                    branch, commit = on_branch or branch, start_at or worktree['previous_tip']
+            elif role == 'work' and start_at and start_at != commit:
+                branch, commit = on_branch, start_at
         tasks.checkpoint(state['id'], text, branch=branch, commit=commit,
                          next_step='The Dispatched session takes the claim over and works the Task.',
                          actor=actor, workspace=workspace)
@@ -827,26 +857,26 @@ def _lost(run: dict, winner: str, started: bool) -> str:
     return detail
 
 
-def _push(run: dict) -> str:
+def _push(run: dict) -> tuple[bool | None, str]:
     """Push a run's Task branch to the remote its base tracks, never with
-    force, as Imprint and not as the session (ADR 0238); what happened, or
-    '' when there is nowhere to push. A failed push tells the person."""
+    force, as Imprint and not as the session (ADR 0238). Return whether
+    it succeeded (None when there is no remote), and a summary."""
     if not run.get('branch'):
-        return ''
+        return None, ''
     folder = folders.resolve(run['project'], run['workspace'])
     if not folder.get('ok'):
-        return ''
+        return None, ''
     remote = git.upstream_remote(folder['path'], run.get('base'))
     if not remote:
-        return ''
+        return None, ''
     try:
         git.push_branch(folder['path'], remote, run['branch'])
     except git.GitError as error:
         tasks.comment(run['task'], f"Imprint could not push {run['branch']} to {remote}: {error}. Other devices "
                       'cannot review or take over this work until the branch is pushed.', to=['user'], actor=SYSTEM,
                       workspace=run['workspace'])
-        return f"could not push {run['branch']} to {remote}"
-    return f"pushed {run['branch']} to {remote}"
+        return False, f"could not push {run['branch']} to {remote}"
+    return True, f"pushed {run['branch']} to {remote}"
 
 
 def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, stopped: bool = False,
@@ -878,12 +908,12 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         outcome, detail = 'stopped', reason or f'ended: {GONE}'
     elif not reason and run['role'] == 'work' and state['status'] == 'review':
         outcome, detail = 'review', 'moved the Task to Review'
-        pushed = _push(run)  # so another device can review it (ADR 0238)
+        _, pushed = _push(run)  # so another device can review it (ADR 0238)
         if pushed:
             detail = f'{detail}; {pushed}'
     elif not reason and run['role'] == 'review' and state['status'] in ('done', 'ready'):
         # A review may have taken in a new base or finished its merge.
-        pushed = _push(run) if run['detail'] == BASE_UPDATED else ''
+        _, pushed = _push(run) if run['detail'] == BASE_UPDATED else (None, '')
         if state['status'] == 'done':
             outcome, detail = 'passed', 'passed the review and moved the Task to Done'
             tasks.comment(task, f"A Dispatched review ({label}) passed this Task: {run['branch']} is ready to merge.",

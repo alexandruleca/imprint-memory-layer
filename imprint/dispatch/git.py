@@ -71,12 +71,17 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             proc.stderr.decode('utf-8', 'replace').strip())
 
 
+def diagnostic(out: str, err: str, fallback: str) -> str:
+    lines = (err or out or fallback).splitlines()
+    return next((line for line in lines if line.startswith(('fatal:', 'error:'))), lines[0])
+
+
 def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> str:
     """git's standard output, stripped; GitError when git is missing, slow or
     fails. ``network``: a fetch or push, which never prompts for credentials."""
     code, out, err = result(path, *args, timeout=timeout, network=network)
     if code:
-        raise GitError((err or out or f'git exited with {code}').splitlines()[0])
+        raise GitError(diagnostic(out, err, f'git exited with {code}'))
     return out
 
 

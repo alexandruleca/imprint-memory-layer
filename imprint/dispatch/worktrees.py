@@ -94,29 +94,26 @@ def _task_branch(folder: dict, task_id: str) -> str | None:
     return next((line for line in listed.splitlines() if line.startswith(prefix)), None)
 
 
-def _merge_base(where: str, base: str, target: str, pending: str) -> str | None:
-    """Take in the base. Return MERGE_HEAD when the session must finish the merge."""
-    if pending:
-        if not git.is_ancestor(where, pending, target):
-            raise git.GitError('The in-progress merge does not come from the Task base')
-        return pending
-    if git.is_ancestor(where, target, 'HEAD'):
-        return None
-    code, out, err = git.result(where, 'merge', '--no-ff', '--no-edit', '-m', f'Merge base {base}', target)
+def _merge(where: str, target: str, message: str) -> str | None:
+    """Merge a commit, returning MERGE_HEAD if Git left conflicts."""
+    code, out, err = git.result(where, 'merge', '--no-ff', '--no-edit', '-m', message, target)
     if code:
         _, conflicts, _ = git.result(where, 'diff', '--name-only', '--diff-filter=U')
         if conflicts and git.run(where, 'rev-parse', '--verify', 'MERGE_HEAD') == target:
             return target
-        raise git.GitError((err or out or f'git merge exited with {code}').splitlines()[0])
+        raise git.GitError(git.diagnostic(out, err, f'git merge exited with {code}'))
     return None
 
 
 def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
             base: str | None = None, target: str | None = None,
-            refresh_error: str | None = None) -> dict:
+            refresh_error: str | None = None, prior_branch: str | None = None,
+            prior_tip: str | None = None) -> dict:
     """Make or reuse the Task's worktree. A continued branch takes in its
     original base before the session starts. ``start`` is the last recorded
-    work, and ``target`` may pin a base already fetched for Blocker checks."""
+    work, and ``target`` may pin a base already fetched for Blocker checks.
+    A prior Task branch and tip seed a new worktree for interactive reviews
+    so it preserves the earlier Task history before integrating ``start``."""
     path = location(folder, task_id)
     base = base or folder.get('branch') or folder['commit']
     existing = next((branch for listed, branch in _worktrees(folder).items() if _same(folder, listed, path)), None)
@@ -137,20 +134,28 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
         if branch:
             git.run(folder['path'], 'worktree', 'add', path, branch)
         else:
-            branch = branch_name(task_id, title)
-            git.run(folder['path'], 'worktree', 'add', '-b', branch, path, start or target)
+            branch = prior_branch or branch_name(task_id, title)
+            git.run(folder['path'], 'worktree', 'add', '-b', branch, path, prior_tip or start or target)
     dirty = bool(git.run(where, 'status', '--porcelain', '--untracked-files=normal'))
     status, pending, _ = git.result(where, 'rev-parse', '--verify', 'MERGE_HEAD')
     pending = pending if status == 0 else ''
-    catch_up = start if start and not git.is_ancestor(where, start, 'HEAD') else None
-    if catch_up and not (dirty or pending):
-        # Another device may have advanced the Task branch since this worktree was last used.
-        git.run(where, 'merge', '--ff-only', catch_up)
-        catch_up = None
     before = git.run(where, 'rev-parse', 'HEAD')
-    deferred = dirty and not pending and not git.is_ancestor(where, target, before)
-    if pending or not (fresh or deferred or catch_up):
-        pending = _merge_base(where, base, target, pending)
+    catch_up = start if start and not git.is_ancestor(where, start, before) else None
+    handoff_pending = pending if pending and pending == catch_up else None
+    if catch_up and not (dirty or pending):
+        if git.is_ancestor(where, before, catch_up):
+            git.run(where, 'merge', '--ff-only', catch_up)
+        else:
+            handoff_pending = _merge(where, catch_up, 'Merge Task handoff')
+        catch_up = None
+    if handoff_pending:
+        pending = catch_up = None
+    elif pending and not git.is_ancestor(where, pending, target):
+        raise git.GitError('The in-progress merge does not come from the Task base')
+    base_missing = not git.is_ancestor(where, target, 'HEAD')
+    deferred = dirty and not (pending or handoff_pending) and base_missing
+    if base_missing and not (fresh or deferred or pending or catch_up or handoff_pending):
+        pending = _merge(where, target, f'Merge base {base}')
     tip = git.run(where, 'rev-parse', 'HEAD')
     join = posixpath.join if folder.get('distro') else os.path.join
     cwd = join(path, *folder['subfolder'].split('/')) if folder.get('subfolder') else path
@@ -159,7 +164,8 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
         git_dir = os.path.normpath(git_dir)  # Windows git answers with forward slashes; clients get the native form
     return {'path': path, 'cwd': cwd, 'branch': branch, 'base': base, 'base_commit': target,
             'tip': tip, 'fresh': fresh, 'git_dir': git_dir, 'created': existing is None,
-            'merge_pending': pending, 'base_merged': before != tip, 'merge_deferred': deferred,
+            'merge_pending': pending, 'handoff_pending': handoff_pending, 'previous_tip': before,
+            'integrated': tip != before and tip != start, 'merge_deferred': deferred,
             'catch_up': catch_up, 'refresh_error': refresh_error}
 
 

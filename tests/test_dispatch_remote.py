@@ -145,6 +145,74 @@ class BaseRefreshTests(RemoteCase):
         self.assertEqual(git.run(str(self.repo), 'rev-parse', 'HEAD'), before)
         self.assertFalse((self.repo / 'base.txt').exists())
 
+    def test_interrupted_runs_leave_a_fetchable_handoff(self):
+        first = self.worked_here()
+        for role in ('review', 'work'):
+            with self.subTest(role=role):
+                target = self.advance(f'{role}.txt', 'from dev')
+                if role == 'work':
+                    tasks.move(self.task, 'ready', actor=tasks.USER)
+                with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+                    run = dispatched.run(self.task, role=role)
+                self.assertEqual(run['outcome'], 'failed')
+                handoff = tasks.handoff(self.task)
+                self.assertEqual(handoff['commit'], git.run(str(self.bare), 'rev-parse', first['branch']))
+                self.assertFalse(git.has_commit(str(self.other), handoff['commit']))
+                git.fetch_branch(str(self.other), 'origin', handoff['branch'])
+                self.assertTrue(git.is_ancestor(str(self.other), target, handoff['commit']))
+
+    def test_failed_integration_push_keeps_the_previous_handoff(self):
+        self.worked_here()
+        first = tasks.handoff(self.task)
+        self.advance('base.txt', 'from dev')
+        with patch.object(git, 'push_branch', side_effect=git.GitError('remote rejected update')):
+            with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+                run = dispatched.run(self.task, role='review')
+        self.assertEqual(run['outcome'], 'failed')
+        self.assertEqual(tasks.handoff(self.task)['commit'], first['commit'])
+        self.assertIn('could not publish', self.recorded()['prompt'])
+
+    def test_second_review_integrates_new_interactive_work(self):
+        self.review_interactive_twice(elsewhere=False)
+
+    def test_second_review_elsewhere_keeps_the_first_reviews_merge(self):
+        self.review_interactive_twice(elsewhere=True)
+
+    def review_interactive_twice(self, *, elsewhere):
+        _git(self.repo, 'branch', 'feature/x')
+        worker = tasks.agent('conversation:interactive', client='codex')
+        for file in ('one.txt', 'two.txt'):
+            _git(self.repo, 'checkout', '-q', 'feature/x')
+            (self.repo / file).write_text(file)
+            _git(self.repo, 'add', file)
+            _git(self.repo, 'commit', '-qm', f'Work on {file}')
+            tip = git.run(str(self.repo), 'rev-parse', 'HEAD')
+            _git(self.repo, 'checkout', '-q', 'dev')
+            tasks.claim(self.task, actor=worker)
+            tasks.checkpoint(self.task, 'Interactive work', branch='feature/x', commit=tip, actor=worker)
+            tasks.move(self.task, 'review', actor=worker)
+            if file == 'one.txt':
+                target = self.advance('base.txt', 'from dev')
+                with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
+                    first = dispatched.run(self.task, role='review')
+                self.assertEqual(first['outcome'], 'returned')
+                merged = tasks.handoff(self.task)['commit']
+
+        if elsewhere:
+            _git(self.repo, 'push', '-q', 'origin', 'feature/x')
+            _git(self.repo, 'worktree', 'remove', '--force', first['worktree'])
+            workspace_policy.add_root(str(self.other))
+            workspace_policy.map_project('shop', str(self.other))
+            _git(self.other, 'config', 'user.name', 'Alex Example')
+            _git(self.other, 'config', 'user.email', 'alex@example.test')
+
+        review = dispatched.run(self.task, role='review')
+        self.assertEqual(review['outcome'], 'passed')
+        head = tasks.handoff(self.task)['commit']
+        self.assertEqual(git.run(str(self.bare), 'rev-parse', review['branch']), head)
+        for commit in (merged, tip, target):
+            self.assertTrue(git.is_ancestor(review['worktree'], commit, head))
+
     def test_review_of_an_untracked_base_does_not_push_via_another_checkout(self):
         _git(self.repo, 'branch', '--unset-upstream', 'dev')
         self.worked_here()

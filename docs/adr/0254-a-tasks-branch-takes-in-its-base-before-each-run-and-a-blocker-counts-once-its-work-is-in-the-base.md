@@ -8,7 +8,7 @@ description: Before every work or review run, Imprint merges the Task's freshly 
 - Amends:
   - [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — Imprint takes in the base and the session may finish that merge
   - [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) — Done Blockers in the same project with checkpoint commits must be in the base
-  - [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) — Imprint also publishes a base update from review so another device can deploy it
+  - [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) — Imprint also publishes automatic integrations before launching the session
 - Related: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy merges a reviewed Task into its base)
 
 ## Context
@@ -25,13 +25,15 @@ A Task's first run makes its branch from the branch checked out in the project's
 1. It fetches the Task's base. That is the branch the Task's first run started from, taken from its remote when it tracks one, else the local branch.
 2. It merges the base into the Task's branch with a merge commit under the repository's git identity, as Deploy does (ADR 0239).
 
-If fetching fails, Imprint logs the failure and uses the cached upstream ref when available. The prompt identifies the fallback. If local edits prevent a clean start, Imprint preserves them and names the deferred base in the prompt. A worker commits the edits before taking in that base. A reviewer returns the Task to Ready for a worker. If the Task branch also advanced on another device, the session preserves its local edits and returns the Task to Ready so Imprint can fast-forward on the next run.
+If fetching fails, Imprint logs the failure and uses the cached upstream ref when available. The prompt identifies the fallback. If local edits prevent a clean start, Imprint preserves them and names the deferred base in the prompt. A worker commits the edits before taking in that base. A reviewer returns the Task to Ready for a worker. If the Task branch also advanced on another device, the session preserves its local edits and returns the Task to Ready so Imprint can integrate the newer checkpoint on the next run.
 
 It never rebases and never forces a push: Task branches are pushed and other devices fetch them (ADR 0238).
 
 **Conflicts.** When the merge conflicts, Imprint leaves it in progress in the worktree and says so in the session's prompt. The session resolves it and commits as part of its work. The built-in `imprint-dispatch` skill allows a Dispatched session this one merge: the base into its own Task branch. Every other merge, and every push, stays forbidden.
 
-When review updates the Task branch, Imprint publishes the updated branch so a Deploy device can fetch the reviewed commit. A reviewer that finishes a conflicted merge checkpoints the resulting commit before it gives its verdict.
+When a newer Handoff has diverged from the Task branch, for example after additional interactive work, Imprint merges it before taking in the base. If that integration conflicts, Imprint names the pending Handoff merge in the prompt. The session may finish the merge Imprint started. It checkpoints the result and returns to Ready if the named base still needs to be merged.
+
+For a Task with a remote, Imprint pushes automatic integration commits before recording them as the run's Handoff. This keeps the checkpoint fetchable even if the client never starts or gives a verdict. If publication fails, Imprint keeps the previous Handoff commit and tells the person. A reviewer returns the Task to Ready when publication fails. A reviewer that finishes a conflicted merge checkpoints the result and Imprint pushes it at the verdict so a Deploy device can fetch it.
 
 **ADR numbers.** A session whose ADR number the base already took renumbers its own record, as the ADR index says ("whoever merges second renumbers"). A reviewer judges numbering on the merged branch.
 
