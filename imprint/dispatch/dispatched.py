@@ -368,7 +368,7 @@ def log_tail(path, limit: int = LOG_TAIL) -> str:
 
 
 GONE = 'the Task was deleted'
-# A Task linked to the run's Task on a paired device before its claim got there (ADR 0248).
+# A Task linked to the run's Task on a paired device before its claim got there (ADR 0250).
 BECAME_FEATURE = 'the Task became a Feature, which is worked through its own Tasks'
 
 
@@ -596,7 +596,7 @@ class Session:
         """Why the session must stop because it no longer holds its claim,
         or because its Task became a Feature while it held it, and whether
         that is a stop rather than a failure; None while it holds a Task or
-        has finished with it (ADRs 0224, 0225, 0248)."""
+        has finished with it (ADRs 0224, 0225, 0250)."""
         from . import claimcheck
         self.checked = time.monotonic()
         task, workspace = self.run['task'], self.run['workspace']

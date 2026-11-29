@@ -90,7 +90,7 @@ class SwitchTests(LoopCase):
         self.assertIsNone(self.dispatcher.dispatch())
 
     def test_a_ready_task_made_a_feature_before_its_tasks_exist_is_not_taken(self):
-        # T-e5zyz: the window between a Feature and its first Task (ADRs 0242, 0248).
+        # T-e5zyz: the window between a Feature and its first Task (ADRs 0242, 0250).
         tasks.edit(self.task, kind='feature')
         made = tasks.create('Checkout', project='shop', kind='feature')['id']
         store.switch('default', True)
