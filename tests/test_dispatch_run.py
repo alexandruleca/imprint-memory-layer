@@ -8,6 +8,7 @@ server would, and then behaves as ``FAKE_MODE`` says.
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -514,27 +515,42 @@ class RunnerTests(unittest.TestCase):
         runners.check([*plain, '-c', 'sandbox_workspace_write.network_access=false'])
         runners.check([*safe, '-c', 'permissions.imprint-dispatch.network.dangerously_allow_all_unix_sockets=false'])
 
-    def test_codex_offers_loopback_on_linux_while_its_proxy_feature_is_live(self):
-        listing = ('memories                     experimental       false\n'
-                   'network_proxy                experimental       false\n')
-        calls = []
+    LISTING = ('memories                     experimental       false\n'
+               'network_proxy                experimental       false\n')
 
-        def call(argv, code=0, output=listing):
-            calls.append(argv)
-            return code, output
+    @staticmethod
+    def codex_at(probe, listing=LISTING, code=0, calls=None):
+        """A ``call`` where Codex runs: ``probe`` answers ``runners.LINUX_PROBE``
+        (an exception to raise, or its output), ``listing`` ``features list``."""
+        def call(argv):
+            if calls is not None:
+                calls.append(argv)
+            if argv[:2] == ['sh', '-c']:
+                if isinstance(probe, Exception):
+                    raise probe
+                return (0, probe) if isinstance(probe, str) else probe
+            return code, listing
+        return call
+
+    def test_codex_offers_loopback_on_linux_while_its_proxy_feature_is_live(self):
+        elf = '/usr/bin/codex\n7f454c46\n'
+        calls = []
+        call = self.codex_at(elf, calls=calls)
         with patch.object(runners, '_linux', return_value=True):
             self.assertEqual(runners.CODEX.offers('/bin/codex', call), {'loopback': True})
-            self.assertEqual(calls, [['/bin/codex', 'features', 'list']])
+            self.assertEqual(calls, [['sh', '-c', runners.LINUX_PROBE, 'sh', '/bin/codex'],
+                                     ['/bin/codex', 'features', 'list']])
             for output in ('network_proxy   stable   true', 'network_proxy   under development   false'):
-                self.assertEqual(runners.CODEX.offers('/bin/codex', lambda argv: (0, output)), {'loopback': True})
+                self.assertEqual(runners.CODEX.offers('/bin/codex', self.codex_at(elf, output)), {'loopback': True})
             for output in ('network_proxy   removed   false', 'memories   experimental   false', '', 'network_proxy'):
                 with self.subTest(output=output):
-                    self.assertEqual(runners.CODEX.offers('/bin/codex', lambda argv: (0, output)), {})
-            self.assertEqual(runners.CODEX.offers('/bin/codex', lambda argv: (2, listing)), {})
+                    self.assertEqual(runners.CODEX.offers('/bin/codex', self.codex_at(elf, output)), {})
+            self.assertEqual(runners.CODEX.offers('/bin/codex', self.codex_at(elf, code=2)), {})
 
             def fails(argv):
                 raise RuntimeError('timed out')
             self.assertEqual(runners.CODEX.offers('/bin/codex', fails), {})
+            self.assertEqual(runners.CODEX.offers('/bin/codex', self.codex_at(RuntimeError('timed out'))), {})
         with patch.object(runners, '_linux', return_value=False):
             calls.clear()
             self.assertEqual(runners.CODEX.offers('C:\\codex.exe', call), {})  # Windows, macOS: never
@@ -542,6 +558,82 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(runners.CODEX.offers('/usr/bin/codex', call, 'Ubuntu-26.04'), {'loopback': True})  # WSL
         for runner in (runners.CLAUDE_CODE, runners.CURSOR):
             self.assertEqual(runner.offers(runner.binary, call), {})
+
+    def test_codex_offers_loopback_only_to_a_linux_program_whatever_its_path_or_place(self):
+        """WSL runs a Windows executable through interop, and a Windows Codex
+        lists the live proxy too, yet the profile on Windows opens all network:
+        only the file that starts, an ELF or Codex's npm launcher under an ELF
+        node, earns the flags (a Codex review's finding, ADR 0260)."""
+        offered = {
+            'an ELF': '/usr/local/bin/codex-x86_64\n7f454c46\n',
+            "Codex's npm launcher under node": ('/usr/lib/node_modules/@openai/codex/bin/codex.js\n23212f75\nnode\n'
+                                                '/usr/bin/node\n7f454c46\n'),
+            'the launcher naming node by its path': '/opt/codex.js\n23212f75\n/usr/bin/nodejs\n/usr/bin/nodejs\n7f454c46\n',
+        }
+        refused = {
+            'a Windows executable WSL would run': '/mnt/c/Users/a/codex.exe\n4d5a9000\n',
+            'a Windows executable under a Linux name': '/home/a/bin/codex\n4d5a7800\n',
+            'a wrapper script, which may start anything': '/home/a/bin/codex\n23212f62\n/bin/sh\n/usr/bin/dash\n7f454c46\n',
+            'the launcher without node': '/opt/codex.js\n23212f75\n',
+            'the launcher under a Windows node': '/opt/codex.js\n23212f75\nnode\n/mnt/c/node/node\n4d5a9000\n',
+            'a script under another program': '/opt/codex\n23212f75\npython3\n/usr/bin/python3.12\n7f454c46\n',
+            'a text file': '/opt/codex\n40656368\n',
+            'an unreadable file': '/opt/codex\n\n',
+            'a missing file': (3, ''),
+            'a relative answer': 'codex\n7f454c46\n',
+            'more than the probe says': '/usr/bin/codex\n7f454c46\nextra\n',
+            'nothing': '',
+            'a probe that cannot run': RuntimeError('wsl.exe could not run in Ubuntu-26.04'),
+        }
+        for linux, where in ((True, None), (False, 'Ubuntu-26.04'), (True, 'Ubuntu-26.04')):
+            with patch.object(runners, '_linux', return_value=linux):
+                for name, probe in offered.items():
+                    with self.subTest(name, where=where):
+                        self.assertEqual(runners.CODEX.offers('/usr/bin/codex', self.codex_at(probe), where),
+                                         {'loopback': True})
+                for name, probe in refused.items():
+                    with self.subTest(name, where=where):
+                        calls = []
+                        self.assertEqual(runners.CODEX.offers('/mnt/c/Users/a/codex.exe',
+                                                              self.codex_at(probe, calls=calls), where), {})
+                        self.assertEqual([argv[0] for argv in calls], ['sh'])  # its features never asked
+
+    @unittest.skipIf(sys.platform == 'win32', 'the probe is a POSIX shell script, run where Codex runs')
+    def test_the_linux_probe_reads_the_file_that_starts(self):
+        true = os.path.realpath(shutil.which('true'))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools, node_dir, linux_node, script_node = (root / name for name in ('tools', 'n1', 'n2', 'n3'))
+            for folder in (tools, node_dir, linux_node, script_node):
+                folder.mkdir()
+            for tool in ('sh', 'od', 'tr', 'readlink'):  # the probe's own commands, and no node
+                (tools / tool).symlink_to(shutil.which(tool))
+            (linux_node / 'node').symlink_to(true)
+            executable(script_node / 'node', '#!/bin/sh\nexec /mnt/c/node/node.exe "$@"\n')
+            (root / 'codex-elf').symlink_to(true)
+            (root / 'link').symlink_to(root / 'codex-elf')
+            (root / 'codex.exe').write_bytes(b'MZ\x90\x00\x03\x00\x00\x00')
+            (root / 'codex.exe').chmod(0o755)
+            (root / 'wrapper').write_text('#!/bin/sh\nexec /mnt/c/Users/a/codex.exe "$@"\n')
+            (root / 'codex.js').write_text('#!/usr/bin/env node\nrequire("child_process");\n')
+            (root / 'codex-s.js').write_text('#!/usr/bin/env -S node --no-warnings\n')
+            (root / 'codex-crlf.js').write_text('#!/usr/bin/env node\r\n', newline='')
+            (root / 'folder').mkdir()
+
+            def where(*paths):
+                path = os.pathsep.join(str(folder) for folder in (*paths, tools))
+                return lambda argv: (lambda done: (done.returncode, done.stdout + done.stderr))(
+                    subprocess.run(argv, capture_output=True, text=True, timeout=30, env={'PATH': path}))
+            for name, paths, expected in (('codex-elf', (), True), ('link', (), True), ('codex.js', (linux_node,), True),
+                                          ('codex.exe', (linux_node,), False), ('wrapper', (linux_node,), False),
+                                          ('codex.js', (), False), ('codex.js', (script_node,), False),
+                                          ('codex-s.js', (linux_node,), False), ('codex-crlf.js', (linux_node,), False),
+                                          ('folder', (), False), ('missing', (), False)):
+                with self.subTest(name, node=paths):
+                    self.assertIs(runners.linux_program(str(root / name), where(*paths)), expected)
+            # The probe's own answer, as linux_program reads it.
+            code, output = where()(['sh', '-c', runners.LINUX_PROBE, 'sh', str(root / 'link')])
+            self.assertEqual((code, output.splitlines()), (0, [true, runners.ELF]))
 
     def test_codex_gets_its_git_folder_as_one_toml_string_whatever_the_path(self):
         for git_dir in ("/home/o'brien/repo/.git", 'C:\\Users\\a "b"\\repo\\.git', '/tmp/ünï/😀/.git'):

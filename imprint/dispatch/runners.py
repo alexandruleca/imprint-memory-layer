@@ -182,6 +182,46 @@ def live_feature(listing: str, name: str) -> bool:
     return False
 
 
+# What a binary is, asked where it runs (ADR 0260): the file it names with its
+# links followed, and that file's first four bytes in hex; for a "#!" script,
+# also the one program its first line names (through env, on PATH), that
+# program's file and its first four bytes. Errors stay silent: an answer
+# other than these lines is no.
+LINUX_PROBE = ('exec 2>/dev/null; magic() { od -An -N4 -tx1 "$1" | tr -dc 0-9a-f; }; '
+               'real=$(readlink -f -- "$1") && [ -f "$real" ] || exit 3; '
+               'head=$(magic "$real"); printf \'%s\\n\' "$real" "$head"; '
+               'case $head in 2321*) ;; *) exit 0;; esac; '
+               'IFS= read -r line < "$real"; set -f; set -- ${line#??}; set +f; '
+               '[ "${1##*/}" = env ] && shift; [ $# -eq 1 ] || exit 0; '
+               'case $1 in /*) found=$1;; *) found=$(command -v "$1") || exit 0;; esac; '
+               'inner=$(readlink -f -- "$found") && [ -f "$inner" ] || exit 0; '
+               'printf \'%s\\n\' "$1" "$inner" "$(magic "$inner")"')
+ELF = '7f454c46'
+# Codex's npm launcher (bin/codex.js) starts the build for the platform its
+# node runs on: under a Linux node, the Linux one.
+CODEX_LAUNCHERS = ('node', 'nodejs')
+
+
+def linux_program(binary: str, call) -> bool:
+    """Whether ``binary`` starts a Linux program where ``call`` runs commands
+    (ADR 0260): its file, links followed, is an ELF executable, or a script
+    whose ``#!`` line names node alone and that node's file is one (Codex's
+    npm launcher). A Windows executable, which WSL runs through interop, any
+    other script (a wrapper may start anything), a file the probe cannot read
+    and an answer that is not the probe's are no."""
+    try:
+        code, output = call(['sh', '-c', LINUX_PROBE, 'sh', binary])
+    except (OSError, RuntimeError, ValueError):
+        return False
+    lines = str(output).splitlines()
+    if code != 0 or not lines or not lines[0].startswith('/'):
+        return False
+    if lines[1:] == [ELF]:
+        return True
+    return (len(lines) == 5 and lines[1].startswith('2321') and lines[2].rpartition('/')[2] in CODEX_LAUNCHERS
+            and lines[3].startswith('/') and lines[4] == ELF)
+
+
 class Codex(Runner):
     def argv(self, binary: str, context: dict) -> list[str]:
         # The prompt goes in on stdin. --approve-for-me runs commands in the
@@ -195,10 +235,12 @@ class Codex(Runner):
                 '--output-last-message', context['last_message']]
 
     def offers(self, binary: str, call, where: str | None = None) -> dict:
-        # Linux only (WSL included): on Windows its sandbox already reaches
-        # loopback, the device's services too, and the profile there opens all
-        # network; on macOS it was never tried (ADR 0260).
-        if not (where or _linux()):
+        # A Linux program on Linux only (WSL included): on Windows its sandbox
+        # already reaches loopback, the device's services too, and the profile
+        # there opens all network; WSL runs a Windows Codex through interop, so
+        # neither the place nor the path proves a Linux one, only the file that
+        # starts does; on macOS it was never tried (ADR 0260).
+        if not (where or _linux()) or not linux_program(binary, call):
             return {}
         try:
             code, listing = call([binary, 'features', 'list'])

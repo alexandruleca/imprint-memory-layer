@@ -7,6 +7,7 @@ import sys
 import textwrap
 import tomllib
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -209,9 +210,13 @@ class CodexRunTests(ClientsCase):
         run = dispatched.run(self.task)
         self.assertEqual(run['client'], 'codex')
 
-    def _run_argv(self, *, linux, features=None, task=None):
+    def _run_argv(self, *, linux, features=None, task=None, program=True):
+        # The fake Codex, a Python script, stands in for a Linux build unless
+        # ``program`` is None: then the probe of the file that starts decides.
         clients._cache.clear()
-        with patch.object(runners, '_linux', return_value=linux), \
+        linux_program = (patch.object(runners, 'linux_program', return_value=program) if program is not None
+                         else nullcontext())
+        with patch.object(runners, '_linux', return_value=linux), linux_program, \
              patch.dict(os.environ, {'FAKE_FEATURES': features} if features is not None else {}):
             run = dispatched.run(task or self.task, client='codex')
         self.assertEqual(run['outcome'], 'review', run)
@@ -225,13 +230,25 @@ class CodexRunTests(ClientsCase):
         runners.check(['codex', *argv])  # the command line the run used passes the check
 
     def test_codex_keeps_loopback_shut_off_linux_or_once_its_proxy_feature_is_gone(self):
-        for linux, features in ((False, None), (True, 'network_proxy   removed   false'), (True, 'memories  stable  true')):
-            with self.subTest(linux=linux, features=features):
-                task = tasks.create(f'Add a done file ({linux}, {features})', project='shop', status='ready',
-                                    acceptance=['done.txt exists'])['id']
-                argv = self._run_argv(linux=linux, features=features, task=task)
+        for linux, features, program in ((False, None, True), (True, 'network_proxy   removed   false', True),
+                                         (True, 'memories  stable  true', True), (True, None, False)):
+            with self.subTest(linux=linux, features=features, program=program):
+                task = tasks.create(f'Add a done file ({linux}, {features}, {program})', project='shop',
+                                    status='ready', acceptance=['done.txt exists'])['id']
+                argv = self._run_argv(linux=linux, features=features, task=task, program=program)
                 self.assertNotIn('--enable', argv)
                 self.assertFalse([arg for arg in argv if 'network' in arg or 'permissions' in arg], argv)
+
+    @unittest.skipIf(sys.platform == 'win32', 'the probe is a POSIX shell script, run where Codex runs')
+    def test_a_codex_that_is_not_a_linux_program_gets_no_network_profile(self):
+        """A Codex whose proxy is live, started through a file that is no
+        Linux program, here a script that could start a Windows Codex through
+        WSL's interop, is asked by the real probe and gets no profile, which
+        on Windows opens all network (a Codex review's finding, ADR 0260)."""
+        self.assertTrue(runners.live_feature(CODEX_FEATURES, runners.CODEX_PROXY))
+        argv = self._run_argv(linux=True, program=None)
+        self.assertNotIn('--enable', argv)
+        self.assertFalse([arg for arg in argv if 'network' in arg or 'permissions' in arg], argv)
 
     def test_a_codex_replaced_since_its_hourly_check_is_asked_again_as_it_starts(self):
         """The hourly check saw a Codex whose proxy is live; by the run, the
@@ -246,7 +263,8 @@ class CodexRunTests(ClientsCase):
                 self.write_codex(CODEX_HELP)  # a fresh check, of a Codex whose proxy is live
                 task = tasks.create(f'Add a done file ({how})', project='shop', status='ready',
                                     acceptance=['done.txt exists'])['id']
-                with patch.object(runners, '_linux', return_value=True):
+                with patch.object(runners, '_linux', return_value=True), \
+                     patch.object(runners, 'linux_program', return_value=True):  # it stands in for a Linux build
                     codex = next(c for c in clients.detected() if c['client'] == 'codex')
                     self.assertTrue(codex['available'], codex)
                     command = executable(path, FAKE_CODEX.format(python=sys.executable, repo=str(REPO),
