@@ -420,6 +420,13 @@ def log_tail(path, limit: int = LOG_TAIL) -> str:
 
 
 GONE = 'the Task was deleted'
+# A Task linked to the run's Task on a paired device before its claim got there (ADR 0250).
+BECAME_FEATURE = 'the Task became a Feature, which is worked through its own Tasks'
+
+
+def _a_feature(task: str, workspace: str) -> bool:
+    """Whether the run's Task is a Feature now (ADR 0242)."""
+    return (_state_or_none(task, workspace) or {}).get('kind') == 'feature'
 
 
 def _state_or_none(task: str, workspace: str) -> dict | None:
@@ -545,6 +552,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         # The claim must reach the paired devices before the client starts (ADR 0224).
         from . import claimcheck
         verdict, who = claimcheck.confirm(state['id'], workspace, session_of(run_id), claimed_at, on_wait=waiting)
+        if verdict == claimcheck.HELD and _a_feature(state['id'], workspace):
+            verdict, who = claimcheck.ENDED, BECAME_FEATURE  # the exchange brought a Task of its own
         if verdict == claimcheck.LOST:
             finish(run_id, None, lost=who, started=False)
             raise ClaimLost(f"{state['id']} was claimed first by {who}: no session started")
@@ -641,12 +650,14 @@ class Session:
 
     def _claim_ended(self) -> tuple[str, bool] | None:
         """Why the session must stop because it no longer holds its claim,
-        and whether that is a stop rather than a failure; None while it
-        holds it or has finished with it (ADRs 0224, 0225)."""
+        or because its Task became a Feature while it held it, and whether
+        that is a stop rather than a failure; None while it holds a Task or
+        has finished with it (ADRs 0224, 0225, 0250)."""
         from . import claimcheck
         self.checked = time.monotonic()
         task, workspace = self.run['task'], self.run['workspace']
-        if _state_or_none(task, workspace) is None:
+        state = _state_or_none(task, workspace)
+        if state is None:
             return f'was stopped: {GONE}', True
         verdict, who = claimcheck.standing(task, workspace, session_of(self.run['id']))
         if verdict == claimcheck.LOST:
@@ -658,6 +669,8 @@ class Session:
             return 'released its claim without finishing and was stopped', False
         if verdict == claimcheck.ENDED:
             return f'was stopped: {who}', True
+        if verdict == claimcheck.HELD and state.get('kind') == 'feature':
+            return f'was stopped: {BECAME_FEATURE}', True  # a stop, not a failure: its claim is released
         return None
 
 
@@ -797,6 +810,10 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     if run.get('stop_reason'):
         reason, stopped = run['stop_reason'], True
     state = _state_or_none(task, workspace)
+    if state is not None and state.get('kind') == 'feature' and not stopped:
+        # A Feature's status follows its Tasks (ADR 0242), never the run's decision: a run that ended before
+        # its next check, at its time limit or unwatched once its Task became one is stopped too (ADR 0250).
+        reason, stopped = f'was stopped: {BECAME_FEATURE}', True
     label = runners.RUNNERS[run['client']].label if run['client'] in runners.RUNNERS else run['client']
     if state is None:
         # Nothing to release or comment on; cleanup removes its worktree, keeping the branch.
