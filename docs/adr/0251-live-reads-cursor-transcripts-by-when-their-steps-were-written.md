@@ -28,6 +28,11 @@ Cursor passes its Imprint server no conversation id ([ADR 0235](0235-cursor-cli-
 
 The `Shell` step was written 21.5 s after the prompt, after the 20 s command had run. Cursor writes a step, its text and its tool calls, only once the step's tools have run. It never writes tool results, times, the model or usage. Every Cursor transcript on this device (two) has this shape.
 
+**Two more real runs (2026-11-29), with this record's code serving Imprint.** Each was an interactive Cursor CLI 2026.11.22 session in WSL, in a throwaway project whose `.cursor/mcp.json` started Imprint from the branch with a throwaway data folder. They showed:
+- **A probe process first.** Cursor started the Imprint server once for 0.2 s, before the workspace was trusted, and then again for the session. The probe made no call. With the first version of the matching, the probe was nearer the first prompt and took the transcript, so the running session showed none.
+- **MCP calls under other names.** Cursor writes a call to an MCP server's tool as `CallDynamicTool` with `namespace` (`imprint`), `toolName` and `arguments`, and its tool discovery as `GetDynamicTools`.
+- **No project hooks.** The project's `.cursor/hooks.json` (sessionStart and stop) did not run.
+
 ## Decision
 
 Live reads Cursor sessions from their transcripts ([`hook_entry.py`](../../imprint/hook_entry.py), [`agents_live.py`](../../imprint/agents_live.py), [`live_transcripts.py`](../../imprint/live_transcripts.py)).
@@ -38,8 +43,10 @@ Live reads Cursor sessions from their transcripts ([`hook_entry.py`](../../impri
    - **The folder, only without a record.** A session paired with no record takes the transcript in its folder whose first prompt's `<timestamp>` is nearest its start (no earlier than 5 minutes before it). It never takes a transcript of a conversation the hook recorded or another session holds. A first prompt still being written is read again once whole.
 
    A Cursor session waits for the person's first prompt, so neither step has an upper bound in time, unlike Codex's 5 minutes. A WSL folder is looked up in the distribution's home, as for Claude Code.
+
+   A process that ended within 10 seconds of its start without a call is Cursor listing Imprint's tools, and takes no transcript. Live leaves out every Cursor session that has ended: it has no tokens to count for today, and it must not hold the running session's transcript.
 3. **Cursor's records are timed by when they were written.** Each record read is timed by the file's last write, which is no later than the read. A user record's `<timestamp>` gives the turn's start where it parses (to the minute). A Cursor card's times stay between its session's start and now, so a resumed conversation shows no earlier time.
-4. **What a card shows.** A user record starts a turn and `turn_ended` ends it. A step's tool calls are finished when read: the card shows **Thinking** while a turn runs, with the step's calls among its last actions, labelled by the existing rules (`Shell` as Running, Testing or Building; `Read` and `Grep` as Reading code; `StrReplace`, `Delete` and `EditNotebook` as Editing). After `turn_ended` it shows **Waiting for you** for 15 minutes, then Idle, and `/api/agents/waiting` counts it. A turn that ends on a question needs your answer ([ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)).
+4. **What a card shows.** A user record starts a turn and `turn_ended` ends it. A step's tool calls are finished when read: the card shows **Thinking** while a turn runs, with the step's calls among its last actions, labelled by the existing rules (`Shell` as Running, Testing or Building; `Read` and `Grep` as Reading code; `StrReplace`, `Delete` and `EditNotebook` as Editing; `CallDynamicTool` as the server's tool, `mcp__<namespace>__<toolName>`, so Imprint's read as Searching Imprint, Updating the Board and so on; `GetDynamicTools` as Loading tools). After `turn_ended` it shows **Waiting for you** for 15 minutes, then Idle, and `/api/agents/waiting` counts it. A turn that ends on a question needs your answer ([ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)).
 5. **No model and no tokens.** Cursor cards show neither, History keeps no totals for a finished Cursor session, and today's per-client totals leave Cursor out. The hook payloads' `model` and stop's token counts are not taken.
 6. **History** links a finished Cursor session's learned conversation (`conversation/<first 8 characters of its id>`) and does not look for its transcript again.
 
@@ -57,7 +64,7 @@ Cursor's conversation panel ([ADR 0244](0244-an-agents-whole-conversation-shows-
 
 - A Cursor command waiting for approval, or a long one, shows as Thinking: its step is not written yet. The "may be waiting for your permission" rule never fires for Cursor.
 - Times are as good as the file's last write. A first read of a long transcript times every earlier record by that write.
-- The hook records every Cursor conversation, Imprint's MCP server or not, so the folder fallback leaves them all alone. It matters only where the hook did not run. There, two sessions of one folder whose first prompts come in the opposite order to their starts can still swap, and a Cursor run without Imprint's server there can have its conversation taken by an idle Imprint session.
+- Where Imprint's hooks are installed in `~/.cursor/hooks.json` ([ADR 0236](0236-cursor-gets-imprints-hooks-wherever-it-runs-and-one-hook-answers-each-event.md)), the hook records every Cursor conversation, Imprint's MCP server or not, so the folder fallback leaves them all alone. It matters only where the hook did not run. There, two sessions of one folder whose first prompts come in the opposite order to their starts can still swap, and a Cursor run without Imprint's server there can have its conversation taken by an idle Imprint session.
 - A session whose own record is missing can be paired, while it has no transcript, with a later session's record, until that session's server connects and is nearer. A pair becomes a match only once the transcript exists, which is after that server has started.
 - A conversation resumed with `--resume` began before the session, so the folder fallback skips it. The hook's record matches it only when its first record falls within the 5 minutes before the session.
 
@@ -66,15 +73,18 @@ Cursor's conversation panel ([ADR 0244](0244-an-agents-whole-conversation-shows-
 - Cursor writes times, tool results, the model or usage in its transcripts: read them instead.
 - Cursor writes a tool call before the tool runs: show it in flight until the next record.
 - Cursor passes its MCP servers a conversation id: match by it.
+- Cursor renames `CallDynamicTool` or its fields, or its probe process makes calls or lives longer than 10 seconds: update the labels or the probe rule.
 - Cursor moves its transcripts out of `~/.cursor/projects/<folder>/agent-transcripts/`, or changes the `<timestamp>` format.
 
 ## Validation
 
-- Real run: above. The live checks were done on WSL with the worktree's code, not against the Windows runtime. Native Linux, macOS and Windows were not run.
+- Real runs: above. The second showed, from `agents_live.live()` while the session ran: one card with client `cursor`, its folder, project `shop`, its Board name and the Task it claimed (role working), `transcript` true and Thinking during the turn; then Waiting for you after `turn_ended`, `model` and `tokens` null, its actions as Updating the Board and Loading tools, and `waiting()` counting it. The session found its own new transcript beside the folder's older one. These ran in WSL against the branch's own server, as native Linux; the hook's record was not exercised, since the project hooks did not run.
+- Not run: a session in WSL against the Windows runtime, which needs the branch installed there and `imprint connect cursor` inside WSL; macOS; native Windows.
 - Tests in [`test_agents_live.py`](../../tests/test_agents_live.py):
   - the parser: prompt time, a turn's start, steps finished when read, `turn_ended`, no timestamps, a half-written line;
   - the hook's record at sessionStart with a null path and at stop;
   - one-to-one matching of two sessions in one folder through the hook, and the folder fallback, with a WSL folder;
   - the review's swap: an earlier session that first prompts as a later one starts keeps its transcript, and the later one gets its own once written;
   - the folder fallback leaving a conversation the hook recorded alone, and a first prompt read again once written whole. These three tests fail on the first implementation and pass now;
+  - the probe process taking no transcript, and `CallDynamicTool`/`GetDynamicTools` labels;
   - the waiting count, a resumed conversation's times, and History.

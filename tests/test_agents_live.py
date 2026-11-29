@@ -305,6 +305,18 @@ class CursorStateTests(unittest.TestCase):
         status, doing = agents_live.activity(state, {'started_at': t}, t + 10)
         self.assertEqual((status, doing['question']), ('needs_answer', 'Shall I push it?'))
 
+    def test_cursor_mcp_calls_read_as_the_servers_tools(self):
+        # As a real run wrote them: discovery, then CallDynamicTool with the server, tool and arguments.
+        t = 1_800_000_000.0
+        call = lambda namespace, tool, arguments: ('CallDynamicTool', {'namespace': namespace, 'toolName': tool,  # noqa: E731
+                                                                       'mcpDetails': {'description': 'x'}, 'arguments': arguments})
+        state = fold([cursor_prompt('Go', t), cursor_step(('GetDynamicTools', {'namespace': 'imprint'})),
+                      cursor_step(call('imprint', 'search', {'query': 'auth'}), call('imprint', 'task_edit', {'action': 'claim'}),
+                                  call('github', 'list_prs', {}))], 'cursor', read_at=t + 9)
+        self.assertEqual([(a['label'], a['detail']) for a in state.actions(t + 10)],
+                         [('Using github', 'list_prs'), ('Updating the Board', 'task_edit'), ('Searching Imprint', 'search')])
+        self.assertEqual(lt.classify('GetDynamicTools', {'namespace': 'imprint'})['label'], 'Loading tools')
+
     def test_cursor_tools_get_the_existing_labels(self):
         self.assertEqual(lt.classify('Shell', {'command': 'pytest -q'})['label'], 'Testing')
         self.assertEqual(lt.classify('Read', {'path': '/w/a.py'})['kind'], 'reading')
@@ -586,6 +598,23 @@ class LiveTests(LiveCase):
         with patch.object(agents_live, '_runs', return_value=[]):
             agents_live.live(now)
         self.assertEqual(agents_live._found, {sid: str(mine)})
+
+    def test_the_process_cursor_starts_only_to_list_tools_takes_no_transcript(self):
+        # A real run: Cursor started its Imprint server for 0.2 s, then again for the session.
+        now = float(int(time.time()))
+        folder = '/home/alex/code/shop'
+        t = now - 300
+        t -= t % 60  # the first prompt, to the minute, falls on the probe's start
+        probe = self.session('Cursor', folder, started=t + 1)
+        aa._write('UPDATE agent_sessions SET ended_at = ?, last_seen = ? WHERE id = ?', (t + 1.2, t + 1.1, probe))
+        sid = self.session('Cursor', folder, started=t + 9)
+        path = self.cursor_transcript('home-alex-code-shop', 'c-mine', [cursor_prompt('Mine', t + 30)])
+        os.utime(path, (t + 40, t + 40))
+        with patch.object(agents_live, '_runs', return_value=[]):
+            [agent] = agents_live.live(now)['agents']
+        self.assertEqual((agent['id'], agent['transcript'], agents_live._found), (sid, True, {sid: str(path)}))
+        self.assertIsNone(agents_live._resolve([dict(aa.connected_sessions(seen_since=0)[-1], board_session=f'process:{probe}')],
+                                               {}, [], now).get(probe))  # nor in History
 
     def test_a_cursor_first_prompt_still_being_written_is_read_again_once_whole(self):
         now = float(int(time.time()))

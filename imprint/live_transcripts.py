@@ -56,7 +56,7 @@ _SEARCH_TOOLS = {'search', 'recall', 'get_memory', 'neighbors', 'file_chunks', '
 _BOARD_TOOLS = {'tasks', 'task_edit'}
 _SAVE_TOOLS = {'store', 'ingest_url', 'ingest_content', 'kg_edit', 'skill_edit', 'delete', 'purge_sources'}
 # Claude Code's own tools that are neither code nor shell, by what they do.
-_NAMED_TOOLS = {'TodoWrite': 'Planning', 'SendMessage': 'Messaging a session', 'ToolSearch': 'Loading tools',
+_NAMED_TOOLS = {'TodoWrite': 'Planning', 'SendMessage': 'Messaging a session', 'ToolSearch': 'Loading tools', 'GetDynamicTools': 'Loading tools',
                 'Skill': 'Loading a skill', 'ScheduleWakeup': 'Scheduling', 'Monitor': 'Watching a command'}
 # Cursor's names are Shell, Read and Grep (seen in its transcripts, ADR 0251),
 # and StrReplace, Delete and EditNotebook, which its hooks document.
@@ -181,6 +181,18 @@ def prompt_time(text: str | None) -> float | None:
                         int(minute), tzinfo=timezone(offset)).timestamp()
     except (KeyError, ValueError, OverflowError):
         return None
+
+
+def _cursor_tool(block: dict) -> tuple[str, object]:
+    """A Cursor tool call's name and input as the rules read them: Cursor
+    writes an MCP server's tool as ``CallDynamicTool`` with its ``namespace``,
+    ``toolName`` and ``arguments`` (seen in a real run, ADR 0251), which reads
+    as ``mcp__<namespace>__<toolName>``."""
+    name, payload = str(block.get('name') or ''), block.get('input')
+    if name == 'CallDynamicTool' and isinstance(payload, dict) and payload.get('toolName'):
+        server = re.sub(r'\W', '_', str(payload.get('namespace') or 'mcp'))
+        return f"mcp__{server}__{re.sub(r'[^\w-]', '_', str(payload['toolName']))}", payload.get('arguments')
+    return name, payload
 
 
 def _day(at: float | None) -> str:
@@ -375,8 +387,8 @@ class State:
                 if not isinstance(block, dict):
                     continue
                 if block.get('type') == 'tool_use':
-                    name = str(block.get('name') or '')
-                    self.done.append({**classify(name, block.get('input')), 'tool': name, 'at': at, 'finished_at': at})
+                    name, payload = _cursor_tool(block)
+                    self.done.append({**classify(name, payload), 'tool': name, 'at': at, 'finished_at': at})
                 elif block.get('type') == 'text' and str(block.get('text') or '').strip():
                     self.last_text = str(block['text'])
             if not self.turn_running:

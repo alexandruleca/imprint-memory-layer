@@ -33,6 +33,7 @@ RECENT_CALL = 60.0        # an Imprint call this recent is what a session withou
 LONG_TOOL = 60.0          # a tool call without a result this long may be waiting for approval
 MATCH = 300.0             # a transcript's first record comes within this many seconds of its Imprint server's start
 RESCAN = 30.0             # a session without a transcript is looked for again after this long
+PROBE = 10.0              # Cursor starts its Imprint server once to list its tools and stops it within a second
 _FOLDER = re.compile(r'[^A-Za-z0-9]')
 _projects: dict[str, str] = {}
 _found: dict[str, str] = {}        # session id → its transcript
@@ -249,7 +250,13 @@ def _match_cursor(sessions: list[dict], hooks: list[dict], found: dict[str, str]
        until then the session has no transcript and no other.
     2. Only a session paired with no record takes a transcript of its folder
        by its first prompt's time, and never one of a conversation the hook
-       recorded, whose session is matched by that record."""
+       recorded, whose session is matched by that record.
+
+    A process Cursor started only to list Imprint's tools, which ended
+    within :data:`PROBE` seconds without a call, takes none."""
+    # Cursor first starts its Imprint server only to list its tools: a
+    # process that ended within seconds without a call is no session.
+    sessions = [s for s in sessions if not (s.get('ended_at') and s['ended_at'] - s['started_at'] < PROBE and not s.get('calls'))]
     rows = {t['conversation']: t for t in hooks if t.get('client') == 'cursor' and t.get('conversation')}
     held = {_stem(path) for path in (*taken, *_found.values())}  # conversations other sessions have
     options = sorted((abs(t['recorded_at'] - s['started_at']), s['id'], conversation)
@@ -443,7 +450,9 @@ def live(now: float | None = None) -> dict:
         key = session.get('board_session') or session['id']
         if key not in newest or session['last_seen'] > newest[key]['last_seen']:
             newest[key] = session
-    sessions = list(newest.values())
+    # An ended Cursor session counts no tokens today (ADR 0251), and must not
+    # keep a transcript from the running session of the same conversation.
+    sessions = [s for s in newest.values() if s['connected'] or _client(s.get('client')) not in TOKENLESS]
     ids = {s['id'] for s in sessions}
     for cache in (_found, _looked):
         for key in [k for k in cache if k not in ids]:
