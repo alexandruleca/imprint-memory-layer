@@ -103,7 +103,7 @@ def remember_transcript(payload):
 
     Cursor names no transcript at sessionStart: its conversation is recorded
     then without one, so the record's time is the session's start, and its
-    first stop names the path (ADR 0250)."""
+    first stop names the path (ADR 0251)."""
     try:
         session = payload.get('session_id') or payload.get('conversation_id')
         transcript = payload.get('transcript_path')

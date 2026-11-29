@@ -15,7 +15,7 @@ the reply's usage, so tokens are counted once per message id. Codex reports
 running totals in ``token_count`` events, with the model's context window
 and its rate-limit use. Cursor writes a step, its text and tool calls, only
 once the step's tools have run, and records no time, result, model or usage
-(ADR 0250): its records are timed by when they were read, its tool calls
+(ADR 0251): its records are timed by when they were read, its tool calls
 are finished when read, and it has no tokens.
 """
 
@@ -58,7 +58,7 @@ _SAVE_TOOLS = {'store', 'ingest_url', 'ingest_content', 'kg_edit', 'skill_edit',
 # Claude Code's own tools that are neither code nor shell, by what they do.
 _NAMED_TOOLS = {'TodoWrite': 'Planning', 'SendMessage': 'Messaging a session', 'ToolSearch': 'Loading tools',
                 'Skill': 'Loading a skill', 'ScheduleWakeup': 'Scheduling', 'Monitor': 'Watching a command'}
-# Cursor's names are Shell, Read and Grep (seen in its transcripts, ADR 0250),
+# Cursor's names are Shell, Read and Grep (seen in its transcripts, ADR 0251),
 # and StrReplace, Delete and EditNotebook, which its hooks document.
 _EDIT_TOOLS = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'StrReplace', 'Delete', 'EditNotebook'}
 _READ_TOOLS = {'Read', 'Grep', 'Glob', 'LS', 'NotebookRead'}
@@ -353,7 +353,7 @@ class State:
         """A user record starts a turn, at the time its ``<timestamp>`` gives
         where it parses, and ``turn_ended`` ends it. Cursor writes a step once
         its tools have run and never writes their results, so each tool call
-        is finished when read (ADR 0250)."""
+        is finished when read (ADR 0251)."""
         if record.get('type') == 'turn_ended':
             self.pending.clear()
             self._turn(False, at)
@@ -464,7 +464,7 @@ class Tail:
             return self.state
         size = stat.st_size
         # A record without a time of its own (Cursor's) is timed by its file's
-        # last write, which is no later than this read (ADR 0250).
+        # last write, which is no later than this read (ADR 0251).
         read_at = min(stat.st_mtime, time.time())
         if size < self.offset:
             self.offset, self.state = 0, State(self.client)

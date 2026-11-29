@@ -264,7 +264,7 @@ def lt_long():
 
 class CursorStateTests(unittest.TestCase):
     """Cursor writes a step once its tools have run, with no time, result,
-    model or usage (ADR 0250)."""
+    model or usage (ADR 0251)."""
 
     def test_its_prompt_time_parses_to_the_minute_with_its_offset(self):
         from datetime import datetime, timezone
@@ -537,6 +537,72 @@ class LiveTests(LiveCase):
         self.assertEqual(agents_live._found, {early: str(early_path), late: str(late_path)})
         self.assertEqual([(a['id'], a['client']) for a in found['agents']], [(early, 'cursor')])
         self.assertIsNone(agents_live.transcript_for(early))  # its conversation panel waits for T-nyctm
+
+    def cursor_start(self, conversation, folder, at, path=None):
+        """The hook's record of a Cursor conversation's sessionStart (no path yet), or of its stop."""
+        from imprint import hook_entry
+        hook_entry.remember_transcript({'session_id': conversation, 'conversation_id': conversation, 'cursor_version': '2026.11.22',
+                                        'hook_event_name': 'stop' if path else 'sessionStart', 'workspace_roots': [folder],
+                                        'transcript_path': str(path) if path else None})
+        aa._write('UPDATE agent_transcripts SET recorded_at = ? WHERE conversation = ?', (at, conversation))
+
+    def test_an_earlier_cursor_session_that_prompts_after_a_later_one_started_keeps_its_own_transcript(self):
+        # The review's case: A's first prompt comes as B starts, B's transcript is not written yet.
+        now = float(int(time.time()))
+        folder = '/home/alex/code/shop'
+        t = now - 600
+        t -= (t + 120) % 60  # A's prompt, to the minute, falls on B's start
+        a = self.session('Cursor', folder, started=t)
+        b = self.session('Cursor', folder, started=t + 120)
+        self.cursor_start('c-a', folder, t + 5)
+        self.cursor_start('c-b', folder, t + 119)
+        a_path = self.cursor_transcript('home-alex-code-shop', 'c-a', [cursor_prompt('A first', t + 120)])
+        os.utime(a_path, (t + 125, t + 125))
+        with patch.object(agents_live, '_runs', return_value=[]):
+            agents = {x['id']: x for x in agents_live.live(now)['agents']}
+        self.assertEqual(agents_live._found, {a: str(a_path)})
+        self.assertEqual((agents[a]['transcript'], agents[b]['transcript']), (True, False))
+        b_path = self.cursor_transcript('home-alex-code-shop', 'c-b', [cursor_prompt('B first', t + 200), cursor_step(text='ok'), CURSOR_END])
+        os.utime(b_path, (t + 210, t + 210))
+        self.cursor_start('c-b', folder, t + 119, path=b_path)  # its stop names the path
+        agents_live._looked.clear()
+        with patch.object(agents_live, '_runs', return_value=[]):
+            agents_live.live(now)
+        self.assertEqual(agents_live._found, {a: str(a_path), b: str(b_path)})
+
+    def test_a_cursor_session_without_a_hook_record_leaves_the_conversations_the_hook_recorded(self):
+        now = float(int(time.time()))
+        folder = '/home/alex/code/shop'
+        sid = self.session('Cursor', folder, started=now - 300)
+        self.cursor_start('c-other', folder, now - 3600)  # another Cursor run in the folder, without Imprint's server
+        other = self.cursor_transcript('home-alex-code-shop', 'c-other', [cursor_prompt('Theirs', now - 290)])
+        os.utime(other, (now - 280, now - 280))
+        with patch.object(agents_live, '_runs', return_value=[]):
+            [agent] = agents_live.live(now)['agents']
+        self.assertEqual((agent['transcript'], agents_live._found), (False, {}))
+        mine = self.cursor_transcript('home-alex-code-shop', 'c-mine', [cursor_prompt('Mine', now - 200)])
+        os.utime(mine, (now - 190, now - 190))
+        agents_live._looked.clear()
+        with patch.object(agents_live, '_runs', return_value=[]):
+            agents_live.live(now)
+        self.assertEqual(agents_live._found, {sid: str(mine)})
+
+    def test_a_cursor_first_prompt_still_being_written_is_read_again_once_whole(self):
+        now = float(int(time.time()))
+        sid = self.session('Cursor', '/home/alex/code/shop', started=now - 300)
+        path = self.home / '.cursor' / 'projects' / 'home-alex-code-shop' / 'agent-transcripts' / 'c-mine' / 'c-mine.jsonl'
+        path.parent.mkdir(parents=True)
+        line = json.dumps(cursor_prompt('Mine', now - 240))
+        path.write_text(line[:40], encoding='utf-8')
+        with patch.object(agents_live, '_runs', return_value=[]):
+            [agent] = agents_live.live(now)['agents']
+        self.assertEqual((agent['transcript'], agents_live._cursor_first(str(path))), (False, None))
+        path.write_text(line + '\n', encoding='utf-8')
+        agents_live._looked.clear()
+        with patch.object(agents_live, '_runs', return_value=[]):
+            [agent] = agents_live.live(now)['agents']
+        self.assertEqual((agent['transcript'], agents_live._found), (True, {sid: str(path)}))
+        self.assertEqual(agents_live._cursor_first(str(path)), (now - 240) - (now - 240) % 60)
 
     def test_a_cursor_session_without_a_hook_record_takes_its_folders_transcript_by_first_prompt(self):
         now = float(int(time.time()))
