@@ -8,6 +8,7 @@ distribution instead, on the folder's Linux path, as ingest already does
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -75,7 +76,7 @@ def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) 
     fails. ``network``: a fetch or push, which never prompts for credentials."""
     code, out, err = result(path, *args, timeout=timeout, network=network)
     if code:
-        raise GitError((err or f'git exited with {code}').splitlines()[-1])
+        raise GitError((err or out or f'git exited with {code}').splitlines()[0])
     return out
 
 
@@ -121,8 +122,9 @@ def is_ancestor(path: str, older: str, newer: str) -> bool:
     return code == 0
 
 
-def base_tip(path: str, base: str, *, refresh: bool) -> str:
-    """Resolve the Task's base to one commit, using its configured upstream when present."""
+def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
+    """Return the base commit and any refresh error, using the cached upstream on fetch failure."""
+    refresh_error = None
     remote = upstream_remote(path, base)
     if remote:
         code, ref, _ = result(path, 'config', '--get', f'branch.{base}.merge')
@@ -130,12 +132,17 @@ def base_tip(path: str, base: str, *, refresh: bool) -> str:
             raise GitError(f'Cannot determine the upstream branch for {base}')
         branch = ref.removeprefix('refs/heads/')
         if refresh:
-            fetch_branch(path, remote, branch)
+            try:
+                fetch_branch(path, remote, branch)
+            except GitError as error:
+                refresh_error = str(error)
+                logging.getLogger(__name__).warning("Could not refresh %s/%s in %s: %s",
+                                                    remote, branch, path, error)
         ref = f'refs/remotes/{remote}/{branch}'
     else:
         # A Task first dispatched from a detached HEAD records that commit as its base.
         ref = base if len(base) in (40, 64) and all(c in '0123456789abcdef' for c in base) else f'refs/heads/{base}'
-    return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}')
+    return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}'), refresh_error
 
 
 def default_branch(path: str, remote: str) -> str | None:

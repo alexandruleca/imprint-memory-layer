@@ -25,6 +25,8 @@ A Task's first run makes its branch from the branch checked out in the project's
 1. It fetches the Task's base. That is the branch the Task's first run started from, taken from its remote when it tracks one, else the local branch.
 2. It merges the base into the Task's branch with a merge commit under the repository's git identity, as Deploy does (ADR 0239).
 
+If fetching fails, Imprint logs the failure and uses the cached upstream ref when available. The prompt identifies the fallback. If local edits prevent a clean start, Imprint preserves them and names the deferred base in the prompt. A worker commits the edits before taking in that base. A reviewer returns the Task to Ready for a worker. If the Task branch also advanced on another device, the session preserves its local edits and returns the Task to Ready so Imprint can fast-forward on the next run.
+
 It never rebases and never forces a push: Task branches are pushed and other devices fetch them (ADR 0238).
 
 **Conflicts.** When the merge conflicts, Imprint leaves it in progress in the worktree and says so in the session's prompt. The session resolves it and commits as part of its work. The built-in `imprint-dispatch` skill allows a Dispatched session this one merge: the base into its own Task branch. Every other merge, and every push, stays forbidden.
@@ -33,10 +35,10 @@ When review updates the Task branch, Imprint publishes the updated branch so a D
 
 **ADR numbers.** A session whose ADR number the base already took renumbers its own record, as the ADR index says ("whoever merges second renumbers"). A reviewer judges numbering on the merged branch.
 
-**Blockers.** A Task blocked by another becomes takeable only when the Blocker is Done and its work is in the Task's base:
+**Blockers.** A Blocker must be Done. Its work must also be in the Task's base when both Tasks belong to the same project:
 
 - When the Blocker's last Checkpoint names a commit, that commit must be an ancestor of the base.
-- A Blocker without a commit counts once it is Done.
+- A Blocker without a commit counts once it is Done. A Blocker in another project also counts once it is Done, since its commit belongs to a different project.
 
 Until then the Task waits, and the Needs-you entry says which Blocker's work has not reached the base yet.
 
@@ -61,4 +63,4 @@ Until then the Task waits, and the Needs-you entry says which Blocker's work has
 
 ## Validation
 
-The Dispatcher tests use disposable repositories and local remotes to cover base updates, merge parents and author identity, review diffs, conflict handoff, and Blocker ancestry. The same tests run in the native Linux and Windows CI matrix. Focused tests passed on Linux. The full Linux suite stalled in the FastAPI TestClient on both the base revision and this branch. Native Windows execution remains to be verified.
+The Dispatcher tests use disposable repositories and local remotes to cover base updates, merge parents and author identity, review diffs, conflict handoff, interrupted worktree recovery, cached upstream fallback, and Blocker ancestry. The same tests run in the native Linux and Windows CI matrix. The remote and merge regression suite passed on Linux and native Windows. The full Linux suite stalled in the FastAPI TestClient on both the base revision and this branch.

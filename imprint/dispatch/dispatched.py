@@ -191,10 +191,23 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
           if not worktree.get('scratch') and not worktree.get('fresh', True) else []),
         *([f"- Base merge in progress: Imprint started merging {worktree['base']} at "
            f"{worktree['merge_pending']} into your Task branch. After taking over the claim and reading the Task, resolve and commit this merge."]
-          if worktree.get('merge_pending') else []),
+          if worktree.get('merge_pending') and not worktree.get('catch_up') else []),
         *([f"- The base has advanced to {worktree['base_commit']} since this merge began. After committing it, "
            "return this Task to Ready for another run to take in the latest base."]
-          if worktree.get('merge_pending') and worktree['merge_pending'] != worktree['base_commit'] else []),
+          if worktree.get('merge_pending') and worktree['merge_pending'] != worktree['base_commit']
+          and not worktree.get('catch_up') else []),
+        *([f"- Base fetch failed: {_line(worktree['refresh_error'])}. Using cached base {worktree['base_commit']}."]
+          if worktree.get('refresh_error') else []),
+        *([f"- Uncommitted work deferred merging {worktree['base']} at {worktree['base_commit']}. "
+           + ("Return this Task to Ready so a worker can preserve the edits and take in the base."
+              if role == 'review' else "Preserve and commit the edits before merging that base into your Task branch.")
+           ] if worktree.get('merge_deferred') and not worktree.get('catch_up') else []),
+        *([f"- The Task branch also advanced to {worktree['catch_up']} on another device. "
+           + ("A base merge is in progress. Preserve any resolution edits before clearing its merge state. "
+              if worktree.get('merge_pending') else "")
+           + "Set the local changes aside safely, record where to recover them in a Task comment, "
+           "and return the Task to Ready so Imprint can fast-forward it before the next worker reapplies them."
+           ] if worktree.get('catch_up') else []),
         f'- Your claim token: {token}',
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
@@ -500,14 +513,14 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     binary = clients.binary(runner, distro)  # before claiming: a missing client claims nothing
     if not binary:
         raise LookupError(f'{runner.label} was not found{where}: put {runner.names_text} on PATH or set {runner.setting}')
-    base = target = None
+    base = target = refresh_error = None
     if role != 'refine':
         if state.get('blocked') or state.get('open_blockers'):
             raise ValueError(f"{state['id']} is blocked or waiting for its Blockers to reach Done")
         base = guards.task_base(state, folder, workspace)
         commits = guards.blocker_commits(state, workspace)
         if commits:
-            target = git.base_tip(folder['path'], base, refresh=True)
+            target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
             waiting_on = guards.missing_from_base(folder['path'], target, commits)
             if waiting_on:
                 raise ValueError(f"{state['id']} is waiting for {', '.join(waiting_on)} to reach {base}")
@@ -567,7 +580,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 raise Cancelled('its Blockers changed while the claim travelled')
         worktree = (worktrees.scratch(folder, state['id']) if role == 'refine'  # read only, no branch (ADR 0230)
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
-                                           base=base, target=target))
+                                           base=base, target=target, refresh_error=refresh_error))
         # The client's own folder beside the .last file, as the client sees it.
         context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
                    'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client'}
@@ -589,7 +602,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                           else f"continuing at {worktree['tip']}, base {worktree['base']} at {worktree['base_commit']}")
             text = (f"Dispatched to {runner.label} on this device{where}: worktree {worktree['path']} "
                     f"on {worktree['branch']}, {where_from}.")
-            branch, commit = worktree['branch'], worktree['tip']
+            branch, commit = worktree['branch'], worktree.get('catch_up') or worktree['tip']
         tasks.checkpoint(state['id'], text, branch=branch, commit=commit,
                          next_step='The Dispatched session takes the claim over and works the Task.',
                          actor=actor, workspace=workspace)

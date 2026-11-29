@@ -94,10 +94,9 @@ def _task_branch(folder: dict, task_id: str) -> str | None:
     return next((line for line in listed.splitlines() if line.startswith(prefix)), None)
 
 
-def _merge_base(where: str, base: str, target: str) -> str | None:
+def _merge_base(where: str, base: str, target: str, pending: str) -> str | None:
     """Take in the base. Return MERGE_HEAD when the session must finish the merge."""
-    code, pending, _ = git.result(where, 'rev-parse', '--verify', 'MERGE_HEAD')
-    if code == 0:
+    if pending:
         if not git.is_ancestor(where, pending, target):
             raise git.GitError('The in-progress merge does not come from the Task base')
         return pending
@@ -108,12 +107,13 @@ def _merge_base(where: str, base: str, target: str) -> str | None:
         _, conflicts, _ = git.result(where, 'diff', '--name-only', '--diff-filter=U')
         if conflicts and git.run(where, 'rev-parse', '--verify', 'MERGE_HEAD') == target:
             return target
-        raise git.GitError((err or out or f'git merge exited with {code}').splitlines()[-1])
+        raise git.GitError((err or out or f'git merge exited with {code}').splitlines()[0])
     return None
 
 
 def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
-            base: str | None = None, target: str | None = None) -> dict:
+            base: str | None = None, target: str | None = None,
+            refresh_error: str | None = None) -> dict:
     """Make or reuse the Task's worktree. A continued branch takes in its
     original base before the session starts. ``start`` is the last recorded
     work, and ``target`` may pin a base already fetched for Blocker checks."""
@@ -129,7 +129,7 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
         if fresh and base == (folder.get('branch') or folder['commit']):
             target = folder['commit']
         else:
-            target = git.base_tip(where if existing is not None else folder['path'], base, refresh=True)
+            target, refresh_error = git.base_tip(where if existing is not None else folder['path'], base, refresh=True)
     if existing is None:
         if _exists(folder, path):
             raise FileExistsError(f'{path} exists and is not a worktree of {folder["repository"]}: move it away')
@@ -139,11 +139,18 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
         else:
             branch = branch_name(task_id, title)
             git.run(folder['path'], 'worktree', 'add', '-b', branch, path, start or target)
-    if start and not git.is_ancestor(where, start, 'HEAD'):
+    dirty = bool(git.run(where, 'status', '--porcelain', '--untracked-files=normal'))
+    status, pending, _ = git.result(where, 'rev-parse', '--verify', 'MERGE_HEAD')
+    pending = pending if status == 0 else ''
+    catch_up = start if start and not git.is_ancestor(where, start, 'HEAD') else None
+    if catch_up and not (dirty or pending):
         # Another device may have advanced the Task branch since this worktree was last used.
-        git.run(where, 'merge', '--ff-only', start)
+        git.run(where, 'merge', '--ff-only', catch_up)
+        catch_up = None
     before = git.run(where, 'rev-parse', 'HEAD')
-    pending = None if fresh else _merge_base(where, base, target)
+    deferred = dirty and not pending and not git.is_ancestor(where, target, before)
+    if pending or not (fresh or deferred or catch_up):
+        pending = _merge_base(where, base, target, pending)
     tip = git.run(where, 'rev-parse', 'HEAD')
     join = posixpath.join if folder.get('distro') else os.path.join
     cwd = join(path, *folder['subfolder'].split('/')) if folder.get('subfolder') else path
@@ -152,7 +159,8 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
         git_dir = os.path.normpath(git_dir)  # Windows git answers with forward slashes; clients get the native form
     return {'path': path, 'cwd': cwd, 'branch': branch, 'base': base, 'base_commit': target,
             'tip': tip, 'fresh': fresh, 'git_dir': git_dir, 'created': existing is None,
-            'merge_pending': pending, 'base_merged': before != tip}
+            'merge_pending': pending, 'base_merged': before != tip, 'merge_deferred': deferred,
+            'catch_up': catch_up, 'refresh_error': refresh_error}
 
 
 def scratch_location(folder: dict, task_id: str) -> str:

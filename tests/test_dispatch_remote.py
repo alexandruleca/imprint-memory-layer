@@ -171,6 +171,60 @@ class BaseRefreshTests(RemoteCase):
         self.assertEqual(git.run(where, 'diff', '--name-only', '--diff-filter=U'), 'done.txt')
         self.assertIn(f'Base merge in progress: Imprint started merging dev at {target}', self.recorded()['prompt'])
 
+    def test_dirty_worktree_starts_with_the_base_merge_deferred(self):
+        first = self.worked_here()
+        where = Path(first['worktree'])
+        for staged, file in ((False, 'README.md'), (True, 'notes.txt')):
+            with self.subTest(staged=staged):
+                tasks.move(self.task, 'ready', actor=tasks.USER)
+                (where / file).write_text('Interrupted work')
+                if staged:
+                    _git(where, 'add', file)
+                target = self.advance('README.md', file)
+                with patch.dict(os.environ, {'FAKE_MODE': 'review'}):
+                    run = dispatched.run(self.task)
+                self.assertEqual(run['outcome'], 'review', run)
+                self.assertEqual((where / file).read_text(), 'Interrupted work')
+                self.assertFalse(git.is_ancestor(str(where), target, 'HEAD'))
+                self.assertIn(f'Uncommitted work deferred merging dev at {target}', self.recorded()['prompt'])
+                if not staged:
+                    _git(where, 'restore', file)
+                else:
+                    self.assertEqual(git.run(str(where), 'diff', '--cached', '--name-only'), file)
+
+    def test_dirty_worktree_preserves_a_newer_checkpoint_for_the_next_run(self):
+        first = self.worked_here()
+        where = Path(first['worktree'])
+        tip = git.run(str(where), 'rev-parse', 'HEAD')
+        next_commit = git.run(str(where), 'commit-tree', 'HEAD^{tree}', '-p', tip, '-m', 'Newer checkpoint')
+        worker = tasks.agent('conversation:elsewhere', client='codex')
+        tasks.move(self.task, 'ready', actor=tasks.USER)
+        tasks.claim(self.task, actor=worker)
+        tasks.checkpoint(self.task, 'Worked elsewhere', commit=next_commit, branch=first['branch'], actor=worker)
+        tasks.release(self.task, status='ready', actor=worker)
+        (where / 'notes.txt').write_text('Interrupted work')
+        _git(where, 'add', 'notes.txt')
+
+        with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+            run = dispatched.run(self.task)
+
+        self.assertEqual(run['outcome'], 'failed', run)
+        self.assertEqual(git.run(str(where), 'rev-parse', 'HEAD'), tip)
+        self.assertEqual(git.run(str(where), 'diff', '--cached', '--name-only'), 'notes.txt')
+        self.assertEqual(tasks.handoff(self.task)['commit'], next_commit)
+        self.assertIn(f'The Task branch also advanced to {next_commit}', self.recorded()['prompt'])
+
+    def test_failed_fetch_uses_and_names_the_cached_base(self):
+        self.worked_here()
+        cached = git.run(str(self.repo), 'rev-parse', 'origin/dev')
+        _git(self.repo, 'remote', 'set-url', 'origin', str(self.root / 'gone.git'))
+        with self.assertLogs('imprint.dispatch.git', level='WARNING') as logged:
+            run = dispatched.run(self.task, role='review')
+        self.assertEqual(run['outcome'], 'passed', run)
+        self.assertIn('fatal:', logged.output[0])
+        self.assertIn('Base fetch failed: fatal:', self.recorded()['prompt'])
+        self.assertIn(f'Using cached base {cached}', self.recorded()['prompt'])
+
 
 class BlockerBaseTests(RemoteCase):
     def setUp(self):
@@ -203,6 +257,16 @@ class BlockerBaseTests(RemoteCase):
         self.assertEqual(self.blocker_rows(), [])
         self.assertEqual(dispatched.run(self.task)['outcome'], 'review')
 
+    def test_done_blocker_from_another_project_is_takeable(self):
+        tasks.link(self.task, remove_blockers=[self.blocker], actor=tasks.USER)
+        self.blocker = tasks.create('Site prerequisite', project='site')['id']
+        tasks.link(self.task, add_blockers=[self.blocker], actor=tasks.USER)
+        self.assertFalse(self.takeable())
+        self.done('a' * 40)
+        self.assertTrue(self.takeable())
+        self.assertEqual(self.blocker_rows(), [])
+        self.assertEqual(dispatched.run(self.task)['outcome'], 'review')
+
     def test_done_commit_waits_for_the_remote_base(self):
         _git(self.repo, 'checkout', '-qb', 'prerequisite')
         (self.repo / 'prerequisite.txt').write_text('work')
@@ -217,8 +281,9 @@ class BlockerBaseTests(RemoteCase):
         with self.assertRaisesRegex(ValueError, self.blocker):
             dispatched.run(self.task)
 
-        # A direct push lands the commit without updating this checkout's origin/dev.
-        _git(self.repo, 'push', '-q', str(self.bare), 'prerequisite:dev')
+        # Land the commit from the other clone so this checkout's origin/dev stays behind.
+        _git(self.other, 'fetch', '-q', str(self.repo), 'prerequisite')
+        _git(self.other, 'push', '-q', 'origin', 'FETCH_HEAD:dev')
         self.assertFalse(self.takeable())
         run = dispatched.run(self.task)
         self.assertEqual(run['outcome'], 'review')

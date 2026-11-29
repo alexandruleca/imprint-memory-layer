@@ -210,7 +210,7 @@ def task_base(state: dict, folder: dict, workspace: str | None) -> str:
 
 
 def blocker_commits(state: dict, workspace: str | None) -> dict[str, str]:
-    """The latest checkpoint commits of Done Blockers (ADR 0254)."""
+    """The latest checkpoint commits of Done Blockers in this project (ADR 0254)."""
     commits = {}
     open_blockers = set(state.get('open_blockers', ()))
     for blocker in state.get('blockers', ()):
@@ -221,7 +221,7 @@ def blocker_commits(state: dict, workspace: str | None) -> dict[str, str]:
         except LookupError:
             continue  # The Blocker was deleted after this snapshot.
         commit = (prerequisite.get('last_checkpoint') or {}).get('commit')
-        if prerequisite['status'] == 'done' and commit:
+        if prerequisite['status'] == 'done' and prerequisite['project'] == state['project'] and commit:
             commits[blocker] = commit
     return commits
 
@@ -243,7 +243,7 @@ def unlanded_blockers(state: dict, workspace: str | None) -> list[str]:
     if not folder['ok']:
         return list(commits)
     try:
-        target = git.base_tip(folder['path'], task_base(state, folder, workspace), refresh=False)
+        target, _ = git.base_tip(folder['path'], task_base(state, folder, workspace), refresh=False)
         return missing_from_base(folder['path'], target, commits)
     except git.GitError:
         return list(commits)

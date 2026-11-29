@@ -117,7 +117,8 @@ class ReviewBaseTests(LoopCase):
         return re.search(r'- Review against: (\S+)', prompt).group(1)
 
     def test_a_reviewer_of_dispatched_work_diffs_against_the_base_that_was_merged(self):
-        dispatched.run(self.task)
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+            dispatched.run(self.task)
         base = self._commit('later.txt')
         dispatched.run(self.task, role='review')
         self.assertEqual(self._review_against(), base)
@@ -136,7 +137,8 @@ class ReviewBaseTests(LoopCase):
         self.assertEqual(self._review_against(), base)
 
     def test_a_continued_branch_is_checkpointed_after_merging_its_base(self):
-        worked = dispatched.run(self.task)
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+            worked = dispatched.run(self.task)
         tip = self._commit('more.txt', where=worked['worktree'])
         with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
             dispatched.run(self.task, role='review')
