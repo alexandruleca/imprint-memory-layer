@@ -67,5 +67,7 @@ Imprint registers a `PermissionRequest` hook for Claude Code, `hook_entry.py per
   - **A question:** "Answered Claude's questions: Which colour? → Red", and the model replied "Red".
   - **Terminal first:** "1" pressed at 10.7 s; the record was gone by 12.0 s and no hook process remained.
   - **Dispatched** (`IMPRINT_DISPATCH_RUN` set): no record while the dialog showed, which answered as before.
-- Dashboard: `tsc --noEmit` and ESLint pass for the changed files.
-- Not checked: a Claude Code session in a WSL profile answered from the Windows dashboard, native Windows and macOS, the controls in a browser, and Allow always applying a rule to a project's settings.
+- Dashboard: `tsc --noEmit` and ESLint pass for the changed files. Browser tests (Chromium, a fresh build), 29 passed with the Board and Home suites:
+  - `imprint/ui/tests/live.spec.ts`: on the card, Deny with a reason; a question's single choice, several choices and a typed answer; Allow always; a refused answer's message.
+  - `imprint/ui/tests/needs-you-prompts.spec.ts`: a Needs-you row's Allow always, and the row gone once answered.
+- Not checked: a Claude Code session in a WSL profile answered from the Windows dashboard, native Windows and macOS, the conversation panel's controls in a browser (the same component as the card's), and Allow always writing a rule to a project's settings.
