@@ -59,6 +59,6 @@ The Generation is computed from the Task's events: who created or moved it, and 
   - `tasks_tool.create` keeping Ready for a session on the person's Task and Backlog for one on a follow-up or unknown to the Board;
   - the Generation in `tasks(action="get")` and in `/api/tasks/{id}` and its change responses.
 - `tests/test_dispatch_guards.py` (ADR 0227's cases, now with Generations) and `tests/test_needs_you.py` (a Generation 2 Task is a row, a Generation 1 Task is not) pass.
-- Linux (WSL Ubuntu 26.04, Python 3.12 venv): the `test_dispatch_*`, `test_tasks*`, `test_cli_tasks` and `test_needs_you` modules pass.
+- The `test_dispatch_*`, `test_tasks*`, `test_cli_tasks` and `test_needs_you` modules (464 tests) pass on Linux (WSL Ubuntu 26.04, Python 3.12 venv) and natively on Windows 11 (the installed runtime's Python, from a clone in the Windows temp folder; 5 skipped there). Run from inside a Dispatched session, `test_tasks_tool` had failed two tests on both, and on the base commit too, because the session's `IMPRINT_DISPATCH_RUN` reached the test agents; its setup now drops it, as `DispatchCase` does, and it passes with the variable set.
 - The dashboard's TypeScript check (`tsc --noEmit`) and ESLint pass for the drawer's Generation panel.
-- **Not run:** the panel rendered in a browser; the suite on Windows; a real chain of Dispatched runs across devices.
+- **Not run:** the panel rendered in a browser; the full suite; a real chain of Dispatched runs across devices.
