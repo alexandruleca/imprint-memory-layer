@@ -100,6 +100,11 @@ FAKE_CLAUDE = textwrap.dedent('''\
             tasks.checkpoint(task, 'Resolved the base merge', branch=branch, commit=commit, actor=me)
             verdict = 'pass'
         if verdict == 'pass':
+            if 'Imprint could not publish the integrated Task branch.' in prompt:
+                import subprocess
+                tip = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+                branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()
+                tasks.checkpoint(task, 'Reviewed the integrated branch', branch=branch, commit=tip, actor=me)
             tasks.comment(task, 'Checked both criteria: they hold', actor=me)
             tasks.move(task, 'done', actor=me)
         elif verdict == 'return':

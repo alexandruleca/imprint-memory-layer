@@ -73,7 +73,8 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
 
 def diagnostic(out: str, err: str, fallback: str) -> str:
     lines = (err or out or fallback).splitlines()
-    return next((line for line in lines if line.startswith(('fatal:', 'error:'))), lines[0])
+    return next((line for line in lines if line.startswith(('fatal:', 'error:'))),
+                next((line for line in out.splitlines() if line.startswith('CONFLICT')), lines[0]))
 
 
 def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> str:

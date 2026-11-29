@@ -172,6 +172,45 @@ class BaseRefreshTests(RemoteCase):
         self.assertEqual(tasks.handoff(self.task)['commit'], first['commit'])
         self.assertIn('could not publish', self.recorded()['prompt'])
 
+    def test_review_can_pass_when_the_remote_refuses_the_integration(self):
+        self.worked_here()
+        self.advance('base.txt', 'from dev')
+        _git(self.bare, 'config', 'receive.hideRefs', 'refs/heads/task/')
+        with patch.object(git, 'push_branch', wraps=git.push_branch) as push:
+            run = dispatched.run(self.task, role='review')
+        self.assertEqual(run['outcome'], 'passed')
+        self.assertEqual(tasks.get(self.task)['status'], 'done')
+        self.assertEqual(push.call_count, 2)
+        self.assertIn('Give your verdict on the work', self.recorded()['prompt'])
+        self.assertEqual(tasks.handoff(self.task)['commit'], git.run(run['worktree'], 'rev-parse', 'HEAD'))
+
+    def test_abbreviated_handoff_conflict_starts_and_can_be_resumed(self):
+        _git(self.repo, 'branch', 'feature/x')
+        worker = tasks.agent('conversation:interactive', client='codex')
+        for file in ('one.txt', 'done.txt'):
+            _git(self.repo, 'checkout', '-q', 'feature/x')
+            (self.repo / file).write_text('interactive work')
+            _git(self.repo, 'add', file)
+            _git(self.repo, 'commit', '-qm', f'Work on {file}')
+            tip = git.run(str(self.repo), 'rev-parse', 'HEAD')
+            _git(self.repo, 'checkout', '-q', 'dev')
+            tasks.claim(self.task, actor=worker)
+            tasks.checkpoint(self.task, 'Interactive work', branch='feature/x', commit=tip[:7], actor=worker)
+            tasks.move(self.task, 'review', actor=worker)
+            if file == 'one.txt':
+                self.advance('done.txt', 'from dev')
+                with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
+                    self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'returned')
+
+        with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+            first = dispatched.run(self.task, role='review')
+        self.assertEqual(first['outcome'], 'failed')
+        self.assertEqual(git.run(first['worktree'], 'rev-parse', 'MERGE_HEAD'), tip)
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'resolve'}):
+            resumed = dispatched.run(self.task, role='review')
+        self.assertIn(f'Handoff merge in progress: Imprint started integrating checkpoint {tip}', self.recorded()['prompt'])
+        self.assertEqual(resumed['outcome'], 'passed')
+
     def test_second_review_integrates_new_interactive_work(self):
         self.review_interactive_twice(elsewhere=False)
 
@@ -189,6 +228,9 @@ class BaseRefreshTests(RemoteCase):
             tip = git.run(str(self.repo), 'rev-parse', 'HEAD')
             _git(self.repo, 'checkout', '-q', 'dev')
             tasks.claim(self.task, actor=worker)
+            if elsewhere and file == 'two.txt':
+                for step in range(10):
+                    tasks.checkpoint(self.task, f'Interactive step {step}', branch='feature/x', commit=tip, actor=worker)
             tasks.checkpoint(self.task, 'Interactive work', branch='feature/x', commit=tip, actor=worker)
             tasks.move(self.task, 'review', actor=worker)
             if file == 'one.txt':

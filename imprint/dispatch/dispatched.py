@@ -212,8 +212,9 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            "Finish and checkpoint the merge Imprint started. If the result is missing the named base, "
            "return the Task to Ready for another run to take it in."]
           if worktree.get('handoff_pending') else []),
-        *(["- Imprint could not publish the integrated Task branch. Return the Task to Ready so publication can "
-           "be retried before a passing review."] if role == 'review' and worktree.get('publication_failed') else []),
+        *(["- Imprint could not publish the integrated Task branch. Give your verdict on the work. "
+           "Checkpoint the reviewed Task branch and commit immediately before moving the Task so Imprint can "
+           "retry publication for that verdict."] if role == 'review' and worktree.get('publication_failed') else []),
         f'- Your claim token: {token}',
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
@@ -539,14 +540,16 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         # A review checks the work where it ends, on whatever branch it was done.
         guards.fetch_work(state['id'], folder, workspace, handoff)  # from the remote, when not here (ADR 0238)
         start_at = handoff['commit']
-        if not git.has_commit(folder['path'], start_at):
-            raise LookupError(f"{state['id']}: checkpoint commit {start_at} is missing here")
+        try:
+            start_at = git.run(folder['path'], 'rev-parse', '--verify', '--end-of-options', f'{start_at}^{{commit}}')
+        except git.GitError as error:
+            raise LookupError(f"{state['id']}: checkpoint commit {start_at} is missing here") from error
     prior_branch = prior_tip = None
     if role == 'review' and start_at and not on_branch.startswith(worktrees.branch_prefix(state['id'])):
         # Keep the published Task history when a different device reviews later interactive work.
-        prior = next((item for item in reversed(handoff['checkpoints'])
-                      if (item.get('branch') or '').startswith(worktrees.branch_prefix(state['id']))
-                      and item.get('commit')), None)
+        prior = next((event['data'] for event in reversed(tasks.history(state['id'], workspace=workspace))
+                      if event['kind'] == 'checkpoint' and event['data'].get('commit')
+                      and (event['data'].get('branch') or '').startswith(worktrees.branch_prefix(state['id']))), None)
         if prior:
             guards.fetch_work(state['id'], folder, workspace, prior)
             if git.has_commit(folder['path'], prior['commit']):
@@ -630,6 +633,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 published, _ = _push(run)
                 if published is False:
                     worktree['publication_failed'] = True
+                    store.update(run_id, detail=BASE_UPDATED)
                     branch, commit = on_branch or branch, start_at or worktree['previous_tip']
             elif role == 'work' and start_at and start_at != commit:
                 branch, commit = on_branch, start_at
