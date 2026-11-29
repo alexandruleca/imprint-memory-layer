@@ -349,11 +349,22 @@ def options() -> dict:
     return {"projects": sorted({p for p in map(_project, folders) if p}), "agents": agents}
 
 
-def _filters(client: str | None, query: str | None, project: str | None = None, agent: str | None = None) -> tuple[str, list]:
+# A session shorter than this that called nothing and has no agent name is
+# a process that started Imprint's server and left (a hook, a CLI check).
+BRIEF_SECONDS = 60
+
+
+def _filters(client: str | None, query: str | None, project: str | None = None, agent: str | None = None,
+             substantial: bool = False) -> tuple[str, list]:
     """SQL conditions for a client name (as ``clients`` names it), a project,
     an agent's name and a case-insensitive substring of the folder,
-    workspace or client."""
+    workspace or client; ``substantial`` leaves out brief, empty sessions
+    (no call, no agent name, under :data:`BRIEF_SECONDS`)."""
     sql, params = "", []
+    if substantial:
+        sql += (" AND (EXISTS (SELECT 1 FROM agent_calls c WHERE c.session_id = s.id)"
+                " OR s.agent_name IS NOT NULL OR s.last_seen - s.started_at >= ?)")
+        params.append(BRIEF_SECONDS)
     if project:
         folders = _project_directories(project)
         sql += f" AND s.directory IN ({','.join('?' * len(folders))})" if folders else " AND 0"
@@ -373,7 +384,8 @@ def _filters(client: str | None, query: str | None, project: str | None = None, 
 
 
 def page_sessions(limit: int = 50, before: str | None = None, *, client: str | None = None,
-                  query: str | None = None, project: str | None = None, agent: str | None = None) -> dict:
+                  query: str | None = None, project: str | None = None, agent: str | None = None,
+                  substantial: bool = False) -> dict:
     """One page of the session history (ADR 0151).
 
     ``running`` holds every connected session, on the first page only, so
@@ -382,17 +394,21 @@ def page_sessions(limit: int = 50, before: str | None = None, *, client: str | N
     finished session's ``last_seen`` no longer changes, so ``next`` (pass
     it back as ``before``) resumes exactly where the page ended even while
     new sessions arrive. ``total`` counts the history that matches.
+    ``substantial`` leaves brief, empty sessions out of the history, not
+    out of ``running``.
     """
     empty = {"running": [], "sessions": [], "next": None, "total": 0}
     if not _db_path().exists():
         return empty
     conn = _connect()
-    where, params = _filters(client, query, project, agent)
+    # A session that just started has called nothing yet: running ones show whatever they hold.
+    open_where, open_params = _filters(client, query, project, agent)
     open_rows = conn.execute(
-        f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.ended_at IS NULL{where}"
-        " ORDER BY s.last_seen DESC, s.id DESC", params).fetchall()
+        f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.ended_at IS NULL{open_where}"
+        " ORDER BY s.last_seen DESC, s.id DESC", open_params).fetchall()
     running = [s for s in map(_session, open_rows) if s["connected"]]
     live = [s["id"] for s in running]
+    where, params = _filters(client, query, project, agent, substantial)
     not_live = f" AND s.id NOT IN ({','.join('?' * len(live))})" if live else ""
     total = conn.execute(f"SELECT COUNT(*) FROM agent_sessions s WHERE 1=1{where}{not_live}",
                          [*params, *live]).fetchone()[0]

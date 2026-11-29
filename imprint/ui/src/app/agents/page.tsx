@@ -17,6 +17,9 @@ import { LoadMore } from "@/components/agents/load-more";
 import { BoardView } from "@/components/agents/board/board";
 import { FeaturesView } from "@/components/agents/board/features";
 import { LiveView, openTask, tokens } from "@/components/agents/live";
+import { NeedsYouView } from "@/components/agents/needs-you-view";
+import { useNeedsYou } from "@/components/home/needs-you";
+import { Switch } from "@/components/ui/switch";
 import { TaskLink } from "@/components/agents/board/links";
 import { SourceReader, type ReaderTarget } from "@/components/source-reader";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -27,6 +30,7 @@ import { getAgents, type AgentClient, type AgentSession, type AgentsPage } from 
 import { useUiMode } from "@/lib/ui-mode";
 import { groupByTime } from "@/lib/time-groups";
 import { useCached } from "@/lib/use-cached";
+import { useStoredFlag } from "@/lib/use-stored";
 import { cn } from "@/lib/utils";
 
 const DESCRIPTION = "Every session an AI client ran with Imprint: its agent, Tasks, tokens and the tools it called. Calls are kept for 30 days, with their arguments shortened and secrets redacted.";
@@ -34,11 +38,12 @@ const BOARD_DESCRIPTION = "The workspace's Tasks, shared by every connected agen
 const SIMPLE_DESCRIPTION = "What your AI agents are working on, what is ready for them, and what waits for you.";
 const LIVE_DESCRIPTION = "What each agent on this device is doing right now, its Task and its tokens, read from its own transcript without asking any model.";
 const FEATURES_DESCRIPTION = "Each piece of work planned as a Feature: how far it is, what of it waits for you, and its tasks in the order they can be done. A Feature is Done once its tasks are.";
+const NEEDS_YOU_DESCRIPTION = "Everything your agents and the board wait on you for, one entry per task: comments to you, tasks assigned to you or waiting for your review or move, stale work and agents waiting for an answer.";
 /** The page's tabs; the address keeps the open one (/agents/#board). */
-const TABS = ["live", "board", "features", "history"] as const;
+const TABS = ["live", "needs-you", "board", "features", "history"] as const;
 type Tab = (typeof TABS)[number];
 /** The simple dashboard's tabs: no session history (ADR 0217). */
-const SIMPLE_TABS: Tab[] = ["live", "board", "features"];
+const SIMPLE_TABS: Tab[] = ["live", "needs-you", "board", "features"];
 /** Addresses from before History had its name. */
 const ALIASES: Record<string, Tab> = { sessions: "history" };
 
@@ -63,8 +68,9 @@ function linkedTab(): Tab {
   const hash = window.location.hash.slice(1);
   if ((TABS as readonly string[]).includes(hash)) return hash as Tab;
   if (ALIASES[hash]) return ALIASES[hash];
-  // A link to a Task without a tab (a notification's) opens it on the Board.
-  return new URLSearchParams(window.location.search).has("task") ? "board" : "live";
+  // A link to a Task without a tab (a notification's) opens it on the Board; one to a reason, the Needs-you list.
+  const search = new URLSearchParams(window.location.search);
+  return search.has("task") ? "board" : search.has("needs") ? "needs-you" : "live";
 }
 
 export default function AgentsPage() {
@@ -78,7 +84,9 @@ export default function AgentsPage() {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   }
   const description = simple ? SIMPLE_DESCRIPTION : tab === "board" ? BOARD_DESCRIPTION : tab === "live" ? LIVE_DESCRIPTION
-    : tab === "features" ? FEATURES_DESCRIPTION : DESCRIPTION;
+    : tab === "features" ? FEATURES_DESCRIPTION : tab === "needs-you" ? NEEDS_YOU_DESCRIPTION : DESCRIPTION;
+  // The tab counts what waits, as the list groups it (ADR 0248).
+  const { entries } = useNeedsYou();
   return (
     <div className={cn("mx-auto", tab === "board" ? "max-w-none" : tab === "live" ? "max-w-7xl" : "max-w-5xl")}>
       <PageHeader title={simple ? "Tasks" : "Agents"} description={description} />
@@ -86,12 +94,19 @@ export default function AgentsPage() {
         <div className="px-4 sm:px-8">
           <TabsList variant="line" data-tour="agents-tabs" className="w-full justify-start border-b border-border">
             <TabsTrigger value="live" className="flex-none px-2.5 sm:px-3">Live</TabsTrigger>
+            <TabsTrigger value="needs-you" className="flex-none gap-1.5 px-2.5 sm:px-3">
+              Needs you
+              {entries.length > 0 && (
+                <Badge variant="secondary" className="h-4 min-w-4 px-1 text-[10px] tabular-nums" aria-label={`${entries.length} waiting`}>{entries.length}</Badge>
+              )}
+            </TabsTrigger>
             <TabsTrigger value="board" className="flex-none px-2.5 sm:px-3">Board</TabsTrigger>
             <TabsTrigger value="features" className="flex-none px-2.5 sm:px-3">Features</TabsTrigger>
             {!simple && <TabsTrigger value="history" className="flex-none px-2.5 sm:px-3">History</TabsTrigger>}
           </TabsList>
         </div>
         <TabsContent value="live"><LiveView /></TabsContent>
+        <TabsContent value="needs-you"><NeedsYouView /></TabsContent>
         <TabsContent value="board"><BoardView /></TabsContent>
         <TabsContent value="features"><FeaturesView /></TabsContent>
         {!simple && <TabsContent value="history"><SessionsView /></TabsContent>}
@@ -103,7 +118,10 @@ const POLL_MS = 3000;
 const PAGE = 50;
 
 type Sessions = AgentsPage & { olderLoaded: boolean };
-type Filters = { client: string | null; q: string; project: string | null; agent: string | null };
+type Filters = { client: string | null; q: string; project: string | null; agent: string | null; substantial: boolean };
+const BRIEF_KEY = "imprint.agents.show-brief";
+/** Task links a History row shows before "+N more". */
+const TASKS_SHOWN = 6;
 
 const olderThan = (s: AgentSession, edge: AgentSession) =>
   s.last_seen < edge.last_seen || (s.last_seen === edge.last_seen && s.id < edge.id);
@@ -122,9 +140,9 @@ function mergeHead(prev: Sessions, head: AgentsPage): Sessions {
 /** The first page, polled while the page is visible, and older pages on
  * demand. The first page is cached (ADR 0152), so a return to Agents shows
  * the last one at once; each poll merges into what is loaded. */
-function useAgentSessions({ client, q, project, agent }: Filters) {
-  const key = JSON.stringify([client, q, project, agent]);
-  const filters = { client: client ?? undefined, q: q || undefined, project: project ?? undefined, agent: agent ?? undefined };
+function useAgentSessions({ client, q, project, agent, substantial }: Filters) {
+  const key = JSON.stringify([client, q, project, agent, substantial]);
+  const filters = { client: client ?? undefined, q: q || undefined, project: project ?? undefined, agent: agent ?? undefined, substantial };
   const head = useCached(`agents:${key}`, () => getAgents({ limit: PAGE, ...filters }),
     { refreshInterval: POLL_MS, revalidateOnJobs: false, dedupeMs: 0 });
   const [data, setData] = useState<Sessions | null>(null);
@@ -184,7 +202,9 @@ function SessionsView() {
     const timer = setTimeout(() => setQ(text.trim()), 250);
     return () => clearTimeout(timer);
   }, [text]);
-  const { data, error, loadingOlder, olderFailed, loadOlder, retry } = useAgentSessions({ client, q, project, agent });
+  // Brief sessions that called nothing (a hook, a CLI check) are left out unless the viewer asks.
+  const [showBrief, setShowBrief] = useStoredFlag(BRIEF_KEY, false);
+  const { data, error, loadingOlder, olderFailed, loadOlder, retry } = useAgentSessions({ client, q, project, agent, substantial: !showBrief });
   const now = useNow(15_000);
   const [open, setOpen] = useState<AgentSession | null>(null);
   // Live's History action names a session in the address; closing it drops it from the address.
@@ -256,6 +276,11 @@ function SessionsView() {
               <ChoiceFilter label="Project" all="All projects" value={project} onChange={setProject} items={data.options?.projects ?? []} />
               <ChoiceFilter label="Agent" all="Any agent" value={agent} onChange={setAgent} items={data.options?.agents ?? []} />
               {filtered && <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>}
+              <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground"
+                title="Sessions under a minute that called nothing and have no agent name: a hook or a command that started Imprint's server and left">
+                <Switch checked={showBrief} onCheckedChange={(on) => setShowBrief(on === true)} aria-label="Show brief sessions that called nothing" />
+                Show empty sessions
+              </label>
             </div>
             {error && (
               <Alert variant="destructive">
@@ -293,6 +318,7 @@ function SessionsView() {
                     <EmptyTitle>{filtered ? "No finished sessions match" : "No finished sessions yet"}</EmptyTitle>
                     <EmptyDescription>
                       {filtered ? "Try another folder or client name." : "A session lands here when its client closes it."}
+                      {!showBrief && " Empty sessions are hidden."}
                     </EmptyDescription>
                   </EmptyHeader>
                   {filtered && <EmptyContent><Button variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button></EmptyContent>}
@@ -342,16 +368,16 @@ function ClientFilter({ clients, selected, onSelect, now }: {
   return (
     <section aria-labelledby="agent-clients" className="space-y-2">
       <h2 id="agent-clients" className="text-sm font-semibold">Clients</h2>
-      <ul className="-mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:grid sm:grid-cols-2 sm:overflow-visible sm:px-0 sm:pb-0 lg:grid-cols-3">
+      <ul className="-mx-4 flex snap-x scroll-px-4 gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
         {clients.map((c) => {
           const name = clientName(c.client);
           const pressed = selected === c.client;
           return (
-            <li key={c.client} className="w-60 shrink-0 snap-start sm:w-auto" aria-label={name}>
+            <li key={c.client} className="w-56 shrink-0 snap-start sm:w-auto sm:min-w-48" aria-label={name}>
               <button type="button" aria-pressed={pressed} onClick={() => onSelect(pressed ? null : c.client)}
                 title={pressed ? "Show every client" : `Show only ${name}`}
                 className={cn(
-                  "flex h-full w-full flex-col gap-1 rounded-xl bg-card px-3.5 py-2.5 text-left ring-1 ring-foreground/10 transition-colors outline-none",
+                  "flex h-full w-full flex-col gap-0.5 rounded-lg bg-card px-3 py-2 text-left ring-1 ring-foreground/10 transition-colors outline-none",
                   "hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-ring/50",
                   pressed && "bg-muted ring-2 ring-foreground/60 hover:bg-muted",
                 )}>
@@ -364,11 +390,11 @@ function ClientFilter({ clients, selected, onSelect, now }: {
                     </Badge>
                   )}
                 </span>
-                <span className="text-xs text-muted-foreground tabular-nums">
+                <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">
                   {plural(c.sessions, "session")} · {plural(c.calls, "call")}
                   {c.errors > 0 && <span className="text-destructive"> · {plural(c.errors, "error")}</span>}
+                  {" · "}<Timestamp seconds={c.last_seen} now={now} />
                 </span>
-                <span className="text-xs text-muted-foreground">Last active <Timestamp seconds={c.last_seen} now={now} /></span>
               </button>
             </li>
           );
@@ -409,7 +435,7 @@ function SessionRow({ session: s, group, now, onOpen, onRead }: {
         </span>
         {(tasks.length > 0 || s.conversation) && (
           <span className="relative z-10 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
-            {tasks.length > 0 && <span className="flex flex-wrap items-center gap-1">Tasks {tasks.map((t) => <TaskLink key={t} id={t} onOpen={openTask} />)}</span>}
+            {tasks.length > 0 && <SessionTasks tasks={tasks} />}
             {s.conversation && (
               <button type="button" onClick={onRead} className="rounded underline decoration-muted-foreground/40 underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
                 Read its conversation
@@ -428,6 +454,23 @@ function SessionRow({ session: s, group, now, onOpen, onRead }: {
         aria-label={`${s.agent_name ? `${s.agent_name}, ` : ""}${folder}, ${name}, ${s.connected ? "running" : "finished"}, ${plural(s.calls, "call")}${errors}. Show calls`}
         className="absolute inset-0 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset" />
     </li>
+  );
+}
+
+/** The Tasks a session claimed: the first few, the rest behind "+N more" (a long session claims dozens). */
+function SessionTasks({ tasks }: { tasks: string[] }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? tasks : tasks.slice(0, TASKS_SHOWN);
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      Tasks {shown.map((t) => <TaskLink key={t} id={t} onOpen={openTask} />)}
+      {tasks.length > TASKS_SHOWN && (
+        <button type="button" onClick={() => setAll(!all)} aria-expanded={all}
+          className="rounded px-0.5 text-muted-foreground underline decoration-muted-foreground/40 underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
+          {all ? "fewer" : `+${tasks.length - TASKS_SHOWN} more`}
+        </button>
+      )}
+    </span>
   );
 }
 

@@ -1310,10 +1310,13 @@ export function getLive() {
   return fetchAPI<LiveReport>("/api/agents/live");
 }
 
-export function getAgents({ limit = 50, before, client, q, project, agent }: {
+export function getAgents({ limit = 50, before, client, q, project, agent, substantial }: {
   limit?: number; before?: string; client?: string; q?: string; project?: string; agent?: string;
+  /** Leave out brief sessions that called nothing. */
+  substantial?: boolean;
 } = {}) {
   const qs = new URLSearchParams({ limit: String(limit) });
+  if (substantial) qs.set("substantial", "true");
   if (before) qs.set("before", before);
   if (client) qs.set("client", client);
   if (q) qs.set("q", q);
@@ -1396,6 +1399,8 @@ export type NeedsYouRow = {
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
+  /** Its Task's project; absent from an older API (ADR 0248). */
+  project?: string | null;
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 export function getNeedsYou() {
@@ -1404,6 +1409,10 @@ export function getNeedsYou() {
 /** Dismiss one row: a comment is read; another row hides until its Task changes. */
 export function dismissNeedsYou(row: Pick<NeedsYouRow, "id" | "workspace">) {
   return fetchAPI<{ dismissed: boolean }>("/api/tasks/needs-you/dismiss", { method: "POST", body: JSON.stringify({ id: row.id, workspace: row.workspace }) });
+}
+/** Dismiss several rows of one workspace in one call; answers how many were shown (ADR 0248). */
+export function dismissNeedsYouRows(ids: string[], workspace: string) {
+  return fetchAPI<{ dismissed: number }>("/api/tasks/needs-you/dismiss", { method: "POST", body: JSON.stringify({ ids, workspace }) });
 }
 
 /** The workspace's Board by status, filtered, with what every filter offers. */

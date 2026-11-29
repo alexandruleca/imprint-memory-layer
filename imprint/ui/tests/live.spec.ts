@@ -97,7 +97,10 @@ test('Live groups agents by project, waiting first, with what each is doing', as
   const reviewing = page.locator('li[data-agent="q1"]');
   await expect(reviewing).toContainText('Reviewing');
   await expect(reviewing.getByRole('meter', { name: 'Context in use' })).toBeVisible();
-  await expect(reviewing).toContainText('12% of the weekly window used');
+  // The rate limit is the account's: once in the summary, not on each card.
+  await expect(page.getByLabel('Tokens today on this device')).toContainText('Codex, 12% of the weekly window used');
+  await expect(reviewing).not.toContainText('weekly');
+  await expect(reviewing).toContainText('164k in · 87% cached · 441 out');
   const idle = page.locator('li[data-agent="i1"]');
   await expect(idle).toHaveCount(0);  // folded away: idle for over 30 minutes
   await page.getByRole('region', { name: 'site, 1 agent' }).getByRole('button', { name: '1 idle for over 30 minutes' }).click();
@@ -128,15 +131,47 @@ test('Live opens a Task, a History entry, messages an agent and stops only a Dis
   await reviewing.getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Stop' }).click();
   await expect.poll(() => asked.some(a => a.path === '/api/tasks/dispatch/run9/stop' && a.method === 'POST')).toBe(true);
-  await working.getByRole('button', { name: 'Open Task' }).click();
+  await working.getByRole('button', { name: 'More for grimforge' }).click();
+  await page.getByRole('menuitem', { name: 'Open Task' }).click();
   await expect(page).toHaveURL(/\?task=T-aaaa1#board$/);
   // The Board's drawer is modal: the tabs behind it are hidden from the accessibility tree.
   await expect(page.getByRole('tab', { name: 'Board', includeHidden: true })).toHaveAttribute('aria-selected', 'true');
   await page.goto('/agents/#live');
-  await page.locator('li[data-agent="w1"]').getByRole('button', { name: 'History' }).click();
+  await page.locator('li[data-agent="w1"]').getByRole('button', { name: 'More for grimforge' }).click();
+  await page.getByRole('menuitem', { name: 'History' }).click();
   await expect(page.getByRole('tab', { name: 'History', includeHidden: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page).toHaveURL(/\?session=w1#history$/);
+});
+
+test('the summary counts filter Live, leave out nothing-counts, and the list shows one row per agent', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page);
+  await page.goto('/agents/#live');
+  const strip = page.getByRole('group', { name: 'Agents right now' });
+  await expect(strip.getByRole('button', { name: /need your answer/ })).toHaveCount(0);  // none: left out
+  await strip.getByRole('button', { name: '1 working' }).click();
+  await expect(strip.getByRole('button', { name: '1 working' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('li[data-agent]')).toHaveCount(1);
+  await expect(page.locator('li[data-agent="w1"]')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'On other devices' })).toHaveCount(0);
+  await strip.getByRole('button', { name: '1 on other devices' }).click();
+  await expect(page.locator('li[data-agent]')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'On other devices' })).toContainText('Upload retries');
+  await strip.getByRole('button', { name: 'Show every agent' }).click();
+  await expect(page.locator('li[data-agent="q1"]')).toBeVisible();
+
+  await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' }).click();
+  const row = page.locator('li[data-agent="w1"]');
+  await expect(row).toContainText('Testing');
+  await expect(row).toContainText('T-aaaa1');
+  await expect(row.getByLabel('Last actions')).toHaveCount(0);  // a row keeps to what it is doing now
+  await row.getByRole('button', { name: 'Message' }).click();
+  await expect(row.getByLabel('Message to grimforge')).toBeVisible();
+  await expect(page.locator('li[data-agent="q1"]').getByRole('button', { name: 'Stop' })).toBeVisible();
+  await page.reload();  // the choice is kept in this browser
+  await expect(page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('li[data-agent="w1"]').getByLabel('Last actions')).toHaveCount(0);
 });
 
 test('simple mode shows Live with token figures behind Details', async ({ page }) => {
