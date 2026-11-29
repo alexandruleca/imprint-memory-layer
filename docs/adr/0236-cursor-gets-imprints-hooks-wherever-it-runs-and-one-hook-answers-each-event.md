@@ -65,13 +65,12 @@ In WSL each command is the profile launcher's: `'<home>/.cursor/imprint-wsl' hoo
 **Commands.** Outside Windows, each command is byte for byte the one Claude Code gets for the same action, so Cursor drops Claude Code's copy. On Windows each command uses PowerShell's call operator: `& '<python>' '<hook_entry.py>' <action> '<data>'`. That is the form Copilot's hooks already use ([ADR 0057](0057-copilot-home-as-store-config-and-hook-root.md)).
 
 **One hook per event.** When the payload is Cursor's (it carries `cursor_version`), the `session-start`, `pre-compact` and `stop` actions first claim the event:
-- The claim is a file under the data folder's `.sessions/once`, named by the hash of the session, event and generation, and created exclusively.
-- The hook that creates the claim acts. A hook that finds a claim younger than a minute prints `{}` and stops.
-- A claim older than a minute belongs to an earlier occurrence of the event. One example is a resumed session's sessionStart, whose generation id is the conversation id. A hook takes such a claim over: it moves the file to a name of its own, deletes it and creates the claim again, exclusively.
-  - Only one hook can move a given file.
-  - A hook that moves a claim younger than a minute has lost the race to another hook that took the old one over first. It puts the claim back and stops.
-  - On Windows a claim still open in the hook creating it cannot be moved. The hook that tried stops.
-- Claims older than a day are removed at the next sessionStart.
+- The claim is a file under the data folder's `.sessions/once`, named by the hash of the session, event and generation.
+- A hook decides holding one lock, `.sessions/once.lock` (`flock` outside Windows, `msvcrt.locking` on Windows), so no hook sees a claim another hook is changing.
+- A hook that finds no claim, or one older than a minute, writes the claim with the current time and acts. A hook that finds a claim younger than a minute prints `{}` and stops.
+- A claim older than a minute belongs to an earlier occurrence of the event. One example is a resumed session's sessionStart, whose generation id is the conversation id. Renewing it tells that session again.
+- Claims older than a day are removed at the next sessionStart, under the same lock.
+- A hook that cannot take the lock or write the claim acts: a second reminder is better than none.
 
 This covers the cases Cursor's duplicate rule cannot:
 - WSL, where Claude Code's and Cursor's launchers differ;
@@ -89,6 +88,7 @@ This covers the cases Cursor's duplicate rule cannot:
 - **Point Cursor's WSL hooks at Claude Code's launcher, so the texts match.** That ties Cursor's registration to Claude Code's: disconnecting Claude Code removes the launcher Cursor's hooks run.
 - **Claim by session, event and generation with no age.** At sessionStart the generation id equals the conversation id. A resumed session would therefore find its first claim and get no reminder.
 - **Put the current minute in the claim's name.** The first version of this change did this. Two copies of one event that start either side of a minute, even 200 ms apart, then claim different names and both act: two reminders, or two learners for one stop. The review of T-qhy1a reproduced it with one sessionStart payload at 59.9 and 60.1 seconds.
+- **Take an old claim over without a lock: move it to a name of one's own, check its age there, then create it again exclusively.** The second version of this change did this. It held between the two copies of one event, but not against the sessionStart sweep, which checked a claim's age and then deleted it by name. The second review of T-qhy1a paused a sweep between the two. In that pause the first copy took the claim over and wrote a fresh one, the sweep deleted it, and the second copy acted too.
 - **Keep the double-quoted command on Windows.** It fails to parse in Cursor's PowerShell wrapper (Context).
 
 ## Consequences
@@ -135,8 +135,11 @@ This covers the cases Cursor's duplicate rule cannot:
   - `TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks`: writing, re-running and removing the WSL hooks beside a user's hook;
   - `TestCursorHookCommandsExecuteInCursorsShell`.
 - **Python**: `tests/test_hooks.py` (Cursor's root as the directory, one answer per event, one learner per transcript, one or two byte order marks) and `tests/test_wsl_bridge.py` (Cursor's hook and roots through the bridge).
-  - The claim's age check is covered by `test_a_cursor_events_claim_holds_across_a_minute_boundary` (copies at 59.9 and 60.1 seconds give one answer, and the same event 61 seconds later is answered again) and `test_one_hook_takes_over_an_earlier_occurrences_claim` (two hooks race to take over an old claim, and one wins). The first test fails with the minute in the claim's name.
-  - The device runs above used that first version. The age check has been tested only by these Python tests, not on a device.
+  - The claim is covered by three tests:
+    - `test_a_cursor_events_claim_holds_across_a_minute_boundary`: copies at 59.9 and 60.1 seconds give one answer, and the same event 61 seconds later is answered again. It fails with the minute in the claim's name.
+    - `test_one_hook_takes_over_an_earlier_occurrences_claim`: two copies arrive at an hour-old claim while the lock is held, and one acts.
+    - `test_a_sweep_never_removes_a_claim_renewed_while_it_ran`: a sweep pauses between its age check and its delete, and the claim's first copy arrives in that pause. The copy waits for the sweep, and the second copy stays silent. Without the lock, the first copy does not wait.
+  - The device runs above used the first version. The lock has been tested only by these Python tests, not on a device.
 - **Not run:**
   - the Cursor app on any platform;
   - Cursor CLI on macOS and on Windows;

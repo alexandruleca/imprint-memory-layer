@@ -11,6 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 REMINDER = 'Imprint memory is available. Search prior context before exploring; verify source files before making changes.'
@@ -43,53 +44,58 @@ ONCE_SECONDS = 60
 ONCE_KEEP_SECONDS = 86400
 
 
-def _create_claim(claim, now):
-    """Create the claim, stamped with the clock its age is measured by; False
-    when one is there already."""
-    try:
-        os.close(os.open(claim, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-    except FileExistsError:
-        return False
-    try:
-        os.utime(claim, (now, now))
-    except OSError:
-        pass  # moved away meanwhile by a hook that then finds it fresh and yields
-    return True
+@contextmanager
+def _claims_locked(claims):
+    """Hold the lock under which a Cursor event's claim is checked, taken and
+    swept, so that no hook decides on a claim another is changing (ADR 0236).
+    The lock file sits beside the claims folder, never swept with them."""
+    with open(claims.parent / 'once.lock', 'a+b') as file:
+        # A Windows byte-range lock also denies reading that byte to other
+        # openers: check the size without reading, and lock byte 0.
+        if os.fstat(file.fileno()).st_size == 0:
+            file.write(b'0')
+            file.flush()
+        file.seek(0)
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)  # retries for 10 s, then OSError
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == 'nt':
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(file, fcntl.LOCK_UN)
 
 
 def _claim_event(claim, now):
-    """Claim one occurrence of an event: create the claim, or take over one
-    left by an earlier occurrence (older than ONCE_SECONDS). Of the hooks that
-    race for it, exactly one gets True."""
-    if _create_claim(claim, now):
-        return True
+    """Claim one occurrence of an event, holding ``_claims_locked``: False
+    when a claim younger than ONCE_SECONDS is there (the other copy of this
+    occurrence has it), else the claim is written now and this hook acts. An
+    older claim belongs to an earlier occurrence and is renewed."""
     try:
         if now - claim.stat().st_mtime < ONCE_SECONDS:
-            return False  # the other copy of this occurrence has it
-    except FileNotFoundError:
-        pass  # another hook is taking an earlier claim over; race it to the create
-    # Only one hook can move a given claim away. One that moved a fresh claim
-    # (another hook took the old one over first) puts it back and yields.
-    moved = claim.with_name(f'{claim.name}.{os.getpid()}.{time.monotonic_ns()}')
-    try:
-        os.rename(claim, moved)
+            return False
     except FileNotFoundError:
         pass
-    except PermissionError:
-        return False  # Windows: still open in the hook creating it this moment
-    else:
+    with open(claim, 'ab'):
+        pass
+    os.utime(claim, (now, now))
+    return True
+
+
+def _sweep_claims(claims, now):
+    """Remove claims older than ONCE_KEEP_SECONDS, holding ``_claims_locked``."""
+    for claim in claims.iterdir():
         try:
-            fresh = now - moved.stat().st_mtime < ONCE_SECONDS
-        except FileNotFoundError:
-            fresh = False  # a day old, and removed meanwhile by a sessionStart's sweep
-        if fresh:
-            try:
-                os.replace(moved, claim)
-            except OSError:
-                moved.unlink(missing_ok=True)
-            return False
-        moved.unlink(missing_ok=True)
-    return _create_claim(claim, now)
+            if now - claim.stat().st_mtime > ONCE_KEEP_SECONDS:
+                claim.unlink()
+        except OSError:
+            pass
 
 
 def first_hook(payload, data_dir):
@@ -98,8 +104,9 @@ def first_hook(payload, data_dir):
     are connected Imprint's hook for an event runs twice, at the same moment;
     the first one acts and the other stays silent (ADR 0236). The claim names
     the session, event and generation; one older than ONCE_SECONDS belongs
-    to an earlier occurrence, so a resumed session is told again. Other
-    clients' payloads, and anything that cannot be told apart, always act."""
+    to an earlier occurrence, so a resumed session is told again. Claims are
+    checked, renewed and swept under one lock. Other clients' payloads, and
+    anything that cannot be told apart, always act."""
     if not isinstance(payload, dict) or 'cursor_version' not in payload:
         return True
     session = payload.get('session_id') or payload.get('conversation_id')
@@ -111,17 +118,13 @@ def first_hook(payload, data_dir):
     claims = Path(data_dir) / '.sessions' / 'once'
     try:
         claims.mkdir(parents=True, exist_ok=True)
-        if not _claim_event(claims / hashlib.sha256(key.encode()).hexdigest(), now):
-            return False
+        with _claims_locked(claims):
+            if not _claim_event(claims / hashlib.sha256(key.encode()).hexdigest(), now):
+                return False
+            if event == 'sessionStart':
+                _sweep_claims(claims, now)
     except OSError:
         return True  # a second reminder is better than none
-    if event == 'sessionStart':
-        for claim in claims.iterdir():
-            try:
-                if now - claim.stat().st_mtime > ONCE_KEEP_SECONDS:
-                    claim.unlink()
-            except OSError:
-                pass
     return True
 
 

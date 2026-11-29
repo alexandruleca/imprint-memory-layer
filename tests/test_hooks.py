@@ -11,6 +11,11 @@ from pathlib import Path
 ENTRY = Path(__file__).resolve().parents[1] / 'imprint' / 'hook_entry.py'
 
 
+
+def time_now():
+    import time
+    return time.time()
+
 class HookTests(unittest.TestCase):
     def run_hook(self, action, data_dir, payload):
         return subprocess.run([sys.executable, str(ENTRY), action, str(data_dir)],
@@ -204,27 +209,64 @@ class HookTests(unittest.TestCase):
             self.assertEqual(len(list((Path(directory) / '.sessions' / 'once').iterdir())), 1)
 
     def test_one_hook_takes_over_an_earlier_occurrences_claim(self):
-        # Both copies of a repeated event find the earlier claim old. The one
-        # that moves it away after the other took it over finds the new claim
-        # fresh, puts it back and stays silent.
+        # Both copies of a repeated event find the earlier claim old. They
+        # decide one at a time, under the claims' lock: one renews it and acts.
+        import threading
         from unittest.mock import patch
         from imprint import hook_entry
+        start = self.cursor_payload('sessionStart', generation_id='c1')
         with tempfile.TemporaryDirectory() as directory:
-            claim = Path(directory) / 'claim'
-            claim.touch()
-            os.utime(claim, (1000.0, 1000.0))
-            rename, answers, interleaved = os.rename, [], []
+            with patch.object(hook_entry.time, 'time', return_value=time_now() - 3600):
+                self.assertTrue(hook_entry.first_hook(start, directory))  # an hour-old occurrence
+            claims = Path(directory) / '.sessions' / 'once'
+            answers = []
+            copies = [threading.Thread(target=lambda: answers.append(hook_entry.first_hook(start, directory)))
+                      for _ in range(2)]
+            with hook_entry._claims_locked(claims):  # both copies arrive while the lock is held
+                for copy in copies:
+                    copy.start()
+            for copy in copies:
+                copy.join(timeout=30)
+            self.assertEqual(sorted(answers), [False, True])
+            self.assertEqual(len(list(claims.iterdir())), 1)
 
-            def other_hook_first(source, target):
-                if not interleaved:  # the other hook runs whole between this one's stat and rename
-                    interleaved.append(True)
-                    answers.append(hook_entry._claim_event(claim, 1100.0))
-                return rename(source, target)
-            with patch.object(hook_entry.os, 'rename', side_effect=other_hook_first):
-                answers.append(hook_entry._claim_event(claim, 1100.0))
-            self.assertEqual(answers, [True, False])
-            self.assertEqual([path.name for path in Path(directory).iterdir()], ['claim'])
-            self.assertEqual(claim.stat().st_mtime, 1100.0)
+    def test_a_sweep_never_removes_a_claim_renewed_while_it_ran(self):
+        # T-qhy1a review: another session's sessionStart sweeps a day-old claim.
+        # Between its age check and its delete, the first copy of that claim's
+        # own event arrives. It waits for the sweep, so its renewed claim is not
+        # deleted, and the second copy stays silent.
+        import threading
+        from unittest.mock import patch
+        from imprint import hook_entry
+        resumed = self.cursor_payload('sessionStart', generation_id='c1')
+        other = self.cursor_payload('sessionStart', session_id='c2', conversation_id='c2', generation_id='c2')
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(hook_entry.time, 'time', return_value=time_now() - 2 * 86400):
+                self.assertTrue(hook_entry.first_hook(resumed, directory))
+            claims = Path(directory) / '.sessions' / 'once'
+            (old,) = claims.iterdir()
+            paused, go, unlink = threading.Event(), threading.Event(), Path.unlink
+
+            def slow_unlink(path, *args, **kwargs):
+                if path == old and not paused.is_set():
+                    paused.set()  # the sweep has found it old and is about to delete it
+                    go.wait(timeout=10)
+                return unlink(path, *args, **kwargs)
+            answers = {}
+            with patch.object(Path, 'unlink', autospec=True, side_effect=slow_unlink):
+                sweep = threading.Thread(target=lambda: answers.setdefault('other', hook_entry.first_hook(other, directory)))
+                sweep.start()
+                self.assertTrue(paused.wait(timeout=10))
+                first = threading.Thread(target=lambda: answers.setdefault('first', hook_entry.first_hook(resumed, directory)))
+                first.start()
+                first.join(timeout=0.5)
+                self.assertTrue(first.is_alive())  # waiting for the sweep to finish
+                go.set()
+                sweep.join(timeout=30)
+                first.join(timeout=30)
+            answers['second'] = hook_entry.first_hook(resumed, directory)
+            self.assertEqual(answers, {'other': True, 'first': True, 'second': False})
+            self.assertEqual(len(list(claims.iterdir())), 2)
 
     def test_a_cursor_stop_learns_its_transcript_once(self):
         from unittest.mock import patch
