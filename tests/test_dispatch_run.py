@@ -605,6 +605,13 @@ class RunnerTests(unittest.TestCase):
                         self.assertEqual(runners.CODEX.offers('/mnt/c/Users/a/codex.exe',
                                                               self.codex_at(probe, calls=calls), where), {})
                         self.assertEqual([argv[0] for argv in calls], ['sh'])  # its features never asked
+                # A relative binary names another file from another folder: never probed, never offered.
+                for binary in ('codex', 'bin/codex', './codex', 'C:\\codex.exe'):
+                    with self.subTest(binary, where=where):
+                        calls = []
+                        self.assertEqual(runners.CODEX.offers(binary, self.codex_at(offered['an ELF'], calls=calls),
+                                                              where), {})
+                        self.assertEqual(calls, [])
 
     @unittest.skipIf(sys.platform == 'win32', 'the probe is a POSIX shell script, run where Codex runs')
     def test_the_linux_probe_reads_the_file_that_starts(self):
@@ -626,12 +633,22 @@ class RunnerTests(unittest.TestCase):
             (root / 'codex.js').write_text('#!/usr/bin/env node\nrequire("child_process");\n')
             (root / 'codex-s.js').write_text('#!/usr/bin/env -S node --no-warnings\n')
             (root / 'codex-crlf.js').write_text('#!/usr/bin/env node\r\n', newline='')
+            (root / 'codex-rel.js').write_text('#!node\n')  # the kernel looks node up from the folder it starts in
+            (root / 'codex-relenv.js').write_text('#!bin/env node\n')
             (root / 'folder').mkdir()
+            # Two folders a client could start in: from one, "node" and "bin/node" are an ELF; from the other, a script.
+            elf_here, script_here = root / 'elf-here', root / 'script-here'
+            for folder in (elf_here / 'bin', script_here / 'bin'):
+                folder.mkdir(parents=True)
+            for name in ('node', 'bin/node'):
+                (elf_here / name).symlink_to(true)
+                executable(script_here / name, '#!/bin/sh\nexec /mnt/c/node/node.exe "$@"\n')
+            (elf_here / 'bin' / 'env').symlink_to(shutil.which('env'))
 
-            def where(*paths):
+            def where(*paths, cwd=None):
                 path = os.pathsep.join(str(folder) for folder in (*paths, tools))
                 return lambda argv: (lambda done: (done.returncode, done.stdout + done.stderr))(
-                    subprocess.run(argv, capture_output=True, text=True, timeout=30, env={'PATH': path}))
+                    subprocess.run(argv, capture_output=True, text=True, timeout=30, env={'PATH': path}, cwd=cwd))
             for name, paths, expected in (('codex-elf', (), True), ('link', (), True), ('codex.js', (linux_node,), True),
                                           ('codex.exe', (linux_node,), False), ('wrapper', (linux_node,), False),
                                           ('codex.js', (), False), ('codex.js', (script_node,), False),
@@ -639,6 +656,19 @@ class RunnerTests(unittest.TestCase):
                                           ('folder', (), False), ('missing', (), False)):
                 with self.subTest(name, node=paths):
                     self.assertIs(runners.linux_program(str(root / name), where(*paths)), expected)
+            # Found from the folder it starts in, a launcher's node may differ between the probe and the launch:
+            # a relative interpreter, or env on a PATH with an empty or relative entry, is no from every folder,
+            # even the one where it finds an ELF (a Codex review's finding, ADR 0260).
+            for name, paths in (('codex.js', ('bin',)), ('codex.js', ('',)), ('codex.js', ('.',)),
+                                ('codex.js', (linux_node, 'bin')), ('codex-rel.js', (linux_node,)),
+                                ('codex-relenv.js', (linux_node,))):
+                for cwd in (elf_here, script_here):
+                    with self.subTest(name, node=paths, cwd=cwd.name):
+                        self.assertIs(runners.linux_program(str(root / name), where(*paths, cwd=cwd)), False)
+            for cwd in (elf_here, script_here, root):  # a node on absolute PATH entries alone: the same from anywhere
+                with self.subTest('codex.js', node=(linux_node,), cwd=cwd.name):
+                    self.assertIs(runners.linux_program(str(root / 'codex.js'), where(linux_node, cwd=cwd)), True)
+            self.assertIs(runners.linux_program('codex-elf', where(cwd=root)), False)  # a relative binary
             # The probe's own answer, as linux_program reads it.
             code, output = where()(['sh', '-c', runners.LINUX_PROBE, 'sh', str(root / 'link')])
             self.assertEqual((code, output.splitlines()), (0, ['@probe', true, runners.ELF, '@end']))

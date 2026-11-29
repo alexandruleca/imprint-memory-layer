@@ -568,9 +568,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                       note=runner.note, handoff=handoff, base=base, said=persons_comments(state['id'], workspace))
         # What the client may do where it runs beyond what every run gets
         # (Codex: loopback behind its proxy), asked of the binary that starts
-        # now: a Codex updated or replaced since its hourly check must not get
-        # network its proxy no longer holds in (ADR 0260).
-        context = {**clients.offers(runner, binary, distro), **context}
+        # now, in the worktree it starts in: a Codex updated or replaced since
+        # its hourly check, or a launcher that finds another interpreter from
+        # the worktree, must not get network its proxy does not hold in (ADR 0260).
+        context = {**clients.offers(runner, binary, distro, worktree['cwd']), **context}
         argv = runners.check(runner.argv(binary, context))
         if distro:
             argv = wsl.launch(distro, worktree['cwd'], argv, run_id)

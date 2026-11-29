@@ -29,6 +29,8 @@ FAKE_CODEX = textwrap.dedent('''\
         signed_in = not os.environ.get('FAKE_SIGNED_OUT')
         print('Logged in using ChatGPT' if signed_in else 'Not logged in'); sys.exit(0 if signed_in else 1)
     if args[:2] == ['features', 'list']:
+        if os.environ.get('FAKE_FEATURES_CWD'):
+            open(os.environ['FAKE_FEATURES_CWD'], 'w').write(os.getcwd())
         print(os.environ.get('FAKE_FEATURES', {features!r})); sys.exit(0)
     prompt = sys.stdin.read()
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd()}}))
@@ -249,6 +251,25 @@ class CodexRunTests(ClientsCase):
         argv = self._run_argv(linux=True, program=None)
         self.assertNotIn('--enable', argv)
         self.assertFalse([arg for arg in argv if 'network' in arg or 'permissions' in arg], argv)
+
+    def test_codex_is_asked_in_the_worktree_it_starts_in(self):
+        """The probe and ``codex features list`` run in the folder the client
+        starts in, not the Dispatcher's own: a launcher that finds its node
+        from its folder, or Codex settings a folder holds, answer for the run
+        that starts there (a Codex review's finding, ADR 0260)."""
+        probed = []
+
+        def probe(binary, call):  # the probe's own call, made where it would run
+            probed.append(call([sys.executable, '-c', 'import os; print(os.getcwd())'])[1].strip())
+            return True
+        asked = self.root / 'features-cwd'
+        with patch.object(runners, 'linux_program', side_effect=probe), \
+             patch.dict(os.environ, {'FAKE_FEATURES_CWD': str(asked)}):
+            argv = self._run_argv(linux=True, program=None)
+        self.assertIn('--enable', argv)
+        started = os.path.realpath(json.loads(self.record.read_text())['cwd'])
+        self.assertEqual([os.path.realpath(path) for path in (*probed, asked.read_text())], [started, started])
+        self.assertNotEqual(started, os.path.realpath(os.getcwd()))  # not the Dispatcher's folder
 
     def test_a_codex_replaced_since_its_hourly_check_is_asked_again_as_it_starts(self):
         """The hourly check saw a Codex whose proxy is live; by the run, the

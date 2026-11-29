@@ -61,16 +61,17 @@ def _run(argv: list[str], where: str | None = None) -> str:
     return _call(argv)[1]
 
 
-def _call(argv: list[str], where: str | None = None) -> tuple[int, str]:
-    """(exit code, output) of ``argv`` here, or in the WSL distribution ``where``."""
+def _call(argv: list[str], where: str | None = None, cwd: str | None = None) -> tuple[int, str]:
+    """(exit code, output) of ``argv`` here, or in the WSL distribution
+    ``where``; in the folder ``cwd`` (as it is named there) when given."""
     if where:
         from . import wsl
-        code, out, err = wsl.call(where, argv, timeout=TIMEOUT)
+        code, out, err = wsl.call(where, argv, timeout=TIMEOUT, cwd=cwd)
         return code, out + err
     options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
     try:
         done = subprocess.run(argv, capture_output=True, timeout=TIMEOUT, check=False, stdin=subprocess.DEVNULL,
-                              **options)
+                              cwd=cwd, **options)
     except subprocess.SubprocessError as error:
         raise RuntimeError(str(error)) from None
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace')
@@ -176,11 +177,14 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     return {**found, 'available': True}
 
 
-def offers(runner: runners.Runner, binary: str, where: str | None = None) -> dict:
+def offers(runner: runners.Runner, binary: str, where: str | None = None, cwd: str | None = None) -> dict:
     """``Runner.offers`` asked now of ``binary``, here or in the WSL
-    distribution ``where``: a run asks the binary it starts as it starts it,
-    never the hourly detection, which may have seen another (ADR 0260)."""
-    return runner.offers(binary, lambda argv: _call(argv, where), where)
+    distribution ``where``, in the folder ``cwd`` the client starts in: a run
+    asks the binary it starts as it starts it and from where it starts it,
+    never the hourly detection, which may have seen another, nor from the
+    Dispatcher's own folder, from which a launcher may find another
+    interpreter (ADR 0260)."""
+    return runner.offers(binary, lambda argv: _call(argv, where, cwd), where)
 
 
 def installed(name: str, where: str | None = None) -> str | None:

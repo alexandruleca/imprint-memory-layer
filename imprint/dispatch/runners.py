@@ -182,10 +182,13 @@ def live_feature(listing: str, name: str) -> bool:
     return False
 
 
-# What a binary is, asked where it runs (ADR 0260): the file it names with its
-# links followed, and that file's first four bytes in hex; for a "#!" script,
-# also the one program its first line names (through env, on PATH), that
-# program's file and its first four bytes. Its own errors stay silent, and the
+# What a binary is, asked where it runs and in the folder it starts in (ADR
+# 0260): the file it names with its links followed, and that file's first four
+# bytes in hex; for a "#!" script, also the one program its first line names
+# (through env, on PATH), that program's file and its first four bytes. Nothing
+# found from the folder counts: the kernel looks a relative interpreter up from
+# it, and env a program on a PATH whose entry is empty or relative, so such a
+# script gets no answer beyond its head. Its own errors stay silent, and the
 # answer comes between @probe and @end, so a warning wsl.exe adds is left
 # out; any other answer is no.
 LINUX_PROBE = ('exec 2>/dev/null; trap \'echo @end\' EXIT; echo @probe; '
@@ -194,8 +197,9 @@ LINUX_PROBE = ('exec 2>/dev/null; trap \'echo @end\' EXIT; echo @probe; '
                'head=$(magic "$real"); printf \'%s\\n\' "$real" "$head"; '
                'case $head in 2321*) ;; *) exit 0;; esac; '
                'IFS= read -r line < "$real"; set -f; set -- ${line#??}; set +f; '
-               '[ "${1##*/}" = env ] && shift; [ $# -eq 1 ] || exit 0; '
-               'case $1 in /*) found=$1;; *) found=$(command -v "$1") || exit 0;; esac; '
+               'case $1 in /*) ;; *) exit 0;; esac; [ "${1##*/}" = env ] && shift; [ $# -eq 1 ] || exit 0; '
+               'case $1 in /*) found=$1;; *) case :$PATH: in *:[!/]*) exit 0;; esac; '
+               'found=$(command -v "$1") || exit 0;; esac; '
                'inner=$(readlink -f -- "$found") && [ -f "$inner" ] || exit 0; '
                'printf \'%s\\n\' "$1" "$inner" "$(magic "$inner")"')
 ELF = '7f454c46'
@@ -205,12 +209,17 @@ CODEX_LAUNCHERS = ('node', 'nodejs')
 
 
 def linux_program(binary: str, call) -> bool:
-    """Whether ``binary`` starts a Linux program where ``call`` runs commands
-    (ADR 0260): its file, links followed, is an ELF executable, or a script
-    whose ``#!`` line names node alone and that node's file is one (Codex's
-    npm launcher). A Windows executable, which WSL runs through interop, any
-    other script (a wrapper may start anything), a file the probe cannot read
-    and an answer that is not the probe's are no."""
+    """Whether ``binary`` starts a Linux program where ``call`` runs commands,
+    in the folder the client starts in (ADR 0260): its file, links followed,
+    is an ELF executable, or a script whose ``#!`` line names node alone and
+    that node's file is one (Codex's npm launcher). A Windows executable,
+    which WSL runs through interop, any other script (a wrapper may start
+    anything), a file the probe cannot read and an answer that is not the
+    probe's are no; so are a relative ``binary``, a relative interpreter and
+    a node found through an empty or relative PATH entry, which each name
+    another file from another folder."""
+    if not binary.startswith('/'):
+        return False
     try:
         code, output = call(['sh', '-c', LINUX_PROBE, 'sh', binary])
     except (OSError, RuntimeError, ValueError):
@@ -245,7 +254,8 @@ class Codex(Runner):
         # already reaches loopback, the device's services too, and the profile
         # there opens all network; WSL runs a Windows Codex through interop, so
         # neither the place nor the path proves a Linux one, only the file that
-        # starts does; on macOS it was never tried (ADR 0260).
+        # starts does, as found from the folder it starts in (``call`` runs
+        # there); on macOS it was never tried (ADR 0260).
         if not (where or _linux()) or not linux_program(binary, call):
             return {}
         try:
