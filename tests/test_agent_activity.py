@@ -124,13 +124,13 @@ class RecordingTests(AgentActivityCase):
 
 
 def finished(sid: str, last_seen: float, client: str | None = 'claude-code', directory: str = '/code/app',
-             workspace: str = 'default') -> None:
+             workspace: str = 'default', lasted: float = 60) -> None:
     """A session that ended at ``last_seen``, written as a finished process leaves it."""
     conn = aa._connect()
     conn.execute(
         'INSERT INTO agent_sessions (id, pid, client, directory, workspace, started_at, last_seen, ended_at)'
         ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        (sid, 999999, client, directory, workspace, last_seen - 60, last_seen, last_seen))
+        (sid, 999999, client, directory, workspace, last_seen - lasted, last_seen, last_seen))
     conn.commit()
 
 
@@ -183,6 +183,23 @@ class PagingTests(AgentActivityCase):
         self.assertEqual([s['id'] for s in aa.page_sessions(query='%')['sessions']], ['b'])
         self.assertEqual([s['id'] for s in aa.page_sessions(query='research')['sessions']], ['c'])
         self.assertEqual(aa.page_sessions(client='cursor', query='app')['total'], 0)
+
+    def test_substantial_leaves_out_brief_sessions_that_called_nothing(self):
+        now = time.time()
+        finished('long', now - 1, lasted=3600)  # ran an hour without calling Imprint: kept
+        finished('called', now - 2, lasted=0.5)
+        finished('named', now - 3, lasted=0.5)
+        finished('hook', now - 4, client=None, lasted=0.5)  # a process that started the server and left
+        conn = aa._connect()
+        conn.execute("INSERT INTO agent_calls (session_id, tool, started_at, duration_ms, ok) VALUES ('called', 'search', 0, 1, 1)")
+        conn.execute("UPDATE agent_sessions SET agent_name = 'anvil' WHERE id = 'named'")
+        conn.commit()
+        live = aa.start_session('/live', 'default')  # just started, nothing called yet: still running
+        page = aa.page_sessions(substantial=True)
+        self.assertEqual([s['id'] for s in page['running']], [live])
+        self.assertEqual([s['id'] for s in page['sessions']], ['long', 'called', 'named'])
+        self.assertEqual(page['total'], 3)
+        self.assertEqual(aa.page_sessions()['total'], 4)
 
     def test_a_malformed_cursor_is_refused(self):
         finished('a', time.time())

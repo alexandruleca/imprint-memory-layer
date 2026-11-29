@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 
 from . import sessions
@@ -41,11 +42,21 @@ def set_autonomy(value: str, workspace: str | None = None) -> str:
 DISPATCHING = 'dispatching:'
 
 
-def announce_dispatching(device: str, name: str, on: bool, workspace: str | None = None) -> None:
+# The roles a device announces when its record predates them (ADR 0237): the old switch's.
+_SWITCH_ROLES = ['work', 'review']
+_ROLE = re.compile(r'[a-z]{1,16}')
+
+
+def announce_dispatching(device: str, name: str, on: bool, workspace: str | None = None,
+                         roles=None) -> None:
     """Tell paired devices whether this device's Dispatcher is switched on
-    for this workspace (ADR 0220). The switch itself stays on the device;
-    this copy travels with the Board only so other devices can show it."""
-    value = json.dumps({'on': bool(on), 'name': str(name)[:64]})
+    for this workspace (ADR 0220), and with which roles (ADR 0237). The
+    switches stay on the device; this copy travels with the Board only so
+    other devices can show it. ``on`` stays for releases that read only it."""
+    value = {'on': bool(on), 'name': str(name)[:64]}
+    if roles is not None:
+        value['roles'] = sorted({str(role) for role in roles if _ROLE.fullmatch(str(role))})
+    value = json.dumps(value)
     with _writing(workspace) as conn:
         conn.execute('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
                      'ON CONFLICT (key) DO UPDATE SET value = excluded.value, '
@@ -55,7 +66,8 @@ def announce_dispatching(device: str, name: str, on: bool, workspace: str | None
 
 def dispatching(workspace: str | None = None) -> list[dict]:
     """Every device that announced its Dispatcher for this workspace:
-    ``{'device', 'name', 'on', 'at'}``."""
+    ``{'device', 'name', 'on', 'roles', 'at'}``. A device that announced no
+    roles (an earlier release) has the old switch's, Work and Review, while on."""
     with _reading(workspace) as conn:
         rows = conn.execute('SELECT key, value, updated_at FROM settings WHERE key LIKE ?',
                             (f'{DISPATCHING}%',)).fetchall() if conn else []
@@ -63,8 +75,12 @@ def dispatching(workspace: str | None = None) -> list[dict]:
     for row in rows:
         try:
             value = json.loads(row['value'])
-            found.append({'device': row['key'][len(DISPATCHING):], 'name': str(value['name']), 'on': bool(value['on']),
-                          'at': float(row['updated_at'])})
+            on = bool(value['on'])
+            roles = value.get('roles')
+            roles = sorted({r for r in roles if isinstance(r, str) and _ROLE.fullmatch(r)}) \
+                if isinstance(roles, list) else (list(_SWITCH_ROLES) if on else [])
+            found.append({'device': row['key'][len(DISPATCHING):], 'name': str(value['name']), 'on': on,
+                          'roles': roles, 'at': float(row['updated_at'])})
         except (ValueError, KeyError, TypeError):
             continue
     return sorted(found, key=lambda d: d['name'].lower())
@@ -113,10 +129,11 @@ def _takeable(view: _View, state: dict, *, ready: bool) -> bool:
     return ready and not state['holder'] and state['status'] == 'ready'
 
 
-def _standalone(view: _View, state: dict, features: set[str]) -> bool:
-    """Neither a Feature (a Task other Tasks belong to) nor a Task of one
-    (ADR 0219); a Task whose Feature was deleted stands alone again."""
-    return state['uid'] not in features and state['feature'] not in view.by_uid
+def _standalone(view: _View, state: dict) -> bool:
+    """Neither a Feature (created as one, or a Task other Tasks belong to,
+    ADR 0242) nor a Task of one (ADR 0219); a Task whose Feature was deleted
+    stands alone again."""
+    return state['uid'] not in view.features and state['feature'] not in view.by_uid
 
 
 def takeable(*, projects=None, client: str | None = None, device: str | None = None,
@@ -132,9 +149,8 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
         return []
     with _reading(workspace) as conn:
         view = _view(conn)
-    features = {s['feature'] for s in view.by_uid.values() if s['feature']}
     found = [s for s in view.by_uid.values()
-             if (projects is None or s['project'] in projects) and _standalone(view, s, features)
+             if (projects is None or s['project'] in projects) and _standalone(view, s)
              and _for_agent(s['assignees'], client, device) and _takeable(view, s, ready=mode == 'ready')]
     return [view.public(s) for s in sorted(found, key=_order)]
 

@@ -29,12 +29,12 @@ def _cwd(payload):
 
 
 def read_payload():
-    """The hook's JSON payload, or None. Cursor on Windows puts a UTF-8 byte
-    order mark before it (ADR 0236)."""
+    """The hook's JSON payload, or None. Cursor on Windows puts UTF-8 byte
+    order marks before it, one or two depending on the computer (ADR 0236)."""
     try:
         stream = getattr(sys.stdin, 'buffer', None)
-        text = stream.read().decode('utf-8-sig') if stream is not None else sys.stdin.read().lstrip('\ufeff')
-        return json.loads(text)
+        text = stream.read().decode('utf-8') if stream is not None else sys.stdin.read()
+        return json.loads(text.lstrip('\ufeff'))
     except (ValueError, OSError):
         return None
 
@@ -138,11 +138,14 @@ def learn_later(transcript, *options):
 
     The learner is detached on purpose: it may wait behind other jobs for the
     queue lock, and clients stop a hook that outlives its timeout but not the
-    processes it started. It inherits the session's workspace and paths."""
+    processes it started. It inherits the session's workspace and paths, but
+    not a Dispatched run's marker: stopping the run ends what carries it, and
+    the learner is meant to outlive the session (ADR 0247)."""
     detach = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
               if os.name == 'nt' else {'start_new_session': True})
+    env = {key: value for key, value in os.environ.items() if key != 'IMPRINT_DISPATCH_RUN'}
     subprocess.Popen([sys.executable, '-m', 'imprint.session_learn', *options, transcript], stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach)
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **detach)
 
 
 def remember_transcript(payload):
@@ -222,6 +225,8 @@ def main():
         return 0
     if not isinstance(payload, dict):
         return 0
+    if action == 'permission-request':
+        return permission_request(payload, data_dir)
     if action == 'opencode-idle':
         # Imprint's OpenCode plugin: {"session_id", "cwd"} when a session goes
         # idle. The learner exports the session from OpenCode's database
@@ -260,6 +265,25 @@ def main():
         sentinel.touch()
     elif action in {'pre-read', 'cursor-post-read'}:
         return read_reminder(action, payload, sentinel)
+    return 0
+
+
+def permission_request(payload, data_dir):
+    """Claude Code's PermissionRequest (ADR 0249): offer the prompt to the
+    dashboard and wait beside the terminal's own dialog. Prints a decision
+    only when the person answered from the dashboard; otherwise nothing, and
+    Claude Code goes on as it would without the hook. Dispatched runs, print
+    mode and Cursor leave at once."""
+    from imprint import permission_prompts
+    if not permission_prompts.applies(payload):
+        return 0
+    try:
+        decided = permission_prompts.wait(payload, data_dir)
+    except Exception as error:  # noqa: BLE001 - the terminal's dialog still answers
+        print(f'Imprint could not offer this prompt to the dashboard: {error}', file=sys.stderr)
+        return 0
+    if decided is not None:
+        print(json.dumps(decided))
     return 0
 
 

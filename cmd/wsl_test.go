@@ -119,11 +119,13 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 			if strings.Count(string(encoded), "imprint-wsl' hook stop") != 1 {
 				t.Fatalf("duplicate stop hook: %s", encoded)
 			}
-			// Claude Code's prompt hook is a script beside the launcher (ADR 0212).
+			// Claude Code's notice hooks, on each prompt and after each tool call,
+			// are one script beside the launcher (ADRs 0212, 0240).
 			prompt := path.Join(p.ClaudeHome, "imprint-prompt")
 			if target == "claude-code" {
-				if strings.Count(string(encoded), "imprint-prompt") != 1 || !strings.Contains(string(encoded), "UserPromptSubmit") {
-					t.Fatalf("prompt hook: %s", encoded)
+				if strings.Count(string(encoded), "imprint-prompt'\"") != 1 || strings.Count(string(encoded), "imprint-prompt' PostToolUse") != 1 ||
+					!strings.Contains(string(encoded), "UserPromptSubmit") {
+					t.Fatalf("notice hooks: %s", encoded)
 				}
 				script, err := os.ReadFile(local(prompt))
 				if err != nil || !strings.Contains(string(script), wslBridgeMarker) || !strings.Contains(string(script), filepath.Join(`D:\Relocated Imprint`, "imprint", "prompt_notices.sh")) {
@@ -131,6 +133,11 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 				}
 			} else if strings.Contains(string(encoded), "UserPromptSubmit") {
 				t.Fatalf("%s got Claude Code's prompt hook", target)
+			}
+			// Claude Code's permission prompts reach the Windows dashboard through the launcher (ADR 0249).
+			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-wsl' hook permission-request") != want ||
+				strings.Contains(string(encoded), "PermissionRequest") != (want == 1) {
+				t.Fatalf("%s permission hook: %s", target, encoded)
 			}
 			if err := removeWSLProfile(p, target, local); err != nil {
 				t.Fatal(err)
@@ -157,7 +164,9 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	script := wslLauncher(p, bp, "imprint-wsl")
 	for _, part := range []string{"wslpath -u", "exec \"$python\"", "--data-dir", "--cwd \"$PWD\"", "\"$@\"",
 		// Claude Code's conversation, so the Windows server holds claims as it (ADR 0210).
-		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\""} {
+		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\"",
+		// Claude Code's inbox reaches the Windows server, which relays messages to it (ADR 0245).
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED\""} {
 		if !strings.Contains(script, part) {
 			t.Fatalf("missing %s", part)
 		}

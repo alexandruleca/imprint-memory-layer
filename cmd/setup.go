@@ -1096,6 +1096,8 @@ func setupShellAlias(name, targetPath string) {
 //   - PreToolUse(Read|Grep|Glob): until the session has searched Imprint,
 //     remind the model once to prefer mcp__imprint__search; never refuse the
 //     read (ADR 0142)
+//   - PermissionRequest: offer each permission prompt and question to the
+//     dashboard beside the terminal's dialog (ADR 0249)
 func setupHooks(settingsPath string, bp backendPaths) {
 	writeClaudeCodeHooks(settingsPath, bp, runtime.GOOS != "windows" || gitBashFound())
 }
@@ -1109,7 +1111,8 @@ type hookSpec struct {
 }
 
 // claudeCodeHooks are the hooks Imprint registers with Claude Code; the
-// prompt hook only where a shell runs it (ADR 0212).
+// notice hooks, on each prompt and after each tool call, only where a shell
+// runs them (ADRs 0212, 0240).
 func claudeCodeHooks(hp hooks.Paths, promptHook bool) []hookSpec {
 	specs := []hookSpec{
 		{"Stop", "", hooks.StopCommand(hp), 120, true},
@@ -1117,9 +1120,11 @@ func claudeCodeHooks(hp hooks.Paths, promptHook bool) []hookSpec {
 		{"SessionStart", "startup|resume", hooks.SessionStartCommand(hp), 10, false},
 		{"PostToolUse", "mcp__imprint__search", hooks.PostSearchSentinelCommand(hp), 10, true},
 		{"PreToolUse", "Read|Grep|Glob", hooks.PreReadGateCommand(hp), 10, false},
+		{"PermissionRequest", "", hooks.PermissionRequestCommand(hp), hooks.PermissionRequestTimeout, false},
 	}
 	if promptHook {
-		specs = append(specs, hookSpec{"UserPromptSubmit", "", hooks.PromptNoticesCommand(hp), 5, false})
+		specs = append(specs, hookSpec{"UserPromptSubmit", "", hooks.PromptNoticesCommand(hp), 5, false},
+			hookSpec{"PostToolUse", "", hooks.ToolNoticesCommand(hp), 5, false})
 	}
 	return specs
 }
@@ -1139,12 +1144,12 @@ func writeClaudeCodeHooks(settingsPath string, bp backendPaths, promptHook bool)
 	}
 	if !promptHook {
 		if _, err := jsonutil.RemoveHooksMatching(settingsPath, []string{promptNoticesMarker}); err != nil && !os.IsNotExist(err) {
-			output.Fail("Could not remove the UserPromptSubmit hook: " + err.Error())
+			output.Fail("Could not remove the notice hooks: " + err.Error())
 		}
 	}
 }
 
-// promptNoticesMarker is in every prompt hook command Imprint registers.
+// promptNoticesMarker is in every notice hook command Imprint registers.
 const promptNoticesMarker = "prompt_notices.sh"
 
 // gitBashFound reports whether Claude Code on Windows has Git Bash to run

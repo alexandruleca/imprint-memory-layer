@@ -173,6 +173,21 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
     return found
 
 
+def transcript_for(session_id: str) -> tuple[str, str] | None:
+    """The transcript of a running session on this device and how to read it
+    (``claude`` or ``codex``), for its conversation panel (ADR 0244); None
+    while none is found."""
+    if session_id not in _found:
+        live()  # finds and keeps every running session's transcript
+    path = _found.get(session_id)
+    if not path:
+        return None
+    session = next((s for s in agent_activity.connected_sessions() if s['id'] == session_id), None)
+    if session is None:
+        return None
+    return path, 'codex' if _client(session.get('client')) == 'codex' else 'claude'
+
+
 # ── What a session is doing ───────────────────────────────────────────
 
 def _imprint_activity(tool: str | None) -> dict:
@@ -180,27 +195,86 @@ def _imprint_activity(tool: str | None) -> dict:
     return {'kind': action.get('kind', 'imprint'), 'label': action.get('label', 'Using Imprint'), 'detail': action.get('detail', '')}
 
 
-def activity(state: live_transcripts.State | None, session: dict, now: float) -> tuple[str, dict]:
-    """``(state, activity)``: working, waiting or idle, and what it is doing.
+ANSWER_HINTS = {'choice': 'Answer it in its terminal', 'permission': 'May be waiting for your permission in its terminal',
+                'question': 'Asked you something'}
+PROMPT_FIELDS = ('id', 'tool', 'kind', 'description', 'preview', 'questions', 'suggestions', 'created_at', 'expires_at',
+                 'answered')
 
-    From the transcript when there is one: the newest tool call in flight
-    (one without a result for :data:`LONG_TOOL` may be waiting for your
-    approval, which the transcript cannot tell apart), else Thinking while a
-    turn runs, else Waiting for you for :data:`WAITING_MINUTES` after a turn
-    ends, then Idle. Without one, a recent Imprint call, else Idle since the
-    session was last seen."""
+
+def prompts() -> list[dict]:
+    """Claude Code's permission prompts and questions waiting on this
+    device, as its PermissionRequest hook recorded them (ADR 0249); those
+    whose hook has gone are dropped."""
+    from . import config, permission_prompts, processes
+    try:
+        return permission_prompts.pending(config.get_data_dir(), alive=processes.is_alive)
+    except Exception:  # noqa: BLE001 - Live shows the agents without their prompts rather than nothing
+        return []
+
+
+def _same_path(one: str | None, other: str | None) -> bool:
+    return bool(one and other) and one.replace('\\', '/').casefold() == other.replace('\\', '/').casefold()
+
+
+def _prompt_view(prompt: dict) -> dict:
+    return {key: prompt.get(key) for key in PROMPT_FIELDS}
+
+
+def _prompted(current: dict, prompt: dict) -> tuple[str, dict]:
+    """The session waits for the person's answer to a prompt its client
+    shows (ADR 0249): exactly, so the dashboard can answer it."""
+    if prompt['kind'] == 'question':
+        questions = prompt.get('questions') or []
+        question = questions[0]['question'] if questions else 'It asks you to choose.'
+        state, doing = _needs_answer({**current, 'options': [o['label'] for q in questions[:1] for o in q['options']]},
+                                     prompt['created_at'], 'choice', question)
+    else:
+        said = prompt.get('description') or prompt.get('preview') or prompt['tool']
+        state, doing = _needs_answer(current, prompt['created_at'], 'permission', f"{prompt['tool']}: {said}")
+        doing['label'] = 'Asks your permission'
+    doing.update(hint='Answer it here or in its terminal', prompt=_prompt_view(prompt), long=False)
+    return state, doing
+
+
+
+def _needs_answer(current: dict, since: float, rule: str, question: str | None) -> tuple[str, dict]:
+    """The session waits for the person's answer, by one of ADR 0246's rules."""
+    labels = {'choice': 'Asks you to choose', 'permission': 'May need your permission', 'question': 'Asked you something'}
+    return 'needs_answer', {**{k: current.get(k) for k in ('kind', 'label', 'detail')}, 'label': labels[rule],
+                            'since': since, 'long': rule == 'permission', 'rule': rule, 'hint': ANSWER_HINTS[rule],
+                            'question': question, 'options': current.get('options') or []}
+
+
+def activity(state: live_transcripts.State | None, session: dict, now: float) -> tuple[str, dict]:
+    """``(state, activity)``: needs_answer, working, waiting or idle, and
+    what it is doing.
+
+    From the transcript when there is one, a session needs the person's
+    answer (ADR 0246) when a choice question is pending, when a tool call the
+    client usually asks to approve has had no result for :data:`LONG_TOOL`,
+    or when its turn ended on a question. Otherwise the newest tool call in
+    flight, else Thinking while a turn runs, else Waiting for you for
+    :data:`WAITING_MINUTES` after a turn ends, then Idle. Without a
+    transcript, a recent Imprint call, else Idle since the session was last
+    seen."""
     if state is not None and (state.turn_changed or state.last_at):
         running = sorted(state.pending.values(), key=lambda a: a.get('at') or 0, reverse=True)
         if running:
             current = running[0]
             since = current.get('at') or state.last_at or now
             if current['kind'] == 'asking':
-                return 'waiting', {**current, 'since': since, 'long': False}
+                return _needs_answer(current, since, 'choice', current.get('question') or 'It asks you to choose.')
+            if current.get('tool') in live_transcripts.APPROVAL_TOOLS and now - since > LONG_TOOL:
+                said = f"{current['label']}: {current['detail']}" if current.get('detail') else current['label']
+                return _needs_answer(current, since, 'permission', said)
             return 'working', {**current, 'since': since, 'long': now - since > LONG_TOOL}
         if state.turn_running:
             return 'working', {'kind': 'thinking', 'label': 'Thinking', 'detail': '',
                                'since': state.last_at or state.turn_changed or now, 'long': False}
         ended = state.turn_changed or state.last_at or now
+        question = live_transcripts.ending_question(state.last_text)
+        if question:
+            return _needs_answer({'kind': 'asking', 'detail': ''}, ended, 'question', question)
         if now - ended <= WAITING_MINUTES * 60:
             return 'waiting', {'kind': 'waiting', 'label': 'Waiting for you', 'detail': '', 'since': ended, 'long': False}
         return 'idle', {'kind': 'idle', 'label': 'Idle', 'detail': '', 'since': ended, 'long': False}
@@ -283,6 +357,8 @@ def live(now: float | None = None) -> dict:
     if len(_firsts) > 5000:
         _firsts.clear()
     calls = _calls([s['id'] for s in sessions])
+    waiting_prompts = prompts()
+    matched: set[str] = set()
     for session in sessions:
         session['last_call_at'] = calls.get(session['id'])
         # A session that never used the Board would claim as its process (tasks_tool.session).
@@ -293,6 +369,8 @@ def live(now: float | None = None) -> dict:
     boards = _boards({s['workspace'] for s in sessions if s.get('workspace')} | {_active_workspace()})
     held = {t['holder'].get('session'): t for tasks_ in boards.values() for t in tasks_}
     runs = _runs()
+    from . import agent_messages
+    sent = agent_messages.recent([s['board_session'] for s in sessions])
     device = actors._device()
     today = time.strftime('%Y-%m-%d', time.localtime(now))
     agents, day_tokens = [], {}
@@ -308,6 +386,12 @@ def live(now: float | None = None) -> dict:
             continue  # ended today: counted in today's tokens only
         status, doing = activity(state, session, now)
         conversation = conversation_id(session.get('board_session'))
+        # Its client's own prompts, recorded by the PermissionRequest hook, come first (ADR 0249).
+        own = [p for p in waiting_prompts if p['id'] not in matched
+               and ((conversation and p.get('session') == conversation) or _same_path(p.get('transcript'), path))]
+        matched.update(p['id'] for p in own)
+        if own:
+            status, doing = _prompted(doing, own[0])
         run = next((r for r in runs if (conversation and r.get('conversation') == conversation)
                     or (r.get('session') and r.get('session') == session.get('board_session'))), None)
         agents.append({
@@ -317,13 +401,21 @@ def live(now: float | None = None) -> dict:
             'project': _project(session.get('directory')), 'workspace': session.get('workspace'),
             'pid': session.get('pid'), 'started_at': session['started_at'], 'last_seen': session['last_seen'],
             'state': status, 'activity': doing,
+            # What it waits for the person to answer, for Needs you (ADRs 0241, 0246).
+            'question': doing.get('question') if status == 'needs_answer' else None,
+            'since': doing.get('since') if status == 'needs_answer' else None,
             'task': _task(held.get(session.get('board_session')), run),
             'dispatched': {'run': run['id'], 'role': run.get('role')} if run else None,
             'actions': state.actions(now) if state else [],
             'tokens': state.tokens() if state else None, 'transcript': path is not None,
             'last_call_at': session.get('last_call_at'),
+            # The person's last messages to it, with how far each got (ADR 0245).
+            'messages': [{key: m[key] for key in ('id', 'text', 'sent_at', 'state', 'via', 'delivered_at', 'note', 'task')}
+                         for m in sent.get(session['board_session'], [])],
+            # The prompts its client shows, which the dashboard can answer (ADR 0249).
+            'prompts': [_prompt_view(p) for p in own],
         })
-    order = {'waiting': 0, 'working': 1, 'idle': 2}
+    order = {'needs_answer': 0, 'waiting': 1, 'working': 2, 'idle': 3}
     agents.sort(key=lambda a: (a['project'] or '~', order[a['state']], -(a['activity'].get('since') or 0)))
     others = [{'name': t['holder'].get('name'), 'client': t['holder'].get('client'), 'device': t['holder'].get('device'),
                'task': t['id'], 'title': t['title'], 'project': t['project'], 'status': t['status'],
@@ -331,19 +423,24 @@ def live(now: float | None = None) -> dict:
                'stalling': bool(t.get('stalling'))}
               for tasks_ in boards.values() for t in tasks_ if t['holder'].get('device') not in (device, None)]
     counts = {state: sum(1 for a in agents if a['state'] == state) for state in order}
-    return {'now': now, 'device': device, 'agents': agents, 'others': others,
+    # Prompts of sessions Live does not show (no Imprint server of theirs runs), for Needs you.
+    unmatched = [dict(_prompt_view(p), session=p.get('session'), cwd=p.get('cwd'))
+                 for p in waiting_prompts if p['id'] not in matched]
+    return {'now': now, 'device': device, 'agents': agents, 'others': others, 'prompts': unmatched,
             'counts': {**counts, 'others': len(others)},
             'today': [{'client': client, **totals} for client, totals in sorted(day_tokens.items())]}
 
 
 def waiting(now: float | None = None) -> dict:
     """The agents waiting for you, by Live's rules: ``{count, agents}``,
-    each with its name, client, project, Task and since when (ADR 0232)."""
+    each with its name, client, project, Task and since when (ADR 0232);
+    those that need your answer first, with what they ask (ADR 0246)."""
     report = live(now)
     found = [{'id': a['id'], 'name': a['name'], 'client': a['client'], 'project': a['project'],
               'task': {'id': a['task']['id'], 'title': a['task']['title']} if a['task'] else None,
-              'since': a['activity']['since']}
-             for a in report['agents'] if a['state'] == 'waiting']
+              'since': a['activity']['since'], 'question': a.get('question'),
+              'prompts': len(a.get('prompts') or [])}
+             for a in report['agents'] if a['state'] in ('needs_answer', 'waiting')]
     return {'count': len(found), 'agents': found}
 
 

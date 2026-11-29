@@ -16,6 +16,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/hunter/imprint/internal/configfile"
+	"github.com/hunter/imprint/internal/hooks"
 	"github.com/hunter/imprint/internal/instructions"
 	"github.com/hunter/imprint/internal/jsonutil"
 	"github.com/hunter/imprint/internal/output"
@@ -304,6 +305,11 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 	return "#!/bin/sh\n" + wslBridgeMarker + " (" + name + ").\nset -eu\n" +
 		"python=$(wslpath -u " + shellQuote(bp.VenvPython) + ")\n" +
 		"mounts=$(" + wslDriveMounts + ")\n" +
+		// Claude Code's inbox, so the Windows server can relay the person's
+		// messages to the session through this distribution (ADR 0245); and
+		// how the session runs, so print mode keeps its permission prompts to
+		// itself (ADR 0249).
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED\"\n" +
 		"exec \"$python\" " + shellQuote(wslBridge(bp.ProjectDir)) +
 		" --cli " + shellQuote(cli) + " --data-dir " + shellQuote(bp.DataDir) + " --distribution " + shellQuote(p.Distribution) +
 		" --cwd \"$PWD\" --mounts \"$mounts\" --client-session \"${CLAUDE_CODE_SESSION_ID:-}\"" +
@@ -312,13 +318,14 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 
 func wslBridge(project string) string { return filepath.Join(project, "imprint", "wsl_bridge.py") }
 
-// wslPromptScript is Claude Code's prompt hook in a WSL profile (ADR 0212):
-// the Windows installation's shell script over the Windows data folder,
-// where the conversation's Windows Imprint server writes, without Python.
+// wslPromptScript is Claude Code's notice hook in a WSL profile (ADRs 0212,
+// 0240): the Windows installation's shell script over the Windows data
+// folder, where the conversation's Windows Imprint server writes, without
+// Python. Its first argument is the hook event, UserPromptSubmit by default.
 func wslPromptScript(bp backendPaths) string {
 	return "#!/bin/sh\n" + wslBridgeMarker + " (imprint-prompt).\n" +
 		"exec sh \"$(wslpath -u " + shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + ")\"" +
-		" \"$(wslpath -u " + shellQuote(bp.DataDir) + ")\"\n"
+		" \"$(wslpath -u " + shellQuote(bp.DataDir) + ")\" \"${1:-UserPromptSubmit}\"\n"
 }
 
 // wslCommand is where a registration puts the imprint command: the directory
@@ -453,7 +460,8 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 			hooks: path.Join(dir, "settings.json"), permission: true, prompt: path.Join(dir, "imprint-prompt"), hookSet: append(lifecycle,
 				wslHook{"PreCompact", "", "pre-compact", 90, false},
 				wslHook{"PostToolUse", "mcp__imprint__search", "post-search", 10, true},
-				wslHook{"PreToolUse", "Read|Grep|Glob", "pre-read", 10, false})}
+				wslHook{"PreToolUse", "Read|Grep|Glob", "pre-read", 10, false},
+				wslHook{"PermissionRequest", "", "permission-request", hooks.PermissionRequestTimeout, false})}
 	case "codex":
 		return wslLayout{registry: path.Join(dir, "config.toml"), rootKey: "mcp_servers", toml: true, spec: stdio,
 			rules: path.Join(dir, "AGENTS.md"), rule: instructions.CodexRule, hooks: path.Join(dir, "hooks.json"), hookSet: lifecycle}
@@ -565,6 +573,10 @@ func applyWSLProfile(p wslProfile, bp backendPaths, target string, local func(st
 			return err
 		}
 		if err := jsonutil.SetOwnedHookWithMatcher(local(layout.hooks), "UserPromptSubmit", "", shellQuote(layout.prompt), 5, false); err != nil {
+			return err
+		}
+		// After each tool call too, so a working agent hears a comment mid-turn (ADR 0240).
+		if err := jsonutil.SetOwnedHookWithMatcher(local(layout.hooks), "PostToolUse", "", shellQuote(layout.prompt)+" PostToolUse", 5, false); err != nil {
 			return err
 		}
 	}

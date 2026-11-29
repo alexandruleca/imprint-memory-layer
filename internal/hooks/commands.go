@@ -52,6 +52,14 @@ func SessionStartCommand(bp Paths) string       { return command(bp, "session-st
 func PostSearchSentinelCommand(bp Paths) string { return command(bp, "post-search") }
 func PreReadGateCommand(bp Paths) string        { return command(bp, "pre-read") }
 
+// PermissionRequestCommand offers Claude Code's permission prompts and
+// questions to the dashboard and waits beside the terminal's dialog for the
+// person's answer (ADR 0249). PermissionRequestTimeout is Claude Code's
+// limit for it, a minute beyond the hook's own wait.
+func PermissionRequestCommand(bp Paths) string { return command(bp, "permission-request") }
+
+const PermissionRequestTimeout = 3660
+
 // Cursor's hooks (ADR 0236). Outside Windows each is byte for byte the
 // command Claude Code gets for the same action, so Cursor, which also runs
 // Claude Code's hooks, drops Claude Code's copy as a duplicate. The hook
@@ -72,5 +80,13 @@ func CursorPostReadCommand(bp Paths) string { return powershellCommand(bp, "curs
 // Git Bash from searching PATH for a Windows path.
 func PromptNoticesCommand(bp Paths) string {
 	return "IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " . " +
+		quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
+}
+
+// ToolNoticesCommand prints the same notice after each tool call (ADR
+// 0240), so a working agent hears the person's comment mid-turn: the
+// prompt hook's script, answering as a PostToolUse hook.
+func ToolNoticesCommand(bp Paths) string {
+	return "IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " IMPRINT_NOTICE_EVENT=PostToolUse . " +
 		quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
 }

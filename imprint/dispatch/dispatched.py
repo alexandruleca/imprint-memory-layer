@@ -99,6 +99,48 @@ def _block(text) -> str:
     return '\n'.join([lines[0], *(f'  {line}' if line else '' for line in lines[1:])]) if lines else ''
 
 
+def persons_comments(task: str, workspace: str) -> list[str]:
+    """The person's comments on ``task`` since its last Dispatched run ended,
+    on any paired device, or since it was created; each a prompt line with
+    its time, kept under its bullet, the newest within the notice cap (ADR 0240)."""
+    from ..notices import CAP
+    history = tasks.history(task, workspace=workspace)
+    since = max([e['recorded_at'] for e in history if e['kind'] == 'comment' and e['actor'] == 'system'
+                 and isinstance(e['data'].get('dispatch'), dict)]
+                + [r['ended_at'] for r in store.runs_of(task) if r['ended_at'] and r['workspace'] == workspace]
+                + [0.0])
+    lines = [f"- {time.strftime('%Y-%m-%d %H:%M', time.localtime(e['recorded_at']))}: {_block(e['data']['text'])}"
+             for e in history if e['kind'] == 'comment' and e['actor'] == 'user' and e['recorded_at'] > since
+             and e['data'].get('text')]
+    kept, used = [], 0
+    for line in reversed(lines):
+        if used + len(line) > CAP and kept:
+            break
+        kept.insert(0, line)
+        used += len(line) + 1
+    return kept
+
+
+def _released_at_persons_word(run: dict) -> bool:
+    """Whether this run's session released its claim after a comment from
+    the person, as the skill tells it to on "stop" or "hold" (ADR 0243): a
+    stop, not a failure."""
+    try:
+        history = tasks.history(run['task'], workspace=run['workspace'])
+    except LookupError:
+        return False
+    ours = _our_sessions(run['task'], run['id'], run['workspace'])
+    said = False
+    for event in history:
+        if event['recorded_at'] < run['started_at']:
+            continue
+        if event['kind'] == 'comment' and event['actor'] == 'user':
+            said = True
+        elif event['kind'] == 'released' and said and event['session'] in ours:
+            return True
+    return False
+
+
 def handoff_lines(handoff: dict | None, project: str) -> list[str]:
     """Earlier work on the Task, from its Handoff: where the session continues."""
     if not handoff or not handoff.get('checkpoints'):
@@ -123,7 +165,7 @@ def handoff_lines(handoff: dict | None, project: str) -> list[str]:
 
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
-           note: str = '', handoff: dict | None = None, base: str | None = None) -> str:
+           note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = ()) -> str:
     """The Dispatched session's prompt: the Task, where to work, the claim
     token, its Handoff when it was worked on before, its client's ``note``
     about its own sandbox, and the instructions of ``imprint-dispatch``."""
@@ -149,6 +191,8 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
         *handoff_lines(handoff, state['project']),
+        *(['', "The person's comments on this Task since its last Dispatched run, which outrank the Task and your "
+               'plan: follow them, and reply on the Task.', *said] if said else []),
         *(['', note] if note else []),
         '',
         'Follow these instructions:',
@@ -211,8 +255,9 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
          distro: str | None = None, run_id: str | None = None, identity: str | None = None) -> None:
     """End a client and everything it started: SIGTERM to its process group
     (a tree kill on Windows; the group inside its WSL distribution for a
-    project there), then SIGKILL after ``grace`` seconds. Works on a
-    session another process started, by its pid and the ``identity`` it
+    project there), then SIGKILL after ``grace`` seconds; the same for what
+    it started outside its group, found by its run's marker on Linux and
+    inside the distribution (ADR 0247). Works on a session another process started, by its pid and the ``identity`` it
     started with (``processes.started``): a pid that now belongs to another
     process, or one whose identity is unknown, is never signalled."""
     def alive():
@@ -226,18 +271,57 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
                 time.sleep(0.2)
             if wsl.group_alive(distro, run_id):
                 wsl.kill(distro, run_id, force=True)
-    if not pid or not alive():
-        if proc:
-            proc.wait()
-        return
-    _signal_group(pid, force=False)
-    deadline = time.monotonic() + grace
-    while alive() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    if alive():
-        _signal_group(pid, force=True)
+    if pid and alive():
+        _signal_group(pid, force=False)
+        deadline = time.monotonic() + grace
+        while alive() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if alive():
+            _signal_group(pid, force=True)
     if proc:
         proc.wait()
+    if not distro:
+        _end_marked(run_id, grace)  # what it started outside its group
+
+
+def marked(run_id: str | None) -> list[int]:
+    """Processes on this Linux system, this one aside, whose environment
+    carries the run's ``IMPRINT_DISPATCH_RUN``: what its client started in
+    sessions of their own, as Cursor CLI's sandboxed shell does, which
+    outlive its process group (ADR 0247). Empty elsewhere."""
+    if not run_id or not sys.platform.startswith('linux'):
+        return []
+    marker, found = f'IMPRINT_DISPATCH_RUN={run_id}'.encode(), []
+    try:
+        entries = [entry.name for entry in os.scandir('/proc') if entry.name.isdigit()]
+    except OSError:
+        return []
+    for name in entries:
+        if int(name) == os.getpid():
+            continue
+        try:
+            with open(f'/proc/{name}/environ', 'rb') as environ:
+                if marker in environ.read().split(b'\0'):
+                    found.append(int(name))
+        except OSError:
+            continue
+    return found
+
+
+def _end_marked(run_id: str | None, grace: float = STOP_GRACE) -> None:
+    """SIGTERM to the run's marked processes, then SIGKILL after ``grace`` seconds."""
+    for force in (False, True):
+        left = marked(run_id)
+        if not left:
+            return
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
+            except OSError:
+                pass
+        deadline = time.monotonic() + grace
+        while marked(run_id) and time.monotonic() < deadline and not force:
+            time.sleep(0.1)
 
 
 def _group_alive(pgid: int) -> bool:
@@ -256,7 +340,8 @@ def end_leftovers(run: dict, grace: float = STOP_GRACE) -> None:
     keep its worktree in use (T-2tsmh). Called as soon as the client is
     seen to end: a group with members keeps its id, so it is never another
     process's. On Windows the group cannot be found once its first process
-    has ended, and nothing is done."""
+    has ended, and nothing is done. On Linux, processes carrying the run's
+    marker go too, whatever their group (ADR 0247)."""
     try:
         if run.get('distro'):
             from . import wsl
@@ -264,18 +349,18 @@ def end_leftovers(run: dict, grace: float = STOP_GRACE) -> None:
                 kill(0, grace=grace, distro=run['distro'], run_id=run['id'])
             return
         pgid = run.get('pid')
-        if sys.platform == 'win32' or not pgid or not _group_alive(pgid):
-            return
-        for force in (False, True):
-            try:
-                os.killpg(pgid, signal.SIGKILL if force else signal.SIGTERM)
-            except OSError:
-                return
-            deadline = time.monotonic() + grace
-            while _group_alive(pgid) and time.monotonic() < deadline:
-                time.sleep(0.1)
-            if not _group_alive(pgid):
-                return
+        if sys.platform != 'win32' and pgid and _group_alive(pgid):
+            for force in (False, True):
+                try:
+                    os.killpg(pgid, signal.SIGKILL if force else signal.SIGTERM)
+                except OSError:
+                    break
+                deadline = time.monotonic() + grace
+                while _group_alive(pgid) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                if not _group_alive(pgid):
+                    break
+        _end_marked(run.get('id'), grace)  # and what it started outside its group (ADR 0247)
     except Exception as error:  # what it left must not keep the run from being recorded
         print(f"[imprint] dispatcher could not end what run {run.get('id')} left running: {error}",
               file=sys.stderr, flush=True)
@@ -284,6 +369,17 @@ def end_leftovers(run: dict, grace: float = STOP_GRACE) -> None:
 def last_message_path(run_id: str):
     """Where a client that writes its final message to a file (Codex) puts it."""
     return store.log_path(run_id).with_suffix('.last')
+
+
+def client_dir_path(run_id: str):
+    """A folder of the run's own for its client (Cursor CLI's settings,
+    ADR 0247), beside its log; it goes when the run ends."""
+    return store.log_path(run_id).with_suffix('.client')
+
+
+def _remove_client_dir(run_id: str) -> None:
+    import shutil
+    shutil.rmtree(client_dir_path(run_id), ignore_errors=True)  # a file still open on Windows stays: harmless
 
 
 def log_tail(path, limit: int = LOG_TAIL) -> str:
@@ -324,6 +420,13 @@ def log_tail(path, limit: int = LOG_TAIL) -> str:
 
 
 GONE = 'the Task was deleted'
+# A Task linked to the run's Task on a paired device before its claim got there (ADR 0250).
+BECAME_FEATURE = 'the Task became a Feature, which is worked through its own Tasks'
+
+
+def _a_feature(task: str, workspace: str) -> bool:
+    """Whether the run's Task is a Feature now (ADR 0242)."""
+    return (_state_or_none(task, workspace) or {}).get('kind') == 'feature'
 
 
 def _state_or_none(task: str, workspace: str) -> dict | None:
@@ -388,7 +491,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                           f"{(found or {}).get('reason') or 'no runner checked it'}")
     binary = clients.binary(runner, distro)  # before claiming: a missing client claims nothing
     if not binary:
-        raise LookupError(f'{runner.label} was not found{where}: put {runner.binary} on PATH or set {runner.setting}')
+        raise LookupError(f'{runner.label} was not found{where}: put {runner.names_text} on PATH or set {runner.setting}')
     # A Task worked on before continues from its Handoff: on its own task
     # branch, at its last commit when that branch is not here yet (ADR 0223).
     handoff = tasks.handoff(state['id'], workspace=workspace) if state.get('checkpoints') and role != 'refine' else None
@@ -396,7 +499,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     on_branch = (handoff or {}).get('branch') or ''
     if handoff and handoff.get('commit') and (role == 'review' or on_branch.startswith(worktrees.branch_prefix(state['id']))):
         # A review checks the work where it ends, on whatever branch it was done.
-        from . import git
+        from . import git, guards
+        guards.fetch_work(state['id'], folder, workspace, handoff)  # from the remote, when not here (ADR 0238)
         start_at = handoff['commit'] if git.has_commit(folder['path'], handoff['commit']) else None
     worktree = (worktrees.scratch(folder, state['id']) if role == 'refine'  # read only, no branch (ADR 0230)
                 else worktrees.prepare(folder, state['id'], state['title'], start=start_at))
@@ -406,8 +510,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if distro:
         from . import wsl
         last_message = wsl.linux_path(distro, last_message)
-    argv = runners.check(runner.argv(binary, {'session_id': conversation, 'cwd': worktree['cwd'],
-                                              'git_dir': worktree['git_dir'], 'last_message': last_message}))
+    # The client's own folder beside the .last file, as the client sees it.
+    context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
+               'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client'}
+    argv = runners.check(runner.argv(binary, context))
     if distro:
         argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
     actor = tasks.agent(session_of(run_id), client=runner.client)
@@ -446,6 +552,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         # The claim must reach the paired devices before the client starts (ADR 0224).
         from . import claimcheck
         verdict, who = claimcheck.confirm(state['id'], workspace, session_of(run_id), claimed_at, on_wait=waiting)
+        if verdict == claimcheck.HELD and _a_feature(state['id'], workspace):
+            verdict, who = claimcheck.ENDED, BECAME_FEATURE  # the exchange brought a Task of its own
         if verdict == claimcheck.LOST:
             finish(run_id, None, lost=who, started=False)
             raise ClaimLost(f"{state['id']} was claimed first by {who}: no session started")
@@ -458,13 +566,15 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             base = guards.review_base(state, workspace, folder=folder, tip=worktree['tip']) or \
                 f"the merge base of HEAD and {folder.get('branch') or 'the main branch'}"
         text = prompt(claimed['task'], workspace=workspace, worktree=worktree, token=claimed['token'], role=role,
-                      note=runner.note, handoff=handoff, base=base)
+                      note=runner.note, handoff=handoff, base=base, said=persons_comments(state['id'], workspace))
         _call_off(cancelled)  # the last moment it can be called off
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
         env = _env(workspace, run_id)
+        own = runner.prepare(client_dir_path(run_id), context, distro)  # Cursor CLI: the run's own settings
+        env.update(own)
         if distro:
-            env = wsl.launch_env(env)  # wsl.exe starts the client in its worktree inside the distribution
+            env = wsl.launch_env(env, carry=tuple(own))  # wsl.exe starts the client in its worktree inside the distribution
         with open(log, 'wb') as output:
             proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
                                     stdout=output, stderr=subprocess.STDOUT, env=env, **_group())
@@ -505,9 +615,9 @@ class Session:
     records the outcome once it has ended."""
 
     def __init__(self, run: dict, proc: subprocess.Popen | None = None, *, minutes: float | None = None):
-        from ..config_schema import resolve
+        from . import guards
         self.run, self.proc, self.pid = run, proc, run['pid']
-        self.limit = 60 * float(minutes if minutes is not None else resolve('dispatch.session_minutes')[0])
+        self.limit = 60 * float(minutes if minutes is not None else guards.limit('dispatch.session_minutes'))
         self.renewed, self.reason, self.stopped, self.lost = time.monotonic(), None, False, None
         self.checked = time.monotonic()
 
@@ -540,21 +650,27 @@ class Session:
 
     def _claim_ended(self) -> tuple[str, bool] | None:
         """Why the session must stop because it no longer holds its claim,
-        and whether that is a stop rather than a failure; None while it
-        holds it or has finished with it (ADRs 0224, 0225)."""
+        or because its Task became a Feature while it held it, and whether
+        that is a stop rather than a failure; None while it holds a Task or
+        has finished with it (ADRs 0224, 0225, 0250)."""
         from . import claimcheck
         self.checked = time.monotonic()
         task, workspace = self.run['task'], self.run['workspace']
-        if _state_or_none(task, workspace) is None:
+        state = _state_or_none(task, workspace)
+        if state is None:
             return f'was stopped: {GONE}', True
         verdict, who = claimcheck.standing(task, workspace, session_of(self.run['id']))
         if verdict == claimcheck.LOST:
             self.lost = who
             return f'lost its claim to {who} and was stopped', False
         if verdict == claimcheck.RELEASED:
+            if _released_at_persons_word(self.run):
+                return "released its claim at the person's word and was stopped", True
             return 'released its claim without finishing and was stopped', False
         if verdict == claimcheck.ENDED:
             return f'was stopped: {who}', True
+        if verdict == claimcheck.HELD and state.get('kind') == 'feature':
+            return f'was stopped: {BECAME_FEATURE}', True  # a stop, not a failure: its claim is released
         return None
 
 
@@ -652,6 +768,29 @@ def _lost(run: dict, winner: str, started: bool) -> str:
     return detail
 
 
+def _push(run: dict) -> str:
+    """Push a run's Task branch to the remote its base tracks, never with
+    force, as Imprint and not as the session (ADR 0238); what happened, or
+    '' when there is nowhere to push. A failed push tells the person."""
+    from . import git, guards
+    if not run.get('branch'):
+        return ''
+    folder = folders.resolve(run['project'], run['workspace'])
+    if not folder.get('ok'):
+        return ''
+    remote = guards.remote_of(folder, run.get('base'))
+    if not remote:
+        return ''
+    try:
+        git.push_branch(folder['path'], remote, run['branch'])
+    except git.GitError as error:
+        tasks.comment(run['task'], f"Imprint could not push {run['branch']} to {remote}: {error}. Other devices "
+                      'cannot review or take over this work until the branch is pushed.', to=['user'], actor=SYSTEM,
+                      workspace=run['workspace'])
+        return f"could not push {run['branch']} to {remote}"
+    return f"pushed {run['branch']} to {remote}"
+
+
 def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, stopped: bool = False,
            lost: str | None = None, started: bool = True) -> dict:
     """Record how the run ended. A worker whose Task is in Review succeeded;
@@ -663,6 +802,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     if run['ended_at'] is not None:
         return run  # Already recorded, by whoever saw it end first.
     workspace, task = run['workspace'], run['task']
+    _remove_client_dir(run_id)  # the client has ended, or never started
     if lost:
         detail = _lost(run, lost, started)
         store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome='lost', detail=detail)
@@ -670,12 +810,19 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     if run.get('stop_reason'):
         reason, stopped = run['stop_reason'], True
     state = _state_or_none(task, workspace)
+    if state is not None and state.get('kind') == 'feature' and not stopped:
+        # A Feature's status follows its Tasks (ADR 0242), never the run's decision: a run that ended before
+        # its next check, at its time limit or unwatched once its Task became one is stopped too (ADR 0250).
+        reason, stopped = f'was stopped: {BECAME_FEATURE}', True
     label = runners.RUNNERS[run['client']].label if run['client'] in runners.RUNNERS else run['client']
     if state is None:
         # Nothing to release or comment on; cleanup removes its worktree, keeping the branch.
         outcome, detail = 'stopped', reason or f'ended: {GONE}'
     elif not reason and run['role'] == 'work' and state['status'] == 'review':
         outcome, detail = 'review', 'moved the Task to Review'
+        pushed = _push(run)  # so another device can review it (ADR 0238)
+        if pushed:
+            detail = f'{detail}; {pushed}'
     elif not reason and run['role'] == 'review' and state['status'] in ('done', 'ready'):
         from . import guards
         if state['status'] == 'done':
@@ -696,6 +843,8 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     elif not reason and run['role'] == 'refine':
         outcome, detail = _refinement_ended(run, state, label)
     else:
+        if not stopped and not reason and run['role'] == 'work' and _released_at_persons_word(run):
+            stopped, reason = True, "released its claim at the person's word"
         outcome = 'stopped' if stopped else 'failed'
         detail = reason or (f'ended (exit code {exit_code}) without moving the Task to Review'
                             if run['role'] == 'work' else f'ended (exit code {exit_code}) without deciding the review')
