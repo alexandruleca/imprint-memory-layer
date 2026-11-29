@@ -223,10 +223,10 @@ async def create(request: Request):
 
 @router.get("/{task_id}")
 def details(task_id: str):
-    """One Task, its history, its handoff and the Tasks it links to."""
+    """One Task with its Generation (ADR 0259), its history, its handoff and the Tasks it links to."""
     try:
-        return {'task': tasks.get(task_id), 'history': tasks.history(task_id), 'handoff': tasks.handoff(task_id),
-                'related': tasks.related(task_id)}
+        return {'task': {**tasks.get(task_id), 'generation': tasks.generation(task_id)}, 'history': tasks.history(task_id),
+                'handoff': tasks.handoff(task_id), 'related': tasks.related(task_id)}
     except (ValueError, LookupError) as error:
         return _refused(error)
 
@@ -279,6 +279,7 @@ async def change(task_id: str, action: str, request: Request):
             state = tasks.dispatch_feature(task_id, body.get('on'))
         else:
             return JSONResponse({"error": f"Unknown action {action!r}"}, status_code=404)
+        state = {**state, 'generation': tasks.generation(state['id'])}
     except (ValueError, LookupError, PermissionError) as error:
         return _refused(error)
     return {'task': state}

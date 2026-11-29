@@ -1362,6 +1362,9 @@ export type BoardTask = {
   former_ids?: string[];
   /** On a Feature: its Done Tasks, and those In progress or in Review, out of all but the Cancelled ones. */
   progress?: { done: number; working?: number; total: number } | null;
+  /** In one Task's details: 0 the person's own work, 1 a Dispatched session's follow-up of it, 2 a follow-up of a
+   * follow-up, which waits for the person (ADR 0259); the Board's lists and an older API omit it. */
+  generation?: number;
 };
 /** How far a project or Feature is; `days_left` is null until 3 Tasks were finished in the last 14 days. */
 export type ProgressEntry = {

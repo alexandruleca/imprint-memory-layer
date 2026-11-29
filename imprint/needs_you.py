@@ -2,7 +2,8 @@
 
 The dashboard's Needs-you list on Home and the Board: comments agents (or
 Imprint) addressed to the person, Tasks no paired device will review,
-Tasks assigned to the person, Tasks dispatched work fed (ADR 0227), Stale
+Tasks assigned to the person, follow-ups of follow-ups that dispatched
+work fed (Generation 2, ADRs 0227, 0259), Stale
 Tasks whose work is on another device, a Dispatcher that switched itself
 off, and agents waiting for the person's answer on the Agents page.
 
@@ -75,14 +76,15 @@ def _task_rows(workspace: str) -> list[dict]:
                 found.append(_row('review', _versioned('review', state), state['id'], state['title'],
                                   "Waiting for review, and no device's Dispatcher reviews this workspace: review it, "
                                   'or tick Review on a device.', state['status_at'], workspace, state.get('project')))
-    dispatched = tasks.dispatched_sessions(workspace)
+    generations = tasks.generations(workspace)
     for state in open_states:
         # A Feature's status follows its Tasks, so the person never moves one (ADR 0242).
         if state['status'] in ('ready', 'review', 'backlog') and not state.get('holder') \
                 and state.get('kind') != 'feature' and 'user' not in state['assignees'] \
-                and guards.fed_by_dispatched(state['id'], workspace, dispatched):
+                and guards.waits_for_person(state['id'], generations):
             found.append(_row('fed', _versioned('fed', state), state['id'], state['title'],
-                              'A Dispatched session made or moved it, so the Dispatcher leaves it until you move it.',
+                              'A Dispatched session working on a follow-up of your work made or moved it, so the '
+                              'Dispatcher leaves it until you move or edit it.',
                               state['updated_at'], workspace, state.get('project')))
     for state in open_states:
         if not state.get('stale') or 'user' in state['assignees']:
