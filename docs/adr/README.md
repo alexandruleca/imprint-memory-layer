@@ -314,6 +314,8 @@ Under consideration; not current behavior.
 - [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) **An agent's whole conversation shows in a side panel while it is open.** Prompts and replies in full, tool calls folded, thinking left out, redacted; read from the transcript only while open, new complete lines every 2.5 s; the person's messages with their states.
 - [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) **The person's messages reach an agent session through its inbox or its next Imprint call.** Any running session on this device; Claude Code's inbox first, confirmed by the transcript, held or failed after 30 s to the notice path; a copy on the Task it holds, told once.
 - [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) **Live tells which agents need the person's answer, by three rules.** A pending choice question, a turn that ended on a question, or a call that usually needs approval without a result for a minute; sorted first, counted by the orb, the tray and Needs you.
+- [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) **Paired devices show each other's agents over a live link.** One encrypted relay room per paired device, keyed by the pair's secret; a device pushes its Live report every 3 s while the other watches and serves an agent's conversation on request, for the agents whose workspace the pair covers; the Agents page shows each online device's agents as its own.
+- [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) **A device lets a paired device answer its agents only when the person allows it.** A switch per paired device on the agent's side, off by default and never synced, covers answering prompts and questions, messages and stopping a Dispatched run; the agent's device checks every request, and each remote action names its device.
 
 ## Decision log
 
@@ -569,6 +571,8 @@ Every record in number order. *Date* is when the decision was made.
 | [0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) | 2026-11-28 | Proposed | Live tells which agents need the person's answer, by three rules |
 | [0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) | 2026-11-28 | Accepted | The Dispatcher starts Cursor CLI with settings of the run's own, in its sandbox |
 | [0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) | 2026-11-29 | Accepted | Needs you shows one entry per Task, on its own tab |
+| [0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) | 2026-11-29 | Proposed | Paired devices show each other's agents over a live link |
+| [0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md) | 2026-11-29 | Proposed | A device lets a paired device answer its agents only when the person allows it |
 
 ## How to write and maintain ADRs
 
