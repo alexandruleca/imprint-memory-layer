@@ -41,7 +41,7 @@ function rememberKind(kind: Kind | null) {
  * of everything the filters show after the person confirms it.
  */
 export function NeedsYouView() {
-  const { ready, entries, here, dismiss } = useNeedsYou();
+  const { ready, entries, here, dismiss, refresh } = useNeedsYou();
   const now = useNow(30_000);
   const [kind, setKindState] = useState<Kind | null>(null);
   const [project, setProject] = useState<string | null>(null);
@@ -156,7 +156,7 @@ export function NeedsYouView() {
         <ul className="divide-y divide-border overflow-hidden rounded-xl border bg-card" aria-label="What needs you">
           {visible.map((entry) => (
             <NeedsYouItem key={entry.key} entry={entry} here={here} now={now} showProject={projects.length > 1 && !project}
-              onOpen={(task) => task && openTask(task)} onDismiss={(rows) => void dismiss(rows)} />
+              onOpen={(task) => task && openTask(task)} onDismiss={(rows) => void dismiss(rows)} onAnswered={() => void refresh()} />
           ))}
         </ul>
       )}

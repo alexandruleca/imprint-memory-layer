@@ -314,6 +314,7 @@ Under consideration; not current behavior.
 - [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) **An agent's whole conversation shows in a side panel while it is open.** Prompts and replies in full, tool calls folded, thinking left out, redacted; read from the transcript only while open, new complete lines every 2.5 s; the person's messages with their states.
 - [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) **The person's messages reach an agent session through its inbox or its next Imprint call.** Any running session on this device; Claude Code's inbox first, confirmed by the transcript, held or failed after 30 s to the notice path; a copy on the Task it holds, told once.
 - [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) **Live tells which agents need the person's answer, by three rules.** A pending choice question, a turn that ended on a question, or a call that usually needs approval without a result for a minute; sorted first, counted by the orb, the tray and Needs you.
+- [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) **The person answers Claude Code's permission prompts and questions from the dashboard.** A PermissionRequest hook records each prompt and waits beside the terminal's dialog, up to an hour, for an answer file: Allow, Allow always (Claude Code's suggestion), Deny with a reason, a question's options or a typed answer; the terminal answering first ends the wait; Dispatched and print-mode sessions keep their behaviour.
 
 ## Decision log
 
@@ -569,6 +570,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) | 2026-11-28 | Proposed | Live tells which agents need the person's answer, by three rules |
 | [0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) | 2026-11-28 | Accepted | The Dispatcher starts Cursor CLI with settings of the run's own, in its sandbox |
 | [0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) | 2026-11-29 | Accepted | Needs you shows one entry per Task, on its own tab |
+| [0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) | 2026-11-29 | Proposed | The person answers Claude Code's permission prompts and questions from the dashboard |
 
 ## How to write and maintain ADRs
 

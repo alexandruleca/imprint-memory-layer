@@ -121,10 +121,21 @@ def _answers(workspace: str) -> list[dict]:
         question = agent.get('question') or activity.get('question') or 'It is waiting for your answer.'
         since = agent.get('since') or activity.get('since')
         task = agent.get('task') or {}
-        found.append(_row('answer', f"answer:{agent['id']}:{since or 0}", task.get('id'),
-                          task.get('title') or agent.get('name') or agent.get('client') or 'An agent',
-                          _short(f"{agent.get('name') or agent.get('client') or 'An agent'} asks: {question}"),
-                          since, agent.get('workspace') or workspace, agent.get('project') or task.get('project')))
+        row = _row('answer', f"answer:{agent['id']}:{since or 0}", task.get('id'),
+                   task.get('title') or agent.get('name') or agent.get('client') or 'An agent',
+                   _short(f"{agent.get('name') or agent.get('client') or 'An agent'} asks: {question}"),
+                   since, agent.get('workspace') or workspace, agent.get('project') or task.get('project'))
+        if agent.get('prompts'):  # its client's prompt, which the list answers (ADR 0249)
+            row['prompt'] = agent['prompts'][0]
+        found.append(row)
+    for prompt in report.get('prompts') or []:
+        # A Claude Code session without a running Imprint server of its own: the prompt alone.
+        said = (prompt['questions'][0]['question'] if prompt.get('questions')
+                else f"{prompt['tool']}: {prompt.get('description') or prompt.get('preview') or ''}")
+        row = _row('answer', f"prompt:{prompt['id']}", None, f"Claude Code in {prompt.get('cwd') or 'a session'}",
+                   _short(f'Claude Code asks: {said}'), prompt.get('created_at'), workspace)
+        row['prompt'] = prompt
+        found.append(row)
     return found
 
 

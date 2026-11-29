@@ -1551,6 +1551,36 @@ def api_agent_conversation(session_id: str, after: int | None = None, before: in
     return {**part, "client": client, "messages": sent, "transcript": True}
 
 
+@app.get("/api/agents/prompts")
+def api_agent_prompts():
+    """Claude Code's permission prompts and questions waiting on this
+    device, which the dashboard can answer (ADR 0249)."""
+    from . import agents_live
+    return {"prompts": [{key: p.get(key) for key in (*agents_live.PROMPT_FIELDS, "session", "cwd")}
+                        for p in agents_live.prompts()]}
+
+
+@app.post("/api/agents/prompts/{prompt_id}/answer")
+async def api_agent_prompt_answer(prompt_id: str, request: Request):
+    """The person's answer to a pending prompt (ADR 0249): allow, allow
+    always (Claude Code's suggestion), deny with a reason, or a question's
+    options and typed answers. Its hook gives it to Claude Code; the reply
+    says whether the hook took it (``delivered``) or will on its next look
+    (``sent``)."""
+    from . import config, permission_prompts
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    try:
+        result = await asyncio.to_thread(permission_prompts.answer, config.get_data_dir(), prompt_id, body)
+    except LookupError as error:
+        return JSONResponse({"error": str(error)}, status_code=409)
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    return result
+
+
 @app.get("/api/agents/waiting")
 def api_agents_waiting():
     """The agents on this device waiting for you, for the desktop app's orb

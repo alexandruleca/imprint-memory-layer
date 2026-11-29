@@ -10,6 +10,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Timestamp } from "@/components/timestamp";
 import { useNow } from "@/components/home/activity";
 import { dismissNeedsYou, dismissNeedsYouRows, getNeedsYou, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
+import { PromptAnswer } from "@/components/agents/prompt-answer";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
@@ -119,11 +120,13 @@ export function kindCounts(entries: NeedsYouEntry[]): { kind: Kind; count: numbe
 }
 
 /** One entry: its Task, its newest reason, the others behind "+N more", and one dismissal for all of them. */
-export function NeedsYouItem({ entry, here, now, showProject, dense = false, onOpen, onDismiss }: {
+export function NeedsYouItem({ entry, here, now, showProject, dense = false, onOpen, onDismiss, onAnswered }: {
   entry: NeedsYouEntry; here: string | null; now: Date; showProject: boolean;
   /** One line, its reason cut short after the title: the previews on Home and the Board. */
   dense?: boolean;
   onOpen: (task: string | null) => void; onDismiss: (rows: NeedsYouRow[]) => void;
+  /** After a prompt is answered here (ADR 0249). */
+  onAnswered?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [first, ...rest] = entry.rows;
@@ -131,6 +134,8 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
   const Icon = kind.icon;
   const elsewhere = !!entry.workspace && !!here && entry.workspace !== here;
   const count = entry.rows.length;
+  // An agent's prompt is answered in the entry itself, in the previews too: it blocks the agent (ADR 0249).
+  const prompt = entry.rows.find((row) => row.prompt)?.prompt;
   return (
     <li className={cn("flex items-start gap-2.5 px-3 text-sm", dense ? "py-1.5" : "py-2.5")} data-entry={entry.task ?? first.id}>
       <Icon aria-label={kind.label} className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground", first.kind === "answer" && "text-rose-600 dark:text-rose-400")} />
@@ -154,6 +159,7 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
           {dense && <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={first.reason}>{first.reason}</span>}
         </div>
         {!dense && <p className="line-clamp-2 text-xs break-words text-muted-foreground">{first.reason}</p>}
+        {prompt && !elsewhere && <PromptAnswer key={prompt.id} prompt={prompt} onAnswered={onAnswered} className="mt-2" />}
         {rest.length > 0 && (
           <>
             <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
@@ -210,7 +216,7 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
   /** How many entries show here. */
   limit?: number;
 }) {
-  const { ready, entries, here, dismiss } = useNeedsYou();
+  const { ready, entries, here, dismiss, refresh } = useNeedsYou();
   const navigate = useOpenTask();
   const router = useRouter();
   const openTask = (id: string | null) => (id && onOpen ? onOpen(id) : navigate(id));
@@ -268,7 +274,7 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
             <ul className="divide-y divide-border overflow-hidden rounded-lg border bg-card" aria-label="What needs you">
               {shown.map((entry) => (
                 <NeedsYouItem key={entry.key} entry={entry} here={here} now={now} showProject={projects.size > 1} dense
-                  onOpen={openTask} onDismiss={(rows) => void dismiss(rows)} />
+                  onOpen={openTask} onDismiss={(rows) => void dismiss(rows)} onAnswered={() => void refresh()} />
               ))}
             </ul>
           )}

@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { clientName, messageState } from "./format";
+import { PromptAnswer } from "./prompt-answer";
 
 /** How often an open panel asks for what was written since. */
 const POLL_MS = 2500;
@@ -132,6 +133,14 @@ export function ConversationPanel({ agent, now }: { agent: LiveAgent; now: Date 
           ? <MessageRow key={`m-${row.message.id}`} message={row.message} now={now} />
           : <EntryRow key={row.entry.id} entry={row.entry} result={row.result} now={now} />)}
       </div>
+      {agent.prompts && agent.prompts.length > 0 && (
+        <section className="grid gap-2 border-t border-rose-500/40 bg-rose-500/5 p-3" aria-label="It asks you">
+          <p className="text-xs font-medium text-rose-800 dark:text-rose-200">
+            {agent.prompts[0].kind === "question" ? "It asks you to choose" : "It asks your permission"}
+          </p>
+          {agent.prompts.map((p) => <PromptAnswer key={p.id} prompt={p} />)}
+        </section>
+      )}
       <Composer agent={agent} name={name} onSent={(message) => { pinned.current = true; setMessages((m) => [...m, message]); }} />
     </>
   );
