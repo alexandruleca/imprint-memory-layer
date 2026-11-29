@@ -13,6 +13,7 @@ when the Board's strip asks for it.
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import shutil
@@ -26,8 +27,17 @@ from pathlib import Path
 from . import runners
 
 # Clients with a one-shot mode but no sandbox and no check of each action:
-# listed when installed, never started (ADR 0222).
+# listed wherever they are installed, on this system and in each WSL
+# distribution, and never started (ADR 0222).
 UNSAFE = (('opencode', 'OpenCode', 'opencode'), ('cline', 'Cline', 'cline'), ('openclaw', 'OpenClaw', 'openclaw'))
+# Folders under the home where installers put such a command without the
+# login shell's PATH reaching it: OpenCode's installer (~/.opencode/bin, added
+# to PATH in .bashrc or .zshrc only), bun, npm with a user prefix, nvm and
+# Volta; on Windows also npm's and Scoop's.
+USER_BINS = ('.opencode/bin', '.bun/bin', '.npm-global/bin', '.local/bin', '.volta/bin', '.nvm/versions/node/*/bin')
+WINDOWS_BINS = ('AppData/Roaming/npm', 'scoop/shims')
+UNSAFE_REASON = ('installed, but it has no safe unattended mode (no sandbox and no check of each action), so the '
+                 'Dispatcher never starts it')
 CHECK_EVERY = 3600.0
 TIMEOUT = 15
 _cache: dict = {}
@@ -157,6 +167,22 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     return {**found, 'available': True}
 
 
+def installed(name: str, where: str | None = None) -> str | None:
+    """A command installed on this system, or in the WSL distribution
+    ``where``: on PATH (the login shell's, in WSL), else in one of the
+    folders under the home where installers put it (``USER_BINS``)."""
+    if where:
+        from . import wsl
+        return wsl.find(where, name, USER_BINS)
+    found = shutil.which(name)
+    if found:
+        return found
+    home = Path.home()
+    folders = [*USER_BINS, *(WINDOWS_BINS if sys.platform == 'win32' else ())]
+    paths = [match for folder in folders for match in sorted(glob.glob(str(home / folder)), reverse=True)]
+    return shutil.which(name, path=os.pathsep.join(paths)) if paths else None
+
+
 def detected(*, refresh: bool = False, where: str | None = None) -> list[dict]:
     """Every runner's client on this system, or in the WSL distribution
     ``where``, in the runners' order, checked at most hourly unless ``refresh``."""
@@ -164,12 +190,9 @@ def detected(*, refresh: bool = False, where: str | None = None) -> list[dict]:
         cached = _cache.get(where)
         if refresh or cached is None or time.monotonic() - cached['at'] >= CHECK_EVERY:
             found = [detect(runner, where) for runner in runners.RUNNERS.values()]
-            if not where:
-                found += [{'client': client, 'label': label, 'where': None, 'available': False, 'version': None,
-                           'binary': binary,
-                           'reason': 'installed, but it has no safe unattended mode (no sandbox and no check of '
-                                     'each action), so the Dispatcher never starts it'}
-                          for client, label, name in UNSAFE if (binary := shutil.which(name))]
+            found += [{'client': client, 'label': label, 'where': where, 'available': False, 'version': None,
+                       'binary': binary, 'reason': UNSAFE_REASON}
+                      for client, label, name in UNSAFE if (binary := installed(name, where))]
             _cache[where] = cached = {'at': time.monotonic(), 'found': found}
         return [dict(found) for found in cached['found']]
 

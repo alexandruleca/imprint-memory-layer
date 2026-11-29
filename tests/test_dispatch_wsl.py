@@ -115,6 +115,50 @@ class WslClientTests(DispatchCase):
         self.assertEqual(found['claude-code']['where'], DISTRO)
         self.assertIn('not installed', found['codex']['reason'])
 
+    def test_clients_without_a_safe_unattended_mode_are_listed_in_a_distribution_too(self):
+        """OpenCode installed inside WSL shows for that distribution, never startable (ADR 0222)."""
+        def fake_run(distro, argv, timeout=30):
+            return '9.9.9' if argv[-1] == '--version' else ''
+        with patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]), \
+             patch.object(wsl, 'run', side_effect=fake_run), \
+             patch.object(wsl, 'find', side_effect=lambda d, n, folders=(): '/home/me/.opencode/bin/opencode'
+                          if n == 'opencode' else None) as looked:
+            found = {c['client']: c for c in clients.detected(refresh=True, where=DISTRO)}
+        self.assertEqual(found['opencode']['where'], DISTRO)
+        self.assertEqual(found['opencode']['binary'], '/home/me/.opencode/bin/opencode')
+        self.assertFalse(found['opencode']['available'])
+        self.assertIn('no safe unattended mode', found['opencode']['reason'])
+        self.assertNotIn('cline', found)  # not installed there: not listed
+        self.assertIn('.opencode/bin', looked.call_args_list[0].args[2])
+        self.assertNotIn('opencode', clients.allowed(where=DISTRO))
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), "runs the distribution's script with this system's sh")
+    def test_a_command_is_found_on_the_login_path_then_in_the_folders_installers_use(self):
+        home = self.root / 'linux-home'
+        for folder, name in (('.opencode/bin', 'opencode'), ('.nvm/versions/node/v22.11.0/bin', 'cline'),
+                             ('.npm-global/bin', 'notrun')):
+            target = home / folder / name
+            target.parent.mkdir(parents=True)
+            target.write_text('#!/bin/sh\n')
+            target.chmod(0o755 if name != 'notrun' else 0o644)
+        on_path = self.root / 'path'
+        on_path.mkdir()
+        (on_path / 'openclaw').write_text('#!/bin/sh\n')
+        (on_path / 'openclaw').chmod(0o755)
+
+        def here(distro, argv, timeout=30):  # wsl.run, on this system, with the distribution's home
+            env = {'HOME': str(home), 'PATH': f'{on_path}:/usr/bin:/bin'}
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env)
+            if done.returncode:
+                raise RuntimeError(done.stderr or f'exit {done.returncode}')
+            return done.stdout
+        with patch.object(wsl, 'run', side_effect=here):
+            self.assertEqual(wsl.find(DISTRO, 'opencode', clients.USER_BINS), f'{home}/.opencode/bin/opencode')
+            self.assertEqual(wsl.find(DISTRO, 'cline', clients.USER_BINS), f'{home}/.nvm/versions/node/v22.11.0/bin/cline')
+            self.assertEqual(wsl.find(DISTRO, 'openclaw', clients.USER_BINS), f'{on_path}/openclaw')
+            self.assertIsNone(wsl.find(DISTRO, 'notrun', clients.USER_BINS))  # not executable
+            self.assertIsNone(wsl.find(DISTRO, 'opencode'))  # not on PATH, and no folders given
+
     def test_the_distributions_in_use_are_read_from_mappings_without_starting_any(self):
         with patch.object(workspace_policy, 'mapped_roots', return_value=[FOLDER['path'], 'C:\\code\\app']), \
              patch('imprint.wsl_paths.running_distributions', return_value=[DISTRO]):

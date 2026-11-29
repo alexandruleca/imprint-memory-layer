@@ -119,6 +119,22 @@ class DetectionTests(ClientsCase):
         self.assertNotIn('cline', found)  # not installed: not listed
         self.assertNotIn('opencode', clients.allowed())
 
+    def test_a_client_without_a_safe_mode_is_found_in_its_installers_folder_off_path(self):
+        """OpenCode's installer adds ~/.opencode/bin to PATH in shell startup files only."""
+        name = 'opencode.exe' if sys.platform == 'win32' else 'opencode'
+        target = self.home / '.opencode' / 'bin' / name
+        target.parent.mkdir(parents=True)
+        target.write_text('#!/bin/sh\n')
+        target.chmod(0o755)
+        real_which = clients.shutil.which
+        with patch.object(clients.shutil, 'which', side_effect=lambda n, path=None: real_which(n, path=path)
+                          if path else None), \
+             patch.object(clients.Path, 'home', return_value=self.home):
+            found = {c['client']: c for c in clients.detected(refresh=True)}
+        self.assertEqual(Path(found['opencode']['binary']).resolve(), target.resolve())
+        self.assertIsNone(found['opencode']['where'])
+        self.assertFalse(found['opencode']['available'])
+
     def test_unticked_clients_are_not_allowed_and_the_default_follows(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_EXCLUDED_CLIENTS': 'claude-code'}):
             self.assertEqual(clients.allowed(), ['codex'])

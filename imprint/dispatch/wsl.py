@@ -76,6 +76,20 @@ def which(distro: str, name: str) -> str | None:
     return found[-1] if found and found[-1].startswith('/') else None
 
 
+def find(distro: str, name: str, folders: tuple[str, ...] = ()) -> str | None:
+    """A command in ``distro``: on the login shell's PATH, else in the first
+    of ``folders`` under its home (a folder may hold a ``*``) that has it."""
+    look = ' '.join(f'"$HOME"/{folder}/{shlex.quote(name)}' for folder in folders)
+    script = f'command -v {shlex.quote(name)}'
+    if look:
+        script += f' || for f in {look}; do if [ -f "$f" ] && [ -x "$f" ]; then printf "%s\\n" "$f"; break; fi; done'
+    try:
+        found = run(distro, ['sh', '-lc', script]).strip().splitlines()
+    except RuntimeError:
+        return None
+    return found[-1] if found and found[-1].startswith('/') else None
+
+
 def bundled(distro: str, runner) -> list[str]:
     """Binaries VS Code Server extensions installed for ``runner``'s client in ``distro``, newest first."""
     found = []
