@@ -3,9 +3,10 @@ title: ADR 0219 — Agents take only standalone Tasks unasked
 description: An agent working the Board on its own takes only a Task that is neither a Feature nor one of a Feature's Tasks; a Feature's Tasks are taken when the user asks for that Feature, through its frontier, which keeps their blockers and order.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-27
 - Amends: [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) — which Tasks an agent takes unasked: only standalone ones, never a Feature or a Feature's Task
+- Amended by: [ADR 0247](0247-a-dispatched-run-whose-task-becomes-a-feature-is-stopped.md) — its standalone rule, for a Task that stops being standalone while a Dispatched session works on it
 - Related: [ADR 0208](0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) (Features), [ADR 0215](0215-the-board-is-the-issue-tracker-of-the-planning-skills.md) (the frontier the planning skills work)
 
 ## Context
