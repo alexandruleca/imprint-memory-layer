@@ -172,7 +172,7 @@ The page has three tabs, **Live** (the first), **Board** and **History**; the ad
   - the Task it holds, as Working on, Reviewing or Taking over, with its last checkpoint's next step;
   - its context in use (with a bar where the client reports its window, as Codex does), its new, cached and output tokens, Codex's rate-limit use, and its last three actions.
 - A call without a result for a minute says it may be waiting for your approval, which the transcript cannot show.
-- **Cursor CLI** sessions read the same way from Cursor's transcripts ([ADR 0251](adr/0251-live-reads-cursor-transcripts-by-when-their-steps-were-written.md)). Cursor writes a step only once its tools have run, so a Cursor card shows Thinking while a turn runs, with the finished steps among its last actions, then Waiting for you. It shows no model and no tokens, which Cursor does not record.
+- **Cursor CLI** sessions read the same way from Cursor's transcripts ([ADR 0253](adr/0253-live-reads-cursor-transcripts-by-when-their-steps-were-written.md)). Cursor writes a step only once its tools have run, so a Cursor card shows Thinking while a turn runs, with the finished steps among its last actions, then Waiting for you. It shows no model and no tokens, which Cursor does not record.
 - **Open Task** opens it in the Board's drawer, **History** opens the session in History, and **Message** comments on its Task, addressed to it. **Stop** appears only on a Dispatched session and asks first.
 - Agents idle for over 30 minutes (a client left open) fold under a line per project, dimmed.
 - Paired devices' agents are listed from the Board: name, client, device, Task and next step.

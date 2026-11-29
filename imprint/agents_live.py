@@ -14,7 +14,7 @@ Joins what Imprint already has, without asking any model:
 Transcripts are found by the path the client's SessionStart or Stop hook
 recorded, else by Claude Code's layout (folder and conversation id), else,
 for Codex, by matching the folder and start time to a rollout, and for
-Cursor to a transcript in its folder's ``agent-transcripts`` (ADR 0251).
+Cursor to a transcript in its folder's ``agent-transcripts`` (ADR 0253).
 They are read only when Live is asked for, and only the bytes added since
 the last read.
 """
@@ -238,7 +238,7 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
 
 
 def _match_cursor(sessions: list[dict], hooks: list[dict], found: dict[str, str], taken: set[str], now: float) -> None:
-    """Cursor sessions to their transcripts, one to one (ADR 0251). Cursor
+    """Cursor sessions to their transcripts, one to one (ADR 0253). Cursor
     passes its Imprint server no conversation id, and a session waits for the
     person's first prompt, so the match is by folder and time, without an
     upper bound:
@@ -298,7 +298,7 @@ def transcript_for(session_id: str) -> tuple[str, str] | None:
     """The transcript of a running session on this device and how to read it
     (``claude`` or ``codex``), for its conversation panel (ADR 0244); None
     while none is found, and for Cursor, whose conversation the panel does
-    not read yet (ADR 0251)."""
+    not read yet (ADR 0253)."""
     if session_id not in _found:
         live()  # finds and keeps every running session's transcript
     path = _found.get(session_id)
@@ -369,7 +369,7 @@ def activity(state: live_transcripts.State | None, session: dict, now: float) ->
     return 'idle', {'kind': 'idle', 'label': 'Idle', 'detail': '', 'since': since, 'long': False}
 
 
-TOKENLESS = {'cursor'}     # clients whose transcripts record no model and no tokens (ADR 0251)
+TOKENLESS = {'cursor'}     # clients whose transcripts record no model and no tokens (ADR 0253)
 
 
 def _within(at: float | None, low: float, high: float) -> float | None:
@@ -379,7 +379,7 @@ def _within(at: float | None, low: float, high: float) -> float | None:
 def _bounded(doing: dict, actions: list[dict], session: dict, now: float) -> None:
     """Keep a Cursor card's times within its session: its records are timed
     by when they were read, and a resumed conversation's by an earlier
-    session (ADR 0251)."""
+    session (ADR 0253)."""
     low = min(session['started_at'], now)
     doing['since'] = _within(doing.get('since'), low, now)
     for action in actions:
@@ -450,7 +450,7 @@ def live(now: float | None = None) -> dict:
         key = session.get('board_session') or session['id']
         if key not in newest or session['last_seen'] > newest[key]['last_seen']:
             newest[key] = session
-    # An ended Cursor session counts no tokens today (ADR 0251), and must not
+    # An ended Cursor session counts no tokens today (ADR 0253), and must not
     # keep a transcript from the running session of the same conversation.
     sessions = [s for s in newest.values() if s['connected'] or _client(s.get('client')) not in TOKENLESS]
     ids = {s['id'] for s in sessions}

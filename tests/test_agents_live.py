@@ -264,7 +264,7 @@ def lt_long():
 
 class CursorStateTests(unittest.TestCase):
     """Cursor writes a step once its tools have run, with no time, result,
-    model or usage (ADR 0251)."""
+    model or usage (ADR 0253)."""
 
     def test_its_prompt_time_parses_to_the_minute_with_its_offset(self):
         from datetime import datetime, timezone

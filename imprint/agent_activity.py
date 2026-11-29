@@ -183,7 +183,7 @@ def record_transcript(conversation: str, client: str | None, cwd: str | None, pa
     SessionStart or Stop hook (ADR 0233). The first record's time stays: it
     is when the conversation started, which matches a Codex or Cursor
     session to it. An empty path is not known yet (Cursor's sessionStart,
-    ADR 0251) and never replaces a known one."""
+    ADR 0253) and never replaces a known one."""
     _write("INSERT INTO agent_transcripts (conversation, client, cwd, path, recorded_at) VALUES (?, ?, ?, ?, ?)"
            " ON CONFLICT (conversation) DO UPDATE SET path = CASE WHEN excluded.path = '' THEN path ELSE excluded.path END,"
            " client = COALESCE(excluded.client, client), cwd = COALESCE(excluded.cwd, cwd)",

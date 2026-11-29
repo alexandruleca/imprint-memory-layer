@@ -1,5 +1,5 @@
 ---
-title: ADR 0251 — Live reads Cursor CLI sessions from their transcripts, timed by when each step was written
+title: ADR 0253 — Live reads Cursor CLI sessions from their transcripts, timed by when each step was written
 description: Cursor CLI writes a step only once its tools have run and records no time, tool result, model or usage, so Live matches a Cursor session to its folder's conversation by the hook's sessionStart record, and by a transcript's first prompt only where the hook recorded none, times its records by the file's last write, shows Thinking while a turn runs and Waiting for you after turn_ended, and shows no model or tokens.
 ---
 
