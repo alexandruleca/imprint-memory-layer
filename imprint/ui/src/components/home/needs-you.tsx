@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Timestamp } from "@/components/timestamp";
 import { useNow } from "@/components/home/activity";
 import { dismissNeedsYou, getNeedsYou, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
+import { PromptAnswer } from "@/components/agents/prompt-answer";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
@@ -126,6 +127,7 @@ export function NeedsYou({ className, onOpen, foldable = false }: {
                       {row.since !== null && <Timestamp seconds={row.since} now={now} className="text-xs text-muted-foreground" />}
                     </div>
                     <p className="break-words text-xs text-muted-foreground">{row.reason}</p>
+                    {row.prompt && <PromptAnswer key={row.prompt.id} prompt={row.prompt} onAnswered={() => void list.refresh()} className="mt-2" />}
                   </div>
                   <Button variant="ghost" size="icon-xs" aria-label={`Dismiss: ${row.title}`} title="Dismiss" onClick={() => void dismiss(row)}>
                     <X aria-hidden />

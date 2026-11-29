@@ -1223,7 +1223,29 @@ export type LiveActivity = {
   long: boolean;
   /** When it needs the person's answer (ADR 0246): by which rule, what it asks, its choices and where to answer. */
   rule?: "choice" | "permission" | "question"; question?: string | null; options?: string[]; hint?: string;
+  /** The prompt its client shows, which the dashboard can answer (ADR 0249). */
+  prompt?: AgentPrompt;
 };
+/** A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249). */
+export type AgentPrompt = {
+  id: string; tool: string; kind: "permission" | "question"; description: string | null; preview: string;
+  questions: { question: string; header: string; multi: boolean; options: { label: string; description: string }[] }[];
+  /** What "Allow always" adds, in words: Claude Code's own suggestions. */
+  suggestions: string[]; created_at: number; expires_at: number; answered?: boolean;
+  session?: string; cwd?: string | null;
+};
+export type PromptAnswer =
+  | { decision: "allow" | "allow_always" }
+  | { decision: "deny"; message?: string }
+  | { decision: "answer"; answers: { options: number[]; text?: string }[] };
+/** Claude Code's prompts waiting on this device. */
+export const getAgentPrompts = () => fetchAPI<{ prompts: AgentPrompt[] }>("/api/agents/prompts");
+/** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). */
+export function answerAgentPrompt(id: string, answer: PromptAnswer) {
+  return fetchAPI<{ state: "delivered" | "sent" }>(`/api/agents/prompts/${encodeURIComponent(id)}/answer`, {
+    method: "POST", body: JSON.stringify(answer),
+  });
+}
 export type LiveAction = { kind: LiveActivity["kind"]; label: string; detail: string; at: number | null; running: boolean };
 export type LiveTokens = {
   context: number; window: number | null; new_input: number; cached_input: number; output: number; thinking: number;
@@ -1242,6 +1264,8 @@ export type LiveAgent = {
   actions: LiveAction[]; tokens: LiveTokens | null; transcript: boolean; last_call_at: number | null;
   /** The person's last messages to it, oldest first (ADR 0245). */
   messages?: AgentMessage[];
+  /** Prompts its client shows, which the dashboard can answer (ADR 0249). */
+  prompts?: AgentPrompt[];
 };
 /** One of the person's messages to an agent session, and how far it got (ADR 0245). */
 export type AgentMessage = {
@@ -1370,6 +1394,8 @@ export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: s
 export type NeedsYouRow = {
   kind: "comment" | "assigned" | "review" | "fed" | "stale" | "dispatcher" | "answer";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
+  /** An agent's prompt the row answers (ADR 0249). */
+  prompt?: AgentPrompt;
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 export function getNeedsYou() {

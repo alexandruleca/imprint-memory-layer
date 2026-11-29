@@ -100,7 +100,9 @@ The imprint memory stays current through three mechanisms:
 - **PreCompact hook** (sync) — before Claude's context window gets compressed, blocks and instructs Claude to save all important context via MCP tools.
 - **`imprint refresh <dir>`** — compares complete byte hashes and paths, re-chunks changed sources, and prunes recorded files actually deleted within the selected roots. For URL sources, `imprint refresh-urls` HEAD-checks each stored URL and re-fetches only those with a new ETag or Last-Modified.
 
-Both hooks are installed by `imprint setup` into `~/.claude/settings.json` and removed by `imprint disable`.
+- **PermissionRequest hook** (sync, Claude Code) — offers each permission prompt and AskUserQuestion to the dashboard and waits beside the terminal's dialog, up to an hour, for the person's answer; it prints nothing when the terminal answers first, and Dispatched or print-mode sessions skip it ([ADR 0249](adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md)).
+
+The hooks are installed by `imprint setup` into `~/.claude/settings.json` and removed by `imprint disable`.
 
 ## Tool contract and safety
 

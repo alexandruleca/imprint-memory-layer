@@ -24,6 +24,7 @@ import { useUiMode } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { ConversationPanel } from "./conversation";
+import { PromptAnswer } from "./prompt-answer";
 import { clientName, folderName, messageState } from "./format";
 import { ago } from "./board/format";
 import { TaskLink } from "./board/links";
@@ -252,7 +253,7 @@ function AgentCard({ agent, now, simple, onChanged, onConversation }: {
               {agent.state === "idle" ? ` ${lasting(seconds - agent.activity.since)}` : ` · ${lasting(seconds - agent.activity.since)}`}
             </span>
           </p>
-          {agent.state === "needs_answer" ? <NeedsAnswer activity={agent.activity} /> : <>
+          {agent.state === "needs_answer" ? <NeedsAnswer activity={agent.activity} onAnswered={onChanged} /> : <>
             {agent.activity.detail && <p className="truncate font-mono text-xs text-muted-foreground" title={agent.activity.detail}>{agent.activity.detail}</p>}
             {agent.activity.long && <p className="text-xs text-amber-800 dark:text-amber-200">No result for a while: it may be waiting for your approval.</p>}
           </>}
@@ -342,8 +343,10 @@ function AgentCard({ agent, now, simple, onChanged, onConversation }: {
   );
 }
 
-/** What an agent asks the person, and where to answer (ADR 0246). */
-function NeedsAnswer({ activity }: { activity: LiveAgent["activity"] }) {
+/** What an agent asks the person, and where to answer (ADR 0246); a prompt
+ * its client shows is answered right here (ADR 0249). */
+function NeedsAnswer({ activity, onAnswered }: { activity: LiveAgent["activity"]; onAnswered: () => void }) {
+  if (activity.prompt) return <PromptAnswer key={activity.prompt.id} prompt={activity.prompt} onAnswered={onAnswered} className="mt-1" />;
   return (
     <div className="grid gap-1" data-testid="needs-answer">
       {activity.question && <p className="text-sm break-words whitespace-pre-wrap">{activity.question}</p>}
