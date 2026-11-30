@@ -144,7 +144,7 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {once && <Button size="sm" disabled={busy} onClick={() => void send({ decision: "allow" }, "Allowed once")}><Check aria-hidden /> {once.name}</Button>}
-          {always && (
+          {always && entries.length > 0 && (
             <Button size="sm" variant="outline" disabled={busy} className="h-auto min-h-8 max-w-full py-1 text-left whitespace-normal"
               onClick={() => void send({ decision: "allow_always" }, "Allowed always")}>
               <CheckCheck aria-hidden />
@@ -163,6 +163,11 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
               onClick={() => void send({ decision: "deny" }, "Rejected")}><X aria-hidden /> {reject.name}</Button>
           )}
         </div>
+        {always && entries.length === 0 && (
+          <p className="text-[11px] text-muted-foreground">
+            Always allow is unavailable because the exact Cursor allowlist entries could not be shown.
+          </p>
+        )}
       </div>
     );
   }

@@ -949,6 +949,7 @@ def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECON
 
 ALWAYS_ONE = "adds it to Cursor's allowlist for every session"
 ALWAYS_MANY = "adds them to Cursor's allowlist for every session"
+ALWAYS_UNAVAILABLE = "Always allow is unavailable because the exact Cursor allowlist entries could not be shown."
 CURSOR_CHOICES = {'allow': ('allow_once',), 'allow_always': ('allow_always',), 'deny': ('reject_once', 'reject_always')}
 _NOT_ALLOWED = re.compile(r'Not in allowlist: (.+?)(?: • |\n|$)')
 _QUOTED = re.compile(r'`((?:[^`\\]|\\.)+)`')
@@ -980,28 +981,29 @@ def allowlist_entries(call: dict, options: list[dict]) -> list[str]:
     """What Cursor writes into its allowlist when Allow always is chosen, as
     it names the entries (``Shell(echo)``), read from its request: the
     commands its "Not in allowlist" reason names, the file a write, edit,
-    delete or read is for, the MCP server and tool, a web fetch's domain or
+    delete or read is for, a web fetch's domain or
     a web search's term; a subagent's web request names its own. Empty where
     the request does not say (Cursor's ``persistAllowlistEntry``, 2026.11.22)."""
     from urllib.parse import urlsplit
     kind = call.get('kind')
-    title = str(call.get('title') or '').strip()
-    named = next((str(o.get('name') or '') for o in options if o.get('kind') == 'allow_always'), '').strip()
-    if named.lower().startswith('always allow ') and named != 'Allow always':
-        value = named[len('always allow '):].strip()
-        lowered = title.lower()
-        return [f'WebFetch({value})' if 'fetch' in lowered else f'WebSearch({value})' if 'search' in lowered else value]
+    title = str(call.get('title') or '')
+    named = next((str(o.get('name') or '') for o in options if o.get('kind') == 'allow_always'), '')
+    if kind == 'other' and title == 'Allow web fetch?' and named.startswith('Always allow '):
+        domain = named.removeprefix('Always allow ')
+        return [f'WebFetch({domain})'] if domain else []
     if kind == 'execute':
         for text in _texts(call):
             found = _NOT_ALLOWED.search(text)
             if found:
                 return [f'Shell({part.strip()})' for part in found.group(1).split(', ') if part.strip()]
         return []
-    verb = title.split(' ', 1)[0]
-    if kind in ('edit', 'delete') and verb in ('Write', 'Edit', 'Delete') and ' ' in title:
-        return [f'Write({_subject(title)})']
-    if kind == 'read' and verb == 'Read' and ' ' in title:
-        return [f'Read({_subject(title)})']
+    if kind == 'edit' and title.startswith('Write ') and title[6:]:
+        return [f'Write({title[6:]})']
+    if kind in ('edit', 'delete', 'read'):
+        # Cursor interpolates these paths without escaping them.
+        match = re.fullmatch(r'(Edit|Delete|Read) `(.+)`', title, re.DOTALL)
+        if match and (match[1] == 'Read') == (kind == 'read'):
+            return [f"{'Read' if kind == 'read' else 'Write'}({match[2]})"]
     if kind == 'fetch' and title.startswith('Fetch '):
         url = title[len('Fetch '):].strip()
         try:
@@ -1011,16 +1013,12 @@ def allowlist_entries(call: dict, options: list[dict]) -> list[str]:
         return [f'WebFetch({host})'] if host else []
     if kind == 'search' and title.startswith('Web search: '):
         return [f"WebSearch({title[len('Web search: '):].strip()})"]
-    if kind == 'other' and ': ' in title and '\n' not in title:
-        server, tool = title.split(': ', 1)
-        return [f'Mcp({server.strip()}:{tool.strip()})']
+    # An MCP title names the provider for display; Cursor persists its identifier.
     return []
 
 
 def always_label(entries: list[str]) -> str:
     """Allow always, with what it does to every session."""
-    if not entries:
-        return f'Always allow ({ALWAYS_ONE})'
     return f"Always allow {', '.join(f'`{e}`' for e in entries)} ({ALWAYS_ONE if len(entries) == 1 else ALWAYS_MANY})"
 
 
@@ -1055,13 +1053,17 @@ def hosted_permission(where: dict, call: dict, options: list[dict], now: float |
         preview, description = '\n'.join(texts + diffs), None
     chosen = [o for o in options if isinstance(o, dict) and isinstance(o.get('optionId'), str)]
     kinds = {o.get('kind') for o in chosen}
-    entries = allowlist_entries(call, chosen) if 'allow_always' in kinds else []
+    always_offered = 'allow_always' in kinds
+    entries = allowlist_entries(call, chosen) if always_offered else []
+    label = always_label(entries) if entries else ''
+    if _short(label, 400) != label or any(_short(entry, 300) != entry for entry in entries):
+        entries = []  # A redacted or shortened rule cannot identify what Cursor will persist.
     record = _hosted_base(where, now, pid)
     record.update({
         'tool': _short(tool, 120), 'kind': 'permission', 'description': _short(description) if description else None,
         'preview': _short(preview, PREVIEW_CHARS),
-        'suggestions': [_short(always_label(entries), 400)] if 'allow_always' in kinds else [],
-        'allowlist': [_short(e, 300) for e in entries],
+        'suggestions': [label if entries else ALWAYS_UNAVAILABLE] if always_offered else [],
+        'allowlist': entries,
         'options': [{'name': _short(o.get('name') or o['optionId'], 120), 'kind': str(o.get('kind') or '')} for o in chosen],
         'digest': _digest({'title': title, 'kind': kind, 'content': texts + diffs}),
     })
@@ -1117,6 +1119,8 @@ def _check_hosted(record: dict, decision, answers) -> dict:
             kept.append({'options': options, 'text': ''})
         return {'decision': 'answer', 'answers': kept}
     offered = {o.get('kind') for o in record.get('options') or []}
+    if decision == 'allow_always' and 'allow_always' in offered and not record.get('allowlist'):
+        raise ValueError(ALWAYS_UNAVAILABLE)
     if decision in CURSOR_CHOICES and offered & set(CURSOR_CHOICES[decision]):
         return {'decision': decision}
     names = ', '.join(o.get('name') or '' for o in record.get('options') or []) or 'none'
