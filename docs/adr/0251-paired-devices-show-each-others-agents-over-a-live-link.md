@@ -20,16 +20,18 @@ Sync between paired devices ([`sync_pairs.py`](../../imprint/sync_pairs.py), [`s
 
 ## Decision
 
-- **A live link per paired device.** The dashboard server keeps one relay room open with each paired device ([`live_link.py`](../../imprint/live_link.py)), next to its sync worker. This device must send to that device and receive from it through active, enabled pairs, so both devices want the link: a pair set to receive only or send only, a paused pair and a forgotten one open none.
+- **A live link per paired device.** The dashboard server keeps one relay room open with each paired device ([`live_link.py`](../../imprint/live_link.py)), next to its sync worker. This device must send to that device and receive from it through active, enabled pairs, so both devices want the link: a pair set to receive only or send only, a paused pair and a forgotten one open none. Pausing one of several pairs keeps the link and narrows what crosses it (below).
   - The room's id is an HMAC of the pair's own room keyed by its secret, so the relay sees an id unrelated to the sync room. It is the room of the active pair with the lowest id, so a device paired in several workspaces has one link to that device and both devices pick the same room whichever pair either paused.
   - The link uses the same relay, the same key exchange on the pair's secret, and the same roles by fingerprint as a sync. Both sides wait in the room for the other device; the relay closes a room nobody joined after an hour, and the link opens it again.
   - A HELLO whose fingerprint is not the pair's peer closes it, on either side: the opening side checks the joining side's HELLO, and the joining side the identity in the opening side's live hello.
   - It reconnects with backoff, from a second up to a minute. A pause, forget or remove closes it at once in the process that made it, and within 2 seconds in another, which reads the pairs again.
   - One process per data directory keeps the links, under a lock of its own beside the sync worker's.
-- **Versioned frames, bounded.** After the key exchange each device sends a live hello: the newest and the oldest live protocol versions it speaks, and its name. They speak the newest version both know. A device that speaks none of the other's is refused, both say which device to update, and it is tried again after 10 minutes.
+- **Versioned frames, bounded.** After the key exchange each device sends a live hello: the newest and the oldest live protocol versions it speaks, its name, and its active, enabled pairs with the other device, by id, those that send and those that receive. They speak the newest version both know. A device that speaks none of the other's is refused, both say which device to update, and it is tried again after 10 minutes.
   - A frame carries at most 4 MiB. A larger one is opened, since each direction counts its frames, then refused with a notice, and the link stays. Past 8 MiB the WebSocket closes the link and it reconnects. An answer too large for a frame is a refusal.
-  - Requests carry an id and get an answer or a refusal within their timeout, 10 seconds unless the caller sets one. At most 8 from one device are handled at a time. An unknown operation is refused.
-- **A device shares only what the pair covers.** It shares the agents whose workspace a pair that sends to that device covers, as its own Live report holds them: state, activity, Task, tokens, the person's messages and pending prompts. Their counts are counted again over what it shares.
+  - Requests carry an id and get an answer or a refusal within their timeout, 10 seconds unless the caller sets one, counted from the call: a send held up behind other frames or by a full socket counts too. At most 8 from one device are handled at a time. An unknown operation is refused.
+- **A device shares only what the pairs both devices have on cover.** It shares the agents whose workspace a pair covers that sends from this device and that the other device has on to receive, as its own Live report holds them: state, activity, Task, tokens, the person's messages and pending prompts. Their counts are counted again over what it shares.
+  - Each device learns the other's pairs from its live hello, and a pause or resume later sends the new list over the link, which stays. Sync's exchange swaps the same before any data ([`sync_pairs.exchange`](../../imprint/sync_pairs.py)).
+  - A pause on either device hides that pair's workspace on both. The device that paused drops those agents from the report it kept at once, and keeps of every later report and answer only the agents of workspaces it receives through pairs both have on. The other device, told, stops sending them and drops what it kept of the paused pair.
   - It never shares its Board holders from other devices, prompts of sessions its Live does not show, or today's token totals, which count every workspace.
   - A report too large for a frame carries its first agents and how many it left out.
 - **Push while watched.** When the other device's Agents page is open, its link asks this device to watch, and this device pushes its report every 3 seconds until asked to stop or the link drops. The dashboard asks for 15 seconds at a time while the page polls, so a closed page stops the pushes within seconds. No dashboard open means nothing is pushed.
@@ -45,6 +47,10 @@ The owner chose between three options on 2026-11-29:
 - **A live dataset in the periodic exchange.** It needs less new code. But it means a peer's report every 60 seconds or more, conversations only once learned, and answers that take minutes to arrive, so it does not unblock an agent.
 - **The periodic dataset first, the live link later.** Rejected for the same reason: the first stage does not meet the request.
 
+Found in review:
+
+- **Each device scoping the link by its own pairs alone.** The first build did. A review on 2026-11-30 (T-byg45) found that pausing one of two workspace pairs on one device left the other device sending that workspace in fresh pushes and answers: only the device that paused knew, and the link stayed up through the other pair. The single-pair case hid it, since pausing the only pair closes the link.
+
 Not weighed by the owner, but considered here:
 
 - **A direct connection between the devices.** Paired devices are often behind NAT on different networks. The relay is how they already reach each other, and it only ever sees ciphertext.
@@ -53,6 +59,7 @@ Not weighed by the owner, but considered here:
 
 - Each device holds one more WebSocket per linked device while its dashboard server runs, idle but for a keepalive ping every 20 seconds except while someone watches. The relay holds one more room per pair of linked devices.
 - A device can see another's agents only while both dashboard servers run. The desktop app keeps its server up.
+- Pairs paused on different devices can leave a link open that shares nothing either way until one is resumed.
 - A peer's Live report and trails cross the relay encrypted, as synced memories already do. Devices paired one way only have no link: a device that only receives would share nothing, so neither sees the other's agents.
 - An older peer without the live protocol stays on the Board-derived line.
 - Live's agent shape is now a protocol between devices: a change to it must keep older peers readable, or bump the live protocol version.
@@ -62,11 +69,12 @@ Not weighed by the owner, but considered here:
 - If the relay starts limiting how long a room may stay open, or how many rooms a device may hold, open the link only while someone watches. The other device then needs a wake-up through the sync exchange.
 - If a device holds more than a handful of pairs and the idle links cost noticeable battery or connections, fold them into one link per device on the relay.
 - If Live's report outgrows a frame (hundreds of agents on one device), page it.
+- If sync's exchange gains another switch that stops a pair's data (per dataset, per project), the live hello and the pairs frame must carry it too.
 
 ## Validation
 
-- 2026-11-30 (T-byg45): [`tests/test_live_link.py`](../../tests/test_live_link.py). Two device processes, each with its own data directory and pair, meet over a local relay. The watching one gets the other's report every 3 seconds with only the agents of the shared workspace and no Board holders, a request gets an answer and an unknown operation a refusal, and pausing the pair on the other device closes the link.
-  - In one process, two links over a local relay show the rest. A HELLO from another device closes the link on either side. An older device is refused, and a newer one speaks the older version. An oversized or malformed frame is refused while the link stays. A dropped link reconnects and the watch resumes.
-  - The pairs that get a link are tested directly: receive only, send only, paused, forgotten, several pairs with one device.
+- 2026-11-30 (T-byg45): [`tests/test_live_link.py`](../../tests/test_live_link.py). Two device processes, each with its own data directory and two pairs, meet over a local relay. The watching one gets the other's report every 3 seconds with only the agents of the paired workspaces and no Board holders, and a request gets an answer and an unknown operation a refusal. Pausing one pair on the watching device only, the other device's next reports and answers, as sent, leave that workspace out while the link stays. Pausing the other device's pairs closes the link.
+  - In one process, two links over a local relay show the rest. A HELLO from another device closes the link on either side. An older device is refused, and a newer one speaks the older version. An oversized or malformed frame is refused while the link stays. A dropped link reconnects and the watch resumes. A pause of one of two pairs on either device hides its workspace both ways at once and in what is sent next, and a resume shows it again, over one connection. A request held up behind another frame, or with its own frame waiting for room in the socket, still ends at its timeout and the link reads on.
+  - The pairs that get a link are tested directly: receive only, send only, paused, forgotten, several pairs with one device, and what a link shows and keeps when the other device has some of them off or the other way.
 - Run on Linux (WSL), 2026-11-30; CI's Windows and macOS jobs run the same tests. Two real devices over the public relay are not checked yet.
 - Still to come: the Agents page showing what comes over the link (T-gcx0k, T-z5222), and a real check between two paired devices (T-pqyad).
