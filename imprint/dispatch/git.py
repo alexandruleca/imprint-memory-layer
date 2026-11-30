@@ -128,6 +128,49 @@ def is_ancestor(path: str, older: str, newer: str) -> bool:
     return code == 0
 
 
+def tree_id(path: str, commit: str) -> str:
+    """The tree object ``commit`` points at."""
+    return run(path, 'rev-parse', f'{commit}^{{tree}}')
+
+
+def merge_tree_ours(path: str, base: str, work: str) -> str | None:
+    """The tree of merging ``work`` into ``base`` with ``-Xours`` (conflicting
+    hunks keep ``base``), or None when git cannot produce one. Used to tell
+    whether bringing ``work`` in would change ``base``'s tree (ADR 0282)."""
+    code, out, _ = result(path, 'merge-tree', '--write-tree', '-Xours', base, work)
+    line = (out.splitlines() or [''])[0].strip()
+    return line if code == 0 and len(line) in (40, 64) and all(c in '0123456789abcdef' for c in line) else None
+
+
+def content_noop(path: str, base: str, work: str) -> bool:
+    """Whether merging ``work`` into ``base`` with ``-Xours`` leaves ``base``'s
+    tree unchanged: every change in ``work`` is already in ``base`` or
+    conflicts with a later change there (ADR 0282)."""
+    tree = merge_tree_ours(path, base, work)
+    return tree is not None and tree == tree_id(path, base)
+
+
+def commits_naming(path: str, base: str, needles: list[str], *, since: float | None = None) -> list[str]:
+    """Commits reachable from ``base`` whose subject or body names one of
+    ``needles`` (Task id, branch, …), newest first; optionally only those
+    after ``since`` (unix time). Empty when there are none or git refuses."""
+    if not needles:
+        return []
+    import datetime
+    args = ['log', '--pretty=%H', '--fixed-strings', '-i', *([f'--since={datetime.datetime.fromtimestamp(since, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}'] if since else [])]
+    for needle in dict.fromkeys(n for n in needles if n):
+        args.append(f'--grep={needle}')
+    args.append(base)
+    code, out, _ = result(path, *args)
+    return out.splitlines() if code == 0 and out else []
+
+
+def tip_of(path: str, ref: str) -> str | None:
+    """The commit ``ref`` names, or None when it is not here."""
+    code, out, _ = result(path, 'rev-parse', '--verify', f'{ref}^{{commit}}')
+    return out if code == 0 and out else None
+
+
 def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
     """Return the base commit and any refresh error, using the cached upstream on fetch failure."""
     refresh_error = None

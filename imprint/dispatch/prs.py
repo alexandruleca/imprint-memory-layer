@@ -51,7 +51,7 @@ def pull_request(remote_url: str, branch: str | None) -> dict | None:
     options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
     try:
         done = subprocess.run(['gh', 'pr', 'list', '--repo', repo, '--head', branch, '--state', 'all', '--limit', '5',
-                               '--json', 'number,url,state,isDraft,reviewDecision,baseRefName,statusCheckRollup'],
+                               '--json', 'number,url,state,isDraft,reviewDecision,baseRefName,statusCheckRollup,mergeCommit'],
                               capture_output=True, text=True, timeout=git.NETWORK_TIMEOUT, check=False,
                               stdin=subprocess.DEVNULL, **options)
         if done.returncode == 0:

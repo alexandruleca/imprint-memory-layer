@@ -638,7 +638,17 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         commits = guards.blocker_commits(state, workspace)
         if commits:
             target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
-            waiting_on = guards.missing_from_base(folder['path'], target, commits)
+            project_target = None
+            if guards.is_task_branch(base):
+                try:
+                    main = guards.project_base(folder, workspace)
+                    project_target, _ = git.base_tip(folder['path'], main, refresh=True)
+                except (ValueError, git.GitError):
+                    project_target = None
+            waiting_on = guards.missing_from_base(
+                folder['path'], target, commits, workspace=workspace,
+                remote=guards.remote_of(folder, None if guards.is_task_branch(base) else base),
+                fetch=True, project_target=project_target)
             if waiting_on:
                 raise ValueError(f"{state['id']} is waiting for {', '.join(waiting_on)} to reach {base}")
     # A Task worked on before continues from its Handoff: on its own task
