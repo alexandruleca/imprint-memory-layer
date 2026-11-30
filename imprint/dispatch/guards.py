@@ -106,8 +106,10 @@ def shepherd_handbacks(history: list[dict]) -> int:
 def awaits_shepherd(state: dict, workspace: str | None) -> bool:
     """Whether the Shepherd may judge ``state`` (ADR 0271): Ready, assigned
     to the person by the review-round limit's latest hand-off, not judged by
-    a Shepherd since, and handed back fewer than ``SHEPHERD_HANDBACKS`` times."""
-    if state['status'] != 'ready' or 'user' not in state['assignees'] or state.get('kind') == 'feature':
+    a Shepherd since, handed back fewer than ``SHEPHERD_HANDBACKS`` times,
+    and asking the person no Question (ADR 0256)."""
+    if state['status'] != 'ready' or 'user' not in state['assignees'] or state.get('kind') == 'feature' \
+            or tasks.pending_question(state):
         return False
     try:
         history = tasks.history(state['id'], workspace=workspace)
