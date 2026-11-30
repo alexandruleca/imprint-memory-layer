@@ -28,12 +28,16 @@ import { TaskCard } from "./task-card";
 import { TaskSheet, useLinkedTask } from "./task-sheet";
 
 type Group = "none" | "project" | "feature";
-/** The viewer's filters and grouping, and the ended columns they unfolded. */
-type View = { filters: BoardFilters; group: Group; unfolded: TaskStatus[] };
+/** The viewer's filters and grouping, the ended columns they unfolded and the open ones they folded. */
+type View = { filters: BoardFilters; group: Group; unfolded: TaskStatus[]; folded: TaskStatus[] };
 const VIEW_KEY = "imprint.board.view";
-const EMPTY_VIEW: View = { filters: {}, group: "none", unfolded: [] };
+const EMPTY_VIEW: View = { filters: {}, group: "none", unfolded: [], folded: [] };
+/** Columns the viewer folds away: Backlog, which waits on planning, and the ended ones. */
+const FOLDABLE: TaskStatus[] = ["backlog", "done", "cancelled"];
 /** Ended columns start folded: they need the least attention and take the most room. */
-const FOLDABLE: TaskStatus[] = ["done", "cancelled"];
+const STARTS_FOLDED: TaskStatus[] = ["done", "cancelled"];
+const isFolded = (view: View, status: TaskStatus) => FOLDABLE.includes(status)
+  && (STARTS_FOLDED.includes(status) ? !view.unfolded.includes(status) : view.folded.includes(status));
 const AUTONOMY_LABELS: Record<Autonomy, string> = { ready: "Standalone Ready and Stale tasks", stale: "Only standalone Stale tasks", off: "Nothing" };
 const FILTER_NAMES: Record<string, string> = { project: "Project", feature: "Feature", tag: "Tag", priority: "Priority", assignee: "Assignee", holder: "Agent" };
 
@@ -74,7 +78,8 @@ function parseView(raw: string): View {
   try {
     const saved = JSON.parse(raw);
     if (saved && typeof saved === "object") {
-      return { filters: saved.filters ?? {}, group: saved.group ?? "none", unfolded: Array.isArray(saved.unfolded) ? saved.unfolded : [] };
+      return { filters: saved.filters ?? {}, group: saved.group ?? "none", unfolded: Array.isArray(saved.unfolded) ? saved.unfolded : [],
+        folded: Array.isArray(saved.folded) ? saved.folded : [] };
     }
   } catch { /* Nothing kept yet. */ }
   return EMPTY_VIEW;
@@ -141,8 +146,9 @@ export function BoardView() {
   const setFilter = (name: keyof BoardFilters, value: string) =>
     setView((v) => ({ ...v, filters: { ...v.filters, [name]: value || undefined } }));
   const clear = () => { setText(""); setAttention(null); setView((v) => ({ ...v, filters: {} })); };
-  const fold = (status: TaskStatus, open: boolean) => setView((v) => ({
-    ...v, unfolded: open ? [...new Set([...v.unfolded, status])] : v.unfolded.filter((s) => s !== status) }));
+  const fold = (status: TaskStatus, open: boolean) => setView((v) => STARTS_FOLDED.includes(status)
+    ? { ...v, unfolded: open ? [...new Set([...v.unfolded, status])] : v.unfolded.filter((s) => s !== status) }
+    : { ...v, folded: open ? v.folded.filter((s) => s !== status) : [...new Set([...v.folded, status])] });
 
   async function move(task: BoardTask, status: TaskStatus, position?: number) {
     if (!board.data || (task.status === status && position === undefined)) return;
@@ -307,7 +313,7 @@ export function BoardView() {
             {TASK_STATUSES.map((status) => (
               <Column key={status} status={status} tasks={shownIn(status)} group={view.group} now={now} simple={simple}
                 showProject={view.group !== "project" && options.projects.length > 1}
-                folded={FOLDABLE.includes(status) && !view.unfolded.includes(status) && over !== status}
+                folded={isFolded(view, status) && over !== status}
                 onFold={(unfold) => fold(status, unfold)} dragging={dragging} over={over === status}
                 onOver={(on) => setOver(on ? status : null)} onDrop={(before) => drop(status, before)}
                 onOpen={open} onMove={(task, to) => void move(task, to)}

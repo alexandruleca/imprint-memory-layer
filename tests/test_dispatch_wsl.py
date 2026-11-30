@@ -36,6 +36,26 @@ class WslCommandTests(DispatchCase):
                               'CURSOR_CONFIG_DIR': '/mnt/c/data/dispatch/r.client'}, carry=('CURSOR_CONFIG_DIR',))
         self.assertEqual(env['WSLENV'], 'IMPRINT_WORKSPACE:IMPRINT_DISPATCH_RUN:CURSOR_CONFIG_DIR')
 
+    def test_a_codex_in_a_distribution_is_asked_in_the_worktree_it_starts_in(self):
+        """``wsl.exe`` starts the client with ``--cd`` its worktree; the probe
+        and ``codex features list`` go there too, not to the folder Windows
+        gives a call without one (ADR 0260)."""
+        worktree = '/home/me/.imprint/worktrees/shop/T-1'
+        seen = []
+
+        def run(argv, **options):
+            seen.append(argv)
+            at = argv.index('--exec') + 1
+            answer = '@probe\n/usr/bin/codex\n7f454c46\n@end\n' if argv[at] == 'sh' else \
+                'network_proxy                experimental       false\n'
+            return subprocess.CompletedProcess(argv, 0, answer.encode(), b'')
+        with patch.object(wsl.subprocess, 'run', side_effect=run):
+            self.assertEqual(clients.offers(runners.CODEX, '/usr/bin/codex', DISTRO, worktree), {'loopback': True})
+            wsl.call(DISTRO, ['true'])
+        self.assertEqual([argv[:6] for argv in seen[:2]], [['wsl.exe', '-d', DISTRO, '--cd', worktree, '--exec']] * 2)
+        self.assertEqual([argv[6] for argv in seen[:2]], ['sh', '/usr/bin/codex'])
+        self.assertEqual(seen[2], ['wsl.exe', '-d', DISTRO, '--exec', 'true'])  # a call without a folder, as before
+
     def test_a_worktree_goes_under_the_distributions_home(self):
         with patch.object(wsl, 'home', return_value='/home/me'):
             self.assertEqual(worktrees.location(FOLDER, 'T-1'), '/home/me/.imprint/worktrees/shop/T-1')

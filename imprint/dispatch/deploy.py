@@ -12,6 +12,12 @@ person's checkout and local branches are never touched. A conflict sends
 the Task back to Ready for a worker to resolve; a second one hands it to
 the person. A push the remote rejects because the base moved meanwhile is
 tried again on the next pass.
+
+The Shepherd role (ADR 0270) merges the same way: Tasks a Dispatched review
+passed, and Tasks in Review or Done whose GitHub pull request is approved,
+but never into the remote's default branch, whatever
+``dispatch.deploy_branches`` says. What either role may not merge waits
+for the person with a link to merge it, which Needs you shows.
 """
 
 from __future__ import annotations
@@ -24,7 +30,7 @@ import uuid
 
 from .. import tasks
 from ..tasks.actors import SYSTEM
-from . import folders, git, guards, store, worktrees
+from . import folders, git, guards, prs, store, worktrees
 
 CONFLICTS_TO_PERSON = 2
 NO_REMOTE = 'cannot deploy it: its base branch tracks no remote here'
@@ -51,23 +57,63 @@ def waiting(history: list[dict]) -> bool:
     return passed and not deployed
 
 
-def candidates(workspace: str) -> list[dict]:
-    """The workspace's Done Tasks waiting to be deployed, oldest first."""
+def candidates(workspace: str, *, pull_requests: bool = False) -> list[dict]:
+    """The workspace's Tasks waiting to be deployed, oldest first: Done ones a
+    Dispatched review passed (``via`` review) and, with ``pull_requests``
+    (the Shepherd, ADR 0270), Tasks in Review or Done whose GitHub pull
+    request is approved (``via`` pr)."""
     found = []
-    for state in tasks.listing(status='done', workspace=workspace):
+    kept = tasks.keeping(workspace)
+    for state in [*tasks.listing(status='done', workspace=workspace),
+                  *(tasks.listing(status='review', workspace=workspace) if pull_requests else [])]:
+        if tasks.kept_away(state, kept):
+            continue  # made on, or for, a device that keeps to itself (ADR 0272)
         try:
-            if waiting(tasks.history(state['id'], workspace=workspace)):
-                found.append(state)
+            history = tasks.history(state['id'], workspace=workspace)
         except LookupError:
             continue  # deleted meanwhile
+        if state['status'] == 'done' and waiting(history):
+            found.append({**state, 'via': 'review'})
+        elif pull_requests and not state.get('holder') and not _deployed_since_moved(history) \
+                and prs.approved(_pull_request(state, workspace)):
+            found.append({**state, 'via': 'pr'})
     return sorted(found, key=lambda s: s['status_at'])
 
 
-def _allowed(base: str, default: str | None) -> bool:
-    """Deploy pushes to the remote's default branch only when the person lists it (ADR 0239)."""
+def _deployed_since_moved(history: list[dict]) -> bool:
+    moved = [i for i, e in enumerate(history) if e['kind'] == 'moved']
+    return any((t := _tag(e)) and t.get('role') == 'deploy' and t.get('outcome') == 'deployed'
+               for e in history[moved[-1] if moved else 0:])
+
+
+def _pull_request(state: dict, workspace: str) -> dict | None:
+    """The GitHub pull request of the Task's branch, asked of the project's remote."""
+    folder = folders.resolve(state['project'], workspace)
+    branch = tasks.handoff(state['id'], workspace=workspace).get('branch')
+    if not folder.get('ok') or not branch:
+        return None
+    remote = git.upstream_remote(folder['path'], folder.get('branch')) or 'origin'
+    code, url, _ = git.result(folder['path'], 'remote', 'get-url', remote)
+    return prs.pull_request(url.strip(), branch) if code == 0 else None
+
+
+def _merge_link(folder: dict, remote: str | None, base: str, branch: str | None) -> str:
+    """Where the person merges it: its pull request, else a GitHub compare page, else its branch."""
+    url = ''
+    if remote:
+        code, out, _ = git.result(folder['path'], 'remote', 'get-url', remote)
+        url = out.strip() if code == 0 else ''
+    pr = prs.pull_request(url, branch) if url else None
+    link = (pr or {}).get('url') or (prs.compare_url(url, base, branch) if url else None)
+    return f'Merge it: {link}' if link else f'Merge {branch or "its branch"} into {base}.'
+
+
+def _allowed(base: str, default: str | None, *, never_default: bool = False) -> bool:
+    """Deploy pushes to the remote's default branch only when the person lists
+    it (ADR 0239); the Shepherd never does (``never_default``, ADR 0270)."""
     from ..config_schema import resolve
     listed = {b.strip() for b in str(resolve('dispatch.deploy_branches')[0] or '').split(',') if b.strip()}
-    if base in listed:
+    if base in listed and not never_default:
         return True
     if default is not None:
         return base != default
@@ -115,35 +161,43 @@ def _remove(folder: dict, path: str) -> None:
             pass
 
 
-def deploy(state: dict, workspace: str) -> dict | None:
+def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict | None:
     """Deploy one Task: its run record, or None when it was left for now
-    (no folder here, nowhere to push, a push to retry on the next pass)."""
+    (no folder here, nowhere to push, a push to retry on the next pass).
+    ``never_default``: the Shepherd's merge, never into the remote's default
+    branch (ADR 0270). A Task in Review it merges moves to Done."""
     folder = folders.resolve(state['project'], workspace)
     if not folder.get('ok'):
         return None
     task, path = state['id'], folder['path']
     handoff = tasks.handoff(task, workspace=workspace)
     branch, commit = handoff.get('branch'), handoff.get('commit')
-    base = guards.recorded_base(task, workspace) or folder.get('branch')
+    try:
+        base = guards.recorded_base(task, workspace) or guards.project_base(folder, workspace)
+    except ValueError:
+        base = None  # only a Task branch checked out there: nowhere to deploy to (ADR 0268)
     if not commit or not base:
         return None
     remote = guards.remote_of(folder, base)
     if not remote:
         _say_once(task, workspace, NO_REMOTE, f'The Dispatcher on this device {NO_REMOTE} ({base}). Merge it yourself, '
-                  'or give the branch an upstream.')
+                  f'or give the branch an upstream. {_merge_link(folder, None, base, branch)}')
         return None
     started, run_id = time.time(), uuid.uuid4().hex[:12]
     try:
-        if not _allowed(base, git.default_branch(path, remote)):
-            _say_once(task, workspace, DEFAULT_REFUSED, f'The Dispatcher on this device {DEFAULT_REFUSED} ({remote}/{base}). '
-                      'List it in dispatch.deploy_branches to let deploy push there, or merge it yourself.')
+        if not _allowed(base, git.default_branch(path, remote), never_default=never_default):
+            how = ('The Shepherd never merges into it' if never_default else
+                   'List it in dispatch.deploy_branches to let deploy push there, or merge it yourself')
+            _say_once(task, workspace, DEFAULT_REFUSED, f'The Dispatcher on this device {DEFAULT_REFUSED} '
+                      f'({remote}/{base}). {how}. {_merge_link(folder, remote, base, branch)}')
             return None
         git.fetch_branch(path, remote, base)
         if branch and branch != base:
             guards.fetch_work(task, folder, workspace, handoff)
         if not git.has_commit(path, commit):
             _say_once(task, workspace, NOT_HERE, f'The Dispatcher on this device {NOT_HERE} ({commit[:12]} on '
-                      f'{branch or "its branch"}). Push it, and deploy runs on the next pass.')
+                      f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it yourself. '
+                      f'{_merge_link(folder, remote, base, branch)}')
             return None
         target = f'refs/remotes/{remote}/{base}'
         if git.is_ancestor(path, commit, target):
@@ -163,6 +217,8 @@ def deploy(state: dict, workspace: str) -> dict | None:
         return run
     if branch and branch.startswith('task/') and branch != base:
         git.result(path, 'push', '--quiet', remote, '--delete', branch, timeout=git.NETWORK_TIMEOUT, network=True)
+    if state['status'] == 'review':  # an approved pull request the Shepherd merged (ADR 0270)
+        tasks.move(task, 'done', actor=SYSTEM, workspace=workspace)
     _note(task, workspace, run_id, 'deployed',
           f'Deployed {commit[:12]} to {remote}/{base}: {how}' + (f' ({pushed[:12]}).' if pushed != commit else '.'))
     return _record(run_id, state, workspace, started, 'deployed', f'{how}; {remote}/{base} at {pushed[:12]}',
@@ -221,5 +277,6 @@ def _conflict(state: dict, workspace: str, run_id: str, started: float, branch: 
     if conflicts >= CONFLICTS_TO_PERSON and 'user' not in tasks.get(task, workspace=workspace)['assignees']:
         tasks.assign(task, add=['user'], actor=SYSTEM, workspace=workspace)
         tasks.comment(task, f'Deploying this Task met conflicts {conflicts} times, so the Dispatcher leaves it to you. '
-                      'Unassign yourself to let agents take it again.', to=['user'], actor=SYSTEM, workspace=workspace)
+                      'Mark it ready for pickup, or unassign yourself, to let agents take it again.', to=['user'],
+                      actor=SYSTEM, workspace=workspace)
     return run

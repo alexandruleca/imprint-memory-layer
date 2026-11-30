@@ -86,15 +86,19 @@ def renew_now() -> int:
     return renewed
 
 
+_renewing: dict = {'thread': None, 'stop': None}
+
+
 def start_renewing(interval: float = 60) -> None:
     """Renew this session's leases now and then every ``interval`` seconds,
-    for as long as the process runs, and prepare its notices again within
+    until ``stop_renewing``, and prepare its notices again within
     ``POKE_SECONDS`` of a poke (ADR 0240)."""
     import threading
+    stop = threading.Event()
 
     def loop():
         renewed = None
-        while True:
+        while not stop.is_set():
             try:  # The person's messages go to Claude Code's inbox first, when it has one (ADR 0245).
                 from . import agent_messages
                 agent_messages.by_inbox(session())
@@ -108,8 +112,22 @@ def start_renewing(interval: float = 60) -> None:
                     refresh_prompt_notices()
             except Exception:  # A busy or missing store must not end the renewals.
                 pass
-            time.sleep(min(POKE_SECONDS, interval))
-    threading.Thread(target=loop, name='imprint-task-leases', daemon=True).start()
+            stop.wait(min(POKE_SECONDS, interval))
+    thread = threading.Thread(target=loop, name='imprint-task-leases', daemon=True)
+    _renewing.update(thread=thread, stop=stop)
+    thread.start()
+
+
+def stop_renewing(timeout: float = 10.0) -> None:
+    """Stop the renewals and wait for a pass under way to end: the server's
+    exit closes the activity database next, which a pass still reading it
+    would crash on."""
+    stop, thread = _renewing['stop'], _renewing['thread']
+    if stop is None or thread is None:
+        return
+    stop.set()
+    thread.join(timeout)
+    _renewing.update(thread=None, stop=None)
 
 
 def project(given: str = '', session_project: str | None = None) -> str:

@@ -1565,8 +1565,9 @@ async def api_agent_prompt_answer(prompt_id: str, request: Request):
     """The person's answer to a pending prompt (ADR 0249): allow, allow
     always (Claude Code's suggestion), deny with a reason, or a question's
     options and typed answers. Its hook gives it to Claude Code; the reply
-    says whether the hook took it (``delivered``) or will on its next look
-    (``sent``)."""
+    says whether the hook took this submission (``delivered``) or will on
+    its next look (``sent``); 409 when another answer already won or the
+    terminal answered first, even while this answer was being written."""
     from . import config, permission_prompts
     try:
         body = await request.json()
@@ -1586,7 +1587,9 @@ def api_agents_waiting():
     """The agents on this device waiting for you, for the desktop app's orb
     and tray (ADR 0232): Live's rules, no model; with ``needs_you``, the
     Needs-you entries beyond those agents, so the orb counts both (ADR 0241),
-    one per Task as the dashboard groups them (ADR 0248)."""
+    one per Task as the dashboard groups them (ADR 0248); with
+    ``needs_you_listed``, every entry the Needs-you tab shows, an asking
+    agent's too, so a count leads there whenever the tab holds something."""
     from . import agents_live, needs_you
     found = agents_live.waiting()
     try:
@@ -1594,7 +1597,8 @@ def api_agents_waiting():
     except (ValueError, LookupError, OSError) as error:  # the agents still count without the list
         print(f'[imprint] needs-you count failed: {error}', file=sys.stderr, flush=True)
         rows = []
-    return {**found, 'needs_you': needs_you.entries(needs_you.beyond(rows, (a['id'] for a in found['agents'])))}
+    return {**found, 'needs_you': needs_you.entries(needs_you.beyond(rows, (a['id'] for a in found['agents']))),
+            'needs_you_listed': needs_you.entries(rows)}
 
 
 @app.get("/api/agents/search-first")

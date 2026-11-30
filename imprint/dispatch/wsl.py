@@ -34,11 +34,13 @@ def _options() -> dict:
     return options
 
 
-def call(distro: str, argv: list[str], timeout: float = TIMEOUT) -> tuple[int, str, str]:
-    """An argv inside ``distro``: (exit code, standard output, standard
-    error); RuntimeError when ``wsl.exe`` itself cannot run it."""
+def call(distro: str, argv: list[str], timeout: float = TIMEOUT, cwd: str | None = None) -> tuple[int, str, str]:
+    """An argv inside ``distro``, in its Linux folder ``cwd`` when given:
+    (exit code, standard output, standard error); RuntimeError when
+    ``wsl.exe`` itself cannot run it."""
+    where = ['--cd', cwd] if cwd else []
     try:
-        done = subprocess.run(['wsl.exe', '-d', distro, '--exec', *argv], capture_output=True, timeout=timeout,
+        done = subprocess.run(['wsl.exe', '-d', distro, *where, '--exec', *argv], capture_output=True, timeout=timeout,
                               check=False, stdin=subprocess.DEVNULL, **_options())
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError(f'wsl.exe could not run in {distro}: {error}') from None

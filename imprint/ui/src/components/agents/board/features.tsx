@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ChevronRight, Kanban, Layers, Plus, RotateCw } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Timestamp, useNow } from "@/components/timestamp";
 import { Switch } from "@/components/ui/switch";
@@ -25,6 +26,27 @@ const EMPTY_OPTIONS: BoardOptions = { projects: [], tags: [], assignees: [], hol
 const ended = (task: BoardTask) => task.status === "done" || task.status === "cancelled";
 /** Open Features shown unfolded when there are this few. */
 const UNFOLDED_UP_TO = 3;
+/** The project the tab shows, kept in this browser, and in memory when storage is unavailable. */
+const PROJECT_KEY = "imprint.features.project";
+const projectListeners = new Set<() => void>();
+let projectInMemory: string | null = null;
+
+function readProject(): string | null {
+  try { return window.localStorage.getItem(PROJECT_KEY) || null; } catch { return projectInMemory; }
+}
+
+function subscribeProject(notify: () => void) {
+  projectListeners.add(notify);
+  return () => { projectListeners.delete(notify); };
+}
+
+function writeProject(project: string | null) {
+  projectInMemory = project;
+  try {
+    if (project) window.localStorage.setItem(PROJECT_KEY, project); else window.localStorage.removeItem(PROJECT_KEY);
+  } catch { /* kept in memory */ }
+  projectListeners.forEach((notify) => notify());
+}
 
 /** What of a Feature waits for the person, or is stuck: as the Board counts it. */
 const NEEDS = [
@@ -45,6 +67,9 @@ export function FeaturesView() {
   const [archived, setArchived] = useState(false);
   const [finishedOpen, setFinishedOpen] = useState(false);
   const [adding, setAdding] = useState<Adding>(null);
+  // The static page renders without the browser's storage; the remembered project applies once it loads.
+  const project = useSyncExternalStore(subscribeProject, readProject, () => null);
+  const setProject = writeProject;
   const list = useCached<FeaturesData>(`tasks-features:${archived ? "all" : "recent"}`, () => getFeatures({ archived }), { refreshInterval: 5000 });
   // The Board's filter options and Tasks, which the drawer offers and links to.
   const board = useCached<BoardData>("tasks-board:{}", () => getBoard({}), { refreshInterval: 15_000 });
@@ -64,13 +89,17 @@ export function FeaturesView() {
     );
   }
 
-  const entries = list.data.features;
+  const every = list.data.features;
+  const projects = [...new Set(every.map((e) => e.feature.project))].sort();
+  // A remembered project with no Features left shows them all.
+  const shownProject = project && projects.includes(project) ? project : null;
+  const entries = shownProject ? every.filter((e) => e.feature.project === shownProject) : every;
   const open = entries.filter((e) => !ended(e.feature));
   const finished = entries.filter((e) => ended(e.feature))
     .sort((a, b) => (b.feature.ended_at ?? b.feature.status_at) - (a.feature.ended_at ?? a.feature.status_at));
-  const showProject = new Set(entries.map((e) => e.feature.project)).size > 1;
+  const showProject = !shownProject && projects.length > 1;
   const options = board.data?.options ?? EMPTY_OPTIONS;
-  const known = [...(board.data ? Object.values(board.data.columns).flat() : []), ...entries.map((e) => e.feature)];
+  const known = [...(board.data ? Object.values(board.data.columns).flat() : []), ...every.map((e) => e.feature)];
   const refresh = () => { void list.refresh(); void board.refresh(); };
   const row = (entry: FeatureEntry, unfolded: boolean) => (
     <FeatureRow key={entry.feature.id} entry={entry} now={now} showProject={showProject} unfolded={unfolded}
@@ -80,7 +109,7 @@ export function FeaturesView() {
 
   return (
     <div className="space-y-4 px-4 pb-10 sm:px-8">
-      {entries.length === 0 && !archived ? (
+      {every.length === 0 && !archived ? (
         <Empty className="border border-border bg-card">
           <EmptyHeader>
             <EmptyMedia variant="icon"><Layers aria-hidden /></EmptyMedia>
@@ -96,9 +125,24 @@ export function FeaturesView() {
         <>
           <div className="flex flex-wrap items-center gap-2" data-tour="features-toolbar">
             <p className="text-sm text-muted-foreground">
-              {open.length} open{finished.length > 0 && `, ${finished.length} finished`}. A Feature&apos;s status follows its tasks.
+              {open.length} open{finished.length > 0 && `, ${finished.length} finished`}{shownProject && ` in ${shownProject}`}. A Feature&apos;s
+              status follows its tasks.
             </p>
-            <Button size="sm" className="ml-auto" onClick={() => setAdding({ kind: "feature" })}><Plus aria-hidden /> New Feature</Button>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {projects.length > 1 && (
+                <Select items={[{ value: "", label: "All projects" }, ...projects.map((p) => ({ value: p, label: p }))]} value={shownProject ?? ""}
+                  onValueChange={(next) => setProject(next ? String(next) : null)}>
+                  <SelectTrigger size="sm" aria-label="Project" className={cn("max-w-56 text-xs", shownProject && "border-primary/50")}>
+                    <SelectValue className="truncate" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="">All projects</SelectItem>
+                    {projects.map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              )}
+              <Button size="sm" onClick={() => setAdding({ kind: "feature" })}><Plus aria-hidden /> New Feature</Button>
+            </div>
           </div>
           {open.length > 0 ? (
             <ul className="grid gap-3" aria-label="Open Features">{open.map((e) => row(e, open.length <= UNFOLDED_UP_TO))}</ul>
@@ -128,7 +172,7 @@ export function FeaturesView() {
       <NewTaskDialog key={adding?.kind === "task" ? adding.feature : "feature"} open={!!adding}
         onOpenChange={(o) => { if (!o) setAdding(null); }} options={options} kind={adding?.kind ?? "feature"}
         defaultFeature={adding?.kind === "task" ? adding.feature : undefined}
-        defaultProject={adding?.kind === "task" ? adding.project : options.projects.length === 1 ? options.projects[0] : ""}
+        defaultProject={adding?.kind === "task" ? adding.project : shownProject ?? (options.projects.length === 1 ? options.projects[0] : "")}
         onCreated={(task) => { refresh(); linked.open(task.id); }} />
       <TaskSheet linked={linked} options={options} known={known} now={now} simple={simple} onChanged={refresh} />
     </div>

@@ -1,8 +1,10 @@
 """The Board between paired devices (ADR 0209): its events merge by union,
 each claim's lease keeps its latest renewal, each setting its newest change,
-and the user's read marks add up. They travel as the per-workspace dataset
-``tasks`` of the delta sync (``imprint.sync_delta``), keyed so one manifest
-holds them all: ``e:<event>``, ``l:<claim>``, ``s:<setting>``, ``r:<comment>``.
+and the user's read marks add up, so nothing the person read or dismissed
+on one device comes back from another (ADR 0265). They travel as the
+per-workspace dataset ``tasks`` of the delta sync (``imprint.sync_delta``),
+keyed so one manifest holds them all: ``e:<event>``, ``l:<claim>``,
+``s:<setting>``, ``r:<comment>`` or ``r:dismissed:<row>``.
 Agents' names and read state stay on their device."""
 
 from __future__ import annotations
@@ -20,6 +22,11 @@ _EVENT_FIELDS = ('id', 'task', 'kind', 'data', 'hlc', 'device', 'actor', 'record
 
 
 _HLC = re.compile(r'^(\d{13})\.(\d{4})$')
+
+
+# The user's read marks a device takes from another: a comment read, or a
+# Needs-you row dismissed for one version of its reason (ADRs 0241, 0265).
+_READ_MARK = re.compile(r'[0-9a-f]{32}|dismissed:[a-z]{1,16}:[A-Za-z0-9:._@-]{1,200}')
 
 
 def import_events(events: list[dict], workspace: str | None = None) -> int:
@@ -154,6 +161,8 @@ def _setting_ok(key: str, value) -> bool:
     project is cloned from (ADR 0253)."""
     if key == 'autonomy':
         return value in ('off', 'stale', 'ready')
+    if re.fullmatch(r'keep:[A-Za-z0-9_-]{8,128}', key):  # a device keeping to itself (ADR 0272)
+        return value in ('on', 'off')
     if key.startswith('project:') and 8 < len(key) <= 8 + 256 and isinstance(value, str) and len(value) <= 2048:
         from .work import clean_branch, clean_remote
         try:
@@ -173,7 +182,8 @@ def _setting_ok(key: str, value) -> bool:
 
 def sync_import(records: list[dict], workspace: str | None = None) -> dict[str, int]:
     """Store what a paired device sent: new events, newer lease renewals and
-    settings, and read marks. Malformed records are skipped."""
+    settings, and the user's read marks, which are only ever added. Malformed
+    records are skipped."""
     stats = {'inserted': 0, 'updated': 0, 'skipped': 0}
     events = [r for r in records if isinstance(r, dict) and r.get('type') == 'event']
     good = [{k: v for k, v in e.items() if k != 'type'} for e in events
@@ -213,11 +223,11 @@ def sync_import(records: list[dict], workspace: str | None = None) -> dict[str, 
                                  'DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at', (key, value, at))
                     stats['updated' if held is not None else 'inserted'] += 1
                 elif kind == 'read':
-                    comment = str(record['id'])
-                    if not re.fullmatch(r'[0-9a-f]{32}', comment):
-                        raise ValueError(comment)
+                    mark = str(record['id'])
+                    if not _READ_MARK.fullmatch(mark):
+                        raise ValueError(mark)
                     added = conn.execute("INSERT OR IGNORE INTO seen (session, key) VALUES ('user', ?)",
-                                         (f'read:{comment}',)).rowcount
+                                         (f'read:{mark}',)).rowcount
                     stats['inserted' if added else 'skipped'] += 1
                 else:
                     raise ValueError(kind)

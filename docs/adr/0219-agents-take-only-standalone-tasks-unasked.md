@@ -7,6 +7,7 @@ description: An agent working the Board on its own takes only a Task that is nei
 - Date: 2026-11-27
 - Amends: [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) — which Tasks an agent takes unasked: only standalone ones, never a Feature or a Feature's Task
 - Amended by:
+  - [ADR 0242](0242-a-features-status-follows-its-tasks.md) — a Feature is identified by kind or linked Tasks, including before its Tasks exist
   - [ADR 0250](0250-a-dispatched-run-whose-task-becomes-a-feature-is-stopped.md) — its standalone rule, for a Task that stops being standalone while a Dispatched session works on it
   - [ADR 0258](0258-the-person-lets-the-dispatcher-work-a-feature.md) — its standalone rule, for the Dispatcher: a Feature the person switches on is worked through its frontier
 - Related: [ADR 0208](0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) (Features), [ADR 0215](0215-the-board-is-the-issue-tracker-of-the-planning-skills.md) (the frontier the planning skills work)

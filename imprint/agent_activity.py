@@ -181,9 +181,11 @@ def rename(board_session: str, name: str) -> None:
 def record_transcript(conversation: str, client: str | None, cwd: str | None, path: str) -> None:
     """Where a client keeps a conversation's transcript, told by its
     SessionStart or Stop hook (ADR 0233). The first record's time stays: it
-    is when the conversation started, which matches a Codex session to it."""
+    is when the conversation started, which matches a Codex or Cursor
+    session to it. An empty path is not known yet (Cursor's sessionStart,
+    ADR 0262) and never replaces a known one."""
     _write("INSERT INTO agent_transcripts (conversation, client, cwd, path, recorded_at) VALUES (?, ?, ?, ?, ?)"
-           " ON CONFLICT (conversation) DO UPDATE SET path = excluded.path,"
+           " ON CONFLICT (conversation) DO UPDATE SET path = CASE WHEN excluded.path = '' THEN path ELSE excluded.path END,"
            " client = COALESCE(excluded.client, client), cwd = COALESCE(excluded.cwd, cwd)",
            (conversation[:200], client, cwd, path, time.time()))
 

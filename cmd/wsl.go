@@ -475,8 +475,11 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 		// Cursor CLI runs inside the distribution and reads the profile's
 		// MCP servers, user rules and hooks; the Windows app's agent is wired
 		// by Imprint's Windows Cursor setup (ADRs 0052, 0235). Its hooks are
-		// the ones Windows Cursor gets, through the launcher (ADR 0236).
-		return wslLayout{registry: path.Join(dir, "mcp.json"), rootKey: "mcpServers", spec: stdio, idle: p.CursorCLI == "",
+		// the ones Windows Cursor gets, through the launcher (ADR 0236). Its
+		// entry forwards the session's IMPRINT_* variables as the native one
+		// does (ADR 0264).
+		cursor := map[string]any{"command": launcher, "args": []any{"mcp"}, "env": cursorSessionEnv()}
+		return wslLayout{registry: path.Join(dir, "mcp.json"), rootKey: "mcpServers", spec: cursor, idle: p.CursorCLI == "",
 			rules: path.Join(dir, "rules", "imprint.mdc"), rule: instructions.CursorRule, ownRules: true,
 			hooks: path.Join(dir, "hooks.json"), cursorHooks: true, hookSet: []wslHook{
 				{"sessionStart", "", "session-start", 0, false},

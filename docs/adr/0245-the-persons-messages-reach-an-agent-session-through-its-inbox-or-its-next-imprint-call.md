@@ -3,9 +3,12 @@ title: ADR 0245 — The person's messages reach an agent session through its inb
 description: The person messages any running agent session on this device from Live; the message is kept with the session, written into Claude Code's inbox where there is one and confirmed by the transcript, and otherwise told once on the session's next Imprint call; a session holding a Task gets a copy on it, already told.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-28
-- Related: [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (comments on Tasks, which this would amend), [ADR 0240](0240-the-persons-comments-reach-a-working-agent-after-its-next-tool-call.md) (the notice registry this adds a source to, which this would amend), [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (Dispatched sessions' flags, unchanged), [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) (the trail that shows the messages)
+- Amends:
+  - [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) — its "Delivery": the person messages any running session, with or without a Task, and a message to a session holding a Task is copied there as a comment
+  - [ADR 0240](0240-the-persons-comments-reach-a-working-agent-after-its-next-tool-call.md) — its notice registry gains a `msg:` source, and Claude Code's cross-session inbox, which it rejected for comments, carries the person's messages first
+- Related: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (Dispatched sessions' flags, unchanged), [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) (the trail that shows the messages)
 
 ## Context
 
@@ -47,7 +50,7 @@ Decided with the owner in two grill rounds and a follow-up (2026-11-28):
 
 ## Consequences
 
-- An idle Claude Code session wakes on the person's message. Every other client hears it on its next Imprint call.
+- An idle Claude Code session that offers its inbox, and whose transcript Imprint finds to confirm by, wakes on the person's message. Every other client, and a Claude Code session without an inbox, a transcript to confirm by or a message it took in, hears it on its next Imprint call, tool call or prompt: when idle, only once someone types there.
 - Claude Code frames the message as another session's, so the agent treats it as a teammate's instruction or information. It does not treat it as the person's approval of a permission prompt, which the person gives in the terminal ([ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)).
 - If a held message is approved in the session after the notice path told it, the agent hears it twice.
 - The inbox is Claude Code's internal format. If a release changes it, sends fail or are never queued, and messages fall back to the notice path within 30 seconds.

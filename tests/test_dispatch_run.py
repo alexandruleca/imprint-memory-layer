@@ -8,6 +8,7 @@ server would, and then behaves as ``FAKE_MODE`` says.
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -88,9 +89,28 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.release(task, actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Released it, as the person asked'}}))
         sys.exit(0)
+    if '- Your role: shepherd' in prompt:
+        verdict = os.environ.get('FAKE_SHEPHERD', 'hand back - the findings were fixed and nothing is asked of the person')
+        said = 'Read the Task, its reviews and the commits since.' + ('\\n\\nSHEPHERD: ' + verdict if verdict else '')
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': said}}))
+        sys.exit(0)
     if '- Your role: review' in prompt:
         verdict = os.environ.get('FAKE_REVIEW', 'pass')
+        if verdict == 'resolve':
+            import subprocess
+            open('done.txt', 'w').write('resolved by review')
+            subprocess.run(['git', 'add', 'done.txt'], check=True)
+            subprocess.run(['git', 'commit', '--no-edit'], check=True)
+            commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+            branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()
+            tasks.checkpoint(task, 'Resolved the base merge', branch=branch, commit=commit, actor=me)
+            verdict = 'pass'
         if verdict == 'pass':
+            if 'Imprint could not publish the integrated Task branch.' in prompt:
+                import subprocess
+                tip = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+                branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()
+                tasks.checkpoint(task, 'Reviewed the integrated branch', branch=branch, commit=tip, actor=me)
             tasks.comment(task, 'Checked both criteria: they hold', actor=me)
             tasks.move(task, 'done', actor=me)
         elif verdict == 'return':
@@ -168,7 +188,7 @@ def child_of(record: Path, timeout: float = 60) -> int | None:
 def executable(path: Path, script: str) -> Path:
     """A fake client a Popen can start: the script itself where a shebang
     runs it, else (Windows) a .cmd beside it that runs it with this Python."""
-    path.write_text(script)
+    path.write_text(script, encoding='utf-8')  # Python reads a script as UTF-8; Windows' default is not
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     if sys.platform != 'win32':
         return path
@@ -215,6 +235,8 @@ class DispatchCase(unittest.TestCase):
         self.repo = self.root / 'code' / 'shop'
         self.repo.mkdir(parents=True)
         _git(self.repo, 'init', '-q', '-b', 'dev')
+        _git(self.repo, 'config', 'user.name', 'Alex Example')
+        _git(self.repo, 'config', 'user.email', 'alex@example.test')
         (self.repo / 'README.md').write_text('shop\n')
         _git(self.repo, 'add', 'README.md')
         _git(self.repo, 'commit', '-q', '-m', 'first')
@@ -327,6 +349,20 @@ class DispatchRunTests(DispatchCase):
                     time.sleep(0.1)
                 self.assertTrue(gone(child), f'{mode}: the child outlived the session')
                 self.assertEqual(dispatched.marked(run['id']), [])
+
+    def test_on_macos_the_marker_is_read_from_ps_for_the_persons_own_processes(self):
+        """``ps -E`` adds each process's environment to its command line (ADR 0269)."""
+        listed = (f'  101 /bin/zsh -c npm test HOME=/Users/a IMPRINT_DISPATCH_RUN=run123 PATH=/usr/bin\n'
+                  f'  102 grep IMPRINT_DISPATCH_RUN=run1234 HOME=/Users/a\n'
+                  f'{os.getpid():>5} python -m imprint IMPRINT_DISPATCH_RUN=run123\n'
+                  f'  103 node worker.js IMPRINT_DISPATCH_RUN=other\n')
+        done = subprocess.CompletedProcess([], 0, stdout=listed, stderr='')
+        with patch.object(dispatched.sys, 'platform', 'darwin'), \
+             patch.object(dispatched.subprocess, 'run', return_value=done) as ran:
+            self.assertEqual(dispatched.marked('run123'), [101])  # not this process, not another run's
+        self.assertEqual(ran.call_args.args[0][:4], ['ps', '-E', '-ww', '-x'])
+        with patch.object(dispatched.sys, 'platform', 'win32'):
+            self.assertEqual(dispatched.marked('run123'), [])
 
     def test_a_session_past_its_time_limit_is_stopped_and_fails(self):
         with patch.dict(os.environ, {'FAKE_MODE': 'hang'}):
@@ -451,6 +487,252 @@ class RunnerTests(unittest.TestCase):
                          ['codex', 'exec', '--approve-for-me', '-C', '/wt',
                           '-c', 'sandbox_workspace_write.writable_roots=["/repo/.git"]', '--json',
                           '--output-last-message', '/data/run.last'])
+
+    def test_codex_may_use_loopback_behind_its_proxy_where_its_detection_offers_it(self):
+        argv = runners.CODEX.argv('codex', {**self.CONTEXT, 'loopback': True})
+        self.assertEqual(argv, ['codex', 'exec', '--approve-for-me', '-C', '/wt',
+                                '-c', 'sandbox_workspace_write.writable_roots=["/repo/.git"]',
+                                '--enable', 'network_proxy',
+                                '-c', 'default_permissions="imprint-dispatch"',
+                                '-c', 'permissions.imprint-dispatch.extends=":workspace"',
+                                '-c', 'permissions.imprint-dispatch.network.enabled=true',
+                                '-c', 'permissions.imprint-dispatch.network.allow_local_binding=true',
+                                '--json', '--output-last-message', '/data/run.last'])
+        self.assertEqual(runners.check(argv), argv)
+        settings = [argv[at + 1] for at, arg in enumerate(argv) if arg == '-c']
+        parsed = {}
+        for setting in settings:  # each value is TOML, as Codex parses it
+            key, value = setting.split('=', 1)
+            parsed[key] = tomllib.loads(f'v = {value}')['v']
+        self.assertEqual(parsed['default_permissions'], 'imprint-dispatch')
+        self.assertEqual(parsed['permissions.imprint-dispatch.extends'], ':workspace')
+        self.assertIs(parsed['permissions.imprint-dispatch.network.enabled'], True)
+        self.assertIs(parsed['permissions.imprint-dispatch.network.allow_local_binding'], True)
+        self.assertNotIn('--sandbox', argv)  # Codex refuses it beside --approve-for-me
+
+    def test_codex_still_never_runs_with_network_access_or_danger_full_access(self):
+        safe = runners.CODEX.argv('codex', {**self.CONTEXT, 'loopback': True})
+        plain = runners.CODEX.argv('codex', self.CONTEXT)
+        at = safe.index('--json')
+        for extra in (['-c', 'sandbox_workspace_write.network_access=true'],
+                      ['--config', 'sandbox_workspace_write.network_access=true'],
+                      ['-c=sandbox_workspace_write.network_access=true'],
+                      # A short option's value attached, as Codex's parser also reads it (a Codex review's finding).
+                      ['-csandbox_workspace_write.network_access=true'], ['-cfeatures.network_proxy=false'],
+                      ['-csandbox_mode="danger-full-access"'], ['-sdanger-full-access'], ['-s=danger-full-access'],
+                      ['-c', 'sandbox_workspace_write.network_access = "true"'],
+                      ['-s', 'danger-full-access'], ['--sandbox=danger-full-access'],
+                      ['-c', 'sandbox_mode="danger-full-access"'], ['-c', "sandbox_mode='danger-full-access'"],
+                      ['-c', 'default_permissions=":danger-full-access"'],
+                      ['-c', 'profiles.x={sandbox_mode="danger-full-access"}'],
+                      ['-c', 'sandbox_workspace_write={network_access=true}'],
+                      ['--disable', 'network_proxy'], ['--disable=network_proxy'],
+                      ['-c', 'features.network_proxy=false'], ['-c', 'features.network_proxy.enabled=false'],
+                      ['-c', 'features={network_proxy=false}'],
+                      ['-c', 'permissions.imprint-dispatch.network.dangerously_allow_non_loopback_proxy=true'],
+                      ['-c', 'permissions.imprint-dispatch.network.dangerously_allow_all_unix_sockets=true'],
+                      ['-c', 'permissions.imprint-dispatch.network.domains={"example.com"="allow"}'],
+                      ['-c', 'permissions.imprint-dispatch.network.allowed_domains=["example.com"]']):
+            for argv in (safe, plain):
+                with self.subTest(extra=extra, loopback=argv is safe), self.assertRaises(ValueError) as refused:
+                    runners.check([*argv[:at], *extra, *argv[at:]])
+                self.assertIn('never runs with', str(refused.exception))
+        # Network enabled without Codex's proxy opens all network: refused, in whichever form it is written.
+        without_proxy = [arg for arg in safe if arg not in ('--enable', 'network_proxy')]
+        with self.assertRaises(ValueError) as refused:
+            runners.check(without_proxy)
+        self.assertIn('permissions.imprint-dispatch.network.enabled=true', str(refused.exception))
+        for setting in ('permissions.imprint-dispatch.network={enabled=true}',
+                        'permissions.imprint-dispatch={network={enabled=true, allow_local_binding=true}}',
+                        'permissions."imprint-dispatch".network.enabled = true'):
+            with self.subTest(setting=setting), self.assertRaises(ValueError):
+                runners.check([*plain[:at], '-c', setting, *plain[at:]])
+        runners.check([*plain[:at], '-c', 'features.network_proxy.enabled=true', '-c',
+                       'permissions.imprint-dispatch.network={enabled=true}', *plain[at:]])
+        # Saying "off" stays allowed.
+        runners.check([*plain, '-c', 'sandbox_workspace_write.network_access=false'])
+        runners.check([*safe, '-c', 'permissions.imprint-dispatch.network.dangerously_allow_all_unix_sockets=false'])
+
+    LISTING = ('memories                     experimental       false\n'
+               'network_proxy                experimental       false\n')
+
+    @staticmethod
+    def codex_at(probe, listing=LISTING, code=0, calls=None):
+        """A ``call`` where Codex runs: ``probe`` answers ``runners.LINUX_PROBE``
+        (an exception to raise, its answer, put between its markers, or an
+        (exit code, output) pair as given), ``listing`` ``features list``."""
+        def call(argv):
+            if calls is not None:
+                calls.append(argv)
+            if argv[:2] == ['sh', '-c']:
+                if isinstance(probe, Exception):
+                    raise probe
+                return (0, f'@probe\n{probe}@end\n') if isinstance(probe, str) else probe
+            return code, listing
+        return call
+
+    def test_codex_offers_loopback_on_linux_while_its_proxy_feature_is_live(self):
+        elf = '/usr/bin/codex\n7f454c46\n'
+        calls = []
+        call = self.codex_at(elf, calls=calls)
+        with patch.object(runners, '_linux', return_value=True):
+            self.assertEqual(runners.CODEX.offers('/bin/codex', call), {'loopback': True})
+            self.assertEqual(calls, [['sh', '-c', runners.LINUX_PROBE, 'sh', '/bin/codex'],
+                                     ['/bin/codex', 'features', 'list']])
+            for output in ('network_proxy   stable   true', 'network_proxy   under development   false'):
+                self.assertEqual(runners.CODEX.offers('/bin/codex', self.codex_at(elf, output)), {'loopback': True})
+            for output in ('network_proxy   removed   false', 'memories   experimental   false', '', 'network_proxy'):
+                with self.subTest(output=output):
+                    self.assertEqual(runners.CODEX.offers('/bin/codex', self.codex_at(elf, output)), {})
+            self.assertEqual(runners.CODEX.offers('/bin/codex', self.codex_at(elf, code=2)), {})
+
+            def fails(argv):
+                raise RuntimeError('timed out')
+            self.assertEqual(runners.CODEX.offers('/bin/codex', fails), {})
+            self.assertEqual(runners.CODEX.offers('/bin/codex', self.codex_at(RuntimeError('timed out'))), {})
+        with patch.object(runners, '_linux', return_value=False):
+            calls.clear()
+            self.assertEqual(runners.CODEX.offers('C:\\codex.exe', call), {})  # Windows, macOS: never
+            self.assertEqual(calls, [])
+            self.assertEqual(runners.CODEX.offers('/usr/bin/codex', call, 'Ubuntu-26.04'), {'loopback': True})  # WSL
+        for runner in (runners.CLAUDE_CODE, runners.CURSOR):
+            self.assertEqual(runner.offers(runner.binary, call), {})
+
+    def test_codex_offers_loopback_only_to_a_linux_program_whatever_its_path_or_place(self):
+        """WSL runs a Windows executable through interop, and a Windows Codex
+        lists the live proxy too, yet the profile on Windows opens all network:
+        only the file that starts, an ELF or Codex's npm launcher under an ELF
+        node, earns the flags (a Codex review's finding, ADR 0260)."""
+        offered = {
+            'an ELF': '/usr/local/bin/codex-x86_64\n7f454c46\n',
+            "Codex's npm launcher under node": ('/usr/lib/node_modules/@openai/codex/bin/codex.js\n23212f75\nnode\n'
+                                                '/usr/bin/node\n7f454c46\n'),
+            'the launcher naming node by its path': ('/home/a/.bun/install/global/node_modules/@openai/codex/bin/codex.js\n'
+                                                     '23212f75\n/usr/bin/nodejs\n/usr/bin/nodejs\n7f454c46\n'),
+            # The answer between the probe's markers: a warning wsl.exe prints on every call does not turn loopback off.
+            'an ELF, with wsl.exe warnings around it': (0, 'wsl: A localhost proxy configuration was detected but not '
+                                                           'mirrored into WSL.\n@probe\n/usr/bin/codex\n7f454c46\n'
+                                                           '@end\nwsl: Failed to translate a path\n'),
+        }
+        refused = {
+            'a Windows executable WSL would run': '/mnt/c/Users/a/codex.exe\n4d5a9000\n',
+            'a Windows executable under a Linux name': '/home/a/bin/codex\n4d5a7800\n',
+            'a wrapper script, which may start anything': '/home/a/bin/codex\n23212f62\n/bin/sh\n/usr/bin/dash\n7f454c46\n',
+            'the launcher without node': '/usr/lib/node_modules/@openai/codex/bin/codex.js\n23212f75\n',
+            'the launcher under a Windows node': ('/usr/lib/node_modules/@openai/codex/bin/codex.js\n23212f75\nnode\n'
+                                                  '/mnt/c/node/node\n4d5a9000\n'),
+            # Any other node script under an ELF node is a wrapper, which may start a Windows Codex (a Codex review's finding).
+            'a Node wrapper under a Linux node': '/home/a/bin/codex.js\n23212f75\nnode\n/usr/bin/node\n7f454c46\n',
+            'a Node wrapper named like the launcher': ('/home/a/codex/bin/codex.js\n23212f75\nnode\n/usr/bin/node\n'
+                                                       '7f454c46\n'),
+            'a script under another program': '/opt/codex\n23212f75\npython3\n/usr/bin/python3.12\n7f454c46\n',
+            'a text file': '/opt/codex\n40656368\n',
+            'an unreadable file': '/opt/codex\n\n',
+            'a missing file': (3, ''),
+            'a relative answer': 'codex\n7f454c46\n',
+            'more than the probe says': '/usr/bin/codex\n7f454c46\nextra\n',
+            'nothing': '',
+            'an answer without its markers': (0, '/usr/bin/codex\n7f454c46\n'),
+            'an answer cut short': (0, '@probe\n/usr/bin/codex\n7f454c46\n'),
+            'an ELF answer from a probe that failed': (1, '@probe\n/usr/bin/codex\n7f454c46\n@end\n'),
+            'a probe that cannot run': RuntimeError('wsl.exe could not run in Ubuntu-26.04'),
+        }
+        for linux, where in ((True, None), (False, 'Ubuntu-26.04'), (True, 'Ubuntu-26.04')):
+            with patch.object(runners, '_linux', return_value=linux):
+                for name, probe in offered.items():
+                    with self.subTest(name, where=where):
+                        self.assertEqual(runners.CODEX.offers('/usr/bin/codex', self.codex_at(probe), where),
+                                         {'loopback': True})
+                for name, probe in refused.items():
+                    with self.subTest(name, where=where):
+                        calls = []
+                        self.assertEqual(runners.CODEX.offers('/mnt/c/Users/a/codex.exe',
+                                                              self.codex_at(probe, calls=calls), where), {})
+                        self.assertEqual([argv[0] for argv in calls], ['sh'])  # its features never asked
+                # A relative binary names another file from another folder: never probed, never offered.
+                for binary in ('codex', 'bin/codex', './codex', 'C:\\codex.exe'):
+                    with self.subTest(binary, where=where):
+                        calls = []
+                        self.assertEqual(runners.CODEX.offers(binary, self.codex_at(offered['an ELF'], calls=calls),
+                                                              where), {})
+                        self.assertEqual(calls, [])
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'it stands a Linux ELF (true) in for a Linux program, '
+                         'which only Linux has: Codex runs Linux where the probe runs (ADR 0260)')
+    def test_the_linux_probe_reads_the_file_that_starts(self):
+        true = os.path.realpath(shutil.which('true'))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tools, node_dir, linux_node, script_node = (root / name for name in ('tools', 'n1', 'n2', 'n3'))
+            for folder in (tools, node_dir, linux_node, script_node):
+                folder.mkdir()
+            for tool in ('sh', 'od', 'tr', 'readlink'):  # the probe's own commands, and no node
+                (tools / tool).symlink_to(shutil.which(tool))
+            (linux_node / 'node').symlink_to(true)
+            executable(script_node / 'node', '#!/bin/sh\nexec /mnt/c/node/node.exe "$@"\n')
+            (root / 'codex-elf').symlink_to(true)
+            (root / 'link').symlink_to(root / 'codex-elf')
+            (root / 'codex.exe').write_bytes(b'MZ\x90\x00\x03\x00\x00\x00')
+            (root / 'codex.exe').chmod(0o755)
+            (root / 'wrapper').write_text('#!/bin/sh\nexec /mnt/c/Users/a/codex.exe "$@"\n')
+            # Codex's npm launcher in its package, and a bin link to it, as npm installs it.
+            package = root / 'lib' / 'node_modules' / '@openai' / 'codex' / 'bin'
+            package.mkdir(parents=True)
+            (package / 'codex.js').write_text('#!/usr/bin/env node\nrequire("child_process");\n')
+            (root / 'codex.js').symlink_to(package / 'codex.js')
+            # A Node wrapper of the person's that starts the Windows Codex (a Codex review's finding, ADR 0260).
+            (root / 'wrapper.js').write_text('#!/usr/bin/env node\nrequire("child_process").spawnSync('
+                                             '"/mnt/c/Users/a/codex.exe", process.argv.slice(2));\n')
+            (root / 'codex-copy.js').write_text((package / 'codex.js').read_text())  # the launcher's text elsewhere
+
+            def launcher(name, first_line):  # the npm launcher's place, with another first line
+                folder = root / name / 'node_modules' / '@openai' / 'codex' / 'bin'
+                folder.mkdir(parents=True)
+                (folder / 'codex.js').write_text(first_line, newline='')
+                (root / f'{name}.js').symlink_to(folder / 'codex.js')
+            launcher('codex-s', '#!/usr/bin/env -S node --no-warnings\n')
+            launcher('codex-crlf', '#!/usr/bin/env node\r\n')
+            launcher('codex-rel', '#!node\n')  # the kernel looks node up from the folder it starts in
+            launcher('codex-relenv', '#!bin/env node\n')
+            (root / 'folder').mkdir()
+            # Two folders a client could start in: from one, "node" and "bin/node" are an ELF; from the other, a script.
+            elf_here, script_here = root / 'elf-here', root / 'script-here'
+            for folder in (elf_here / 'bin', script_here / 'bin'):
+                folder.mkdir(parents=True)
+            for name in ('node', 'bin/node'):
+                (elf_here / name).symlink_to(true)
+                executable(script_here / name, '#!/bin/sh\nexec /mnt/c/node/node.exe "$@"\n')
+            (elf_here / 'bin' / 'env').symlink_to(shutil.which('env'))
+
+            def where(*paths, cwd=None):
+                path = os.pathsep.join(str(folder) for folder in (*paths, tools))
+                return lambda argv: (lambda done: (done.returncode, done.stdout + done.stderr))(
+                    subprocess.run(argv, capture_output=True, text=True, timeout=30, env={'PATH': path}, cwd=cwd))
+            for name, paths, expected in (('codex-elf', (), True), ('link', (), True), ('codex.js', (linux_node,), True),
+                                          ('codex.exe', (linux_node,), False), ('wrapper', (linux_node,), False),
+                                          ('wrapper.js', (linux_node,), False), ('codex-copy.js', (linux_node,), False),
+                                          ('lib/node_modules/@openai/codex/bin/codex.js', (linux_node,), True),
+                                          ('codex.js', (), False), ('codex.js', (script_node,), False),
+                                          ('codex-s.js', (linux_node,), False), ('codex-crlf.js', (linux_node,), False),
+                                          ('folder', (), False), ('missing', (), False)):
+                with self.subTest(name, node=paths):
+                    self.assertIs(runners.linux_program(str(root / name), where(*paths)), expected)
+            # Found from the folder it starts in, a launcher's node may differ between the probe and the launch:
+            # a relative interpreter, or env on a PATH with an empty or relative entry, is no from every folder,
+            # even the one where it finds an ELF (a Codex review's finding, ADR 0260).
+            for name, paths in (('codex.js', ('bin',)), ('codex.js', ('',)), ('codex.js', ('.',)),
+                                ('codex.js', (linux_node, 'bin')), ('codex-rel.js', (linux_node,)),
+                                ('codex-relenv.js', (linux_node,))):
+                for cwd in (elf_here, script_here):
+                    with self.subTest(name, node=paths, cwd=cwd.name):
+                        self.assertIs(runners.linux_program(str(root / name), where(*paths, cwd=cwd)), False)
+            for cwd in (elf_here, script_here, root):  # a node on absolute PATH entries alone: the same from anywhere
+                with self.subTest('codex.js', node=(linux_node,), cwd=cwd.name):
+                    self.assertIs(runners.linux_program(str(root / 'codex.js'), where(linux_node, cwd=cwd)), True)
+            self.assertIs(runners.linux_program('codex-elf', where(cwd=root)), False)  # a relative binary
+            # The probe's own answer, as linux_program reads it.
+            code, output = where()(['sh', '-c', runners.LINUX_PROBE, 'sh', str(root / 'link')])
+            self.assertEqual((code, output.splitlines()), (0, ['@probe', true, runners.ELF, '@end']))
 
     def test_codex_gets_its_git_folder_as_one_toml_string_whatever_the_path(self):
         for git_dir in ("/home/o'brien/repo/.git", 'C:\\Users\\a "b"\\repo\\.git', '/tmp/ünï/😀/.git'):
