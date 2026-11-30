@@ -62,6 +62,8 @@ Executed on 2026-12-01 in WSL (Ubuntu-26.04), Python from the project's virtual 
 
 - `tests/test_dispatch_deploy.py` `BlockerTests`: a Blocker in Review holds the Task with no run, comment, Needs-you entry or failure, and the status and CLI say "waits for T-… to land". A Done Blocker whose commit is not in the base holds it, even after a fetch. A Blocker that lands on the remote lets the Task deploy on the next probe, not before. A Blocker this copy sees land lets the Task go without asking the remote. A Blocker this device deploys first is followed on the next pass. A Blocker linked after the pass listed the Task still holds it in `deploy.deploy`.
 - `tests/test_dispatch_shepherd.py`: an approved pull request waits for its Blockers without asking GitHub, then merges.
-- Each of these tests fails with the check disabled. The dispatch suite (`test_dispatch_*.py`) passes.
+- Each of these tests fails with the check disabled. `test_adr_records`, `test_dispatch_deploy` and `test_dispatch_shepherd` pass.
+- The dispatch suite (`test_dispatch_*.py`) passed (417 tests) before dev was merged in. On the merged branch, 435 of its 436 tests passed. The other, `test_dispatch_base`'s `test_a_device_records_the_projects_mainline_not_the_task_branch_it_has_out`, timed out on a real `git ls-remote` to github.com and passes when run alone. It reaches the network whatever this change does (Task T-fz9hn).
+- The dashboard's `tsc --noEmit` and `eslint` on the strip and `api.ts` pass.
 
 Not verified: a live Dispatcher pass on the person's Board, and Windows or macOS runs; CI runs the suite there.
