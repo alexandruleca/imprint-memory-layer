@@ -162,6 +162,9 @@ async def _start_queue_dispatcher():
     asyncio.create_task(job_queue.reaper_loop())
     from .sync_pairs import run
     app.state.sync_worker = asyncio.create_task(run())
+    # A live link with each paired device, for its agents on the Agents page (ADR 0251).
+    from . import live_link
+    app.state.live_links = asyncio.create_task(live_link.run())
     # Reminders, timers and scheduled jobs fire from this process (ADR 0158).
     from . import schedule
     schedule.start(run_prompt=_scheduled_prompt)
@@ -190,7 +193,7 @@ async def _stop_sync_worker():
     from .dispatch import loop as dispatch_loop
     await asyncio.to_thread(dispatch_loop.stop)
     chat_replies.stop_all()
-    for name in ('sync_worker', 'registry_pass'):
+    for name in ('sync_worker', 'live_links', 'registry_pass'):
         task = getattr(app.state, name, None)
         if task:
             task.cancel()
