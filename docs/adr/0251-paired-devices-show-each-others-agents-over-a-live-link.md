@@ -20,15 +20,19 @@ Sync between paired devices ([`sync_pairs.py`](../../imprint/sync_pairs.py), [`s
 
 ## Decision
 
-- **A live link per paired device.** The dashboard server's sync worker keeps one relay room open with each paired device. The pair must be active and enabled, and this device's policy must send to it.
-  - The room's id is derived from the pair's own room and secret, so the relay sees an id unrelated to the sync room.
-  - The link uses the same relay, the same key exchange on the pair's secret, and the same roles by fingerprint as a sync.
-  - A HELLO whose fingerprint is not the pair's peer closes it.
-  - It reconnects with backoff, and closes when the pair is paused, forgotten or removed.
-  - A device paired in several workspaces still has one link to that device.
-- **Versioned frames, bounded.** The two devices first agree on a live protocol version. Each frame has a size limit. Requests carry an id and a timeout, and an unknown operation is refused.
-- **A device shares only what the pair covers.** It shares the agents whose workspace a pair with that device covers, as its own Live report holds them: state, activity, Task, tokens, the person's messages and pending prompts. It never shares its Board holders from other devices.
-- **Push while watched.** When the other device's Agents page is open, its link asks this device to watch, and this device pushes its report every 3 seconds until asked to stop or the link drops. No dashboard open means nothing is pushed.
+- **A live link per paired device.** The dashboard server keeps one relay room open with each paired device ([`live_link.py`](../../imprint/live_link.py)), next to its sync worker. This device must send to that device and receive from it through active, enabled pairs, so both devices want the link: a pair set to receive only or send only, a paused pair and a forgotten one open none.
+  - The room's id is an HMAC of the pair's own room keyed by its secret, so the relay sees an id unrelated to the sync room. It is the room of the active pair with the lowest id, so a device paired in several workspaces has one link to that device and both devices pick the same room whichever pair either paused.
+  - The link uses the same relay, the same key exchange on the pair's secret, and the same roles by fingerprint as a sync. Both sides wait in the room for the other device; the relay closes a room nobody joined after an hour, and the link opens it again.
+  - A HELLO whose fingerprint is not the pair's peer closes it, on either side: the opening side checks the joining side's HELLO, and the joining side the identity in the opening side's live hello.
+  - It reconnects with backoff, from a second up to a minute. A pause, forget or remove closes it at once in the process that made it, and within 2 seconds in another, which reads the pairs again.
+  - One process per data directory keeps the links, under a lock of its own beside the sync worker's.
+- **Versioned frames, bounded.** After the key exchange each device sends a live hello: the newest and the oldest live protocol versions it speaks, and its name. They speak the newest version both know. A device that speaks none of the other's is refused, both say which device to update, and it is tried again after 10 minutes.
+  - A frame carries at most 4 MiB. A larger one is opened, since each direction counts its frames, then refused with a notice, and the link stays. Past 8 MiB the WebSocket closes the link and it reconnects. An answer too large for a frame is a refusal.
+  - Requests carry an id and get an answer or a refusal within their timeout, 10 seconds unless the caller sets one. At most 8 from one device are handled at a time. An unknown operation is refused.
+- **A device shares only what the pair covers.** It shares the agents whose workspace a pair that sends to that device covers, as its own Live report holds them: state, activity, Task, tokens, the person's messages and pending prompts. Their counts are counted again over what it shares.
+  - It never shares its Board holders from other devices, prompts of sessions its Live does not show, or today's token totals, which count every workspace.
+  - A report too large for a frame carries its first agents and how many it left out.
+- **Push while watched.** When the other device's Agents page is open, its link asks this device to watch, and this device pushes its report every 3 seconds until asked to stop or the link drops. The dashboard asks for 15 seconds at a time while the page polls, so a closed page stops the pushes within seconds. No dashboard open means nothing is pushed.
 - **Conversations on request.** The conversation panel asks for an agent's trail through the link. The agent's own device reads it as for its own panel ([ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md)), redacted there, in pages, every 2.5 seconds while the panel is open.
 - **The Agents page shows each online device's agents** with the same cards, list and conversation panel as this device's, under the device's name. A device that is not linked keeps today's Board-derived line under "On other devices".
 - **Answering, messaging and stopping another device's agents** go over the same link, under [ADR 0252](0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md).
@@ -47,9 +51,9 @@ Not weighed by the owner, but considered here:
 
 ## Consequences
 
-- Each device holds one more WebSocket per paired device while its dashboard server runs, idle except while someone watches. The relay holds one more room per pair.
+- Each device holds one more WebSocket per linked device while its dashboard server runs, idle but for a keepalive ping every 20 seconds except while someone watches. The relay holds one more room per pair of linked devices.
 - A device can see another's agents only while both dashboard servers run. The desktop app keeps its server up.
-- A peer's Live report and trails cross the relay encrypted, as synced memories already do. A pair set to receive only shares nothing over the link.
+- A peer's Live report and trails cross the relay encrypted, as synced memories already do. Devices paired one way only have no link: a device that only receives would share nothing, so neither sees the other's agents.
 - An older peer without the live protocol stays on the Board-derived line.
 - Live's agent shape is now a protocol between devices: a change to it must keep older peers readable, or bump the live protocol version.
 
@@ -61,4 +65,8 @@ Not weighed by the owner, but considered here:
 
 ## Validation
 
-None yet: this records the design the owner chose. The Board Tasks tagged `remote-agents` implement and validate it: a two-process test over a local relay, and a real check between two paired devices.
+- 2026-11-30 (T-byg45): [`tests/test_live_link.py`](../../tests/test_live_link.py). Two device processes, each with its own data directory and pair, meet over a local relay. The watching one gets the other's report every 3 seconds with only the agents of the shared workspace and no Board holders, a request gets an answer and an unknown operation a refusal, and pausing the pair on the other device closes the link.
+  - In one process, two links over a local relay show the rest. A HELLO from another device closes the link on either side. An older device is refused, and a newer one speaks the older version. An oversized or malformed frame is refused while the link stays. A dropped link reconnects and the watch resumes.
+  - The pairs that get a link are tested directly: receive only, send only, paused, forgotten, several pairs with one device.
+- Run on Linux (WSL), 2026-11-30; CI's Windows and macOS jobs run the same tests. Two real devices over the public relay are not checked yet.
+- Still to come: the Agents page showing what comes over the link (T-gcx0k, T-z5222), and a real check between two paired devices (T-pqyad).
