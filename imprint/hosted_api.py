@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from . import config, hosted
-from .hosted import clients
+from .hosted import clients, from_task
 
 router = APIRouter(prefix="/api/agents/hosted")
 
@@ -41,15 +41,25 @@ def hosted_sessions():
 
 
 @router.get("/options")
-def hosted_options():
+def hosted_options(project: str = ""):
     """What the start form offers: the projects this device knows a folder
-    for and where each session would run, the modes, and the cap."""
+    for and where each session would run, the modes, and the cap. With
+    ``project`` (a Task's, ADR 0279), that project is among them, unavailable
+    with the reason when it cannot run here."""
     from .hosted import sessions
     workspace = config.get_active_workspace()
     try:
         projects = clients.projects(workspace)
     except Exception as error:  # noqa: BLE001 - the form says why it lists none
         return JSONResponse({"error": f"The projects could not be listed: {error}"}, status_code=409)
+    if project and not any(p["project"] == project for p in projects):
+        try:
+            place = clients.place(project, workspace)
+            reason = clients.CURSOR.unsupported(place["distro"])
+            projects.insert(0, {**place, "available": not reason, "reason": reason})
+        except LookupError as error:
+            projects.insert(0, {"project": project, "path": None, "distro": None, "cwd": None, "available": False,
+                                "reason": str(error)})
     return {"client": "cursor", "label": clients.CURSOR.label, "workspace": workspace, "projects": projects,
             "modes": list(clients.MODES), "max": sessions.limit(), "running": len(hosted.running()),
             "notice": sessions.NO_SANDBOX}
@@ -69,12 +79,19 @@ def hosted_models(project: str, refresh: bool = False):
 @router.post("")
 async def hosted_start(request: Request):
     """Start a hosted session: ``project``, the first message ``text``, and
-    optionally ``model`` and ``mode`` (agent, plan or ask). 409 when the cap
-    is reached or it cannot start where the project lives."""
+    optionally ``model`` and ``mode`` (agent, plan or ask); or, with
+    ``task``, a session on that Task in its project, the Task its first
+    message and ``text`` an optional note after it (ADR 0279). 409 when the
+    cap is reached, it cannot start where the project lives, or the Task
+    cannot be worked on now."""
     try:
         body = await _body(request)
-        session = await asyncio.to_thread(hosted.start, body.get("project"), body.get("text"),
-                                          model=body.get("model"), mode=body.get("mode"))
+        if body.get("task") not in (None, ""):
+            session = await asyncio.to_thread(from_task.start, body.get("task"), text=body.get("text"),
+                                              model=body.get("model"), mode=body.get("mode"))
+        else:
+            session = await asyncio.to_thread(hosted.start, body.get("project"), body.get("text"),
+                                              model=body.get("model"), mode=body.get("mode"))
     except (ValueError, LookupError, hosted.Full) as error:
         return _refused(error)
     except OSError as error:

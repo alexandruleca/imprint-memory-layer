@@ -118,9 +118,11 @@ class Session:
     """One hosted session: its process, its ACP connection, its record, the
     messages waiting for the turn to end and the requests waiting for the person."""
 
-    def __init__(self, client: clients.HostedClient, project: str, workspace: str, model: str | None, mode: str):
+    def __init__(self, client: clients.HostedClient, project: str, workspace: str, model: str | None, mode: str,
+                 task: dict | None = None):
         self.id = uuid.uuid4().hex[:12]
         self.client, self.project, self.workspace, self.model, self.mode = client, project, workspace, model, mode
+        self.task = task                # {'id', 'title'}: started from this Task to work on it (ADR 0279)
         self.run_id = f'hosted-{self.id}'
         self.state = 'starting'         # starting, ready, stopping, ended
         self.turn = False               # a prompt is out
@@ -428,8 +430,8 @@ class Session:
     def meta(self) -> dict:
         return {'id': self.id, 'client': self.client.client, 'project': self.project, 'workspace': self.workspace,
                 'path': self.place.get('path'), 'distro': self.place.get('distro'), 'cwd': self.place.get('cwd'),
-                'model': self.model, 'mode': self.mode, 'title': self.title, 'acp_session': self.acp_session,
-                'run_id': self.run_id, 'pid': self.proc.pid if self.proc else None, 'pid_started': self.identity,
+                'model': self.model, 'mode': self.mode, 'title': self.title, 'task': self.task,
+                'acp_session': self.acp_session, 'run_id': self.run_id, 'pid': self.proc.pid if self.proc else None, 'pid_started': self.identity,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail}
 
     def view(self) -> dict:
@@ -438,7 +440,8 @@ class Session:
             return {
                 'id': self.id, 'client': self.client.client, 'label': self.client.label, 'project': self.project,
                 'workspace': self.workspace, 'folder': self.place.get('cwd'), 'distro': self.place.get('distro'),
-                'model': self.model, 'mode': self.mode, 'title': self.title, 'state': state, 'turn_at': self.turn_at,
+                'model': self.model, 'mode': self.mode, 'title': self.title, 'task': self.task, 'state': state,
+                'turn_at': self.turn_at,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail,
                 'last_at': self.record.last_at(), 'sandbox': False, 'notice': NO_SANDBOX,
                 'queue': [{'id': m['id'], 'text': clean(m['text'], MESSAGE_CHARS), 'sent_at': m['sent_at']} for m in self.queue],
@@ -460,10 +463,12 @@ def busy() -> bool:
     return bool(running())
 
 
-def start(project: str, text: str, *, model=None, mode=None, client: str = 'cursor', workspace: str | None = None) -> dict:
+def start(project: str, text: str, *, model=None, mode=None, client: str = 'cursor', workspace: str | None = None,
+          task: dict | None = None) -> dict:
     """Start a hosted session in ``project`` with ``text`` as its first
     message; Full when ``agents.hosted_max`` run already, LookupError or
-    ValueError with why it cannot start."""
+    ValueError with why it cannot start. ``task`` names the Task it was
+    started to work on (:mod:`.from_task`)."""
     hosted = clients.get(client)
     if not isinstance(project, str) or not project.strip():
         raise ValueError('Choose a project')
@@ -472,7 +477,7 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
     if workspace is None:
         from .. import config
         workspace = config.get_active_workspace()
-    session = Session(hosted, project.strip(), workspace, model, mode)
+    session = Session(hosted, project.strip(), workspace, model, mode, task)
     with _lock:
         cap = limit()
         if len([s for s in _sessions.values() if s.state != 'ended']) >= cap:
@@ -530,7 +535,8 @@ def conversation(session_id: str, after: int = 0) -> dict:
     shown = {'id': meta['id'], 'client': meta.get('client'), 'label': hosted.label if hosted else meta.get('client'),
              'project': meta.get('project'), 'workspace': meta.get('workspace'), 'folder': meta.get('cwd'),
              'distro': meta.get('distro'), 'model': meta.get('model'), 'mode': meta.get('mode'), 'title': meta.get('title'),
-             'state': 'ended', 'turn_at': None, 'started_at': meta.get('started_at'), 'ended_at': meta.get('ended_at'),
+             'task': meta.get('task'), 'state': 'ended', 'turn_at': None, 'started_at': meta.get('started_at'),
+             'ended_at': meta.get('ended_at'),
              'outcome': meta.get('outcome'), 'detail': meta.get('detail'), 'last_at': None, 'sandbox': False,
              'notice': NO_SANDBOX, 'queue': [], 'prompts': []}
     return {'session': shown, 'entries': entries, 'version': max((e.get('n') or 0 for e in entries), default=0) or 1}
