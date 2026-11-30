@@ -1754,6 +1754,9 @@ def task_edit(
     next_step: str = "",
     name: str = "",
     to: list[str] | None = None,
+    options: list[str] | None = None,
+    recommendation: str = "",
+    category: str = "",
     workspace: str = "",
     ctx: Context | None = None,
 ) -> str:
@@ -1765,8 +1768,8 @@ def task_edit(
     Args:
         action: "create"; on an existing task: "edit" (replace the fields given), "append" (add
                 text to the description), "move" (to status), "tag"/"assign" (add, remove),
-                "link" (feature, and blockers to add/remove), "block" (text is the reason),
-                "unblock" or "cancel"; "claim" (take it to work on), "checkpoint" (record
+                "link" (feature, and blockers to add/remove), "block" (text is the reason; with
+                options, a Question to the person), "unblock" or "cancel"; "claim" (take it to work on), "checkpoint" (record
                 progress while you hold it) or "release" (let it go unfinished); "name" (choose
                 the name you go by on the Board, before your first claim or comment); "comment"
                 (text, optionally to someone)
@@ -1795,6 +1798,10 @@ def task_edit(
         name: For name, 2 to 24 letters, digits and hyphens that others will know you by
         to: For comment, whom it is for: "user", "holder", an agent's name, a client ("codex"),
             "@device" or "client@device"; @name in the text addresses too; none means the holder
+        options: For block, a Question to the person (text is the question): 2 to 4 choices
+        recommendation: For a Question, the option you recommend (its text or number, from 1)
+        category: For a Question: "decision" (assumed as recommended after the wait),
+                  "security", "data-loss", "spending" or "access" (these always wait for the person)
         workspace: Target workspace (default: the session's)
     """
     from . import tasks_tool
@@ -1810,7 +1817,7 @@ def task_edit(
                              project=project, status=status, priority=priority, position=position,
                              acceptance=acceptance, feature=feature, add=add, remove=remove, text=text,
                              token=token, branch=branch, commit=commit, files=files, next_step=next_step, to=to,
-                             kind=kind or None)
+                             kind=kind or None, options=options, recommendation=recommendation, category=category)
 
 
 def _first_meaningful_line(text: str, max_len: int = 200) -> str:

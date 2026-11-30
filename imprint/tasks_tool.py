@@ -392,6 +392,28 @@ def line(state: dict) -> str:
     return text
 
 
+def question_lines(asked: dict) -> list[str]:
+    """A Question waiting for the person (ADR 0256), with its options."""
+    lines = [f"Question for the person ({asked.get('category')}, {_who(asked['by'])}): {asked['text']}"]
+    for number, option in enumerate(asked['options'], 1):
+        lines.append(f"  {number}. {option}" + (' (recommended)' if number - 1 == asked.get('recommendation') else ''))
+    return lines
+
+
+def question_note(state: dict) -> str:
+    """What happens to a Question just asked: assumed after the wait, or never."""
+    asked = tasks.pending_question(state) or {}
+    if asked.get('category') != 'decision':
+        return (f"A {asked.get('category')} Question waits for the person's answer however long it takes; "
+                'end your run, or work on what does not depend on it.')
+    from .tasks import questions
+    hours = questions.wait_hours()
+    if hours <= 0:
+        return "It waits for the person's answer: this device assumes no recommendation."
+    return (f'If nobody answers within {hours:g} hours, Imprint assumes your recommendation and offers the Task '
+            'again; the session that takes it goes ahead and records it as an Assumption.')
+
+
 def generation_text(generation: int) -> str:
     """What a Task's Generation means (ADR 0259); Generation 0, the person's own work, goes unsaid."""
     if generation >= tasks.LAST_GENERATION:
@@ -420,8 +442,15 @@ def detail(state: dict) -> str:
                                                 for b in state['blockers']))
     if state.get('blocking'):
         lines.append('Blocks: ' + ', '.join(state['blocking']))
-    if state.get('blocked'):
+    asked = tasks.pending_question(state)
+    if asked:
+        lines.extend(question_lines(asked))
+    elif state.get('blocked'):
         lines.append(f"Blocked: {state['blocked']['reason']} ({_who(state['blocked']['by'])})")
+    assumed = tasks.assumption(state)
+    if assumed and not asked:
+        lines.append(f"Assumption: nobody answered \"{assumed['text']}\" in time, so Imprint assumed "
+                     f"\"{assumed['answer']['text']}\" (the recommendation); the person may still answer")
     if state.get('generation'):
         lines.append(generation_text(state['generation']))
     holder = state.get('holder')
@@ -669,7 +698,7 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
 def change(action: str, task: str, *, actor: dict, workspace: str = '', title=None, description=None,
            project=None, status='', priority=None, position=None, acceptance=None, feature=None,
            add=None, remove=None, text='', token='', branch='', commit='', files=None, next_step='', to=None,
-           kind=None) -> str:
+           kind=None, options=None, recommendation='', category='') -> str:
     """Every task_edit action but create, on one existing Task."""
     if not task:
         raise ValueError('Name the task: task="T-…"')
@@ -718,6 +747,10 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
             links['feature'] = feature
         state = tasks.link(task, **links, **where)
     elif action == 'block':
+        if options or recommendation or category:
+            state = tasks.block(task, text, options=options or [], recommendation=recommendation, category=category,
+                                **where)
+            return f"Asked the person. {question_note(state)}\n{detail(state)}"
         state = tasks.block(task, text, **where)
     elif action == 'unblock':
         state = tasks.unblock(task, **where)
