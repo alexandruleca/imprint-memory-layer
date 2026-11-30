@@ -1568,9 +1568,9 @@ async def api_agent_prompt_answer(prompt_id: str, request: Request):
     """The person's answer to a pending prompt (ADR 0249): allow, allow
     always (Claude Code's suggestion), deny with a reason, or a question's
     options and typed answers. Its hook gives it to Claude Code; the reply
-    says whether the hook took it (``delivered``) or will on its next look
-    (``sent``); 409 when the terminal answered first, even while this
-    answer was being written."""
+    says whether the hook took this submission (``delivered``) or will on
+    its next look (``sent``); 409 when another answer already won or the
+    terminal answered first, even while this answer was being written."""
     from . import config, permission_prompts
     try:
         body = await request.json()
