@@ -420,6 +420,34 @@ test('Live answers a permission prompt and a question on the card', async ({ pag
   expect(answered[1]).toEqual({ id: question.id, body: { decision: 'answer', answers: [{ options: [1] }, { options: [0, 1], text: 'Lint' }] } });
 });
 
+// A Cursor CLI call about to be asked in its terminal: Deny here, Allow there (ADR 0278).
+const cursorCall = { id: 'cccc000011112222', tool: 'Shell', kind: 'permission', description: null, preview: 'touch notes.txt',
+  questions: [], suggestions: [], created_at: now - 2, expires_at: now + 8, client: 'cursor', terminal_allow: true };
+
+test('a Cursor CLI call on the card is denied here or sent to its terminal, never allowed here', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const cursorAgent = (id: string, call: typeof cursorCall) => agent({
+    id, name: id, client: 'cursor', state: 'needs_answer', prompts: [call],
+    activity: { kind: 'running', label: 'Asks your permission', detail: '', since: call.created_at, long: false, rule: 'permission',
+      question: 'Shell: touch notes.txt', options: [], hint: 'Deny it here, or allow it in its terminal', prompt: call } });
+  await mockLive(page, report([cursorAgent('c1', cursorCall), cursorAgent('c2', { ...cursorCall, id: 'dddd000011112222' })]));
+  const answered = await mockAnswers(page);
+  await page.goto('/agents/#live');
+  const asking = page.locator('li[data-agent="c1"]');
+  await expect(asking).toContainText('touch notes.txt');
+  await expect(asking).toContainText('Allow it in its terminal');
+  await expect(asking.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
+  await asking.getByRole('button', { name: 'Deny' }).click();
+  await asking.getByLabel('Why (optional)').fill('Not in this folder');
+  await asking.getByRole('button', { name: 'Deny' }).click();
+  await expect(asking.getByTestId('prompt-answered')).toContainText('waiting for Cursor');
+  expect(answered[0]).toEqual({ id: cursorCall.id, body: { decision: 'deny', message: 'Not in this folder' } });
+  const other = page.locator('li[data-agent="c2"]');
+  await other.getByRole('button', { name: 'Ask in the terminal now' }).click();
+  await expect(other.getByTestId('prompt-answered')).toBeVisible();
+  expect(answered[1]).toEqual({ id: 'dddd000011112222', body: { decision: 'terminal' } });
+});
+
 test('Allow always applies Claude Code\'s suggestion, and a failed answer says why', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockLive(page, report([prompted('p1', permission)]));

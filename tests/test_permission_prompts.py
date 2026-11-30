@@ -588,3 +588,201 @@ class LiveReportTests(LiveCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# ── Cursor CLI's shell and MCP calls (ADR 0278) ───────────────────────
+
+INTERACTIVE = ['--trust']   # Cursor's own command line in a terminal session
+
+
+def cursor_shell(command='touch notes.txt', **extra):
+    """A beforeShellExecution payload as Cursor CLI 2026.11.22 sends it (checked in WSL, 2026-11-30)."""
+    return {'conversation_id': 'f2dc5f87', 'session_id': 'f2dc5f87', 'generation_id': 'g1', 'model': 'default',
+            'command': command, 'cwd': '', 'sandbox': False, 'tool_use_id': '6a237225',
+            'hook_event_name': 'beforeShellExecution', 'cursor_version': '2026.11.22-e9042b2',
+            'workspace_roots': ['/home/alex/shop'], 'user_email': None, 'transcript_path': None, **extra}
+
+
+def cursor_mcp(**extra):
+    return {**cursor_shell(), 'hook_event_name': 'beforeMCPExecution', 'tool_name': 'echo', 'tool_input': '{"text":"hello"}',
+            'mcp_server_name': 'echoer', 'command': 'python3 echo.py', **extra}
+
+
+class CursorTakesPartTests(unittest.TestCase):
+    """The hook waits only for a call Cursor will ask about, in a session a person attends."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.config = Path(directory.name)
+        self.env = {'CURSOR_CONFIG_DIR': str(self.config)}
+
+    def settings(self, **config):
+        (self.config / 'cli-config.json').write_text(json.dumps({'version': 1, **config}))
+
+    def test_a_shell_or_mcp_call_cursor_will_ask_about_takes_part(self):
+        self.settings(permissions={'allow': ['Shell(ls)'], 'deny': []}, approvalMode='allowlist')
+        self.assertTrue(pp.cursor_applies(cursor_shell(), self.env, INTERACTIVE))
+        self.assertTrue(pp.cursor_applies(cursor_mcp(), self.env, INTERACTIVE))
+        self.assertTrue(pp.cursor_applies(cursor_shell(), self.env, None))  # Cursor's command line unknown: offered
+        self.assertTrue(pp.cursor_applies(cursor_shell('ls && touch x'), self.env, INTERACTIVE))  # touch still asks
+
+    def test_dispatched_print_mode_run_everything_and_auto_review_are_left_alone(self):
+        self.settings(permissions={'allow': [], 'deny': []})
+        self.assertFalse(pp.cursor_applies(cursor_shell(), {**self.env, 'IMPRINT_DISPATCH_RUN': 'r1'}, INTERACTIVE))
+        for flag in ('-p', '--print', '-f', '--force', '--yolo', '--auto-review'):
+            self.assertFalse(pp.cursor_applies(cursor_shell(), self.env, ['--trust', flag]), flag)
+        self.settings(approvalMode='unrestricted')
+        self.assertFalse(pp.cursor_applies(cursor_shell(), self.env, INTERACTIVE))
+
+    def test_calls_cursor_settles_by_itself_are_left_alone(self):
+        self.settings(permissions={'allow': ['Shell(ls)', 'Shell(git status)', 'Mcp(echoer:*)'], 'deny': ['Shell(rm)']})
+        self.assertFalse(pp.cursor_applies(cursor_shell(sandbox=True), self.env, INTERACTIVE))  # runs in the sandbox
+        self.assertFalse(pp.cursor_applies(cursor_shell('ls -la'), self.env, INTERACTIVE))
+        self.assertFalse(pp.cursor_applies(cursor_shell('FOO=1 git status | ls'), self.env, INTERACTIVE))
+        self.assertFalse(pp.cursor_applies(cursor_shell('rm -rf build'), self.env, INTERACTIVE))  # Cursor refuses it
+        self.assertFalse(pp.cursor_applies(cursor_mcp(), self.env, INTERACTIVE))
+        self.assertTrue(pp.cursor_applies(cursor_shell('git push'), self.env, INTERACTIVE))
+
+    def test_a_projects_own_lists_count_too(self):
+        self.settings(permissions={'allow': [], 'deny': []})
+        project = self.config / 'shop'
+        (project / '.cursor').mkdir(parents=True)
+        (project / '.cursor' / 'cli.json').write_text(json.dumps({'permissions': {'allow': ['Shell(touch)']}}))
+        self.assertFalse(pp.cursor_applies(cursor_shell(workspace_roots=[str(project)]), self.env, INTERACTIVE))
+
+    def test_other_payloads_never_take_part(self):
+        self.assertFalse(pp.cursor_applies(bash_payload(), self.env, INTERACTIVE))  # Claude Code's
+        self.assertFalse(pp.cursor_applies({**cursor_shell(), 'hook_event_name': 'preToolUse'}, self.env, INTERACTIVE))
+        self.assertFalse(pp.cursor_applies(cursor_shell(command=' '), self.env, INTERACTIVE))
+        self.assertFalse(pp.cursor_applies({**cursor_shell(), 'conversation_id': None, 'session_id': None}, self.env, INTERACTIVE))
+        self.assertFalse(pp.cursor_applies(None, self.env, INTERACTIVE))
+
+    def test_cursors_command_line_is_read_from_the_hooks_ancestors(self):
+        proc = self.config / 'proc'
+        for pid, parent, argv in ((40, 30, ['python3', 'hook_entry.py']), (30, 20, ['/bin/bash', '-c', 'hook']),
+                                  (20, 1, ['cursor-agent', '--use-system-ca', '/v/cursor-agent/versions/1/index.js', '-p', 'go'])):
+            (proc / str(pid)).mkdir(parents=True)
+            (proc / str(pid) / 'cmdline').write_bytes('\0'.join(argv).encode() + b'\0')
+            (proc / str(pid) / 'stat').write_text(f'{pid} (some (name)) S {parent} 1 1 0')
+        environ = {'IMPRINT_CLIENT_PROC': str(proc), 'IMPRINT_CLIENT_PID': '40'}
+        self.assertEqual(pp._cursor_args(environ), ['-p', 'go'])
+        self.assertIsNone(pp._cursor_args({'IMPRINT_CLIENT_PROC': str(proc), 'IMPRINT_CLIENT_PID': '99'}))
+
+
+class CursorRecordTests(DataCase):
+    def test_the_record_shows_the_call_redacted_and_says_allow_is_in_the_terminal(self):
+        record = pp.cursor_describe(cursor_shell(f'curl -H "Authorization: token {GITHUB_TOKEN}" api'), now=100.0, pid=7)
+        self.assertEqual((record['client'], record['tool'], record['kind'], record['session'], record['cwd']),
+                         ('cursor', 'Shell', 'permission', 'f2dc5f87', '/home/alex/shop'))
+        self.assertTrue(record['terminal_allow'])
+        self.assertNotIn(GITHUB_TOKEN, json.dumps(record))
+        self.assertEqual(record['expires_at'], 100.0 + pp.CURSOR_WAIT_SECONDS)
+        mcp = pp.cursor_describe(cursor_mcp())
+        self.assertEqual((mcp['tool'], mcp['preview']), ('MCP echoer: echo', '{\n "text": "hello"\n}'))
+
+    def test_a_cursor_call_takes_deny_or_the_terminal_and_nothing_else(self):
+        record = pp.cursor_describe(cursor_shell())
+        self.assertEqual(pp.check_answer(record, {'decision': 'deny', 'message': ' not now '}), {'decision': 'deny', 'message': 'not now'})
+        self.assertEqual(pp.check_answer(record, {'decision': 'terminal'}), {'decision': 'terminal'})
+        for wrong in ({'decision': 'allow'}, {'decision': 'allow_always'}, {'decision': 'answer', 'answers': []}):
+            with self.assertRaisesRegex(ValueError, 'only in its terminal'):
+                pp.check_answer(record, wrong)
+
+    def test_deny_gives_cursor_the_persons_reason_for_the_terminal_and_the_agent(self):
+        out = pp.cursor_output({'decision': 'deny', 'message': 'Use the staging bucket'})
+        self.assertEqual(out['permission'], 'deny')
+        self.assertEqual(out['user_message'], out['agent_message'])
+        self.assertIn('Use the staging bucket', out['user_message'])
+        self.assertIsNone(pp.cursor_output({'decision': 'terminal'}))
+
+    def test_the_dashboards_deny_reaches_cursor_and_the_files_go(self):
+        result = {}
+        waiter = threading.Thread(target=lambda: result.update(out=pp.cursor_wait(cursor_shell(), self.data, wait_seconds=10, poll=0.05)))
+        waiter.start()
+        for _ in range(100):
+            if pp.pending(self.data):
+                break
+            time.sleep(0.05)
+        [record] = pp.pending(self.data)
+        self.assertEqual(record['client'], 'cursor')
+        with self.assertRaisesRegex(ValueError, 'only in its terminal'):
+            pp.answer(self.data, record['id'], {'decision': 'allow'})
+        self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'deny', 'message': 'No'}, settle=5), {'state': 'delivered'})
+        waiter.join(10)
+        self.assertEqual(result['out']['permission'], 'deny')
+        self.assertIn('They said: No', result['out']['user_message'])
+        self.assertEqual(self.records(), [])
+
+    def test_ask_in_the_terminal_now_ends_the_wait_at_once(self):
+        result = {}
+        started = time.monotonic()
+        waiter = threading.Thread(target=lambda: result.update(out=pp.cursor_wait(cursor_shell(), self.data, wait_seconds=30, poll=0.05)))
+        waiter.start()
+        for _ in range(100):
+            if pp.pending(self.data):
+                break
+            time.sleep(0.05)
+        [record] = pp.pending(self.data)
+        self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'terminal'}, settle=5), {'state': 'delivered'})
+        waiter.join(10)
+        self.assertIsNone(result['out'])
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_without_an_answer_cursors_prompt_waits_no_longer_than_the_wait(self):
+        started = time.monotonic()
+        self.assertIsNone(pp.cursor_wait(cursor_shell(), self.data, wait_seconds=0.3, poll=0.05))
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(self.records(), [])
+        self.assertLessEqual(pp.CURSOR_WAIT_SECONDS + 5, 15)  # setup's Cursor timeout (CursorApprovalTimeout) covers it
+
+
+class CursorHookProcessTests(DataCase):
+    def run_hook(self, payload, env):
+        environment = {**{k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE_CODE_', 'IMPRINT_', 'CURSOR_'))},
+                       'CURSOR_CONFIG_DIR': str(self.root), **env}
+        return subprocess.run([sys.executable, str(ROOT / 'imprint' / 'hook_entry.py'), 'cursor-approval', str(self.data)],
+                              input=json.dumps(payload), capture_output=True, text=True, env=environment, timeout=30)
+
+    def test_a_dispatched_run_and_a_sandboxed_command_go_on_at_once(self):
+        started = time.monotonic()
+        self.assertEqual(self.run_hook(cursor_shell(), {'IMPRINT_DISPATCH_RUN': 'r1'}).stdout, '')
+        self.assertEqual(self.run_hook(cursor_shell(sandbox=True), {}).stdout, '')
+        self.assertLess(time.monotonic() - started, pp.CURSOR_WAIT_SECONDS)
+        self.assertEqual(self.records(), [])
+
+    def test_the_hook_prints_the_dashboards_deny(self):
+        process = subprocess.Popen([sys.executable, str(ROOT / 'imprint' / 'hook_entry.py'), 'cursor-approval', str(self.data)],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                   env={**{k: v for k, v in os.environ.items() if not k.startswith(('CLAUDE_CODE_', 'IMPRINT_', 'CURSOR_'))},
+                                        'CURSOR_CONFIG_DIR': str(self.root)})
+        process.stdin.write(json.dumps(cursor_shell()))
+        process.stdin.close()
+        for _ in range(200):
+            found = pp.pending(self.data)
+            if found:
+                pp.answer(self.data, found[0]['id'], {'decision': 'deny'}, settle=10)
+                break
+            time.sleep(0.05)
+        out = process.stdout.read()
+        process.wait(20)
+        process.stdout.close()
+        process.stderr.close()
+        self.assertEqual(json.loads(out)['permission'], 'deny')
+
+
+class CursorLiveTests(unittest.TestCase):
+    def test_a_cursor_call_on_its_card_says_allow_is_in_the_terminal(self):
+        prompt = pp.cursor_describe(cursor_shell())
+        state, doing = agents_live._prompted({'kind': 'running', 'label': 'Running', 'detail': ''}, prompt)
+        self.assertEqual(state, 'needs_answer')
+        self.assertEqual(doing['hint'], 'Deny it here, or allow it in its terminal')
+        self.assertEqual((doing['prompt']['client'], doing['prompt']['terminal_allow']), ('cursor', True))
+
+    def test_needs_you_names_cursor_for_a_call_whose_session_live_does_not_show(self):
+        from imprint import needs_you
+        prompt = {**agents_live._prompt_view(pp.cursor_describe(cursor_shell())), 'session': 'f2dc5f87', 'cwd': '/home/alex/shop'}
+        with patch('imprint.agents_live.live', return_value={'agents': [], 'prompts': [prompt]}):
+            [row] = needs_you._answers('default')
+        self.assertIn('Cursor asks: Shell: touch notes.txt', row['reason'])
+        self.assertEqual(row['title'], 'Cursor in /home/alex/shop')
