@@ -1582,6 +1582,9 @@ export type DispatchStatus = {
   /** The clients the person unticked (dispatch.excluded_clients), also those this device cannot start right now. */
   excluded?: string[];
   next: { id: string; title: string; project: string; client: string; role: DispatchRole }[];
+  /** Reviewed Tasks Deploy or the Shepherd leaves until their Blockers land (ADR 0282), with what it says of
+   * each ("waits for T-… to land"): a wait, not a failure. An older API omits it. */
+  waiting?: { id: string; title: string; project: string; role: DispatchRole; waits_for: string[]; waits: string }[];
   /** The clients it can start here (ADR 0222): available ones with a version, the rest with the reason. */
   clients: { client: string; label: string; available: boolean; version: string | null; reason: string | null;
     allowed: boolean; default: boolean;

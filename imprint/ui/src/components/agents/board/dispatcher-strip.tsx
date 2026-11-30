@@ -271,6 +271,18 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         </p>
       )}
 
+      {roles.length > 0 && (data.waiting ?? []).length > 0 && (
+        <ul className="grid gap-1 text-xs text-muted-foreground" aria-label="Tasks waiting for their Blockers to land">
+          {(data.waiting ?? []).map((s) => (
+            <li key={s.id} className="flex flex-wrap items-center gap-x-2">
+              <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(s.id)}>{s.id}</Button>
+              <span className="min-w-0 truncate text-foreground">{s.title}</span>
+              <span>{s.waits}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {ended.length > 0 && (
         <Collapsible>
           <CollapsibleTrigger render={<Button variant="link" size="sm" className="h-auto gap-1 px-0 text-xs text-muted-foreground" />}>

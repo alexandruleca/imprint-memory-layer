@@ -206,6 +206,9 @@ def _dispatch_status_text(status: dict) -> str:
               f"{time.strftime('%H:%M', time.localtime(r['started_at']))})" for r in status['running']]
     if status['next']:
         lines.append('Next to take: ' + ', '.join(s['id'] for s in status['next']))
+    if status.get('waiting'):
+        lines.append('Waiting to deploy:')
+        lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
     lines.append('Projects with open Tasks:' if status['projects'] else 'Projects with open Tasks: none')
     lines += [f"  {p['project']}: {p['path']} ({p['branch'] or 'detached'})" if p['ok'] else f"  {p['project']}: {p['reason']}"
               for p in status['projects']]
