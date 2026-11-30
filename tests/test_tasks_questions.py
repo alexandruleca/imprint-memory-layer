@@ -203,6 +203,26 @@ class LateAnswerTests(QuestionsTestCase):
         comment = [e for e in tasks.history(task, workspace='default') if e['kind'] == 'comment'][-1]
         self.assertIn('Imprint had assumed "Migrate on read"', comment['data']['text'])
 
+    def test_a_differing_answer_while_in_progress_ends_the_claim_so_the_holder_cannot_submit(self):
+        # Race: person answers after a session claimed the assumption but before
+        # that holder moves to Review. A Ready move alone would keep the claim
+        # (state._moved), letting the old run submit on the superseded assumption.
+        task, nxt = self.assumed_and_taken()
+        self.assertEqual(tasks.get(task, workspace='default')['status'], 'in_progress')
+        done = tasks.answer(task, option=1, workspace='default')
+        self.assertTrue(done['reopened'])
+        self.assertEqual(done['task']['status'], 'ready')
+        self.assertIsNone(done['task']['holder'])
+        self.assertEqual([e['kind'] for e in tasks.history(task, workspace='default')][-2:],
+                         ['released', 'moved'])
+        with self.assertRaisesRegex(PermissionError, 'do not hold'):
+            tasks.checkpoint(task, 'Finishing on the assumption', actor=nxt, workspace='default')
+        # Free for re-offer: a new session can claim and apply the person's answer.
+        other = tasks.agent('session-o', name='other', client='claude-code')
+        claimed = tasks.claim(task, actor=other, workspace='default')
+        self.assertEqual(claimed['task']['status'], 'in_progress')
+        self.assertEqual(claimed['task']['holder']['session'], 'session-o')
+
     def test_a_differing_answer_after_done_creates_a_ready_follow_up_linked_to_it(self):
         task, nxt = self.assumed_and_taken()
         tasks.move(task, 'review', actor=nxt, workspace='default')
