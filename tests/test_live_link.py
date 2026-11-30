@@ -317,6 +317,47 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((a.since, b.since), since)
         self.assertEqual(self.relay.connections, 2)
 
+    async def test_a_watch_answered_after_its_timeout_is_asked_again_as_wanted_then(self):
+        a, b = await self.linked()
+        asked, request, watch = [], a.request, live_link.HANDLERS['watch']
+
+        async def short(op, body=None, timeout=None):
+            asked.append(body)
+            return await request(op, body, timeout=0.2)
+
+        async def late(link, body):  # done at once, answered after the request's timeout
+            answer = await watch(link, body)
+            await asyncio.sleep(0.5)
+            return answer
+
+        a.request = short
+        with patch.object(live_link, 'TICK', 0.1), patch.dict(live_link.HANDLERS, {'watch': late}):
+            a.want_watch(True)
+            self.assertTrue(await until(lambda: b.watched))
+            a.want_watch(False)  # the lease ends while the request waits
+            # Unanswered, the watch is unknown: it asks for what it wants now, and off is
+            # done though answered late again.
+            self.assertTrue(await until(lambda: not b.watched, 3), asked)
+            self.assertEqual(asked[:2], [{'on': True}, {'on': False}])
+            self.assertTrue(await until(lambda: len(asked) >= 3))  # still unanswered: asked again
+        # Answered in time, it settles: nothing more is asked and nothing pushed.
+        self.assertTrue(await until(lambda: a.watching is False), asked)
+        settled = len(asked)
+        self.assertEqual(asked[-1], {'on': False})
+        await asyncio.sleep(0.5)
+        self.assertEqual(len(asked), settled)
+        self.assertFalse(b.watched)
+        self.assertIsNone(a.report)
+        # A late answer to on, the wish still on: asked again and the reports come.
+        with patch.object(live_link, 'TICK', 0.1), patch.dict(live_link.HANDLERS, {'watch': late}):
+            a.want_watch(True)
+            self.assertTrue(await until(lambda: a.watching is None))
+        self.assertTrue(await until(lambda: a.watching is True and a.report is not None), asked)
+        self.assertEqual(asked[-1], {'on': True})
+        self.assertTrue(b.watched)
+        self.assertEqual((a.refusals, b.refusals), (0, 0))  # a late answer is dropped quietly
+        self.assertEqual(self.relay.connections, 2)
+
     async def test_a_dropped_link_reconnects_and_the_watch_resumes(self):
         a, b = await self.linked()
         a.want_watch(True)

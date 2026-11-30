@@ -250,7 +250,8 @@ class Link:
         self.error = ''
         self.refusals = 0        # frames the other device would not read
         self.watched = False     # the other device watches this one
-        self.watching = False    # this device asked the other one to watch it
+        self.watching: bool | None = False  # whether the other device pushes to this one, as it last
+                                            # answered; None after a watch request that failed
         self._want = False
         self._channel: sync_ws._Channel | None = None
         self._send_lock = asyncio.Lock()
@@ -543,11 +544,15 @@ class Link:
         try:
             await self.request('watch', {'on': on})
         except LinkError as error:
-            self.error = str(error)
-            return
-        self.watching = on
-        if not on:
-            self.report = self.report_at = None
+            # The other device may have done it all the same (its answer came
+            # after the timeout) or not: unknown, so whatever is wanted by then,
+            # off included, is asked again after a pause.
+            self.watching, self.error = None, str(error)
+            await asyncio.sleep(TICK)
+        else:
+            self.watching = on
+            if not on:
+                self.report = self.report_at = None
         self._watch_change = None
         self._sync_watch()  # the wish may have changed meanwhile
 
