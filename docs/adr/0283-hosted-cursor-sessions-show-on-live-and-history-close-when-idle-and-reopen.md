@@ -1,5 +1,5 @@
 ---
-title: ADR 0282 — Hosted Cursor sessions show on Live and History, close when idle, and reopen
+title: ADR 0283 — Hosted Cursor sessions show on Live and History, close when idle, and reopen
 description: A hosted Cursor session has a Live card from Imprint's stream record (not transcript matching), appears on History when it ends and opens in the panel from that record, is learned as conversation/<first 8 of its id>, closes after two hours with no turn, and reopens from History via session/load in a new process.
 ---
 
@@ -35,7 +35,7 @@ description: A hosted Cursor session has a Live card from Imprint's stream recor
 - Live shows hosted and terminal Cursor sessions side by side without confusing them.
 - History and learning cover hosted conversations the same way they cover others, with the panel still richer (tool results included).
 - A forgotten hosted process does not run forever; reopen needs Cursor's ACP session id to still be loadable on the device.
-- Still deferred: prompts on Live/Needs you and Allow always / `cursor/ask_question` (T-4gtfy); Task start and simple UI (T-pnh71); paired devices (T-rehzr).
+- Hosted requests and questions on Live and Needs you follow ADR 0281. Still deferred: Task start and simple UI (T-pnh71); paired devices (T-rehzr).
 
 ## Invalidation conditions
 

@@ -46,7 +46,7 @@ const STATE_TONE: Record<HostedSession["state"], string> = {
 const where = (s: { distro: string | null }) => (s.distro ? `in WSL ${s.distro}` : "on this device");
 
 /** New Cursor session on Live: running hosted sessions are Live cards, ended
- * ones History (ADR 0282). The form starts one; the panel opens for the new id. */
+ * ones History (ADR 0283). The form starts one; the panel opens for the new id. */
 export function HostedSessions({ now }: { now: Date }) {
   const list = useCached<HostedList>("agents-hosted", getHostedSessions, { refreshInterval: LIST_MS, persist: false, global: true });
   const [starting, setStarting] = useState(false);

@@ -1,4 +1,4 @@
-"""Learn a hosted conversation into memory from Imprint's own record (ADR 0282).
+"""Learn a hosted conversation into memory from Imprint's own record (ADR 0283).
 
 Cursor's ACP mode writes no transcript and runs no Stop hook, so the learner
 never sees these sessions. When a hosted session ends, its redacted record

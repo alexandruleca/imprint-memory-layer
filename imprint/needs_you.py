@@ -262,9 +262,13 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
         question = agent.get('question') or activity.get('question') or 'It is waiting for your answer.'
         since = agent.get('since') or activity.get('since')
         task = agent.get('task') or {}
+        name = agent.get('name') or agent.get('client') or 'An agent'
+        title = task.get('title') or name
+        if agent.get('hosted'):
+            name = 'Cursor'
+            title = f"Cursor (hosted) in {agent.get('project') or agent.get('directory') or 'a session'}"
         row = _row('answer', f"answer:{agent['id']}:{since or 0}", task.get('id'),
-                   task.get('title') or agent.get('name') or agent.get('client') or 'An agent',
-                   _short(f"{agent.get('name') or agent.get('client') or 'An agent'} asks: {question}"),
+                   title, _short(f"{name} asks: {question}"),
                    since, agent.get('workspace') or workspace, agent.get('project') or task.get('project'))
         if agent.get('prompts'):  # its client's prompt, which the list answers (ADR 0249)
             row['prompt'] = agent['prompts'][0]

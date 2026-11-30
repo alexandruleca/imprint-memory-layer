@@ -108,7 +108,7 @@ class Record:
     def reopened(cls, path: Path) -> 'Record':
         """A record that goes on after the entries ``path`` holds, with those
         entries already in memory so the panel of a running reopened session
-        shows the earlier conversation (ADR 0282)."""
+        shows the earlier conversation (ADR 0283)."""
         record = cls(path)
         for entry in load(path):
             record.version += 1

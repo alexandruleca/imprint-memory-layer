@@ -247,6 +247,18 @@ class PermissionTests(PromptCase):
                              (said, decision, tool['id'], tool['detail']))
             self.assertEqual((session.view()['prompts'], pp.pending(self.data), self.left()), ([], [], []))
 
+    def test_empty_shell_allowlist_rejects_persistent_answer_and_delivers_allow_once(self):
+        session = self.start('run: git status --short')
+        prompt = self.waiting(session)
+        self.assertEqual(prompt['allowlist'], [])
+        self.assertEqual(prompt['suggestions'], [pp.ALWAYS_UNAVAILABLE])
+        with self.assertRaisesRegex(ValueError, 'exact Cursor allowlist entries'):
+            pp.answer(self.data, prompt['id'], {'decision': 'allow_always'})
+        self.assertEqual(self.answers_sent(), [])
+        self.assertEqual(pp.answer(self.data, prompt['id'], {'decision': 'allow'}, settle=5), {'state': 'delivered'})
+        self.wait_state(session, 'waiting')
+        self.assertEqual(self.answers_sent(), [{'outcome': 'selected', 'optionId': 'allow-once'}])
+
     def test_the_first_answer_counts_and_a_second_is_told_so(self):
         session = self.start('run: echo race')
         prompt = self.waiting(session)
@@ -406,13 +418,20 @@ class StopTests(HostedCase):
         # Where every prompt is listed, counted for the orb and the tray, and answered (ADR 0281).
         listed = api.get('/api/agents/prompts').json()['prompts']
         self.assertEqual([(p['id'], p['hosted'], p['project']) for p in listed], [(prompt['id'], sid, 'shop')])
-        self.assertEqual(api.get('/api/agents/waiting').json()['needs_you'], 1)
+        live = api.get('/api/agents/live').json()
+        card = next(a for a in live['agents'] if a['id'] == sid)
+        self.assertEqual(card['state'], 'needs_answer')
+        self.assertEqual(card['activity']['prompt']['id'], prompt['id'])
+        self.assertNotIn(prompt['id'], [p['id'] for p in live['prompts']])
+        waiting = api.get('/api/agents/waiting').json()
+        self.assertEqual(waiting['count'] + waiting['needs_you'], 1)
+        self.assertEqual(waiting['needs_you_listed'], 1)
         self.assertEqual(api.post(f"/api/agents/prompts/{prompt['id']}/answer", json={'decision': 'terminal'}).status_code, 400)
         self.assertEqual(api.post(f"/api/agents/prompts/{prompt['id']}/answer", json={'decision': 'allow'}).json()['state'],
                          'delivered')
         refused = api.post(f"/api/agents/prompts/{prompt['id']}/answer", json={'decision': 'allow'})
         self.assertEqual((refused.status_code, refused.json()['error']), (409, pp.ALREADY))
-        self.assertEqual(api.get('/api/agents/waiting').json()['needs_you'], 0)
+        self.assertEqual(api.get('/api/agents/waiting').json()['needs_you_listed'], 0)
         self.assertEqual(api.post(f'/api/agents/hosted/{sid}/messages', json={'text': ''}).status_code, 400)
         self.assertEqual(api.post(f'/api/agents/hosted/{sid}/stop').json()['session']['state'], 'ended')
         self.assertEqual(api.post(f'/api/agents/hosted/{sid}/messages', json={'text': 'hi'}).status_code, 409)
@@ -424,7 +443,7 @@ class StopTests(HostedCase):
 
 
 class LiveHistoryIdleTests(HostedCase):
-    """Live card, History, learning, idle close and reopen (ADR 0282)."""
+    """Live card, History, learning, idle close and reopen (ADR 0283)."""
 
     def test_a_hosted_session_has_a_live_card_and_is_not_matched_as_a_terminal_session(self):
         from imprint import agents_live
