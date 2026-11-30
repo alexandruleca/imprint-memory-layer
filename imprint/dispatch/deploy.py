@@ -23,7 +23,7 @@ base is another Task's branch is never deployed into it, and waits for the
 person (ADR 0274). A lasting refusal (Task branch as base, no upstream
 remote, or a default branch not allowed) is not tried again until the Task
 changes or ``dispatch.deploy_branches`` lists the base for Deploy
-(ADR 0277).
+(ADR 0280).
 
 The Shepherd role (ADR 0270) merges the same way: Tasks a Dispatched review
 passed, and Tasks in Review or Done whose GitHub pull request is approved,
@@ -31,7 +31,7 @@ but never into the remote's default branch, whatever
 ``dispatch.deploy_branches`` says. What either role may not merge waits
 for the person with a link to merge it, which Needs you shows. Pull-request
 lookups resolve each project's remote once per pass, and a merged, closed
-or missing PR is not asked again until the Task changes (ADR 0277).
+or missing PR is not asked again until the Task changes (ADR 0280).
 """
 
 from __future__ import annotations
@@ -58,9 +58,9 @@ FAILED = 'could not deploy it'
 PROBE_EVERY = 300.0
 _probed: dict[str, float] = {}  # by failed deploy run: when the remote was last asked
 _REJECTED = ('[rejected]', 'non-fast-forward', 'fetch first', 'failed to update ref', 'cannot lock ref')
-# Lasting refusals: skip the Task in candidates until it, or deploy_branches, changes (ADR 0277).
+# Lasting refusals: skip the Task in candidates until it, or deploy_branches, changes (ADR 0280).
 _LASTING = (TASK_BASE, NO_REMOTE, DEFAULT_REFUSED)
-# Settled pull requests (merged, closed, or none) remembered until the Task changes (ADR 0277).
+# Settled pull requests (merged, closed, or none) remembered until the Task changes (ADR 0280).
 _settled_prs: dict[str, tuple[float, str | None, dict | None]] = {}
 
 
@@ -91,7 +91,7 @@ def candidates(workspace: str, *, pull_requests: bool = False, probe: bool = Fal
     a Board read never reaches the network."""
     found = []
     kept = tasks.keeping(workspace)
-    # One folder resolve and remote URL per project for this pass (ADR 0277).
+    # One folder resolve and remote URL per project for this pass (ADR 0280).
     remotes: dict[str, str | None] = {}
     for state in [*tasks.listing(status='done', workspace=workspace),
                   *(tasks.listing(status='review', workspace=workspace) if pull_requests else [])]:
@@ -108,7 +108,7 @@ def candidates(workspace: str, *, pull_requests: bool = False, probe: bool = Fal
         else:
             continue
         if _held(state, workspace, history, probe=probe) or _lasting_hold(state['id'], workspace, history):
-            continue  # failed or lasting refusal, and nothing relevant changed (ADRs 0274, 0277)
+            continue  # failed or lasting refusal, and nothing relevant changed (ADRs 0274, 0280)
         if via == 'pr' and not prs.approved(_pull_request(state, workspace, history, remotes)):
             continue
         found.append({**state, 'via': via})
@@ -195,7 +195,7 @@ def _listed_branches() -> set[str]:
 
 def _lasting_hold(task: str, workspace: str, history: list[dict]) -> bool:
     """Whether a lasting refusal was already said and nothing relevant changed
-    (ADR 0277): Task branch as base, no upstream remote, or a default branch
+    (ADR 0280): Task branch as base, no upstream remote, or a default branch
     not allowed. ``dispatch.deploy_branches`` listing the base again lets
     Deploy retry; the Shepherd alone never clears that hold."""
     for event in reversed(history):
@@ -253,7 +253,7 @@ def _pull_request(state: dict, workspace: str, history: list[dict] | None = None
     """The GitHub pull request of the Task's branch, asked of the project's remote.
 
     A merged or closed PR, or none, is remembered until the Task changes so the
-    Shepherd's pass does not resolve the folder again (ADR 0277). Open ones keep
+    Shepherd's pass does not resolve the folder again (ADR 0280). Open ones keep
     ``prs.pull_request``'s short TTL. ``remotes`` caches one URL per project per pass.
     """
     history = history if history is not None else tasks.history(state['id'], workspace=workspace)
