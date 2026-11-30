@@ -845,7 +845,7 @@ class HostedRecordTests(DataCase):
             (acp_call('Write notes/new.md', 'edit'), ['Write(notes/new.md)']),
             (acp_call('Delete `old.txt`', 'edit'), ['Write(old.txt)']),
             (acp_call('Read `/etc/hosts`', 'read'), ['Read(/etc/hosts)']),
-            (acp_call('imprint: search', 'other', '```json\n{"query": "tax"}\n```'), ['Mcp(imprint:search)']),
+            (acp_call(r'Read `/tmp/a\b`c`', 'read'), [r'Read(/tmp/a\b`c)']),
             (acp_call('Fetch https://Docs.Example.com/a?b=1', 'fetch'), ['WebFetch(docs.example.com)']),
             (acp_call('Web search: acp spec', 'search'), ['WebSearch(acp spec)']),
         ]
@@ -857,7 +857,24 @@ class HostedRecordTests(DataCase):
         self.assertEqual(pp.allowlist_entries(acp_call('Allow web fetch?', 'other', 'https://docs.rs/x'), named), ['WebFetch(docs.rs)'])
         self.assertEqual(pp.always_label(['Shell(git)', 'Shell(npm)']),
                          "Always allow `Shell(git)`, `Shell(npm)` (adds them to Cursor's allowlist for every session)")
-        self.assertEqual(pp.always_label([]), "Always allow (adds it to Cursor's allowlist for every session)")
+
+    def test_persistent_approval_requires_an_exact_displayable_entry(self):
+        cases = [
+            acp_call('`git status --short`', 'execute', 'Shell allowlist is empty'),
+            # Cursor can persist a provider identifier different from this display name.
+            acp_call('Project tools: search', 'other', '```json\n{"query": "tax"}\n```'),
+            acp_call(f'Read `/tmp/{GITHUB_TOKEN}`', 'read'),
+            acp_call(f'Write /tmp/{"x" * 300}', 'edit'),
+        ]
+        for call in cases:
+            with self.subTest(kind=call['kind']):
+                record = pp.hosted_permission(WHERE, call, CURSOR_OPTIONS)
+                self.assertEqual(record['allowlist'], [])
+                self.assertEqual(record['suggestions'], [pp.ALWAYS_UNAVAILABLE])
+                with self.assertRaisesRegex(ValueError, 'exact Cursor allowlist entries'):
+                    pp.check_answer(record, {'decision': 'allow_always'})
+                for decision in ('allow', 'deny'):
+                    self.assertEqual(pp.check_answer(record, {'decision': decision}), {'decision': decision})
 
     def test_the_record_shows_the_call_redacted_with_cursors_choices_and_waits_without_expiry(self):
         record = pp.hosted_permission(WHERE, acp_call(f'`curl -H "Authorization: token {GITHUB_TOKEN}" x`', 'execute',
