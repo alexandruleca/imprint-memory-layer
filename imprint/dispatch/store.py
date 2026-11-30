@@ -227,15 +227,17 @@ def unfinished() -> list[dict]:
         return [dict(row) for row in conn.execute('SELECT * FROM runs WHERE ended_at IS NULL ORDER BY started_at')]
 
 
-def uncleaned() -> list[dict]:
-    """Ended runs whose worktree has not been removed yet, one per Task, newest first."""
+def uncleaned(known_workspaces: set[str]) -> list[dict]:
+    """Ended runs awaiting cleanup, newest first. In existing workspaces
+    the latest run determines cleanup for the Task's shared worktree."""
     with closing(_connect()) as conn:
         rows = conn.execute('SELECT * FROM runs WHERE ended_at IS NOT NULL AND cleaned IS NULL AND worktree IS NOT NULL '
                             'ORDER BY started_at DESC').fetchall()
     seen, found = set(), []
     for row in rows:
-        if (row['workspace'], row['task']) not in seen:
-            seen.add((row['workspace'], row['task']))
+        key = (row['workspace'], row['task'])
+        if row['workspace'] not in known_workspaces or key not in seen:
+            seen.add(key)
             found.append(dict(row))
     return found
 
