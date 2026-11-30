@@ -425,7 +425,7 @@ class LiveCase(unittest.TestCase):
         self.addCleanup(aa.close)
         lt.forget()
         self.addCleanup(lt.forget)
-        for cache in (agents_live._found, agents_live._looked, agents_live._firsts, agents_live._projects):
+        for cache in (agents_live._found, agents_live._cursor_owners, agents_live._looked, agents_live._firsts, agents_live._projects):
             cache.clear()
 
     def session(self, client, directory, board=None, name=None, started=None):
@@ -623,6 +623,32 @@ class LiveTests(LiveCase):
             self.cursor_start('c-b', folder, now - 59, path=mine)
             agents_live.live(now)
         self.assertEqual(agents_live._found, {b: str(mine)})
+
+    def test_a_new_cursor_handshake_cannot_take_a_late_hook_already_paired_in_live(self):
+        now = time.time()
+        folder = '/home/alex/code/shop'
+        a = self.session('Cursor', folder, started=now - 160)
+        a_path = self.cursor_transcript('home-alex-code-shop', 'c-a', [cursor_prompt('A', now - 130)])
+        self.cursor_start('c-a', folder, now - 130, path=a_path)
+        with patch.object(agents_live, '_runs', return_value=[]):
+            self.assertTrue(agents_live.live(now - 126)['agents'][0]['transcript'])
+            b = self.session('Cursor', folder, started=now - 125)
+            agents = {s['id']: s for s in agents_live.live(now)['agents']}
+        self.assertEqual((agents[a]['transcript'], agents[b]['transcript']), (True, False))
+        self.assertEqual(agents_live._found, {a: str(a_path)})
+
+    def test_cursor_matching_includes_an_ended_session_from_before_midnight(self):
+        midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+        folder = '/home/alex/code/shop'
+        a = self.session('Cursor', folder, started=midnight - 150)
+        a_path = self.cursor_transcript('home-alex-code-shop', 'c-a', [cursor_prompt('A', midnight - 140)])
+        self.cursor_start('c-a', folder, midnight - 149, path=a_path)
+        self.end(a, midnight - 20)
+        b = self.session('Cursor', folder, started=midnight + 5)
+        with patch.object(agents_live, '_runs', return_value=[]):
+            [agent] = agents_live.live(midnight + 6)['agents']
+        self.assertEqual((agent['id'], agent['transcript']), (b, False))
+        self.assertEqual(agents_live._found, {a: str(a_path)})
 
     def test_a_cursor_card_inferred_by_first_prompt_lets_it_go_once_its_own_record_arrives(self):
         now = float(int(time.time()))
@@ -872,6 +898,24 @@ class HistoryTests(LiveCase):
         aa._write('UPDATE agent_transcripts SET recorded_at = ?', (now - 98,))
         row = self.page()[a]
         self.assertEqual((row['transcript'], row['tokens'], self.saved(a)['transcript']), (None, None, None))
+
+    def test_history_opened_first_reserves_the_running_codex_rollout_before_matching_finished_sessions(self):
+        midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))
+        now = midnight + 3600  # Both sessions are visible to today's Live pass.
+        folder = '/home/alex/code/shop'
+        b = self.session('codex-mcp-client', folder, started=now - 180)
+        a = self.session('codex-mcp-client', folder, started=now - 100)
+        self.end(a, now - 60)
+        rollout = self.transcript(self.data.parent / 'elsewhere' / 'rollout.jsonl', [
+            codex('session_meta', now - 108, {'cwd': folder, 'timestamp': iso(now - 108)}),
+            token_count(now - 80, 500, 400, 20, 450)])
+        aa.record_transcript('019b-codex', 'codex', folder, str(rollout))
+        aa._write('UPDATE agent_transcripts SET recorded_at = ?', (now - 108,))
+
+        page = aa.page_sessions()
+        rows = {s['id']: s for s in agents_live.history([*page['running'], *page['sessions']], now)}
+        self.assertEqual((rows[a]['transcript'], rows[a]['tokens'], self.saved(a)['transcript']), (None, None, None))
+        self.assertEqual(agents_live._found[b], str(rollout))
 
     def test_project_and_agent_filters_combine_with_client_and_text_and_page(self):
         a = self.finished(directory='/home/alex/code/shop', board='conversation:a1', name='quill')
