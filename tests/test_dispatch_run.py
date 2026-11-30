@@ -90,7 +90,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Released it, as the person asked'}}))
         sys.exit(0)
     if '- Your role: shepherd' in prompt:
-        verdict = os.environ.get('FAKE_SHEPHERD', 'hand back — the findings were fixed and nothing is asked of the person')
+        verdict = os.environ.get('FAKE_SHEPHERD', 'hand back - the findings were fixed and nothing is asked of the person')
         said = 'Read the Task, its reviews and the commits since.' + ('\\n\\nSHEPHERD: ' + verdict if verdict else '')
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': said}}))
         sys.exit(0)
@@ -188,7 +188,7 @@ def child_of(record: Path, timeout: float = 60) -> int | None:
 def executable(path: Path, script: str) -> Path:
     """A fake client a Popen can start: the script itself where a shebang
     runs it, else (Windows) a .cmd beside it that runs it with this Python."""
-    path.write_text(script)
+    path.write_text(script, encoding='utf-8')  # Python reads a script as UTF-8; Windows' default is not
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     if sys.platform != 'win32':
         return path

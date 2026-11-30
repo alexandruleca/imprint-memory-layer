@@ -163,7 +163,7 @@ class HandBackTests(LoopCase):
 
     def test_needs_you_keeps_it_with_the_person_and_says_what(self):
         self.stopped_by_rounds()
-        with patch.dict(os.environ, {'FAKE_SHEPHERD': 'needs you — choose the 2026 or the 2027 tax table'}):
+        with patch.dict(os.environ, {'FAKE_SHEPHERD': 'needs you - choose the 2026 or the 2027 tax table'}):
             run = dispatched.run(self.task, role='shepherd')
         self.assertEqual(run['outcome'], 'kept', run)
         state = tasks.get(self.task)
