@@ -1594,9 +1594,10 @@ def api_agents_waiting():
     ``needs_you_listed``, every entry the Needs-you tab shows, an asking
     agent's too, so a count leads there whenever the tab holds something."""
     from . import agents_live, needs_you
-    found = agents_live.waiting()
+    report = agents_live.live(tokens=False)  # read once for both: Live's rules and Needs you's answers
+    found = agents_live.waiting(report=report)
     try:
-        rows = needs_you.rows()['rows']
+        rows = needs_you.rows(live=report)['rows']
     except (ValueError, LookupError, OSError) as error:  # the agents still count without the list
         print(f'[imprint] needs-you count failed: {error}', file=sys.stderr, flush=True)
         rows = []
