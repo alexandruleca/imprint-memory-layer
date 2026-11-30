@@ -82,10 +82,10 @@ def diagnostic(out: str, err: str, fallback: str) -> str:
                 next((line for line in out.splitlines() if line.startswith('CONFLICT')), lines[0]))
 
 
-def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> str:
+def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False, local_only: bool = False) -> str:
     """git's standard output, stripped; GitError when git is missing, slow or
     fails. ``network``: a fetch or push, which never prompts for credentials."""
-    code, out, err = result(path, *args, timeout=timeout, network=network)
+    code, out, err = result(path, *args, timeout=timeout, network=network, local_only=local_only)
     if code:
         raise GitError(diagnostic(out, err, f'git exited with {code}'))
     return out
@@ -153,7 +153,7 @@ def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
     else:
         # A Task first dispatched from a detached HEAD records that commit as its base.
         ref = base if len(base) in (40, 64) and all(c in '0123456789abcdef' for c in base) else f'refs/heads/{base}'
-    return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}'), refresh_error
+    return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}', local_only=not refresh), refresh_error
 
 
 def branches(path: str) -> dict:
@@ -163,7 +163,7 @@ def branches(path: str) -> dict:
     asks three for each base, and the project's base its own few."""
     out = run(path, 'for-each-ref',
               '--format=%(refname)%09%(objectname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(symref)',
-              'refs/heads', 'refs/remotes')
+              'refs/heads', 'refs/remotes', local_only=True)
     heads: dict[str, tuple[str, str, str]] = {}
     remotes: dict[str, str] = {}
     symrefs: dict[str, str] = {}

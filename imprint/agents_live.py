@@ -559,13 +559,13 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
         if not session['connected']:
             continue  # ended today: counted in today's tokens only
         status, doing = activity(state, session, now)
+        actions = state.actions(now) if state and not answers_only else []
+        if client == 'cursor':
+            _bounded(doing, actions, session, now)
         if own:
             status, doing = _prompted(doing, own[0])
         if answers_only and status != 'needs_answer':
             continue
-        actions = state.actions(now) if state and not answers_only else []
-        if client == 'cursor':
-            _bounded(doing, actions, session, now)
         agent = {
             'id': session['id'], 'board_session': session.get('board_session'), 'name': session.get('agent_name'),
             'client': client, 'project': _project(session.get('directory')), 'workspace': session.get('workspace'),
