@@ -169,10 +169,10 @@ MISSING_WORK = "is not in this device's copy of the repository"
 FETCH_EVERY = 60.0
 _fetched: dict[tuple[str, str], float] = {}
 NO_UPSTREAM = 'no upstream'
-_BASE_BRANCH = re.compile(r', made from (\S+) at [0-9a-f]{7,40}\.')
+_BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at [0-9a-f]{7,64}\.$')
 
 
-def recorded_base(task: str, workspace: str) -> str | None:
+def recorded_base(task: str, workspace: str | None) -> str | None:
     """The branch the Dispatcher made the Task's branch from, as its first
     checkpoint says (ADR 0223); None when it did not make it."""
     for event in tasks.history(task, workspace=workspace):
@@ -181,6 +181,50 @@ def recorded_base(task: str, workspace: str) -> str | None:
             if made:
                 return made.group(1)
     return None
+
+
+def task_base(state: dict, folder: dict, workspace: str | None) -> str:
+    return recorded_base(state['id'], workspace) or folder.get('branch') or folder['commit']
+
+
+def blocker_commits(state: dict, workspace: str | None) -> dict[str, str]:
+    """The latest checkpoint commits of Done Blockers in this project (ADR 0254)."""
+    commits = {}
+    open_blockers = set(state.get('open_blockers', ()))
+    for blocker in state.get('blockers', ()):
+        if blocker in open_blockers:
+            continue
+        try:
+            prerequisite = tasks.get(blocker, workspace=workspace)
+        except LookupError:
+            continue  # The Blocker was deleted after this snapshot.
+        commit = (prerequisite.get('last_checkpoint') or {}).get('commit')
+        if prerequisite['status'] == 'done' and prerequisite['project'] == state['project'] and commit:
+            commits[blocker] = commit
+    return commits
+
+
+def missing_from_base(path: str, target: str, commits: dict[str, str]) -> list[str]:
+    from . import git
+    return [blocker for blocker, commit in commits.items()
+            if not git.has_commit(path, commit) or not git.is_ancestor(path, commit, target)]
+
+
+def unlanded_blockers(state: dict, workspace: str | None) -> list[str]:
+    """Done Blockers whose commits this device cannot verify in the Task base.
+    Board reads use local refs; dispatch refreshes the upstream before a run."""
+    from . import folders, git
+    commits = blocker_commits(state, workspace)
+    if not commits:
+        return []
+    folder = folders.resolve(state['project'], workspace)
+    if not folder['ok']:
+        return list(commits)
+    try:
+        target, _ = git.base_tip(folder['path'], task_base(state, folder, workspace), refresh=False)
+        return missing_from_base(folder['path'], target, commits)
+    except git.GitError:
+        return list(commits)
 
 
 def remote_of(folder: dict, base: str | None = None) -> str | None:
@@ -263,32 +307,6 @@ def reviewer(state: dict, choices: list[str], workspace: str, place: str | None 
     if any(client != did for client in choices):
         return clients.default(choices, workspace=workspace, place=place, skip={did})
     return did if did in choices else None
-
-
-_MADE_FROM = re.compile(r', made from .+ at ([0-9a-f]{7,40})\.')
-
-
-def review_base(state: dict, workspace: str, *, folder: dict | None = None, tip: str | None = None) -> str | None:
-    """What a reviewer diffs the work against (ADR 0223): the commit the
-    Task's branch was made from, when the Dispatcher made it fresh and said
-    so in its checkpoint; else, for other work (an interactive session's,
-    or a branch made elsewhere), the merge base of the work's last commit
-    (``tip``, else the Handoff's) and the project's checked-out branch."""
-    events = tasks.history(state['id'], workspace=workspace)
-    for event in events:
-        if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
-            made = _MADE_FROM.search(event['data'].get('text') or '')
-            if made:
-                return made.group(1)
-    commit = tip or next((e['data']['commit'] for e in reversed(events)
-                          if e['kind'] == 'checkpoint' and e['data'].get('commit')), None)
-    if not folder or not commit:
-        return None
-    from . import git
-    try:
-        return git.run(folder['path'], 'merge-base', commit, 'HEAD') or None
-    except git.GitError:
-        return None
 
 
 def after_review(run: dict, outcome: str) -> None:

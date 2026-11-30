@@ -53,7 +53,7 @@ The recommended answer an agent went ahead with because the person had not answe
 _Avoid_: default, guess
 
 **Blocker**:
-Another Task that must be Done before this one can start.
+Another Task that must be Done before this one can start. If a Blocker in the same project names a commit in its latest Checkpoint, that commit must also be in this Task's base history.
 _Avoid_: dependency, prerequisite
 
 **Feature**:

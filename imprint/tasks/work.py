@@ -229,14 +229,15 @@ def _dispatched_feature(view: _View, state: dict) -> bool:
 
 
 def takeable(*, projects=None, client: str | None = None, device: str | None = None,
-             workspace: str | None = None, features: bool = False) -> list[dict]:
+             workspace: str | None = None, features: bool = False, check_base: bool = True) -> list[dict]:
     """Every Task an agent of ``client`` on ``device`` may take unasked, in
     the Board's order (highest priority, then position, then oldest):
     standalone, Ready or Stale as the workspace's autonomy allows, open to a
     claim and for that agent. ``projects`` limits it to those projects; the
     Dispatcher looks across every project with a folder on its device
     (ADR 0220). ``features``, for the Dispatcher alone, adds the Tasks of
-    the Features the person lets it work (ADR 0258)."""
+    the Features the person lets it work (ADR 0258). The Dispatcher can
+    defer the local base check to its fresh fetch at launch (ADR 0254)."""
     mode = autonomy(workspace)
     if mode == 'off':
         return []
@@ -246,7 +247,11 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
              if (projects is None or s['project'] in projects)
              and (_standalone(view, s) or (features and _dispatched_feature(view, s)))
              and _for_agent(s['assignees'], client, device) and _takeable(view, s, ready=mode == 'ready')]
-    return [view.public(s) for s in sorted(found, key=_order)]
+    shown = [view.public(s) for s in sorted(found, key=_order)]
+    if not check_base:
+        return shown
+    from ..dispatch.guards import unlanded_blockers
+    return [s for s in shown if not unlanded_blockers(s, workspace)]
 
 
 def next_task(*, project: str, client: str | None = None, device: str | None = None,
@@ -268,7 +273,9 @@ def frontier(feature: str, workspace: str | None = None) -> list[dict]:
         view = _view(conn)
     found = [s for s in view.by_uid.values()
              if s['feature'] == uid and 'user' not in s['assignees'] and _takeable(view, s, ready=True)]
-    return [view.public(s) for s in sorted(found, key=_order)]
+    from ..dispatch.guards import unlanded_blockers
+    shown = [view.public(s) for s in sorted(found, key=_order)]
+    return [s for s in shown if not unlanded_blockers(s, workspace)]
 
 
 def _conversation(holder: dict | None) -> str | None:

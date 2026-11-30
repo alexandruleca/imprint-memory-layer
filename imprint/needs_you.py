@@ -4,7 +4,8 @@ The dashboard's Needs-you list on Home and the Board: comments agents (or
 Imprint) addressed to the person, Tasks no paired device will review,
 Tasks assigned to the person, follow-ups of follow-ups that dispatched
 work fed (Generation 2, ADRs 0227, 0259), Stale
-Tasks whose work is on another device, a Dispatcher that switched itself
+Tasks whose work is on another device, Blockers whose commits have yet to
+reach the base, a Dispatcher that switched itself
 off, and agents waiting for the person's answer on the Agents page.
 
 A row stays until its reason ends or the person dismisses it. Dismissing
@@ -93,6 +94,14 @@ def _task_rows(workspace: str) -> list[dict]:
                           for e in tasks.history(state['id'], workspace=workspace)):
             found.append(_row('stale', _versioned('stale', state), state['id'], state['title'],
                               'Stale, and its last commit is on another device: push it, or take it over there.',
+                              state['updated_at'], workspace, state.get('project')))
+    for state in open_states:
+        if state.get('kind') == 'feature':
+            continue
+        for blocker in guards.unlanded_blockers(state, workspace):
+            key = _versioned(f'blocker:{blocker}', state)
+            found.append(_row('blocker', key, state['id'], state['title'],
+                              f"Waiting for {blocker}'s work to reach this Task's base.",
                               state['updated_at'], workspace, state.get('project')))
     limit = guards.limit('dispatch.failure_limit')
     if limit > 0 and not store.roles(workspace) and guards.failures_in_a_row() >= limit:

@@ -184,8 +184,10 @@ class ConflictTests(DeployCase):
         self.assertIn('Merge origin/dev into', note)
         self.assertEqual(self.remote('refs/heads/dev'), _out('-C', str(self.other), 'rev-parse', 'HEAD'))  # nothing pushed
 
-        tasks.move(self.task, 'review', actor=tasks.USER)  # as if resolved, the conflict still there
-        self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        tasks.move(self.task, 'review', actor=tasks.USER)
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'resolve'}):
+            self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        self.move_base('done.txt', 'the base changed again after review\n')
         self.assertEqual(self.dispatcher.deploy()['outcome'], 'conflict')
         self.assertIn('user', tasks.get(self.task)['assignees'])
         self.assertEqual(guards.failures_in_a_row(), 0)  # conflicts are not failures

@@ -1400,7 +1400,7 @@ export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: s
 
 /** One thing waiting for the person, with its reason (ADR 0241). */
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "dispatcher" | "answer";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "dispatcher" | "answer";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
