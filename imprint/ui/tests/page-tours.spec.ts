@@ -1,8 +1,9 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type Request } from '@playwright/test';
 import { PAGES } from '../src/lib/pages';
 import { TOURS, WELCOME, stepsIn } from '../src/lib/tours';
 import { mockCatalog } from './command-catalog';
 import { base } from './ui-fixtures';
+import { slack } from './slack';
 
 // Every page has a short tutorial (ADR 0183), and every step that is not
 // marked optional points at a control the page always shows.
@@ -54,15 +55,44 @@ for (const mode of ['simple', 'advanced'] as const) {
       await mockCatalog(page);
       const pageErrors: string[] = [];
       page.on('pageerror', error => pageErrors.push(error.message));
+      const noPageErrors = () => expect(pageErrors, pageErrors.join('\n') || 'uncaught page error').toEqual([]);
+      // Each path the page has asked for, and whether its first answer is in;
+      // when a path was last asked or answered for the first time. Polls ask
+      // again for paths already answered, so they do not keep the page unsettled.
+      const answered = new Map<string, boolean>();
+      let firstsSince = Date.now();
+      const path = (request: Request) => new URL(request.url()).pathname;
+      page.on('request', request => {
+        if (!answered.has(path(request))) { answered.set(path(request), false); firstsSince = Date.now(); }
+      });
+      const answer = (request: Request) => {
+        if (answered.get(path(request)) === false) { answered.set(path(request), true); firstsSince = Date.now(); }
+      };
+      page.on('requestfinished', answer);
+      page.on('requestfailed', answer);
       await page.goto(`${tour.page}/`.replace('//', '/'));
-      // Wait until the first data answers have rendered (skeletons gone). A page
-      // that throws on its answer fails here via pageerror, every run.
+      // Check the steps only once the page's first answers have rendered. Pages
+      // without a skeleton in their static HTML (/sync, /search, /voice) show
+      // their targets before they hydrate, networkidle can fire before hydration
+      // and never again, and polling pages are never idle for long. So wait for
+      // the page to have asked the API (it has hydrated), for a first answer to
+      // every path it asked, and for half a second with no path new to it. A
+      // page that throws on its answer then fails here via pageerror, every run.
+      // On a busy host a page's lazy chunks (the companion on /voice) can take
+      // seconds to arrive, longer than an expect's default wait.
+      const settled = () => [...answered.keys()].some(p => p.startsWith('/api/'))
+        && [...answered.values()].every(Boolean) && Date.now() - firstsSince >= 500;
+      await expect.poll(settled, {
+        message: 'the page asks for its data and every first answer is in', timeout: slack(15_000),
+      }).toBe(true);
       await expect(page.locator('[data-slot="skeleton"]')).toHaveCount(0);
-      expect(pageErrors, pageErrors.join('\n') || 'uncaught page error').toEqual([]);
+      noPageErrors();
       for (const step of stepsIn(tour, mode === 'simple')) {
         if (!step.target || step.optional) continue;
         await expect(page.locator(`[data-tour="${step.target}"]`).first(), `${step.title}: ${step.target}`).toBeVisible();
       }
+      // An error thrown while the steps were checked fails the test too.
+      noPageErrors();
     });
   }
 }
