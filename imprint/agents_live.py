@@ -15,8 +15,9 @@ Transcripts are found by the path the client's SessionStart or Stop hook
 recorded, else by Claude Code's layout (folder and conversation id), else,
 for Codex, by matching the folder and start time to a rollout, and for
 Cursor to a transcript in its folder's ``agent-transcripts`` (ADR 0262).
-They are read only when Live is asked for, and only the bytes added since
-the last read.
+A finished session matches only evidence from its own lifespan. They are
+read only when Live is asked for, and only the bytes added since the last
+read.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Iterable
 from pathlib import Path
 
 from . import agent_activity, live_transcripts
@@ -34,9 +36,10 @@ LONG_TOOL = 60.0          # a tool call without a result this long may be waitin
 MATCH = 300.0             # a transcript's first record comes within this many seconds of its Imprint server's start
 RESCAN = 30.0             # a session without a transcript is looked for again after this long
 PROBE = 10.0              # Cursor starts its Imprint server once to list its tools and stops it within a second
+ROUNDING = 60.0           # a finished session's evidence may be timed this long after its end: a Cursor prompt's minute, clocks
 _FOLDER = re.compile(r'[^A-Za-z0-9]')
 _projects: dict[str, str] = {}
-_found: dict[str, str] = {}        # session id → its transcript
+_found: dict[str, str] = {}        # session id → its transcript (a Cursor session's is reconsidered on every read)
 _looked: dict[str, float] = {}     # session id → when its transcript was last looked for
 _firsts: dict[str, tuple[float | None, str | None]] = {}  # transcript → its first record's time and folder
 
@@ -189,16 +192,29 @@ def _candidates(client: str, directory: str | None, started: float) -> list[str]
         return []
 
 
-def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict], now: float) -> dict[str, str]:
+def _until(session: dict) -> float:
+    """The latest time a session's evidence may carry: none while it runs; a
+    finished session's ends with it, give or take :data:`ROUNDING`."""
+    ended = session.get('ended_at')
+    return float('inf') if ended is None or session.get('connected') else ended + ROUNDING
+
+
+def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict], now: float, *,
+             known: Iterable[dict] = (), taken: Iterable[str] = ()) -> dict[str, str]:
     """Each session's transcript, one transcript per session: by Claude
     Code's conversation id, else the path its hook recorded, else the
     transcript whose first record is nearest the session's start (within
-    :data:`MATCH`). Matches are kept; a session without one is looked for
-    again after :data:`RESCAN`. Cursor sessions are matched apart
-    (:func:`_match_cursor`)."""
+    :data:`MATCH`, and for a finished session no later than its end,
+    :func:`_until`). Matches are kept; a session without one is looked for
+    again after :data:`RESCAN`. Cursor sessions are matched apart and again
+    on every call (:func:`_match_cursor`): ``known`` are the other Cursor
+    sessions around them, which keep their own evidence though they are not
+    matched here. ``taken``: transcripts other sessions hold."""
     from .tasks.sessions import conversation_id
     found: dict[str, str] = {}
-    for session in sessions:
+    cursor = [s for s in sessions if _client(s.get('client')) == 'cursor']
+    others = [s for s in sessions if _client(s.get('client')) != 'cursor']
+    for session in others:
         conversation = conversation_id(session.get('board_session'))
         path = _found.get(session['id'])
         if not path and conversation:
@@ -206,24 +222,19 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
                 _claude_path(session.get('directory'), conversation) if _client(session.get('client')) == 'claude-code' else None)
         if path:
             found[session['id']] = _found[session['id']] = path
-    taken = set(found.values())
+    taken = set(taken) | set(found.values())
     pairs = []
-    cursor = []
-    for session in sessions:
-        if session['id'] in found:
+    for session in others:
+        if session['id'] in found or now - _looked.get(session['id'], 0) < RESCAN:
             continue
-        client, started = _client(session.get('client')), session['started_at']
-        if client == 'cursor':
-            cursor.append(session)
-            continue
-        if now - _looked.get(session['id'], 0) < RESCAN:
-            continue
+        client, started, until = _client(session.get('client')), session['started_at'], _until(session)
         options = [(abs(t['recorded_at'] - started), t['path']) for t in hooks
-                   if t.get('client') == client and t.get('cwd') == session.get('directory') and t.get('path')]
+                   if t.get('client') == client and t.get('cwd') == session.get('directory') and t.get('path')
+                   and t['recorded_at'] <= until]
         _, folder = _home(session.get('directory'))
         for path in _candidates(client, session.get('directory'), started):
             at, cwd = _first(path)
-            if at is not None and (client != 'codex' or cwd == folder):
+            if at is not None and at <= until and (client != 'codex' or cwd == folder):
                 options.append((abs(at - started), path))
         pairs += [(distance, session['id'], path) for distance, path in options if distance <= MATCH]
         _looked[session['id']] = now
@@ -232,66 +243,90 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
             found[session_id] = _found[session_id] = path
             taken.add(path)
             _looked.pop(session_id, None)
-    if cursor:
-        _match_cursor(cursor, hooks, found, taken, now)
+    if cursor or known:
+        _match_cursor(cursor, [s for s in known if _client(s.get('client')) == 'cursor'], hooks, found, taken, now)
     return found
 
 
-def _match_cursor(sessions: list[dict], hooks: list[dict], found: dict[str, str], taken: set[str], now: float) -> None:
+def _probe(session: dict) -> bool:
+    """Cursor first starts its Imprint server only to list its tools: a
+    process that ended within :data:`PROBE` seconds without a call is no
+    session (ADR 0262)."""
+    return bool(session.get('ended_at') and session['ended_at'] - session['started_at'] < PROBE and not session.get('calls'))
+
+
+def _match_cursor(sessions: list[dict], known: list[dict], hooks: list[dict], found: dict[str, str], taken: set[str],
+                  now: float) -> None:
     """Cursor sessions to their transcripts, one to one (ADR 0262). Cursor
     passes its Imprint server no conversation id, and a session waits for the
     person's first prompt, so the match is by folder and time, without an
-    upper bound:
+    upper bound while it runs, and a finished one's within its lifespan
+    (:func:`_until`):
 
     1. The hook's record of each conversation's sessionStart comes first:
        each session pairs with its folder's record nearest its start (from
        :data:`MATCH` before it), a conversation whose transcript is not
-       written yet included. The pair is found once the transcript is;
-       until then the session has no transcript and no other.
+       written yet included. ``known`` sessions take part, so a record stays
+       with its own session after that one has ended. The pair is found
+       once the transcript is; until then the session has no transcript
+       and no other.
     2. Only a session paired with no record takes a transcript of its folder
        by its first prompt's time, and never one of a conversation the hook
-       recorded, whose session is matched by that record.
+       recorded, whose session is matched by that record. Only ``sessions``
+       look; ``known`` ones keep what they took.
 
-    A process Cursor started only to list Imprint's tools, which ended
-    within :data:`PROBE` seconds without a call, takes none."""
-    # Cursor first starts its Imprint server only to list its tools: a
-    # process that ended within seconds without a call is no session.
-    sessions = [s for s in sessions if not (s.get('ended_at') and s['ended_at'] - s['started_at'] < PROBE and not s.get('calls'))]
+    Every match is provisional: the pairs are made again on every call, and
+    a transcript taken by its first prompt is let go once a record names its
+    conversation or the session pairs with a record. A process Cursor
+    started only to list Imprint's tools takes none."""
+    sessions = [s for s in sessions if not _probe(s)]
+    targets = {s['id'] for s in sessions}
+    everyone = sessions + [s for s in known if s['id'] not in targets and not _probe(s)]
     rows = {t['conversation']: t for t in hooks if t.get('client') == 'cursor' and t.get('conversation')}
-    held = {_stem(path) for path in (*taken, *_found.values())}  # conversations other sessions have
     options = sorted((abs(t['recorded_at'] - s['started_at']), s['id'], conversation)
-                     for s in sessions for conversation, t in rows.items()
-                     if conversation not in held and t.get('cwd') == s.get('directory')
-                     and t['recorded_at'] >= s['started_at'] - MATCH)
-    paired: set[str] = set()
+                     for s in everyone for conversation, t in rows.items()
+                     if t.get('cwd') == s.get('directory') and s['started_at'] - MATCH <= t['recorded_at'] <= _until(s))
+    paired: dict[str, str] = {}
     for _, session_id, conversation in options:
-        if session_id in paired or conversation in held:
-            continue
-        paired.add(session_id)
-        held.add(conversation)
-        t = rows[conversation]
-        path = t.get('path') or _cursor_path(t.get('cwd'), conversation)
-        if path and path not in taken:
-            found[session_id] = _found[session_id] = path
-            taken.add(path)
+        if session_id not in paired and conversation not in paired.values():
+            paired[session_id] = conversation
+
+    def keep(session_id: str, path: str | None) -> bool:
+        if not path or path in taken:
+            _found.pop(session_id, None)
+            return False
+        _found[session_id] = path
+        taken.add(path)
+        if session_id in targets:
+            found[session_id] = path
             _looked.pop(session_id, None)
-    pairs = []
-    for session in sessions:
-        if session['id'] in paired or now - _looked.get(session['id'], 0) < RESCAN:
+        return True
+
+    for session_id, conversation in paired.items():
+        t = rows[conversation]
+        keep(session_id, t.get('path') or _cursor_path(t.get('cwd'), conversation))
+    looking = []
+    for session in everyone:
+        if session['id'] in paired:
             continue
-        started = session['started_at']
+        path = _found.get(session['id'])  # taken by its first prompt, while no record names its conversation
+        if not keep(session['id'], None if path and _stem(path) in rows else path) and session['id'] in targets:
+            looking.append(session)
+    pairs = []
+    for session in looking:
+        if now - _looked.get(session['id'], 0) < RESCAN:
+            continue
+        started, until = session['started_at'], _until(session)
         for path in _candidates('cursor', session.get('directory'), started):
-            if path in taken or _stem(path) in rows or _stem(path) in held:
+            if path in taken or _stem(path) in rows:
                 continue
             at = _cursor_first(path)
-            if at is not None and at >= started - MATCH:
+            if at is not None and started - MATCH <= at <= until:
                 pairs.append((abs(at - started), session['id'], path))
         _looked[session['id']] = now
     for _, session_id, path in sorted(pairs):
         if session_id not in found and path not in taken:
-            found[session_id] = _found[session_id] = path
-            taken.add(path)
-            _looked.pop(session_id, None)
+            keep(session_id, path)
 
 
 def transcript_for(session_id: str) -> tuple[str, str] | None:
@@ -475,6 +510,34 @@ def _calls(session_ids: list[str]) -> dict[str, float]:
     return {row['session_id']: row['at'] for row in rows}
 
 
+def _today(now: float) -> tuple[float, list[dict], list[dict]]:
+    """When today began, today's sessions as Live shows them, one per
+    conversation, and the Cursor sessions that ended today, which Live
+    leaves out but whose evidence stays theirs (ADR 0262)."""
+    day_start = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+    # One card per conversation: a client that restarted its Imprint server keeps its newest process.
+    newest: dict[str, dict] = {}
+    for session in agent_activity.connected_sessions(seen_since=day_start):
+        key = session.get('board_session') or session['id']
+        if key not in newest or session['last_seen'] > newest[key]['last_seen']:
+            newest[key] = session
+    shown, ended = [], []
+    for session in newest.values():
+        # A session that never used the Board would claim as its process (tasks_tool.session).
+        session['board_session'] = session.get('board_session') or f"process:{session['id']}"
+        # An ended Cursor session counts no tokens today, and has no card (ADR 0262).
+        (shown if session['connected'] or _client(session.get('client')) not in TOKENLESS else ended).append(session)
+    return day_start, shown, ended
+
+
+def _paths(sessions: list[dict], ended: list[dict], day_start: float, now: float) -> dict[str, str]:
+    """The transcripts of ``sessions``, as Live finds them (:func:`_resolve`)."""
+    from .tasks.sessions import conversation_id
+    conversations = [c for c in (conversation_id(s.get('board_session')) for s in sessions) if c]
+    recorded = {t['conversation']: t for t in agent_activity.transcripts(conversations)}
+    return _resolve(sessions, recorded, agent_activity.transcripts(since=day_start - 86400), now, known=ended)
+
+
 def live(now: float | None = None, *, tokens: bool = True) -> dict:
     """This device's running agents, paired devices' Board holders, counts and today's tokens.
     Without ``tokens`` (who waits for the person, for Needs you and the orb)
@@ -483,21 +546,11 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
     now = now if now is not None else time.time()
     from .tasks import actors
     from .tasks.sessions import conversation_id
-    day_start = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
-    sessions = agent_activity.connected_sessions(seen_since=day_start)
-    # One card per conversation: a client that restarted its Imprint server keeps its newest process.
-    newest: dict[str, dict] = {}
-    for session in sessions:
-        key = session.get('board_session') or session['id']
-        if key not in newest or session['last_seen'] > newest[key]['last_seen']:
-            newest[key] = session
-    # An ended Cursor session counts no tokens today (ADR 0262), and must not
-    # keep a transcript from the running session of the same conversation.
-    sessions = [s for s in newest.values() if s['connected'] or _client(s.get('client')) not in TOKENLESS]
-    ids = {s['id'] for s in sessions}
+    day_start, sessions, ended = _today(now)
+    ids = {s['id'] for s in (*sessions, *ended)}
     for cache in (_found, _looked):
-        for key in [k for k in cache if k not in ids]:
-            del cache[key]
+        for key in [k for k in list(cache) if k not in ids]:  # History may match at the same time
+            cache.pop(key, None)
     if not tokens:
         sessions = [s for s in sessions if s['connected']]
     if len(_firsts) > 5000:
@@ -507,11 +560,7 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
     matched: set[str] = set()
     for session in sessions:
         session['last_call_at'] = calls.get(session['id'])
-        # A session that never used the Board would claim as its process (tasks_tool.session).
-        session['board_session'] = session.get('board_session') or f"process:{session['id']}"
-    conversations = [c for c in (conversation_id(s.get('board_session')) for s in sessions) if c]
-    recorded = {t['conversation']: t for t in agent_activity.transcripts(conversations)}
-    paths = _resolve(sessions, recorded, agent_activity.transcripts(since=day_start - 86400), now)
+    paths = _paths(sessions, ended, day_start, now)
     boards = _boards({s['workspace'] for s in sessions if s.get('workspace')} | {_active_workspace()})
     held = {t['holder'].get('session'): t for tasks_ in boards.values() for t in tasks_}
     runs = _runs()
@@ -632,7 +681,10 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
     totals, and its conversation in Imprint once learned. A finished
     session's totals are read from its transcript the first time it is
     shown, at most :data:`HISTORY_TOTALS` a request, and saved on it, so
-    they are never read again; one without a transcript keeps none."""
+    they are never read again; one without a transcript keeps none. Its
+    transcript is matched only to evidence from its own lifespan, after
+    the running sessions' transcripts are found as Live finds them, so a
+    running session's is never saved on it (ADR 0262)."""
     from . import source_snapshots, tasks
     from .tasks.sessions import conversation_id
     now = now if now is not None else time.time()
@@ -650,11 +702,19 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
     runs = _dispatch_runs([c for c in conversations.values() if c], list(boards.values()))
     pending = [s for s in sessions if not s.get('connected') and s.get('totals_at') is None][:HISTORY_TOTALS]
     if pending:
+        ids = {s['id'] for s in pending}
+        # The running sessions' transcripts first, as Live finds them: they stay theirs.
+        day_start, today, ended = _today(now)
+        running = _paths(today, ended, day_start, now)
+        reserved = {running[s['id']] for s in today
+                    if s['connected'] and s['id'] in running and _client(s.get('client')) != 'cursor'}
+        known = [s for s in (*today, *ended) if s['id'] not in ids and _client(s.get('client')) == 'cursor']
         recorded = {t['conversation']: t for t in agent_activity.transcripts([c for c in (conversations[s['id']] for s in pending) if c])}
-        hooks = agent_activity.transcripts(since=min(s['started_at'] for s in pending) - 86400)
+        hooks = agent_activity.transcripts(since=min(day_start, *(s['started_at'] for s in pending)) - 86400)
         for session in pending:
             session['board_session'] = boards[session['id']]
-        paths = _resolve(pending, recorded, hooks, now)
+            _looked.pop(session['id'], None)  # its totals are saved once: look for its transcript now
+        paths = _resolve(pending, recorded, hooks, now, known=known, taken=reserved)
         for session in pending:
             path = paths.get(session['id'])
             client = _client(session.get('client'))
