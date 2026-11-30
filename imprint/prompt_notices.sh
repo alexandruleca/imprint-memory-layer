@@ -1,12 +1,12 @@
 #!/bin/sh
-# Imprint's Claude Code notice hook (ADRs 0212, 0240): print, once, what this
+# Imprint's Claude Code and Codex notice hook (ADRs 0212, 0240, 0275): print, once, what this
 # conversation's Imprint server prepared for it, after a tool call
 # (PostToolUse) or before a prompt (UserPromptSubmit), without starting
 # Python. Claude Code sources it in the hook's own shell
 # (IMPRINT_PROMPT_DATA=DATA_DIR IMPRINT_NOTICE_EVENT=EVENT . prompt_notices.sh);
-# the WSL bridge runs it (sh prompt_notices.sh DATA_DIR EVENT). The event
+# Codex setup and the WSL bridge run it (sh prompt_notices.sh DATA_DIR EVENT). The event
 # defaults to UserPromptSubmit, as the hook of earlier releases registered
-# it. session_id comes first in Claude Code's input, so only its start is
+# it. session_id comes first in both clients' input, so only its start is
 # read; in bash (Git Bash on Windows, where each process costs tens of
 # milliseconds) nothing else starts unless a notice waits.
 data=${IMPRINT_PROMPT_DATA:-$1}
