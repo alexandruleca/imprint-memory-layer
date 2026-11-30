@@ -158,7 +158,11 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     problem = runner.problem(binary, lambda argv: _call(argv, where), where)
     if problem:
         return {**found, 'reason': problem}
-    if not connected(runner, where):
+    if where and not connected(runner, where):
+        # A distribution's profile is enrolled by imprint wsl setup, not by connect (ADR 0235).
+        return {**found, 'reason': f'Imprint is not connected to {runner.label} in {where}: '
+                                   f'run `imprint wsl setup --distribution {where} --target {runner.client}`'}
+    if not where and not connected(runner):
         return {**found, 'reason': f'Imprint is not connected to {runner.label}: run `imprint connect {runner.client}`'}
     return {**found, 'available': True}
 

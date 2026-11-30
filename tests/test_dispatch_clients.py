@@ -345,6 +345,18 @@ class CursorDetectionTests(CursorCase):
         self.assertIn('Imprint is not connected to Cursor CLI: run `imprint connect cursor`', found['reason'])
         self.assertNotIn('cursor', clients.allowed())
 
+    def test_in_a_distribution_it_says_to_enroll_the_distribution(self):
+        from imprint.dispatch import wsl
+        with patch.object(wsl, 'which', side_effect=lambda d, n: '/home/me/.local/bin/agent' if n == 'agent' else None), \
+             patch.object(wsl, 'run', side_effect=lambda d, argv, timeout=30: '2026.11.22' if argv[-1] == '--version'
+                          else CURSOR_HELP), \
+             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'read', return_value=None), \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': ''}):
+            found = self.cursor_found('Ubuntu-26.04')
+        self.assertFalse(found['available'])
+        self.assertIn('Imprint is not connected to Cursor CLI in Ubuntu-26.04: run '
+                      '`imprint wsl setup --distribution Ubuntu-26.04 --target cursor`', found['reason'])
+
     def test_an_older_cursor_cli_without_the_flags_it_needs_is_refused(self):
         self.write_cursor('-p, --print --output-format <format> stream-json --sandbox <mode>')
         found = self.cursor_found()
