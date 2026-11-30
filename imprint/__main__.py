@@ -37,6 +37,9 @@ mcp.instructions = (mcp.instructions or '') + '\n' + json.dumps({
 try:
     mcp.run()
 finally:
+    # The renewals read the activity database: stop them before it closes,
+    # or a pass still reading it crashes the process.
+    tasks_tool.stop_renewing()
     # Close the activity database too: Windows cannot delete a data directory
     # whose database this process still holds open.
     agent_activity.end_session()

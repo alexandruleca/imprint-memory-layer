@@ -4,6 +4,7 @@ import asyncio
 import os
 import re
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -368,3 +369,31 @@ class SkillExamplesTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RenewalThreadTests(unittest.TestCase):
+    """The server's exit stops the renewals before it closes the activity
+    database: a pass still reading it would crash the process."""
+
+    def test_stop_renewing_ends_the_thread_and_a_pass_under_way(self):
+        from imprint import tasks_tool
+        started, release = threading.Event(), threading.Event()
+
+        def slow_pass():
+            started.set()
+            release.wait(5)
+            return 0
+        with patch.object(tasks_tool, 'renew_now', side_effect=slow_pass), \
+                patch('imprint.agent_messages.by_inbox', return_value=None):
+            tasks_tool.start_renewing(interval=60)
+            thread = tasks_tool._renewing['thread']
+            self.assertTrue(started.wait(5))
+            stopper = threading.Thread(target=tasks_tool.stop_renewing)
+            stopper.start()
+            time.sleep(0.1)
+            self.assertTrue(stopper.is_alive())  # it waits for the pass under way
+            release.set()
+            stopper.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertIsNone(tasks_tool._renewing['thread'])
+        tasks_tool.stop_renewing()  # again, harmlessly
