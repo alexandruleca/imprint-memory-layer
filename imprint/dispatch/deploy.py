@@ -15,13 +15,15 @@ tried again on the next pass.
 
 A deploy that fails (the remote unreachable, the base gone from it) tells
 the person once, with git's reason, on Needs you, and counts toward no
-limit: it is no Dispatched session. This device tries that Task again when
-its branch, its status or anything the person does changes it, or an hour
-later, when its base may have come back. A Task whose base is another
-Task's branch is never deployed into it, and waits for the person
-(ADR 0274). A lasting refusal (Task branch as base, no upstream remote, or
-a default branch not allowed) is not tried again until the Task changes or
-``dispatch.deploy_branches`` lists the base for Deploy (ADR 0277).
+limit: it is no Dispatched session. The run records where the Task's
+branch and its base stood, here and on the remote, and this device tries
+that Task again only when one of them moves, the Task gets a checkpoint or
+moves, or the person acts on it; never because time passed. A Task whose
+base is another Task's branch is never deployed into it, and waits for the
+person (ADR 0274). A lasting refusal (Task branch as base, no upstream
+remote, or a default branch not allowed) is not tried again until the Task
+changes or ``dispatch.deploy_branches`` lists the base for Deploy
+(ADR 0277).
 
 The Shepherd role (ADR 0270) merges the same way: Tasks a Dispatched review
 passed, and Tasks in Review or Done whose GitHub pull request is approved,
@@ -34,6 +36,7 @@ or missing PR is not asked again until the Task changes (ADR 0277).
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -51,8 +54,9 @@ NOT_HERE = 'cannot deploy it: its last commit is not in this copy of the reposit
 TASK_BASE = "will not deploy it: its base is another Task's branch"
 BASE_GONE = 'cannot deploy it: its base branch is gone from the remote'
 FAILED = 'could not deploy it'
-# How long a Task whose deploy failed waits, unchanged, before this device tries it again (ADR 0274).
-RETRY_AFTER = 3600.0
+# How often, at most, the Dispatcher asks a remote whether a held Task's branch or base moved there (ADR 0274).
+PROBE_EVERY = 300.0
+_probed: dict[str, float] = {}  # by failed deploy run: when the remote was last asked
 _REJECTED = ('[rejected]', 'non-fast-forward', 'fetch first', 'failed to update ref', 'cannot lock ref')
 # Lasting refusals: skip the Task in candidates until it, or deploy_branches, changes (ADR 0277).
 _LASTING = (TASK_BASE, NO_REMOTE, DEFAULT_REFUSED)
@@ -78,11 +82,13 @@ def waiting(history: list[dict]) -> bool:
     return passed and not deployed
 
 
-def candidates(workspace: str, *, pull_requests: bool = False) -> list[dict]:
+def candidates(workspace: str, *, pull_requests: bool = False, probe: bool = False) -> list[dict]:
     """The workspace's Tasks waiting to be deployed, oldest first: Done ones a
     Dispatched review passed (``via`` review) and, with ``pull_requests``
     (the Shepherd, ADR 0270), Tasks in Review or Done whose GitHub pull
-    request is approved (``via`` pr)."""
+    request is approved (``via`` pr). ``probe``: the Dispatcher's pass,
+    which may ask a remote whether a held Task's branch or base moved there;
+    a Board read never reaches the network."""
     found = []
     kept = tasks.keeping(workspace)
     # One folder resolve and remote URL per project for this pass (ADR 0277).
@@ -95,41 +101,97 @@ def candidates(workspace: str, *, pull_requests: bool = False) -> list[dict]:
             history = tasks.history(state['id'], workspace=workspace)
         except LookupError:
             continue  # deleted meanwhile
-        if _held(state['id'], workspace, history) or _lasting_hold(state['id'], workspace, history):
-            continue  # failed or lasting refusal, and nothing relevant changed (ADRs 0274, 0277)
         if state['status'] == 'done' and waiting(history):
-            found.append({**state, 'via': 'review'})
-        elif pull_requests and not state.get('holder') and not _deployed_since_moved(history) \
-                and prs.approved(_pull_request(state, workspace, history, remotes)):
-            found.append({**state, 'via': 'pr'})
+            via = 'review'
+        elif pull_requests and not state.get('holder') and not _deployed_since_moved(history):
+            via = 'pr'
+        else:
+            continue
+        if _held(state, workspace, history, probe=probe) or _lasting_hold(state['id'], workspace, history):
+            continue  # failed or lasting refusal, and nothing relevant changed (ADRs 0274, 0277)
+        if via == 'pr' and not prs.approved(_pull_request(state, workspace, history, remotes)):
+            continue
+        found.append({**state, 'via': via})
     return sorted(found, key=lambda s: s['status_at'])
 
+
+def _held(state: dict, workspace: str, history: list[dict], *, probe: bool = False) -> bool:
+    """Whether this device's last deploy of the Task failed and nothing moved
+    since (ADR 0274): no checkpoint (a new reviewed commit), no move, nothing
+    the person did, and neither the Task's branch nor its base moved, in
+    this copy (read every time, without the network) or, with ``probe``, on
+    the remote (asked at most every ``PROBE_EVERY``). A remote that could
+    not be asked when the deploy failed and answers now counts as moved. A
+    failure recorded before its refs were is tried once more."""
+    last = next((run for run in store.runs_of(state['id'])
+                 if run['role'] == 'deploy' and run['workspace'] == workspace and run['ended_at'] is not None), None)
+    if last is None or last['outcome'] != 'failed':
+        return False
+    if _changed_since(history, last['ended_at']):
+        return False
+    try:
+        stood = json.loads(last['refs'] or '')
+    except ValueError:
+        return False
+    folder = folders.resolve(state['project'], workspace)
+    if not folder.get('ok'):
+        return True  # no folder here: nothing to deploy from, nor to look at
+    where = (folder['path'], stood['remote'], last['base'], last['branch'])
+    here = _refs_here(*where)
+    if here is not None and here != stood.get('here'):
+        return False
+    now = time.time()
+    if not probe or now - max(last['ended_at'], _probed.get(last['id'], 0.0)) < PROBE_EVERY:
+        return True
+    _probed[last['id']] = now
+    there = _refs_there(*where)
+    return there is None or there == stood.get('there')
+
+
+def _refs_here(path: str, remote: str, base: str, branch: str | None) -> dict[str, str] | None:
+    """Where the base and the Task's branch stand in this copy: the base's
+    remote-tracking ref and the branch's local and remote-tracking refs, by
+    name (a missing ref is left out); None when git cannot tell. No network."""
+    names = [f'refs/remotes/{remote}/{base}']
+    if branch and branch != base:
+        names += [f'refs/heads/{branch}', f'refs/remotes/{remote}/{branch}']
+    try:
+        code, out, _ = git.result(path, 'for-each-ref', '--format=%(refname) %(objectname)', *names)
+    except git.GitError:
+        return None
+    found = dict(line.split(' ', 1) for line in out.splitlines() if ' ' in line) if code == 0 else None
+    return None if found is None else {name: found[name] for name in names if name in found}
+
+
+def _refs_there(path: str, remote: str, base: str, branch: str | None) -> dict[str, str] | None:
+    """What ``remote`` says its base and the Task's branch point at, by name
+    (a branch it does not have is left out); None when it cannot be asked."""
+    names = [f'refs/heads/{base}', *([f'refs/heads/{branch}'] if branch and branch != base else [])]
+    try:
+        code, out, _ = git.result(path, 'ls-remote', remote, *names, network=True)
+    except git.GitError:
+        return None
+    found = {ref: commit for commit, _, ref in (line.partition('\t') for line in out.splitlines())} \
+        if code == 0 else None
+    return None if found is None else {name: found[name] for name in names if name in found}
+
+
+def _stood(path: str, remote: str, base: str, branch: str | None) -> str:
+    """Where a failed deploy's base and branch stood, here and on the remote, for ``_held``."""
+    return json.dumps({'remote': remote, 'here': _refs_here(path, remote, base, branch),
+                       'there': _refs_there(path, remote, base, branch)})
 
 def _changed_since(history: list[dict], since: float) -> bool:
     """Whether a checkpoint, a move or anything the person did came after ``since``."""
     return any(event['recorded_at'] > since
                and (event['actor'] == 'user' or event['kind'] in ('checkpoint', 'moved')) for event in history)
 
-
-def _held(task: str, workspace: str, history: list[dict], now: float | None = None) -> bool:
-    """Whether this device's last deploy of ``task`` failed less than
-    ``RETRY_AFTER`` ago and nothing changed the Task since: no checkpoint (a
-    new commit), no move, nothing the person did (ADR 0274)."""
-    last = next((run for run in store.runs_of(task)
-                 if run['role'] == 'deploy' and run['workspace'] == workspace and run['ended_at'] is not None), None)
-    if last is None or last['outcome'] != 'failed' or (now or time.time()) - last['ended_at'] >= RETRY_AFTER:
-        return False
-    return not _changed_since(history, last['ended_at'])
-
-
 def _deploy_branches() -> str:
     from ..config_schema import resolve
     return str(resolve('dispatch.deploy_branches')[0] or '')
 
-
 def _listed_branches() -> set[str]:
     return {b.strip() for b in _deploy_branches().split(',') if b.strip()}
-
 
 def _lasting_hold(task: str, workspace: str, history: list[dict]) -> bool:
     """Whether a lasting refusal was already said and nothing relevant changed
@@ -168,12 +230,10 @@ def _branch_of(history: list[dict]) -> str | None:
             return event['data']['branch']
     return None
 
-
 def _task_stamp(history: list[dict]) -> float:
     """When the Task last changed in a way that should reopen a settled PR lookup."""
     return max((event['recorded_at'] for event in history
                 if event['actor'] == 'user' or event['kind'] in ('checkpoint', 'moved')), default=0.0)
-
 
 def _remote_url(project: str, workspace: str, remotes: dict[str, str | None]) -> str | None:
     """The project's upstream remote URL, resolved once per pass into ``remotes``."""
@@ -187,7 +247,6 @@ def _remote_url(project: str, workspace: str, remotes: dict[str, str | None]) ->
     code, url, _ = git.result(folder['path'], 'remote', 'get-url', remote)
     remotes[project] = url.strip() if code == 0 else None
     return remotes[project]
-
 
 def _pull_request(state: dict, workspace: str, history: list[dict] | None = None,
                   remotes: dict[str, str | None] | None = None) -> dict | None:
@@ -215,7 +274,6 @@ def _pull_request(state: dict, workspace: str, history: list[dict] | None = None
     else:
         _settled_prs.pop(state['id'], None)
     return found
-
 
 def reset() -> None:
     """Forget settled pull requests (tests)."""
@@ -266,14 +324,15 @@ def _note(task: str, workspace: str, run_id: str, outcome: str, text: str, *, to
 
 
 def _record(run_id: str, state: dict, workspace: str, started: float, outcome: str, detail: str,
-            branch: str | None, base: str | None) -> dict:
+            branch: str | None, base: str | None, refs: str | None = None) -> dict:
     """A deploy in the device's run record, ended as it is written: it holds
     no session and counts toward neither concurrency, the daily limit nor
-    ``dispatch.failure_limit`` (ADR 0274)."""
+    ``dispatch.failure_limit``; a failed one keeps where its branch and base
+    stood (``refs``, ADR 0274)."""
     return store.add({'id': run_id, 'workspace': workspace, 'task': state['id'], 'title': state['title'],
                       'project': state['project'], 'client': 'imprint', 'role': 'deploy', 'session': None,
                       'started_at': started, 'ended_at': time.time(), 'outcome': outcome, 'detail': detail,
-                      'pid': None, 'branch': branch, 'base': base})
+                      'pid': None, 'branch': branch, 'base': base, 'refs': refs})
 
 
 def _worktree(folder: dict, task_id: str) -> str:
@@ -346,7 +405,8 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
             how, pushed = outcome[1], outcome[2]
     except git.GitError as error:
         detail = f'could not deploy to {remote}/{base}: {error}'
-        run = _record(run_id, state, workspace, started, 'failed', detail, branch, base)
+        run = _record(run_id, state, workspace, started, 'failed', detail, branch, base,
+                      _stood(path, remote, base, branch))
         print(f'[imprint] dispatcher {detail} ({task})', file=sys.stderr, flush=True)
         _failed(task, workspace, run_id, folder, remote, base, branch, str(error))
         return run
@@ -375,15 +435,16 @@ def _task_base_note(folder: dict, workspace: str, base: str, branch: str | None)
 def _failed(task: str, workspace: str, run_id: str, folder: dict, remote: str, base: str, branch: str | None,
             error: str) -> None:
     """Tell the person why a deploy failed, once for each reason since the
-    Task last moved: this device tries again when the Task changes or an
-    hour later (ADR 0274). A base the remote no longer has gets its own
-    reason."""
+    Task last moved: this device tries again when the Task's branch or its
+    base moves, or the person acts on it (ADR 0274). A base the remote no
+    longer has gets its own reason."""
     gone = "couldn't find remote ref" in error and f'refs/heads/{base}' in error
     first = f'{BASE_GONE} ({remote}/{base})' if gone else f'{FAILED} to {remote}/{base}: {error.rstrip(".")}'
     if _said(task, workspace, first, since_moved=True):
         return
     then = ('Merge it yourself into the branch it should land in.' if gone else
-            'It tries again when the Task changes, or in an hour; merge it yourself if it should land now.')
+            'It tries again when its branch or its base moves, or when you act on this Task; '
+            'merge it yourself if it should land now.')
     _note(task, workspace, run_id, 'failed',
           f'The Dispatcher on this device {first}. {then} {_merge_link(folder, remote, base, branch)}', to=['user'])
 

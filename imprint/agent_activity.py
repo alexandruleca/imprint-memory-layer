@@ -214,7 +214,7 @@ def connected_sessions(*, seen_since: float | None = None) -> list[dict]:
     if not _db_path().exists():
         return []
     conn = _connect()
-    rows = conn.execute(f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.ended_at IS NULL OR s.last_seen >= ?"
+    rows = conn.execute(f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.ended_at IS NULL OR s.ended_at >= ?"
                         " ORDER BY s.last_seen DESC", (seen_since if seen_since is not None else time.time() + 1,)).fetchall()
     return [s for s in map(_session, rows) if s["connected"] or seen_since is not None]
 

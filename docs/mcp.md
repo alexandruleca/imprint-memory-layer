@@ -102,7 +102,9 @@ The imprint memory stays current through three mechanisms:
 
 - **PermissionRequest hook** (sync, Claude Code) — offers each permission prompt and AskUserQuestion to the dashboard and waits beside the terminal's dialog, up to an hour, for the person's answer; it prints nothing when the terminal answers first, and Dispatched or print-mode sessions skip it ([ADR 0249](adr/0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md)).
 
-The hooks are installed by `imprint setup` into `~/.claude/settings.json` and removed by `imprint disable`.
+- **beforeShellExecution / beforeMCPExecution hooks** (sync, Cursor) — offer a shell or MCP call Cursor will ask about to the dashboard for 10 s, where it can only be denied, before Cursor's own prompt shows; calls Cursor runs by itself, print mode and Dispatched runs go on at once ([ADR 0277](adr/0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md)).
+
+The hooks are installed by `imprint setup` into `~/.claude/settings.json` (Cursor's into `~/.cursor/hooks.json`) and removed by `imprint disable`.
 
 ## Tool contract and safety
 

@@ -270,11 +270,12 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
             row['prompt'] = agent['prompts'][0]
         found.append(row)
     for prompt in report.get('prompts') or []:
-        # A Claude Code session without a running Imprint server of its own: the prompt alone.
+        # A Claude Code or Cursor session without a running Imprint server of its own: the prompt alone.
         said = (prompt['questions'][0]['question'] if prompt.get('questions')
                 else f"{prompt['tool']}: {prompt.get('description') or prompt.get('preview') or ''}")
-        row = _row('answer', f"prompt:{prompt['id']}", None, f"Claude Code in {prompt.get('cwd') or 'a session'}",
-                   _short(f'Claude Code asks: {said}'), prompt.get('created_at'), workspace)
+        client = 'Cursor' if prompt.get('client') == 'cursor' else 'Claude Code'
+        row = _row('answer', f"prompt:{prompt['id']}", None, f"{client} in {prompt.get('cwd') or 'a session'}",
+                   _short(f'{client} asks: {said}'), prompt.get('created_at'), workspace)
         row['prompt'] = prompt
         found.append(row)
     return found
