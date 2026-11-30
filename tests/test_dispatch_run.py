@@ -652,7 +652,8 @@ class RunnerTests(unittest.TestCase):
                                                               where), {})
                         self.assertEqual(calls, [])
 
-    @unittest.skipIf(sys.platform == 'win32', 'the probe is a POSIX shell script, run where Codex runs')
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'it stands a Linux ELF (true) in for a Linux program, '
+                         'which only Linux has: Codex runs Linux where the probe runs (ADR 0260)')
     def test_the_linux_probe_reads_the_file_that_starts(self):
         true = os.path.realpath(shutil.which('true'))
         with tempfile.TemporaryDirectory() as tmp:

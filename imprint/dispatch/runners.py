@@ -350,7 +350,7 @@ class Cursor(Runner):
     def problem(self, binary: str, call, where: str | None = None) -> str | None:
         # Its sandbox runs on Linux (Landlock) and macOS (Seatbelt); native
         # Windows has none, and a WSL distribution is Linux (ADRs 0247, 0269).
-        mac = not where and sys.platform == 'darwin'
+        mac = not where and not _linux() and sys.platform == 'darwin'
         if not where and not _linux() and not mac:
             return 'its sandbox does not run on native Windows: for projects inside WSL the Dispatcher starts it there'
         try:
