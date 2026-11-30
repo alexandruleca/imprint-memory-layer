@@ -100,10 +100,12 @@ def linux_path(distro: str, windows_path: str) -> str:
 
 
 def is_file(distro: str, path: str) -> bool:
-    try:
-        return os.path.isfile(native(path, distro))
-    except (OSError, ValueError):
-        return False
+    """Whether ``path`` is a program in ``distro``, asked there: Windows sees
+    a link on the \\\\wsl.localhost share as no file at all, and installers
+    put links in ``~/.local/bin`` (Cursor CLI's ``agent``, Claude Code's
+    ``claude``). RuntimeError when ``wsl.exe`` cannot run."""
+    code, _, _ = call(distro, ['sh', '-c', '[ -f "$1" ] && [ -x "$1" ]', 'sh', path])
+    return code == 0
 
 
 def read(distro: str, path: str) -> str | None:

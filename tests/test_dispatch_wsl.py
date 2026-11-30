@@ -96,6 +96,47 @@ class WslClientTests(DispatchCase):
              patch.object(wsl, 'is_file', return_value=True):
             self.assertEqual(clients.binary(runners.CLAUDE_CODE, DISTRO), '/opt/claude')
 
+    def test_a_setting_naming_a_link_is_checked_inside_the_distribution(self):
+        # Windows reads a link on the \\wsl.localhost share as no file, and
+        # Cursor CLI's installer makes ~/.local/bin/agent one (T-gep6e).
+        asked = []
+
+        def call(distro, argv, timeout=30):
+            asked.append((distro, argv))
+            return 0, '', ''
+        with patch.object(wsl, 'call', side_effect=call), \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}):
+            self.assertEqual(clients.binary(runners.CURSOR, DISTRO), '/home/me/.local/bin/agent')
+        [(distro, argv)] = asked
+        self.assertEqual(distro, DISTRO)
+        self.assertEqual(argv[-1], '/home/me/.local/bin/agent')
+        with patch.object(wsl, 'call', return_value=(1, '', '')), \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}):
+            self.assertIsNone(clients.binary(runners.CURSOR, DISTRO))
+
+    @unittest.skipIf(sys.platform == 'win32', 'runs the check with this system\'s sh, as the distribution does')
+    def test_the_check_follows_a_link_to_a_program_and_refuses_the_rest(self):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        program = root / 'versions' / 'cursor-agent'
+        program.parent.mkdir()
+        program.write_text('#!/bin/sh\n')
+        program.chmod(0o755)
+        (root / 'agent').symlink_to(program)
+        (root / 'plain').write_text('')
+
+        def here(distro, argv, timeout=30):
+            done = subprocess.run(argv, capture_output=True, check=False)
+            return done.returncode, '', ''
+        with patch.object(wsl, 'call', side_effect=here):
+            self.assertTrue(wsl.is_file(DISTRO, str(root / 'agent')))
+            self.assertFalse(wsl.is_file(DISTRO, str(root / 'plain')))  # not executable
+            self.assertFalse(wsl.is_file(DISTRO, str(root / 'versions')))  # a folder
+            self.assertFalse(wsl.is_file(DISTRO, str(root / 'missing')))
+
     def test_imprint_is_connected_when_the_distributions_profile_starts_it(self):
         with patch.object(wsl, 'home', return_value='/home/me'), \
              patch.object(wsl, 'read', return_value='{"mcpServers": {"imprint": {}}}'):

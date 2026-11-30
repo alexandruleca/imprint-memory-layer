@@ -307,6 +307,23 @@ class CursorDetectionTests(CursorCase):
              patch.object(wsl, 'is_file', return_value=True):
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/opt/cursor/cursor-agent')
 
+    def test_a_setting_that_names_no_program_is_named_in_the_reason(self):
+        from imprint.dispatch import wsl
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'gone')}):
+            missing = self.cursor_found()
+        self.assertIn(f'dispatch.cursor.command names {self.root / "gone"}, which is not a program on this system',
+                      missing['reason'])
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}), \
+             patch.object(wsl, 'is_file', return_value=False):
+            missing = self.cursor_found('Ubuntu-26.04')
+        self.assertIn('dispatch.cursor.command names /home/me/.local/bin/agent, which is not a program in Ubuntu-26.04',
+                      missing['reason'])
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': 'C:\\cursor\\agent.exe'}), \
+             patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]):
+            missing = self.cursor_found('Ubuntu-26.04')
+        self.assertIn('no cursor-agent or agent on PATH, and dispatch.cursor.command names no Linux path',
+                      missing['reason'])
+
     def test_imprint_is_connected_to_cursor_cli_by_its_user_mcp_json_here_and_in_wsl(self):
         from imprint.dispatch import wsl
         self.assertTrue(clients.connected(runners.CURSOR))

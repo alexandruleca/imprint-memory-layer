@@ -138,8 +138,14 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     except RuntimeError as error:
         return {**found, 'reason': str(error)}
     if not binary:
+        configured = _setting(runner.setting)
+        if configured and (not where or configured.startswith('/')):
+            return {**found, 'reason': f'not installed: {runner.setting} names {configured}, which is not a program '
+                                       f'{"in " + where if where else "on this system"}'}
         places = 'on PATH or in VS Code' if runner.extension else 'on PATH'
-        return {**found, 'reason': f'not installed: no {runner.names_text} {places}, and {runner.setting} is not set'}
+        # In a distribution only a Linux path in the setting is used.
+        setting = f'{runner.setting} names no Linux path' if configured else f'{runner.setting} is not set'
+        return {**found, 'reason': f'not installed: no {runner.names_text} {places}, and {setting}'}
     found['binary'] = binary
     try:
         found['version'] = (_run([binary, '--version'], where).strip().splitlines() or [''])[0][:80] or None
