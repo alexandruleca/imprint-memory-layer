@@ -55,12 +55,17 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
     return ['git', '-C', where, *args], options
 
 
-def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> tuple[int, str, str]:
+def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
+           local_only: bool = False) -> tuple[int, str, str]:
     """git's exit code, standard output and standard error, both stripped,
     for a caller that tells failures apart; GitError only when git is
     missing or slow. ``network``: a fetch or push, which never prompts for
     credentials."""
-    argv, options = command(path, *args, env=_NO_PROMPTS if network else None)
+    env = _NO_PROMPTS if network else None
+    if local_only:
+        # A partial clone may otherwise fetch missing objects during a read.
+        env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
+    argv, options = command(path, *args, env=env)
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
     except FileNotFoundError:
@@ -77,10 +82,11 @@ def diagnostic(out: str, err: str, fallback: str) -> str:
                 next((line for line in out.splitlines() if line.startswith('CONFLICT')), lines[0]))
 
 
-def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> str:
+def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
+        local_only: bool = False) -> str:
     """git's standard output, stripped; GitError when git is missing, slow or
     fails. ``network``: a fetch or push, which never prompts for credentials."""
-    code, out, err = result(path, *args, timeout=timeout, network=network)
+    code, out, err = result(path, *args, timeout=timeout, network=network, local_only=local_only)
     if code:
         raise GitError(diagnostic(out, err, f'git exited with {code}'))
     return out
@@ -151,14 +157,14 @@ def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
     return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}'), refresh_error
 
 
-def branches(path: str) -> dict:
+def branches(path: str, *, timeout: float = TIMEOUT) -> dict:
     """The repository's local branches, each as (commit, the remote it
     tracks, the branch it merges), its remote-tracking branches' commits,
     and what each remote's HEAD names: one git call for what ``base_tip``
     asks three for each base, and the project's base its own few."""
     out = run(path, 'for-each-ref',
               '--format=%(refname)%09%(objectname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(symref)',
-              'refs/heads', 'refs/remotes')
+              'refs/heads', 'refs/remotes', timeout=timeout)
     heads: dict[str, tuple[str, str, str]] = {}
     remotes: dict[str, str] = {}
     symrefs: dict[str, str] = {}
