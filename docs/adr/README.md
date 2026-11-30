@@ -21,6 +21,7 @@ The records in force, by area. An amended record is listed with the records that
 
 - [ADR 0083](0083-apple-silicon-laptop-runner.md) **Apple silicon laptop runner.** Trusted ARM64 jobs use the laptop; PR checks remain hosted. Amended by [ADR 0106](0106-intel-mac-laptop-runner.md) (Intel jobs on the Intel laptop, since superseded) and [ADR 0111](0111-intel-macs-are-not-supported.md) (no Intel macOS jobs) and [ADR 0112](0112-ci-runs-on-the-owners-machines.md) (no hosted PR jobs) and [ADR 0115](0115-apple-silicon-jobs-run-in-disposable-tart-vms.md) (disposable VMs).
 - [ADR 0112](0112-ci-runs-on-the-owners-machines.md) **CI runs on the owner's machines.** Trusted jobs use bedrock's Swarm runners, Windows VMs and the Apple silicon laptop; Linux PR jobs run in throwaway just-in-time containers with no token or Docker socket; arm64 runs emulated; Windows and macOS jobs skip pull requests. Amended by [ADR 0115](0115-apple-silicon-jobs-run-in-disposable-tart-vms.md) (macOS jobs in disposable VMs) and [ADR 0119](0119-throwaway-runners-carry-cis-dependencies.md) (runner image with CI's dependencies).
+- [ADR 0273](0273-branches-run-a-quick-python-test-and-the-full-ci-runs-on-dev-main-and-pull-requests.md) **Branches run a quick Python test, and the full CI runs on dev, main and pull requests.** A push to any other branch runs only the Python suite once on a trusted Linux runner, with no builds; `ci.yml`'s matrix runs for dev, main and pull requests into them.
 - [ADR 0115](0115-apple-silicon-jobs-run-in-disposable-tart-vms.md) **Apple silicon jobs run in disposable Tart VMs.** A laptop supervisor clones a golden macOS VM per queued job with a single-use JIT runner and deletes it afterwards; the macOS package job installs and smokes the package.
 - [ADR 0119](0119-throwaway-runners-carry-cis-dependencies.md) **Throwaway runners carry CI's dependencies, and the dashboard is built once.** The throwaway Linux runners start from an image with the locked Python dependencies and Go installed; CI builds the dashboard export in one job for every platform.
 
@@ -617,6 +618,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) | 2026-11-30 | Accepted | A Shepherd role merges reviewed work, never into main, and flags the rest for the person |
 | [0271](0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md) | 2026-11-30 | Accepted | The Shepherd hands back Tasks the review-round limit stopped, unless they need the person |
 | [0272](0272-a-device-can-keep-to-itself-taking-only-its-own-tasks.md) | 2026-11-30 | Accepted | A device can keep to itself, taking only its own Tasks |
+| [0273](0273-branches-run-a-quick-python-test-and-the-full-ci-runs-on-dev-main-and-pull-requests.md) | 2026-11-30 | Accepted | Branches run a quick Python test, and the full CI runs on dev, main and pull requests |
 
 ## How to write and maintain ADRs
 

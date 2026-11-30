@@ -13,6 +13,8 @@ Every workflow job runs on the owner's machines ([ADR 0112](adr/0112-ci-runs-on-
 | `self-hosted, windows, x64, imprint-windows` | trusted only | bedrock, Windows 11 VMs `win1` and `win2` (dockur/windows on KVM) | Windows jobs |
 | `self-hosted, macOS, ARM64, imprint-apple-silicon` | trusted only | the Apple silicon laptop, a disposable Tart VM per job ([ADR 0115](adr/0115-apple-silicon-jobs-run-in-disposable-tart-vms.md)) | macOS jobs |
 
+A push to a branch other than dev and main, such as a Task's branch, runs only `branch-tests.yml`: the Python suite once on `self-hosted, linux, x64`, with no builds ([ADR 0273](adr/0273-branches-run-a-quick-python-test-and-the-full-ci-runs-on-dev-main-and-pull-requests.md)). The full `ci.yml` matrix runs for pushes to dev and main and for pull requests into them.
+
 Pull requests run no Windows or macOS jobs. The Windows VMs persist between jobs, and the macOS VMs, though discarded after each job, can reach the laptop's network, so PR code never reaches them.
 
 ## Security
