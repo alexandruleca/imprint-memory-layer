@@ -1,0 +1,198 @@
+"""Questions to the person (ADR 0256): a Blocked mark with options and a recommendation.
+
+An agent that needs the person's decision blocks its Task with a Question
+(``changes.block`` with options). The person answers it (``answer``): the
+answer unblocks the Task and reaches its next holder as the person's
+Comment. Once ``dispatch.decision_wait_hours`` pass without an answer, a
+``decision`` Question is answered by its recommendation (``assume_due``,
+run by the Dispatcher), recorded as Imprint's assumption; a Question of any
+other category waits for the person, which the fold enforces too
+(``state._answered``). An answer that differs from an assumption a session
+already acted on sends open work back to Ready, or follows Done work with a
+Ready Task that changes it.
+"""
+
+from __future__ import annotations
+
+import time
+
+from .actors import SYSTEM, _actor
+from .changes import create
+from .comments import _poke
+from .store import _append, _project, _reading, _state, _states, _uid, _writing
+from .validation import QUESTION_CHARS, TITLE_CHARS, _redacted, _text, option_index
+from .view import _view
+
+WAIT_SETTING = 'dispatch.decision_wait_hours'
+ASSUMABLE = 'decision'
+_QUOTED = 120
+
+
+def wait_hours() -> float:
+    """Hours a ``decision`` Question waits for the person before its
+    recommendation is assumed; 0 never assumes one."""
+    from ..config_schema import resolve
+    return float(resolve(WAIT_SETTING)[0])
+
+
+def pending(state: dict) -> dict | None:
+    """The Question the Task's Blocked mark asks, while unanswered."""
+    blocked = state.get('blocked') or {}
+    asked = next((q for q in state.get('questions') or [] if q['id'] == blocked.get('question')), None)
+    return asked if asked and not asked.get('answer') else None
+
+
+def assumption(state: dict) -> dict | None:
+    """The newest Question Imprint answered by its recommendation that the
+    person has not answered since."""
+    for asked in reversed(state.get('questions') or []):
+        if (asked.get('answer') or {}).get('assumed'):
+            return asked
+    return None
+
+
+def recommended(asked: dict) -> str:
+    """The option a Question recommends."""
+    index = asked.get('recommendation')
+    options = asked.get('options') or []
+    return options[index] if isinstance(index, int) and 0 <= index < len(options) else ''
+
+
+def _short(text: str) -> str:
+    text = ' '.join((text or '').split())
+    return text if len(text) <= _QUOTED else text[:_QUOTED - 1] + '…'
+
+
+def _find(state: dict, question: str | None) -> dict | None:
+    """The Question an answer is for: the one named, else the one the Task
+    waits on, else the newest one Imprint assumed."""
+    asked = state.get('questions') or []
+    if question:
+        return next((q for q in asked if q['id'] == question), None)
+    return pending(state) or assumption(state)
+
+
+def _differs(asked: dict, held: dict, option: int | None, reply: str) -> bool:
+    if option is not None and held.get('option') is not None:
+        return option != held['option']
+    return reply.strip().lower() != str(held.get('text') or '').strip().lower()
+
+
+def _acted_on(conn, uid: str, since: float) -> bool:
+    """Whether a session took the Task after an assumption was made."""
+    return conn.execute("SELECT 1 FROM events WHERE task = ? AND kind = 'claimed' AND recorded_at >= ? LIMIT 1",
+                        (uid, since)).fetchone() is not None
+
+
+def answer(task: str, text: str = '', *, option=None, question: str | None = None,
+           actor: dict | None = None, workspace: str | None = None) -> dict:
+    """The person answers a Question on ``task``: ``option`` (its number
+    from 1, or its text) or their own ``text``. Unblocks the Task and leaves
+    the answer as the person's Comment for its next holder. Returns
+    ``{'task', 'reopened', 'follow_up'}``: when the answer differs from an
+    assumption already acted on, open work goes back to Ready
+    (``reopened``) and Done work gets a Ready Task that changes it
+    (``follow_up``, its id)."""
+    actor = _actor(actor)
+    if actor['kind'] != 'user':
+        raise PermissionError('Only the person answers a Question')
+    with _writing(workspace) as conn:
+        uid = _uid(conn, task)
+        state = _state(conn, uid)
+        asked = _find(state, question)
+        if asked is None:
+            raise ValueError(f"{state['id']} has no Question waiting for an answer")
+        held = asked.get('answer')
+        if held and not held.get('assumed'):
+            raise ValueError(f"That Question on {state['id']} is answered already")
+        options = asked['options']
+        if option not in (None, ''):
+            picked = option_index(options, option)
+            if picked is None:
+                raise ValueError("option must be one of the Question's options (its text or its number, from 1)")
+            reply = options[picked]
+        else:
+            reply = _redacted([_text(text, 'answer', QUESTION_CHARS)])[0]
+            if not reply:
+                raise ValueError('Answer with one of the options or in your own words')
+            picked = option_index(options, reply)
+            if picked is not None:
+                reply = options[picked]
+        _append(conn, uid, 'answered', {'question': asked['id'], 'answer': reply, 'option': picked,
+                                        'assumed': False}, actor)
+        changed = bool(held) and _differs(asked, held, picked, reply)
+        acted = changed and _acted_on(conn, uid, held['at'])
+        said = f'Answer to the Question "{_short(asked["text"])}": {reply}'
+        if changed:
+            said += (f' (Imprint had assumed "{held["text"]}"' +
+                     ('; change what was done on that assumption)' if acted else ')'))
+        _append(conn, uid, 'comment', {'text': said, 'to': ['holder']}, actor)
+        reopened = acted and state['status'] in ('in_progress', 'review') and bool(state['acceptance']) \
+            and uid not in _view(conn).features
+        if reopened:
+            _append(conn, uid, 'moved', {'status': 'ready'}, actor)
+        _project(conn, uid)
+        view = _view(conn)
+        shown = view.public(view.by_uid[uid])
+    _poke(shown, ['holder'], workspace)
+    follow_up = None
+    if acted and state['status'] == 'done':
+        title = _text(f'Change "{_short(held["text"])}" to "{_short(reply)}"'[:TITLE_CHARS], 'title', TITLE_CHARS)
+        made = create(
+            title, project=state['project'], status='ready', priority=state['priority'],
+            description=(f"{state['id']} was finished on an assumption Imprint made when nobody answered its "
+                         f"Question (ADR 0256). The person has answered since.\n\n- Question: {asked['text']}\n"
+                         f"- Assumed: {held['text']}\n- The person's answer: {reply}"),
+            acceptance=[f"What {state['id']} did on the assumption \"{_short(held['text'])}\" follows the "
+                        f"person's answer \"{_short(reply)}\" instead"],
+            tags=['assumption'], feature=shown.get('feature'), blockers=[state['id']], actor=actor,
+            workspace=workspace)
+        follow_up = made['id']
+    return {'task': shown, 'reopened': reopened, 'follow_up': follow_up}
+
+
+def due(workspace: str | None = None, *, hours: float | None = None, now: float | None = None) -> list[str]:
+    """The Tasks whose ``decision`` Question waited longer than the wait,
+    by id: read without the write lock, so a Dispatcher pass with nothing
+    due writes nothing."""
+    hours = wait_hours() if hours is None else float(hours)
+    if hours <= 0:
+        return []
+    now = time.time() if now is None else now
+    with _reading(workspace) as conn:
+        states = _states(conn)
+    found = []
+    for state in states:
+        if state.get('deleted') or state.get('status') in ('done', 'cancelled'):
+            continue
+        asked = pending(state)
+        if asked and asked.get('category') == ASSUMABLE and now - asked['at'] >= hours * 3600:
+            found.append(state['id'])
+    return found
+
+
+def assume_due(workspace: str | None = None, *, hours: float | None = None, now: float | None = None) -> list[str]:
+    """Answer every ``decision`` Question nobody answered within the wait by
+    its recommendation, as Imprint: the Task is unblocked for the next
+    session, which goes ahead and records the Assumption. Questions of other
+    categories are never assumed. Returns the Tasks' ids."""
+    hours = wait_hours() if hours is None else float(hours)
+    now = time.time() if now is None else now
+    assumed, system = [], _actor(SYSTEM)
+    for task in due(workspace, hours=hours, now=now):
+        with _writing(workspace) as conn:
+            uid = _uid(conn, task)
+            state = _state(conn, uid)
+            asked = pending(state)
+            if not asked or asked.get('category') != ASSUMABLE or now - asked['at'] < hours * 3600:
+                continue  # answered, or asked again, since it was read
+            choice = recommended(asked)
+            _append(conn, uid, 'answered', {'question': asked['id'], 'answer': choice,
+                                            'option': asked['recommendation'], 'assumed': True}, system)
+            _append(conn, uid, 'comment', {'text': (
+                f'Nobody answered the Question "{_short(asked["text"])}" within {hours:g} hours, so Imprint assumes '
+                f'its recommendation: {choice}. The next session goes ahead with it and records it as an '
+                'Assumption; an answer from the person that differs sends the work back.'), 'to': ['holder']}, system)
+            _project(conn, uid)
+        assumed.append(state['id'])
+    return assumed
