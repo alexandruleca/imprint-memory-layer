@@ -235,6 +235,13 @@ class CountTests(NeedsYouCase):
         # The count stays one, and the desktop app learns the Needs-you tab has an entry to open.
         self.assertEqual((found['count'], found['needs_you'], found['needs_you_listed']), (1, 0, 1))
 
+    def test_the_orb_reads_live_once_for_both_counts_without_todays_tokens(self):
+        with patch('imprint.agents_live.live', return_value={'agents': []}) as read:
+            self.api.get('/api/agents/waiting')
+            self.rows()
+        self.assertEqual(read.call_count, 2)  # once for the orb, once for the list on its own
+        self.assertTrue(all(call.kwargs == {'tokens': False} for call in read.call_args_list))
+
     def test_nothing_listed_on_a_quiet_board(self):
         found = self.api.get('/api/agents/waiting').json()
         self.assertEqual((found['count'], found['needs_you'], found['needs_you_listed']), (0, 0, 0))

@@ -257,13 +257,15 @@ def _local_branch(path: str, name: str) -> bool:
     return git.result(path, 'rev-parse', '--verify', '--quiet', f'refs/heads/{name}')[0] == 0
 
 
-def project_base(folder: dict, workspace: str | None) -> str:
+def project_base(folder: dict, workspace: str | None, *, network: bool = True, listing: dict | None = None) -> str:
     """The branch a new Task branch starts from (ADR 0268): the branch
     checked out in the project's folder when it is a mainline; else the
     project's base as the Board records it, the remote's default branch, or
     the first mainline, whichever this repository has as a local branch;
     else the checked-out branch, unless it is a Task's own. A detached HEAD
-    gives its commit. ValueError when only a Task branch is there."""
+    gives its commit. ValueError when only a Task branch is there. Without
+    ``network`` (a Board read) the remote is not asked for its default;
+    ``listing`` (``git.branches``) answers what git would be asked here."""
     from . import git
     path, checked = folder['path'], folder.get('branch')
     if checked in MAINLINES:
@@ -272,11 +274,12 @@ def project_base(folder: dict, workspace: str | None) -> str:
     source = tasks.project_source(folder['project'], workspace=workspace) if folder.get('project') else None
     if source:
         candidates.append(source['base'])
-    default = git.default_branch(path, (checked and git.upstream_remote(path, checked)) or 'origin')
+    tracked = git.listed_remote(listing, checked) if listing is not None else git.upstream_remote(path, checked)
+    default = git.default_branch(path, (checked and tracked) or 'origin', network=network, listing=listing)
     if default:
         candidates.append(default)
     for name in dict.fromkeys([*candidates, *MAINLINES]):
-        if not is_task_branch(name) and _local_branch(path, name):
+        if not is_task_branch(name) and (name in listing['heads'] if listing is not None else _local_branch(path, name)):
             return name
     if checked is None:
         return folder['commit']
@@ -292,15 +295,17 @@ def task_base(state: dict, folder: dict, workspace: str | None) -> str:
     return recorded_base(state['id'], workspace) or project_base(folder, workspace)
 
 
-def blocker_commits(state: dict, workspace: str | None) -> dict[str, str]:
-    """The latest checkpoint commits of Done Blockers in this project (ADR 0254)."""
+def blocker_commits(state: dict, workspace: str | None, known: dict[str, dict] | None = None) -> dict[str, str]:
+    """The latest checkpoint commits of Done Blockers in this project (ADR
+    0254). ``known``: Tasks by id the caller has just listed, so a read of
+    many Tasks does not read the Board again for each Blocker."""
     commits = {}
     open_blockers = set(state.get('open_blockers', ()))
     for blocker in state.get('blockers', ()):
         if blocker in open_blockers:
             continue
         try:
-            prerequisite = tasks.get(blocker, workspace=workspace)
+            prerequisite = (known or {}).get(blocker) or tasks.get(blocker, workspace=workspace)
         except LookupError:
             continue  # The Blocker was deleted after this snapshot.
         commit = (prerequisite.get('last_checkpoint') or {}).get('commit')
@@ -315,21 +320,85 @@ def missing_from_base(path: str, target: str, commits: dict[str, str]) -> list[s
             if not git.has_commit(path, commit) or not git.is_ancestor(path, commit, target)]
 
 
-def unlanded_blockers(state: dict, workspace: str | None) -> list[str]:
+def _once(memo: dict, key: tuple, compute):
+    """``compute()``'s answer, or the GitError it raised, kept in ``memo``
+    under ``key``: one read of many Tasks asks git each question once."""
+    from . import git
+    if key not in memo:
+        try:
+            memo[key] = (compute(), None)
+        except git.GitError as error:
+            memo[key] = (None, error)
+    found, error = memo[key]
+    if error is not None:
+        raise error
+    return found
+
+
+def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None = None,
+                      commits: dict[str, str] | None = None) -> list[str]:
     """Done Blockers whose commits this device cannot verify in the Task base.
-    Board reads use local refs; dispatch refreshes the upstream before a run."""
+    Board reads use local refs and never reach the network; dispatch
+    refreshes the upstream before a run. ``memo``: one read's answers,
+    shared by its calls, so a read of every open Task (Needs you) runs git
+    once per folder, base and commit. ``commits``: only these of the Task's
+    Blockers (``blocker_commits``) are checked."""
     from . import folders, git
-    commits = blocker_commits(state, workspace)
+    commits = blocker_commits(state, workspace) if commits is None else commits
     if not commits:
         return []
-    folder = folders.resolve(state['project'], workspace)
+    memo = {} if memo is None else memo
+    folder = _once(memo, ('folder', state['project'], workspace), lambda: folders.resolve(state['project'], workspace))
     if not folder['ok']:
         return list(commits)
+    path = folder['path']
     try:
-        target, _ = git.base_tip(folder['path'], task_base(state, folder, workspace), refresh=False)
-        return missing_from_base(folder['path'], target, commits)
+        base = recorded_base(state['id'], workspace) or _once(
+            memo, ('base', path, folder['project'], workspace),
+            lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
+        target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
+        return [blocker for blocker, commit in commits.items() if not _landed(memo, path, commit, target)]
     except git.GitError:
         return list(commits)
+
+
+def _listing(memo: dict, path: str) -> dict | None:
+    """One listing of the repository's branches (``git.branches``) that a
+    read's Tasks share; None when git cannot give it (an older git without
+    these fields), and each question is then asked as before."""
+    from . import git
+    try:
+        return _once(memo, ('branches', path), lambda: git.branches(path))
+    except git.GitError:
+        return None
+
+
+def _tip(memo: dict, path: str, base: str) -> str:
+    """The base's commit as ``base_tip(refresh=False)`` gives it, read from
+    the read's listing of the repository's branches."""
+    from . import git
+    listing = _listing(memo, path)
+    found = git.listed_tip(listing, base) if listing is not None else None
+    return found if found is not None else git.base_tip(path, base, refresh=False)[0]
+
+
+# Whether a commit is in a base's history, by (folder, commit, the base tip's
+# commit): once both commits are here the answer never changes, so it is
+# kept for the process, and a read asks git again only when the base moves.
+_ancestry: dict[tuple[str, str, str], bool] = {}
+ANCESTRY_KEPT = 5000
+
+
+def _landed(memo: dict, path: str, commit: str, target: str) -> bool:
+    from . import git
+    key = (path, commit, target)
+    if key not in _ancestry:
+        if not _once(memo, ('here', path, commit), lambda: git.has_commit(path, commit)):
+            return False  # not on this device yet: a fetch may bring it, so asked again next read
+        if len(_ancestry) >= ANCESTRY_KEPT:
+            _ancestry.clear()
+        _ancestry[key] = git.is_ancestor(path, commit, target)
+    return _ancestry[key]
 
 
 def remote_of(folder: dict, base: str | None = None) -> str | None:
