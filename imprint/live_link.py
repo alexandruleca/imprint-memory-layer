@@ -28,7 +28,11 @@ workspace it receives by a pair the other one sends by, so a pause on
 either device hides that pair's workspace on both (ADR 0251).
 
 A frame over ``FRAME_LIMIT`` is opened (each direction counts its frames)
-and refused; the link stays. One over ``SOCKET_LIMIT`` closes it.
+and refused; the link stays. One over ``SOCKET_LIMIT`` closes it. A frame
+this device cannot read is refused too and the link stays: not a JSON
+object, a request or answer without an id of 1 to 64 characters, an answer
+whose ``ok`` is not a boolean, malformed pairs, an unknown kind. A frame
+that fails to open (altered, dropped or replayed) ends the link.
 """
 from __future__ import annotations
 
@@ -178,7 +182,13 @@ def shared(report: dict, workspaces: frozenset) -> dict:
 
 
 def _within(agents, workspaces: frozenset) -> list:
-    return [a for a in agents or [] if isinstance(a, dict) and a.get('workspace') in workspaces]
+    return [a for a in agents or [] if isinstance(a, dict) and isinstance(a.get('workspace'), str)
+            and a['workspace'] in workspaces]
+
+
+def _an_id(value) -> bool:
+    """A request's or an answer's id as the other device may send it."""
+    return isinstance(value, str) and 0 < len(value) <= 64
 
 
 def _counts(agents: list) -> dict:
@@ -396,7 +406,7 @@ class Link:
                 continue
             try:
                 message = json.loads(plain)
-            except ValueError:
+            except (ValueError, RecursionError):  # not JSON, or nested past what Python reads
                 message = None
             if not isinstance(message, dict):
                 await self._refuse('malformed frame')
@@ -406,7 +416,7 @@ class Link:
     async def _dispatch(self, message: dict) -> None:
         if 'op' in message:
             ask = message.get('id')
-            if not isinstance(ask, str) or not 0 < len(ask) <= 64:
+            if not _an_id(ask):
                 await self._refuse('malformed request')
                 return
             op, body = message.get('op'), message.get('body', {})
@@ -422,7 +432,11 @@ class Link:
                 self._handlers.add(task)
                 task.add_done_callback(self._handlers.discard)
         elif 'ok' in message:
-            waiting = self._pending.get(message.get('id'))
+            ask = message.get('id')
+            if not _an_id(ask) or not isinstance(message.get('ok'), bool):
+                await self._refuse('malformed answer')
+                return
+            waiting = self._pending.get(ask)  # none when the request ended at its timeout
             if waiting is not None and not waiting.done():
                 waiting.set_result(message)
         elif message.get('push') == 'live':

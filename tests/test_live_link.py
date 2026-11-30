@@ -277,6 +277,46 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(b.theirs, {'sends': {'p1'}, 'receives': {'p1'}})
         self.assertTrue(a.online and b.online)
 
+    async def test_frames_it_cannot_read_are_refused_and_the_link_stays(self):
+        a, b = await self.linked()
+        since = (a.since, b.since)
+        b.want_watch(True)
+        self.assertTrue(await until(lambda: b.report is not None))
+        odd = [agent('x', ['default']), agent('y', {'default': 1}), agent('a9', 'default')]
+        unreadable = [
+            {'id': ['x'], 'ok': True},            # an answer whose id is no dict key
+            {'id': {'k': 1}, 'ok': False, 'error': 'no'},
+            {'id': 'x' * 65, 'ok': True},
+            {'id': 7, 'ok': True},
+            {'id': 'abc', 'ok': 'yes'},           # ok that is not a boolean
+            {'id': ['x'], 'op': 'live'},          # a request whose id is no dict key
+            {'what': 1},                          # an unknown kind
+        ]
+        for count, frame in enumerate(unreadable, 1):
+            await a._send(frame)
+            self.assertTrue(await until(lambda: a.refusals == count), frame)
+        await a._send_bytes(b'[' * 100_000)       # JSON nested past what Python reads
+        self.assertTrue(await until(lambda: a.refusals == len(unreadable) + 1))
+        # An answer nobody waits for (its request timed out) is dropped quietly.
+        await a._send({'id': 'abc', 'ok': True, 'body': {}})
+        # Agents whose workspace is no string are left out of a push and an answer.
+        await a._send({'push': 'live', 'body': report(A, odd), 'at': time.time()})
+        self.assertEqual(ids(b._taken(report(A, odd))), ['a9'])
+
+        async def odd_live(link, body):
+            return report(B, odd)
+        with patch.dict(live_link.HANDLERS, {'live': odd_live}):
+            self.assertEqual(ids(await a.request('live')), ['a9'])
+        # The same connection still answers both ways, and keeps the watch.
+        self.assertEqual(ids(await a.request('live')), ['b1'])
+        self.assertEqual(ids(await b.request('live')), ['a1'])
+        self.assertTrue(await until(lambda: ids(b.report) == ['a1']))
+        self.assertEqual(a.refusals, len(unreadable) + 1)
+        self.assertEqual(b.refusals, 0)
+        self.assertTrue(a.online and b.online)
+        self.assertEqual((a.since, b.since), since)
+        self.assertEqual(self.relay.connections, 2)
+
     async def test_a_dropped_link_reconnects_and_the_watch_resumes(self):
         a, b = await self.linked()
         a.want_watch(True)
