@@ -447,8 +447,16 @@ class CursorDetectionTests(CursorCase):
         with patch.object(runners, '_linux', return_value=False):
             found = self.cursor_found()
         self.assertFalse(found['available'])
-        self.assertIn('tried on Linux only', found['reason'])
+        self.assertIn('sandbox is unavailable', found['reason'])
         self.assertEqual(self.probes, [])
+
+    def test_macos_uses_probe_and_reports_seatbelt_failure(self):
+        with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'darwin'):
+            self.assertTrue(self.cursor_found()['available'])
+            self.assertEqual(self.probes[-1][0][-1], 'macos')
+            self.sandbox, self.sandbox_output = 2, 'profile denied'
+            self.assertIn('macOS Seatbelt is unavailable', self.cursor_found()['reason'])
+            self.assertIn('profile denied', self.cursor_found()['reason'])
 
     def test_the_probe_runs_in_the_distribution_for_a_wsl_project(self):
         from imprint.dispatch import wsl
@@ -462,7 +470,7 @@ class CursorDetectionTests(CursorCase):
         self.assertTrue(found['available'], found)
         [(argv, where)] = self.probes
         self.assertEqual(where, 'Ubuntu-26.04')
-        self.assertEqual(argv[3:], ['/home/me/.local/bin/agent', runners.CURSOR_POLICY])
+        self.assertEqual(argv[3:], ['/home/me/.local/bin/agent', runners.CURSOR_POLICY, 'linux'])
 
 
 @unittest.skipIf(sys.platform == 'win32', 'the probe is a POSIX shell script')

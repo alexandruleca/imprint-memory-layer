@@ -256,8 +256,8 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
     """End a client and everything it started: SIGTERM to its process group
     (a tree kill on Windows; the group inside its WSL distribution for a
     project there), then SIGKILL after ``grace`` seconds; the same for what
-    it started outside its group, found by its run's marker on Linux and
-    inside the distribution (ADR 0247). Works on a session another process started, by its pid and the ``identity`` it
+    it started outside its group, found by its run's marker on Linux, macOS and
+    inside the distribution (ADRs 0247, 0262). Works on a session another process started, by its pid and the ``identity`` it
     started with (``processes.started``): a pid that now belongs to another
     process, or one whose identity is unknown, is never signalled."""
     def alive():
@@ -285,10 +285,12 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
 
 
 def marked(run_id: str | None) -> list[int]:
-    """Processes on this Linux system, this one aside, whose environment
+    """Processes on Linux or macOS, this one aside, whose environment
     carries the run's ``IMPRINT_DISPATCH_RUN``: what its client started in
     sessions of their own, as Cursor CLI's sandboxed shell does, which
-    outlive its process group (ADR 0247). Empty elsewhere."""
+    outlive its process group (ADRs 0247, 0262). Empty elsewhere."""
+    if run_id and sys.platform == 'darwin':
+        return _marked_on_macos(run_id)
     if not run_id or not sys.platform.startswith('linux'):
         return []
     marker, found = f'IMPRINT_DISPATCH_RUN={run_id}'.encode(), []
@@ -305,6 +307,23 @@ def marked(run_id: str | None) -> list[int]:
                     found.append(int(name))
         except OSError:
             continue
+    return found
+
+
+def _marked_on_macos(run_id: str) -> list[int]:
+    """Find the user's marked processes using macOS ps environment output."""
+    try:
+        result = subprocess.run(['ps', '-E', '-ww', '-x', '-o', 'pid=,command='],
+                                capture_output=True, text=True, timeout=10, check=True)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(f'[imprint] dispatcher could not find marked processes: {error}', file=sys.stderr)
+        return []
+    marker = f'IMPRINT_DISPATCH_RUN={run_id}'
+    found = []
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if fields and fields[0].isdigit() and int(fields[0]) != os.getpid() and marker in fields[1:]:
+            found.append(int(fields[0]))
     return found
 
 
@@ -340,8 +359,8 @@ def end_leftovers(run: dict, grace: float = STOP_GRACE) -> None:
     keep its worktree in use (T-2tsmh). Called as soon as the client is
     seen to end: a group with members keeps its id, so it is never another
     process's. On Windows the group cannot be found once its first process
-    has ended, and nothing is done. On Linux, processes carrying the run's
-    marker go too, whatever their group (ADR 0247)."""
+    has ended, and nothing is done. On Linux and macOS, processes carrying the run's
+    marker go too, whatever their group (ADRs 0247, 0262)."""
     try:
         if run.get('distro'):
             from . import wsl

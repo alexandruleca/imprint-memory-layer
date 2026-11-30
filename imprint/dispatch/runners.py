@@ -162,9 +162,15 @@ class Codex(Runner):
 # Cursor CLI's own check of its sandbox, run where the client runs: its helper
 # sits beside the real binary (the names on PATH are links to it), and
 # --preflight-only exits 0 where it can confine a command, 2 where it cannot
-# (on Linux, a kernel without Landlock). 3: no helper there.
-CURSOR_PROBE = ('helper="$(dirname "$(readlink -f "$0")")/cursorsandbox"; [ -x "$helper" ] || exit 3; '
-                'printf %s "$1" | "$helper" --policy /dev/stdin --preflight-only -- /bin/true')
+# (on Linux, a kernel without Landlock). Without the helper on macOS,
+# try Seatbelt directly; 3 means neither check is available (ADR 0262).
+CURSOR_PROBE = ('helper="$(dirname "$(readlink -f "$0")")/cursorsandbox"; '
+                'command=/usr/bin/true; [ -x "$command" ] || command=/bin/true; '
+                'if [ ! -x "$helper" ]; then '
+                'if [ "$2" = macos ] && [ -x /usr/bin/sandbox-exec ]; then '
+                '/usr/bin/sandbox-exec -p "(version 1)(allow default)" "$command" || exit 2; exit 0; fi; '
+                'exit 3; fi; '
+                'printf %s "$1" | "$helper" --policy /dev/stdin --preflight-only -- "$command"')
 CURSOR_POLICY = '{"sandbox":{"type":"workspace_readwrite","cwd":"/tmp"}}'
 # Imprint's tools, which print mode refuses unless the allow-list names them (ADR 0247).
 CURSOR_IMPRINT_TOOLS = 'Mcp(imprint:*)'
@@ -231,19 +237,19 @@ class Cursor(Runner):
         return {'CURSOR_CONFIG_DIR': context['client_dir']}
 
     def problem(self, binary: str, call, where: str | None = None) -> str | None:
-        if not where and not _linux():
-            system = 'macOS' if sys.platform == 'darwin' else 'Windows'
-            return f'its sandbox has been tried on Linux only, so the Dispatcher does not start it on {system} yet'
+        mac = not where and not _linux() and sys.platform == 'darwin'
+        if not where and not _linux() and not mac:
+            return 'its sandbox is unavailable on this platform; use WSL on Windows'
         try:
-            code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY])
+            code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY, 'macos' if mac else 'linux'])
         except (OSError, RuntimeError, ValueError) as error:
             return f'its sandbox could not be checked: {error}'
         detail = ' '.join(str(output).split())[:200]
         if code == 0:
             return None
         if code == 2:
-            return ("its sandbox cannot run here (on Linux it needs Landlock in the kernel)"
-                    + (f': {detail}' if detail else ''))
+            needs = 'macOS Seatbelt is unavailable' if mac else 'on Linux it needs Landlock in the kernel'
+            return f'its sandbox cannot run here ({needs})' + (f': {detail}' if detail else '')
         if code == 3:
             return f'its sandbox helper, cursorsandbox, is not beside {binary}'
         return f'its sandbox check failed (exit {code})' + (f': {detail}' if detail else '')

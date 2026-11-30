@@ -508,3 +508,17 @@ class WorktreeNameTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class MacMarkedTests(unittest.TestCase):
+    def test_only_exact_marked_processes_are_terminated(self):
+        output = (f'{os.getpid()} python IMPRINT_DISPATCH_RUN=abc\n'
+                  '123 sleep 300 IMPRINT_DISPATCH_RUN=abc OTHER=value\n'
+                  '124 sleep 300 IMPRINT_DISPATCH_RUN=abcd\n')
+        result = subprocess.CompletedProcess([], 0, stdout=output, stderr='')
+        with patch.object(dispatched.sys, 'platform', 'darwin'), \
+             patch.object(dispatched.subprocess, 'run', return_value=result), \
+             patch.object(dispatched.os, 'kill') as kill, \
+             patch.object(dispatched.time, 'monotonic', side_effect=[0, 1, 2, 3]):
+            self.assertEqual(dispatched.marked('abc'), [123])
+            dispatched._end_marked('abc', grace=0)
+        self.assertEqual([call.args[0] for call in kill.call_args_list], [123, 123])
