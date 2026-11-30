@@ -368,7 +368,7 @@ class Dispatcher:
         from . import deploy
         for workspace in sorted(set(store.workspaces_with('deploy')) | set(store.workspaces_with('shepherd'))):
             roles = store.roles(workspace)
-            for state in deploy.candidates(workspace, pull_requests='shepherd' in roles):
+            for state in deploy.candidates(workspace, pull_requests='shepherd' in roles, probe=True):
                 if self._stopping.is_set():
                     return None
                 # Deploy's own Tasks follow its list; whatever only the Shepherd takes never goes to main.
