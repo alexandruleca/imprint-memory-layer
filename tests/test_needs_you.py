@@ -46,14 +46,31 @@ class ReasonTests(NeedsYouCase):
         self.api.post(f'/api/tasks/{self.task}/comment', json={'text': 'The 2026 one.'})
         self.assertEqual(self.rows('comment'), [])
 
-    def test_a_task_assigned_to_the_person_comes_back_after_a_dismissal_once_it_changes(self):
+    def test_a_dismissed_assignment_stays_dismissed_until_the_person_is_assigned_again(self):
         tasks.assign(self.task, add=['user'], actor=SYSTEM)
         [row] = self.rows('assigned')
         self.dismiss(row)
         self.assertEqual(self.rows('assigned'), [])
         time.sleep(0.01)
-        tasks.comment(self.task, 'Dispatched sessions failed twice', actor=SYSTEM)  # the Task changes
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        tasks.comment(self.task, 'Still looking', actor=agent)  # the Task changes: the reason does not (ADR 0265)
+        tasks.tag(self.task, add=['tax'], actor=agent)
+        self.assertEqual(self.rows('assigned'), [])
+        tasks.assign(self.task, remove=['user'])
+        time.sleep(0.01)
+        tasks.assign(self.task, add=['user'], actor=SYSTEM)  # assigned again: a new reason
         self.assertEqual(len(self.rows('assigned')), 1)
+
+    def test_a_dismissed_review_returns_only_when_the_task_reaches_review_again(self):
+        dispatched.run(self.task)  # worked: now in Review, and no device reviews
+        [row] = self.rows('review')
+        self.dismiss(row)
+        tasks.comment(self.task, 'Looks fine to me', actor=tasks.agent('conversation:x', client='codex'))
+        self.assertEqual(self.rows('review'), [])
+        tasks.move(self.task, 'ready')
+        time.sleep(0.01)
+        tasks.move(self.task, 'review')
+        self.assertEqual(len(self.rows('review')), 1)
 
     def test_review_waits_for_the_person_only_when_no_device_reviews(self):
         dispatched.run(self.task)  # worked: now in Review
@@ -116,6 +133,31 @@ class ReasonTests(NeedsYouCase):
             [row] = self.rows('answer')
         self.assertEqual(row['task'], self.task)
         self.assertIn('grimforge asks: Ship it to main too?', row['reason'])
+
+    def test_nothing_of_a_done_or_cancelled_task_waits(self):
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        other = tasks.create('Second', project='shop', acceptance=['ok'], status='ready')['id']
+        for task in (self.task, other):
+            tasks.comment(task, 'Review passed; nothing left.', to=['user'], actor=agent)
+            tasks.assign(task, add=['user'], actor=SYSTEM)
+        tasks.move(self.task, 'done')
+        tasks.move(other, 'cancelled')
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(tasks.user_inbox(mark=False), [])
+        self.assertEqual(self.api.get('/api/tasks/inbox').json()['comments'], [])  # the toasts and the drawer
+        tasks.move(other, 'ready')  # reopened: what was written to the person waits again
+        self.assertEqual({r['kind'] for r in self.rows()}, {'comment', 'assigned'})
+
+    def test_every_unread_comment_waits_not_only_the_newest(self):
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        for number in range(25):
+            tasks.comment(self.task, f'Finding {number}', to=['user'], actor=agent)
+        found = self.rows('comment')
+        self.assertEqual(len(found), 25)
+        self.api.post('/api/tasks/needs-you/dismiss', json={'ids': [r['id'] for r in found[:20]], 'workspace': 'default'})
+        self.assertEqual(len(self.rows('comment')), 5)  # dismissing twenty brings back no older ones
+        self.api.post('/api/tasks/needs-you/dismiss', json={'ids': [r['id'] for r in self.rows('comment')]})
+        self.assertEqual(self.rows('comment'), [])
 
     def test_a_dismissal_is_a_read_mark_paired_devices_receive(self):
         tasks.assign(self.task, add=['user'], actor=SYSTEM)

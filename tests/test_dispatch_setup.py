@@ -160,10 +160,97 @@ class SettingUpTests(SetupCase):
              patch.object(wsl, 'call', side_effect=lambda d, argv, timeout=30: calls.append(argv) or (128, '', 'fatal: denied')):
             failed = setup.set_up('default', 'garden')
         self.assertEqual(failed['reason'], 'fatal: denied')
-        clone = calls[-1]
+        clone = next(argv for argv in calls if 'clone' in argv)
         self.assertIn('GIT_TERMINAL_PROMPT=0', clone)
         self.assertIn('GIT_ALLOW_PROTOCOL=file', clone)
-        self.assertEqual(clone[-6:], ['clone', '--branch', 'dev', '--', str(self.origin), '/home/me/.imprint/projects/garden'])
+        self.assertIn('GIT_SSH_COMMAND=ssh -o BatchMode=yes', clone)  # nothing configured how git runs ssh there
+        self.assertEqual(clone[-6:-1], ['clone', '--branch', 'dev', '--', str(self.origin)])
+        self.assertRegex(clone[-1], r'^/home/me/\.imprint/projects/\.garden\.cloning-[0-9a-f]{8}$')  # moved into place when whole
+        self.assertEqual(calls[-1], ['rm', '-rf', '--', clone[-1]])  # the failed clone's temporary folder
+
+
+class RecoveryTests(SetupCase):
+    """A clone already in place is adopted, anything else is moved aside, and a failure says why (ADR 0267)."""
+
+    def place(self):
+        return self.home / '.imprint' / 'projects' / 'garden'
+
+    def asides(self):
+        return sorted(p.name for p in self.place().parent.iterdir() if '.aside-' in p.name)
+
+    def test_a_clone_of_the_same_repository_already_there_is_adopted(self):
+        self.local()
+        self.place().parent.mkdir(parents=True)
+        _git(self.root, 'clone', '-q', str(self.origin), str(self.place()))
+        (self.place() / 'mine.txt').write_text('kept\n')
+        with patch.object(setup._Here, 'call', wraps=setup._Here().call) as called:
+            done = setup.set_up('default', 'garden')
+        self.assertEqual(done['state'], 'ready')
+        self.assertEqual((self.place() / 'mine.txt').read_text(), 'kept\n')
+        self.assertFalse(any('clone' in c.args[0] for c in called.call_args_list))  # nothing was cloned
+        self.assertEqual(self.asides(), [])
+
+    def test_a_clone_cut_short_is_moved_aside_and_cloned_again(self):
+        self.local()
+        self.place().mkdir(parents=True)
+        _git(self.place(), 'init', '-q')  # a .git without a commit, as a clone killed at its timeout leaves
+        done = setup.set_up('default', 'garden')
+        self.assertEqual(done['state'], 'ready')
+        self.assertEqual((self.place() / 'README.md').read_text(), 'garden\n')
+        [aside] = self.asides()
+        self.assertTrue((self.place().parent / aside / '.git').is_dir())  # moved, never deleted
+
+    def test_a_folder_that_is_not_a_clone_of_the_repository_is_moved_aside(self):
+        self.local()
+        self.place().mkdir(parents=True)
+        (self.place() / 'notes.txt').write_text('mine\n')
+        self.assertEqual(setup.set_up('default', 'garden')['state'], 'ready')
+        [aside] = self.asides()
+        self.assertEqual((self.place().parent / aside / 'notes.txt').read_text(), 'mine\n')
+        other = self.root / 'other.git'
+        _git(self.root, 'init', '-q', '--bare', str(other))
+        _git(self.place(), 'remote', 'set-url', 'origin', str(other))  # now a clone of another repository
+        setup.reset()
+        self.assertEqual(setup.set_up('default', 'garden')['state'], 'ready')
+        self.assertEqual(len(self.asides()), 2)
+
+    def test_an_empty_folder_is_cloned_into(self):
+        self.local()
+        self.place().mkdir(parents=True)
+        self.assertEqual(setup.set_up('default', 'garden')['state'], 'ready')
+        self.assertEqual(self.asides(), [])
+
+    def test_a_failed_clone_leaves_nothing_behind(self):
+        self.local()
+        tasks.record_project_source('garden', str(self.root / 'nowhere.git'), 'dev')
+        failed = setup.set_up('default', 'garden')
+        self.assertEqual(failed['state'], 'failed')
+        self.assertEqual(list(self.place().parent.iterdir()), [])
+
+    def test_an_ssh_failure_says_so_instead_of_and_the_repository_exists(self):
+        said = setup.git_error("Cloning into '/x/.garden.cloning-1'...\ngit@github.com: Permission denied (publickey).\n"
+                               'fatal: Could not read from remote repository.\n\n'
+                               'Please make sure you have the correct access rights\nand the repository exists.\n')
+        self.assertTrue(said.startswith('git@github.com: Permission denied (publickey). fatal: Could not read from remote '
+                                        'repository.'), said)
+        self.assertIn(setup.SSH_HINT, said)
+        self.assertNotIn('and the repository exists', said)
+        self.assertEqual(setup.git_error("fatal: Remote branch dev not found in upstream origin\n"),
+                         'fatal: Remote branch dev not found in upstream origin')
+        self.assertEqual(setup.git_error(''), '')
+
+    def test_ssh_runs_in_batch_mode_unless_the_person_configured_it(self):
+        self.assertEqual(setup._clone_env(False)['GIT_SSH_COMMAND'], 'ssh -o BatchMode=yes')
+        self.assertNotIn('GIT_SSH_COMMAND', setup._clone_env(True))
+        with patch.dict(os.environ, {'GIT_SSH_COMMAND': 'ssh -i ~/.ssh/work'}):
+            self.assertTrue(setup._Here().ssh_configured())
+
+    def test_one_repository_in_its_several_forms(self):
+        same = ['git@github.com:alexandruleca/garden.git', 'https://github.com/alexandruleca/garden',
+                'ssh://git@github.com/alexandruleca/garden.git/', 'https://user@GitHub.com/alexandruleca/garden.git']
+        self.assertEqual({setup.repository(url) for url in same}, {'github.com/alexandruleca/garden'})
+        self.assertNotEqual(setup.repository('git@github.com:alexandruleca/garden.git'),
+                            setup.repository('git@github.com:someone/garden.git'))
 
 
 if __name__ == '__main__':

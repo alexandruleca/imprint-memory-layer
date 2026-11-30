@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 
@@ -34,8 +35,8 @@ def _addresses(values, text: str) -> list[str]:
     return found[:ASSIGNEES]
 
 
-DISPATCH_OUTCOMES = ('passed', 'returned', 'failed', 'stopped', 'deployed', 'conflict')
-DISPATCH_ROLES = ('work', 'review', 'refine', 'deploy')
+DISPATCH_OUTCOMES = ('passed', 'returned', 'failed', 'stopped', 'deployed', 'conflict', 'handed-back', 'kept')
+DISPATCH_ROLES = ('work', 'review', 'refine', 'deploy', 'shepherd')
 
 
 def comment(task: str, text: str, *, to=(), actor: dict | None = None, workspace: str | None = None,
@@ -123,10 +124,10 @@ def _inbox_item(event: dict, state: dict) -> dict:
             'at': event['recorded_at']}
 
 
-def _unread(reader: str, wanted, mark: bool, workspace: str | None) -> list[dict]:
-    """The newest ``INBOX`` comments ``wanted(event, state, view)`` picks that
-    ``reader`` has not read and did not write, oldest first; ``mark`` marks
-    them read."""
+def _unread(reader: str, wanted, mark: bool, workspace: str | None, limit: int | None = INBOX) -> list[dict]:
+    """The newest ``limit`` comments (all with None) ``wanted(event, state,
+    view)`` picks that ``reader`` has not read and did not write, oldest
+    first; ``mark`` marks them read."""
     with _reading(workspace) as conn:
         if conn is None:
             return []
@@ -134,7 +135,8 @@ def _unread(reader: str, wanted, mark: bool, workspace: str | None) -> list[dict
         read = {row['key'] for row in conn.execute('SELECT key FROM seen WHERE session = ?', (reader,))}
         found = [_inbox_item(event, state) for event, state in _comment_rows(conn, view)
                  if event.get('session') != reader and f"read:{event['id']}" not in read and wanted(event, state, view)]
-    found = found[-INBOX:]
+    if limit is not None:
+        found = found[-limit:]
     if mark and found:
         take_unseen(reader, [f"read:{item['id']}" for item in found], workspace=workspace)
     return found
@@ -150,13 +152,31 @@ def inbox(session: str, *, name: str | None = None, client: str | None = None, d
     return _unread(session, addressed, mark, workspace)
 
 
+ENDED = ('done', 'cancelled')
+
+
+def _for_user(event: dict, state: dict, view: _View) -> bool:
+    return event['actor'] in ('agent', 'system') and 'user' in event['data'].get('to', []) \
+        and state['status'] not in ENDED
+
+
 def user_inbox(*, mark: bool = True, workspace: str | None = None) -> list[dict]:
-    """Unread comments agents, or Imprint itself (the Dispatcher, ADR 0220),
-    addressed to the user, oldest first."""
-    return _unread('user', lambda event, state, view: event['actor'] in ('agent', 'system')
-                   and 'user' in event['data'].get('to', []), mark, workspace)
+    """Every unread comment agents, or Imprint itself (the Dispatcher, ADR
+    0220), addressed to the user on a Task still open, oldest first. A Done
+    or Cancelled Task's comments wait for no one (ADR 0265), and none is left
+    out for being old: each one read is gone, never replaced by an older one."""
+    return _unread('user', _for_user, mark, workspace, limit=None)
 
 
 def mark_user_read(ids: list[str], workspace: str | None = None) -> int:
     """Mark these comments to the user read; returns how many were unread."""
     return len(take_unseen('user', [f'read:{i}' for i in ids if isinstance(i, str) and i], workspace=workspace))
+
+
+def read_task_for_user(conn: sqlite3.Connection, uid: str) -> int:
+    """Within a write, mark every comment to the user on one Task read
+    (Ready for pickup, ADR 0266); returns how many were unread."""
+    rows = conn.execute("SELECT id, data FROM events WHERE task = ? AND kind = 'comment'", (uid,)).fetchall()
+    keys = [f"read:{row['id']}" for row in rows if 'user' in (json.loads(row['data']).get('to') or [])]
+    return sum(conn.execute("INSERT OR IGNORE INTO seen (session, key) VALUES ('user', ?)", (key,)).rowcount
+               for key in keys)

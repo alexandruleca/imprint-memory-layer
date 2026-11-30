@@ -175,14 +175,14 @@ async def dispatch_switch(request: Request):
     from .dispatch import status
     try:
         body = await _body(request)
-        given = [key for key in ('on', 'refine') if key in body]
+        given = [key for key in ('on', 'refine', 'keep') if key in body]
         if any(not isinstance(body[key], bool) for key in given):
-            raise ValueError('on and refine are true or false')
+            raise ValueError('on, refine and keep are true or false')
         roles = body.get('roles')
         if roles is not None and (not isinstance(roles, list) or not all(isinstance(r, str) for r in roles)):
             raise ValueError('roles is a list of role names')
         if not given and roles is None:
-            raise ValueError('give roles, on or refine')
+            raise ValueError('give roles, on, refine or keep')
         workspace = config.get_active_workspace()
         if roles is not None:
             status.set_roles(workspace, roles)
@@ -190,6 +190,8 @@ async def dispatch_switch(request: Request):
             status.switch(workspace, body['on'])
         if 'refine' in body:
             status.switch_refining(workspace, body['refine'])  # Backlog refinement (ADR 0230)
+        if 'keep' in body:
+            tasks.set_keep_to_device(body['keep'], workspace=workspace)  # this device keeps to itself (ADR 0272)
         return status.status(workspace, projects=False)
     except (ValueError, LookupError, OSError) as error:
         return _refused(error)
@@ -242,9 +244,10 @@ def delete(task_id: str):
 @router.post("/{task_id}/{action}")
 async def change(task_id: str, action: str, request: Request):
     """move, edit, append, comment, tags, assignees, link, block, unblock,
-    release or dispatch (a Feature, ADR 0258), as the user."""
+    release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
+    0258), as the user."""
     try:
-        body = await _body(request) if action not in ('unblock', 'release') else {}
+        body = await _body(request) if action not in ('unblock', 'release', 'pickup') else {}
         if action == 'move':
             position = body.get('position')
             state = tasks.move(task_id, tasks.status_ref(str(body.get('status') or '')),
@@ -275,6 +278,9 @@ async def change(task_id: str, action: str, request: Request):
             state = tasks.unblock(task_id)
         elif action == 'release':
             state = tasks.release(task_id)
+        elif action == 'pickup':
+            done = tasks.ready_for_pickup(task_id)
+            return {'task': done['task'], 'read': done['read']}
         elif action == 'dispatch':
             state = tasks.dispatch_feature(task_id, body.get('on'))
         else:

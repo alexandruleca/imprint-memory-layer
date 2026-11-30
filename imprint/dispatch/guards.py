@@ -6,7 +6,8 @@
   person (ADR 0228);
 - a Task whose Dispatched sessions fail twice, for reasons of the Task's
   own, goes to the person, as does one returned by
-  ``dispatch.review_rounds`` reviews (ADR 0255);
+  ``dispatch.review_rounds`` reviews (ADR 0255); each count starts again
+  when the person hands the Task back (ADR 0266);
 - a Task Dispatched work fed, one a Dispatched session made or moved
   while working a follow-up of the person's work (Generation 2), is never
   worked on or reviewed until the person moves or edits it, so dispatched
@@ -78,18 +79,71 @@ def failures_in_a_row() -> int:
     return count
 
 
+def _handed_back(event: dict) -> bool:
+    """The person taken off a Task by themselves, or by Imprint on a Shepherd's verdict (ADR 0271)."""
+    return event['kind'] == 'assigned' and 'user' in (event['data'].get('remove') or []) and (
+        event['actor'] == 'user' or (event['actor'] == 'system' and event['data'].get('by') == 'shepherd'))
+
+
+def handed_back_at(history: list[dict]) -> float:
+    """When the person last took themselves off the Task, by Ready for
+    pickup or by hand, or the Shepherd handed it back: what the Dispatcher
+    counted before that handed the Task to them, and is settled (ADRs 0266,
+    0271). 0 when it never was."""
+    return max((event['recorded_at'] for event in history if _handed_back(event)), default=0.0)
+
+
+# How often the Shepherd hands one Task back before it stays with the person (ADR 0271).
+SHEPHERD_HANDBACKS = 2
+# The note after_review leaves when the review-round limit hands a Task to the person.
+ROUNDS_HANDOFF = 'Dispatched reviews sent this Task back'
+
+
+def shepherd_handbacks(history: list[dict]) -> int:
+    return sum(1 for event in history if _handed_back(event) and event['actor'] == 'system')
+
+
+def awaits_shepherd(state: dict, workspace: str | None) -> bool:
+    """Whether the Shepherd may judge ``state`` (ADR 0271): Ready, assigned
+    to the person by the review-round limit's latest hand-off, not judged by
+    a Shepherd since, and handed back fewer than ``SHEPHERD_HANDBACKS`` times."""
+    if state['status'] != 'ready' or 'user' not in state['assignees'] or state.get('kind') == 'feature':
+        return False
+    try:
+        history = tasks.history(state['id'], workspace=workspace)
+    except LookupError:
+        return False
+    if shepherd_handbacks(history) >= SHEPHERD_HANDBACKS:
+        return False
+    handoff = judged = 0.0
+    for event in history:
+        if event['kind'] != 'comment' or event['actor'] != 'system':
+            continue
+        tag = event['data'].get('dispatch')
+        if ROUNDS_HANDOFF in (event['data'].get('text') or '') and not tag:
+            handoff = event['recorded_at']
+        elif isinstance(tag, dict) and tag.get('role') == 'shepherd':
+            judged = event['recorded_at']
+    return handoff > 0 and judged < handoff
+
+
 def run_ends(task: str, workspace: str) -> dict[str, dict]:
-    """How each Dispatched run on ``task`` ended, by run id, on every paired
-    device: the tags on Imprint's notes at the runs' ends in the Task's
-    synced history, and this device's own runs (some may predate the tags),
-    each run once (ADR 0234). Only Imprint's own notes count."""
-    ends = {r['id']: {'role': r['role'], 'outcome': r['outcome'], 'started': bool(r['pid']), 'counted': True}
-            for r in store.runs_of(task) if r['ended_at'] is not None and r['workspace'] == workspace}
+    """How each Dispatched run on ``task`` ended since the person last
+    handed it back (ADR 0266), by run id, on every paired device: the tags
+    on Imprint's notes at the runs' ends in the Task's synced history, and
+    this device's own runs (some may predate the tags), each run once (ADR
+    0234). Only Imprint's own notes count."""
     try:
         history = tasks.history(task, workspace=workspace)
     except LookupError:
-        return ends
+        history = []
+    since = handed_back_at(history)
+    ends = {r['id']: {'role': r['role'], 'outcome': r['outcome'], 'started': bool(r['pid']), 'counted': True}
+            for r in store.runs_of(task)
+            if r['ended_at'] is not None and r['ended_at'] > since and r['workspace'] == workspace}
     for event in history:
+        if event['recorded_at'] <= since:
+            continue
         tag = event['data'].get('dispatch') if event['kind'] == 'comment' and event['actor'] == 'system' else None
         if isinstance(tag, dict) and isinstance(tag.get('run'), str):
             ends[tag['run']] = {'role': tag.get('role'), 'outcome': tag.get('outcome'),
@@ -114,8 +168,8 @@ def after_failure(run: dict) -> None:
         return
     tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'])
     tasks.comment(run['task'], f'Dispatched sessions failed on this Task {failed} times, so the Dispatcher leaves it '
-                  'to you: their comments above say where each stopped. Unassign yourself to let agents take it again.',
-                  to=['user'], actor=SYSTEM, workspace=run['workspace'])
+                  'to you: their comments above say where each stopped. Mark it ready for pickup, or unassign '
+                  'yourself, to let agents take it again.', to=['user'], actor=SYSTEM, workspace=run['workspace'])
 
 
 def switch_off_after_failures(run: dict) -> bool:
@@ -183,8 +237,54 @@ def recorded_base(task: str, workspace: str | None) -> str | None:
     return None
 
 
+# The branches a project's work goes into, whatever the repository calls its
+# integration branch; a Task's own branch is never one (ADR 0268).
+MAINLINES = ('dev', 'develop', 'main', 'master', 'trunk')
+TASK_BRANCH = 'task/'
+
+
+def is_task_branch(branch: str | None) -> bool:
+    return bool(branch) and branch.startswith(TASK_BRANCH)
+
+
+def _local_branch(path: str, name: str) -> bool:
+    from . import git
+    return git.result(path, 'rev-parse', '--verify', '--quiet', f'refs/heads/{name}')[0] == 0
+
+
+def project_base(folder: dict, workspace: str | None) -> str:
+    """The branch a new Task branch starts from (ADR 0268): the branch
+    checked out in the project's folder when it is a mainline; else the
+    project's base as the Board records it, the remote's default branch, or
+    the first mainline, whichever this repository has as a local branch;
+    else the checked-out branch, unless it is a Task's own. A detached HEAD
+    gives its commit. ValueError when only a Task branch is there."""
+    from . import git
+    path, checked = folder['path'], folder.get('branch')
+    if checked in MAINLINES:
+        return checked
+    candidates = []
+    source = tasks.project_source(folder['project'], workspace=workspace) if folder.get('project') else None
+    if source:
+        candidates.append(source['base'])
+    default = git.default_branch(path, (checked and git.upstream_remote(path, checked)) or 'origin')
+    if default:
+        candidates.append(default)
+    for name in dict.fromkeys([*candidates, *MAINLINES]):
+        if not is_task_branch(name) and _local_branch(path, name):
+            return name
+    if checked is None:
+        return folder['commit']
+    if not is_task_branch(checked):
+        return checked
+    raise ValueError(f"{folder.get('project') or path}: its folder {path} is on {checked}, a Task's branch, and it has "
+                     f"no main branch ({', '.join(MAINLINES)}) to start new work from: check one out there")
+
+
 def task_base(state: dict, folder: dict, workspace: str | None) -> str:
-    return recorded_base(state['id'], workspace) or folder.get('branch') or folder['commit']
+    """The base of a Task's branch: the one its first dispatch made it from,
+    or for a new one the project's base (``project_base``)."""
+    return recorded_base(state['id'], workspace) or project_base(folder, workspace)
 
 
 def blocker_commits(state: dict, workspace: str | None) -> dict[str, str]:
@@ -322,5 +422,6 @@ def after_review(run: dict, outcome: str) -> None:
     if 'user' not in state['assignees']:
         tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'])
         tasks.comment(run['task'], f'Dispatched reviews sent this Task back {returned} times, so the Dispatcher leaves '
-                      'it to you: the reviews above say what they found. Unassign yourself to let agents take it again.',
+                      'it to you: the reviews above say what they found. Mark it ready for pickup, or unassign yourself, '
+                      'to let agents take it again.',
                       to=['user'], actor=SYSTEM, workspace=run['workspace'])

@@ -415,16 +415,35 @@ class WaitTests(DataCase):
         # A record whose hook does not look: the answer waits, nothing claims delivery.
         self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'allow'}, settle=0.3), {'state': 'sent'})
         self.assertTrue(answer_path.exists())
+        token = json.loads(answer_path.read_text())['token']
         os.rename(answer_path, taken)  # what the hook does as it takes it
         path.unlink()
-        self.assertEqual(pp._delivery(path), 'delivered')
+        self.assertEqual(pp._delivery(path, token=token), 'delivered')
         self.assertFalse(taken.exists())
         # The hook ended without it: its answer is gone and the API reports the prompt closed.
         pp._write(path, record)
-        pp._write(answer_path, {'decision': 'allow'})
+        pp._write(answer_path, {'decision': 'allow', 'token': 'deadbeefdeadbeef'})
         path.unlink()
-        self.assertEqual(pp._delivery(path), 'closed')
+        self.assertEqual(pp._delivery(path, token='deadbeefdeadbeef'), 'closed')
         self.assertEqual(list(pp.folder(self.data).iterdir()), [])
+
+    def test_a_second_answer_after_the_hook_took_the_first_is_refused(self):
+        # Two tabs: the hook takes Deny, then Allow must not steal Deny's acknowledgement.
+        record = pp.describe(bash_payload(self.transcript))
+        path = pp.folder(self.data) / f"{record['id']}.json"
+        pp._write(path, record)
+        answer_path, taken = pp._answer_paths(path)
+        self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'deny'}, settle=0), {'state': 'sent'})
+        deny = json.loads(answer_path.read_text())
+        os.rename(answer_path, taken)
+        # Before the answered marker: the submission path is free, but the taken file is not.
+        with self.assertRaises(LookupError) as raised:
+            pp.answer(self.data, record['id'], {'decision': 'allow'}, settle=1)
+        self.assertEqual(str(raised.exception), pp.ALREADY)
+        self.assertTrue(taken.exists())
+        self.assertEqual(json.loads(taken.read_text())['token'], deny['token'])
+        self.assertEqual(pp._delivery(path, token=deny['token']), 'delivered')
+        self.assertFalse(taken.exists())
 
     def test_answers_left_without_their_prompt_are_removed_once_old(self):
         folder = pp.folder(self.data)

@@ -1,7 +1,11 @@
 name: CI
 
+# The full matrix runs for dev, main and pull requests into them. Any other
+# branch, such as a Task's (ADR 0238), gets the quick test in branch-tests.yml
+# (ADR 0273).
 on:
   push:
+    branches: [main, dev]
   pull_request:
     branches: [main, dev]
   workflow_dispatch:

@@ -30,14 +30,16 @@ def _lease(conn: sqlite3.Connection, claim: str, now: float, pid: int | None, de
 
 
 def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None = None,
-          workspace: str | None = None) -> dict:
+          workspace: str | None = None, for_person: bool = False) -> dict:
     """Claim a Task for an agent session: ``{'task': state, 'token': token}``.
 
     The token proves the claim is this agent's: presented by a resumed
     conversation or a restarted server, it takes the claim back. A Task held
     by a live session is refused; a Stale one is taken over. Claiming moves a
     Backlog or Ready Task to In progress. Claiming a Task this session holds
-    returns it with no token."""
+    returns it with no token. ``for_person`` is the Dispatcher's Shepherd
+    judging a Task assigned to the person (ADR 0271), the one claim an agent
+    may hold on one; no tool offers it."""
     actor = _actor(actor)
     if actor['kind'] != 'agent':
         raise PermissionError('Agents claim tasks; assign it to "user" to take it on yourself')
@@ -50,9 +52,11 @@ def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None =
                              f"tasks(action=\"next\", feature=\"{state['id']}\")")
         if state['status'] in ('done', 'cancelled'):
             raise ValueError(f"{state['id']} is {state['status'].title()}: move it back before claiming it")
-        if 'user' in state['assignees']:
-            raise PermissionError(f"{state['id']} is assigned to the user: agents comment on it but do not claim it")
         holder, replaces = state['holder'], None
+        # The Shepherd's session takes over the claim the Dispatcher made for it with its token (ADR 0271).
+        taking_back = bool(holder and token and _hash(token) == holder.get('token_hash'))
+        if 'user' in state['assignees'] and not (for_person or taking_back):
+            raise PermissionError(f"{state['id']} is assigned to the user: agents comment on it but do not claim it")
         if holder:
             if holder['session'] == actor['session']:
                 return {'task': view.public(state), 'token': None}
