@@ -5,10 +5,11 @@ from . import config
 
 
 @contextmanager
-def owner():
+def owner(name='sync-pairs.lock'):
+    """``name``: the lock file; the live links (ADR 0251) have one of their own."""
     directory = config.get_data_dir()
     directory.mkdir(parents=True, exist_ok=True)
-    with open(directory / 'sync-pairs.lock', 'a+b') as file:
+    with open(directory / name, 'a+b') as file:
         # Windows byte-range locks also deny reads of that byte by another
         # opener. Inspect the size without reading a currently locked byte.
         if os.fstat(file.fileno()).st_size == 0:
