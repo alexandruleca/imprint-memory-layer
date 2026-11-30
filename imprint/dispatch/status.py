@@ -38,7 +38,7 @@ def switch_refining(workspace: str, on: bool) -> bool:
 
 def _deploys(workspace: str) -> tuple[list[dict], list[dict]]:
     """The Tasks deploy would take next (ADR 0239), as the strip lists them,
-    and those it leaves until their Blockers land (ADR 0279): a wait, not
+    and those it leaves until their Blockers land (ADR 0282): a wait, not
     a failure or a refusal."""
     from . import deploy
     ready, held_back = deploy.lined_up(workspace)
@@ -85,7 +85,7 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
                            *(loop.handbacks(workspace) if 'shepherd' in roles else []),
                            *(loop.refinements(workspace) if 'refine' in shown else []),
                            *(deploys if 'deploy' in roles else [])]][:5],
-        # Reviewed Tasks Deploy or the Shepherd leaves until their Blockers land (ADR 0279).
+        # Reviewed Tasks Deploy or the Shepherd leaves until their Blockers land (ADR 0282).
         'waiting': waiting,
         'devices': [{**d, 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)
                     if d['on'] and d['device'] != here],

@@ -1,5 +1,5 @@
 ---
-title: ADR 0281 — Deploy waits for a Task's Blockers to land
+title: ADR 0282 — Deploy waits for a Task's Blockers to land
 description: Deploy and the Shepherd's merge leave a reviewed Task until every Blocker has landed by ADR 0254's rule, checked against the branch the merge goes into; the Task waits with no run, comment or failure, and the Dispatcher's status says what it waits for.
 ---
 

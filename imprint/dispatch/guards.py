@@ -2,8 +2,8 @@
 
 - ``dispatch.daily_limit`` sessions start a day on this device;
 - after ``dispatch.failure_limit`` failures in a row, sessions that failed
-  to start included, the Dispatcher switches itself off and tells the
-  person (ADR 0228); a failed deploy is no session and does not count
+  to start counted once per Task, the Dispatcher switches itself off and
+  tells the person (ADR 0228 as amended); a failed deploy does not count
   (ADR 0274);
 - a Task whose Dispatched sessions fail twice, for reasons of the Task's
   own, goes to the person, as does one returned by
@@ -69,17 +69,21 @@ def held() -> str | None:
 def failures_in_a_row() -> int:
     """Failed runs since the last success, counting only runs started after
     the Dispatcher was last switched on; stopped and refused runs do not
-    count, and a deploy, which starts no session, neither counts nor ends
-    the row (ADR 0274)."""
+    count. A failed start counts once per Task in that row. A deploy
+    neither counts nor ends the row (ADR 0274)."""
     since = store.last_switched_on()
     count = 0
+    failed_starts = set()
     for run in store.recent(100):
         if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused') or run['role'] == 'deploy':
             continue
         if run['started_at'] < since or run['outcome'] != 'failed':
             break
-        count += 1
-    return count
+        if run['pid'] is None:
+            failed_starts.add((run['workspace'], run['task']))
+        else:
+            count += 1
+    return count + len(failed_starts)
 
 
 def _handed_back(event: dict) -> bool:
@@ -159,11 +163,34 @@ def run_ends(task: str, workspace: str) -> dict[str, dict]:
     return ends
 
 
+def _after_failed_start(run: dict) -> None:
+    """Park a Task after consecutive starts fail with the same reason here."""
+    task, workspace = run['task'], run['workspace']
+    since = handed_back_at(tasks.history(task, workspace=workspace))
+    previous = next((r for r in store.runs_of(task)
+                     if r['workspace'] == workspace and r['role'] != 'deploy'
+                     and r['id'] != run['id'] and r['ended_at'] is not None
+                     and since < r['ended_at'] <= run['ended_at']), None)
+    if not previous or previous['outcome'] != 'failed' or previous['pid'] is not None \
+            or previous['detail'] != run['detail']:
+        return
+    state = tasks.get(task, workspace=workspace)
+    if 'user' in state['assignees'] or state.get('holder') or state['status'] in ('done', 'cancelled'):
+        return
+    tasks.assign(task, add=['user'], actor=SYSTEM, workspace=workspace)
+    tasks.comment(task, f'Two Dispatched starts on this Task failed for the same reason: {run["detail"]}. '
+                  'The Dispatcher leaves it to you. Mark it ready for pickup, or unassign yourself, '
+                  'to let agents take it again.', to=['user'], actor=SYSTEM, workspace=workspace)
+
+
 def after_failure(run: dict) -> None:
-    """A Task whose Dispatched sessions failed twice goes to the person. A
-    session that never started (no client process) says nothing about the
-    Task and is not counted (ADR 0228), nor is one that failed for a reason
-    outside the Task (ADR 0255)."""
+    """Use separate counts for failed starts and for sessions that ran.
+
+    Sessions that ran count only for failures of the Task's own (ADR 0255).
+    """
+    if run.get('pid') is None and (run.get('detail') or '').startswith('could not start: '):
+        _after_failed_start(run)
+        return
     failed = sum(1 for end in run_ends(run['task'], run['workspace']).values()
                  if end['outcome'] == 'failed' and end['started'] and end['counted'])
     if failed < TASK_FAILURES:

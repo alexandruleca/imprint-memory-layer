@@ -21,6 +21,11 @@ suggestions in memory; an answer names options and suggestions by their
 place, so nothing the dashboard sends becomes the tool's input except a
 typed answer to a question.
 
+Cursor CLI's terminal calls use the same store, Deny only (ADR 0277), and so
+do the permission requests and questions of the Cursor sessions Imprint
+hosts over ACP (ADR 0281): there the dashboard server holds the request and
+takes the answer as a hook would.
+
 Stdlib only, Imprint's own included (``redaction`` is): the hook imports it.
 """
 
@@ -196,7 +201,9 @@ def check_answer(record: dict, answer) -> dict:
     a question, ``{"decision": "answer", "answers": [{"options": [0, 2],
     "text": "…"}, …]}``, one per question, options by their place. A Cursor
     call takes only deny and ``{"decision": "terminal"}``, which lets
-    Cursor's own prompt ask at once (ADR 0277)."""
+    Cursor's own prompt ask at once (ADR 0277). A hosted session's request
+    takes the choices its client offered, and its question options or
+    ``{"decision": "skip"}`` (ADR 0281)."""
     if not isinstance(answer, dict):
         raise ValueError('An answer is an object with a decision')
     decision = answer.get('decision')
@@ -204,6 +211,8 @@ def check_answer(record: dict, answer) -> dict:
     if message is not None and not isinstance(message, str):
         raise ValueError('A reason is text')
     message = (message or '').strip()[:ANSWER_CHARS]
+    if record.get('hosted'):  # a session Imprint hosts takes only its client's own choices (ADR 0281)
+        return _check_hosted(record, decision, answer.get('answers'))
     if decision == 'deny':
         return {'decision': 'deny', 'message': message}
     if record.get('terminal_allow'):  # Cursor: Allow is given in its terminal (ADR 0277)
@@ -316,6 +325,14 @@ def _unlink(path: Path) -> bool:
     return True
 
 
+def _expired(record: dict, now: float) -> bool:
+    """Past its time. A hosted session's request has none: it waits as long
+    as its turn, and its session removes it (ADR 0281)."""
+    if record.get('hosted') and record.get('expires_at') is None:
+        return False
+    return (record.get('expires_at') or 0) < now
+
+
 def pending(data_dir, now: float | None = None, alive=None) -> list[dict]:
     """The prompts waiting for an answer, oldest first. A record whose hook
     is gone or past its time is removed (``alive(pid)`` tells, when given),
@@ -341,7 +358,7 @@ def pending(data_dir, now: float | None = None, alive=None) -> list[dict]:
         record = _read(path)
         if record is None:
             continue
-        gone = (record.get('expires_at') or 0) < now or (alive is not None and not alive(record.get('pid')))
+        gone = _expired(record, now) or (alive is not None and not alive(record.get('pid')))
         if gone:
             for stale in (path, *_answer_paths(path)):
                 _unlink(stale)
@@ -382,6 +399,35 @@ def _delivery(path: Path, token: str | None = None) -> str | None:
     return 'closed'
 
 
+def take(path: Path, record: dict) -> dict | None:
+    """The answer waiting beside a prompt's record, taken: renamed to the
+    taken file, which tells the API it was delivered, and returned as kept.
+    None while there is none or it is held open (Windows: looked at again
+    next time); an answer the record cannot take is removed."""
+    answer_path, taken = _answer_paths(path)
+    given = _read(answer_path)
+    if given is None:
+        return None
+    try:
+        kept = check_answer(record, given)
+    except ValueError as error:
+        print(f'Imprint ignored an answer: {error}', file=sys.stderr)
+        _unlink(answer_path)
+        return None
+    try:
+        os.rename(answer_path, taken)
+    except OSError:
+        return None
+    return kept
+
+
+def _mark_answered(path: Path, record: dict) -> None:
+    """Leave word that this prompt was answered from the dashboard: a later
+    answer is told so, and prompts for identical calls see it (``_shared``)."""
+    _write(path.with_name(f"{record['id']}.answered.json"),
+           {k: record.get(k) for k in ('session', 'tool', 'digest', 'created_at')} | {'answered_at': time.time()})
+
+
 def answer(data_dir, prompt_id: str, given, now: float | None = None, settle: float = 3.0) -> dict:
     """Write the dashboard's answer for the hook. ``{"state": "delivered"}``
     once the hook took it within ``settle`` seconds, else ``"sent"``: it is
@@ -395,7 +441,9 @@ def answer(data_dir, prompt_id: str, given, now: float | None = None, settle: fl
     answered = path.with_name(f'{prompt_id}.answered.json')
     record = _read(path)
     now = time.time() if now is None else now
-    if record is None or (record.get('expires_at') or 0) < now:
+    if record is None and answered.exists():  # taken, and its record removed as its waiter ended
+        raise LookupError(ALREADY)
+    if record is None or _expired(record, now):
         raise LookupError(CLOSED)
     # The submission path is free again once the hook renames the first
     # answer; taken and the answered marker keep the first winner until cleanup.
@@ -413,7 +461,8 @@ def answer(data_dir, prompt_id: str, given, now: float | None = None, settle: fl
         if state == 'already':
             raise LookupError(ALREADY)
         if state == 'closed':
-            raise LookupError(CLOSED)
+            # Its waiter leaves this word before it removes the record, when the dashboard's answer won.
+            raise LookupError(ALREADY if answered.exists() else CLOSED)
         if state == 'delivered':
             return {'state': 'delivered'}
         if time.monotonic() >= deadline:
@@ -602,7 +651,7 @@ def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: floa
     record = describe(payload)
     record['expires_at'] = record['created_at'] + wait_seconds
     path = folder(data_dir) / f"{record['id']}.json"
-    answer_path, taken = _answer_paths(path)
+    answer_path = _answer_paths(path)[0]
     settlement = Settlement(payload.get('transcript_path'), payload['tool_name'], payload.get('tool_input'),
                             started=record['created_at'], call=payload.get('tool_use_id'),
                             shared=lambda at: _shared(data_dir, record, at))
@@ -619,23 +668,11 @@ def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: floa
         _write(path, record)
         deadline = time.monotonic() + wait_seconds
         while time.monotonic() < deadline:
-            given = _read(answer_path)
-            if given is not None:
-                try:
-                    kept = check_answer(record, given)
-                except ValueError as error:
-                    print(f'Imprint ignored an answer: {error}', file=sys.stderr)
-                    _unlink(answer_path)
-                else:
-                    try:  # taking it is what tells the API it was delivered
-                        os.rename(answer_path, taken)
-                    except OSError:  # held open on Windows: looked at again next time
-                        pass
-                    else:
-                        # Its call's result is coming: prompts for identical calls must not take it as theirs.
-                        _write(path.with_name(f"{record['id']}.answered.json"),
-                               {k: record[k] for k in ('session', 'tool', 'digest', 'created_at')} | {'answered_at': time.time()})
-                        return output(payload, kept)
+            kept = take(path, record)
+            if kept is not None:
+                # Its call's result is coming: prompts for identical calls must not take it as theirs.
+                _mark_answered(path, record)
+                return output(payload, kept)
             if settlement.settled():
                 return None
             if parent is not None and os.getppid() != parent:
@@ -867,7 +904,7 @@ def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECON
     did not take are removed either way."""
     record = cursor_describe(payload, wait_seconds=wait_seconds)
     path = folder(data_dir) / f"{record['id']}.json"
-    answer_path, taken = _answer_paths(path)
+    answer_path = _answer_paths(path)[0]
     parent = os.getppid() if os.name != 'nt' else None
     handlers = {}
     for name in ('SIGTERM', 'SIGHUP', 'SIGINT'):
@@ -881,20 +918,9 @@ def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECON
         _write(path, record)
         deadline = time.monotonic() + wait_seconds
         while time.monotonic() < deadline:
-            given = _read(answer_path)
-            if given is not None:
-                try:
-                    kept = check_answer(record, given)
-                except ValueError as error:
-                    print(f'Imprint ignored an answer: {error}', file=sys.stderr)
-                    _unlink(answer_path)
-                else:
-                    try:
-                        os.rename(answer_path, taken)
-                    except OSError:  # held open on Windows: looked at again next time
-                        pass
-                    else:
-                        return cursor_output(kept)
+            kept = take(path, record)
+            if kept is not None:
+                return cursor_output(kept)
             if parent is not None and os.getppid() != parent:
                 return None  # Cursor ended
             time.sleep(poll)
@@ -909,3 +935,229 @@ def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECON
                 signal.signal(number, previous)
             except (ValueError, OSError):
                 pass
+
+
+# ── Sessions Imprint hosts over ACP (ADR 0281) ────────────────────────
+#
+# A hosted session (ADR 0278) is its own hook: the dashboard server holds
+# the agent's request, writes its record here and takes the answer as the
+# hooks do, so Live, the conversation panel, Needs you and the orb's count
+# read and answer it as they do Claude Code's, the first answer counting.
+# Its record names the session (``hosted``), offers the client's own
+# choices, and has no expiry: it waits as long as its turn, and the session
+# removes it as the turn or the session ends.
+
+ALWAYS_ONE = "adds it to Cursor's allowlist for every session"
+ALWAYS_MANY = "adds them to Cursor's allowlist for every session"
+CURSOR_CHOICES = {'allow': ('allow_once',), 'allow_always': ('allow_always',), 'deny': ('reject_once', 'reject_always')}
+_NOT_ALLOWED = re.compile(r'Not in allowlist: (.+?)(?: • |\n|$)')
+_QUOTED = re.compile(r'`((?:[^`\\]|\\.)+)`')
+_HOSTED_TOOLS = {'execute': 'Shell', 'read': 'Read', 'fetch': 'Fetch', 'search': 'Web search', 'delete': 'Delete',
+                 'think': 'Question'}
+
+
+def _texts(call: dict) -> list[str]:
+    return [b['content']['text'] for b in call.get('content') or []
+            if isinstance(b, dict) and b.get('type') == 'content' and isinstance(b.get('content'), dict)
+            and isinstance(b['content'].get('text'), str)]
+
+
+def _diffs(call: dict) -> list[str]:
+    return [f"{b.get('path') or ''}\n{b.get('newText') or ''}" for b in call.get('content') or []
+            if isinstance(b, dict) and b.get('type') == 'diff']
+
+
+def _subject(title: str) -> str:
+    """What a call's title names: the command or path between Cursor's
+    backticks (unescaped), else the title after its verb."""
+    found = _QUOTED.search(title)
+    if found:
+        return re.sub(r'\\(.)', r'\1', found.group(1))
+    return title.split(' ', 1)[1].strip() if ' ' in title else title
+
+
+def allowlist_entries(call: dict, options: list[dict]) -> list[str]:
+    """What Cursor writes into its allowlist when Allow always is chosen, as
+    it names the entries (``Shell(echo)``), read from its request: the
+    commands its "Not in allowlist" reason names, the file a write, edit,
+    delete or read is for, the MCP server and tool, a web fetch's domain or
+    a web search's term; a subagent's web request names its own. Empty where
+    the request does not say (Cursor's ``persistAllowlistEntry``, 2026.11.22)."""
+    from urllib.parse import urlsplit
+    kind = call.get('kind')
+    title = str(call.get('title') or '').strip()
+    named = next((str(o.get('name') or '') for o in options if o.get('kind') == 'allow_always'), '').strip()
+    if named.lower().startswith('always allow ') and named != 'Allow always':
+        value = named[len('always allow '):].strip()
+        lowered = title.lower()
+        return [f'WebFetch({value})' if 'fetch' in lowered else f'WebSearch({value})' if 'search' in lowered else value]
+    if kind == 'execute':
+        for text in _texts(call):
+            found = _NOT_ALLOWED.search(text)
+            if found:
+                return [f'Shell({part.strip()})' for part in found.group(1).split(', ') if part.strip()]
+        return []
+    verb = title.split(' ', 1)[0]
+    if kind in ('edit', 'delete') and verb in ('Write', 'Edit', 'Delete') and ' ' in title:
+        return [f'Write({_subject(title)})']
+    if kind == 'read' and verb == 'Read' and ' ' in title:
+        return [f'Read({_subject(title)})']
+    if kind == 'fetch' and title.startswith('Fetch '):
+        url = title[len('Fetch '):].strip()
+        try:
+            host = urlsplit(url if '://' in url else f'https://{url}').hostname
+        except ValueError:
+            host = None
+        return [f'WebFetch({host})'] if host else []
+    if kind == 'search' and title.startswith('Web search: '):
+        return [f"WebSearch({title[len('Web search: '):].strip()})"]
+    if kind == 'other' and ': ' in title and '\n' not in title:
+        server, tool = title.split(': ', 1)
+        return [f'Mcp({server.strip()}:{tool.strip()})']
+    return []
+
+
+def always_label(entries: list[str]) -> str:
+    """Allow always, with what it does to every session."""
+    if not entries:
+        return f'Always allow ({ALWAYS_ONE})'
+    return f"Always allow {', '.join(f'`{e}`' for e in entries)} ({ALWAYS_ONE if len(entries) == 1 else ALWAYS_MANY})"
+
+
+def _hosted_base(where: dict, now: float | None, pid: int | None) -> dict:
+    now = time.time() if now is None else now
+    return {'id': secrets.token_hex(8), 'session': where['session'], 'hosted': where['session'], 'client': where['client'],
+            'project': where.get('project'), 'cwd': where.get('cwd'), 'transcript': None, 'questions': [], 'suggestions': [],
+            'allowlist': [], 'options': [], 'terminal_allow': None, 'pid': os.getpid() if pid is None else pid,
+            'created_at': now, 'expires_at': None}
+
+
+def hosted_permission(where: dict, call: dict, options: list[dict], now: float | None = None,
+                      pid: int | None = None) -> dict:
+    """The record of a hosted session's ``session/request_permission``:
+    ``where`` names the session (``session``, ``client``, ``project``,
+    ``cwd``); the call as its title, reason and change name it, redacted and
+    shortened, and the client's own choices, with what Allow always adds."""
+    title = str(call.get('title') or '').strip()
+    kind = str(call.get('kind') or 'other')
+    texts, diffs = _texts(call), _diffs(call)
+    verb = title.split(' ', 1)[0]
+    if kind == 'edit':
+        tool, subject = (verb if verb in ('Write', 'Edit', 'Delete') else 'Edit'), _subject(title)
+    elif kind in _HOSTED_TOOLS:
+        tool, subject = _HOSTED_TOOLS[kind], _subject(title)
+    else:  # an MCP tool ("server: tool") or anything else: its title, with its input as the preview
+        tool, subject = (f'MCP {title}' if ': ' in title else title or 'A tool call'), ''
+    if kind in _HOSTED_TOOLS or kind == 'edit':
+        preview = '\n\n'.join(diffs) if diffs else subject   # a change names its file first
+        description = ' '.join(texts) or None
+    else:
+        preview, description = '\n'.join(texts + diffs), None
+    chosen = [o for o in options if isinstance(o, dict) and isinstance(o.get('optionId'), str)]
+    kinds = {o.get('kind') for o in chosen}
+    entries = allowlist_entries(call, chosen) if 'allow_always' in kinds else []
+    record = _hosted_base(where, now, pid)
+    record.update({
+        'tool': _short(tool, 120), 'kind': 'permission', 'description': _short(description) if description else None,
+        'preview': _short(preview, PREVIEW_CHARS),
+        'suggestions': [_short(always_label(entries), 400)] if 'allow_always' in kinds else [],
+        'allowlist': [_short(e, 300) for e in entries],
+        'options': [{'name': _short(o.get('name') or o['optionId'], 120), 'kind': str(o.get('kind') or '')} for o in chosen],
+        'digest': _digest({'title': title, 'kind': kind, 'content': texts + diffs}),
+    })
+    return record
+
+
+def hosted_question(where: dict, params: dict, now: float | None = None, pid: int | None = None) -> dict:
+    """The record of a hosted session's question (Cursor's
+    ``cursor/ask_question``): each question's prompt, whether several
+    options may be chosen, and its options, shown as Claude Code's are."""
+    questions = []
+    for item in params.get('questions') or []:
+        if not isinstance(item, dict) or not isinstance(item.get('prompt'), str):
+            continue
+        options = [o for o in item.get('options') or [] if isinstance(o, dict) and isinstance(o.get('label'), str)]
+        questions.append({'question': _short(item['prompt']), 'header': '', 'multi': bool(item.get('allowMultiple')),
+                          'options': [{'label': _short(o['label'], 120), 'description': ''} for o in options]})
+    title = params.get('title') if isinstance(params.get('title'), str) else ''
+    record = _hosted_base(where, now, pid)
+    record.update({'tool': 'Question', 'kind': 'question', 'description': _short(title) if title.strip() else None,
+                   'preview': '', 'questions': questions,
+                   'digest': _digest({'title': title, 'questions': [q['question'] for q in questions]})})
+    return record
+
+
+def _check_hosted(record: dict, decision, answers) -> dict:
+    """A hosted session's answer: one of its client's choices for a
+    permission request; for a question, its options or Skip, never typed
+    text, which the answer to ``cursor/ask_question`` cannot carry."""
+    if record.get('kind') == 'question':
+        if decision == 'skip':
+            return {'decision': 'skip'}
+        if decision != 'answer':
+            raise ValueError('Choose its options, or skip its questions')
+        questions = record.get('questions') or []
+        if not isinstance(answers, list) or len(answers) != len(questions):
+            raise ValueError(f'Answer each of the {len(questions)} questions, or skip them')
+        kept = []
+        for number, (given, question) in enumerate(zip(answers, questions), 1):
+            given = given if isinstance(given, dict) else {}
+            options = given.get('options') or []
+            if given.get('text'):
+                raise ValueError(f'Question {number}: Cursor takes only its options, not a typed answer')
+            if not isinstance(options, list) or not all(isinstance(o, int) and not isinstance(o, bool) for o in options):
+                raise ValueError(f'Question {number}: options are their places')
+            options = sorted(set(options))
+            if any(o < 0 or o >= len(question['options']) for o in options):
+                raise ValueError(f'Question {number} has no such option')
+            if question['options'] and not options:
+                raise ValueError(f'Question {number}: choose an option, or skip the questions')
+            if not question.get('multi') and len(options) > 1:
+                raise ValueError(f'Question {number} takes one answer')
+            kept.append({'options': options, 'text': ''})
+        return {'decision': 'answer', 'answers': kept}
+    offered = {o.get('kind') for o in record.get('options') or []}
+    if decision in CURSOR_CHOICES and offered & set(CURSOR_CHOICES[decision]):
+        return {'decision': decision}
+    names = ', '.join(o.get('name') or '' for o in record.get('options') or []) or 'none'
+    raise ValueError(f'Choose one of the answers it offers: {names}')
+
+
+def hold(data_dir, record: dict) -> Path:
+    """Write a hosted request's record where every reader finds it."""
+    path = folder(data_dir) / f"{record['id']}.json"
+    _write(path, record)
+    return path
+
+
+def release(data_dir, record: dict, answered: bool = False) -> None:
+    """A hosted request is over: its record and any answer it did not take
+    go; a taken answer stays for the API to see. ``answered`` leaves word
+    that the dashboard answered it, so a later answer is told so."""
+    path = folder(data_dir) / f"{record['id']}.json"
+    if answered:
+        _mark_answered(path, record)
+    for stale in (path, _answer_paths(path)[0]):
+        _unlink(stale)
+
+
+def drop_hosted(data_dir, running) -> list[str]:
+    """Remove the records of hosted requests whose session no longer runs
+    here (a server that ended without ending them), with their answers."""
+    running = set(running)
+    dropped = []
+    try:
+        paths = list(folder(data_dir).glob('*.json'))
+    except OSError:
+        return dropped
+    for path in paths:
+        stem, _, suffix = path.name.partition('.')
+        if suffix != 'json' or not _ID.fullmatch(stem):
+            continue
+        record = _read(path)
+        if record is None or not record.get('hosted') or record['hosted'] in running:
+            continue
+        for stale in (path, *_answer_paths(path)):
+            _unlink(stale)
+        dropped.append(stem)
+    return dropped
