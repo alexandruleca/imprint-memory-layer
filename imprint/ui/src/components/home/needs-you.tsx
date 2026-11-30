@@ -3,13 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Bot, ChevronDown, CircleHelp, Clock, Eye, Hand, MessageSquare, UserRound, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, CircleHelp, Clock, Eye, Forward, Hand, MessageSquare, UserRound, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Timestamp } from "@/components/timestamp";
 import { useNow } from "@/components/home/activity";
-import { dismissNeedsYou, dismissNeedsYouRows, getNeedsYou, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
+import { dismissNeedsYou, dismissNeedsYouRows, getNeedsYou, readyForPickup, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
 import { PromptAnswer } from "@/components/agents/prompt-answer";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
@@ -73,6 +73,13 @@ export function groupNeedsYou(rows: NeedsYouRow[]): NeedsYouEntry[] {
   return entries.sort((a, b) => blocked(a) - blocked(b) || (b.since ?? 0) - (a.since ?? 0));
 }
 
+/** The reasons Ready for pickup ends (ADR 0266); a Task in Review that no device reviews still waits. */
+const PICKUP_CLEARS: Kind[] = ["comment", "assigned", "fed", "stale"];
+/** Whether an entry can be handed back to agents from the list: a Task of the workspace on show, waiting for a reason pickup ends. */
+export function canPickUp(entry: NeedsYouEntry, here: string | null): boolean {
+  return !!entry.task && (!here || entry.workspace === here) && entry.kinds.some((k) => PICKUP_CLEARS.includes(k));
+}
+
 /** Open a Task where the person works on it: the desktop app's Agents window, else the Board on this page. */
 export function useOpenTask() {
   const router = useRouter();
@@ -112,7 +119,24 @@ export function useNeedsYou() {
     }
   }
 
-  return { ready, rows, entries: groupNeedsYou(rows), here: list.data?.workspace ?? null, dismiss, refresh: list.refresh };
+  /** Ready for pickup (ADR 0266): the Task goes back to agents, and what it waited for the person for ends. */
+  async function pickup(entry: NeedsYouEntry) {
+    if (!entry.task) return;
+    const ids = entry.rows.filter((row) => PICKUP_CLEARS.includes(row.kind)).map((row) => row.id);
+    setGone((before) => new Set([...before, ...ids]));
+    try {
+      const { task } = await readyForPickup(entry.task);
+      toast.success(`${task.id} is ready for pickup`, {
+        description: task.status === "review" ? "It stays in Review for an agent to review." : "Agents can take it again.",
+      });
+      void list.refresh();
+    } catch (e) {
+      setGone((before) => { const after = new Set(before); ids.forEach((id) => after.delete(id)); return after; });
+      toast.error("Not handed back", { description: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  return { ready, rows, entries: groupNeedsYou(rows), here: list.data?.workspace ?? null, dismiss, pickup, refresh: list.refresh };
 }
 
 /** How many entries hold each reason, for the filters and the preview's summary. */
@@ -120,12 +144,14 @@ export function kindCounts(entries: NeedsYouEntry[]): { kind: Kind; count: numbe
   return KIND_ORDER.map((kind) => ({ kind, count: entries.filter((e) => e.kinds.includes(kind)).length })).filter((k) => k.count > 0);
 }
 
-/** One entry: its Task, its newest reason, the others behind "+N more", and one dismissal for all of them. */
-export function NeedsYouItem({ entry, here, now, showProject, dense = false, onOpen, onDismiss, onAnswered }: {
+/** One entry: its Task, its newest reason, the others behind "+N more", one dismissal for all of them, and Ready for pickup. */
+export function NeedsYouItem({ entry, here, now, showProject, dense = false, onOpen, onDismiss, onPickup, onAnswered }: {
   entry: NeedsYouEntry; here: string | null; now: Date; showProject: boolean;
   /** One line, its reason cut short after the title: the previews on Home and the Board. */
   dense?: boolean;
   onOpen: (task: string | null) => void; onDismiss: (rows: NeedsYouRow[]) => void;
+  /** Hand the Task back to agents (ADR 0266); without it the entry offers no pickup. */
+  onPickup?: (entry: NeedsYouEntry) => void;
   /** After a prompt is answered here (ADR 0249). */
   onAnswered?: () => void;
 }) {
@@ -189,6 +215,12 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
         )}
       </div>
       {entry.since !== null && <Timestamp seconds={entry.since} now={now} className="mt-0.5 shrink-0 text-xs text-muted-foreground tabular-nums" />}
+      {onPickup && canPickUp(entry, here) && (
+        <Button variant="ghost" size="icon-xs" aria-label={`Ready for pickup: ${entry.title}`}
+          title="Ready for pickup: hand it back to agents and clear what it waits on you for" onClick={() => onPickup(entry)}>
+          <Forward aria-hidden />
+        </Button>
+      )}
       <Button variant="ghost" size="icon-xs" aria-label={count > 1 ? `Dismiss all ${count}: ${entry.title}` : `Dismiss: ${entry.title}`}
         title={count > 1 ? `Dismiss all ${count}` : "Dismiss"} onClick={() => onDismiss(entry.rows)}>
         <X aria-hidden />
@@ -217,7 +249,7 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
   /** How many entries show here. */
   limit?: number;
 }) {
-  const { ready, entries, here, dismiss, refresh } = useNeedsYou();
+  const { ready, entries, here, dismiss, pickup, refresh } = useNeedsYou();
   const navigate = useOpenTask();
   const router = useRouter();
   const openTask = (id: string | null) => (id && onOpen ? onOpen(id) : navigate(id));
@@ -275,7 +307,8 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
             <ul className="divide-y divide-border overflow-hidden rounded-lg border bg-card" aria-label="What needs you">
               {shown.map((entry) => (
                 <NeedsYouItem key={entry.key} entry={entry} here={here} now={now} showProject={projects.size > 1} dense
-                  onOpen={openTask} onDismiss={(rows) => void dismiss(rows)} onAnswered={() => void refresh()} />
+                  onOpen={openTask} onDismiss={(rows) => void dismiss(rows)} onPickup={(e) => void pickup(e)}
+                  onAnswered={() => void refresh()} />
               ))}
             </ul>
           )}

@@ -8,10 +8,13 @@ Tasks whose work is on another device, Blockers whose commits have yet to
 reach the base, a Dispatcher that switched itself
 off, and agents waiting for the person's answer on the Agents page.
 
-A row stays until its reason ends or the person dismisses it. Dismissing
-a comment marks it read; dismissing any other row records a read mark for
-that row's version, so it reaches paired devices (``merge.py`` exchanges
-the user's ``read:`` marks) and the row comes back when the Task changes.
+A row stays until its reason ends or the person dismisses it, and nothing
+of a Done or Cancelled Task waits (ADR 0265). Dismissing a comment marks it
+read; dismissing any other row records a read mark for the version of its
+reason (since the person was assigned, since it reached Review, the Stale
+claim), so it reaches paired devices (``merge.py`` exchanges the user's
+``read:`` marks) and the row comes back only when that reason starts again,
+not on any other change to its Task.
 """
 
 from __future__ import annotations
@@ -55,9 +58,22 @@ def _reviewed_somewhere(workspace: str) -> bool:
     return any(d['on'] and 'review' in (d.get('roles') or []) for d in tasks.dispatching(workspace))
 
 
-def _versioned(kind: str, state: dict) -> str:
-    """A row's key for one version of its Task: a dismissed row returns once the Task changes."""
-    return f"{kind}:{state['id']}:{state['updated_at']:.3f}"
+def _versioned(kind: str, state: dict, version=None) -> str:
+    """A row's key for one version of its reason, by default the Task's
+    arrival in its status: a dismissed row returns when its reason starts
+    again, not when a comment, a claim or a synced event changes the Task
+    (ADR 0265)."""
+    version = state['status_at'] if version is None else version
+    return f"{kind}:{state['id']}:{version:.3f}" if isinstance(version, float) else f"{kind}:{state['id']}:{version}"
+
+
+def _assigned_at(state: dict, workspace: str) -> float:
+    """When the person was last assigned this Task: the version of its row."""
+    since = state['created_at']
+    for event in tasks.history(state['id'], workspace=workspace):
+        if event['kind'] == 'assigned' and 'user' in (event['data'].get('add') or []):
+            since = event['recorded_at']
+    return since
 
 
 def _task_rows(workspace: str) -> list[dict]:
@@ -67,8 +83,9 @@ def _task_rows(workspace: str) -> list[dict]:
     found = []
     for state in open_states:
         if 'user' in state['assignees']:
-            found.append(_row('assigned', _versioned('assigned', state), state['id'], state['title'],
-                              'Assigned to you.', state['updated_at'], workspace, state.get('project')))
+            since = _assigned_at(state, workspace)
+            found.append(_row('assigned', _versioned('assigned', state, since), state['id'], state['title'],
+                              'Assigned to you.', since, workspace, state.get('project')))
     if not _reviewed_somewhere(workspace):
         for state in open_states:
             if state['status'] == 'review' and not state.get('holder') and 'user' not in state['assignees']:
@@ -92,7 +109,8 @@ def _task_rows(workspace: str) -> list[dict]:
         marker = f'{commit[:12]} {guards.MISSING_WORK}' if commit else None
         if marker and any(e['kind'] == 'comment' and e['actor'] == 'system' and marker in e['data'].get('text', '')
                           for e in tasks.history(state['id'], workspace=workspace)):
-            found.append(_row('stale', _versioned('stale', state), state['id'], state['title'],
+            claimed = (state.get('previous_holder') or {}).get('since')  # the Stale claim: its version
+            found.append(_row('stale', _versioned('stale', state, claimed), state['id'], state['title'],
                               'Stale, and its last commit is on another device: push it, or take it over there.',
                               state['updated_at'], workspace, state.get('project')))
     for state in open_states:

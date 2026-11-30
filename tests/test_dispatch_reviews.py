@@ -61,9 +61,12 @@ class ReviewOutcomeTests(LoopCase):
         prompt = json.loads(self.record.read_text())['prompt']
         self.assertIn('- Your role: review', prompt)
         self.assertRegex(prompt, r'- Review against: [0-9a-f]{40}')  # the base the worker's branch was made from
-        notice = [c for c in tasks.user_inbox() if 'ready to merge' in c['text']]
+        # Addressed to the person, on a Task now Done: its comments no longer wait in the inbox (ADR 0265).
+        notice = [c for c in tasks.get(self.task)['comments'] if 'ready to merge' in c['text']]
         self.assertEqual(len(notice), 1)
+        self.assertEqual(notice[0]['to'], ['user'])
         self.assertIn(worked['branch'], notice[0]['text'])
+        self.assertEqual(tasks.user_inbox(mark=False), [])
 
     def test_a_failing_review_sends_it_back_and_the_next_worker_continues_on_the_branch(self):
         worked = dispatched.run(self.task)

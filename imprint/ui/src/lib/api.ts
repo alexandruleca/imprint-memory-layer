@@ -1411,7 +1411,7 @@ export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 export function getNeedsYou() {
   return fetchAPI<NeedsYouList>("/api/tasks/needs-you");
 }
-/** Dismiss one row: a comment is read; another row hides until its Task changes. */
+/** Dismiss one row: a comment is read; another row hides until its reason starts again (ADR 0265). */
 export function dismissNeedsYou(row: Pick<NeedsYouRow, "id" | "workspace">) {
   return fetchAPI<{ dismissed: boolean }>("/api/tasks/needs-you/dismiss", { method: "POST", body: JSON.stringify({ id: row.id, workspace: row.workspace }) });
 }
@@ -1442,6 +1442,11 @@ export function createTask(task: NewTask) {
 /** A change to one Task as the user; the API refuses one that breaks the Board's rules, saying why. */
 export function changeTask(id: string, action: TaskAction, body: Record<string, unknown> = {}) {
   return fetchAPI<{ task: BoardTask }>(`/api/tasks/${encodeURIComponent(id)}/${action}`, { method: "POST", body: JSON.stringify(body) });
+}
+/** Ready for pickup (ADR 0266): hand the Task back to agents, clearing what waits for the person on it.
+ * Answers the Task and how many comments to the person it marked read. */
+export function readyForPickup(id: string) {
+  return fetchAPI<{ task: BoardTask; read: number }>(`/api/tasks/${encodeURIComponent(id)}/pickup`, { method: "POST" });
 }
 export function deleteTask(id: string) {
   return fetchAPI<{ id: string; deleted: boolean }>(`/api/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });

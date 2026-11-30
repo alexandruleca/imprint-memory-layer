@@ -242,9 +242,10 @@ def delete(task_id: str):
 @router.post("/{task_id}/{action}")
 async def change(task_id: str, action: str, request: Request):
     """move, edit, append, comment, tags, assignees, link, block, unblock,
-    release or dispatch (a Feature, ADR 0258), as the user."""
+    release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
+    0258), as the user."""
     try:
-        body = await _body(request) if action not in ('unblock', 'release') else {}
+        body = await _body(request) if action not in ('unblock', 'release', 'pickup') else {}
         if action == 'move':
             position = body.get('position')
             state = tasks.move(task_id, tasks.status_ref(str(body.get('status') or '')),
@@ -275,6 +276,9 @@ async def change(task_id: str, action: str, request: Request):
             state = tasks.unblock(task_id)
         elif action == 'release':
             state = tasks.release(task_id)
+        elif action == 'pickup':
+            done = tasks.ready_for_pickup(task_id)
+            return {'task': done['task'], 'read': done['read']}
         elif action == 'dispatch':
             state = tasks.dispatch_feature(task_id, body.get('on'))
         else:

@@ -124,6 +124,38 @@ test("an entry's dismissal takes all its rows in one call, and Dismiss all asks 
   expect((dismissed[2].ids as string[]).length).toBe(12);
 });
 
+test('Ready for pickup hands an entry\'s Task back to agents, and only where it can (ADR 0266)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockNeedsYou(page);
+  const picked: string[] = [];
+  await page.route('**/api/tasks/*/pickup', route => {
+    const id = new URL(route.request().url()).pathname.split('/')[3];
+    picked.push(id);
+    return route.fulfill({ json: { task: { id, status: 'ready', assignees: [] }, read: 2 } });
+  });
+  await page.goto('/agents/#needs-you');
+  const list = page.getByRole('list', { name: 'What needs you' });
+  await list.getByRole('button', { name: 'Ready for pickup: Fix the tax rounding' }).click();
+  await expect(list.locator('li[data-entry="T-many1"]')).toHaveCount(0);
+  expect(picked).toEqual(['T-many1']);
+  await expect(page.getByText('T-many1 is ready for pickup')).toBeVisible();
+  // An agent's question has no Task to hand back, and another workspace's Task is not on this Board.
+  await expect(list.locator('li[data-entry="answer:s1:5"]').getByRole('button', { name: /Ready for pickup/ })).toHaveCount(0);
+  await expect(list.locator('li[data-entry="T-else1"]').getByRole('button', { name: /Ready for pickup/ })).toHaveCount(0);
+});
+
+test('a refused pickup keeps the entry and says why', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockNeedsYou(page);
+  await page.route('**/api/tasks/*/pickup', route => route.fulfill({ status: 400,
+    json: { error: 'T-many1 has no acceptance criteria: add some so an agent knows when it is done, then mark it ready for pickup' } }));
+  await page.goto('/agents/#needs-you');
+  const list = page.getByRole('list', { name: 'What needs you' });
+  await list.getByRole('button', { name: 'Ready for pickup: Fix the tax rounding' }).click();
+  await expect(page.getByText('Not handed back')).toBeVisible();
+  await expect(list.locator('li[data-entry="T-many1"]')).toHaveCount(1);
+});
+
 test('the Board shows five one-line entries and its See all opens the tab', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockNeedsYou(page);

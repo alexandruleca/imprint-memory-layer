@@ -221,5 +221,6 @@ def _conflict(state: dict, workspace: str, run_id: str, started: float, branch: 
     if conflicts >= CONFLICTS_TO_PERSON and 'user' not in tasks.get(task, workspace=workspace)['assignees']:
         tasks.assign(task, add=['user'], actor=SYSTEM, workspace=workspace)
         tasks.comment(task, f'Deploying this Task met conflicts {conflicts} times, so the Dispatcher leaves it to you. '
-                      'Unassign yourself to let agents take it again.', to=['user'], actor=SYSTEM, workspace=workspace)
+                      'Mark it ready for pickup, or unassign yourself, to let agents take it again.', to=['user'],
+                      actor=SYSTEM, workspace=workspace)
     return run

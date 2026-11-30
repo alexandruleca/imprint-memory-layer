@@ -22,6 +22,7 @@ Usage:
     python -m imprint.cli_tasks inbox [--read]
     python -m imprint.cli_tasks block TASK REASON
     python -m imprint.cli_tasks unblock|cancel|release TASK
+    python -m imprint.cli_tasks pickup TASK
     python -m imprint.cli_tasks delete TASK --yes
     python -m imprint.cli_tasks dispatch on|off|status
     python -m imprint.cli_tasks dispatch feature TASK on|off
@@ -69,7 +70,8 @@ def _parser() -> argparse.ArgumentParser:
     listing.add_argument('--archived', action='store_true', help='Include Tasks that ended over 14 days ago')
     for name, help_text in (('show', 'One Task'), ('history', "One Task's changes"),
                             ('unblock', 'Clear the Blocked mark'), ('cancel', 'Move it to Cancelled'),
-                            ('release', "End an agent's claim on it")):
+                            ('release', "End an agent's claim on it"),
+                            ('pickup', 'Ready for pickup: hand it back to agents and clear what waits for you on it')):
         commands.add_parser(name, parents=[common], help=help_text).add_argument('task')
     create = commands.add_parser('create', parents=[common], help='Put a new Task on the Board')
     create.add_argument('title')
@@ -367,6 +369,16 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         state = tasks.comment(args.task, args.text, to=args.to, **user)
     elif command == 'release':
         state = tasks.release(args.task, **user)
+    elif command == 'pickup':
+        if os.environ.get('IMPRINT_DISPATCH_RUN'):
+            # Its hand-back would restart the counts that hand a Task to the person (ADR 0266).
+            raise PermissionError('`imprint tasks pickup` is refused inside a Dispatched session: only the person '
+                                  'hands a Task back to agents')
+        done = tasks.ready_for_pickup(args.task, **user)
+        state, read = done['task'], done['read']
+        said = f" {read} comment{'s' if read != 1 else ''} to you marked read." if read else ''
+        _print(done, as_json, f"{state['id']} is ready for pickup.{said}\n{tasks_tool.detail(state)}")
+        return
     else:  # unblock
         state = tasks.unblock(args.task, **user)
     _print(state, as_json, tasks_tool.detail(state))

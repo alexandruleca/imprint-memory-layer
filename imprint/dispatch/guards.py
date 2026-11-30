@@ -6,7 +6,8 @@
   person (ADR 0228);
 - a Task whose Dispatched sessions fail twice, for reasons of the Task's
   own, goes to the person, as does one returned by
-  ``dispatch.review_rounds`` reviews (ADR 0255);
+  ``dispatch.review_rounds`` reviews (ADR 0255); each count starts again
+  when the person hands the Task back (ADR 0266);
 - a Task Dispatched work fed, one a Dispatched session made or moved
   while working a follow-up of the person's work (Generation 2), is never
   worked on or reviewed until the person moves or edits it, so dispatched
@@ -78,18 +79,31 @@ def failures_in_a_row() -> int:
     return count
 
 
+def handed_back_at(history: list[dict]) -> float:
+    """When the person last took themselves off the Task, by Ready for
+    pickup or by hand: what the Dispatcher counted before that handed the
+    Task to them, and is settled (ADR 0266). 0 when they never did."""
+    return max((event['recorded_at'] for event in history if event['kind'] == 'assigned'
+                and event['actor'] == 'user' and 'user' in (event['data'].get('remove') or [])), default=0.0)
+
+
 def run_ends(task: str, workspace: str) -> dict[str, dict]:
-    """How each Dispatched run on ``task`` ended, by run id, on every paired
-    device: the tags on Imprint's notes at the runs' ends in the Task's
-    synced history, and this device's own runs (some may predate the tags),
-    each run once (ADR 0234). Only Imprint's own notes count."""
-    ends = {r['id']: {'role': r['role'], 'outcome': r['outcome'], 'started': bool(r['pid']), 'counted': True}
-            for r in store.runs_of(task) if r['ended_at'] is not None and r['workspace'] == workspace}
+    """How each Dispatched run on ``task`` ended since the person last
+    handed it back (ADR 0266), by run id, on every paired device: the tags
+    on Imprint's notes at the runs' ends in the Task's synced history, and
+    this device's own runs (some may predate the tags), each run once (ADR
+    0234). Only Imprint's own notes count."""
     try:
         history = tasks.history(task, workspace=workspace)
     except LookupError:
-        return ends
+        history = []
+    since = handed_back_at(history)
+    ends = {r['id']: {'role': r['role'], 'outcome': r['outcome'], 'started': bool(r['pid']), 'counted': True}
+            for r in store.runs_of(task)
+            if r['ended_at'] is not None and r['ended_at'] > since and r['workspace'] == workspace}
     for event in history:
+        if event['recorded_at'] <= since:
+            continue
         tag = event['data'].get('dispatch') if event['kind'] == 'comment' and event['actor'] == 'system' else None
         if isinstance(tag, dict) and isinstance(tag.get('run'), str):
             ends[tag['run']] = {'role': tag.get('role'), 'outcome': tag.get('outcome'),
@@ -114,8 +128,8 @@ def after_failure(run: dict) -> None:
         return
     tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'])
     tasks.comment(run['task'], f'Dispatched sessions failed on this Task {failed} times, so the Dispatcher leaves it '
-                  'to you: their comments above say where each stopped. Unassign yourself to let agents take it again.',
-                  to=['user'], actor=SYSTEM, workspace=run['workspace'])
+                  'to you: their comments above say where each stopped. Mark it ready for pickup, or unassign '
+                  'yourself, to let agents take it again.', to=['user'], actor=SYSTEM, workspace=run['workspace'])
 
 
 def switch_off_after_failures(run: dict) -> bool:
@@ -322,5 +336,6 @@ def after_review(run: dict, outcome: str) -> None:
     if 'user' not in state['assignees']:
         tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'])
         tasks.comment(run['task'], f'Dispatched reviews sent this Task back {returned} times, so the Dispatcher leaves '
-                      'it to you: the reviews above say what they found. Unassign yourself to let agents take it again.',
+                      'it to you: the reviews above say what they found. Mark it ready for pickup, or unassign yourself, '
+                      'to let agents take it again.',
                       to=['user'], actor=SYSTEM, workspace=run['workspace'])
