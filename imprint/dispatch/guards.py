@@ -197,8 +197,54 @@ def recorded_base(task: str, workspace: str | None) -> str | None:
     return None
 
 
+# The branches a project's work goes into, whatever the repository calls its
+# integration branch; a Task's own branch is never one (ADR 0268).
+MAINLINES = ('dev', 'develop', 'main', 'master', 'trunk')
+TASK_BRANCH = 'task/'
+
+
+def is_task_branch(branch: str | None) -> bool:
+    return bool(branch) and branch.startswith(TASK_BRANCH)
+
+
+def _local_branch(path: str, name: str) -> bool:
+    from . import git
+    return git.result(path, 'rev-parse', '--verify', '--quiet', f'refs/heads/{name}')[0] == 0
+
+
+def project_base(folder: dict, workspace: str | None) -> str:
+    """The branch a new Task branch starts from (ADR 0268): the branch
+    checked out in the project's folder when it is a mainline; else the
+    project's base as the Board records it, the remote's default branch, or
+    the first mainline, whichever this repository has as a local branch;
+    else the checked-out branch, unless it is a Task's own. A detached HEAD
+    gives its commit. ValueError when only a Task branch is there."""
+    from . import git
+    path, checked = folder['path'], folder.get('branch')
+    if checked in MAINLINES:
+        return checked
+    candidates = []
+    source = tasks.project_source(folder['project'], workspace=workspace) if folder.get('project') else None
+    if source:
+        candidates.append(source['base'])
+    default = git.default_branch(path, (checked and git.upstream_remote(path, checked)) or 'origin')
+    if default:
+        candidates.append(default)
+    for name in dict.fromkeys([*candidates, *MAINLINES]):
+        if not is_task_branch(name) and _local_branch(path, name):
+            return name
+    if checked is None:
+        return folder['commit']
+    if not is_task_branch(checked):
+        return checked
+    raise ValueError(f"{folder.get('project') or path}: its folder {path} is on {checked}, a Task's branch, and it has "
+                     f"no main branch ({', '.join(MAINLINES)}) to start new work from: check one out there")
+
+
 def task_base(state: dict, folder: dict, workspace: str | None) -> str:
-    return recorded_base(state['id'], workspace) or folder.get('branch') or folder['commit']
+    """The base of a Task's branch: the one its first dispatch made it from,
+    or for a new one the project's base (``project_base``)."""
+    return recorded_base(state['id'], workspace) or project_base(folder, workspace)
 
 
 def blocker_commits(state: dict, workspace: str | None) -> dict[str, str]:

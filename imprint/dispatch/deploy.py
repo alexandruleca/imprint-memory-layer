@@ -124,7 +124,10 @@ def deploy(state: dict, workspace: str) -> dict | None:
     task, path = state['id'], folder['path']
     handoff = tasks.handoff(task, workspace=workspace)
     branch, commit = handoff.get('branch'), handoff.get('commit')
-    base = guards.recorded_base(task, workspace) or folder.get('branch')
+    try:
+        base = guards.recorded_base(task, workspace) or guards.project_base(folder, workspace)
+    except ValueError:
+        base = None  # only a Task branch checked out there: nowhere to deploy to (ADR 0268)
     if not commit or not base:
         return None
     remote = guards.remote_of(folder, base)

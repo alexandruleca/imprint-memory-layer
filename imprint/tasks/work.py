@@ -128,12 +128,20 @@ def clean_branch(branch) -> str | None:
     return branch
 
 
+def _project_base(branch) -> str | None:
+    """A branch a project's new work may start from: never a Task's own
+    (``task/…``), as a paired device on an earlier release may still record
+    (ADR 0268)."""
+    branch = clean_branch(branch)
+    return None if not branch or branch.startswith('task/') else branch
+
+
 def record_project_source(project: str, remote: str, base: str, workspace: str | None = None) -> bool:
     """Record, for paired devices that lack ``project``, the remote its
     repository is cloned from and the branch its work starts from (ADR
     0253); newest wins. False when either cannot be carried or nothing
     changed."""
-    remote, base = clean_remote(remote), clean_branch(base)
+    remote, base = clean_remote(remote), _project_base(base)
     if not remote or not base or not isinstance(project, str) or not project.strip() or len(project) > 256:
         return False
     value = json.dumps({'remote': remote, 'base': base})
@@ -158,7 +166,7 @@ def project_source(project: str, workspace: str | None = None) -> dict | None:
         return None
     try:
         value = json.loads(row['value'])
-        remote, base = clean_remote(value.get('remote')), clean_branch(value.get('base'))
+        remote, base = clean_remote(value.get('remote')), _project_base(value.get('base'))
     except (ValueError, AttributeError):
         return None
     return {'remote': remote, 'base': base, 'at': float(row['updated_at'])} if remote and base else None

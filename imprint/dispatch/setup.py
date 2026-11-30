@@ -70,19 +70,28 @@ def folder_name(project: str) -> str:
 # ── Recording where a project is cloned from ─────────────────────────────
 
 def record(workspace: str, project: str, folder: dict) -> bool:
-    """Record ``folder``'s remote and branch for ``project``, at most hourly
-    unless it changed: the remote its branch tracks, else ``origin``."""
+    """Record, at most hourly unless it changed, ``project``'s remote and the
+    branch its new work starts from: the project's base as Tasks here take it
+    (``guards.project_base``), never a Task's branch, and the remote that
+    branch tracks, else ``origin`` (ADR 0268)."""
+    from . import guards
     key = (workspace, project)
-    if time.monotonic() - _recorded.get(key, -RECORD_EVERY) < RECORD_EVERY or not folder.get('branch'):
+    if time.monotonic() - _recorded.get(key, -RECORD_EVERY) < RECORD_EVERY:
         return False
     _recorded[key] = time.monotonic()
     path = folder['path']
-    remote_name = git.upstream_remote(path, folder['branch']) or 'origin'
+    try:
+        base = guards.project_base({**folder, 'project': project}, workspace)
+    except ValueError:
+        return False
+    if not base or base == folder.get('commit'):
+        return False  # a detached HEAD: no branch to record
+    remote_name = git.upstream_remote(path, base) or 'origin'
     try:
         url = git.run(path, 'remote', 'get-url', remote_name)
     except git.GitError:
         return False
-    return tasks.record_project_source(project, url, folder['branch'], workspace=workspace)
+    return tasks.record_project_source(project, url, base, workspace=workspace)
 
 
 def record_all(workspace: str) -> None:
