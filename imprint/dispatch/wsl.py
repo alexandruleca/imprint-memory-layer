@@ -115,11 +115,15 @@ def linux_path(distro: str, windows_path: str) -> str:
     return run(distro, ['wslpath', '-u', windows_path]).strip()
 
 
-def is_file(distro: str, path: str) -> bool:
+def is_program(distro: str, path: str) -> bool:
+    """Whether ``path`` is an executable file in ``distro``, asked there:
+    the \\\\wsl.localhost share cannot follow a symbolic link to an absolute
+    Linux path, such as the one Cursor's installer puts on PATH."""
     try:
-        return os.path.isfile(native(path, distro))
-    except (OSError, ValueError):
+        code, _, _ = call(distro, ['sh', '-c', 'test -f "$1" && test -x "$1"', 'sh', path])
+    except RuntimeError:
         return False
+    return code == 0
 
 
 def read(distro: str, path: str) -> str | None:
