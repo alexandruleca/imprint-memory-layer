@@ -333,6 +333,137 @@ class RefusalTests(DeployCase):
         self.assertIn(deploy.TASK_BASE, row['reason'])
 
 
+class BlockerTests(DeployCase):
+    """A reviewed Task waits for its Blockers to land before it is deployed (ADR 0279)."""
+
+    def setUp(self):
+        super().setUp()
+        deploy._base_fetched.clear()
+        self.addCleanup(deploy._base_fetched.clear)
+
+    def blocker(self, status: str = 'ready') -> str:
+        """A Blocker of the passed Task, linked by the person once the work passed review."""
+        blocker = tasks.create('Prerequisite', project='shop', status='ready', acceptance=['ok'])['id']
+        if status != 'ready':
+            tasks.move(blocker, status, actor=tasks.USER)
+        tasks.link(self.task, add_blockers=[blocker], actor=tasks.USER)
+        return blocker
+
+    def unlanded_work(self, blocker: str) -> str:
+        """The Blocker Done, its last commit on a branch of its own on the remote, not in dev."""
+        _git(self.other, 'pull', '-q', '--ff-only')
+        _git(self.other, 'checkout', '-q', '-b', 'prerequisite')
+        (self.other / 'prerequisite.txt').write_text('needed first\n')
+        _git(self.other, 'add', 'prerequisite.txt')
+        _git(self.other, 'commit', '-q', '-m', 'Prerequisite')
+        _git(self.other, 'push', '-q', 'origin', 'prerequisite')
+        commit = _out('-C', str(self.other), 'rev-parse', 'HEAD')
+        worker = tasks.agent('conversation:prerequisite', client='codex')
+        tasks.claim(blocker, actor=worker)
+        tasks.checkpoint(blocker, 'Work complete', branch='prerequisite', commit=commit, actor=worker)
+        tasks.move(blocker, 'done', actor=tasks.USER)
+        return commit
+
+    def land_elsewhere(self) -> None:
+        """Someone else merges the Blocker's branch into the remote's dev; this copy has not fetched it."""
+        _git(self.other, 'checkout', '-q', 'dev')
+        _git(self.other, 'merge', '-q', '--ff-only', 'prerequisite')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+
+    def deploy_runs(self) -> list[dict]:
+        return [r for r in store.runs_of(self.task) if r['role'] == 'deploy']
+
+    def test_a_blocker_in_review_holds_the_task_with_no_run_no_comment_and_no_failure(self):
+        self.passed()
+        before = self.remote('refs/heads/dev')
+        blocker = self.blocker('review')
+        events = len(tasks.history(self.task))
+        self.assertEqual(self.ids(), [])
+        with patch.object(deploy, 'PROBE_EVERY', 0.0):
+            self.assertEqual(self.ids(probe=True), [])
+            self.assertIsNone(self.dispatcher.deploy())
+            self.assertIsNone(self.dispatcher.deploy())
+        self.assertEqual(self.remote('refs/heads/dev'), before)
+        self.assertEqual(self.deploy_runs(), [])
+        self.assertEqual(len(tasks.history(self.task)), events)  # nothing said: a wait is no refusal
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertEqual(needs_you._merge_rows('default', []), [])
+        found = status.status('default', projects=False)
+        self.assertNotIn(self.task, [s['id'] for s in found['next']])
+        self.assertEqual([(s['id'], s['waits_for'], s['waits']) for s in found['waiting']],
+                         [(self.task, [blocker], f'waits for {blocker} to land')])
+        from imprint import cli_tasks
+        text = cli_tasks._dispatch_status_text({**found, 'projects': []})
+        self.assertIn(f"Waiting to deploy:\n  {self.task} {tasks.get(self.task)['title']}: waits for {blocker} to land",
+                      text)
+        # Done, with no commit of its own in this project: it has landed, and the Task goes.
+        tasks.move(blocker, 'done', actor=tasks.USER)
+        self.assertEqual(self.ids(), [self.task])
+        self.assertEqual(status.status('default', projects=False)['waiting'], [])
+        self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
+
+    def test_a_done_blocker_whose_work_is_not_in_the_base_holds_the_task(self):
+        handoff = self.passed()
+        blocker = self.blocker()
+        self.unlanded_work(blocker)
+        self.assertEqual(tasks.get(self.task)['open_blockers'], [])
+        self.assertEqual(self.ids(), [])
+        with patch.object(deploy, 'PROBE_EVERY', 0.0):
+            self.assertEqual(self.ids(probe=True), [])  # the base, fetched, does not have it either
+            self.assertIsNone(self.dispatcher.deploy())
+        self.assertFalse(self.in_remote_dev(handoff['commit']))
+        self.assertEqual(self.deploy_runs(), [])
+        [waiting] = deploy.lined_up('default')[1]
+        self.assertEqual((waiting['id'], waiting['waits']), (self.task, f'waits for {blocker} to land'))
+
+    def test_a_blocker_that_lands_on_the_remote_lets_the_task_deploy_on_the_next_probe(self):
+        handoff = self.passed()
+        blocker = self.blocker()
+        landed = self.unlanded_work(blocker)
+        self.assertIsNone(self.dispatcher.deploy())  # fetches the base once, and waits
+        self.land_elsewhere()
+        self.assertEqual(self.ids(), [])  # this copy has not seen it, and a Board read never fetches
+        self.assertIsNone(self.dispatcher.deploy())  # fetched less than PROBE_EVERY ago
+        with patch.object(deploy, 'PROBE_EVERY', 0.0):
+            run = self.dispatcher.deploy()
+        self.assertEqual((run['task'], run['outcome']), (self.task, 'deployed'))
+        self.assertTrue(self.in_remote_dev(landed))
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+
+    def test_a_blocker_this_copy_sees_land_lets_the_task_go_without_asking_the_remote(self):
+        self.passed()
+        blocker = self.blocker()
+        self.unlanded_work(blocker)
+        self.assertEqual(self.ids(), [])
+        self.land_elsewhere()
+        _git(self.repo, 'fetch', '-q', 'origin')  # the person's fetch, or another Task's
+        self.assertEqual(self.ids(), [self.task])
+
+    def test_a_blocker_this_device_deploys_first_is_followed_on_the_next_pass(self):
+        dependent = self.task
+        self.passed()  # reviewed first, so it would go first
+        self.task = tasks.create('Prerequisite', project='shop', status='ready', acceptance=['ok'])['id']
+        prerequisite = self.passed()
+        blocker, self.task = self.task, dependent
+        tasks.link(dependent, add_blockers=[blocker], actor=tasks.USER)
+        self.assertEqual(self.ids(), [blocker])
+        self.assertEqual(self.dispatcher.deploy()['task'], blocker)
+        self.assertTrue(self.in_remote_dev(prerequisite['commit']))
+        self.assertEqual(self.ids(), [dependent])  # the push moved this copy's origin/dev: no fetch needed
+        run = self.dispatcher.deploy()
+        self.assertEqual((run['task'], run['outcome']), (dependent, 'deployed'))
+
+    def test_a_blocker_linked_after_the_pass_listed_the_task_still_holds_it(self):
+        self.passed()
+        [state] = deploy.candidates('default', probe=True)
+        blocker = self.blocker('review')  # synced in between
+        before = self.remote('refs/heads/dev')
+        self.assertIsNone(deploy.deploy(state, 'default'))
+        self.assertEqual(self.remote('refs/heads/dev'), before)
+        self.assertEqual(self.deploy_runs(), [])
+        self.assertEqual(deploy.unlanded(tasks.get(self.task), 'default'), [blocker])
+
+
 class ConflictTests(DeployCase):
     def test_a_conflict_sends_the_task_back_and_a_second_hands_it_to_the_person(self):
         handoff = self.passed()

@@ -36,10 +36,15 @@ def switch_refining(workspace: str, on: bool) -> bool:
     return on
 
 
-def _deploys(workspace: str) -> list[dict]:
-    """The Tasks deploy would take next (ADR 0239), as the strip lists them."""
+def _deploys(workspace: str) -> tuple[list[dict], list[dict]]:
+    """The Tasks deploy would take next (ADR 0239), as the strip lists them,
+    and those it leaves until their Blockers land (ADR 0279): a wait, not
+    a failure or a refusal."""
     from . import deploy
-    return [{**state, 'client': 'imprint', 'role': 'deploy'} for state in deploy.candidates(workspace)]
+    ready, held_back = deploy.lined_up(workspace)
+    return ([{**state, 'client': 'imprint', 'role': 'deploy'} for state in ready],
+            [{'id': s['id'], 'title': s['title'], 'project': s['project'], 'role': 'deploy',
+              'waits_for': s['waits_for'], 'waits': s['waits']} for s in held_back])
 
 
 def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> dict:
@@ -52,6 +57,7 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
     kept = tasks.keeping(workspace)
     roles = store.roles(workspace)
     shown = roles or set(store.SWITCH_ROLES)
+    deploys, waiting = _deploys(workspace) if roles & {'deploy', 'shepherd'} else ([], [])
     found = {
         'workspace': workspace, 'on': bool(roles), 'roles': [r for r in store.ROLES if r in roles],
         'refine': 'refine' in roles,
@@ -78,7 +84,9 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
                            *(loop.candidates(workspace) if 'work' in shown else []),
                            *(loop.handbacks(workspace) if 'shepherd' in roles else []),
                            *(loop.refinements(workspace) if 'refine' in shown else []),
-                           *(_deploys(workspace) if 'deploy' in roles else [])]][:5],
+                           *(deploys if 'deploy' in roles else [])]][:5],
+        # Reviewed Tasks Deploy or the Shepherd leaves until their Blockers land (ADR 0279).
+        'waiting': waiting,
         'devices': [{**d, 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)
                     if d['on'] and d['device'] != here],
         # Whether this device keeps to itself, and the paired devices that do (ADR 0272).
