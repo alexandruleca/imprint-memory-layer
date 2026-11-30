@@ -4,11 +4,13 @@ Claude Code runs a ``PermissionRequest`` hook beside its own dialog: the
 terminal asks as always, and whatever the hook prints first settles the
 prompt. Imprint's hook (``hook_entry.py permission-request``) writes the
 pending prompt to ``data/prompts/<id>.json`` and waits for an answer file
-the dashboard's API writes beside it, ``<id>.answer.json``. It takes an
-answer by renaming it to ``<id>.taken.json``, which tells the API the answer
-was delivered; an answer the hook did not take when it ended was not, and
-the API says so. It stops waiting when the terminal answers first (the tool
-call's result, an interrupt or a new prompt appears in the conversation's
+the dashboard's API writes beside it, ``<id>.answer.json``, once, with a
+submission token. It takes an answer by renaming it to ``<id>.taken.json``,
+and the API reports ``delivered`` only for the submission whose token is on
+that taken file, so a second tab cannot claim the first's acknowledgement.
+An answer the hook did not take when it ended was not delivered, and the API
+says so. It stops waiting when the terminal answers first (the tool call's
+result, an interrupt or a new prompt appears in the conversation's
 transcript), when Claude Code goes away, or after :data:`WAIT_SECONDS`, and
 removes the record and any answer it did not take as it ends.
 
@@ -47,6 +49,7 @@ ORPHAN_SECONDS = 60.0       # an answer or taken answer without its prompt is re
 _ID = re.compile(r'[a-f0-9]{16}')
 DENIED = 'The person declined this from Imprint\'s dashboard.'
 CLOSED = 'This prompt was answered in the terminal or has ended'
+ALREADY = 'This prompt was answered already'
 NOTIFICATION = '<task-notification>'   # Claude Code's notice of a background task, written as a user line
 
 
@@ -343,21 +346,34 @@ def pending(data_dir, now: float | None = None, alive=None) -> list[dict]:
     return sorted(found, key=lambda r: r.get('created_at') or 0)
 
 
-def _delivery(path: Path) -> str | None:
-    """Whether the hook took the answer written for its prompt
-    (``"delivered"``), ended without it (``"closed"``) or still waits (None).
-    The hook takes an answer by renaming it and removes its record only after
-    that, so a record gone with the answer still there means nobody will read
-    it: the answer is removed here, and nothing is left behind."""
+def _delivery(path: Path, token: str | None = None) -> str | None:
+    """Whether the hook took this submission (``"delivered"``), another
+    answer or the terminal won (``"already"`` / ``"closed"``), or the hook
+    still waits (None). ``token`` is the submission written into the answer
+    file: only that token's taken file counts as delivery, so a later write
+    cannot consume an earlier one's acknowledgement. The hook removes its
+    record only after taking an answer, so a record gone with this answer
+    still there means nobody will read it: the answer is removed here."""
     answer_path, taken = _answer_paths(path)
-    if _unlink(taken):
-        return 'delivered'
+    if taken.exists():
+        data = _read(taken)
+        if token is not None and (not isinstance(data, dict) or data.get('token') != token):
+            _unlink(answer_path)
+            return 'already'
+        if _unlink(taken) or not taken.exists():
+            return 'delivered'
+        # Held open (Windows): look again on the next poll while the record stays.
     if path.exists():
         return None
     if _unlink(answer_path):
         return 'closed'
     # Taken just now, or removed by the hook as it ended without it.
-    return 'delivered' if _unlink(taken) else 'closed'
+    if taken.exists():
+        data = _read(taken)
+        if token is not None and (not isinstance(data, dict) or data.get('token') != token):
+            return 'already'
+        return 'delivered' if _unlink(taken) or not taken.exists() else 'closed'
+    return 'closed'
 
 
 def answer(data_dir, prompt_id: str, given, now: float | None = None, settle: float = 3.0) -> dict:
@@ -369,18 +385,27 @@ def answer(data_dir, prompt_id: str, given, now: float | None = None, settle: fl
     if not isinstance(prompt_id, str) or not _ID.fullmatch(prompt_id):
         raise LookupError('No such prompt')
     path = folder(data_dir) / f'{prompt_id}.json'
+    answer_path, taken = _answer_paths(path)
+    answered = path.with_name(f'{prompt_id}.answered.json')
     record = _read(path)
     now = time.time() if now is None else now
     if record is None or (record.get('expires_at') or 0) < now:
         raise LookupError(CLOSED)
+    # The submission path is free again once the hook renames the first
+    # answer; taken and the answered marker keep the first winner until cleanup.
+    if taken.exists() or answered.exists():
+        raise LookupError(ALREADY)
     kept = check_answer(record, given)
+    token = secrets.token_hex(8)
     try:
-        _write(_answer_paths(path)[0], {**kept, 'at': now}, exclusive=True)
+        _write(answer_path, {**kept, 'at': now, 'token': token}, exclusive=True)
     except FileExistsError:
-        raise LookupError('This prompt was answered already') from None
+        raise LookupError(ALREADY) from None
     deadline = time.monotonic() + settle
     while True:
-        state = _delivery(path)
+        state = _delivery(path, token=token)
+        if state == 'already':
+            raise LookupError(ALREADY)
         if state == 'closed':
             raise LookupError(CLOSED)
         if state == 'delivered':

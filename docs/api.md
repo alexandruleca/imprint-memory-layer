@@ -339,6 +339,13 @@ dedup/replace by `name`, and avoids a trip through the job queue. See
 [MCP tools](./mcp.md#writes).
 :::
 
+### Prompt answer delivery
+
+For `POST /api/agents/prompts/{id}/answer`, `delivered` acknowledges the exact
+submission the hook took. If two dashboard tabs submit answers, a later
+submission cannot claim the first tab's acknowledgement. It receives
+HTTP 409 once another answer has been accepted or the prompt has ended.
+
 ### Sync
 
 | Method | Path | Purpose |
