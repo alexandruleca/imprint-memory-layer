@@ -89,6 +89,11 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.release(task, actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Released it, as the person asked'}}))
         sys.exit(0)
+    if '- Your role: shepherd' in prompt:
+        verdict = os.environ.get('FAKE_SHEPHERD', 'hand back — the findings were fixed and nothing is asked of the person')
+        said = 'Read the Task, its reviews and the commits since.' + ('\\n\\nSHEPHERD: ' + verdict if verdict else '')
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': said}}))
+        sys.exit(0)
     if '- Your role: review' in prompt:
         verdict = os.environ.get('FAKE_REVIEW', 'pass')
         if verdict == 'resolve':

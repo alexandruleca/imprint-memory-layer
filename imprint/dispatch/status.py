@@ -75,6 +75,7 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         'next': [{'id': s['id'], 'title': s['title'], 'project': s['project'], 'client': s['client'], 'role': s['role']}
                  for s in [*(loop.reviews(workspace) if 'review' in shown else []),
                            *(loop.candidates(workspace) if 'work' in shown else []),
+                           *(loop.handbacks(workspace) if 'shepherd' in roles else []),
                            *(loop.refinements(workspace) if 'refine' in shown else []),
                            *(_deploys(workspace) if 'deploy' in roles else [])]][:5],
         'devices': [d for d in tasks.dispatching(workspace) if d['on'] and d['device'] != here],

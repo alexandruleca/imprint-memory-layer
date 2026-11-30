@@ -35,8 +35,8 @@ def _addresses(values, text: str) -> list[str]:
     return found[:ASSIGNEES]
 
 
-DISPATCH_OUTCOMES = ('passed', 'returned', 'failed', 'stopped', 'deployed', 'conflict')
-DISPATCH_ROLES = ('work', 'review', 'refine', 'deploy')
+DISPATCH_OUTCOMES = ('passed', 'returned', 'failed', 'stopped', 'deployed', 'conflict', 'handed-back', 'kept')
+DISPATCH_ROLES = ('work', 'review', 'refine', 'deploy', 'shepherd')
 
 
 def comment(task: str, text: str, *, to=(), actor: dict | None = None, workspace: str | None = None,

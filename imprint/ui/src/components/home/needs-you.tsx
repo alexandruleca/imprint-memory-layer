@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Bot, ChevronDown, CircleHelp, Clock, Eye, Forward, Hand, MessageSquare, UserRound, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, UserRound, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,6 +41,7 @@ export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: stri
   fed: { icon: Hand, label: "Waiting for your move", plural: "Your move" },
   stale: { icon: Clock, label: "Stale", plural: "Stale" },
   blocker: { icon: Hand, label: "Waiting for a blocker to land", plural: "Blockers" },
+  merge: { icon: GitMerge, label: "Ready to merge", plural: "To merge" },
   dispatcher: { icon: Bot, label: "Dispatcher", plural: "Dispatcher" },
 };
 export const KIND_ORDER = Object.keys(KINDS) as Kind[];
@@ -186,6 +187,16 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
           {dense && <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={first.reason}>{first.reason}</span>}
         </div>
         {!dense && <p className="line-clamp-2 text-xs break-words text-muted-foreground">{first.reason}</p>}
+        {entry.rows.some((row) => row.links?.length) && (
+          <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs">
+            {entry.rows.flatMap((row) => row.links ?? []).map((link) => (
+              <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50">
+                <ExternalLink aria-hidden className="size-3" />{link.label}
+              </a>
+            ))}
+          </p>
+        )}
         {prompt && !elsewhere && <PromptAnswer key={prompt.id} prompt={prompt} onAnswered={onAnswered} className="mt-2" />}
         {rest.length > 0 && (
           <>

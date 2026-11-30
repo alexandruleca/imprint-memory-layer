@@ -1400,12 +1400,14 @@ export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: s
 
 /** One thing waiting for the person, with its reason (ADR 0241). */
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "dispatcher" | "answer";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
   /** Its Task's project; absent from an older API (ADR 0248). */
   project?: string | null;
+  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270). */
+  links?: { label: string; url: string }[];
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 export function getNeedsYou() {
@@ -1468,7 +1470,7 @@ export type DispatchRun = {
   ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "conflict" | null; detail: string | null;
 };
 /** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
-export type DispatchRole = "work" | "review" | "refine" | "deploy";
+export type DispatchRole = "work" | "review" | "refine" | "deploy" | "shepherd";
 /** This device's Dispatcher for the active workspace: the Board's strip. */
 export type DispatchStatus = {
   workspace: string; on: boolean; server: boolean; autonomy: Autonomy; running: DispatchRun[]; recent: DispatchRun[];
