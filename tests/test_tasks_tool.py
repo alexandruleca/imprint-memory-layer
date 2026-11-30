@@ -272,12 +272,17 @@ class TasksToolTests(unittest.TestCase):
         reply, saved = self._git_checkpoint(task, branch, 'deadbeef')
         self.assertNotIn('Warning:', reply)
         self.assertNotIn('pushed', saved)
-        with patch('imprint.dispatch.git.branches', side_effect=OSError('git unavailable')) as branches:
-            reply, saved = self._git_checkpoint(task, branch, git('rev-parse', 'HEAD'))
+        from imprint.dispatch import git as dispatch_git
+
+        commit = git('rev-parse', 'HEAD')
+        with patch.object(dispatch_git.subprocess, 'run', side_effect=subprocess.TimeoutExpired('git', 3)) as run:
+            reply, saved = self._git_checkpoint(task, branch, commit)
         self.assertNotIn('Warning:', reply)
         self.assertNotIn('stacked_on', saved)
-        self.assertGreater(branches.call_args.kwargs['timeout'], 0)
-        self.assertLessEqual(branches.call_args.kwargs['timeout'], 3)
+        self.assertEqual(run.call_args.args[0][:2], ['git', '-C'])
+        self.assertGreater(run.call_args.kwargs['timeout'], 0)
+        self.assertLessEqual(run.call_args.kwargs['timeout'], 3)
+        self.assertEqual(run.call_args.kwargs['env']['GIT_ALLOW_PROTOCOL'], '')
 
     def test_an_agent_claims_checkpoints_and_releases_through_the_tools(self):
         task = tasks.create('Parser', project='imprint', acceptance=['Parses'], status='ready',

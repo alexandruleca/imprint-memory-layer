@@ -54,7 +54,7 @@ def _unavailable(project: str, reason: str, path: str | None = None, source: str
     return {'project': project, 'ok': False, 'path': path, 'source': source, 'reason': reason, 'missing': missing}
 
 
-def resolve(project: str, workspace: str | None = None, *, timeout: float = git.TIMEOUT) -> dict:
+def resolve(project: str, workspace: str | None = None) -> dict:
     """Where ``project`` lives on this device.
 
     Available: ``{'project', 'ok': True, 'path', 'source', 'distro',
@@ -78,7 +78,7 @@ def resolve(project: str, workspace: str | None = None, *, timeout: float = git.
         # One git call: a WSL folder costs a wsl.exe start for each.
         # --abbrev-ref applies to the revisions after it, so the full commit comes first.
         top, inside, commit, branch = git.run(
-            path, 'rev-parse', '--show-toplevel', '--show-prefix', 'HEAD', '--abbrev-ref', 'HEAD', timeout=timeout).splitlines()
+            path, 'rev-parse', '--show-toplevel', '--show-prefix', 'HEAD', '--abbrev-ref', 'HEAD').splitlines()
     except git.GitError as error:
         return _unavailable(project, f'{path} is not in a git repository that git can read here: {error}', path, source)
     except ValueError:

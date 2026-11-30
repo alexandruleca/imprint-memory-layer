@@ -31,4 +31,4 @@ If cached refs produce recurring false publication warnings after successful pus
 
 ## Validation
 
-The Linux MCP tests use a temporary Git repository to exercise publication ancestry, a stacked Dispatched checkpoint, missing folders and Git errors. Windows and macOS execution remain unverified for this change.
+The Linux MCP tests use a temporary Git repository to exercise publication ancestry, a stacked Dispatched checkpoint, missing folders and Git errors. A mocked Windows invocation verifies that WSL Git receives the local-only environment and shares the deadline across calls. Native Windows and macOS execution remain unverified for this change.

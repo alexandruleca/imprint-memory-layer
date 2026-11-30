@@ -12,6 +12,9 @@ import logging
 import os
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from ..wsl_paths import windows_to_linux
 
@@ -36,6 +39,22 @@ NETWORK_TIMEOUT = 120
 _NO_PROMPTS = {'GIT_TERMINAL_PROMPT': '0'}
 
 
+_local_deadline: ContextVar[float | None] = ContextVar('git_local_deadline', default=None)
+
+
+@contextmanager
+def local_reads(seconds: float):
+    """Give this operation's Git reads one deadline and keep them local.
+    Helpers called inside the scope share it, including WSL Git calls."""
+    deadline = time.monotonic() + seconds
+    previous = _local_deadline.get()
+    token = _local_deadline.set(min(previous, deadline) if previous is not None else deadline)
+    try:
+        yield
+    finally:
+        _local_deadline.reset(token)
+
+
 def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
     """The argv and subprocess options that run ``git -C <folder> <args>``
     where the folder lives, with ``env`` added to git's environment."""
@@ -55,14 +74,16 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
     return ['git', '-C', where, *args], options
 
 
-def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
-           local_only: bool = False) -> tuple[int, str, str]:
+def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> tuple[int, str, str]:
     """git's exit code, standard output and standard error, both stripped,
     for a caller that tells failures apart; GitError only when git is
     missing or slow. ``network``: a fetch or push, which never prompts for
     credentials."""
     env = _NO_PROMPTS if network else None
-    if local_only:
+    if (deadline := _local_deadline.get()) is not None:
+        timeout = min(timeout, deadline - time.monotonic())
+        if timeout <= 0:
+            raise GitError('Local Git time budget expired')
         # A partial clone may otherwise fetch missing objects during a read.
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
     argv, options = command(path, *args, env=env)
@@ -82,11 +103,10 @@ def diagnostic(out: str, err: str, fallback: str) -> str:
                 next((line for line in out.splitlines() if line.startswith('CONFLICT')), lines[0]))
 
 
-def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
-        local_only: bool = False) -> str:
+def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> str:
     """git's standard output, stripped; GitError when git is missing, slow or
     fails. ``network``: a fetch or push, which never prompts for credentials."""
-    code, out, err = result(path, *args, timeout=timeout, network=network, local_only=local_only)
+    code, out, err = result(path, *args, timeout=timeout, network=network)
     if code:
         raise GitError(diagnostic(out, err, f'git exited with {code}'))
     return out
@@ -157,14 +177,14 @@ def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
     return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}'), refresh_error
 
 
-def branches(path: str, *, timeout: float = TIMEOUT) -> dict:
+def branches(path: str) -> dict:
     """The repository's local branches, each as (commit, the remote it
     tracks, the branch it merges), its remote-tracking branches' commits,
     and what each remote's HEAD names: one git call for what ``base_tip``
     asks three for each base, and the project's base its own few."""
     out = run(path, 'for-each-ref',
               '--format=%(refname)%09%(objectname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(symref)',
-              'refs/heads', 'refs/remotes', timeout=timeout)
+              'refs/heads', 'refs/remotes')
     heads: dict[str, tuple[str, str, str]] = {}
     remotes: dict[str, str] = {}
     symrefs: dict[str, str] = {}
