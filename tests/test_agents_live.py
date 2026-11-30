@@ -559,7 +559,7 @@ class LiveTests(LiveCase):
         self.assertEqual((agents[early]['model'], agents[early]['tokens'], report['today']), (None, None, []))
         self.assertEqual(agents_live._found, {early: str(early_path), late: str(late_path)})
         self.assertEqual([(a['id'], a['client']) for a in found['agents']], [(early, 'cursor')])
-        self.assertIsNone(agents_live.transcript_for(early))  # its conversation panel waits for T-nyctm
+        self.assertEqual(agents_live.transcript_for(early), (str(early_path), 'cursor'))  # its conversation panel (ADR 0276)
 
     def test_an_earlier_cursor_session_that_prompts_after_a_later_one_started_keeps_its_own_transcript(self):
         # The review's case: A's first prompt comes as B starts, B's transcript is not written yet.
