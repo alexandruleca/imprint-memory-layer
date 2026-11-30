@@ -1,4 +1,5 @@
 import asyncio
+import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -86,6 +87,11 @@ class WorkspacePurgeTests(unittest.TestCase):
 
     def test_replacement_does_not_follow_mid_write_workspace_switch(self):
         self.addCleanup(kg._close_all)
+        # The switch must take effect, so no IMPRINT_WORKSPACE pin (a Dispatched session's environment carries one).
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop('IMPRINT_WORKSPACE', None)
         config.register_workspace('alpha')
         config.register_workspace('beta')
         records = self.records(['old alpha'])

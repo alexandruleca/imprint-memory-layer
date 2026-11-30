@@ -60,6 +60,10 @@ Run the same commands locally before pushing. Workflows use a **self-hosted** ru
 
 CI runs on busy self-hosted machines, Windows and macOS VMs and an arm64 runner under qemu emulation ([`docs/ci-runners.md`](docs/ci-runners.md)), all slower than a workstation. Pass every deadline a test waits under through the shared allowance instead of a fixed number: `slack(seconds)` and `until(done, seconds)` from `tests/emulation.py`, `testtime.Slack(d)` from `internal/testtime` in Go tests, `slack(ms)` from `imprint/ui/tests/slack.ts` in Playwright specs, and `$slack` in the `scripts/test-windows-*.ps1` regressions. It multiplies by `IMPRINT_TEST_TIME_SCALE` if set, else 5 under emulation, else 3 when `CI` is set, else 1. Give waits a base of at least 10 s, wait for the condition rather than sleeping, and scale a short timeout the test expects to fire only together with what it races. Set `IMPRINT_TEST_TIME_SCALE` to reproduce a CI run locally or to give a slow machine more room.
 
+### Tests inside a Dispatched session
+
+A session the Dispatcher starts ([ADR 0220](docs/adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)) runs the Python suite with its own `IMPRINT_DISPATCH_RUN` and `IMPRINT_WORKSPACE` in the environment. A test that acts as the person, or switches the active workspace, removes them inside its patched environment (`patch.dict(os.environ, …)`, then `os.environ.pop(…, None)`), as `DispatchCase` and `TasksToolTests` do. Otherwise the tasks tool takes it for a Dispatched session, the CLI refuses `imprint tasks dispatch` ([ADR 0229](docs/adr/0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)), and the pin overrides the workspace switch. `python -m unittest discover -s tests` with both variables set must fail nothing that passes without them.
+
 ## Commits & releases
 
 - Prefer **Conventional Commits** (`feat:`, `fix:`, `perf:`, `docs:`, `chore:`, …) so automated versioning on `main` can infer semver bumps. See [`docs/building.md`](docs/building.md#release-channels-ci) for which types trigger a release.
