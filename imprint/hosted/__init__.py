@@ -1,4 +1,4 @@
-"""Agent sessions Imprint hosts over the Agent Client Protocol (ADR 0277).
+"""Agent sessions Imprint hosts over the Agent Client Protocol (ADR 0278).
 
 The person starts one from the Agents page; Imprint starts the client's ACP
 server in the project's folder and is its client: the conversation panel

@@ -1,4 +1,4 @@
-"""Imprint's own redacted record of a hosted conversation (ADR 0277).
+"""Imprint's own redacted record of a hosted conversation (ADR 0278).
 
 A hosted agent writes no transcript Imprint could read (Cursor's ACP mode
 writes none, and runs no hooks), so Imprint records the conversation itself

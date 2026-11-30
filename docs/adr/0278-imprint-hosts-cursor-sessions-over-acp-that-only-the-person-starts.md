@@ -1,5 +1,5 @@
 ---
-title: ADR 0277 — Imprint hosts Cursor sessions over ACP that only the person starts
+title: ADR 0278 — Imprint hosts Cursor sessions over ACP that only the person starts
 description: The person starts a Cursor CLI session from the Agents page; Imprint runs one cursor-agent acp process for it in the project's folder, in a process group of its own, acts as its ACP client, keeps its own redacted record of the conversation for the panel, and has the person answer its permission requests there; the session has no sandbox, belongs to the dashboard server, ends with Stop or the server, and no MCP tool can start one.
 ---
 

@@ -1,4 +1,4 @@
-"""A fake ACP agent for the hosted-session tests (ADR 0277): newline-delimited
+"""A fake ACP agent for the hosted-session tests (ADR 0278): newline-delimited
 JSON-RPC on standard input and output, shaped like ``cursor-agent acp``.
 
 What a prompt does depends on its text:

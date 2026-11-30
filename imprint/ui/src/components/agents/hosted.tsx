@@ -46,7 +46,7 @@ const ENDED_SHOWN = 3;
 const where = (s: { distro: string | null }) => (s.distro ? `in WSL ${s.distro}` : "on this device");
 
 /** Cursor sessions the person starts here and Imprint hosts over ACP
- * (ADR 0277): the New Cursor session form, the ones running, and their
+ * (ADR 0278): the New Cursor session form, the ones running, and their
  * conversation panel. They belong to the dashboard server, so a reload
  * finds them running. */
 export function HostedSessions({ now }: { now: Date }) {

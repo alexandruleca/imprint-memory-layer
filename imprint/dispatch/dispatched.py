@@ -324,7 +324,7 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
     inside the distribution (ADR 0247). Works on a session another process started, by its pid and the ``identity`` it
     started with (``processes.started``): a pid that now belongs to another
     process, or one whose identity is unknown, is never signalled.
-    ``variable`` names the marker: a hosted session's is its own (ADR 0277)."""
+    ``variable`` names the marker: a hosted session's is its own (ADR 0278)."""
     def alive():
         return proc.poll() is None if proc else processes.same(pid, identity)
     if distro and run_id:

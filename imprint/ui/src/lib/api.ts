@@ -1283,7 +1283,7 @@ export function getAgentMessages(sessionId: string) {
 }
 /** One part of a session's conversation, read from its transcript (ADR 0244). A Cursor tool call has
  * `no_result` (Cursor records none), and `turn` is the end of a Cursor turn with its `status` (ADR 0276).
- * A hosted session's record (ADR 0277) adds `permission` (the person's answer to a request, its `decision`),
+ * A hosted session's record (ADR 0278) adds `permission` (the person's answer to a request, its `decision`),
  * `notice` (what Imprint says: a failed start, a stop) and `open` on a reply still being written. */
 export type ConversationEntry = {
   kind: "prompt" | "reply" | "tool" | "result" | "context" | "turn" | "permission" | "notice"; id: string; at: number | null;
@@ -1314,7 +1314,7 @@ export function getLive() {
   return fetchAPI<LiveReport>("/api/agents/live");
 }
 
-// ── Hosted sessions (ADR 0277) ─────────────────────────────────
+// ── Hosted sessions (ADR 0278) ─────────────────────────────────
 
 /** A hosted session's permission request, with the answers this release offers: Allow once and Reject. */
 export type HostedPrompt = {

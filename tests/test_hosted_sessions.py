@@ -1,4 +1,4 @@
-"""Hosted agent sessions over ACP (ADR 0277): the person starts one from the
+"""Hosted agent sessions over ACP (ADR 0278): the person starts one from the
 dashboard, talks to it, answers its permission requests and stops it, with
 its whole process group. Driven against a fake ACP agent shaped like
 ``cursor-agent acp`` (``fake_acp_agent.py``)."""

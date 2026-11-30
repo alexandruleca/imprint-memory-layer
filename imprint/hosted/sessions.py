@@ -1,5 +1,5 @@
 """Hosted agent sessions: started by the person from the dashboard, talked to
-there, stopped there (ADR 0277).
+there, stopped there (ADR 0278).
 
 Each session is one ACP server process of its client (``cursor-agent acp``),
 started in the project's folder, inside the project's WSL distribution on a
@@ -456,7 +456,7 @@ def running() -> list[Session]:
 
 
 def busy() -> bool:
-    """Whether a hosted session runs: the server stays up for it (ADR 0277)."""
+    """Whether a hosted session runs: the server stays up for it (ADR 0278)."""
     return bool(running())
 
 

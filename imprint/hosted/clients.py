@@ -1,4 +1,4 @@
-"""The clients Imprint can host over ACP, and where each runs (ADR 0277).
+"""The clients Imprint can host over ACP, and where each runs (ADR 0278).
 
 The hosting layer speaks the Agent Client Protocol and knows nothing of the
 client but what this module says: how its ACP server starts, which options

@@ -155,7 +155,7 @@ function When({ at, now }: { at: number | null; now: Date }) {
 
 export function EntryRow({ entry, result, client, now }: { entry: ConversationEntry; result?: ConversationEntry; client: string; now: Date }) {
   if (entry.kind === "permission") {
-    // The person's answer to a hosted session's permission request (ADR 0277).
+    // The person's answer to a hosted session's permission request (ADR 0278).
     return (
       <p className={cn("flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground",
         entry.decision === "rejected" && "text-amber-700 dark:text-amber-300")}>
@@ -175,7 +175,7 @@ export function EntryRow({ entry, result, client, now }: { entry: ConversationEn
     );
   }
   if (entry.kind === "turn") {
-    // The end of a turn, between one prompt's work and the next (ADRs 0276, 0277).
+    // The end of a turn, between one prompt's work and the next (ADRs 0276, 0278).
     const said = entry.status === "cancelled" ? "Turn stopped" : entry.error ? `Turn ended: ${entry.status}` : "Turn ended";
     return (
       <div role="separator" aria-label={said}

@@ -1,4 +1,4 @@
-"""The dashboard's /api/agents/hosted: agent sessions Imprint hosts (ADR 0277).
+"""The dashboard's /api/agents/hosted: agent sessions Imprint hosts (ADR 0278).
 
 Only the person starts one, from the Agents page, through this API; no MCP
 tool does. A session belongs to this server, not to the window that started

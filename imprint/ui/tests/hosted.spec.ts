@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { base } from './ui-fixtures';
 
-// Hosted Cursor sessions (ADR 0277): New Cursor session on Live starts one,
+// Hosted Cursor sessions (ADR 0278): New Cursor session on Live starts one,
 // its panel shows Imprint's own record of it, answers its permission requests
 // and sends messages, which wait while a turn runs unless sent now.
 
@@ -77,7 +77,7 @@ async function mockHosted(page: Page, { running = 0, max = 4 } = {}) {
 }
 
 for (const width of [1280, 390]) {
-  test(`at ${width}px: New Cursor session starts one and its panel answers, queues and stops (ADR 0277)`, async ({ page }) => {
+  test(`at ${width}px: New Cursor session starts one and its panel answers, queues and stops (ADR 0278)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'advanced', tutorials: false });
     const asked = await mockHosted(page);

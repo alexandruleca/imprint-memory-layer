@@ -1,5 +1,5 @@
 """The client side of the Agent Client Protocol: JSON-RPC 2.0 over a
-process's standard input and output, one JSON object per line (ADR 0277).
+process's standard input and output, one JSON object per line (ADR 0278).
 
 Imprint is the client and the hosted agent the server: Imprint sends
 ``initialize``, ``session/new``, ``session/prompt`` and the ``session/cancel``
