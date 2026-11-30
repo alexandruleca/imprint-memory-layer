@@ -31,6 +31,8 @@ async function mockHosted(page: Page, { running = 0, max = 4 } = {}) {
   const asked: { method: string; path: string; body: unknown }[] = [];
   let started = false;
   let answered = false;
+  // A session started on a Task (ADR 0279) has no title of Cursor's yet: it goes by its Task.
+  let onTask: { id: string; title: string } | null = null;
   await page.route('**/api/agents/live', route => route.fulfill({ json: { now, device: 'device-a', agents: [], others: [], today: [],
     counts: { needs_answer: 0, working: 0, waiting: 0, idle: 0, others: 0 } } }));
   await page.route(/\/api\/agents\/hosted(\/.*)?(\?.*)?$/, async route => {
@@ -41,16 +43,21 @@ async function mockHosted(page: Page, { running = 0, max = 4 } = {}) {
     const path = url.pathname;
     if (path === '/api/agents/hosted' && request.method() === 'POST') {
       started = true;
-      return route.fulfill({ json: { session: session({ state: 'starting', title: null, queue: [{ id: 'q1', text: body.text, sent_at: now }] }) } });
+      if (body.task) onTask = { id: body.task, title: 'Fix the tax rounding' };
+      return route.fulfill({ json: { session: session({ state: 'starting', title: null, task: onTask,
+        queue: [{ id: 'q1', text: body.text || 'The Task', sent_at: now }] }) } });
     }
     if (path === '/api/agents/hosted') {
       return route.fulfill({ json: { sessions: started ? [session({ prompts: answered ? [] : [prompt] })] : [], max, running: running + (started ? 1 : 0),
         notice: 'No sandbox: commands outside your allowlist ask you' } });
     }
     if (path.endsWith('/options')) {
+      // A Task's project the list lacks comes first, with why it cannot run here.
+      const elsewhere = url.searchParams.get('project') === 'elsewhere' ? [{ project: 'elsewhere', path: null, distro: null, cwd: null,
+        available: false, reason: 'No folder is known for elsewhere on this device: map one with `imprint workspace map elsewhere <dir>`' }] : [];
       return route.fulfill({ json: { client: 'cursor', label: 'Cursor CLI', workspace: 'default', modes: ['agent', 'plan', 'ask'], max, running,
         notice: 'No sandbox: commands outside your allowlist ask you',
-        projects: [{ project: 'shop', path: '\\\\wsl.localhost\\Ubuntu-26.04\\home\\alex\\code\\shop', distro: 'Ubuntu-26.04',
+        projects: [...elsewhere, { project: 'shop', path: '\\\\wsl.localhost\\Ubuntu-26.04\\home\\alex\\code\\shop', distro: 'Ubuntu-26.04',
           cwd: '/home/alex/code/shop', available: true, reason: null },
         { project: 'site', path: 'C:\\code\\site', distro: null, cwd: 'C:\\code\\site', available: false,
           reason: 'Cursor CLI sessions run inside WSL on Windows' }] } });
@@ -60,7 +67,8 @@ async function mockHosted(page: Page, { running = 0, max = 4 } = {}) {
     }
     if (path.endsWith('/conversation')) {
       const after = Number(url.searchParams.get('after') ?? '0');
-      const shown = session({ prompts: answered ? [] : [prompt], queue: answered ? [{ id: 'q2', text: 'Then run the linter', sent_at: now }] : [] });
+      const shown = session({ prompts: answered ? [] : [prompt], queue: answered ? [{ id: 'q2', text: 'Then run the linter', sent_at: now }] : [],
+        ...(onTask ? { task: onTask, title: null } : {}) });
       return route.fulfill({ json: { session: shown, entries: after ? [] : entries, version: 5 } });
     }
     if (path.endsWith('/answer')) {
@@ -155,3 +163,149 @@ test('the start form says when agents.hosted_max is reached and starts nothing',
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow).toBeLessThanOrEqual(1);
 });
+
+// ── Work on this in Cursor (ADR 0279) and the simple dashboard's New Cursor session ──
+
+type BoardTask = Record<string, unknown> & { id: string; title: string; status: string };
+
+function boardTask(over: Partial<BoardTask> & { id: string; title: string }): BoardTask {
+  return {
+    kind: 'task', description: '', project: 'shop', status: 'ready', priority: 'P2', position: null, acceptance: [], tags: [], assignees: [],
+    feature: null, feature_title: null, blockers: [], open_blockers: [], tasks: [], blocking: [], blocked: null, holder: null,
+    previous_holder: null, stalling: false, stale: false, worked_by: null, last_checkpoint: null, checkpoints: 0, comments: [],
+    comment_count: 0, created_at: now - 3600, created_by: { kind: 'user', device: 'laptop' }, updated_at: now - 60, ended_at: null,
+    status_at: now - 60, ...over,
+  };
+}
+
+const holder = { session: 'conversation:c1', name: 'grimforge', client: 'claude-code', device: 'laptop', since: now - 1800, progress_at: now - 300 };
+
+const tasks = () => [
+  boardTask({ id: 'T-tax01', title: 'Fix the tax rounding', acceptance: ['Totals round half up', 'The tests pass', 'No float math',
+    'Invoices match', 'Docs say so'], assignees: ['user'] }),
+  boardTask({ id: 'T-far02', title: 'Index the archive', project: 'elsewhere' }),
+  boardTask({ id: 'T-held3', title: 'Upload retries', status: 'in_progress', holder }),
+  boardTask({ id: 'T-stal4', title: 'Cache warmup', status: 'in_progress', holder: { ...holder, name: 'quill' }, stale: true }),
+  boardTask({ id: 'T-done5', title: 'Old work', status: 'done', ended_at: now - 600 }),
+];
+
+/** /api/tasks over a small Board: its columns and each Task's details. */
+async function mockTasks(page: Page, list: BoardTask[]) {
+  await page.route(/\/api\/tasks(\/.*)?(\?.*)?$/, route => {
+    const url = new URL(route.request().url());
+    const parts = url.pathname.split('/').slice(3);
+    if (parts[0] === 'board') {
+      const columns = Object.fromEntries(['backlog', 'ready', 'in_progress', 'review', 'done', 'cancelled']
+        .map(s => [s, list.filter(t => t.status === s)]));
+      return route.fulfill({ json: { workspace: 'default', columns, total: list.length, autonomy: 'ready',
+        options: { projects: [...new Set(list.map(t => t.project))], tags: [], assignees: ['user'], holders: ['grimforge'], features: [] } } });
+    }
+    const found = list.find(t => t.id === parts[0]);
+    if (found && parts.length === 1) {
+      return route.fulfill({ json: { task: found, history: [], related: {}, handoff: { previous_holder: null, last_checkpoint: null,
+        checkpoints: [], branch: null, commit: null, files: [], conversation: null } } });
+    }
+    // Like the API for what this Board does not keep (the Dispatcher, Needs you): nothing here.
+    return route.fulfill({ status: 404, json: { error: 'Not here' } });
+  });
+}
+
+for (const width of [1280, 390]) {
+  test(`at ${width}px: Work on this in Cursor starts a session on the Task and opens its panel (ADR 0279)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await base(page, { mode: 'advanced', tutorials: false });
+    const asked = await mockHosted(page);
+    await mockTasks(page, tasks());
+    await page.goto('/agents/#board');
+
+    // Held by a live session: not offered; a Stale claim is taken over, so it is.
+    const menu = (id: string) => page.getByRole('menu', { name: `Move ${id}` });
+    await page.getByRole('button', { name: 'Move T-held3' }).click();
+    await expect(menu('T-held3').getByRole('menuitem', { name: 'Copy id' })).toBeVisible();
+    await expect(menu('T-held3').getByRole('menuitem', { name: 'Work on this in Cursor' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(menu('T-held3')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Move T-stal4' }).click();
+    await expect(menu('T-stal4').getByRole('menuitem', { name: 'Work on this in Cursor' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu('T-stal4')).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Move T-tax01' }).click();
+    await menu('T-tax01').getByRole('menuitem', { name: 'Work on this in Cursor' }).click();
+    const form = page.getByRole('dialog', { name: 'Work on this in Cursor' });
+    const shown = form.getByTestId('hosted-task');
+    await expect(shown).toContainText('T-tax01 Fix the tax rounding');
+    await expect(shown.getByRole('listitem')).toHaveText(['Totals round half up', 'The tests pass', 'No float math', 'Invoices match', 'and 1 more']);
+    await expect(form.getByTestId('hosted-task-place')).toHaveText('shop: runs in WSL Ubuntu-26.04, in /home/alex/code/shop');
+    await expect(form.getByText('It is assigned to you: starting takes you off it, so Cursor can claim it.')).toBeVisible();
+    await expect(form.getByTestId('no-sandbox')).toBeVisible();
+    await expect(form.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
+    await expect.poll(() => asked.some(a => a.path === '/api/agents/hosted/options?project=shop')).toBe(true);
+    // The Task is the message: Start needs nothing typed.
+    await form.getByRole('button', { name: 'Ask' }).click();
+    await form.getByLabel('Anything to add').fill('Mind the old invoices');
+    await form.getByRole('button', { name: 'Start' }).click();
+    await expect.poll(() => asked.find(a => a.method === 'POST' && a.path === '/api/agents/hosted')?.body)
+      .toEqual({ task: 'T-tax01', text: 'Mind the old invoices', model: null, mode: 'ask' });
+
+    // The new session's panel opens over the Board, named by its Task until Cursor names it.
+    const panel = page.getByRole('dialog', { name: 'T-tax01: Fix the tax rounding' });
+    await expect(panel.getByRole('log', { name: 'Conversation with T-tax01: Fix the tax rounding' })).toBeVisible();
+    await expect(panel.getByTestId('no-sandbox')).toBeVisible();
+    await expect(page).toHaveURL(/#board$/);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+}
+
+test("the Task's drawer offers it too, and a project without a folder here cannot start", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockHosted(page);
+  await mockTasks(page, tasks());
+  // Done: the drawer does not offer it.
+  await page.goto('/agents/?task=T-done5#board');
+  const done = page.getByRole('dialog', { name: 'Old work' });
+  await expect(done.getByRole('combobox', { name: 'Status' })).toContainText('Done');
+  await expect(done.getByRole('button', { name: 'Work on this in Cursor' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  await page.goto('/agents/?task=T-far02#board');
+  const drawer = page.getByRole('dialog', { name: 'Index the archive' });
+  await drawer.getByRole('button', { name: 'Work on this in Cursor' }).click();
+  await expect(drawer).toHaveCount(0);
+  const form = page.getByRole('dialog', { name: 'Work on this in Cursor' });
+  await expect(form.getByTestId('hosted-task')).toContainText('No acceptance criteria yet');
+  await expect(form.getByTestId('hosted-task-place')).toContainText('elsewhere: No folder is known for elsewhere on this device');
+  await expect(form.getByRole('button', { name: 'Start' })).toBeDisabled();
+  expect(asked.some(a => a.method === 'POST')).toBe(false);
+  // No models are asked for a project that cannot run here.
+  expect(asked.some(a => a.path.startsWith('/api/agents/hosted/models'))).toBe(false);
+});
+
+for (const width of [1280, 390]) {
+  test(`at ${width}px: the simple dashboard's Tasks page offers New Cursor session with the same panel (ADR 0279)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await base(page, { mode: 'simple', tutorials: false });
+    const asked = await mockHosted(page);
+    await page.goto('/agents/');
+    await expect(page.getByRole('heading', { name: 'Tasks', level: 1 })).toBeVisible();
+    const strip = page.getByRole('region', { name: 'Hosted Cursor sessions' });
+    await strip.getByRole('button', { name: 'New Cursor session' }).click();
+    const form = page.getByRole('dialog', { name: 'New Cursor session' });
+    await expect(form.getByRole('combobox', { name: 'Project' })).toContainText('shop');
+    await expect(form.getByTestId('no-sandbox')).toBeVisible();
+    await form.getByLabel('First message').fill('Fix the tax rounding');
+    await form.getByRole('button', { name: 'Start' }).click();
+    await expect.poll(() => asked.find(a => a.method === 'POST' && a.path === '/api/agents/hosted')?.body)
+      .toEqual({ project: 'shop', text: 'Fix the tax rounding', model: null, mode: 'agent' });
+    const panel = page.getByRole('dialog', { name: 'Fix the tax rounding' });
+    await expect(panel.getByRole('log', { name: 'Conversation with Fix the tax rounding' }).getByRole('article', { name: 'Reply' }))
+      .toContainText('Running the tests first.');
+    await expect(panel.getByLabel('Message to Cursor')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(strip.locator('li[data-hosted="h1"]')).toContainText('Fix the tax rounding');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+}

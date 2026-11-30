@@ -17,6 +17,7 @@ import { LoadMore } from "@/components/agents/load-more";
 import { BoardView } from "@/components/agents/board/board";
 import { FeaturesView } from "@/components/agents/board/features";
 import { LiveView, openTask, tokens } from "@/components/agents/live";
+import { HostedTaskLauncher } from "@/components/agents/hosted";
 import { NeedsYouView } from "@/components/agents/needs-you-view";
 import { useNeedsYou } from "@/components/home/needs-you";
 import { Switch } from "@/components/ui/switch";
@@ -111,6 +112,8 @@ export default function AgentsPage() {
         <TabsContent value="features"><FeaturesView /></TabsContent>
         {!simple && <TabsContent value="history"><SessionsView /></TabsContent>}
       </Tabs>
+      {/* Work on this in Cursor from any Task card or drawer on the page (ADR 0279). */}
+      <HostedTaskLauncher />
     </div>
   );
 }
