@@ -397,6 +397,8 @@ FAKE_CURSOR = textwrap.dedent('''\
         sys.exit(0)
     print(json.dumps({{'type': 'assistant', 'message': {{'role': 'assistant',
                        'content': [{{'type': 'text', 'text': 'The sandbox refused the test run'}}]}}}}))
+    print(json.dumps({{'type': 'result', 'subtype': 'success', 'is_error': False,
+                       'result': 'Working on itThe sandbox refused the test run'}}))
     sys.exit(1)
 ''')
 CURSOR_HELP = ('-p, --print  Print responses to console --output-format <format> text | json | stream-json '
@@ -724,8 +726,26 @@ class CursorRunTests(CursorCase):
         self.assertEqual(run['outcome'], 'failed')
         comment = [e for e in tasks.history(self.task) if e['kind'] == 'comment'][-1]
         self.assertIn('The Dispatched session (Cursor CLI) ended (exit code 1)', comment['data']['text'])
-        self.assertIn('The sandbox refused the test run', comment['data']['text'])
+        self.assertEqual(comment['data']['text'].split('The end of its log:\n\n', 1)[1],
+                         'The sandbox refused the test run')
         self.assertFalse(dispatched.client_dir_path(run['id']).exists())
+
+
+    def test_cursor_log_tail_falls_back_when_the_final_event_has_no_text(self):
+        path = store.log_path('cursor-test')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        events = [
+            {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Earlier message'}]}},
+            {'type': 'assistant', 'message': {'content': [{'type': 'tool_use'}]}},
+            {'type': 'result', 'result': 'Fallback result'},
+        ]
+        path.write_text('\n'.join(json.dumps(event) for event in events), encoding='utf-8')
+        self.assertEqual(dispatched.log_tail(path, client='cursor'), 'Fallback result')
+
+        events[1]['message']['content'].append({'type': 'text', 'text': 'Final message'})
+        path.write_text('\n'.join(json.dumps(event) for event in events), encoding='utf-8')
+        path.with_suffix('.last').write_text('Sidecar message', encoding='utf-8')
+        self.assertEqual(dispatched.log_tail(path, client='cursor'), 'Sidecar message')
 
 
 class StripClientsTests(ClientsCase):

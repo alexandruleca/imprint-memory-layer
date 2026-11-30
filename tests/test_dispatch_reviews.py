@@ -1,13 +1,15 @@
 """Dispatched reviews (ADR 0221, Dispatcher 7)."""
 
+import io
 import json
 import os
 import re
 import subprocess
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import tasks
+from imprint import config, tasks
 from imprint.dispatch import dispatched, loop, status, store
 
 from test_dispatch_clients import ClientsCase
@@ -171,6 +173,37 @@ class CrossClientTests(ClientsCase):
 
 
 class CleanupTests(LoopCase):
+    def test_deleted_workspace_runs_are_cleaned_and_logged_once(self):
+        config.register_workspace('deleted')
+        present = self.repo.parent / 'present worktree'
+        unreachable = self.repo.parent / 'unreachable'
+        _git(self.repo, 'worktree', 'add', '--detach', str(present))
+        unreachable.mkdir()
+        (unreachable / '.git').write_text('gitdir: missing\n')
+        for label, path, role in (
+            ('present', present, 'work'),
+            ('gone', self.repo.parent / 'gone', 'refine'),
+            ('unreachable', unreachable, 'work'),
+        ):
+            store.add({'id': label, 'workspace': 'deleted', 'task': 'T-deleted',
+                       'project': 'shop', 'role': role, 'worktree': str(path), 'ended_at': 1})
+        config.remove_workspace('deleted')
+        worked = dispatched.run(self.task)
+        tasks.move(self.task, 'cancelled')
+
+        with redirect_stderr(io.StringIO()) as log:
+            self.assertEqual(loop.cleanup(), 4)
+        self.assertFalse(present.exists())
+        self.assertTrue(unreachable.exists())
+        self.assertFalse(Path(worked['worktree']).exists())
+        for label in ('present', 'gone', 'unreachable'):
+            self.assertIsNotNone(store.get(label)['cleaned'])
+            self.assertEqual(log.getvalue().count(f'cleaned run {label} '), 1)
+
+        with redirect_stderr(io.StringIO()) as log:
+            self.assertEqual(loop.cleanup(), 0)
+        self.assertEqual(log.getvalue(), '')
+
     def test_a_done_tasks_worktree_goes_and_its_branch_stays(self):
         worked = dispatched.run(self.task)
         dispatched.run(self.task, role='review')

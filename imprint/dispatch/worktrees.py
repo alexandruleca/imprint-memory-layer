@@ -220,3 +220,17 @@ def remove(folder: dict, task_id: str) -> bool:
         return False
     git.run(folder['path'], 'worktree', 'remove', '--force', path)
     return True
+
+
+def remove_recorded(path: str, distro: str | None) -> bool:
+    """Best-effort removal of a run's linked worktree without a project mapping."""
+    where = wsl_native({'distro': distro}, path)
+    try:
+        if not os.path.isabs(where) or not (Path(where) / '.git').is_file():
+            return False
+        git_dir = git.run(where, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        # Run outside the worktree so Git can remove it on Windows too.
+        git.run(str(Path(where).parent), f'--git-dir={git_dir}', 'worktree', 'remove', '--force', path)
+    except (git.GitError, OSError):
+        return False
+    return True

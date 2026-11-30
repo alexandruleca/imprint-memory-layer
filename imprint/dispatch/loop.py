@@ -222,8 +222,17 @@ def cleanup() -> int:
     Windows, a process may keep it as its folder for a while after the
     session ends) is tried again on a later pass. Returns how many went."""
     removed = 0
-    for run in store.uncleaned():
+    known_workspaces = set(config.get_known_workspaces())
+    for run in store.uncleaned(known_workspaces):
         if any(r['task'] == run['task'] for r in running_runs()):
+            continue
+        if run['workspace'] not in known_workspaces:
+            deleted = worktrees.remove_recorded(run['worktree'], run['distro'])
+            store.mark_run_cleaned(run['id'])
+            removed += 1
+            result = 'removed its worktree' if deleted else 'skipped its worktree'
+            print(f"[imprint] dispatcher cleaned run {run['id']} of {run['task']} in deleted workspace "
+                  f"{run['workspace']}: {result}", file=sys.stderr, flush=True)
             continue
         if run['role'] in dispatched.READ_ONLY_ROLES:  # its throwaway copy goes whatever the Task's status (ADR 0230)
             try:
