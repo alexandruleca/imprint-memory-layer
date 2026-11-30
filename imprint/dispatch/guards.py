@@ -346,7 +346,7 @@ def missing_from_base(path: str, target: str, commits: dict[str, str], *,
                       remote: str | None = None, fetch: bool = False,
                       project_target: str | None = None) -> list[str]:
     """Done Blockers whose work is not yet in ``target`` (ADR 0254 as amended
-    by ADR 0283). ``project_target``: also accept landing in the project's
+    by ADR 0284). ``project_target``: also accept landing in the project's
     base when the Task's recorded base is another Task's branch."""
     return [blocker for blocker, commit in commits.items()
             if not _blocker_landed(path, blocker, commit, target, workspace=workspace, known=known,
@@ -386,7 +386,7 @@ def _once(memo: dict, key: tuple, compute):
 def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None = None,
                       commits: dict[str, str] | None = None) -> list[str]:
     """Done Blockers whose work this device cannot verify in the Task base
-    (ADR 0254 / 0283). Board reads use local refs and never reach the
+    (ADR 0254 / 0284). Board reads use local refs and never reach the
     network; dispatch refreshes the upstream before a run. ``memo``: one
     read's answers, shared by its calls, so a read of every open Task
     (Needs you) runs git once per folder, base and commit. ``commits``:
@@ -458,7 +458,7 @@ def work_commit(path: str, commit: str | None, branch: str | None, *,
     """The commit to treat as the Task's work: ``commit`` when it is in this
     repository, else the tip of ``branch`` (fetched from ``remote`` when
     ``fetch``) so a rewritten or squash-merged history still has a tip to
-    compare (ADR 0283)."""
+    compare (ADR 0284)."""
     from . import git
     if commit and git.has_commit(path, commit):
         return commit
@@ -512,7 +512,7 @@ def _merge_evidence(path: str, task_id: str, base: str, *, branch: str | None,
 def landing(path: str, task: str | dict, work: str, base: str, *,
             branch: str | None = None, created_at: float | None = None,
             remote_url: str | None = None) -> tuple[str, str] | None:
-    """How ``work`` of ``task`` is already in ``base``, or None (ADR 0283).
+    """How ``work`` of ``task`` is already in ``base``, or None (ADR 0284).
 
     Returns ``(kind, through)``: ``kind`` is ``ancestor`` when ``work`` (or a
     recorded landing commit) is in ``base``'s history, or ``evidence`` when a
@@ -529,7 +529,7 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
         return None
     # Key by the tip OID, never a symbolic ref name: Deploy passes
     # refs/remotes/<remote>/<into>, and a later fetch that advances that tip
-    # must recompute (ADR 0283). Caching None against the ref name stuck.
+    # must recompute (ADR 0284). Caching None against the ref name stuck.
     tip = git.tip_of(path, base)
     if not tip or not git.has_commit(path, work):
         return None  # not cached: a fetch may bring them, so asked again next read
@@ -554,7 +554,7 @@ def landed(path: str, task: str | dict, work: str, base: str, *,
            branch: str | None = None, created_at: float | None = None,
            remote_url: str | None = None) -> bool:
     """Whether a Task's work is in ``base``: ancestry, a recorded landing
-    commit, or merge evidence plus a no-op ``merge-tree -Xours`` (ADR 0283)."""
+    commit, or merge evidence plus a no-op ``merge-tree -Xours`` (ADR 0284)."""
     return landing(path, task, work, base, branch=branch, created_at=created_at,
                    remote_url=remote_url) is not None
 
