@@ -487,7 +487,7 @@ class CursorDetectionTests(CursorCase):
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/home/me/.local/bin/agent')
         self.assertEqual(asked, ['cursor-agent', 'agent'])
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/opt/cursor/cursor-agent'}), \
-             patch.object(wsl, 'is_file', return_value=True):
+             patch.object(wsl, 'is_program', return_value=True):
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/opt/cursor/cursor-agent')
 
     def test_imprint_is_connected_to_cursor_cli_by_its_user_mcp_json_here_and_in_wsl(self):
@@ -547,6 +547,34 @@ class CursorDetectionTests(CursorCase):
         self.assertIn('does not run on native Windows', reason)
         self.assertEqual(probed, [])  # nothing is tried there
 
+    def test_on_native_windows_cursor_cli_says_its_sandbox_does_not_run_there_installed_or_not(self):
+        # Only Cursor's own check: other clients' lookups would ask Windows' APIs.
+        with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'win32'):
+            installed = clients.detect(runners.CURSOR)
+            with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '', 'PATH': str(self.root / 'empty')}):
+                missing = clients.detect(runners.CURSOR)
+        for found in (installed, missing):
+            self.assertFalse(found['available'])
+            self.assertIn('its sandbox does not run on native Windows', found['reason'])
+        self.assertEqual(self.probes, [])  # nothing is tried there
+
+    def test_on_windows_a_linux_path_setting_names_the_binary_in_wsl_not_here(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}):
+            with patch.object(runners.sys, 'platform', 'win32'):
+                self.assertEqual(runners.configured(runners.CURSOR), '')
+                self.assertEqual(runners.configured(runners.CURSOR, 'Ubuntu-26.04'), '/home/me/.local/bin/agent')
+            with patch.object(runners.sys, 'platform', 'linux'):
+                self.assertEqual(runners.configured(runners.CURSOR), '/home/me/.local/bin/agent')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': 'cursor-agent'}):
+            self.assertEqual(runners.configured(runners.CURSOR, 'Ubuntu-26.04'), '')  # in WSL only a Linux path
+
+    def test_a_set_path_that_is_not_a_program_here_is_named(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'gone' / 'agent'),
+                                     'PATH': str(self.root / 'empty')}):
+            found = self.cursor_found()
+        self.assertEqual(found['reason'], f"dispatch.cursor.command names {self.root / 'gone' / 'agent'}, "
+                                          'which is not a program on this system')
+
     def test_on_macos_cursor_cli_runs_where_its_sandbox_does(self):
         """Seatbelt, which Cursor's sandbox uses there and refuses to start without (ADR 0269)."""
         with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'darwin'):
@@ -568,7 +596,7 @@ class CursorDetectionTests(CursorCase):
         with patch.object(wsl, 'which', side_effect=lambda d, n: '/home/me/.local/bin/agent' if n == 'agent' else None), \
              patch.object(wsl, 'run', side_effect=lambda d, argv, timeout=30: '2026.11.22' if argv[-1] == '--version'
                           else CURSOR_HELP), \
-             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'is_file', return_value=False), \
+             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'is_program', return_value=False), \
              patch.object(wsl, 'read', return_value='{"mcpServers": {"imprint": {}}}'), \
              patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': ''}):
             found = self.cursor_found('Ubuntu-26.04')
