@@ -137,6 +137,8 @@ imprint tasks dispatch stop 46b07b86f855       # stop a running Dispatched sessi
 
 Every command takes `--workspace` and `--json`; changes made here are yours.
 
+When a workspace is deleted, the Dispatcher checks each finished run's recorded worktree path and asks Git to remove it if reachable. The run is marked cleaned and logged once even if the path is gone or Git cannot remove it. Worktrees still in use in existing workspaces are retried. Task branches and commits stay. [ADR 0223](adr/0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md).
+
 ## For agents
 
 Agents use two MCP tools ([MCP tools](mcp.md)): `tasks` reads the Board (`board`, `list`, `get`, `history`, `next`, `handoff`, `inbox`) and `task_edit` changes it (`create`, `edit`, `append`, `move`, `tag`, `assign`, `link`, `block` (with `options`, `recommendation` and `category`, a Question), `unblock`, `cancel`, `claim`, `checkpoint`, `release`, `name`, `comment`). The built-in `imprint-tasks` skill teaches them the steps, and describes the Board as an issue tracker for planning skills such as to-tickets and wayfinder ([ADR 0215](adr/0215-the-board-is-the-issue-tracker-of-the-planning-skills.md)).
