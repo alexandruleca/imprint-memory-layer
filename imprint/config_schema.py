@@ -460,8 +460,8 @@ SETTINGS: list[Setting] = [
     Setting("dispatch.review_rounds",       "IMPRINT_DISPATCH_REVIEW_ROUNDS",       4,  dispatch_review_rounds,
             "Returned Dispatched reviews after which a Task goes to the person (1 to 20)"),
     Setting("dispatch.decision_wait_hours", "IMPRINT_DISPATCH_DECISION_WAIT_HOURS", 12, dispatch_decision_wait_hours,
-            "Hours a decision Question waits for your answer before its recommendation is assumed; "
-            "security, data-loss, spending and access Questions always wait (0 never assumes, up to 720; ADR 0256)"),
+            "Hours to answer a decision Question before its recommendation is assumed, or to object before a Refinement moves to Ready. "
+            "Other Question categories always wait. 0 disables both automatic actions (ADRs 0256 and 0257)"),
     Setting("dispatch.claude_code.command", "IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND", "", str,
             "Claude Code's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.codex.command",       "IMPRINT_DISPATCH_CODEX_COMMAND",       "", str,

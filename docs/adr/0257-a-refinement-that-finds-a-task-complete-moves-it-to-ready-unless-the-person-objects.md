@@ -3,9 +3,10 @@ title: ADR 0257 — A Refinement that finds a Task complete moves it to Ready un
 description: A Refinement that leaves a Backlog Task with complete criteria and no open decision marks it ready to go, and Imprint moves it to Ready after dispatch.decision_wait_hours unless the person comments on it, edits it or moves it first.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
-- Related: [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md) (a Refinement leaves its Task in Backlog for the person, which this would amend), [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md) (Questions and their wait)
+- Amends: [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md) (complete Refinements can move to Ready after a wait)
+- Related: [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md) (Questions and their wait)
 
 ## Context
 
@@ -16,6 +17,8 @@ A Refinement gives a Backlog Task its criteria, description, priority and tags, 
 **Ready to go.** A Refinement that leaves a Task with complete criteria and no open decision marks it ready to go. A Refinement that finds a decision only the person can make asks a Question instead (ADR 0256), and the Task stays in Backlog.
 
 **Moving it.** Imprint moves a Task marked ready to go to Ready once `dispatch.decision_wait_hours` (the wait of ADR 0256) has passed without an objection. Any of these, by the person, within the wait, is an objection: a Comment on the Task, an edit of it, or moving it. Imprint then leaves it to the person.
+
+The refiner gives a final verdict after it writes its criteria. The Dispatcher records the deadline when it releases the claim, and the Board shows that deadline while the Task is ready to go. Devices with Work or Refine on apply due moves through Board events. The deadline travels with the Task so paired devices use the same wait. As with Questions, a wait of zero disables the automatic action.
 
 ## Rejected alternatives
 
@@ -33,4 +36,4 @@ A Refinement gives a Backlog Task its criteria, description, priority and tags, 
 
 ## Validation
 
-Not implemented yet.
+The refinement tests exercise the verdict, a decision Question, the scheduled move, and a comment, edit or move cancelling it. The Board sync tests cover an objection that reaches the promoting device after the move. The dashboard Board test checks the displayed deadline.

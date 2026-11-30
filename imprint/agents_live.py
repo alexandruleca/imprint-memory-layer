@@ -40,6 +40,7 @@ ROUNDING = 60.0           # a finished session's evidence may be timed this long
 _FOLDER = re.compile(r'[^A-Za-z0-9]')
 _projects: dict[str, str] = {}
 _found: dict[str, str] = {}        # session id → its transcript (a Cursor session's is reconsidered on every read)
+_cursor_owners: dict[str, str] = {}  # hook conversation → session id
 _looked: dict[str, float] = {}     # session id → when its transcript was last looked for
 _firsts: dict[str, tuple[float | None, str | None]] = {}  # transcript → its first record's time and folder
 
@@ -212,6 +213,7 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
     matched here. ``taken``: transcripts other sessions hold."""
     from .tasks.sessions import conversation_id
     found: dict[str, str] = {}
+    taken = set(taken)
     cursor = [s for s in sessions if _client(s.get('client')) == 'cursor']
     others = [s for s in sessions if _client(s.get('client')) != 'cursor']
     for session in others:
@@ -220,9 +222,11 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
         if not path and conversation:
             path = recorded[conversation]['path'] if conversation in recorded else (
                 _claude_path(session.get('directory'), conversation) if _client(session.get('client')) == 'claude-code' else None)
-        if path:
+        if path in taken:
+            _found.pop(session['id'], None)
+        elif path:
             found[session['id']] = _found[session['id']] = path
-    taken = set(taken) | set(found.values())
+    taken.update(found.values())
     pairs = []
     for session in others:
         if session['id'] in found or now - _looked.get(session['id'], 0) < RESCAN:
@@ -275,21 +279,30 @@ def _match_cursor(sessions: list[dict], known: list[dict], hooks: list[dict], fo
        recorded, whose session is matched by that record. Only ``sessions``
        look; ``known`` ones keep what they took.
 
-    Every match is provisional: the pairs are made again on every call, and
-    a transcript taken by its first prompt is let go once a record names its
-    conversation or the session pairs with a record. A process Cursor
-    started only to list Imprint's tools takes none."""
+    Each call considers new hook evidence. A match by first prompt gives
+    way to a hook record, and a closer new record can replace a session's
+    current pair. A handshake alone cannot take another session's paired
+    record. A process Cursor started only to list Imprint's tools takes none."""
     sessions = [s for s in sessions if not _probe(s)]
     targets = {s['id'] for s in sessions}
     everyone = sessions + [s for s in known if s['id'] not in targets and not _probe(s)]
     rows = {t['conversation']: t for t in hooks if t.get('client') == 'cursor' and t.get('conversation')}
-    options = sorted((abs(t['recorded_at'] - s['started_at']), s['id'], conversation)
-                     for s in everyone for conversation, t in rows.items()
-                     if t.get('cwd') == s.get('directory') and s['started_at'] - MATCH <= t['recorded_at'] <= _until(s))
+    options = [(abs(t['recorded_at'] - s['started_at']), s['id'], conversation)
+               for s in everyone for conversation, t in rows.items()
+               if t.get('cwd') == s.get('directory') and s['started_at'] - MATCH <= t['recorded_at'] <= _until(s)]
+    owners = {conversation: session_id for _, session_id, conversation in options
+              if _cursor_owners.get(conversation) == session_id}
     paired: dict[str, str] = {}
-    for _, session_id, conversation in options:
-        if session_id not in paired and conversation not in paired.values():
+    used: set[str] = set()
+    for _, session_id, conversation in sorted(options):
+        if conversation in owners and owners[conversation] != session_id:
+            continue
+        if session_id not in paired and conversation not in used:
             paired[session_id] = conversation
+            used.add(conversation)
+    for conversation in rows:
+        _cursor_owners.pop(conversation, None)
+    _cursor_owners.update((conversation, session_id) for session_id, conversation in paired.items())
 
     def keep(session_id: str, path: str | None) -> bool:
         if not path or path in taken:
@@ -310,7 +323,10 @@ def _match_cursor(sessions: list[dict], known: list[dict], hooks: list[dict], fo
         if session['id'] in paired:
             continue
         path = _found.get(session['id'])  # taken by its first prompt, while no record names its conversation
-        if not keep(session['id'], None if path and _stem(path) in rows else path) and session['id'] in targets:
+        if path and (_stem(path) in rows or
+                     (not session['connected'] and (_cursor_first(path) or float('inf')) > _until(session))):
+            path = None
+        if not keep(session['id'], path) and session['id'] in targets:
             looking.append(session)
     pairs = []
     for session in looking:
@@ -509,32 +525,39 @@ def _calls(session_ids: list[str]) -> dict[str, float]:
     return {row['session_id']: row['at'] for row in rows}
 
 
-def _today(now: float) -> tuple[float, list[dict], list[dict]]:
-    """When today began, today's sessions as Live shows them, one per
-    conversation, and the Cursor sessions that ended today, which Live
-    leaves out but whose evidence stays theirs (ADR 0262)."""
+def _today(now: float, *, earliest: float | None = None) -> tuple[float, list[dict], list[dict]]:
+    """The hook matching cutoff, today's sessions as Live shows them, one per
+    conversation, and ended Cursor sessions whose hook records are still
+    considered for matching (ADR 0262)."""
     day_start = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+    matching_since = min(day_start, earliest) - 86400 if earliest is not None else day_start - 86400
+    ended = []
     # One card per conversation: a client that restarted its Imprint server keeps its newest process.
     newest: dict[str, dict] = {}
-    for session in agent_activity.connected_sessions(seen_since=day_start):
+    for session in agent_activity.connected_sessions(seen_since=matching_since - ROUNDING):
+        if not session['connected']:
+            if _client(session.get('client')) in TOKENLESS:
+                ended.append(session)
+                continue
+            if session['last_seen'] < day_start:
+                continue
         key = session.get('board_session') or session['id']
         if key not in newest or session['last_seen'] > newest[key]['last_seen']:
             newest[key] = session
-    shown, ended = [], []
+    shown = []
     for session in newest.values():
         # A session that never used the Board would claim as its process (tasks_tool.session).
         session['board_session'] = session.get('board_session') or f"process:{session['id']}"
-        # An ended Cursor session counts no tokens today, and has no card (ADR 0262).
-        (shown if session['connected'] or _client(session.get('client')) not in TOKENLESS else ended).append(session)
-    return day_start, shown, ended
+        shown.append(session)
+    return matching_since, shown, ended
 
 
-def _paths(sessions: list[dict], ended: list[dict], day_start: float, now: float) -> dict[str, str]:
+def _paths(sessions: list[dict], ended: list[dict], hooks: list[dict], now: float) -> dict[str, str]:
     """The transcripts of ``sessions``, as Live finds them (:func:`_resolve`)."""
     from .tasks.sessions import conversation_id
     conversations = [c for c in (conversation_id(s.get('board_session')) for s in sessions) if c]
     recorded = {t['conversation']: t for t in agent_activity.transcripts(conversations)}
-    return _resolve(sessions, recorded, agent_activity.transcripts(since=day_start - 86400), now, known=ended)
+    return _resolve(sessions, recorded, hooks, now, known=ended)
 
 
 def live(now: float | None = None, *, tokens: bool = True) -> dict:
@@ -545,11 +568,14 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
     now = now if now is not None else time.time()
     from .tasks import actors
     from .tasks.sessions import conversation_id
-    day_start, sessions, ended = _today(now)
+    matching_since, sessions, ended = _today(now)
     ids = {s['id'] for s in (*sessions, *ended)}
     for cache in (_found, _looked):
         for key in [k for k in list(cache) if k not in ids]:  # History may match at the same time
             cache.pop(key, None)
+    for conversation, owner in list(_cursor_owners.items()):
+        if owner not in ids:
+            _cursor_owners.pop(conversation, None)
     if not tokens:
         sessions = [s for s in sessions if s['connected']]
     if len(_firsts) > 5000:
@@ -559,7 +585,7 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
     matched: set[str] = set()
     for session in sessions:
         session['last_call_at'] = calls.get(session['id'])
-    paths = _paths(sessions, ended, day_start, now)
+    paths = _paths(sessions, ended, agent_activity.transcripts(since=matching_since), now)
     boards = _boards({s['workspace'] for s in sessions if s.get('workspace')} | {_active_workspace()})
     held = {t['holder'].get('session'): t for tasks_ in boards.values() for t in tasks_}
     runs = _runs()
@@ -703,21 +729,27 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
     if pending:
         ids = {s['id'] for s in pending}
         # The running sessions' transcripts first, as Live finds them: they stay theirs.
-        day_start, today, ended = _today(now)
-        running = _paths(today, ended, day_start, now)
-        reserved = {running[s['id']] for s in today
-                    if s['connected'] and s['id'] in running and _client(s.get('client')) != 'cursor'}
-        known = [s for s in (*today, *ended) if s['id'] not in ids and _client(s.get('client')) == 'cursor']
+        matching_since, today, ended = _today(now, earliest=min(s['started_at'] for s in pending))
+        active = [s for s in today if s['connected']]
+        hooks = agent_activity.transcripts(since=matching_since)
+        for session in active:
+            _looked.pop(session['id'], None)
+        running = _paths(active, ended, hooks, now)
+        # Cursor's running sessions participate in the next pass as known owners.
+        taken = {running[s['id']] for s in active if s['id'] in running and _client(s.get('client')) != 'cursor'}
+        reserved = set(running.values())
+        known = [s for s in (*active, *ended) if s['id'] not in ids and _client(s.get('client')) == 'cursor']
         recorded = {t['conversation']: t for t in agent_activity.transcripts([c for c in (conversations[s['id']] for s in pending) if c])}
-        hooks = agent_activity.transcripts(since=min(day_start, *(s['started_at'] for s in pending)) - 86400)
         for session in pending:
             session['board_session'] = boards[session['id']]
             _looked.pop(session['id'], None)  # its totals are saved once: look for its transcript now
-        paths = _resolve(pending, recorded, hooks, now, known=known, taken=reserved)
+            if _client(session.get('client')) != 'cursor' and not conversations[session['id']]:
+                _found.pop(session['id'], None)  # recheck inferred evidence against its end and the active reservations
+        paths = _resolve(pending, recorded, hooks, now, known=known, taken=taken)
         for session in pending:
             path = paths.get(session['id'])
             client = _client(session.get('client'))
-            state = live_transcripts.summarize(path, _reader(client)) if path else None
+            state = live_transcripts.summarize(path, _reader(client)) if path and path not in reserved else None
             figures = state.tokens() if state and client not in TOKENLESS else None
             agent_activity.save_totals(session['id'], model=state.model if state else None, transcript=path if state else None,
                                        tokens=figures)

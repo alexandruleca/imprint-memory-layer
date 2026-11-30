@@ -120,6 +120,9 @@ class _View:
         children = self.tasks_of.get(state['uid'], [])
         feature = state['uid'] in self.features
         shown['kind'] = 'feature' if feature else 'task'
+        mark = shown.pop('ready_to_go', None)
+        if mark and not feature:
+            shown['ready_at'] = mark['at']
         # Whether the person lets the Dispatcher work it, on a Feature only (ADR 0258).
         shown.pop('dispatch', None)
         if feature:

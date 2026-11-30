@@ -6,7 +6,9 @@ description: With its own switch, off by default, the Dispatcher starts refineme
 - Status: Amended
 - Date: 2026-11-28
 - Amends: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) — its "What it takes, in order": Backlog refinement after reviews and work, under a switch of its own
-- Amended by: [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) — its switch of its own: refinement becomes the Refine role
+- Amended by:
+  - [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) — its switch of its own: refinement becomes the Refine role
+  - [ADR 0257](0257-a-refinement-that-finds-a-task-complete-moves-it-to-ready-unless-the-person-objects.md) (complete refinements can move to Ready after a wait)
 - Related: [ADR 0227](0227-dispatched-work-never-feeds-the-dispatcher-until-the-person-moves-it.md) (dispatched work feeding the Dispatcher), [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (worktrees), [ADR 0213](0213-built-in-skills-ship-with-each-release-and-a-fork-replaces-them.md) (the built-in skill and forks), [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (clients)
 
 ## Context

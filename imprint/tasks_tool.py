@@ -450,6 +450,8 @@ def line(state: dict) -> str:
         text += f" [stale: {tasks.label(state['previous_holder'])} stopped]"
     if state.get('blocked'):
         text += ' [blocked]'
+    if state.get('ready_at') is not None:
+        text += f" [ready to go: moves to Ready at {_when(state['ready_at'])}]"
     if state.get('open_blockers'):
         text += f" [waits on {', '.join(state['open_blockers'])}]"
     return text
@@ -489,6 +491,8 @@ def generation_text(generation: int) -> str:
 def detail(state: dict) -> str:
     lines = [f"{state['id']} · {state['title']}",
              f"Status: {STATUS_LABELS[state['status']]} · Priority: {state['priority']} · Project: {state['project']}"]
+    if state.get('ready_at') is not None:
+        lines.append(f"Ready to go: moves to Ready at {_when(state['ready_at'])}")
     if state.get('feature'):
         lines.append(f"Feature: {state['feature']} {state.get('feature_title') or ''}".rstrip())
     if state.get('kind') == 'feature':

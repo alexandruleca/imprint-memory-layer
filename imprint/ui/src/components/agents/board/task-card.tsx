@@ -58,6 +58,13 @@ export function TaskCard({ task, now, simple, dragging, showProject = true, show
         className="mt-1 block w-full text-left text-sm leading-snug font-medium break-words outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50">
         {task.title}
       </button>
+      {task.ready_at !== undefined && (
+        <div className="mt-1 text-xs text-muted-foreground">
+          Ready to go · Moves to Ready <time dateTime={new Date(task.ready_at * 1000).toISOString()}>
+            {new Date(task.ready_at * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+          </time>
+        </div>
+      )}
       {showFeature && task.feature && task.feature_title && (
         <button type="button" onClick={() => onOpenTask(task.feature!)} title={`Open the Feature ${task.feature}`}
           className="relative z-10 mt-1 flex max-w-full items-center gap-1 rounded text-left text-xs text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50">
