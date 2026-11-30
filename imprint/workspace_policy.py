@@ -14,6 +14,7 @@ from pathlib import Path
 import sqlite3
 
 from . import config
+from .git_marker import is_repository_marker
 from .wsl_paths import client_path, native_path
 
 
@@ -246,7 +247,7 @@ class Place:
         if directory is not None:
             for candidate in _candidates(directory):
                 has_file = (candidate / PROJECT_FILE).is_file()
-                if self.project is None and (has_file or git and (candidate / '.git').exists()):
+                if self.project is None and (has_file or git and is_repository_marker(candidate / '.git')):
                     self.project = candidate
                 if has_file:
                     self.file = candidate / PROJECT_FILE
