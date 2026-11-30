@@ -9,7 +9,14 @@ folder for a project with work for those roles, clones that record into
 live in one WSL distribution, inside it), approves and maps the clone as
 the project's folder in that workspace, and leaves installing the
 project's dependencies to the Dispatched session. A clone that fails shows
-on the Board's strip and is tried again later, backing off up to hourly.
+on the Board's strip with git's own reason (an SSH failure says so) and is
+tried again later, backing off up to hourly.
+
+A clone is made in a temporary folder beside its place and moved there only
+once complete, so a clone cut short never sits where the next pass would
+take it for a good one. A folder already in that place is adopted when it is
+a clone of the recorded repository with a commit checked out; anything else
+there is moved aside, never deleted, and the project cloned again (ADR 0267).
 Imprint never deletes a clone it made.
 
 All of it runs on one background thread, so a slow clone never keeps the
@@ -20,11 +27,14 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .. import tasks, workspace_policy
 from . import folders, git, store
@@ -120,53 +130,194 @@ def place(workspace: str) -> str | None:
     return None
 
 
-def _clone_env() -> dict:
-    return {'GIT_TERMINAL_PROMPT': '0', 'GIT_ALLOW_PROTOCOL': ALLOWED_PROTOCOLS}
+def _clone_env(ssh_configured: bool) -> dict:
+    """What every clone runs with: no prompt for a password, only network
+    protocols, and, unless the person configured how git runs ssh, ssh in
+    batch mode, so it fails at once rather than wait for a passphrase or a
+    host key no one can type in."""
+    env = {'GIT_TERMINAL_PROMPT': '0', 'GIT_ALLOW_PROTOCOL': ALLOWED_PROTOCOLS}
+    if not ssh_configured:
+        env['GIT_SSH_COMMAND'] = 'ssh -o BatchMode=yes'
+    return env
+
+
+class _Here:
+    """Clone operations on this system, with its own paths."""
+
+    def __init__(self):
+        self.options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
+
+    def call(self, argv: list[str], timeout: float, env: dict | None = None) -> tuple[int, str, str]:
+        try:
+            done = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL,
+                                  env={**os.environ, **(env or {})}, **self.options)
+        except FileNotFoundError:
+            raise RuntimeError('git is not installed') from None
+        except subprocess.TimeoutExpired:
+            return 124, '', f'{argv[0]} {argv[1]} did not finish within {int(timeout) // 60} minutes'
+        return done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace')
+
+    def ssh_configured(self) -> bool:
+        return bool(os.environ.get('GIT_SSH_COMMAND') or os.environ.get('GIT_SSH')) or \
+            self.call(['git', 'config', '--get', 'core.sshCommand'], 30)[0] == 0
+
+    def join(self, *parts: str) -> str:
+        return os.path.join(*parts)
+
+    def parent(self, path: str) -> str:
+        return os.path.dirname(path)
+
+    def is_dir(self, path: str) -> bool:
+        return os.path.isdir(path)
+
+    def is_empty(self, path: str) -> bool:
+        return not os.listdir(path)
+
+    def make_parent(self, path: str) -> None:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+
+    def move(self, source: str, target: str) -> None:
+        os.replace(source, target)
+
+    def remove_dir(self, path: str) -> None:
+        os.rmdir(path)
+
+    def discard(self, path: str) -> None:
+        """Remove a temporary clone this pass started and git left behind."""
+        shutil.rmtree(path, ignore_errors=True)
+
+
+class _InDistro:
+    """Clone operations inside a WSL distribution, with its Linux paths."""
+
+    def __init__(self, distro: str):
+        from . import wsl
+        self.distro, self.wsl = distro, wsl
+
+    def call(self, argv: list[str], timeout: float, env: dict | None = None) -> tuple[int, str, str]:
+        pairs = [f'{key}={value}' for key, value in (env or {}).items()]
+        return self.wsl.call(self.distro, ['env', *pairs, *argv] if pairs else argv, timeout=timeout)
+
+    def ssh_configured(self) -> bool:
+        return self.call(['sh', '-c', 'test -n "$GIT_SSH_COMMAND$GIT_SSH" || git config --get core.sshCommand'],
+                         30)[0] == 0
+
+    def join(self, *parts: str) -> str:
+        return '/'.join(part.rstrip('/') for part in parts)
+
+    def parent(self, path: str) -> str:
+        return path.rsplit('/', 1)[0]
+
+    def is_dir(self, path: str) -> bool:
+        return self.call(['test', '-d', path], 30)[0] == 0
+
+    def is_empty(self, path: str) -> bool:
+        code, out, _ = self.call(['ls', '-A', path], 30)
+        return code == 0 and not out.strip()
+
+    def make_parent(self, path: str) -> None:
+        self.wsl.run(self.distro, ['mkdir', '-p', self.parent(path)], timeout=30)
+
+    def move(self, source: str, target: str) -> None:
+        self.wsl.run(self.distro, ['mv', '-T', '--', source, target], timeout=60)
+
+    def remove_dir(self, path: str) -> None:
+        self.wsl.run(self.distro, ['rmdir', '--', path], timeout=30)
+
+    def discard(self, path: str) -> None:
+        self.call(['rm', '-rf', '--', path], 120)
+
+
+def repository(url: str) -> str:
+    """A remote's repository, the same for its forms: host and path, without
+    a user, a port, a trailing ``.git`` or slash, so ``git@github.com:a/b.git``
+    and ``https://github.com/a/b`` are one. A local path stays itself."""
+    url = (url or '').strip()
+    scp = re.fullmatch(r'(?:[^@/]+@)?([^:/]+):(?!/)(.+)', url)
+    if scp and '://' not in url:
+        host, path = scp.group(1), scp.group(2)
+    elif '://' in url:
+        parts = urlsplit(url)
+        host, path = parts.hostname or '', parts.path
+    else:
+        return os.path.normpath(url)
+    path = path.strip('/')
+    path = path[:-4] if path.endswith('.git') else path
+    return f'{host.lower()}/{path}'
+
+
+def _adoptable(ops, folder: str, remote: str) -> bool:
+    """Whether ``folder`` is a clone to keep: a commit checked out, and its
+    ``origin`` the recorded repository."""
+    if ops.call(['git', '-C', folder, 'rev-parse', '--verify', '--quiet', 'HEAD'], 60)[0]:
+        return False
+    code, out, _ = ops.call(['git', '-C', folder, 'remote', 'get-url', 'origin'], 60)
+    return code == 0 and repository(out.strip()) == repository(remote)
 
 
 def clone(project: str, source: dict, distro: str | None) -> str:
     """Clone ``source`` for ``project`` into ``~/.imprint/projects`` on
     this system or in ``distro``, its base branch checked out: the folder as
-    this runtime opens it. An existing clone there is kept as it is.
-    RuntimeError with git's own words when it fails."""
+    this runtime opens it. A clone of the same repository already there is
+    kept as it is; anything else there is moved aside to
+    ``<folder>.aside-<time>-<random>``. RuntimeError with git's own words when it
+    fails."""
     name = folder_name(project)
     remote = tasks.clean_remote(source['remote'])
     base = tasks.clean_branch(source['base'])
     if not remote or not base:
         raise RuntimeError('the recorded source cannot be cloned')
-    argv = ['git', 'clone', '--branch', base, '--', remote]
     if distro:
         from . import wsl
         from ..wsl_paths import linux_to_windows
-        target = f'{wsl.home(distro)}/.imprint/projects/{name}'
-        native = linux_to_windows(target, distro)
-        if not os.path.isdir(os.path.join(native, '.git')):
-            wsl.run(distro, ['mkdir', '-p', target.rsplit('/', 1)[0]], timeout=30)
-            env = [f'{key}={value}' for key, value in _clone_env().items()]
-            code, out, err = wsl.call(distro, ['env', *env, *argv, target], timeout=CLONE_TIMEOUT)
-            if code:
-                raise RuntimeError(_last_line(err or out) or f'git clone exited with {code}')
-        return native
-    target = Path.home() / '.imprint' / 'projects' / name
-    if not (target / '.git').exists():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
-        try:
-            done = subprocess.run([*argv, str(target)], capture_output=True, timeout=CLONE_TIMEOUT, check=False,
-                                  stdin=subprocess.DEVNULL, env={**os.environ, **_clone_env()}, **options)
-        except FileNotFoundError:
-            raise RuntimeError('git is not installed') from None
-        except subprocess.TimeoutExpired:
-            raise RuntimeError(f'git clone did not finish within {CLONE_TIMEOUT // 60} minutes') from None
-        if done.returncode:
-            raise RuntimeError(_last_line(done.stderr.decode('utf-8', 'replace') or done.stdout.decode('utf-8', 'replace'))
-                               or f'git clone exited with {done.returncode}')
-    return str(target)
+        ops, target = _InDistro(distro), f'{wsl.home(distro)}/.imprint/projects/{name}'
+        opened = linux_to_windows(target, distro)
+    else:
+        ops = _Here()
+        target = opened = str(Path.home() / '.imprint' / 'projects' / name)
+    if ops.is_dir(target):
+        if ops.is_dir(ops.join(target, '.git')) and _adoptable(ops, target, remote):
+            return opened
+        if ops.is_empty(target):
+            ops.remove_dir(target)
+        else:
+            aside = f'{target}.aside-{time.strftime("%Y%m%d-%H%M%S")}-{uuid.uuid4().hex[:4]}'
+            ops.move(target, aside)
+            print(f'[imprint] dispatcher moved {target} aside to {aside}: it is not a clone of {remote}',
+                  file=sys.stderr, flush=True)
+    ops.make_parent(target)
+    temporary = ops.join(ops.parent(target), f'.{name}.cloning-{uuid.uuid4().hex[:8]}')
+    env = _clone_env(ops.ssh_configured())
+    code, out, err = ops.call(['git', 'clone', '--branch', base, '--', remote, temporary], CLONE_TIMEOUT, env)
+    if code:
+        ops.discard(temporary)
+        raise RuntimeError(git_error(err or out) or f'git clone exited with {code}')
+    ops.move(temporary, target)
+    return opened
 
 
-def _last_line(text: str) -> str:
+# What git and ssh print when ssh could not reach the remote.
+_SSH_FAILURES = ('Permission denied (publickey', 'Host key verification failed', 'Could not read from remote repository',
+                 'Connection closed by remote host', 'no matching host key type')
+SSH_HINT = ('This device could not reach the repository over SSH: the user the dashboard runs as needs an SSH key the '
+            'remote accepts, available without a prompt (ssh-agent, or the macOS Keychain), and the host in its '
+            'known_hosts. Cloning it once in a terminal sets that up.')
+
+
+def git_error(text: str) -> str:
+    """Why a git command failed, in git's words: its ``fatal:`` or
+    ``error:`` line with the line before it (ssh's own reason), rather
+    than the last line, which for every ssh failure is "and the repository
+    exists."; an ssh failure gets what to do about it."""
     lines = [line.strip() for line in (text or '').splitlines() if line.strip()]
-    return lines[-1][:300] if lines else ''
+    lines = [line for line in lines if not line.startswith('Cloning into')]
+    if not lines:
+        return ''
+    found = next((i for i, line in enumerate(lines) if line.lower().startswith(('fatal:', 'error:'))), None)
+    said = lines[-1] if found is None else ' '.join(lines[max(0, found - 1):found + 1])
+    if any(marker in (text or '') for marker in _SSH_FAILURES):
+        said = f'{said} {SSH_HINT}'
+    return said[:600]
 
 
 def set_up(workspace: str, project: str) -> dict:

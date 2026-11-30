@@ -3,9 +3,10 @@ title: ADR 0253 — A device's Dispatcher sets up the projects it has work for
 description: A device whose Dispatcher has a role on clones a project it has work for but no folder for, from the remote and base branch another device recorded on the Board, into a folder of Imprint's, and maps it as the project's folder.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-29
 - Amends: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) — its "Projects": a device clones a project it has work for but no folder for, from the source another device recorded
+- Amended by: [ADR 0267](0267-project-setup-adopts-a-clone-in-place-moves-anything-else-aside-and-says-what-git-said.md) — its "When it fails": what a failed clone reports, what a folder already in the clone's place becomes, and that a clone is moved into place only when complete
 - Related: [ADR 0072](0072-projects-name-their-workspace-and-each-device-approves-it.md) (a project folder approved for a workspace), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches travel through the base's remote), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md) (no credential reaches what syncs)
 
 ## Context
