@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from imprint import tasks, workspace_policy
@@ -113,8 +114,46 @@ class WslClientTests(DispatchCase):
 
     def test_a_linux_path_setting_names_the_client_in_the_distribution(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': '/opt/claude'}), \
-             patch.object(wsl, 'is_file', return_value=True):
+             patch.object(wsl, 'is_program', return_value=True):
             self.assertEqual(clients.binary(runners.CLAUDE_CODE, DISTRO), '/opt/claude')
+
+    def test_a_set_path_that_is_missing_there_says_so(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': '/opt/claude'}), \
+             patch.object(wsl, 'is_program', return_value=False):
+            self.assertIsNone(clients.binary(runners.CLAUDE_CODE, DISTRO))
+            found = clients.detect(runners.CLAUDE_CODE, DISTRO)
+        self.assertEqual(found['reason'], f'dispatch.claude_code.command names /opt/claude, which is not a program in {DISTRO}')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': r'C:\tools\claude.exe'}), \
+             patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]):
+            found = clients.detect(runners.CLAUDE_CODE, DISTRO)
+        self.assertIn('not installed: no claude on PATH or in VS Code, and dispatch.claude_code.command', found['reason'])
+        self.assertIn('is no Linux path', found['reason'])
+
+    @unittest.skipIf(sys.platform == 'win32', 'runs the check with a POSIX shell, as the distribution does')
+    def test_a_set_path_is_checked_inside_the_distribution_following_its_links(self):
+        """Cursor's installer puts a link to an absolute Linux path on PATH,
+        which the \\\\wsl.localhost share cannot follow: the check runs there."""
+        import tempfile
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(root, ignore_errors=True))
+        target = root / 'versions' / 'cursor-agent'
+        target.parent.mkdir()
+        target.write_text('#!/bin/sh\n')
+        target.chmod(0o755)
+        link = root / 'agent'
+        link.symlink_to(target)  # absolute, as Cursor's installer makes it
+        plain = root / 'notes.txt'
+        plain.write_text('')
+
+        def call(distro, argv, timeout=30, cwd=None):
+            done = subprocess.run(argv, capture_output=True, text=True, check=False)
+            return done.returncode, done.stdout, done.stderr
+        with patch.object(wsl, 'call', side_effect=call):
+            self.assertTrue(wsl.is_program(DISTRO, str(link)))
+            self.assertFalse(wsl.is_program(DISTRO, str(plain)))  # not executable
+            self.assertFalse(wsl.is_program(DISTRO, str(root / 'gone')))
+            with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(link)}):
+                self.assertEqual(clients.binary(runners.CURSOR, DISTRO), str(link))
 
     def test_imprint_is_connected_when_the_distributions_profile_starts_it(self):
         with patch.object(wsl, 'home', return_value='/home/me'), \
