@@ -22,7 +22,7 @@ A Task belongs to one workspace and one project, and has:
 | Blocking Tasks | Tasks that must be Done first; cycles are refused |
 | Tags | Free-form words for grouping and filtering |
 | Assignees | `user`, a client (`codex`), a device (`@bedrock`) or a client on a device (`codex@bedrock`) |
-| Blocked | A mark with a reason; the Task keeps its status |
+| Blocked | A mark with a reason; the Task keeps its status. A Question is one that asks you to choose ([below](#questions)) |
 
 The project is a name. A folder given for it, as an agent passing its working directory does, becomes the name of the project that folder holds, named as the session's own project is (`/home/alex/code/imprint` is `imprint`); a folder that holds no project is refused. Tasks stored with a folder before this get their project's name from upkeep, as an edit by Imprint ([ADR 0226](adr/0226-a-tasks-project-is-a-name-and-a-folder-given-for-it-is-named.md)).
 
@@ -95,6 +95,20 @@ You can also message any agent running on this device from the Agents page's Liv
 
 The Agents page's **Board** tab (`/agents/#board`), called **Tasks** in the simple dashboard, shows the same Board: drag cards between statuses, filter and group them, open a Task to change it or comment, and see which agent works on what and what is stuck. Comments agents address to you, and Tasks reaching Review, show a toast on any page and, in the desktop app, a native notification; what waits for you stays on **Needs you** until it is dealt with or you dismiss it ([ADR 0241](adr/0241-a-needs-you-list-shows-what-waits-for-the-person.md)): one entry per Task, the first five on Home and above the Board, and the whole list, filtered and paged, on the Agents page's **Needs you** tab (`/agents/#needs-you`, [ADR 0248](adr/0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md)). Every unread comment to you is listed, and nothing of a Done or Cancelled Task; a dismissed entry comes back only when its reason starts again, such as being assigned to you again, and a dismissal or a read comment holds on every paired device ([ADR 0265](adr/0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md)). **Ready for pickup**, on an entry, in the Task's drawer or `imprint tasks pickup T-…`, hands a Task back to agents in one step: it takes you off it, marks its comments to you read, clears its block, releases a Stale claim and moves it to Ready (a Task in Review stays there for an agent to review). The failed sessions, review rounds and deploy conflicts that hand a Task to you count again from zero after you hand it back, this way or by unassigning yourself ([ADR 0266](adr/0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md)). See [the dashboard](dashboard.md#agents).
 
+## Questions
+
+An agent that needs your choice blocks its Task with a **Question** instead of free text: the question, two to four options, the one it recommends, and a category ([ADR 0256](adr/0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md)). Needs you shows it with its options: tap one or write your own answer. Your answer unblocks the Task and reaches the next agent that takes it as your comment, in its Dispatched prompt or when it claims the Task. A Dispatched session that ends its run on its own Question stopped for you; it did not fail.
+
+The category decides what happens when you do not answer:
+
+| Category | When nobody answers |
+| --- | --- |
+| `decision` | After `dispatch.decision_wait_hours` (12 by default; 0 never), a device whose Dispatcher has Work on takes the recommendation, as Imprint, and offers the Task again; the session that takes it goes ahead and records it as an **Assumption** in a comment to you and in its checkpoint. |
+| `security`, `data-loss`, `spending` | Waits for you, however long: credentials and permissions, deleting or overwriting data, money and paid quotas are never decided by default. |
+| `access` | Waits for you: something only you have, such as a device, a sign-in, an install or a grant. |
+
+An Assumption stays on Needs you while its Task is open, so you can still answer it. An answer that differs from an Assumption a session already acted on sends the Task back to Ready while it is In progress or in Review, and once it is Done creates a Ready Task, "Change <assumption> to <answer>", in the same project and Feature, linked to the Done one. Every device applies an assumption only to a `decision` Question, whatever an agent or a paired device wrote.
+
 ## From the terminal
 
 ```bash
@@ -104,6 +118,8 @@ imprint tasks show T-7f3kq                     # one Task; history, handoff like
 imprint tasks create "Fix the total" --ready --criterion "Totals include tax" --tag cart
 imprint tasks move T-7f3kq review              # edit, append, tag, assign, link, block, unblock, cancel likewise
 imprint tasks pickup T-7f3kq                   # Ready for pickup: back to agents, clearing what waits for you on it (ADR 0266)
+imprint tasks block T-7f3kq "Keep old exports?" --option Keep --option Migrate --recommend 2 --category decision  # a Question (ADR 0256)
+imprint tasks answer T-7f3kq --option 1         # answer its Question; or in your own words: imprint tasks answer T-7f3kq "Drop them"
 imprint tasks comment T-7f3kq "Use the new tax table" --to codex
 imprint tasks next --feature T-2b9hd           # a Feature's frontier: what can be taken now
 imprint tasks delete T-7f3kq --yes             # gone here, leaving a tombstone
@@ -120,4 +136,4 @@ Every command takes `--workspace` and `--json`; changes made here are yours.
 
 ## For agents
 
-Agents use two MCP tools ([MCP tools](mcp.md)): `tasks` reads the Board (`board`, `list`, `get`, `history`, `next`, `handoff`, `inbox`) and `task_edit` changes it (`create`, `edit`, `append`, `move`, `tag`, `assign`, `link`, `block`, `unblock`, `cancel`, `claim`, `checkpoint`, `release`, `name`, `comment`). The built-in `imprint-tasks` skill teaches them the steps, and describes the Board as an issue tracker for planning skills such as to-tickets and wayfinder ([ADR 0215](adr/0215-the-board-is-the-issue-tracker-of-the-planning-skills.md)).
+Agents use two MCP tools ([MCP tools](mcp.md)): `tasks` reads the Board (`board`, `list`, `get`, `history`, `next`, `handoff`, `inbox`) and `task_edit` changes it (`create`, `edit`, `append`, `move`, `tag`, `assign`, `link`, `block` (with `options`, `recommendation` and `category`, a Question), `unblock`, `cancel`, `claim`, `checkpoint`, `release`, `name`, `comment`). The built-in `imprint-tasks` skill teaches them the steps, and describes the Board as an issue tracker for planning skills such as to-tickets and wayfinder ([ADR 0215](adr/0215-the-board-is-the-issue-tracker-of-the-planning-skills.md)).
