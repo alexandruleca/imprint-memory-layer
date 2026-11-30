@@ -1,0 +1,138 @@
+"""The dashboard's /api/agents/hosted: agent sessions Imprint hosts (ADR 0277).
+
+Only the person starts one, from the Agents page, through this API; no MCP
+tool does. A session belongs to this server, not to the window that started
+it: these calls start, read, talk to and stop sessions that run on whether a
+window watches or not.
+"""
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from . import config, hosted
+from .hosted import clients
+
+router = APIRouter(prefix="/api/agents/hosted")
+
+
+def _refused(error: Exception) -> JSONResponse:
+    status = 409 if isinstance(error, (LookupError, hosted.Full)) else 400
+    return JSONResponse({"error": str(error)}, status_code=status)
+
+
+async def _body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise ValueError("A JSON object is required.")
+    return body
+
+
+@router.get("")
+def hosted_sessions():
+    """This server's hosted sessions, running first, with the cap
+    (``agents.hosted_max``) and how many run."""
+    return hosted.listing()
+
+
+@router.get("/options")
+def hosted_options():
+    """What the start form offers: the projects this device knows a folder
+    for and where each session would run, the modes, and the cap."""
+    from .hosted import sessions
+    workspace = config.get_active_workspace()
+    try:
+        projects = clients.projects(workspace)
+    except Exception as error:  # noqa: BLE001 - the form says why it lists none
+        return JSONResponse({"error": f"The projects could not be listed: {error}"}, status_code=409)
+    return {"client": "cursor", "label": clients.CURSOR.label, "workspace": workspace, "projects": projects,
+            "modes": list(clients.MODES), "max": sessions.limit(), "running": len(hosted.running()),
+            "notice": sessions.NO_SANDBOX}
+
+
+@router.get("/models")
+def hosted_models(project: str, refresh: bool = False):
+    """The models the client offers where ``project``'s session would run,
+    as its own ``models`` command lists them."""
+    try:
+        place = clients.place(project, config.get_active_workspace())
+        return {"models": clients.models(clients.CURSOR, place["distro"], refresh=refresh)}
+    except LookupError as error:
+        return _refused(error)
+
+
+@router.post("")
+async def hosted_start(request: Request):
+    """Start a hosted session: ``project``, the first message ``text``, and
+    optionally ``model`` and ``mode`` (agent, plan or ask). 409 when the cap
+    is reached or it cannot start where the project lives."""
+    try:
+        body = await _body(request)
+        session = await asyncio.to_thread(hosted.start, body.get("project"), body.get("text"),
+                                          model=body.get("model"), mode=body.get("mode"))
+    except (ValueError, LookupError, hosted.Full) as error:
+        return _refused(error)
+    except OSError as error:
+        return JSONResponse({"error": f"It could not start: {error}"}, status_code=409)
+    return {"session": session}
+
+
+@router.get("/{session_id}/conversation")
+def hosted_conversation(session_id: str, after: int = 0):
+    """The session and the entries of its record changed after version
+    ``after``: the whole record at first, then what changed."""
+    try:
+        return hosted.conversation(session_id, after)
+    except LookupError as error:
+        return JSONResponse({"error": str(error)}, status_code=404)
+
+
+@router.post("/{session_id}/messages")
+async def hosted_message(session_id: str, request: Request):
+    """The person's message: sent now when no turn runs, else when the turn
+    ends; with ``now``, the running turn is cancelled and it goes next."""
+    try:
+        body = await _body(request)
+        now = body.get("now", False)
+        if not isinstance(now, bool):
+            raise ValueError("now is true or false")
+        message = hosted.get(session_id).send(body.get("text"), now=now)
+    except (ValueError, LookupError) as error:
+        return _refused(error)
+    return {"message": message}
+
+
+@router.post("/{session_id}/cancel")
+def hosted_cancel(session_id: str):
+    """Cancel the running turn; waiting messages then go as usual."""
+    try:
+        session = hosted.get(session_id)
+        session.cancel()
+        return {"session": session.view()}
+    except LookupError as error:
+        return _refused(error)
+
+
+@router.post("/{session_id}/prompts/{prompt_id}/answer")
+async def hosted_answer(session_id: str, prompt_id: str, request: Request):
+    """The person's answer to a permission request: ``option``, one of the
+    choices the request shows. 409 when it was answered already or its turn ended."""
+    try:
+        body = await _body(request)
+        return hosted.get(session_id).answer(prompt_id, str(body.get("option") or ""))
+    except (ValueError, LookupError) as error:
+        return _refused(error)
+
+
+@router.post("/{session_id}/stop")
+async def hosted_stop(session_id: str):
+    """Stop the session and end its whole process group."""
+    try:
+        return {"session": await asyncio.to_thread(hosted.stop, session_id)}
+    except LookupError as error:
+        return _refused(error)

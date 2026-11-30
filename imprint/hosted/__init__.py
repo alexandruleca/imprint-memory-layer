@@ -1,0 +1,15 @@
+"""Agent sessions Imprint hosts over the Agent Client Protocol (ADR 0277).
+
+The person starts one from the Agents page; Imprint starts the client's ACP
+server in the project's folder and is its client: the conversation panel
+shows the session from Imprint's own redacted record, the person's messages
+go to it as prompts, and its permission requests are answered there.
+
+- :mod:`.acp`: JSON-RPC over a process's standard input and output.
+- :mod:`.clients`: which clients are hosted, how each starts and where.
+- :mod:`.record`: the conversation as Imprint records it.
+- :mod:`.sessions`: the running sessions, their turns, requests and ends.
+"""
+
+from .sessions import (Full, busy, conversation, get, listing, running, start, stop, stop_all,  # noqa: F401
+                       sweep)
