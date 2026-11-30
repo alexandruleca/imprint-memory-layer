@@ -465,10 +465,10 @@ def _remove_client_dir(run_id: str) -> None:
     shutil.rmtree(client_dir_path(run_id), ignore_errors=True)  # a file still open on Windows stays: harmless
 
 
-def log_tail(path, limit: int = LOG_TAIL) -> str:
+def log_tail(path, limit: int = LOG_TAIL, *, client: str = '') -> str:
     """The end of a session's log as people read it: the final message the
-    client wrote beside it, else its final result, else its last message,
-    else the raw end of the log."""
+    client wrote beside it, Cursor's final assistant event if it has text,
+    the final result, the last message, or the raw end of the log."""
     try:
         with open(str(path)[:-len('.log')] + '.last' if str(path).endswith('.log') else '', encoding='utf-8',
                   errors='replace') as last:
@@ -482,7 +482,8 @@ def log_tail(path, limit: int = LOG_TAIL) -> str:
             lines = log.read().splitlines()
     except OSError:
         return ''
-    last_text = ''
+    last_text = result = ''
+    prefer_assistant = client == 'cursor'
     for line in reversed(lines):
         try:
             event = json.loads(line)
@@ -490,16 +491,32 @@ def log_tail(path, limit: int = LOG_TAIL) -> str:
             continue
         if not isinstance(event, dict):
             continue
-        if event.get('type') == 'result' and isinstance(event.get('result'), str) and event['result'].strip():
-            return event['result'].strip()[-limit:]
+        if not result and event.get('type') == 'result' and isinstance(event.get('result'), str):
+            result = event['result'].strip()
+        if result and not prefer_assistant:
+            return result[-limit:]
         item = event.get('item') if isinstance(event.get('item'), dict) else {}
         if not last_text and item.get('type') == 'agent_message' and isinstance(item.get('text'), str):
             last_text = item['text'].strip()
-        if not last_text and event.get('type') == 'assistant':
-            content = (event.get('message') or {}).get('content') or []
-            texts = [part.get('text', '') for part in content if isinstance(part, dict) and part.get('type') == 'text']
-            last_text = '\n'.join(t for t in texts if t).strip()
-    return (last_text or '\n'.join(lines).strip())[-limit:]
+        if (prefer_assistant or not last_text) and event.get('type') == 'assistant':
+            message = event.get('message')
+            content = message.get('content') if isinstance(message, dict) else None
+            parts = content if isinstance(content, list) else []
+            texts = [part['text'] for part in parts
+                     if isinstance(part, dict) and part.get('type') == 'text'
+                     and isinstance(part.get('text'), str) and part['text']]
+            text = '\n'.join(texts).strip()
+            if prefer_assistant:
+                # Cursor's result joins all assistant messages. If the final
+                # event has no text, resume the usual result-first fallback.
+                if text:
+                    return text[-limit:]
+                prefer_assistant = False
+                if result:
+                    return result[-limit:]
+            if not last_text:
+                last_text = text
+    return (result or last_text or '\n'.join(lines).strip())[-limit:]
 
 
 GONE = 'the Task was deleted'
@@ -897,7 +914,7 @@ def _refinement_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
         return 'refined', 'refined the Task, which stays in Backlog'
     else:
         outcome, detail = 'failed', 'ended without refining the Task'
-    tail = log_tail(store.log_path(run['id']))
+    tail = log_tail(store.log_path(run['id']), client=run['client'])
     text = f'The Dispatched refinement ({label}) {detail}.'
     if tail:
         text += f'\n\nThe end of its log:\n\n{tail}'
@@ -1061,7 +1078,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         # A holder whose process ended is Stale at once, and the Board shows it as the previous holder.
         holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
         ours = _our_sessions(task, run_id, workspace)
-        tail = log_tail(store.log_path(run_id))
+        tail = log_tail(store.log_path(run_id), client=run['client'])
         # Only a failure that ended by itself is judged: a time limit or a stop says what it says.
         uncounted = (_uncounted(run, exit_code, tail, took_over=bool(ours - {session_of(run_id)}))
                      if outcome == 'failed' and not reason else None)
