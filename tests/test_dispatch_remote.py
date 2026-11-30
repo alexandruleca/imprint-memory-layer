@@ -409,7 +409,7 @@ class BlockerBaseTests(RemoteCase):
         self.assertEqual(sorted(r['task'] for r in rows), sorted([self.task, second]))
         self.assertEqual([c for c in calls if c[1] or 'ls-remote' in c[0]], [])
         self.assertEqual(sum(1 for args, _ in calls if args[:2] == ('merge-base', '--is-ancestor') and commit in args), 1)
-        self.assertEqual(sum(1 for args, _ in calls if args[0] == 'cat-file'), 1)
+        self.assertFalse(any(args[0] == 'cat-file' for args, _ in calls))
         self.assertEqual(sum(1 for args, _ in calls if args[0] == 'rev-parse' and '--show-toplevel' in args), 1)
         # Both commits are here: the next read takes the answer it found until the base moves.
         again, calls = self.git_calls(self.blocker_rows)
@@ -430,6 +430,16 @@ class BlockerBaseTests(RemoteCase):
         self.assertEqual((rows, calls), ([], []))
         tasks.move(self.task, 'backlog', actor=tasks.USER)  # its status changes: the reason starts again
         self.assertEqual([r['task'] for r in self.blocker_rows()], [self.task])
+
+    def test_a_missing_blocker_commit_is_probed_once_per_read_and_retried(self):
+        commit = 'a' * 40
+        self.done(commit)
+        second = tasks.create('Also waits', project='shop')['id']
+        tasks.link(second, add_blockers=[self.blocker], actor=tasks.USER)
+        for _ in range(2):
+            rows, calls = self.git_calls(self.blocker_rows)
+            self.assertEqual({row['task'] for row in rows}, {self.task, second})
+            self.assertEqual([args[0] for args, _ in calls if commit in args], ['merge-base'])
 
     def test_one_listing_gives_each_base_the_tip_base_tip_gives(self):
         path = str(self.repo)

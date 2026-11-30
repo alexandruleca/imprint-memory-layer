@@ -115,7 +115,7 @@ def _task_rows(workspace: str) -> list[dict]:
                               'Stale, and its last commit is on another device: push it, or take it over there.',
                               state['updated_at'], workspace, state.get('project')))
     found += _blocker_rows(workspace, open_states, {s['id']: s for s in states})
-    found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
+    found += _merge_rows(workspace, states)
     limit = guards.limit('dispatch.failure_limit')
     if limit > 0 and not store.roles(workspace) and guards.failures_in_a_row() >= limit:
         last = store.recent(1)
@@ -166,7 +166,7 @@ def _merged_somewhere(workspace: str) -> bool:
     return any(d['on'] and {'deploy', 'shepherd'} & set(d.get('roles') or []) for d in tasks.dispatching(workspace))
 
 
-def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
+def _merge_rows(workspace: str, states: list[dict]) -> list[dict]:
     """Reviewed Tasks Deploy or the Shepherd may not merge, waiting for the
     person to merge them, with the link Imprint wrote (ADR 0270): from the
     Task's kept comments, a refusal note with no "Deployed" note after it.
@@ -177,7 +177,7 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
     # A passed review's note waits too, when no device's Deploy or Shepherd would merge it.
     passed = () if _merged_somewhere(workspace) else (PASSED_NOTE,)
     found = []
-    for state in [*tasks.listing(status='done', workspace=workspace), *in_review]:
+    for state in [s for status in ('done', 'review') for s in states if s['status'] == status]:
         note = None
         for comment in state.get('comments') or []:
             if (comment.get('by') or {}).get('kind') != 'system':
@@ -204,11 +204,10 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
 def _answers(workspace: str, report: dict | None = None) -> list[dict]:
     """Agents on this device waiting for the person's answer, from the
     Agents page's live state when it reports them (``needs_answer``):
-    ``report`` when the caller has it, else Live's running sessions alone,
-    without the transcripts of ended ones, read only for today's tokens."""
+    ``report`` when the caller has it, else their pending prompts and known transcript tails."""
     try:
         from . import agents_live
-        report = agents_live.live(tokens=False) if report is None else report
+        report = agents_live.answer_report() if report is None else report
     except Exception as error:  # The list must not fail because a transcript could not be read.
         print(f'[imprint] needs-you could not read the live agents: {error}', file=sys.stderr, flush=True)
         return []

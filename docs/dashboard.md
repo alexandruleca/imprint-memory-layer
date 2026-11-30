@@ -195,6 +195,8 @@ Every AI client that uses Imprint starts its own MCP server, and each one is a s
 
 **Needs you** is the whole list Home and the Board preview ([ADR 0248](adr/0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md)), one entry per Task, ten a page, with the number of entries on the tab.
 
+Needs you reads pending client prompts and the latest records from known session transcripts. For clients that require a transcript directory search, inferred questions appear once Live has matched the session. Both Home and the Needs-you tab offer **Retry** after a failed request or a 30-second timeout.
+
 - Reason buttons (**All**, **Answers**, **Comments**, **Assigned**, **To review**, **Your move**, **Stale**, **To merge**, **Dispatcher**, each with its count) filter it; filtered to one reason, each entry holds only that reason. **Find** searches ids, titles, projects and reasons, and **Project** narrows to one project while the list spans several.
 - An entry's **×** dismisses all its reasons in one call; **Dismiss all N** dismisses everything the filters show after you confirm it. **Ready for pickup** hands an entry's task back to agents, as on Home.
 - The simple dashboard has the tab too. In the desktop app, the tray's and the floating button's count opens it.

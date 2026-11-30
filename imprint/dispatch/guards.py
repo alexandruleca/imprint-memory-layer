@@ -350,12 +350,13 @@ def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None =
     if not folder['ok']:
         return list(commits)
     path = folder['path']
+    repository = (folder.get('distro'), folder.get('repository') or path)
     try:
         base = recorded_base(state['id'], workspace) or _once(
             memo, ('base', path, folder['project'], workspace),
             lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
         target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
-        return [blocker for blocker, commit in commits.items() if not _landed(memo, path, commit, target)]
+        return [blocker for blocker, commit in commits.items() if not _landed(memo, repository, path, commit, target)]
     except git.GitError:
         return list(commits)
 
@@ -380,23 +381,27 @@ def _tip(memo: dict, path: str, base: str) -> str:
     return found if found is not None else git.base_tip(path, base, refresh=False)[0]
 
 
-# Whether a commit is in a base's history, by (folder, commit, the base tip's
+# Whether a commit is in a base's history, by (repository, commit, the base tip's
 # commit): once both commits are here the answer never changes, so it is
 # kept for the process, and a read asks git again only when the base moves.
-_ancestry: dict[tuple[str, str, str], bool] = {}
+_ancestry: dict[tuple[tuple[str | None, str], str, str], bool] = {}
 ANCESTRY_KEPT = 5000
 
 
-def _landed(memo: dict, path: str, commit: str, target: str) -> bool:
+def _landed(memo: dict, repository: tuple[str | None, str], path: str, commit: str, target: str) -> bool:
     from . import git
-    key = (path, commit, target)
-    if key not in _ancestry:
-        if not _once(memo, ('here', path, commit), lambda: git.has_commit(path, commit)):
-            return False  # not on this device yet: a fetch may bring it, so asked again next read
-        if len(_ancestry) >= ANCESTRY_KEPT:
-            _ancestry.clear()
-        _ancestry[key] = git.is_ancestor(path, commit, target)
-    return _ancestry[key]
+    key = (repository, commit, target)
+    landed = _ancestry.get(key)
+    if landed is not None:
+        return landed
+    try:
+        landed = _once(memo, ('ancestry', *key), lambda: git.is_ancestor(path, commit, target, local_only=True))
+    except git.GitError:
+        return False  # a missing object can arrive later, so retry on the next read
+    if len(_ancestry) >= ANCESTRY_KEPT:
+        _ancestry.clear()
+    _ancestry[key] = landed
+    return landed
 
 
 def remote_of(folder: dict, base: str | None = None) -> str | None:

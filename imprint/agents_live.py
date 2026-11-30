@@ -189,13 +189,15 @@ def _candidates(client: str, directory: str | None, started: float) -> list[str]
         return []
 
 
-def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict], now: float) -> dict[str, str]:
+def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict], now: float,
+             *, discover: bool = True) -> dict[str, str]:
     """Each session's transcript, one transcript per session: by Claude
     Code's conversation id, else the path its hook recorded, else the
     transcript whose first record is nearest the session's start (within
     :data:`MATCH`). Matches are kept; a session without one is looked for
     again after :data:`RESCAN`. Cursor sessions are matched apart
-    (:func:`_match_cursor`)."""
+    (:func:`_match_cursor`). With discovery off, use known paths and hook
+    records without searching transcript directories."""
     from .tasks.sessions import conversation_id
     found: dict[str, str] = {}
     for session in sessions:
@@ -216,28 +218,32 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
         if client == 'cursor':
             cursor.append(session)
             continue
-        if now - _looked.get(session['id'], 0) < RESCAN:
+        if discover and now - _looked.get(session['id'], 0) < RESCAN:
             continue
         options = [(abs(t['recorded_at'] - started), t['path']) for t in hooks
                    if t.get('client') == client and t.get('cwd') == session.get('directory') and t.get('path')]
-        _, folder = _home(session.get('directory'))
-        for path in _candidates(client, session.get('directory'), started):
-            at, cwd = _first(path)
-            if at is not None and (client != 'codex' or cwd == folder):
-                options.append((abs(at - started), path))
+        if discover:
+            _, folder = _home(session.get('directory'))
+            for path in _candidates(client, session.get('directory'), started):
+                at, cwd = _first(path)
+                if at is not None and (client != 'codex' or cwd == folder):
+                    options.append((abs(at - started), path))
+            _looked[session['id']] = now
         pairs += [(distance, session['id'], path) for distance, path in options if distance <= MATCH]
-        _looked[session['id']] = now
     for distance, session_id, path in sorted(pairs):
         if session_id not in found and path not in taken:
-            found[session_id] = _found[session_id] = path
+            found[session_id] = path
             taken.add(path)
-            _looked.pop(session_id, None)
+            if discover:
+                _found[session_id] = path
+                _looked.pop(session_id, None)
     if cursor:
-        _match_cursor(cursor, hooks, found, taken, now)
+        _match_cursor(cursor, hooks, found, taken, now, discover=discover)
     return found
 
 
-def _match_cursor(sessions: list[dict], hooks: list[dict], found: dict[str, str], taken: set[str], now: float) -> None:
+def _match_cursor(sessions: list[dict], hooks: list[dict], found: dict[str, str], taken: set[str], now: float,
+                  *, discover: bool = True) -> None:
     """Cursor sessions to their transcripts, one to one (ADR 0262). Cursor
     passes its Imprint server no conversation id, and a session waits for the
     person's first prompt, so the match is by folder and time, without an
@@ -275,6 +281,8 @@ def _match_cursor(sessions: list[dict], hooks: list[dict], found: dict[str, str]
             found[session_id] = _found[session_id] = path
             taken.add(path)
             _looked.pop(session_id, None)
+    if not discover:
+        return
     pairs = []
     for session in sessions:
         if session['id'] in paired or now - _looked.get(session['id'], 0) < RESCAN:
@@ -477,9 +485,22 @@ def _calls(session_ids: list[str]) -> dict[str, float]:
 
 def live(now: float | None = None, *, tokens: bool = True) -> dict:
     """This device's running agents, paired devices' Board holders, counts and today's tokens.
-    Without ``tokens`` (who waits for the person, for Needs you and the orb)
+    Without ``tokens`` (who waits for the person, for the orb)
     sessions that ended today are left out: their transcripts are found and
     read only to count today's tokens, which then stay empty."""
+    return _live_report(now, tokens=tokens, answers_only=False)
+
+
+def answer_report(now: float | None = None) -> dict:
+    """Needs-you answers from pending prompts and the tails of known transcripts.
+
+    Reuse Live's session-to-transcript matches and the paths the clients
+    identify. Only Live searches transcript directories for unknown paths.
+    """
+    return _live_report(now, tokens=False, answers_only=True)
+
+
+def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict:
     now = now if now is not None else time.time()
     from .tasks import actors
     from .tasks.sessions import conversation_id
@@ -494,15 +515,16 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
     # An ended Cursor session counts no tokens today (ADR 0262), and must not
     # keep a transcript from the running session of the same conversation.
     sessions = [s for s in newest.values() if s['connected'] or _client(s.get('client')) not in TOKENLESS]
-    ids = {s['id'] for s in sessions}
-    for cache in (_found, _looked):
-        for key in [k for k in cache if k not in ids]:
-            del cache[key]
+    if not answers_only:
+        ids = {s['id'] for s in sessions}
+        for cache in (_found, _looked):
+            for key in [k for k in list(cache) if k not in ids]:
+                cache.pop(key, None)
+        if len(_firsts) > 5000:
+            _firsts.clear()
     if not tokens:
         sessions = [s for s in sessions if s['connected']]
-    if len(_firsts) > 5000:
-        _firsts.clear()
-    calls = _calls([s['id'] for s in sessions])
+    calls = {} if answers_only else _calls([s['id'] for s in sessions])
     waiting_prompts = prompts()
     matched: set[str] = set()
     for session in sessions:
@@ -511,19 +533,25 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
         session['board_session'] = session.get('board_session') or f"process:{session['id']}"
     conversations = [c for c in (conversation_id(s.get('board_session')) for s in sessions) if c]
     recorded = {t['conversation']: t for t in agent_activity.transcripts(conversations)}
-    paths = _resolve(sessions, recorded, agent_activity.transcripts(since=day_start - 86400), now)
-    boards = _boards({s['workspace'] for s in sessions if s.get('workspace')} | {_active_workspace()})
+    paths = _resolve(sessions, recorded, agent_activity.transcripts(since=day_start - 86400), now,
+                     discover=not answers_only)
+    workspaces = {s['workspace'] for s in sessions if s.get('workspace')} | {_active_workspace()}
+    boards = {} if answers_only else _boards(workspaces)
     held = {t['holder'].get('session'): t for tasks_ in boards.values() for t in tasks_}
-    runs = _runs()
+    runs = [] if answers_only else _runs()
     from . import agent_messages
-    sent = agent_messages.recent([s['board_session'] for s in sessions])
-    device = actors._device()
+    sent = {} if answers_only else agent_messages.recent([s['board_session'] for s in sessions])
     today = time.strftime('%Y-%m-%d', time.localtime(now))
     agents, day_tokens = [], {}
     for session in sessions:
         client = _client(session.get('client'))
         path = paths.get(session['id'])
-        state = live_transcripts.read(path, _reader(client)) if path else None
+        conversation = conversation_id(session.get('board_session'))
+        # Its client's own prompts, recorded by the PermissionRequest hook, come first (ADR 0249).
+        own = [p for p in waiting_prompts if session['connected'] and p['id'] not in matched
+               and ((conversation and p.get('session') == conversation) or _same_path(p.get('transcript'), path))]
+        matched.update(p['id'] for p in own)
+        state = live_transcripts.read(path, _reader(client)) if path and not (answers_only and own) else None
         if state is not None and tokens and client not in TOKENLESS:
             totals = day_tokens.setdefault(client, {'new_input': 0, 'cached_input': 0, 'output': 0})
             for key, value in state.day_tokens(today).items():
@@ -531,28 +559,30 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
         if not session['connected']:
             continue  # ended today: counted in today's tokens only
         status, doing = activity(state, session, now)
-        actions = state.actions(now) if state else []
-        if client == 'cursor':
-            _bounded(doing, actions, session, now)
-        conversation = conversation_id(session.get('board_session'))
-        # Its client's own prompts, recorded by the PermissionRequest hook, come first (ADR 0249).
-        own = [p for p in waiting_prompts if p['id'] not in matched
-               and ((conversation and p.get('session') == conversation) or _same_path(p.get('transcript'), path))]
-        matched.update(p['id'] for p in own)
         if own:
             status, doing = _prompted(doing, own[0])
+        if answers_only and status != 'needs_answer':
+            continue
+        actions = state.actions(now) if state and not answers_only else []
+        if client == 'cursor':
+            _bounded(doing, actions, session, now)
+        agent = {
+            'id': session['id'], 'board_session': session.get('board_session'), 'name': session.get('agent_name'),
+            'client': client, 'project': _project(session.get('directory')), 'workspace': session.get('workspace'),
+            'state': status, 'activity': doing,
+            'question': doing.get('question') if status == 'needs_answer' else None,
+            'since': doing.get('since') if status == 'needs_answer' else None,
+            'prompts': [_prompt_view(p) for p in own],
+        }
+        if answers_only:
+            agents.append(agent)
+            continue
         run = next((r for r in runs if (conversation and r.get('conversation') == conversation)
                     or (r.get('session') and r.get('session') == session.get('board_session'))), None)
         agents.append({
-            'id': session['id'], 'board_session': session.get('board_session'), 'name': session.get('agent_name'),
-            'client': client, 'client_version': session.get('client_version'),
+            **agent, 'client_version': session.get('client_version'),
             'model': state.model if state else None, 'directory': session.get('directory'),
-            'project': _project(session.get('directory')), 'workspace': session.get('workspace'),
             'pid': session.get('pid'), 'started_at': session['started_at'], 'last_seen': session['last_seen'],
-            'state': status, 'activity': doing,
-            # What it waits for the person to answer, for Needs you (ADRs 0241, 0246).
-            'question': doing.get('question') if status == 'needs_answer' else None,
-            'since': doing.get('since') if status == 'needs_answer' else None,
             'task': _task(held.get(session.get('board_session')), run),
             'dispatched': {'run': run['id'], 'role': run.get('role')} if run else None,
             'actions': actions,
@@ -561,20 +591,25 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
             # The person's last messages to it, with how far each got (ADR 0245).
             'messages': [{key: m[key] for key in ('id', 'text', 'sent_at', 'state', 'via', 'delivered_at', 'note', 'task')}
                          for m in sent.get(session['board_session'], [])],
-            # The prompts its client shows, which the dashboard can answer (ADR 0249).
-            'prompts': [_prompt_view(p) for p in own],
         })
+    # Prompts of sessions Live does not show (no Imprint server of theirs runs), for Needs you.
+    unmatched = [dict(_prompt_view(p), session=p.get('session'), cwd=p.get('cwd'))
+                 for p in waiting_prompts if p['id'] not in matched]
     order = {'needs_answer': 0, 'waiting': 1, 'working': 2, 'idle': 3}
     agents.sort(key=lambda a: (a['project'] or '~', order[a['state']], -(a['activity'].get('since') or 0)))
+    if answers_only:
+        if agents:
+            held = {t['holder'].get('session'): t for tasks_ in _boards(workspaces).values() for t in tasks_}
+            for agent in agents:
+                agent['task'] = _task(held.get(agent['board_session']), None)
+        return {'agents': agents, 'prompts': unmatched}
+    device = actors._device()
     others = [{'name': t['holder'].get('name'), 'client': t['holder'].get('client'), 'device': t['holder'].get('device'),
                'task': t['id'], 'title': t['title'], 'project': t['project'], 'status': t['status'],
                'next': (t.get('last_checkpoint') or {}).get('next'), 'progress_at': t['holder'].get('progress_at'),
                'stalling': bool(t.get('stalling'))}
               for tasks_ in boards.values() for t in tasks_ if t['holder'].get('device') not in (device, None)]
     counts = {state: sum(1 for a in agents if a['state'] == state) for state in order}
-    # Prompts of sessions Live does not show (no Imprint server of theirs runs), for Needs you.
-    unmatched = [dict(_prompt_view(p), session=p.get('session'), cwd=p.get('cwd'))
-                 for p in waiting_prompts if p['id'] not in matched]
     return {'now': now, 'device': device, 'agents': agents, 'others': others, 'prompts': unmatched,
             'counts': {**counts, 'others': len(others)},
             'today': [{'client': client, **totals} for client, totals in sorted(day_tokens.items())]}

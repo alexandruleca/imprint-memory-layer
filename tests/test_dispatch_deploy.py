@@ -171,7 +171,7 @@ class RefusalTests(DeployCase):
         [note] = [e for e in tasks.history(self.task) if deploy.FAILED in e['data'].get('text', '')]
         self.assertEqual(note['data']['to'], ['user'])
         self.assertIn('could not deploy it to origin/dev:', note['data']['text'])
-        [row] = needs_you._merge_rows('default', [])
+        [row] = needs_you._merge_rows('default', tasks.listing(status='done', workspace='default'))
         self.assertEqual(row['task'], self.task)
         self.assertIn('Reviewed and ready to merge, but Imprint could not deploy it to origin/dev', row['reason'])
 
@@ -203,7 +203,7 @@ class RefusalTests(DeployCase):
         self.assertEqual([s['id'] for s in deploy.candidates('default')], [self.task])
         _git(self.repo, 'remote', 'set-url', 'origin', str(self.bare))
         self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
-        self.assertEqual(needs_you._merge_rows('default', []), [])  # the Deployed note ends the entry
+        self.assertEqual(needs_you._merge_rows('default', tasks.listing(status='done', workspace='default')), [])  # the Deployed note ends the entry
 
     def test_a_task_that_goes_round_again_is_tried_again(self):
         self.passed()
@@ -224,7 +224,7 @@ class RefusalTests(DeployCase):
         self.assertIn('(origin/dev)', note)
         self.assertNotIn('dev', _out('--git-dir', str(self.bare), 'branch', '--list'))  # nothing pushed
         self.assertIsNone(self.dispatcher.deploy())  # waits
-        [row] = needs_you._merge_rows('default', [])
+        [row] = needs_you._merge_rows('default', tasks.listing(status='done', workspace='default'))
         self.assertIn(deploy.BASE_GONE, row['reason'])
 
     def test_a_task_made_from_another_tasks_branch_is_never_deployed_into_it(self):
@@ -239,7 +239,7 @@ class RefusalTests(DeployCase):
         self.assertIn('Merge it yourself into dev', said[0])
         self.assertEqual(self.remote('refs/heads/dev'), before)
         self.assertEqual([r for r in store.recent(10) if r['role'] == 'deploy'], [])  # no run, no failure
-        [row] = needs_you._merge_rows('default', [])
+        [row] = needs_you._merge_rows('default', tasks.listing(status='done', workspace='default'))
         self.assertIn(deploy.TASK_BASE, row['reason'])
 
 

@@ -55,12 +55,17 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
     return ['git', '-C', where, *args], options
 
 
-def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> tuple[int, str, str]:
+def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
+           local_only: bool = False) -> tuple[int, str, str]:
     """git's exit code, standard output and standard error, both stripped,
     for a caller that tells failures apart; GitError only when git is
     missing or slow. ``network``: a fetch or push, which never prompts for
-    credentials."""
-    argv, options = command(path, *args, env=_NO_PROMPTS if network else None)
+    credentials. ``local_only`` also disables lazy fetches in partial clones."""
+    env = _NO_PROMPTS if network else None
+    if local_only:
+        # Even a read can fetch missing objects in a partial clone.
+        env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
+    argv, options = command(path, *args, env=env)
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
     except FileNotFoundError:
@@ -120,9 +125,9 @@ def fetch_branch(path: str, remote: str, branch: str) -> None:
         timeout=NETWORK_TIMEOUT, network=True)
 
 
-def is_ancestor(path: str, older: str, newer: str) -> bool:
+def is_ancestor(path: str, older: str, newer: str, *, local_only: bool = False) -> bool:
     """Whether ``older`` is in ``newer``'s history (or is it)."""
-    code, _, err = result(path, 'merge-base', '--is-ancestor', older, newer)
+    code, _, err = result(path, 'merge-base', '--is-ancestor', older, newer, local_only=local_only)
     if code not in (0, 1):
         raise GitError((err or f'git exited with {code}').splitlines()[-1])
     return code == 0
