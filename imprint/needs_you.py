@@ -274,8 +274,12 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
         said = (prompt['questions'][0]['question'] if prompt.get('questions')
                 else f"{prompt['tool']}: {prompt.get('description') or prompt.get('preview') or ''}")
         client = 'Cursor' if prompt.get('client') == 'cursor' else 'Claude Code'
-        row = _row('answer', f"prompt:{prompt['id']}", None, f"{client} in {prompt.get('cwd') or 'a session'}",
-                   _short(f'{client} asks: {said}'), prompt.get('created_at'), workspace)
+        if prompt.get('hosted'):  # a session this device hosts, named by its project (ADR 0281)
+            title = f"{client} (hosted) in {prompt.get('project') or prompt.get('cwd') or 'a session'}"
+        else:
+            title = f"{client} in {prompt.get('cwd') or 'a session'}"
+        row = _row('answer', f"prompt:{prompt['id']}", None, title, _short(f'{client} asks: {said}'),
+                   prompt.get('created_at'), workspace, prompt.get('project'))
         row['prompt'] = prompt
         found.append(row)
     return found

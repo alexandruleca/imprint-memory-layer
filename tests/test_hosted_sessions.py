@@ -7,13 +7,14 @@ import os
 import stat
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from emulation import slack
-from imprint import hosted, processes, workspace_policy
+from imprint import hosted, permission_prompts as pp, processes, workspace_policy
 from imprint.hosted import acp, clients, record, sessions
 
 FAKE = Path(__file__).with_name('fake_acp_agent.py')
@@ -161,52 +162,166 @@ class TurnTests(HostedCase):
         self.assertIn('**Plan: Tidy**\n\nTidy the code\n\n1. Sort imports', replies)
         answers = {key: value for m in self.received() for key, value in m.items() if key.endswith('_answer')}
         self.assertEqual(answers['plan_answer']['error']['code'], acp.METHOD_NOT_FOUND)
-        self.assertEqual(answers['question_answer']['error']['code'], acp.METHOD_NOT_FOUND)  # Cursor falls back to permissions
+        # A question with nothing to ask is skipped rather than shown empty (ADR 0281).
+        self.assertEqual(answers['question_answer']['result']['outcome']['outcome'], 'skipped')
         self.assertEqual(answers['todos_answer']['result'], {})
+        self.assertEqual(pp.pending(self.data), [])
 
 
-class PermissionTests(HostedCase):
-    def test_a_permission_request_waits_for_the_person_and_the_first_answer_goes_back(self):
+class PromptCase(HostedCase):
+    """A hosted session's requests in ADR 0249's prompt store (ADR 0281)."""
+
+    def waiting(self, session) -> dict:
+        [prompt] = wait_until(lambda: session.view()['prompts'], what='the request')
+        return prompt
+
+    def answers_sent(self) -> list[dict]:
+        """Imprint's answers to the agent's requests, in order."""
+        return [m['result']['outcome'] for m in self.received()
+                if isinstance(m.get('result'), dict) and isinstance(m['result'].get('outcome'), dict)]
+
+    def left(self) -> list[str]:
+        """What stays in the store beside the word a dashboard answer leaves."""
+        return sorted(p.name for p in pp.folder(self.data).glob('*') if not p.name.endswith('.answered.json'))
+
+
+class PermissionTests(PromptCase):
+    def test_a_permission_request_is_a_prompt_record_every_place_shows(self):
         session = self.start('run: echo hi')
-        [prompt] = wait_until(lambda: session.view()['prompts'], what='the permission request')
+        prompt = self.waiting(session)
         self.assertEqual(session.view()['state'], 'working')
-        self.assertEqual((prompt['title'], prompt['description']), ('`echo hi`', 'Not in allowlist: echo'))
-        # Allow always would change Cursor's allowlist for every session: not offered in this release.
-        self.assertEqual([o['name'] for o in prompt['options']], ['Allow once', 'Reject'])
-        always = next(o for o in session.prompts[prompt['id']]['options'] if o['kind'] == 'allow_always')
-        with self.assertRaises(ValueError):
-            session.answer(prompt['id'], always['id'])
-        allow = next(o for o in prompt['options'] if o['name'] == 'Allow once')
-        self.assertEqual(session.answer(prompt['id'], allow['id'])['state'], 'delivered')
-        with self.assertRaises(LookupError):
-            session.answer(prompt['id'], allow['id'])
-        self.wait_state(session, 'waiting')
-        answer = next(m for m in self.received() if m.get('id') == 100 and 'result' in m)
-        self.assertEqual(answer['result'], {'outcome': {'outcome': 'selected', 'optionId': 'allow-once'}})
-        entries = self.entries(session)
-        tool = next(e for e in entries if e['kind'] == 'tool')
-        result = next(e for e in entries if e['kind'] == 'result' and e['call'] == tool['id'])
-        self.assertEqual((tool['label'], tool['detail'], tool['input']), ('Running', 'echo hi', 'echo hi'))
-        self.assertEqual((result['text'], result['error']), ('hi', False))
-        decision = next(e for e in entries if e['kind'] == 'permission')
-        self.assertEqual((decision['decision'], decision['text']), ('allowed', 'You chose Allow once'))
+        [record] = pp.pending(self.data, alive=processes.is_alive)
+        self.assertEqual(record['id'], prompt['id'])
+        self.assertEqual((record['hosted'], record['session'], record['client'], record['project'], record['cwd']),
+                         (session.id, session.id, 'cursor', 'shop', str(self.project_dir)))
+        self.assertEqual((record['kind'], record['tool'], record['preview'], record['description']),
+                         ('permission', 'Shell', 'echo hi', 'Not in allowlist: echo'))
+        # Cursor's own three choices, Allow always labelled with what it does to every session.
+        self.assertEqual([(o['name'], o['kind']) for o in record['options']],
+                         [('Allow once', 'allow_once'), ('Allow always', 'allow_always'), ('Reject', 'reject_once')])
+        self.assertEqual(record['allowlist'], ['Shell(echo)'])
+        self.assertEqual(record['suggestions'], ["Always allow `Shell(echo)` (adds it to Cursor's allowlist for every session)"])
+        # It waits as long as its turn, held by this server; the agent's tool call id never leaves the session.
+        self.assertEqual((record['expires_at'], record['pid']), (None, os.getpid()))
+        self.assertNotIn('call-1', json.dumps(record))
+        self.assertEqual(prompt, {key: record.get(key) for key in sessions.SHOWN})
+        # Live shows it on no terminal session's card; Needs you lists it, named by the project.
+        from imprint import agents_live, needs_you
+        shown = {**agents_live._prompt_view(record), 'session': record['session'], 'cwd': record['cwd']}
+        with patch('imprint.agents_live.live', return_value={'agents': [], 'prompts': [shown]}):
+            [row] = needs_you._answers('default')
+        self.assertEqual((row['id'], row['title'], row['project']), (f"prompt:{record['id']}", 'Cursor (hosted) in shop', 'shop'))
+        self.assertIn('Cursor asks: Shell: Not in allowlist: echo', row['reason'])
+        self.assertEqual((row['prompt']['hosted'], row['prompt']['allowlist']), (session.id, ['Shell(echo)']))
 
-    def test_a_rejected_call_says_so_and_a_stopped_turn_answers_its_request_cancelled(self):
-        session = self.start('run: echo no')
-        [prompt] = wait_until(lambda: session.view()['prompts'], what='the permission request')
-        session.answer(prompt['id'], next(o['id'] for o in prompt['options'] if o['name'] == 'Reject'))
+    def test_allow_once_allow_always_and_reject_answer_with_cursors_own_choice(self):
+        session = self.start('run: echo one')
+        cases = (('', {'decision': 'allow'}, 'allow-once', 'one', 'You chose Allow once', 'allowed'),
+                 ('run: echo two', {'decision': 'allow_always'}, 'allow-always', 'two',
+                  "You chose Always allow Shell(echo), added to Cursor's allowlist", 'allowed'),
+                 ('run: echo three', {'decision': 'deny', 'message': 'not now'}, 'reject-once', 'Not run: you rejected it.',
+                  'You chose Reject', 'rejected'))
+        for number, (text, given, option, output, said, decision) in enumerate(cases, 1):
+            if text:
+                session.send(text)
+            prompt = self.waiting(session)
+            for refused in ({'decision': 'terminal'}, {'decision': 'skip'}, {'decision': 'answer', 'answers': []}):
+                with self.assertRaises(ValueError):
+                    pp.answer(self.data, prompt['id'], refused)
+            self.assertEqual(pp.answer(self.data, prompt['id'], given, settle=5), {'state': 'delivered'})
+            self.wait_state(session, 'waiting')
+            self.assertEqual(self.answers_sent()[-1], {'outcome': 'selected', 'optionId': option})
+            self.assertEqual(len(self.answers_sent()), number)
+            entries = self.entries(session)
+            tool = [e for e in entries if e['kind'] == 'tool'][-1]
+            result = next(e for e in entries if e['kind'] == 'result' and e['call'] == tool['id'])
+            self.assertEqual(result['text'], output)
+            answer = [e for e in entries if e['kind'] == 'permission'][-1]
+            self.assertEqual((answer['text'], answer['decision'], answer['call'], answer['detail']),
+                             (said, decision, tool['id'], tool['detail']))
+            self.assertEqual((session.view()['prompts'], pp.pending(self.data), self.left()), ([], [], []))
+
+    def test_the_first_answer_counts_and_a_second_is_told_so(self):
+        session = self.start('run: echo race')
+        prompt = self.waiting(session)
+        results = []
+
+        def answer(given):
+            try:
+                results.append(pp.answer(self.data, prompt['id'], given, settle=5)['state'])
+            except LookupError as error:
+                results.append(str(error))
+
+        # Two tabs at once: one answer reaches Cursor, the other is told it came second.
+        tabs = [threading.Thread(target=answer, args=(given,)) for given in ({'decision': 'deny'}, {'decision': 'allow'})]
+        for tab in tabs:
+            tab.start()
+        for tab in tabs:
+            tab.join(10)
+        self.assertEqual(sorted(results), sorted(['delivered', pp.ALREADY]))
         self.wait_state(session, 'waiting')
-        result = next(e for e in self.entries(session) if e['kind'] == 'result')
-        self.assertEqual((result['text'], result['error']), ('Not run: you rejected it.', True))
-        session.send('run: echo again')
-        wait_until(lambda: session.view()['prompts'], what='the second request')
+        self.assertEqual(len(self.answers_sent()), 1)
+        with self.assertRaises(LookupError) as raised:
+            pp.answer(self.data, prompt['id'], {'decision': 'allow'})
+        self.assertEqual(str(raised.exception), pp.ALREADY)
+        self.assertEqual(len([e for e in self.entries(session) if e['kind'] == 'permission']), 1)
+
+    def test_a_stopped_turn_answers_its_request_cancelled_and_takes_it_off_the_dashboard(self):
+        session = self.start('run: echo again')
+        prompt = self.waiting(session)
         session.cancel()
         self.wait_state(session, 'waiting')
-        self.assertEqual(session.view()['prompts'], [])
-        answers = [m['result']['outcome'] for m in self.received() if 'result' in m and isinstance(m['result'], dict)
-                   and 'outcome' in m['result']]
-        self.assertEqual(answers[-1], {'outcome': 'cancelled'})
-        self.assertEqual([e['status'] for e in self.entries(session) if e['kind'] == 'turn'], ['end_turn', 'cancelled'])
+        self.assertEqual((session.view()['prompts'], pp.pending(self.data), self.left()), ([], [], []))
+        self.assertEqual(self.answers_sent()[-1], {'outcome': 'cancelled'})
+        self.assertEqual([e['status'] for e in self.entries(session) if e['kind'] == 'turn'], ['cancelled'])
+        with self.assertRaises(LookupError) as raised:
+            pp.answer(self.data, prompt['id'], {'decision': 'allow'})
+        self.assertEqual(str(raised.exception), pp.CLOSED)
+
+
+class QuestionTests(PromptCase):
+    def test_a_single_and_a_multiple_choice_question_show_whole_and_the_chosen_ids_go_back(self):
+        session = self.start('ask')
+        prompt = self.waiting(session)
+        self.assertEqual((prompt['kind'], prompt['tool'], prompt['description'], prompt['hosted']),
+                         ('question', 'Question', 'Setup', session.id))
+        self.assertEqual(prompt['questions'], [
+            {'question': 'Which database?', 'header': '', 'multi': False,
+             'options': [{'label': 'Postgres', 'description': ''}, {'label': 'SQLite', 'description': ''}]},
+            {'question': 'Which extras?', 'header': '', 'multi': True,
+             'options': [{'label': 'Redis', 'description': ''}, {'label': 'Search', 'description': ''},
+                         {'label': 'Queue', 'description': ''}]}])
+        for refused in ({'decision': 'answer', 'answers': [{'options': [0, 1]}, {'options': [0]}]},   # one answer only
+                        {'decision': 'answer', 'answers': [{'options': [0], 'text': 'MySQL'}, {'options': [0]}]},  # no typed text
+                        {'decision': 'answer', 'answers': [{'options': [0]}, {'options': []}]},
+                        {'decision': 'answer', 'answers': [{'options': [0]}]},
+                        {'decision': 'allow'}, {'decision': 'deny'}):
+            with self.assertRaises(ValueError):
+                pp.answer(self.data, prompt['id'], refused)
+        given = {'decision': 'answer', 'answers': [{'options': [0]}, {'options': [2, 0]}]}
+        self.assertEqual(pp.answer(self.data, prompt['id'], given, settle=5), {'state': 'delivered'})
+        self.wait_state(session, 'waiting')
+        self.assertEqual(self.answers_sent(), [{'outcome': 'answered', 'answers': [
+            {'questionId': 'db', 'selectedOptionIds': ['pg']}, {'questionId': 'extras', 'selectedOptionIds': ['redis', 'queue']}]}])
+        entries = self.entries(session)
+        self.assertIn('Chose pg, redis, queue.', [e['text'] for e in entries if e['kind'] == 'reply'])
+        tool = next(e for e in entries if e['kind'] == 'tool')
+        answer = next(e for e in entries if e['kind'] == 'permission')
+        self.assertEqual((answer['text'], answer['decision'], answer['call']),
+                         ('You answered: Postgres; Redis, Queue', 'answered', tool['id']))
+        self.assertEqual((pp.pending(self.data), self.left()), ([], []))
+
+    def test_skip_answers_skipped(self):
+        session = self.start('ask')
+        prompt = self.waiting(session)
+        self.assertEqual(pp.answer(self.data, prompt['id'], {'decision': 'skip'}, settle=5), {'state': 'delivered'})
+        self.wait_state(session, 'waiting')
+        self.assertEqual(self.answers_sent(), [{'outcome': 'skipped'}])
+        self.assertIn('Outcome: skipped.', [e['text'] for e in self.entries(session) if e['kind'] == 'reply'])
+        answer = next(e for e in self.entries(session) if e['kind'] == 'permission')
+        self.assertEqual((answer['text'], answer['decision']), ('You skipped its questions', 'skipped'))
+        result = next(e for e in self.entries(session) if e['kind'] == 'result')
+        self.assertFalse(result['error'])
 
 
 class StopTests(HostedCase):
@@ -245,7 +360,12 @@ class StopTests(HostedCase):
         pids = wait_until(self.helper_pids, what='the agent\'s helpers')
         sessions._sessions.clear()   # this server is gone; its session still runs
         session.state = 'ended'      # and nothing of it watches the session any more
+        # A request it held waits for no one: off the dashboard at the next start (ADR 0281).
+        pp.hold(self.data, pp.hosted_permission({'session': session.id, 'client': 'cursor'}, {'title': '`ls`', 'kind': 'execute'},
+                                                [{'optionId': 'allow-once', 'name': 'Allow once', 'kind': 'allow_once'}]))
+        self.assertEqual(len(pp.pending(self.data)), 1)
         self.assertEqual(hosted.sweep(), [session.id])
+        self.assertEqual(pp.pending(self.data), [])
         wait_until(lambda: not any(processes.is_alive(pid) for pid in pids), 5, 'every process of the session to end')
         meta = json.loads((self.data / 'hosted' / f'{session.id}.json').read_text(encoding='utf-8'))
         self.assertEqual(meta['outcome'], 'ended')
@@ -277,10 +397,16 @@ class StopTests(HostedCase):
         self.assertEqual(sent.status_code, 200)
         prompt = wait_until(lambda: api.get(f'/api/agents/hosted/{sid}/conversation').json()['session']['prompts'],
                             what='the request')[0]
-        allow = next(o['id'] for o in prompt['options'] if o['name'] == 'Allow once')
-        self.assertEqual(api.post(f"/api/agents/hosted/{sid}/prompts/{prompt['id']}/answer", json={'option': allow}).json()['state'],
+        # Where every prompt is listed, counted for the orb and the tray, and answered (ADR 0281).
+        listed = api.get('/api/agents/prompts').json()['prompts']
+        self.assertEqual([(p['id'], p['hosted'], p['project']) for p in listed], [(prompt['id'], sid, 'shop')])
+        self.assertEqual(api.get('/api/agents/waiting').json()['needs_you'], 1)
+        self.assertEqual(api.post(f"/api/agents/prompts/{prompt['id']}/answer", json={'decision': 'terminal'}).status_code, 400)
+        self.assertEqual(api.post(f"/api/agents/prompts/{prompt['id']}/answer", json={'decision': 'allow'}).json()['state'],
                          'delivered')
-        self.assertEqual(api.post(f"/api/agents/hosted/{sid}/prompts/{prompt['id']}/answer", json={'option': allow}).status_code, 409)
+        refused = api.post(f"/api/agents/prompts/{prompt['id']}/answer", json={'decision': 'allow'})
+        self.assertEqual((refused.status_code, refused.json()['error']), (409, pp.ALREADY))
+        self.assertEqual(api.get('/api/agents/waiting').json()['needs_you'], 0)
         self.assertEqual(api.post(f'/api/agents/hosted/{sid}/messages', json={'text': ''}).status_code, 400)
         self.assertEqual(api.post(f'/api/agents/hosted/{sid}/stop').json()['session']['state'], 'ended')
         self.assertEqual(api.post(f'/api/agents/hosted/{sid}/messages', json={'text': 'hi'}).status_code, 409)

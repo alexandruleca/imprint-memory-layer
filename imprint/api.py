@@ -1569,7 +1569,8 @@ def api_agent_conversation(session_id: str, after: int | None = None, before: in
 @app.get("/api/agents/prompts")
 def api_agent_prompts():
     """Claude Code's permission prompts and questions waiting on this
-    device, which the dashboard can answer (ADR 0249)."""
+    device, which the dashboard can answer (ADR 0249), with Cursor CLI's
+    calls (ADR 0277) and the requests and questions of hosted sessions (ADR 0281)."""
     from . import agents_live
     return {"prompts": [{key: p.get(key) for key in (*agents_live.PROMPT_FIELDS, "session", "cwd")}
                         for p in agents_live.prompts()]}
@@ -1582,7 +1583,9 @@ async def api_agent_prompt_answer(prompt_id: str, request: Request):
     options and typed answers. Its hook gives it to Claude Code; the reply
     says whether the hook took this submission (``delivered``) or will on
     its next look (``sent``); 409 when another answer already won or the
-    terminal answered first, even while this answer was being written."""
+    terminal answered first, even while this answer was being written. A
+    hosted session's request takes allow, allow_always or deny as its client
+    offers them, and a question its options or ``skip`` (ADR 0281)."""
     from . import config, permission_prompts
     try:
         body = await request.json()
