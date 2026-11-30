@@ -370,13 +370,15 @@ def _imprint_activity(tool: str | None) -> dict:
 ANSWER_HINTS = {'choice': 'Answer it in its terminal', 'permission': 'May be waiting for your permission in its terminal',
                 'question': 'Asked you something'}
 PROMPT_FIELDS = ('id', 'tool', 'kind', 'description', 'preview', 'questions', 'suggestions', 'created_at', 'expires_at',
-                 'answered', 'client', 'terminal_allow')
+                 'answered', 'client', 'terminal_allow', 'hosted', 'project', 'allowlist', 'options')
 
 
 def prompts() -> list[dict]:
     """Claude Code's permission prompts and questions waiting on this
-    device, as its PermissionRequest hook recorded them (ADR 0249); those
-    whose hook has gone are dropped."""
+    device, as its PermissionRequest hook recorded them (ADR 0249), with
+    Cursor CLI's (ADR 0277) and those of the sessions this device hosts (ADR
+    0281); those whose hook or server has gone are dropped. A hosted one
+    matches no session's card: Live shows it on its hosted session's row."""
     from . import config, permission_prompts, processes
     try:
         return permission_prompts.pending(config.get_data_dir(), alive=processes.is_alive)

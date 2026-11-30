@@ -1,5 +1,5 @@
 """Hosted agent sessions: started by the person from the dashboard, talked to
-there, stopped there (ADRs 0278, 0279).
+there, stopped there (ADRs 0278, 0279, 0281).
 
 Each session is one ACP server process of its client (``cursor-agent acp``),
 started in the project's folder, inside the project's WSL distribution on a
@@ -24,12 +24,15 @@ record is learned as ``conversation/<first 8 of its id>``, and History can
 reopen it with ``session/load`` in a new process (ADR 0279). A message the
 person sends while a turn runs waits and goes as the next turn; sent
 "now", it cancels the turn (``session/cancel``) and goes as soon as the
-agent has stopped. A permission request waits in the session for the
-person's answer; the first answer counts, and a stopped turn or session
-answers every request still waiting as cancelled, as ACP asks. Only the
-person starts one: the dashboard's API does, and no MCP tool does, so an
-agent cannot open sessions that have no sandbox. ``agents.hosted_max`` caps
-how many run at once on this device.
+agent has stopped. A permission request or a question
+(``cursor/ask_question``) waits in the session for the person's answer, its
+record in ADR 0249's prompt store, so Live, the panel, Needs you and the
+orb's count show it and any of them answers it (ADR 0281); the session takes
+the first answer as a hook would, and a stopped turn or session answers
+every request still waiting as cancelled, as ACP asks. Only the person
+starts one: the dashboard's API does, and no MCP tool does, so an agent
+cannot open sessions that have no sandbox. ``agents.hosted_max`` caps how
+many run at once on this device.
 """
 
 from __future__ import annotations
@@ -44,7 +47,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .. import processes
+from .. import permission_prompts, processes
 from . import acp, clients
 from .record import Record, clean, load
 
@@ -61,10 +64,13 @@ LOG_TAIL = 600
 IDLE_SECONDS = 2 * 3600   # no turn for this long: the session is closed (decision 3)
 WAITING_SECONDS = 15 * 60  # after a turn ends, Waiting for you this long, then Idle (as Live)
 IDLE_CHECK = 30.0         # how often the idle watcher looks
-# The answers this release gives: Allow always would add to Cursor's allowlist for every session (T-4gtfy).
-ANSWERS = ('allow_once', 'reject_once')
+ANSWER_POLL = 0.2         # seconds between looks for the answers its waiting requests got
+QUESTION = 'cursor/ask_question'
 # Requests from the agent that carry nothing to answer; the rest Imprint does not implement.
 QUIET = ('cursor/update_todos', 'cursor/task', 'cursor/generate_image')
+# The prompt record's fields the dashboard reads, as Live shows them (agents_live.PROMPT_FIELDS).
+SHOWN = ('id', 'tool', 'kind', 'description', 'preview', 'questions', 'suggestions', 'created_at', 'expires_at',
+         'client', 'terminal_allow', 'hosted', 'project', 'allowlist', 'options', 'session', 'cwd')
 
 _sessions: dict[str, 'Session'] = {}
 _lock = threading.Lock()
@@ -75,9 +81,13 @@ class Full(RuntimeError):
     """As many hosted sessions run as ``agents.hosted_max`` allows."""
 
 
-def folder() -> Path:
+def _data() -> Path:
     from .. import config
-    return config.get_data_dir() / 'hosted'
+    return config.get_data_dir()
+
+
+def folder() -> Path:
+    return _data() / 'hosted'
 
 
 def limit() -> int:
@@ -139,7 +149,8 @@ class Session:
         self.turn_at: float | None = None
         self.active_at = time.time()    # last turn start or end: idle close and Live Idle use it
         self.queue: list[dict] = []
-        self.prompts: dict[str, dict] = {}
+        self.prompts: dict[str, dict] = {}   # prompt record id → its record and the agent's request
+        self._watching = False               # a thread looks for their answers
         self.title = title
         self.started_at = started_at if started_at is not None else time.time()
         self.ended_at: float | None = None
@@ -290,6 +301,8 @@ class Session:
         """A request from the agent, on the reader thread."""
         if method == 'session/request_permission':
             self._permission(request_id, params)
+        elif method == QUESTION:
+            self._question(request_id, params)
         elif method == 'cursor/create_plan':
             # Shown as a reply; Cursor then writes the plan to a file and goes on (its fallback).
             parts = [f"**Plan: {params.get('name')}**" if params.get('name') else '', params.get('overview') or '',
@@ -299,60 +312,110 @@ class Session:
         elif method in QUIET:
             self.conn.respond(request_id, {})
         else:
-            # cursor/ask_question included: Cursor then asks each single-choice question as a permission request.
             self.conn.respond(request_id, error=(acp.METHOD_NOT_FOUND, f'{method} is not implemented by Imprint'))
 
+    def _where(self) -> dict:
+        return {'session': self.id, 'client': self.client.client, 'project': self.project, 'cwd': self.place.get('cwd')}
+
     def _permission(self, request_id, params: dict) -> None:
+        """``session/request_permission``: its record in the prompt store,
+        with the client's own choices, Allow always among them (ADR 0281)."""
         call = params.get('toolCall') if isinstance(params.get('toolCall'), dict) else {}
-        texts, diffs = [], []
-        for block in call.get('content') or []:
-            if not isinstance(block, dict):
-                continue
-            if block.get('type') == 'content' and isinstance(block.get('content'), dict):
-                if isinstance(block['content'].get('text'), str):
-                    texts.append(block['content']['text'])
-            elif block.get('type') == 'diff':
-                diffs.append(f"{block.get('path') or ''}\n{block.get('newText') or ''}")
-        title = str(call.get('title') or 'A tool call')
-        options = []
-        for place, option in enumerate(params.get('options') or []):
-            if isinstance(option, dict) and isinstance(option.get('optionId'), str):
-                options.append({'id': str(place), 'option': option['optionId'], 'name': clean(option.get('name') or option['optionId'], 120),
-                                'kind': str(option.get('kind') or '')})
-        prompt = {'id': secrets.token_hex(8), 'session': self.id, 'request': request_id, 'call': call.get('toolCallId'),
-                  'kind': 'permission', 'tool': str(call.get('kind') or 'other'), 'title': clean(title, 300),
-                  'description': clean('\n'.join(texts), 300) if texts else None,
-                  'preview': clean('\n\n'.join(diffs), 1500) if diffs else None, 'options': options,
-                  'created_at': time.time()}
+        options = [o for o in params.get('options') or [] if isinstance(o, dict) and isinstance(o.get('optionId'), str)]
+        record = permission_prompts.hosted_permission(self._where(), call, options)
+        self._hold({'record': record, 'request': request_id, 'call': call.get('toolCallId'),
+                    'title': str(call.get('title') or 'A tool call'), 'options': options})
+
+    def _question(self, request_id, params: dict) -> None:
+        """``cursor/ask_question``: its questions, single or multiple choice,
+        in the prompt store; the answer goes back as the options' ids."""
+        questions = [q for q in params.get('questions') or [] if isinstance(q, dict) and isinstance(q.get('prompt'), str)]
+        if not questions:
+            self.conn.respond(request_id, {'outcome': {'outcome': 'skipped', 'reason': 'It asked nothing Imprint could show'}})
+            return
+        record = permission_prompts.hosted_question(self._where(), {**params, 'questions': questions})
+        self._hold({'record': record, 'request': request_id, 'call': params.get('toolCallId'),
+                    'title': str(params.get('title') or questions[0]['prompt']), 'questions': questions})
+
+    def _hold(self, prompt: dict) -> None:
+        """Keep a request for the person: its record where every reader finds
+        it, and a thread that takes its answer."""
+        record = prompt['record']
         with self._lock:
             if self.state in ('stopping', 'ended'):
-                self.conn.respond(request_id, {'outcome': {'outcome': 'cancelled'}})
+                self.conn.respond(prompt['request'], {'outcome': {'outcome': 'cancelled'}})
                 return
-            self.prompts[prompt['id']] = prompt
+            try:
+                permission_prompts.hold(_data(), record)
+            except OSError as error:  # nowhere to show it: Cursor goes on without it
+                self.conn.respond(prompt['request'], {'outcome': {'outcome': 'cancelled'}})
+                self.record.notice(f'A request could not be shown, so it was cancelled: {error}', error=True)
+                return
+            self.prompts[record['id']] = prompt
+            if not self._watching:
+                self._watching = True
+                threading.Thread(target=self._watch_answers, name=f'hosted-{self.id}-answers', daemon=True).start()
 
-    def answer(self, prompt_id: str, option_id: str) -> dict:
-        """The person's choice for a permission request; the first answer
-        counts. LookupError when it was answered or ended already, ValueError
-        for a choice it does not offer here."""
-        with self._lock:
-            prompt = self.prompts.get(prompt_id)
-            if prompt is None:
-                raise LookupError('This request was answered already, or its turn has ended')
-            option = next((o for o in prompt['options'] if o['id'] == option_id), None)
-            if option is None or option['kind'] not in ANSWERS:
-                raise ValueError('Choose one of the answers shown')
-            del self.prompts[prompt_id]
-            self.conn.respond(prompt['request'], {'outcome': {'outcome': 'selected', 'optionId': option['option']}})
-            allowed = option['kind'].startswith('allow')
-            self.record.decided(prompt['call'], prompt['title'], f"You chose {option['name']}", allowed)
-        return {'state': 'delivered', 'answer': option['name']}
+    def _watch_answers(self) -> None:
+        """Take the answers the dashboard writes for this session's requests,
+        the first for each, as a hook would; ends when none waits."""
+        data = _data()
+        while True:
+            with self._lock:
+                if not self.prompts or self.state == 'ended':
+                    self._watching = False
+                    return
+                for prompt in list(self.prompts.values()):
+                    path = permission_prompts.folder(data) / f"{prompt['record']['id']}.json"
+                    kept = permission_prompts.take(path, prompt['record'])
+                    if kept is not None:
+                        del self.prompts[prompt['record']['id']]
+                        # Off the dashboard first, leaving word for a later answer that this one won.
+                        try:
+                            permission_prompts.release(data, prompt['record'], answered=True)
+                        except OSError:  # the next start removes what is left; the agent still gets its answer
+                            pass
+                        self._answered(prompt, kept)
+            time.sleep(ANSWER_POLL)
+
+    def _answered(self, prompt: dict, kept: dict) -> None:
+        """Give the agent the person's answer and record it (held: the lock)."""
+        record = prompt['record']
+        if record['kind'] == 'question':
+            if kept['decision'] == 'skip':
+                result, said, decision = {'outcome': {'outcome': 'skipped'}}, 'You skipped its questions', 'skipped'
+            else:
+                answers, labels = [], []
+                for question, given in zip(prompt['questions'], kept['answers']):
+                    options = [o for o in question.get('options') or [] if isinstance(o, dict) and isinstance(o.get('label'), str)]
+                    chosen = [options[i] for i in given['options'] if i < len(options)]
+                    if chosen:
+                        answers.append({'questionId': question['id'], 'selectedOptionIds': [str(o.get('id')) for o in chosen]})
+                        labels.append(', '.join(o['label'] for o in chosen))
+                result = {'outcome': {'outcome': 'answered', 'answers': answers}}
+                said, decision = f"You answered: {'; '.join(labels)}", 'answered'
+            # Recorded first: the agent's next update may follow its answer at once.
+            self.record.decided(prompt['call'], prompt['title'], said, True, decision=decision)
+            self.conn.respond(prompt['request'], result)
+            return
+        option = next(o for o in prompt['options'] if o.get('kind') in permission_prompts.CURSOR_CHOICES[kept['decision']])
+        if kept['decision'] == 'allow_always':
+            entries = ', '.join(record.get('allowlist') or [])
+            said = f"You chose Always allow {entries}, added to Cursor's allowlist" if entries else "You chose Always allow"
+        else:
+            said = f"You chose {option.get('name') or option['optionId']}"
+        self.record.decided(prompt['call'], prompt['title'], said, kept['decision'] != 'deny')
+        self.conn.respond(prompt['request'], {'outcome': {'outcome': 'selected', 'optionId': option['optionId']}})
 
     def _unanswered(self, why: str) -> None:
-        """Answer every waiting request as cancelled (held: the lock)."""
+        """Answer every waiting request as cancelled and take it off the
+        dashboard (held: the lock)."""
+        data = _data()
         for prompt in list(self.prompts.values()):
             if self.conn:
                 self.conn.respond(prompt['request'], {'outcome': {'outcome': 'cancelled'}})
             self.record.decided(prompt['call'], prompt['title'], f'Not answered: {why}', None)
+            permission_prompts.release(data, prompt['record'])
         self.prompts.clear()
 
     # ── What the agent says ───────────────────────────────────────────
@@ -512,9 +575,9 @@ class Session:
                 'last_at': self.record.last_at(), 'active_at': self.active_at, 'sandbox': False, 'notice': NO_SANDBOX,
                 'hosted': True, 'reopenable': bool(self.acp_session or self.load_id),
                 'queue': [{'id': m['id'], 'text': clean(m['text'], MESSAGE_CHARS), 'sent_at': m['sent_at']} for m in self.queue],
-                'prompts': [{k: v for k, v in p.items() if k not in ('request', 'call', 'session')} | {
-                    'options': [{k: o[k] for k in ('id', 'name', 'kind')} for o in p['options'] if o['kind'] in ANSWERS]}
-                    for p in self.prompts.values()],
+                # As Live and Needs you show them, answered through /api/agents/prompts (ADR 0281).
+                'prompts': [{key: p['record'].get(key) for key in SHOWN}
+                            for p in sorted(self.prompts.values(), key=lambda p: p['record']['created_at'])],
             }
 
     def live_card(self, now: float | None = None) -> dict:
@@ -754,6 +817,8 @@ def sweep() -> list[str]:
     distribution that is not running holds none, and is not started to ask."""
     from ..dispatch import dispatched, wsl
     ended = []
+    # Requests an earlier server held wait for no one: off Live, Needs you and the orb's count.
+    permission_prompts.drop_hosted(_data(), [s.id for s in running()])
     try:
         records = list(folder().glob('*.json'))
     except OSError:

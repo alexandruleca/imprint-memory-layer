@@ -118,15 +118,8 @@ def hosted_cancel(session_id: str):
         return _refused(error)
 
 
-@router.post("/{session_id}/prompts/{prompt_id}/answer")
-async def hosted_answer(session_id: str, prompt_id: str, request: Request):
-    """The person's answer to a permission request: ``option``, one of the
-    choices the request shows. 409 when it was answered already or its turn ended."""
-    try:
-        body = await _body(request)
-        return hosted.get(session_id).answer(prompt_id, str(body.get("option") or ""))
-    except (ValueError, LookupError) as error:
-        return _refused(error)
+# A session's permission requests and questions are answered through
+# /api/agents/prompts/{id}/answer, as Claude Code's are (ADR 0281).
 
 
 @router.post("/{session_id}/stop")
