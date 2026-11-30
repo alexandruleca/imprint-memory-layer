@@ -199,6 +199,21 @@ for (const width of [1280, 390]) {
   });
 }
 
+test('a hosted request without an exact allowlist entry can still be approved once', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockHosted(page, { existing: { prompts: [{
+    ...prompt, description: 'Shell allowlist is empty', allowlist: [], suggestions: [],
+  }] } });
+  await page.goto('/agents/#live');
+  const row = page.getByRole('region', { name: 'Hosted Cursor sessions' }).getByRole('listitem');
+  await expect(row.getByText('Always allow is unavailable because the exact Cursor allowlist entries could not be shown.')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Always allow' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: 'Reject' })).toBeVisible();
+  await row.getByRole('button', { name: 'Allow once' }).click();
+  await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/p1/answer')?.body)
+    .toEqual({ decision: 'allow' });
+});
+
 test('Skip leaves a hosted session\'s questions unanswered', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const asked = await mockHosted(page, { existing: { prompts: [question] } });

@@ -241,6 +241,18 @@ class PermissionTests(PromptCase):
                              (said, decision, tool['id'], tool['detail']))
             self.assertEqual((session.view()['prompts'], pp.pending(self.data), self.left()), ([], [], []))
 
+    def test_empty_shell_allowlist_rejects_persistent_answer_and_delivers_allow_once(self):
+        session = self.start('run: git status --short')
+        prompt = self.waiting(session)
+        self.assertEqual(prompt['allowlist'], [])
+        self.assertEqual(prompt['suggestions'], [pp.ALWAYS_UNAVAILABLE])
+        with self.assertRaisesRegex(ValueError, 'exact Cursor allowlist entries'):
+            pp.answer(self.data, prompt['id'], {'decision': 'allow_always'})
+        self.assertEqual(self.answers_sent(), [])
+        self.assertEqual(pp.answer(self.data, prompt['id'], {'decision': 'allow'}, settle=5), {'state': 'delivered'})
+        self.wait_state(session, 'waiting')
+        self.assertEqual(self.answers_sent(), [{'outcome': 'selected', 'optionId': 'allow-once'}])
+
     def test_the_first_answer_counts_and_a_second_is_told_so(self):
         session = self.start('run: echo race')
         prompt = self.waiting(session)
