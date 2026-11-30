@@ -1,5 +1,5 @@
 ---
-title: ADR 0277 — Deploy skips settled PRs and lasting refusals until the Task changes
+title: ADR 0280 — Deploy skips settled PRs and lasting refusals until the Task changes
 description: With the Shepherd on, each deploy pass resolves a project's folder and remote once, remembers a merged, closed or missing pull request until the Task changes, and does not retry a lasting refusal (Task branch as base, no upstream remote, or a default branch not allowed) until the Task changes or Deploy's branch list lets it through.
 ---
 

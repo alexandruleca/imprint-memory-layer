@@ -9,7 +9,7 @@ description: A fifth Dispatcher role, Shepherd, off by default, merges Tasks who
   - [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) — its roles: a fifth, Shepherd
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — its "When it cannot": a Task deploy may not merge is a Needs-you entry with links, not only a comment
   - [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md) — what waits: a Done Task waiting for the person to merge it is a reason of its own, as its invalidation condition foresaw
-- Amended by: [ADR 0277](0277-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) — pull-request lookups once per project per pass; settled PRs until the Task changes
+- Amended by: [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) — pull-request lookups once per project per pass; settled PRs until the Task changes
 - Related: [ADR 0271](0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md) (the Shepherd's other pass), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches travel through the base's remote), [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) (Task bases are mainlines)
 
 ## Context
