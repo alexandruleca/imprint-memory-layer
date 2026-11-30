@@ -184,6 +184,24 @@ class DeployTests(DeployCase):
         self.assertEqual(self.remote('refs/heads/dev'), before)
         self.assertIn('already in origin/dev', self.notes('deployed')[0])
 
+    def test_a_squash_merged_branch_is_noted_already_in_through_the_landing_commit(self):
+        handoff = self.passed()
+        # Squash onto a moved base so the Task commit is not an ancestor.
+        self.move_base('NOTES.md', 'meanwhile\n')
+        _git(self.other, 'pull', '-q', '--ff-only')
+        _git(self.other, 'fetch', '-q', 'origin', handoff['branch'])
+        _git(self.other, 'merge', '--squash', f"origin/{handoff['branch']}")
+        _git(self.other, 'commit', '-qm', f'Task/{self.task[2:]} squash ({self.task})')
+        landing = _out('-C', str(self.other), 'rev-parse', 'HEAD')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        before = self.remote('refs/heads/dev')
+        self.dispatcher.deploy()
+        self.assertEqual(self.remote('refs/heads/dev'), before)
+        note = self.notes('deployed')[0]
+        self.assertIn('already in origin/dev', note)
+        self.assertIn(f'through {landing[:12]}, squash/cherry-pick', note)
+        self.assertEqual(deploy.candidates('default'), [])
+
     def test_a_push_the_moved_base_rejects_is_tried_again_and_counts_as_nothing(self):
         handoff = self.passed()
         real_fetch = git.fetch_branch
