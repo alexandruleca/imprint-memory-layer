@@ -21,8 +21,6 @@ from . import config, tasks
 
 DISMISSED = 'read:dismissed:'
 REASON_CHARS = 240
-# The most rows one dismissal takes: the list never holds more than a few hundred.
-MANY = 500
 
 
 def _row(kind: str, key: str, task: str | None, title: str, reason: str, since: float | None,
@@ -189,10 +187,11 @@ def dismiss_many(row_ids: list[str], workspace: str | None = None) -> int:
     """Dismiss several rows of one workspace at once, as :func:`dismiss` does
     each: an entry of the list holding one Task's rows, or every row the
     person's filter shows. Returns how many were shown; every id is checked
-    before any is dismissed."""
+    before any is dismissed. No count limit: the list grows with the Board,
+    and "Dismiss all" must take every row it shows in one call (ADR 0248)."""
     active = workspace or config.get_active_workspace()
-    if not isinstance(row_ids, list) or len(row_ids) > MANY:
-        raise ValueError(f'dismiss at most {MANY} rows at once')
+    if not isinstance(row_ids, list):
+        raise ValueError('ids must be a list of row ids')
     ids = [_checked(row_id) for row_id in row_ids]
     comments = [i for i in ids if ':' not in i]  # a comment's id has no kind prefix
     others = [f'{DISMISSED}{i}' for i in ids if ':' in i]

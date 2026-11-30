@@ -1587,7 +1587,9 @@ def api_agents_waiting():
     """The agents on this device waiting for you, for the desktop app's orb
     and tray (ADR 0232): Live's rules, no model; with ``needs_you``, the
     Needs-you entries beyond those agents, so the orb counts both (ADR 0241),
-    one per Task as the dashboard groups them (ADR 0248)."""
+    one per Task as the dashboard groups them (ADR 0248); with
+    ``needs_you_listed``, every entry the Needs-you tab shows, an asking
+    agent's too, so a count leads there whenever the tab holds something."""
     from . import agents_live, needs_you
     found = agents_live.waiting()
     try:
@@ -1595,7 +1597,8 @@ def api_agents_waiting():
     except (ValueError, LookupError, OSError) as error:  # the agents still count without the list
         print(f'[imprint] needs-you count failed: {error}', file=sys.stderr, flush=True)
         rows = []
-    return {**found, 'needs_you': needs_you.entries(needs_you.beyond(rows, (a['id'] for a in found['agents'])))}
+    return {**found, 'needs_you': needs_you.entries(needs_you.beyond(rows, (a['id'] for a in found['agents']))),
+            'needs_you_listed': needs_you.entries(rows)}
 
 
 @app.get("/api/agents/search-first")

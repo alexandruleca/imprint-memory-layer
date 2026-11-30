@@ -1252,7 +1252,7 @@ test('the orb, its Agents action and the tray count the agents waiting for you; 
 test('the Needs-you rows beyond the waiting agents count too, and the count opens the list on the Board (ADR 0241)', async () => {
   let agents = [];
   let rows = 0;
-  const h = harness({ alreadyUp: true, waiting: () => ({ count: agents.length, agents, needs_you: rows }) }); await settle();
+  const h = harness({ alreadyUp: true, waiting: () => ({ count: agents.length, agents, needs_you: rows, needs_you_listed: rows + 1 }) }); await settle();
   const dashboard = h.windows[1];
   const poll = async () => { h.tick(); await settle(); };
   agents = [{ id: 'a1', name: 'quill', client: 'claude-code', project: 'shop', task: null, since: 100 }];
@@ -1271,6 +1271,34 @@ test('the Needs-you rows beyond the waiting agents count too, and the count open
   rows = -4;
   await poll();
   assert.equal(h.calls.tooltip, 'Imprint · 1 agent waiting for you');
+});
+
+test('an agent asking a question, alone on the Needs-you list, counts once and its count opens the list (ADR 0248)', async () => {
+  let agents = [];
+  let listed;
+  const h = harness({ alreadyUp: true, waiting: () => ({ count: agents.length, agents, needs_you: 0,
+    ...(listed === undefined ? {} : { needs_you_listed: listed }) }) }); await settle();
+  const poll = async () => { h.tick(); await settle(); };
+  const open = async () => { h.calls.menu.find(item => item.label.startsWith('Open Agents')).click(); await settle(); return h.windows.at(-1); };
+  agents = [{ id: 'a1', name: 'grimforge', client: 'claude-code', project: 'shop', task: null, since: 100 }];
+  listed = 1;  // its question is the list's one entry, left out of needs_you so that it counts once
+  await poll();
+  assert.equal(h.calls.tooltip, 'Imprint · 1 agent waiting for you');
+  assert.equal(h.calls.menu.find(item => item.label.startsWith('Open Agents')).label, 'Open Agents (1 waiting)');
+  let window = await open();
+  assert.equal(window.url, `${ORIGIN}/agents/?window=agents#needs-you`);
+  h.emit('win-close', window);
+  // An agent whose turn ended, with nothing on the list, leads to Live.
+  listed = 0;
+  await poll();
+  window = await open();
+  assert.equal(window.url, `${ORIGIN}/agents/?window=agents#live`);
+  h.emit('win-close', window);
+  // An API without the listed count: the rows beyond the agents decide, as before.
+  listed = undefined;
+  await poll();
+  window = await open();
+  assert.equal(window.url, `${ORIGIN}/agents/?window=agents#live`);
 });
 
 test('with the notification setting off, the default, waiting agents are counted and never told', async () => {

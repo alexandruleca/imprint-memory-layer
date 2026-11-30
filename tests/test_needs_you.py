@@ -143,6 +143,20 @@ class ReasonTests(NeedsYouCase):
         self.assertEqual(self.rows(), [])
         self.assertEqual(tasks.user_inbox(mark=False), [])
 
+    def test_dismiss_all_takes_every_row_the_list_shows_in_one_call(self):
+        # More rows than the 500 the endpoint once capped: rows from Tasks have no cap, so a dismissal has none.
+        for number in range(501):
+            tasks.create(f'Decide {number}', project='shop', assignees=['user'])
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        tasks.comment(self.task, 'Which tax table applies?', to=['user'], actor=agent)
+        found = self.rows()
+        self.assertEqual(len(found), 502)
+        answer = self.api.post('/api/tasks/needs-you/dismiss', json={'ids': [r['id'] for r in found], 'workspace': 'default'})
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {'dismissed': 502})
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(tasks.user_inbox(mark=False), [])
+
     def test_a_bulk_dismissal_checks_every_id_first(self):
         tasks.assign(self.task, add=['user'], actor=SYSTEM)
         [row] = self.rows()
@@ -168,6 +182,20 @@ class CountTests(NeedsYouCase):
             found = self.api.get('/api/agents/waiting').json()
         self.assertEqual(found['count'], 2)  # the asking agent and the one whose turn ended
         self.assertEqual(found['needs_you'], 1)  # the comment; the asking agent is not counted twice
+        self.assertEqual(found['needs_you_listed'], 2)  # the tab lists both: the comment and the question
+
+    def test_an_asking_agent_alone_is_listed_though_it_counts_as_an_agent(self):
+        asking = {'id': 'sess-1', 'name': 'grimforge', 'client': 'claude-code', 'state': 'needs_answer',
+                  'question': 'Ship it to main too?', 'since': 1795800000.0, 'workspace': 'default', 'project': 'shop',
+                  'task': None, 'activity': {'since': 1795800000.0}}
+        with patch('imprint.agents_live.live', return_value={'agents': [asking]}):
+            found = self.api.get('/api/agents/waiting').json()
+        # The count stays one, and the desktop app learns the Needs-you tab has an entry to open.
+        self.assertEqual((found['count'], found['needs_you'], found['needs_you_listed']), (1, 0, 1))
+
+    def test_nothing_listed_on_a_quiet_board(self):
+        found = self.api.get('/api/agents/waiting').json()
+        self.assertEqual((found['count'], found['needs_you'], found['needs_you_listed']), (0, 0, 0))
 
     def test_the_orb_counts_one_entry_per_task(self):
         agent = tasks.agent('conversation:worker', name='anvil', client='codex')
