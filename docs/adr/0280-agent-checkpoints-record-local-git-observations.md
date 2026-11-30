@@ -1,5 +1,5 @@
 ---
-title: ADR 0279 — Agent checkpoints record local Git observations
+title: ADR 0280 — Agent checkpoints record local Git observations
 description: An agent checkpoint records bounded local Git observations and warns its holder about unpublished or stacked work.
 ---
 
