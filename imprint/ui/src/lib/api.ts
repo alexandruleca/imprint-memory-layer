@@ -1200,6 +1200,8 @@ export type AgentSession = {
   project?: string; tasks?: string[]; outcome?: string | null; dispatched_role?: string | null; model?: string | null;
   tokens?: { new_input: number; cached_input: number; output: number } | null;
   conversation?: { source: string; project: string } | null;
+  /** A Cursor session Imprint hosted: History opens its record and can reopen it (ADR 0283). */
+  hosted?: boolean; reopenable?: boolean;
 };
 export type AgentClient = { client: string; sessions: number; connected: number; calls: number; errors: number; last_seen: number };
 export type AgentCall = {
@@ -1284,6 +1286,8 @@ export type LiveAgent = {
   messages?: AgentMessage[];
   /** Prompts its client shows, which the dashboard can answer (ADR 0249). */
   prompts?: AgentPrompt[];
+  /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0283). */
+  hosted?: boolean; title?: string | null;
 };
 /** One of the person's messages to an agent session, and how far it got (ADR 0245). */
 export type AgentMessage = {
@@ -1335,13 +1339,14 @@ export function getLive() {
 
 // ── Hosted sessions (ADR 0278) ─────────────────────────────────
 
-export type HostedState = "starting" | "working" | "waiting" | "stopping" | "ended";
+export type HostedState = "starting" | "working" | "waiting" | "idle" | "stopping" | "ended";
 /** A Cursor session Imprint hosts over ACP: started, talked to and stopped from the dashboard. */
 export type HostedSession = {
   id: string; client: string; label: string; project: string; workspace: string; folder: string | null; distro: string | null;
   model: string | null; mode: "agent" | "plan" | "ask"; title: string | null; state: HostedState; turn_at: number | null;
   started_at: number; ended_at: number | null; outcome: string | null; detail: string | null; last_at: number | null;
-  sandbox: boolean; notice: string; queue: { id: string; text: string; sent_at: number }[];
+  active_at?: number | null; sandbox: boolean; notice: string; hosted?: boolean; reopenable?: boolean;
+  queue: { id: string; text: string; sent_at: number }[];
   /** Its permission requests and questions, as Live and Needs you show them, answered with `answerAgentPrompt` (ADR 0281). */
   prompts: AgentPrompt[];
 };
@@ -1379,6 +1384,10 @@ export function sendHostedMessage(id: string, text: string, now = false) {
 }
 export function stopHosted(id: string) {
   return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/stop`, { method: "POST" });
+}
+/** Reopen an ended hosted session: a new process loads Cursor's ACP session (ADR 0283). */
+export function reopenHosted(id: string) {
+  return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/reopen`, { method: "POST" });
 }
 
 export function getAgents({ limit = 50, before, client, q, project, agent, substantial }: {

@@ -12,5 +12,5 @@ go to it as prompts, and its permission requests and questions wait in ADR
 - :mod:`.sessions`: the running sessions, their turns, requests and ends.
 """
 
-from .sessions import (Full, busy, conversation, get, listing, running, start, stop, stop_all,  # noqa: F401
-                       sweep)
+from .sessions import (Full, busy, cards, conversation, get, listing, reopen, running, start,  # noqa: F401
+                       stop, stop_all, sweep)

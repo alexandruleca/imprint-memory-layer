@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from emulation import slack
-from imprint import hosted, permission_prompts as pp, processes, workspace_policy
+from imprint import agent_activity, hosted, permission_prompts as pp, processes, workspace_policy
 from imprint.hosted import acp, clients, record, sessions
 
 FAKE = Path(__file__).with_name('fake_acp_agent.py')
@@ -50,6 +50,12 @@ class HostedCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         os.environ.pop('IMPRINT_AGENTS_HOSTED_MAX', None)
+        agent_activity.close()   # this test's data dir, not a prior one's cached connection
+        self.addCleanup(agent_activity.close)
+        # Learning needs a vector store; these tests cover it separately with mocks.
+        learn_patch = patch.object(sessions.Session, '_learn')
+        learn_patch.start()
+        self.addCleanup(learn_patch.stop)
         workspace_policy.map_project('shop', str(self.project_dir), 'default')
         self.addCleanup(self._stop_everything)
 
@@ -412,13 +418,20 @@ class StopTests(HostedCase):
         # Where every prompt is listed, counted for the orb and the tray, and answered (ADR 0281).
         listed = api.get('/api/agents/prompts').json()['prompts']
         self.assertEqual([(p['id'], p['hosted'], p['project']) for p in listed], [(prompt['id'], sid, 'shop')])
-        self.assertEqual(api.get('/api/agents/waiting').json()['needs_you'], 1)
+        live = api.get('/api/agents/live').json()
+        card = next(a for a in live['agents'] if a['id'] == sid)
+        self.assertEqual(card['state'], 'needs_answer')
+        self.assertEqual(card['activity']['prompt']['id'], prompt['id'])
+        self.assertNotIn(prompt['id'], [p['id'] for p in live['prompts']])
+        waiting = api.get('/api/agents/waiting').json()
+        self.assertEqual(waiting['count'] + waiting['needs_you'], 1)
+        self.assertEqual(waiting['needs_you_listed'], 1)
         self.assertEqual(api.post(f"/api/agents/prompts/{prompt['id']}/answer", json={'decision': 'terminal'}).status_code, 400)
         self.assertEqual(api.post(f"/api/agents/prompts/{prompt['id']}/answer", json={'decision': 'allow'}).json()['state'],
                          'delivered')
         refused = api.post(f"/api/agents/prompts/{prompt['id']}/answer", json={'decision': 'allow'})
         self.assertEqual((refused.status_code, refused.json()['error']), (409, pp.ALREADY))
-        self.assertEqual(api.get('/api/agents/waiting').json()['needs_you'], 0)
+        self.assertEqual(api.get('/api/agents/waiting').json()['needs_you_listed'], 0)
         self.assertEqual(api.post(f'/api/agents/hosted/{sid}/messages', json={'text': ''}).status_code, 400)
         self.assertEqual(api.post(f'/api/agents/hosted/{sid}/stop').json()['session']['state'], 'ended')
         self.assertEqual(api.post(f'/api/agents/hosted/{sid}/messages', json={'text': 'hi'}).status_code, 409)
@@ -427,6 +440,153 @@ class StopTests(HostedCase):
         again = api.post('/api/agents/hosted', json={'project': 'shop', 'text': 'Say hello'})
         self.assertEqual(again.status_code, 200, again.text)
         self.assertEqual(api.get('/api/agents/hosted/nonexistent/conversation').status_code, 404)
+
+
+class LiveHistoryIdleTests(HostedCase):
+    """Live card, History, learning, idle close and reopen (ADR 0283)."""
+
+    def test_a_hosted_session_has_a_live_card_and_is_not_matched_as_a_terminal_session(self):
+        from imprint import agents_live
+        session = self.start()
+        self.wait_state(session, 'waiting')
+        # Its MCP bridge would look like a Cursor session; mark one and show Live still uses the hosted card.
+        agent_activity._write(
+            'INSERT INTO agent_sessions (id, pid, client, directory, workspace, started_at, last_seen, hosted_run) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            ('bridge1', os.getpid(), 'cursor-vscode', str(self.project_dir), 'default', time.time(), time.time(),
+             session.run_id))
+        report = agents_live.live()
+        hosted_cards = [a for a in report['agents'] if a.get('hosted') or a['client'] == 'cursor-hosted']
+        self.assertEqual(len(hosted_cards), 1)
+        card = hosted_cards[0]
+        self.assertEqual(card['id'], session.id)
+        self.assertEqual(card['client'], 'cursor-hosted')
+        self.assertEqual(card['project'], 'shop')
+        self.assertIn(card['state'], ('waiting', 'idle', 'working'))
+        self.assertFalse(any(a['id'] == 'bridge1' for a in report['agents']))
+
+    def test_when_it_ends_history_lists_it_and_its_record_is_learned(self):
+        from imprint import agents_live
+        from imprint.hosted import learn
+        session = self.start(f'Say hello; the key is {GITHUB_TOKEN}')
+        self.wait_state(session, 'waiting')
+        sid = session.id
+        hosted.stop(sid)
+        self.wait_state(session, 'ended')
+        row = agent_activity.get_session(sid)
+        self.assertIsNotNone(row)
+        self.assertEqual(row['client'], 'cursor-hosted')
+        self.assertIsNotNone(row['ended_at'])
+        agents_live.history([row])
+        self.assertTrue(row.get('hosted'))
+        self.assertEqual(learn.source_key(sid), f'conversation/{sid[:8]}')
+        doc = learn.document(self.data / 'hosted' / f'{sid}.jsonl', project='shop', session_id=sid)
+        self.assertEqual(doc['source'], learn.source_key(sid))
+        self.assertNotIn(GITHUB_TOKEN, doc['text'])
+        self.assertGreater(doc['event_count'], 0)
+        with patch('imprint.vectorstore.replace_source', return_value=(2, 0)) as replace, \
+                patch('imprint.vectorstore.complete_conversation'), \
+                patch('imprint.source_memory.records', return_value=[{
+                    'content': 'hello', 'source_start': 0, 'source_end': 5, 'chunk_index': 0,
+                    'project': 'shop', 'source': learn.source_key(sid)}]), \
+                patch('imprint.long_events.chunk_spans', return_value=[]), \
+                patch('imprint.source_state.fingerprint', return_value={
+                    'source_hash': 'ab', 'source_size': 1, 'source_mtime': 1.0,
+                    'source_path': str(self.data / 'hosted' / f'{sid}.jsonl'),
+                    'source_device': {'id': 't'}, 'source_path_local': True}):
+            stored = learn.index(sid, 'shop', self.data / 'hosted' / f'{sid}.jsonl', workspace='default')
+        self.assertEqual(stored, 2)
+        self.assertEqual(replace.call_args.args[1], learn.source_key(sid))
+
+    def test_idle_close_ends_the_process_group_and_reopen_loads_the_session(self):
+        session = self.start()
+        self.wait_state(session, 'waiting')
+        sid, acp_id = session.id, session.acp_session
+        first_prompt = next(e for e in self.entries(session) if e.get('kind') == 'prompt')
+        pids = wait_until(self.helper_pids, what="the agent's helpers")
+        # The idle watcher closes a quiet session; patch the intervals small, start a
+        # fresh watcher (the first may still be mid-sleep at the old interval), and wait.
+        with patch.object(sessions, 'IDLE_SECONDS', 0.05), patch.object(sessions, 'IDLE_CHECK', 0.05):
+            with sessions._lock:
+                sessions._idle_started = False
+            sessions._ensure_idle_watcher()
+            session.active_at = time.time() - 1
+            wait_until(lambda: session.outcome == 'idle', 5, 'the idle watcher to close the session')
+        wait_until(lambda: not any(processes.is_alive(pid) for pid in pids), 5, 'every process of the session to end')
+        self.assertEqual(session.view()['state'], 'ended')
+        # Reopen: a new process, session/load with Cursor's ACP id; prior entries stay in the panel;
+        # Cursor's load replay is not recorded again.
+        sessions._sessions.pop(sid, None)
+        before_load = len(self.received())
+        reopened = hosted.reopen(sid)
+        self.assertEqual(reopened['id'], sid)
+        self.assertNotEqual(reopened['state'], 'ended')
+        again = hosted.get(sid)
+        self.wait_state(again, 'waiting')
+        self.assertTrue(any(m.get('method') == 'session/load' and m['params'].get('sessionId') == acp_id
+                            for m in self.received()[before_load:]))
+        kinds = [e.get('kind') for e in self.entries(again)]
+        self.assertIn('prompt', kinds)
+        self.assertEqual(next(e for e in self.entries(again) if e.get('kind') == 'prompt')['text'], first_prompt['text'])
+        self.assertTrue(any(e.get('kind') == 'notice' and 'Reopened' in (e.get('text') or '')
+                            for e in self.entries(again)))
+        self.assertFalse(any(e.get('kind') == 'reply' and 'Loaded prior' in (e.get('text') or '')
+                             for e in self.entries(again)))
+        # The conversation continues: a new prompt uses the loaded session id and gets a reply.
+        again.send('Continue please')
+        self.wait_state(again, 'waiting')
+        self.assertTrue(any(m.get('method') == 'session/prompt' and m['params'].get('sessionId') == acp_id
+                            and any(b.get('text') == 'Continue please' for b in m['params'].get('prompt') or [])
+                            for m in self.received()))
+        self.assertTrue(any(e.get('kind') == 'reply' and e.get('text') == 'Hello there'
+                            for e in self.entries(again)))
+        hosted.stop(sid)
+
+    def test_a_failed_reopen_keeps_the_session_reopenable(self):
+        session = self.start()
+        self.wait_state(session, 'waiting')
+        sid, acp_id = session.id, session.acp_session
+        hosted.stop(sid)
+        self.wait_state(session, 'ended')
+        sessions._sessions.pop(sid, None)
+        with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}):
+            hosted.reopen(sid)
+            failed = hosted.get(sid)
+            wait_until(lambda: failed.state == 'ended', 5, 'the failed reopen to end')
+        meta = json.loads((self.data / 'hosted' / f'{sid}.json').read_text(encoding='utf-8'))
+        self.assertEqual(meta.get('acp_session'), acp_id)
+        sessions._sessions.pop(sid, None)
+        again = hosted.reopen(sid)
+        self.assertEqual(again['id'], sid)
+        self.wait_state(hosted.get(sid), 'waiting')
+        hosted.stop(sid)
+
+    def test_concurrent_reopen_starts_only_one_process(self):
+        session = self.start()
+        self.wait_state(session, 'waiting')
+        sid = session.id
+        hosted.stop(sid)
+        self.wait_state(session, 'ended')
+        sessions._sessions.pop(sid, None)
+        results, errors = [], []
+
+        def try_reopen():
+            try:
+                results.append(('ok', hosted.reopen(sid)['id']))
+            except Exception as error:  # noqa: BLE001
+                errors.append(str(error))
+
+        first = threading.Thread(target=try_reopen)
+        second = threading.Thread(target=try_reopen)
+        first.start()
+        second.start()
+        first.join()
+        second.join()
+        self.assertEqual(len(results), 1, f'results={results!r} errors={errors!r}')
+        self.assertEqual(results[0], ('ok', sid))
+        self.assertTrue(any('still running' in e for e in errors) or len(errors) == 1)
+        self.wait_state(hosted.get(sid), 'waiting')
+        hosted.stop(sid)
 
 
 class RecordTests(unittest.TestCase):
