@@ -274,13 +274,14 @@ class Codex(Runner):
 # --preflight-only exits 0 where it can confine a command, 2 where it cannot
 # (on Linux, a kernel without Landlock). 3: no helper there.
 # Cursor's own sandbox helper, beside its binary, tried on a harmless command:
-# 0 it runs; 2 it cannot (no Landlock, Seatbelt refused); 3 no helper; on
-# macOS, 4 no helper but Seatbelt is there, which Cursor uses itself and
-# refuses to start without (ADR 0269).
+# 0 it runs; 2 it cannot (no Landlock, Seatbelt refused); 3 no helper; with
+# "macos" as its second argument, 4 no helper but Seatbelt is there, which
+# Cursor uses itself and refuses to start without (ADR 0269). The caller says
+# which system it is, so the probe and its reading of the answer agree.
 CURSOR_PROBE = ('helper="$(dirname "$(readlink -f "$0")")/cursorsandbox"; '
                 'command=/usr/bin/true; [ -x "$command" ] || command=/bin/true; '
                 'if [ ! -x "$helper" ]; then '
-                '[ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ] && exit 4; exit 3; fi; '
+                '[ "$2" = macos ] && [ -x /usr/bin/sandbox-exec ] && exit 4; exit 3; fi; '
                 'printf %s "$1" | "$helper" --policy /dev/stdin --preflight-only -- "$command"')
 CURSOR_POLICY = '{"sandbox":{"type":"workspace_readwrite","cwd":"/tmp"}}'
 # Imprint's tools, which print mode refuses unless the allow-list names them (ADR 0247).
@@ -354,7 +355,7 @@ class Cursor(Runner):
         if not where and not _linux() and not mac:
             return 'its sandbox does not run on native Windows: for projects inside WSL the Dispatcher starts it there'
         try:
-            code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY])
+            code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY, 'macos' if mac else 'linux'])
         except (OSError, RuntimeError, ValueError) as error:
             return f'its sandbox could not be checked: {error}'
         detail = ' '.join(str(output).split())[:200]

@@ -575,7 +575,7 @@ class CursorDetectionTests(CursorCase):
         self.assertTrue(found['available'], found)
         [(argv, where)] = self.probes
         self.assertEqual(where, 'Ubuntu-26.04')
-        self.assertEqual(argv[3:], ['/home/me/.local/bin/agent', runners.CURSOR_POLICY])
+        self.assertEqual(argv[3:], ['/home/me/.local/bin/agent', runners.CURSOR_POLICY, 'linux'])
 
 
 @unittest.skipIf(sys.platform == 'win32', 'the probe is a POSIX shell script')
