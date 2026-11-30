@@ -223,6 +223,22 @@ class LateAnswerTests(QuestionsTestCase):
         self.assertEqual(claimed['task']['status'], 'in_progress')
         self.assertEqual(claimed['task']['holder']['session'], 'session-o')
 
+    def test_a_differing_answer_ends_the_claim_on_a_task_the_person_moved_while_it_was_held(self):
+        # The person moves the held Task to Ready or Backlog (state._moved keeps the
+        # holder), then answers differently: the old run must not keep its claim.
+        for status, reopened in (('ready', True), ('backlog', False)):
+            with self.subTest(status=status):
+                task, nxt = self.assumed_and_taken()
+                tasks.move(task, status, workspace='default')
+                self.assertEqual(tasks.get(task, workspace='default')['holder']['session'], 'session-n')
+                done = tasks.answer(task, option=1, workspace='default')
+                self.assertEqual(done['reopened'], reopened)
+                self.assertEqual(done['task']['status'], status)
+                self.assertIsNone(done['task']['holder'])
+                self.assertEqual([e['kind'] for e in tasks.history(task, workspace='default')][-1], 'released')
+                with self.assertRaisesRegex(PermissionError, 'do not hold'):
+                    tasks.checkpoint(task, 'Finishing on the assumption', actor=nxt, workspace='default')
+
     def test_a_differing_answer_after_done_creates_a_ready_follow_up_linked_to_it(self):
         task, nxt = self.assumed_and_taken()
         tasks.move(task, 'review', actor=nxt, workspace='default')

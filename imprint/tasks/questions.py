@@ -8,8 +8,9 @@ Comment. Once ``dispatch.decision_wait_hours`` pass without an answer, a
 run by the Dispatcher), recorded as Imprint's assumption; a Question of any
 other category waits for the person, which the fold enforces too
 (``state._answered``). An answer that differs from an assumption a session
-already acted on sends open work back to Ready (and ends its claim so the
-old run cannot submit on the superseded assumption), or follows Done work
+already acted on sends open work back to Ready (and ends any claim on it,
+whatever its status, so the old run cannot submit on the superseded
+assumption), or follows Done work
 with a Ready Task that changes it.
 """
 
@@ -91,9 +92,10 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
     from 1, or its text) or their own ``text``. Unblocks the Task and leaves
     the answer as the person's Comment for its next holder. Returns
     ``{'task', 'reopened', 'follow_up'}``: when the answer differs from an
-    assumption already acted on, open work goes back to Ready
-    (``reopened``), its claim ends so the old run cannot submit, and Done
-    work gets a Ready Task that changes it (``follow_up``, its id)."""
+    assumption already acted on, any claim on the open Task ends so the old
+    run cannot submit, work In progress or in Review goes back to Ready
+    (``reopened``, also when a held Task was Ready already), and Done work
+    gets a Ready Task that changes it (``follow_up``, its id)."""
     actor = _actor(actor)
     if actor['kind'] != 'user':
         raise PermissionError('Only the person answers a Question')
@@ -128,20 +130,25 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
             said += (f' (Imprint had assumed "{held["text"]}"' +
                      ('; change what was done on that assumption)' if acted else ')'))
         _append(conn, uid, 'comment', {'text': said, 'to': ['holder']}, actor)
-        reopened = acted and state['status'] in ('in_progress', 'review') and bool(state['acceptance']) \
+        open_work = acted and state['status'] not in ('done', 'cancelled')
+        back = open_work and state['status'] in ('in_progress', 'review') and bool(state['acceptance']) \
             and uid not in _view(conn).features
-        if reopened:
-            # End the claim first: a Ready move alone keeps the holder (state._moved),
-            # so the old run could still submit on the superseded assumption. The
-            # person's release stops a Dispatched session (ADR 0225) and leaves the
-            # Task free for re-offer.
-            holder = state['holder']
-            if holder:
-                _append(conn, uid, 'released', {'claim': holder['claim']}, actor)
+        holder = state['holder'] if open_work else None
+        if holder:
+            # End the claim whatever the status: a move to Ready or Backlog keeps
+            # the holder (state._moved), so a session still holding a Task the
+            # person moved could submit on the superseded assumption. The person's
+            # release stops a Dispatched session (ADR 0225) and frees the Task.
+            released = {'claim': holder['claim']}
+            if state['status'] == 'in_progress' and not back:
+                released['status'] = 'ready' if state['acceptance'] else 'backlog'  # as claims.release
+            _append(conn, uid, 'released', released, actor)
+        if back:
             _append(conn, uid, 'moved', {'status': 'ready'}, actor)
         _project(conn, uid)
         view = _view(conn)
         shown = view.public(view.by_uid[uid])
+        reopened = bool(back or holder) and shown['status'] == 'ready'
     _poke(shown, ['holder'], workspace)
     follow_up = None
     if acted and state['status'] == 'done':
