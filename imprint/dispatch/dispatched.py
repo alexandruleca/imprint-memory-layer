@@ -314,10 +314,12 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
 
 
 def marked(run_id: str | None) -> list[int]:
-    """Processes on this Linux system, this one aside, whose environment
-    carries the run's ``IMPRINT_DISPATCH_RUN``: what its client started in
-    sessions of their own, as Cursor CLI's sandboxed shell does, which
-    outlive its process group (ADR 0247). Empty elsewhere."""
+    """Processes on this Linux or macOS system, this one aside, whose
+    environment carries the run's ``IMPRINT_DISPATCH_RUN``: what its client
+    started in sessions of their own, as Cursor CLI's sandboxed shell does,
+    which outlive its process group (ADRs 0247, 0269). Empty elsewhere."""
+    if run_id and sys.platform == 'darwin':
+        return _marked_on_macos(run_id)
     if not run_id or not sys.platform.startswith('linux'):
         return []
     marker, found = f'IMPRINT_DISPATCH_RUN={run_id}'.encode(), []
@@ -334,6 +336,24 @@ def marked(run_id: str | None) -> list[int]:
                     found.append(int(name))
         except OSError:
             continue
+    return found
+
+
+def _marked_on_macos(run_id: str) -> list[int]:
+    """The person's own processes whose environment carries the run's marker:
+    ``ps -E`` adds each one's environment to its command line, for the
+    person's processes only (ADR 0269)."""
+    marker = f'IMPRINT_DISPATCH_RUN={run_id}'
+    try:
+        listed = subprocess.run(['ps', '-E', '-ww', '-x', '-o', 'pid=,command='], capture_output=True, text=True,
+                                timeout=10, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = []
+    for line in listed.splitlines():
+        pid, _, rest = line.strip().partition(' ')
+        if pid.isdigit() and int(pid) != os.getpid() and marker in rest.split():
+            found.append(int(pid))
     return found
 
 

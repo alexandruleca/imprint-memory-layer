@@ -540,12 +540,28 @@ class CursorDetectionTests(CursorCase):
         self.assertIn('its sandbox check failed (exit 1): Error: Failed to parse policy file',
                       self.cursor_found()['reason'])
 
-    def test_cursor_cli_is_not_started_where_its_sandbox_was_never_tried(self):
-        with patch.object(runners, '_linux', return_value=False):
+    def test_cursor_cli_is_never_started_on_native_windows(self):
+        probed = []
+        with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'win32'):
+            reason = runners.CURSOR.problem('agent.exe', lambda argv: probed.append(argv) or (0, ''), None)
+        self.assertIn('does not run on native Windows', reason)
+        self.assertEqual(probed, [])  # nothing is tried there
+
+    def test_on_macos_cursor_cli_runs_where_its_sandbox_does(self):
+        """Seatbelt, which Cursor's sandbox uses there and refuses to start without (ADR 0269)."""
+        with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'darwin'):
+            self.assertTrue(self.cursor_found()['available'])  # its helper's preflight passed
+            self.sandbox = 4  # no helper beside it, and Seatbelt is there
+            self.assertTrue(self.cursor_found()['available'])
+            self.sandbox, self.sandbox_output = 2, 'sandbox_apply: Operation not permitted'
             found = self.cursor_found()
-        self.assertFalse(found['available'])
-        self.assertIn('tried on Linux only', found['reason'])
-        self.assertEqual(self.probes, [])
+            self.assertFalse(found['available'])
+            self.assertIn('macOS refused its Seatbelt profile): sandbox_apply', found['reason'])
+            self.sandbox, self.sandbox_output = 3, ''
+            self.assertIn('and macOS has no sandbox-exec', self.cursor_found()['reason'])
+        self.assertEqual(len(self.probes), 4)
+        self.sandbox = 4
+        self.assertIn('check failed (exit 4)', self.cursor_found()['reason'])  # exit 4 means nothing on Linux
 
     def test_the_probe_runs_in_the_distribution_for_a_wsl_project(self):
         from imprint.dispatch import wsl
