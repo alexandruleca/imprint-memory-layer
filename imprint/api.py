@@ -1533,7 +1533,9 @@ def api_agent_conversation(session_id: str, after: int | None = None, before: in
     """A running session's conversation from its transcript on this device,
     redacted, without its thinking (ADR 0244): the end of it, an earlier
     part (``before``), or what was written since ``after``; with the
-    person's messages to it and their states."""
+    person's messages to it and their states. A Cursor transcript records
+    no tool results, where its messages would show, so none is marked seen
+    (ADR 0276)."""
     from . import agent_conversation, agent_messages, agents_live
     found = agents_live.transcript_for(session_id)
     board_session = agent_messages.board_session_of(session_id, running=False)
@@ -1547,7 +1549,7 @@ def api_agent_conversation(session_id: str, after: int | None = None, before: in
     except OSError as error:
         return JSONResponse({"error": f"Its transcript could not be read: {error}"}, status_code=409)
     raw = part.pop("raw")
-    shown = agent_conversation.seen(raw, sent)
+    shown = agent_conversation.seen(raw, sent) if client != "cursor" else []
     if shown:
         agent_messages.mark_seen(shown)
         sent = agent_messages.messages(board_session)
