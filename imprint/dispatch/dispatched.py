@@ -26,6 +26,12 @@ from . import folders, git, guards, runners, store, worktrees
 DISPATCH = 'dispatch:'
 # How the Dispatcher's checkpoint starts when it starts a refinement: a refinement since the person's last change (ADR 0230).
 REFINE_MARK = 'Dispatched to refine'
+# A Shepherd judging whether a Task the review-round limit stopped needs the person (ADR 0271).
+SHEPHERD_MARK = 'Dispatched to shepherd'
+# Roles whose session reads a throwaway copy and changes no code: no Task branch, no base merge.
+READ_ONLY_ROLES = ('refine', 'shepherd')
+# The verdict line a Shepherd session ends its last message with (ADR 0271).
+_VERDICT = re.compile(r'^\W*SHEPHERD:\s*(hand back|needs you)\s*(?:[-—–:]+\s*(.*))?$', re.I | re.M)
 SKILL = 'imprint-dispatch'
 WORKABLE = ('backlog', 'ready', 'in_progress')
 BASE_UPDATED = 'taking in the Task base'
@@ -194,7 +200,8 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
     """The Dispatched session's prompt: the Task, where to work, the claim
     token, its Handoff when it was worked on before, its client's ``note``
     about its own sandbox, and the instructions of ``imprint-dispatch``."""
-    doing = {'work': 'work on', 'review': 'review', 'refine': 'refine'}[role]
+    doing = {'work': 'work on', 'review': 'review', 'refine': 'refine',
+             'shepherd': 'judge whether the person is needed on'}[role]
     project = _line(state['project'])
     if worktree.get('scratch'):
         where = (f"- Your worktree: {worktree['cwd']}, a throwaway copy of {worktree['base']} at "
@@ -243,6 +250,8 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
+        *(['- Your role: shepherd. Follow the "Shepherding" part of the instructions below, and end your last '
+           'message with its verdict line.'] if role == 'shepherd' else []),
         *handoff_lines(handoff, state['project']),
         *(assumption_lines(state) if role == 'work' else []),
         *(['', "The person's comments on this Task since its last Dispatched run, which outrank the Task and your "
@@ -539,6 +548,9 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         raise ValueError(f"{state['id']} is not in Review: a Dispatched review checks finished work")
     if role == 'refine' and state['status'] != 'backlog':
         raise ValueError(f"{state['id']} is not in Backlog: a Dispatched refinement grooms Backlog Tasks (ADR 0230)")
+    if role == 'shepherd' and not guards.awaits_shepherd(state, workspace):
+        raise ValueError(f"{state['id']} is not a Ready Task the review-round limit handed to the person and no "
+                         'Shepherd has judged since (ADR 0271)')
     under = next((r for r in store.unfinished() if r['task'] == state['id'] and r['workspace'] == workspace), None)
     if under:  # one session a Task on this device: a reviewer never shares a worker's worktree (T-2tsmh)
         raise ValueError(f"{state['id']} already has a Dispatched session on this device "
@@ -566,7 +578,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if not binary:
         raise LookupError(f'{runner.label} was not found{where}: put {runner.names_text} on PATH or set {runner.setting}')
     base = target = refresh_error = None
-    if role != 'refine':
+    if role not in READ_ONLY_ROLES:
         if state.get('blocked') or state.get('open_blockers'):
             raise ValueError(f"{state['id']} is blocked or waiting for its Blockers to reach Done")
         base = guards.task_base(state, folder, workspace)
@@ -578,7 +590,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 raise ValueError(f"{state['id']} is waiting for {', '.join(waiting_on)} to reach {base}")
     # A Task worked on before continues from its Handoff: on its own task
     # branch, at its last commit when that branch is not here yet (ADR 0223).
-    handoff = tasks.handoff(state['id'], workspace=workspace) if state.get('checkpoints') and role != 'refine' else None
+    handoff = (tasks.handoff(state['id'], workspace=workspace)
+               if state.get('checkpoints') and role not in READ_ONLY_ROLES else None)
     start_at = None
     on_branch = (handoff or {}).get('branch') or ''
     if handoff and handoff.get('commit') and (role == 'review' or on_branch.startswith(worktrees.branch_prefix(state['id']))):
@@ -613,7 +626,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     store.rotated(workspace, distro or '', runner.client)  # the next unassigned Task goes to the next client (ADR 0261)
     proc = None
     try:
-        claimed = tasks.claim(state['id'], actor=actor, pid=os.getpid(), workspace=workspace)
+        claimed = tasks.claim(state['id'], actor=actor, pid=os.getpid(), workspace=workspace,
+                              for_person=role == 'shepherd')
     except (PermissionError, ValueError) as error:
         store.update(run_id, ended_at=time.time(), outcome='refused', detail=str(error))
         raise
@@ -636,13 +650,13 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             finish(run_id, None, reason=f'was not started: {who or "its claim ended"}', stopped=True, started=False)
             raise ClaimLost(f"{state['id']}: {who or 'its claim ended'} before the session started")
         _call_off(cancelled)
-        if role != 'refine':
+        if role not in READ_ONLY_ROLES:
             # Sync can bring new Blocker links or a changed Blocker's work while the claim travels.
             current = tasks.get(state['id'], workspace=workspace)
             if current.get('blocked') or current.get('open_blockers') or \
                     guards.blocker_commits(current, workspace) != commits:
                 raise Cancelled('its Blockers changed while the claim travelled')
-        worktree = (worktrees.scratch(folder, state['id']) if role == 'refine'  # read only, no branch (ADR 0230)
+        worktree = (worktrees.scratch(folder, state['id']) if role in READ_ONLY_ROLES  # read only, no branch (ADR 0230)
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
                                            base=base, target=target, refresh_error=refresh_error,
                                            prior_branch=prior_branch, prior_tip=prior_tip))
@@ -658,9 +672,9 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             fields['detail'] = BASE_UPDATED
         store.update(run_id, **fields)
         run.update(fields)
-        if role == 'refine':
-            text = (f"{REFINE_MARK} with {runner.label} on this device{where}: a read-only copy at {worktree['path']} "
-                    f"of {worktree['base']} at {worktree['base_commit']}.")
+        if role in READ_ONLY_ROLES:
+            text = (f"{REFINE_MARK if role == 'refine' else SHEPHERD_MARK} with {runner.label} on this device{where}: "
+                    f"a read-only copy at {worktree['path']} of {worktree['base']} at {worktree['base_commit']}.")
             branch = commit = None
         else:
             # Keep the previous Handoff reachable if an integration cannot be published.
@@ -891,12 +905,57 @@ def _refinement_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
     return outcome, detail
 
 
+def shepherd_verdict(text: str) -> tuple[str, str] | None:
+    """A Shepherd session's verdict from its last message (ADR 0271):
+    ``('hand back' | 'needs you', why)``, the last verdict line, or None."""
+    found = list(_VERDICT.finditer(text or ''))
+    if not found:
+        return None
+    kind, why = found[-1].group(1).lower(), (found[-1].group(2) or '').strip()
+    return kind, why[:600]
+
+
+def _shepherd_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
+    """Act on a Shepherd session's verdict (ADR 0271): release its claim, then
+    either mark the Task ready for pickup as Imprint, or tell the person what
+    it needs from them. No verdict changes nothing and counts as failed."""
+    task, workspace = run['task'], run['workspace']
+    verdict = shepherd_verdict(log_tail(store.log_path(run['id']), limit=4000))
+    holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
+    if holder and holder['session'] in _our_sessions(task, run['id'], workspace):
+        tasks.release(task, status='ready' if state['acceptance'] else 'backlog', actor=SYSTEM, workspace=workspace)
+    if verdict is None:
+        tasks.comment(task, f'The Dispatched Shepherd ({label}) ended without a verdict, so the Task stays with you.',
+                      actor=SYSTEM, workspace=workspace, dispatch=_tag(run, 'failed'))
+        return 'failed', 'ended without a verdict'
+    kind, why = verdict
+    history = tasks.history(task, workspace=workspace)
+    if kind == 'hand back' and guards.shepherd_handbacks(history) < guards.SHEPHERD_HANDBACKS:
+        try:
+            tasks.ready_for_pickup(task, actor=SYSTEM, shepherd=True, workspace=workspace)
+        except (ValueError, PermissionError, LookupError) as error:
+            kind, why = 'needs you', f'it could not be handed back: {error}'
+        else:
+            tasks.comment(task, f'The Dispatched Shepherd ({label}) found nothing here that needs you, so Imprint '
+                          f'marked it ready for pickup and the review rounds count from zero again'
+                          + (f': {why}' if why else '.'), actor=SYSTEM, workspace=workspace,
+                          dispatch=_tag(run, 'handed-back'))
+            return 'handed-back', 'handed the Task back to agents'
+    if kind == 'hand back':
+        why = (f'it was handed back {guards.SHEPHERD_HANDBACKS} times already, so it stays with you'
+               + (f' ({why})' if why else ''))
+    tasks.comment(task, f'The Dispatched Shepherd ({label}) found that this Task needs you'
+                  + (f': {why}' if why else '.'), to=['user'], actor=SYSTEM, workspace=workspace,
+                  dispatch=_tag(run, 'kept'))
+    return 'kept', 'left the Task with the person'
+
+
 def _lost(run: dict, winner: str, started: bool) -> str:
     """Record a run whose claim another device's earlier claim beat
     (ADR 0224): its worktree goes, its commits stay on the branch."""
     detail = (f'lost its claim to {winner} and was stopped' if started else
               f'was not started: {winner} claimed the Task first')
-    if started and run['role'] == 'refine':
+    if started and run['role'] in READ_ONLY_ROLES:
         _remove_scratch(run)
     elif started:
         try:
@@ -989,6 +1048,8 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         return store.get(run_id)
     elif not reason and run['role'] == 'refine':
         outcome, detail = _refinement_ended(run, state, label)
+    elif not reason and run['role'] == 'shepherd':
+        outcome, detail = _shepherd_ended(run, state, label)
     else:
         if not stopped and not reason and run['role'] == 'work' and _released_at_persons_word(run):
             stopped, reason = True, "released its claim at the person's word"
@@ -1025,7 +1086,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             text += f'\n\nThe end of its log:\n\n{tail}'
         tasks.comment(task, text, actor=SYSTEM, workspace=workspace, dispatch=_tag(run, outcome, not uncounted))
     store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
-    if run['role'] == 'refine':
+    if run['role'] in READ_ONLY_ROLES:
         _remove_scratch(run)
     if run.get('distro'):
         from . import wsl

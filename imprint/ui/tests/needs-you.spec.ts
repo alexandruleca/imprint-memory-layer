@@ -144,6 +144,18 @@ test('Ready for pickup hands an entry\'s Task back to agents, and only where it 
   await expect(list.locator('li[data-entry="T-else1"]').getByRole('button', { name: /Ready for pickup/ })).toHaveCount(0);
 });
 
+test('a reviewed task waiting to be merged links to where the person merges it (ADR 0270)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockNeedsYou(page, [{ ...row({ kind: 'merge', id: 'merge:T-mrg01:abc', task: 'T-mrg01', title: 'Billing page',
+    reason: "Reviewed and ready to merge, but Imprint will not deploy it: its base is the remote's default branch." }),
+    links: [{ label: 'Pull request', url: 'https://github.com/alex/shop/pull/7' }] } as Row]);
+  await page.goto('/agents/#needs-you');
+  const entry = page.getByRole('list', { name: 'What needs you' }).locator('li[data-entry="T-mrg01"]');
+  await expect(entry.getByRole('link', { name: 'Pull request' })).toHaveAttribute('href', 'https://github.com/alex/shop/pull/7');
+  await expect(entry).toContainText('Reviewed and ready to merge');
+  await expect(entry.getByRole('button', { name: /Ready for pickup/ })).toHaveCount(0);  // nothing to hand back
+});
+
 test('a refused pickup keeps the entry and says why', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockNeedsYou(page);

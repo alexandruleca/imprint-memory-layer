@@ -11,17 +11,20 @@ from .view import _view
 ENDED = ('done', 'cancelled')
 
 
-def ready_for_pickup(task: str, *, actor: dict | None = None, workspace: str | None = None) -> dict:
+def ready_for_pickup(task: str, *, actor: dict | None = None, workspace: str | None = None,
+                     shepherd: bool = False) -> dict:
     """Hand a Task back to agents: clear its block, release a Stale claim,
     take the person off its assignees, mark every comment to the person on
     it read, and move it to Ready, or leave it in Review for an agent to
     review. Every change is one event of the person's, written together,
     so a paired device sees the same; the person's unassignment is where
     the Dispatcher starts counting failed sessions and returned reviews
-    again (``dispatch.guards.handed_back_at``). Only the person does it.
-    Returns ``{'task': state, 'read': comments marked read}``."""
+    again (``dispatch.guards.handed_back_at``). The person does it, or
+    Imprint on a Shepherd session's verdict (``shepherd``, ADR 0271), whose
+    unassignment says so. Returns ``{'task': state, 'read': comments marked
+    read}``."""
     actor = _actor(actor)
-    if actor['kind'] != 'user':
+    if not (actor['kind'] == 'user' or (shepherd and actor['kind'] == 'system')):
         raise PermissionError('Only the person marks a Task ready for pickup')
     with _writing(workspace) as conn:
         uid = _uid(conn, task)
@@ -45,7 +48,8 @@ def ready_for_pickup(task: str, *, actor: dict | None = None, workspace: str | N
         if holder:
             _append(conn, uid, 'released', {'claim': holder['claim']}, actor)  # the move below sets its status
         if 'user' in state['assignees']:
-            _append(conn, uid, 'assigned', {'add': [], 'remove': ['user']}, actor)
+            _append(conn, uid, 'assigned', {'add': [], 'remove': ['user'], **({'by': 'shepherd'} if shepherd else {})},
+                    actor)
         # The person's move, even to the status it has: the Dispatcher leaves
         # work Dispatched sessions fed until the person moves it (ADR 0227).
         _append(conn, uid, 'moved', {'status': target}, actor)

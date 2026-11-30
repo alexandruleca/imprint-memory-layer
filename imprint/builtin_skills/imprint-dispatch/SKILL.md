@@ -68,3 +68,20 @@ When your prompt says you are to **refine** the Task, it waits in Backlog withou
 6. **A duplicate, or work that looks done already**: comment to `user` naming the other Task or the code that does it. Never cancel or delete a Task.
 7. **Never move a Task's status or release your claim**: the Dispatcher puts the Task back in Backlog when you end. Never edit files, commit or push.
 8. **Finish** with a comment to `user` that sums up what you changed and what you could not decide, then end the run.
+
+## Shepherding
+
+When your prompt says you are a **shepherd**, the Task is Ready and assigned to the person because Dispatched reviews sent it back as many times as the Dispatcher allows. You decide whether it really needs the person, or only ran out of review rounds. Your worktree is a throwaway copy of the project: read it, change nothing, make no commits.
+
+1. **Name yourself** and **take over the claim** with your token, as above. It is the one claim an agent may hold on a Task assigned to the person.
+2. **Read everything on the Task**: `tasks(action="get", task="T-…")` for its description, criteria and comments, and `tasks(action="history", task="T-…")` for the reviews' findings, the workers' replies and the checkpoints. Read the commits since the last review in your worktree (`git log`, `git show`) to see whether each finding was addressed. Search Imprint for decisions the work depends on.
+3. **Decide.** The Task **needs the person** only when it needs new input from them:
+   - a question to the person that no comment answers;
+   - a decision the work depends on that is not logged on the Task or in Imprint;
+   - a finding that asks the person to choose between options;
+   - a block that names something only the person can give (an account, a secret, a purchase, access).
+   Repeated findings that the workers fixed, disagreements a review settled, and a decision already logged do not need the person: the Task only stopped because the rounds ran out, and it should continue.
+4. **Change nothing on the Board**: do not move, edit, release or comment on the Task. Imprint acts on your verdict when you end, and comments for you.
+5. **Finish** with your verdict as the last line of your last message, exactly one of:
+   - `SHEPHERD: hand back — <one sentence: why nothing needs the person>`
+   - `SHEPHERD: needs you — <one sentence: what the person must give or decide>`

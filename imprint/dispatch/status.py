@@ -49,6 +49,7 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
     Dispatcher is on, and (with ``projects``) where each project with open
     Tasks lives here."""
     here = current()['id']
+    kept = tasks.keeping(workspace)
     roles = store.roles(workspace)
     shown = roles or set(store.SWITCH_ROLES)
     found = {
@@ -75,9 +76,14 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         'next': [{'id': s['id'], 'title': s['title'], 'project': s['project'], 'client': s['client'], 'role': s['role']}
                  for s in [*(loop.reviews(workspace) if 'review' in shown else []),
                            *(loop.candidates(workspace) if 'work' in shown else []),
+                           *(loop.handbacks(workspace) if 'shepherd' in roles else []),
                            *(loop.refinements(workspace) if 'refine' in shown else []),
                            *(_deploys(workspace) if 'deploy' in roles else [])]][:5],
-        'devices': [d for d in tasks.dispatching(workspace) if d['on'] and d['device'] != here],
+        'devices': [{**d, 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)
+                    if d['on'] and d['device'] != here],
+        # Whether this device keeps to itself, and the paired devices that do (ADR 0272).
+        'keep': here in kept,
+        'keeping': sorted(kept - {here}),
     }
     if projects:
         found['projects'] = folders.open_projects(workspace)

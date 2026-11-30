@@ -576,6 +576,37 @@ test('the drawer hands a Task waiting for the person back to agents (ADR 0266)',
   await expect(drawer.getByRole('button', { name: 'Ready for pickup' })).toHaveCount(0);
 });
 
+test('the Dispatcher strip offers the Shepherd role and Keep to this device, off by default (ADRs 0270-0272)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const changes: unknown[] = [];
+  const dispatch = { workspace: 'default', on: false, server: true, autonomy: 'ready', running: [], recent: [], roles: [] as string[],
+    refine: false, held: null, next: [], clients: [], devices: [], keep: false };
+  await page.route('**/api/tasks/dispatch**', route => {
+    if (route.request().method() === 'PUT') {
+      const body = JSON.parse(route.request().postData() ?? '{}');
+      changes.push(body);
+      dispatch.roles = body.roles ?? dispatch.roles;
+      dispatch.on = dispatch.roles.length > 0;
+      dispatch.keep = body.keep ?? dispatch.keep;
+    }
+    return route.fulfill({ json: dispatch });
+  });
+  await page.goto('/agents/#board');
+  const shepherd = page.getByRole('checkbox', { name: 'Shepherd' });
+  await expect(shepherd).not.toBeChecked();
+  await shepherd.click();
+  await expect.poll(() => changes.length).toBe(1);
+  expect(changes[0]).toMatchObject({ roles: ['shepherd'] });
+  // Keep to this device (ADR 0272): its own switch beside the roles.
+  const keep = page.getByRole('checkbox', { name: 'Keep to this device' });
+  await expect(keep).not.toBeChecked();
+  await keep.click();
+  await expect.poll(() => changes.length).toBe(2);
+  expect(changes[1]).toEqual({ keep: true });
+  await expect(keep).toBeChecked();
+});
+
 test('the Features tab is in the simple dashboard too and fits a phone', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await base(page, { mode: 'simple', tutorials: false });

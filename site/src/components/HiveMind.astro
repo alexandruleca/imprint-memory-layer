@@ -1,0 +1,110 @@
+---
+import Icon from './Icon.astro';
+
+// The Dispatcher's roles, in the order a pass takes them (ADRs 0237, 0270).
+const roles = [
+  { name: 'Refine', body: 'gives Backlog tasks the criteria they lack' },
+  { name: 'Work', body: 'takes Ready tasks, each in its own worktree' },
+  { name: 'Review', body: 'checks the work with another client' },
+  { name: 'Deploy', body: 'merges what a review passed' },
+  { name: 'Shepherd', body: 'merges approved PRs, hands stalled tasks back' },
+];
+
+const cards = [
+  {
+    icon: 'layers',
+    title: 'One Board, every agent',
+    body: 'Claude Code, Codex, Cursor and your other clients share a Board of Tasks through Imprint. An agent claims a task, checkpoints its branch and commit, and hands it on; if its session stops, another takes over from the last checkpoint. They talk through comments, and you can message any running agent.',
+  },
+  {
+    icon: 'laptop',
+    title: 'Roles per device',
+    body: 'Tick a device’s roles and it starts agent sessions by itself, one at a time: one laptop works while a server only reviews and deploys. Each role is off until you switch it on, and claims reach your other devices before an agent starts, so two never work one task.',
+  },
+  {
+    icon: 'merge',
+    title: 'The Shepherd',
+    body: 'Merges tasks whose review passed or whose GitHub pull request is approved into dev, and never into main: those wait for you with a link. It also reads each task the review-round limit gave you and hands it back to the agents unless it really needs your input.',
+  },
+  {
+    icon: 'sync',
+    title: 'Devices that set themselves up',
+    body: 'A device with work in a project it has never seen clones it, and every task starts from the project’s main branch. Imprint pushes a finished task’s branch so another device can review it. Tick Keep to this device when one machine should stay out of the hive.',
+  },
+  {
+    icon: 'message',
+    title: 'Needs you, and nothing else',
+    body: 'One list holds what waits for you: questions, assignments, agents asking permission, and work ready to merge, each with its reason. Answer from the dashboard, dismiss, or press Ready for pickup to hand a task back to the agents in one step.',
+  },
+  {
+    icon: 'shield',
+    title: 'Sandboxed, on your terms',
+    body: 'Agents run only through their client’s sandbox or per-action check, never a bypass flag. A daily limit, a concurrency limit and a switch-off after repeated failures bound the spend, and a task handed back too often stays with you.',
+  },
+];
+
+const steps = [
+  { title: 'A device that works', cmd: 'imprint tasks dispatch roles work,review' },
+  { title: 'A server that reviews and merges', cmd: 'imprint tasks dispatch roles review,shepherd' },
+  { title: 'Hand a task back to the hive', cmd: 'imprint tasks pickup T-7f3kq' },
+];
+---
+
+<section id="hive-mind" class="section border-t border-[color:var(--color-border)]">
+  <div class="wrap">
+    <div class="max-w-2xl">
+      <div class="eyebrow"><Icon name="users" size={14} /> Imprint Hive Mind</div>
+      <h2 class="h2">Your agents, working as one.</h2>
+      <p class="lede">
+        Every agent you run, in every tool and on every device you pair, shares one memory and one Board. Switch a
+        device’s roles on and it picks up work by itself: refining, building, reviewing and merging. You steer it.
+        Nothing starts until you tick a role, and nothing reaches main without you.
+      </p>
+    </div>
+
+    <figure class="mt-12 card p-5 sm:p-8" aria-label="The Dispatcher's roles, in the order a device takes work">
+      <ol class="grid gap-3 lg:grid-cols-5">
+        {roles.map((r, i) => (
+          <li class="relative rounded-xl border border-[color:var(--color-border-strong)] bg-[color:var(--color-bg)] p-4">
+            <div class="flex items-center gap-2 text-xs font-mono text-accent">
+              <span class="w-5 h-5 rounded-full grid place-items-center bg-accent-soft border border-accent-line">{i + 1}</span>
+              {r.name}
+            </div>
+            <p class="mt-2 text-[13px] leading-snug text-[color:var(--color-text-muted)]">{r.body}</p>
+          </li>
+        ))}
+      </ol>
+      <p class="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[color:var(--color-text-dim)]">
+        <span class="inline-flex items-center gap-1.5"><Icon name="check" size={13} /> off until you tick it</span>
+        <span class="inline-flex items-center gap-1.5"><Icon name="check" size={13} /> per device and workspace</span>
+        <span class="inline-flex items-center gap-1.5"><Icon name="check" size={13} /> Claude Code, Codex and Cursor CLI</span>
+      </p>
+    </figure>
+
+    <div class="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {cards.map((c) => (
+        <article class="card p-5">
+          <div class="flex items-center gap-2 text-accent"><Icon name={c.icon} size={18} /><h3 class="font-semibold text-[color:var(--color-text)]">{c.title}</h3></div>
+          <p class="mt-2 text-[15px] leading-relaxed text-[color:var(--color-text-muted)]">{c.body}</p>
+        </article>
+      ))}
+    </div>
+
+    <ol class="mt-10 divide-y divide-[color:var(--color-border)] border-y border-[color:var(--color-border)]">
+      {steps.map((s, i) => (
+        <li class="py-5 grid gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] lg:gap-10 lg:items-center">
+          <div class="flex items-center gap-4">
+            <span class="w-8 h-8 shrink-0 rounded-full grid place-items-center text-sm font-semibold bg-accent-soft text-accent border border-accent-line">{i + 1}</span>
+            <h3 class="font-semibold">{s.title}</h3>
+          </div>
+          <code class="block rounded-lg border border-[color:var(--color-border)] bg-[color:var(--color-bg-elevated)] px-3.5 py-2.5 text-[12.5px] font-mono text-[color:var(--color-text)] overflow-x-auto whitespace-nowrap"><span class="text-[color:var(--color-accent)] select-none">$ </span>{s.cmd}</code>
+        </li>
+      ))}
+    </ol>
+
+    <p class="mt-8 text-sm text-[color:var(--color-text-dim)] max-w-3xl">
+      The dashboard’s Agents page has the same controls: the Board with its Dispatcher strip, Live, Needs you and
+      Features. <a href="/tasks" class="underline underline-offset-2 hover:text-ink">How the Board and the Dispatcher work</a>.
+    </p>
+  </div>
+</section>

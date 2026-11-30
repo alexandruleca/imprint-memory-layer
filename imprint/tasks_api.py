@@ -175,14 +175,14 @@ async def dispatch_switch(request: Request):
     from .dispatch import status
     try:
         body = await _body(request)
-        given = [key for key in ('on', 'refine') if key in body]
+        given = [key for key in ('on', 'refine', 'keep') if key in body]
         if any(not isinstance(body[key], bool) for key in given):
-            raise ValueError('on and refine are true or false')
+            raise ValueError('on, refine and keep are true or false')
         roles = body.get('roles')
         if roles is not None and (not isinstance(roles, list) or not all(isinstance(r, str) for r in roles)):
             raise ValueError('roles is a list of role names')
         if not given and roles is None:
-            raise ValueError('give roles, on or refine')
+            raise ValueError('give roles, on, refine or keep')
         workspace = config.get_active_workspace()
         if roles is not None:
             status.set_roles(workspace, roles)
@@ -190,6 +190,8 @@ async def dispatch_switch(request: Request):
             status.switch(workspace, body['on'])
         if 'refine' in body:
             status.switch_refining(workspace, body['refine'])  # Backlog refinement (ADR 0230)
+        if 'keep' in body:
+            tasks.set_keep_to_device(body['keep'], workspace=workspace)  # this device keeps to itself (ADR 0272)
         return status.status(workspace, projects=False)
     except (ValueError, LookupError, OSError) as error:
         return _refused(error)

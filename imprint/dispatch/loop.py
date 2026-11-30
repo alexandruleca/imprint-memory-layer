@@ -139,9 +139,12 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     generations = tasks.generations(workspace)
     busy = _under_way(workspace)
     switched_on = _switched_on_features(workspace)
+    kept = tasks.keeping(workspace)
     for state in tasks.listing(status='review', workspace=workspace):
         if 'user' in state['assignees'] or state.get('kind') == 'feature' or state.get('holder'):
             continue
+        if tasks.kept_away(state, kept):
+            continue  # made on, or for, a device that keeps to itself (ADR 0272)
         if state.get('feature') and state['feature'] not in switched_on:
             continue  # a Feature's Task is reviewed while the person lets the Dispatcher work it (ADR 0258)
         if state.get('blocked') or state.get('open_blockers') or state['id'] in busy:
@@ -158,6 +161,29 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     return sorted(found, key=board_order)
 
 
+def handbacks(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
+    """Ready Tasks the review-round limit handed to the person that a
+    Shepherd would judge in ``workspace`` (ADR 0271), in the Board's order,
+    each with its ``client``: not held, not under way, not for another device."""
+    device = tasks.device_name()
+    known: dict = {}
+    found = []
+    busy = _under_way(workspace)
+    kept = tasks.keeping(workspace)
+    for state in tasks.listing(status='ready', workspace=workspace):
+        if state.get('holder') or state['id'] in busy or tasks.kept_away(state, kept) \
+                or not guards.awaits_shepherd(state, workspace):
+            continue
+        devices = [a for a in state['assignees'] if '@' in a]
+        if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
+            continue
+        here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
+        client = clients.for_task(state, here, device, workspace=workspace, place=place)
+        if client:
+            found.append({**state, 'client': client, 'role': 'shepherd'})
+    return sorted(found, key=board_order)
+
+
 def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     """Backlog Tasks a refinement would groom in ``workspace`` (ADR 0230),
     in the Board's order, each with its ``client``: no acceptance criteria,
@@ -167,9 +193,12 @@ def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dic
     known: dict = {}
     found = []
     busy = _under_way(workspace)
+    kept = tasks.keeping(workspace)
     for state in tasks.listing(status='backlog', workspace=workspace):
         # A Feature, with Tasks or not yet, is worked through its Tasks (ADR 0242).
         if state['acceptance'] or 'user' in state['assignees'] or state.get('kind') == 'feature' or state.get('holder'):
+            continue
+        if tasks.kept_away(state, kept):
             continue
         if state['id'] in busy:
             continue
@@ -194,7 +223,7 @@ def cleanup() -> int:
     for run in store.uncleaned():
         if any(r['task'] == run['task'] for r in running_runs()):
             continue
-        if run['role'] == 'refine':  # its throwaway copy goes whatever the Task's status (ADR 0230)
+        if run['role'] in dispatched.READ_ONLY_ROLES:  # its throwaway copy goes whatever the Task's status (ADR 0230)
             try:
                 folder = folders.resolve(run['project'], run['workspace'])
                 if folder['ok']:
@@ -336,6 +365,11 @@ class Dispatcher:
                 started = self._start(state, workspace)
                 if started is not _PASSED:
                     return started
+        for workspace in store.workspaces_with('shepherd'):
+            for state in handbacks(workspace):  # before refinements: these Tasks wait on the person (ADR 0271)
+                started = self._start(state, workspace)
+                if started is not _PASSED:
+                    return started
         for workspace in store.workspaces_with('refine'):
             for state in refinements(workspace):
                 started = self._start(state, workspace)
@@ -345,14 +379,19 @@ class Dispatcher:
 
     def deploy(self) -> dict | None:
         """Deploy one Task a Dispatched review passed, in the workspaces whose
-        Deploy role is on (ADR 0239): its run record, or None."""
+        Deploy role is on (ADR 0239), or whose Shepherd role is on, which
+        also merges approved pull requests and never into the remote's
+        default branch (ADR 0270): its run record, or None."""
         from . import deploy
-        for workspace in store.workspaces_with('deploy'):
-            for state in deploy.candidates(workspace):
+        for workspace in sorted(set(store.workspaces_with('deploy')) | set(store.workspaces_with('shepherd'))):
+            roles = store.roles(workspace)
+            for state in deploy.candidates(workspace, pull_requests='shepherd' in roles):
                 if self._stopping.is_set():
                     return None
+                # Deploy's own Tasks follow its list; whatever only the Shepherd takes never goes to main.
+                never = state.get('via') == 'pr' or 'deploy' not in roles
                 try:
-                    run = deploy.deploy(state, workspace)
+                    run = deploy.deploy(state, workspace, never_default=never)
                 except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
                     print(f"[imprint] dispatcher did not deploy {state['id']}: {error}", file=sys.stderr, flush=True)
                     continue
@@ -403,6 +442,8 @@ class Dispatcher:
             return None
         if role == 'refine':
             return 'Backlog refinement was switched off'
+        if role == 'shepherd':
+            return 'the Shepherd was switched off'
         if not roles:
             return 'the Dispatcher was switched off'
         return {'review': 'reviews were switched off',
