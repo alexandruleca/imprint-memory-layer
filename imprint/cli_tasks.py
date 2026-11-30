@@ -26,6 +26,7 @@ Usage:
     python -m imprint.cli_tasks delete TASK --yes
     python -m imprint.cli_tasks dispatch on|off|status
     python -m imprint.cli_tasks dispatch feature TASK on|off
+    python -m imprint.cli_tasks dispatch keep on|off
     python -m imprint.cli_tasks dispatch run TASK [--client claude-code] [--minutes N] [--review]
     python -m imprint.cli_tasks dispatch stop RUN
 
@@ -154,6 +155,10 @@ def _parser() -> argparse.ArgumentParser:
     refine = actions.add_parser('refine', parents=[common],
                                 help="Switch the Refine role, Backlog refinement, on or off for the workspace (ADR 0230)")
     refine.add_argument('state', choices=('on', 'off'))
+    keep = actions.add_parser('keep', parents=[common],
+                              help='Keep to this device: take only Tasks made on it, and have paired devices leave '
+                                   'those alone (ADR 0272)')
+    keep.add_argument('state', choices=('on', 'off'))
     feature = actions.add_parser('feature', parents=[common],
                                  help="Let every device's Dispatcher work a Feature's Tasks, or stop it (ADR 0258)")
     feature.add_argument('task', help='The Feature, e.g. T-gx3ck')
@@ -175,8 +180,11 @@ def _dispatch_status_text(status: dict) -> str:
              f"Agents take unasked here: {status['autonomy']}"]
     if status['on'] and status['held']:
         lines.append(f"Starting nothing now: {status['held']}")
+    if status.get('keep'):
+        lines.append('Keeps to this device: takes only Tasks made here, and paired devices leave those alone')
     if status['devices']:
         lines.append('Also on: ' + ', '.join(f"{d['name']} ({', '.join(d.get('roles') or [])})"
+                                            f"{', keeps to itself' if d.get('keep') else ''}"
                                             for d in status['devices']))
     lines.append('Clients:')
     lines += [f"  {c['label']}: {'default' if c['default'] else 'allowed' if c['allowed'] else 'unticked' if c['available'] else c['reason']}"
@@ -208,9 +216,9 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     from .dispatch import dispatched, guards, loop, status as dispatch_status
     from .workspace_policy import workspace_name
     action, name = args.dispatch_command, workspace_name(workspace)
-    if action in ('on', 'run') or (action in ('refine', 'feature') and args.state == 'on'):
-        _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on'}
-                                  .get(action, action))
+    if action in ('on', 'run', 'keep') or (action in ('refine', 'feature') and args.state == 'on'):
+        _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on',
+                                   'keep': f'keep {getattr(args, "state", "")}'}.get(action, action))
     if action == 'feature':
         state = tasks.dispatch_feature(args.task, args.state == 'on', workspace=name)
         _print({'task': state['id'], 'dispatch': state.get('dispatch') is True}, as_json,
@@ -229,6 +237,13 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
                 ' It dispatches while the dashboard server runs: start it with `imprint ui start`.')
         _print({'workspace': name, 'roles': shown, 'on': bool(now)}, as_json,
                f"Dispatcher for {name} on this device: {', '.join(shown) if shown else 'off'}.{note}")
+        return
+    if action == 'keep':
+        tasks.set_keep_to_device(args.state == 'on', workspace=name)
+        _print({'workspace': name, 'keep': args.state == 'on'}, as_json,
+               f"This device keeps to itself in {name}: {args.state}. "
+               + ('It takes only Tasks made on it, and paired devices leave those alone.' if args.state == 'on'
+                  else 'It takes any Task, and paired devices may take its Tasks.'))
         return
     if action == 'refine':
         dispatch_status.switch_refining(name, args.state == 'on')

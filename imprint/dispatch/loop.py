@@ -124,9 +124,12 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     generations = tasks.generations(workspace)
     busy = _under_way(workspace)
     switched_on = _switched_on_features(workspace)
+    kept = tasks.keeping(workspace)
     for state in tasks.listing(status='review', workspace=workspace):
         if 'user' in state['assignees'] or state.get('kind') == 'feature' or state.get('holder'):
             continue
+        if tasks.kept_away(state, kept):
+            continue  # made on, or for, a device that keeps to itself (ADR 0272)
         if state.get('feature') and state['feature'] not in switched_on:
             continue  # a Feature's Task is reviewed while the person lets the Dispatcher work it (ADR 0258)
         if state.get('blocked') or state.get('open_blockers') or state['id'] in busy:
@@ -151,8 +154,10 @@ def handbacks(workspace: str, *, choices: list[str] | None = None) -> list[dict]
     known: dict = {}
     found = []
     busy = _under_way(workspace)
+    kept = tasks.keeping(workspace)
     for state in tasks.listing(status='ready', workspace=workspace):
-        if state.get('holder') or state['id'] in busy or not guards.awaits_shepherd(state, workspace):
+        if state.get('holder') or state['id'] in busy or tasks.kept_away(state, kept) \
+                or not guards.awaits_shepherd(state, workspace):
             continue
         devices = [a for a in state['assignees'] if '@' in a]
         if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
@@ -173,9 +178,12 @@ def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dic
     known: dict = {}
     found = []
     busy = _under_way(workspace)
+    kept = tasks.keeping(workspace)
     for state in tasks.listing(status='backlog', workspace=workspace):
         # A Feature, with Tasks or not yet, is worked through its Tasks (ADR 0242).
         if state['acceptance'] or 'user' in state['assignees'] or state.get('kind') == 'feature' or state.get('holder'):
+            continue
+        if tasks.kept_away(state, kept):
             continue
         if state['id'] in busy:
             continue

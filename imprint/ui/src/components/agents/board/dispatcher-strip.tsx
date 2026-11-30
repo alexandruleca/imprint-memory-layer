@@ -166,6 +166,20 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     }
   }
 
+  /** Keep to this device (ADR 0272): only Tasks made here, and paired devices leave those alone. */
+  async function toggleKeep(on: boolean) {
+    setSaving(true);
+    try {
+      await setDispatch({ keep: on });
+      await status.refresh();
+      toast.success(on ? "This device keeps to itself" : "This device takes any task again");
+    } catch (e) {
+      toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function stop(run: DispatchRun) {
     try {
       await stopDispatched(run.id);
@@ -191,6 +205,14 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
               {r.label}
             </label>
           ))}
+          {data.keep !== undefined && (
+            <label className="inline-flex items-center gap-1.5 border-l border-border pl-3"
+              title="Takes only tasks made on this device, for every role and for agents taking work unasked here, and paired devices leave this device's tasks alone. An agent you ask can still take any task.">
+              <Checkbox aria-label="Keep to this device" checked={data.keep} disabled={saving}
+                onCheckedChange={(on) => void toggleKeep(on === true)} />
+              Keep to this device
+            </label>
+          )}
         </div>
         <span className="text-xs text-muted-foreground">{summary(roles, data.autonomy)}</span>
         <ClientsPicker data={data} onChanged={() => void status.refresh()} />
@@ -202,7 +224,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         )}
         {data.devices.length > 0 && (
           <span className="text-xs text-muted-foreground">
-            Also on: {data.devices.map((d) => d.roles?.length ? `${d.name} (${d.roles.join(", ")})` : d.name).join("; ")}
+            Also on: {data.devices.map((d) => `${d.roles?.length ? `${d.name} (${d.roles.join(", ")})` : d.name}${d.keep ? ", keeps to itself" : ""}`).join("; ")}
           </span>
         )}
       </div>

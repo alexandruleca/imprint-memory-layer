@@ -63,8 +63,11 @@ def candidates(workspace: str, *, pull_requests: bool = False) -> list[dict]:
     (the Shepherd, ADR 0270), Tasks in Review or Done whose GitHub pull
     request is approved (``via`` pr)."""
     found = []
+    kept = tasks.keeping(workspace)
     for state in [*tasks.listing(status='done', workspace=workspace),
                   *(tasks.listing(status='review', workspace=workspace) if pull_requests else [])]:
+        if tasks.kept_away(state, kept):
+            continue  # made on, or for, a device that keeps to itself (ADR 0272)
         try:
             history = tasks.history(state['id'], workspace=workspace)
         except LookupError:

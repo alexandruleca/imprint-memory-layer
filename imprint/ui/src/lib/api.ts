@@ -1498,7 +1498,11 @@ export type DispatchStatus = {
   setup?: { project: string; state: "cloning" | "failed" | "ready"; reason?: string; remote?: string; path?: string;
     distro?: string | null; next_at?: number; at: number; imprint_clone?: boolean }[];
   /** Other paired devices whose Dispatcher is on for this workspace, with the roles each announced. */
-  devices: { device: string; name: string; on: boolean; roles?: string[]; at: number }[];
+  devices: { device: string; name: string; on: boolean; roles?: string[]; at: number; keep?: boolean }[];
+  /** Whether this device keeps to itself (ADR 0272); an older API omits it. */
+  keep?: boolean;
+  /** Paired devices, by id, that keep to themselves. */
+  keeping?: string[];
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */
 export function getDispatch(refresh = false) {
@@ -1506,7 +1510,7 @@ export function getDispatch(refresh = false) {
 }
 /** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), or the older
  * on/refine switches; the person's choice only. */
-export function setDispatch(change: { roles?: DispatchRole[]; on?: boolean; refine?: boolean }) {
+export function setDispatch(change: { roles?: DispatchRole[]; on?: boolean; refine?: boolean; keep?: boolean }) {
   return fetchAPI<DispatchStatus>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });
 }
 export function stopDispatched(id: string) {
