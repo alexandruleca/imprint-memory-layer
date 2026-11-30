@@ -1,5 +1,10 @@
 import os
 
+# A variable the client's entry forwards but the session does not set arrives
+# empty or as the unexpanded reference: unset it before anything reads it (ADR 0264).
+from .session_env import drop_unexpanded
+drop_unexpanded()
+
 # Pin this process's workspace for the session it serves: the directory's
 # workspace (ADR 0072), so another window's switch cannot redirect it.
 from .server import mcp, start_session
