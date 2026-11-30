@@ -446,8 +446,8 @@ function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged:
           <span className="truncate">{session ? named(session) : "Cursor session"}</span>
         </SheetTitle>
         <SheetDescription className="text-xs">
-          {session ? `${session.label} · ${session.project} ${where(session)}${session.model ? ` · ${session.model}` : ""} · ${session.mode}. `
-            : ""}Imprint&apos;s own record of this session; thinking is left out and secrets are redacted.
+          {session ? `${session.label} · ${session.task && session.title ? `${session.task.id} · ` : ""}${session.project} ${where(session)}${
+            session.model ? ` · ${session.model}` : ""} · ${session.mode}. ` : ""}Imprint&apos;s own record of this session; thinking is left out and secrets are redacted.
         </SheetDescription>
         {session && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
