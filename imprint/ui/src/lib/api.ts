@@ -1228,24 +1228,35 @@ export type LiveActivity = {
 };
 /**
  * A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249),
- * or a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277).
+ * a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277), or the
+ * request or question of a session this device hosts (`hosted`, ADR 0281).
  */
 export type AgentPrompt = {
   id: string; tool: string; kind: "permission" | "question"; description: string | null; preview: string;
   questions: { question: string; header: string; multi: boolean; options: { label: string; description: string }[] }[];
-  /** What "Allow always" adds, in words: Claude Code's own suggestions. */
-  suggestions: string[]; created_at: number; expires_at: number; answered?: boolean;
+  /** What "Allow always" adds, in words: Claude Code's own suggestions, or for a hosted session Cursor's allowlist entry. */
+  suggestions: string[]; created_at: number;
+  /** When it stops waiting; none for a hosted session's, which waits as long as its turn. */
+  expires_at: number | null; answered?: boolean;
   session?: string; cwd?: string | null;
   /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`). */
   client?: "cursor" | null; terminal_allow?: boolean | null;
+  /** The hosted session it belongs to (ADR 0281): answered with its client's own choices, a question with Skip. */
+  hosted?: string | null; project?: string | null;
+  /** The entries Cursor adds to its allowlist when Allow always is chosen, as it names them (`Shell(echo)`). */
+  allowlist?: string[] | null;
+  /** Its client's own choices, by name and kind (`allow_once`, `allow_always`, `reject_once`). */
+  options?: { name: string; kind: string }[] | null;
 };
 export type PromptAnswer =
   | { decision: "allow" | "allow_always" }
   | { decision: "deny"; message?: string }
   | { decision: "answer"; answers: { options: number[]; text?: string }[] }
   /** Cursor's: let its own prompt ask in the terminal at once. */
-  | { decision: "terminal" };
-/** Claude Code's prompts, and Cursor's calls about to be asked, waiting on this device. */
+  | { decision: "terminal" }
+  /** A hosted session's question, left unanswered: its client goes on without the answers. */
+  | { decision: "skip" };
+/** Claude Code's prompts, Cursor's calls about to be asked and hosted sessions' requests, waiting on this device. */
 export const getAgentPrompts = () => fetchAPI<{ prompts: AgentPrompt[] }>("/api/agents/prompts");
 /** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). 409 when another answer already won or the terminal answered first. */
 export function answerAgentPrompt(id: string, answer: PromptAnswer) {
@@ -1290,12 +1301,13 @@ export function getAgentMessages(sessionId: string) {
 }
 /** One part of a session's conversation, read from its transcript (ADR 0244). A Cursor tool call has
  * `no_result` (Cursor records none), and `turn` is the end of a Cursor turn with its `status` (ADR 0276).
- * A hosted session's record (ADR 0278) adds `permission` (the person's answer to a request, its `decision`),
- * `notice` (what Imprint says: a failed start, a stop) and `open` on a reply still being written. */
+ * A hosted session's record (ADR 0278) adds `permission` (the person's answer to a request or a question, its
+ * `decision`; ADR 0281), `notice` (what Imprint says: a failed start, a stop) and `open` on a reply still being written. */
 export type ConversationEntry = {
   kind: "prompt" | "reply" | "tool" | "result" | "context" | "turn" | "permission" | "notice"; id: string; at: number | null;
   text?: string; call?: string | null; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
-  no_result?: boolean; status?: string | null; open?: boolean; decision?: "allowed" | "rejected" | "unanswered";
+  no_result?: boolean; status?: string | null; open?: boolean;
+  decision?: "allowed" | "rejected" | "unanswered" | "answered" | "skipped";
 };
 export type ConversationPart = {
   client: "claude" | "codex" | "cursor" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
@@ -1323,18 +1335,15 @@ export function getLive() {
 
 // ── Hosted sessions (ADR 0278) ─────────────────────────────────
 
-/** A hosted session's permission request, with the answers this release offers: Allow once and Reject. */
-export type HostedPrompt = {
-  id: string; kind: "permission"; tool: string; title: string; description: string | null; preview: string | null;
-  options: { id: string; name: string; kind: string }[]; created_at: number;
-};
 export type HostedState = "starting" | "working" | "waiting" | "stopping" | "ended";
 /** A Cursor session Imprint hosts over ACP: started, talked to and stopped from the dashboard. */
 export type HostedSession = {
   id: string; client: string; label: string; project: string; workspace: string; folder: string | null; distro: string | null;
   model: string | null; mode: "agent" | "plan" | "ask"; title: string | null; state: HostedState; turn_at: number | null;
   started_at: number; ended_at: number | null; outcome: string | null; detail: string | null; last_at: number | null;
-  sandbox: boolean; notice: string; queue: { id: string; text: string; sent_at: number }[]; prompts: HostedPrompt[];
+  sandbox: boolean; notice: string; queue: { id: string; text: string; sent_at: number }[];
+  /** Its permission requests and questions, as Live and Needs you show them, answered with `answerAgentPrompt` (ADR 0281). */
+  prompts: AgentPrompt[];
 };
 export type HostedEntry = ConversationEntry & { n: number; v?: number };
 export type HostedList = { sessions: HostedSession[]; max: number; running: number; notice: string };
@@ -1367,11 +1376,6 @@ export function getHostedConversation(id: string, after = 0) {
 export function sendHostedMessage(id: string, text: string, now = false) {
   return fetchAPI<{ message: { id: string; text: string; sent_at: number; state: "waiting" | "sent" } }>(
     `/api/agents/hosted/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text, now }) });
-}
-export function answerHostedPrompt(id: string, promptId: string, option: string) {
-  return fetchAPI<{ state: "delivered"; answer: string }>(
-    `/api/agents/hosted/${encodeURIComponent(id)}/prompts/${encodeURIComponent(promptId)}/answer`,
-    { method: "POST", body: JSON.stringify({ option }) });
 }
 export function stopHosted(id: string) {
   return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/stop`, { method: "POST" });
