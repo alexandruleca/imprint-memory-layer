@@ -126,12 +126,16 @@ FAKE_CLAUDE = textwrap.dedent('''\
         sys.exit(0)
     if '- Your role: refine' in prompt:
         verdict = os.environ.get('FAKE_REFINE', 'criteria')
-        if verdict in ('criteria', 'ready'):
+        if verdict in ('criteria', 'ready', 'ready-to-go', 'question-ready-to-go'):
             tasks.edit(task, acceptance=['It works when run twice'], actor=me)
             tasks.comment(task, 'Added a criterion: it works when run twice', to=['user'], actor=me)
         if verdict == 'ready':
             tasks.move(task, 'ready', actor=me)
-        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Refined: ' + verdict}}))
+        if verdict in ('question', 'question-ready-to-go'):
+            tasks.block(task, 'Which export?', options=['CSV', 'JSON'], recommendation='CSV',
+                        category='decision', actor=me)
+        result = 'REFINEMENT: ready to go' if verdict.endswith('ready-to-go') else 'Refined: ' + verdict
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': result}}))
         sys.exit(0)
     print(json.dumps({{'type': 'assistant', 'message': {{'content': [{{'type': 'text', 'text': 'Working on it'}}]}}}}))
     if mode == 'review':

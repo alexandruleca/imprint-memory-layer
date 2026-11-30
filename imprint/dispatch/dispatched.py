@@ -20,6 +20,7 @@ import time
 import uuid
 
 from .. import processes, tasks
+from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from . import folders, git, guards, runners, store, worktrees
 
@@ -875,29 +876,30 @@ def _uncounted(run: dict, exit_code: int | None, tail: str, took_over: bool) -> 
     return None
 
 
-def _refinement_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
-    """The outcome of a refinement that ended on its own (ADR 0230): ``refined``
-    when the Task gained acceptance criteria or the session commented on it,
-    else ``failed``. Its claim goes back to Backlog, and a Task it moved out
-    of Backlog is moved back."""
+def _refinement_ended(run: dict, state: dict, label: str, exit_code: int | None) -> tuple[str, str]:
+    """Finish a refinement that ended on its own (ADRs 0230 and 0257).
+    A successful ready-to-go verdict can schedule a move after the wait.
+    Criteria, a Question or a comment can complete the run without a move."""
     task, workspace = run['task'], run['workspace']
     ours = _our_sessions(task, run['id'], workspace)
     commented = any(e['kind'] == 'comment' and e['session'] in ours and e['recorded_at'] >= run['started_at']
                     for e in tasks.history(task, workspace=workspace))
-    left = state['status'] not in ('backlog', 'in_progress')
-    holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
-    if holder and holder['session'] in ours:
-        tasks.release(task, status='backlog', actor=SYSTEM, workspace=workspace)
-    if tasks.get(task, workspace=workspace)['status'] != 'backlog':
-        tasks.move(task, 'backlog', actor=SYSTEM, workspace=workspace)  # refinement never moves a Task on
+    tail = log_tail(store.log_path(run['id']))
+    verdict = tail.splitlines()[-1].strip() if tail else ''
+    asked = asked_in_run(run, state)
+    marked, left = refinement.finish(task, ours, workspace=workspace, started_at=run['started_at'],
+                                     ready=exit_code == 0 and not asked and verdict == 'REFINEMENT: ready to go')
     if left:
-        outcome, detail = 'failed', (f"moved the Task to {tasks.STATUS_LABELS.get(state['status'], state['status'])}, "
+        outcome, detail = 'failed', (f"moved the Task to {tasks.STATUS_LABELS[left]}, "
                                      'which a refinement never does')
+    elif asked:
+        return 'refined', 'asked the person a Question, and its Task stays in Backlog'
+    elif marked:
+        return 'refined', 'marked the Task ready to go'
     elif state['acceptance'] or commented:
         return 'refined', 'refined the Task, which stays in Backlog'
     else:
         outcome, detail = 'failed', 'ended without refining the Task'
-    tail = log_tail(store.log_path(run['id']))
     text = f'The Dispatched refinement ({label}) {detail}.'
     if tail:
         text += f'\n\nThe end of its log:\n\n{tail}'
@@ -1047,7 +1049,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         guards.after_review(store.get(run_id), outcome)
         return store.get(run_id)
     elif not reason and run['role'] == 'refine':
-        outcome, detail = _refinement_ended(run, state, label)
+        outcome, detail = _refinement_ended(run, state, label, exit_code)
     elif not reason and run['role'] == 'shepherd':
         outcome, detail = _shepherd_ended(run, state, label)
     else:
