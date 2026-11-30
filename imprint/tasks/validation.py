@@ -142,6 +142,55 @@ def _assignees(values) -> list[str]:
     return assignees
 
 
+# A Question's categories (ADR 0256): only a plain decision is ever assumed; the
+# others name what only the person may decide or has (a device, a sign-in, an install).
+QUESTION_CATEGORIES = ('decision', 'security', 'data-loss', 'spending', 'access')
+QUESTION_CHARS = 2000
+OPTION_CHARS = 200
+OPTIONS = (2, 4)
+
+
+def _question(text, options, recommendation, category) -> tuple[str, dict]:
+    """A Question's text and its ``{'options', 'recommendation', 'category'}``,
+    checked: two to four distinct options, the recommendation one of them
+    (its text or its number, from 1), and one of the categories."""
+    text = _text(text, 'question', QUESTION_CHARS)
+    if not text:
+        raise ValueError('Ask the question: its text is required')
+    if not isinstance(options, (list, tuple)):
+        raise ValueError('options must be a list of two to four choices')
+    choices = [_text(o, 'option', OPTION_CHARS) for o in options]
+    choices = [c for c in choices if c]
+    if not OPTIONS[0] <= len(choices) <= OPTIONS[1]:
+        raise ValueError(f'A Question has {OPTIONS[0]} to {OPTIONS[1]} options')
+    if len({c.lower() for c in choices}) != len(choices):
+        raise ValueError("A Question's options must differ")
+    category = str(category or '').strip().lower().replace('_', '-').replace(' ', '-')
+    if category not in QUESTION_CATEGORIES:
+        raise ValueError(f'category must be one of {", ".join(QUESTION_CATEGORIES)}: decision is the only one '
+                         'assumed after the wait')
+    picked = option_index(choices, recommendation)
+    if picked is None:
+        raise ValueError('recommendation must be one of the options (its text or its number, from 1)')
+    texts = _redacted([text, *choices])
+    return texts[0], {'options': texts[1:], 'recommendation': picked, 'category': category}
+
+
+def option_index(options: list[str], value) -> int | None:
+    """Which option ``value`` names: its text (any case) or its number from 1; None when none."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value - 1 if 1 <= value <= len(options) else None
+    value = str(value).strip()
+    lowered = [o.lower() for o in options]
+    if value.lower() in lowered:
+        return lowered.index(value.lower())
+    if value.isdigit() and 1 <= int(value) <= len(options):
+        return int(value) - 1
+    return None
+
+
 def _redacted(texts: list[str]) -> list[str]:
     from ..redaction import redact_all
     return redact_all(texts)
