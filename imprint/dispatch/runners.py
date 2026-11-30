@@ -203,18 +203,22 @@ LINUX_PROBE = ('exec 2>/dev/null; trap \'echo @end\' EXIT; echo @probe; '
                'inner=$(readlink -f -- "$found") && [ -f "$inner" ] || exit 0; '
                'printf \'%s\\n\' "$1" "$inner" "$(magic "$inner")"')
 ELF = '7f454c46'
-# Codex's npm launcher (bin/codex.js) starts the build for the platform its
-# node runs on: under a Linux node, the Linux one.
+# Codex's npm launcher starts the build for the platform its node runs on:
+# under a Linux node, the Linux one. It is the package's own bin/codex.js
+# (codex-cli/package.json); any other node script is a wrapper, which may
+# start a Windows Codex the same way (a Codex review's finding, ADR 0260).
 CODEX_LAUNCHERS = ('node', 'nodejs')
+CODEX_NPM_LAUNCHER = '/node_modules/@openai/codex/bin/codex.js'
 
 
 def linux_program(binary: str, call) -> bool:
     """Whether ``binary`` starts a Linux program where ``call`` runs commands,
     in the folder the client starts in (ADR 0260): its file, links followed,
-    is an ELF executable, or a script whose ``#!`` line names node alone and
-    that node's file is one (Codex's npm launcher). A Windows executable,
-    which WSL runs through interop, any other script (a wrapper may start
-    anything), a file the probe cannot read and an answer that is not the
+    is an ELF executable, or Codex's npm launcher (``@openai/codex``'s
+    ``bin/codex.js``, links followed) whose ``#!`` line names node alone and
+    that node's file is one. A Windows executable, which WSL runs through
+    interop, any other script (a wrapper may start anything, a Node one
+    included), a file the probe cannot read and an answer that is not the
     probe's are no; so are a relative ``binary``, a relative interpreter and
     a node found through an empty or relative PATH entry, which each name
     another file from another folder."""
@@ -233,8 +237,8 @@ def linux_program(binary: str, call) -> bool:
         return False
     if lines[1:] == [ELF]:
         return True
-    return (len(lines) == 5 and lines[1].startswith('2321') and lines[2].rpartition('/')[2] in CODEX_LAUNCHERS
-            and lines[3].startswith('/') and lines[4] == ELF)
+    return (len(lines) == 5 and lines[0].endswith(CODEX_NPM_LAUNCHER) and lines[1].startswith('2321')
+            and lines[2].rpartition('/')[2] in CODEX_LAUNCHERS and lines[3].startswith('/') and lines[4] == ELF)
 
 
 class Codex(Runner):
@@ -432,6 +436,21 @@ def _leaves(setting: str) -> list[tuple[tuple[str, ...], object]]:
     return found
 
 
+def _options(argv: list[str]):
+    """Each argument of ``argv`` after the binary as (option, value,
+    attached), the way Codex's parser reads a value: ``--name=value`` or
+    ``--name value``, and a short option's ``-c value``, ``-c=value`` or
+    ``-cvalue`` (ADR 0260). ``attached`` is true when the value was part of
+    the same argument."""
+    for at, arg in enumerate(argv[1:], start=1):
+        following = argv[at + 1] if at + 1 < len(argv) else ''
+        if arg.startswith('-') and not arg.startswith('--') and len(arg) > 2:
+            yield arg[:2], arg[3:] if arg[2] == '=' else arg[2:], True
+            continue
+        option, joined, value = arg.partition('=')
+        yield option, value if joined else following, bool(joined)
+
+
 def _opened(argv: list[str]) -> list[str]:
     """The Codex settings and feature switches in ``argv`` that would let a
     session reach beyond loopback (ADR 0260): network access in the sandbox,
@@ -439,10 +458,7 @@ def _opened(argv: list[str]) -> list[str]:
     allowed through it, one of its ``dangerously_`` settings, or a refused
     value inside a setting (``x={sandbox_mode="danger-full-access"}``)."""
     settings, enabled, disabled = [], set(), set()
-    for at, arg in enumerate(argv[1:], start=1):
-        option, joined, value = arg.partition('=')
-        if not joined:
-            value = argv[at + 1] if at + 1 < len(argv) else ''
+    for option, value, _ in _options(argv):
         if option in ('-c', '--config'):
             settings.append(value)
         elif option in ('--enable', '--disable'):
@@ -467,11 +483,8 @@ def check(argv: list[str], env: dict | None = None) -> list[str]:
     """``argv`` when it holds none of the refused flags; ValueError otherwise."""
     refused = [arg for arg in argv[1:] if arg in REFUSED or arg.split('=', 1)[0] in REFUSED
                or _bare(arg.split('=', 1)[-1]) in REFUSED]
-    for at, arg in enumerate(argv[1:], start=1):
-        option, joined, value = arg.partition('=')
-        if not joined:
-            value = argv[at + 1] if at + 1 < len(argv) else ''
-        if value in REFUSED_VALUES.get(option, ()):
+    for option, value, attached in _options(argv):
+        if value in REFUSED_VALUES.get(option, ()) or (attached and not option.startswith('--') and _bare(value) in REFUSED):
             refused.append(f'{option} {value}')
     refused += _opened(argv)
     refused += sorted(name for name in REFUSED_ENV if (env or {}).get(name))

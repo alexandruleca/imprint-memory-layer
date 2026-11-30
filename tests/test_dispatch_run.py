@@ -482,6 +482,9 @@ class RunnerTests(unittest.TestCase):
         for extra in (['-c', 'sandbox_workspace_write.network_access=true'],
                       ['--config', 'sandbox_workspace_write.network_access=true'],
                       ['-c=sandbox_workspace_write.network_access=true'],
+                      # A short option's value attached, as Codex's parser also reads it (a Codex review's finding).
+                      ['-csandbox_workspace_write.network_access=true'], ['-cfeatures.network_proxy=false'],
+                      ['-csandbox_mode="danger-full-access"'], ['-sdanger-full-access'], ['-s=danger-full-access'],
                       ['-c', 'sandbox_workspace_write.network_access = "true"'],
                       ['-s', 'danger-full-access'], ['--sandbox=danger-full-access'],
                       ['-c', 'sandbox_mode="danger-full-access"'], ['-c', "sandbox_mode='danger-full-access'"],
@@ -569,7 +572,8 @@ class RunnerTests(unittest.TestCase):
             'an ELF': '/usr/local/bin/codex-x86_64\n7f454c46\n',
             "Codex's npm launcher under node": ('/usr/lib/node_modules/@openai/codex/bin/codex.js\n23212f75\nnode\n'
                                                 '/usr/bin/node\n7f454c46\n'),
-            'the launcher naming node by its path': '/opt/codex.js\n23212f75\n/usr/bin/nodejs\n/usr/bin/nodejs\n7f454c46\n',
+            'the launcher naming node by its path': ('/home/a/.bun/install/global/node_modules/@openai/codex/bin/codex.js\n'
+                                                     '23212f75\n/usr/bin/nodejs\n/usr/bin/nodejs\n7f454c46\n'),
             # The answer between the probe's markers: a warning wsl.exe prints on every call does not turn loopback off.
             'an ELF, with wsl.exe warnings around it': (0, 'wsl: A localhost proxy configuration was detected but not '
                                                            'mirrored into WSL.\n@probe\n/usr/bin/codex\n7f454c46\n'
@@ -579,8 +583,13 @@ class RunnerTests(unittest.TestCase):
             'a Windows executable WSL would run': '/mnt/c/Users/a/codex.exe\n4d5a9000\n',
             'a Windows executable under a Linux name': '/home/a/bin/codex\n4d5a7800\n',
             'a wrapper script, which may start anything': '/home/a/bin/codex\n23212f62\n/bin/sh\n/usr/bin/dash\n7f454c46\n',
-            'the launcher without node': '/opt/codex.js\n23212f75\n',
-            'the launcher under a Windows node': '/opt/codex.js\n23212f75\nnode\n/mnt/c/node/node\n4d5a9000\n',
+            'the launcher without node': '/usr/lib/node_modules/@openai/codex/bin/codex.js\n23212f75\n',
+            'the launcher under a Windows node': ('/usr/lib/node_modules/@openai/codex/bin/codex.js\n23212f75\nnode\n'
+                                                  '/mnt/c/node/node\n4d5a9000\n'),
+            # Any other node script under an ELF node is a wrapper, which may start a Windows Codex (a Codex review's finding).
+            'a Node wrapper under a Linux node': '/home/a/bin/codex.js\n23212f75\nnode\n/usr/bin/node\n7f454c46\n',
+            'a Node wrapper named like the launcher': ('/home/a/codex/bin/codex.js\n23212f75\nnode\n/usr/bin/node\n'
+                                                       '7f454c46\n'),
             'a script under another program': '/opt/codex\n23212f75\npython3\n/usr/bin/python3.12\n7f454c46\n',
             'a text file': '/opt/codex\n40656368\n',
             'an unreadable file': '/opt/codex\n\n',
@@ -630,11 +639,25 @@ class RunnerTests(unittest.TestCase):
             (root / 'codex.exe').write_bytes(b'MZ\x90\x00\x03\x00\x00\x00')
             (root / 'codex.exe').chmod(0o755)
             (root / 'wrapper').write_text('#!/bin/sh\nexec /mnt/c/Users/a/codex.exe "$@"\n')
-            (root / 'codex.js').write_text('#!/usr/bin/env node\nrequire("child_process");\n')
-            (root / 'codex-s.js').write_text('#!/usr/bin/env -S node --no-warnings\n')
-            (root / 'codex-crlf.js').write_text('#!/usr/bin/env node\r\n', newline='')
-            (root / 'codex-rel.js').write_text('#!node\n')  # the kernel looks node up from the folder it starts in
-            (root / 'codex-relenv.js').write_text('#!bin/env node\n')
+            # Codex's npm launcher in its package, and a bin link to it, as npm installs it.
+            package = root / 'lib' / 'node_modules' / '@openai' / 'codex' / 'bin'
+            package.mkdir(parents=True)
+            (package / 'codex.js').write_text('#!/usr/bin/env node\nrequire("child_process");\n')
+            (root / 'codex.js').symlink_to(package / 'codex.js')
+            # A Node wrapper of the person's that starts the Windows Codex (a Codex review's finding, ADR 0260).
+            (root / 'wrapper.js').write_text('#!/usr/bin/env node\nrequire("child_process").spawnSync('
+                                             '"/mnt/c/Users/a/codex.exe", process.argv.slice(2));\n')
+            (root / 'codex-copy.js').write_text((package / 'codex.js').read_text())  # the launcher's text elsewhere
+
+            def launcher(name, first_line):  # the npm launcher's place, with another first line
+                folder = root / name / 'node_modules' / '@openai' / 'codex' / 'bin'
+                folder.mkdir(parents=True)
+                (folder / 'codex.js').write_text(first_line, newline='')
+                (root / f'{name}.js').symlink_to(folder / 'codex.js')
+            launcher('codex-s', '#!/usr/bin/env -S node --no-warnings\n')
+            launcher('codex-crlf', '#!/usr/bin/env node\r\n')
+            launcher('codex-rel', '#!node\n')  # the kernel looks node up from the folder it starts in
+            launcher('codex-relenv', '#!bin/env node\n')
             (root / 'folder').mkdir()
             # Two folders a client could start in: from one, "node" and "bin/node" are an ELF; from the other, a script.
             elf_here, script_here = root / 'elf-here', root / 'script-here'
@@ -651,6 +674,8 @@ class RunnerTests(unittest.TestCase):
                     subprocess.run(argv, capture_output=True, text=True, timeout=30, env={'PATH': path}, cwd=cwd))
             for name, paths, expected in (('codex-elf', (), True), ('link', (), True), ('codex.js', (linux_node,), True),
                                           ('codex.exe', (linux_node,), False), ('wrapper', (linux_node,), False),
+                                          ('wrapper.js', (linux_node,), False), ('codex-copy.js', (linux_node,), False),
+                                          ('lib/node_modules/@openai/codex/bin/codex.js', (linux_node,), True),
                                           ('codex.js', (), False), ('codex.js', (script_node,), False),
                                           ('codex-s.js', (linux_node,), False), ('codex-crlf.js', (linux_node,), False),
                                           ('folder', (), False), ('missing', (), False)):
