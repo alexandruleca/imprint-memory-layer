@@ -273,8 +273,15 @@ class Codex(Runner):
 # sits beside the real binary (the names on PATH are links to it), and
 # --preflight-only exits 0 where it can confine a command, 2 where it cannot
 # (on Linux, a kernel without Landlock). 3: no helper there.
-CURSOR_PROBE = ('helper="$(dirname "$(readlink -f "$0")")/cursorsandbox"; [ -x "$helper" ] || exit 3; '
-                'printf %s "$1" | "$helper" --policy /dev/stdin --preflight-only -- /bin/true')
+# Cursor's own sandbox helper, beside its binary, tried on a harmless command:
+# 0 it runs; 2 it cannot (no Landlock, Seatbelt refused); 3 no helper; on
+# macOS, 4 no helper but Seatbelt is there, which Cursor uses itself and
+# refuses to start without (ADR 0269).
+CURSOR_PROBE = ('helper="$(dirname "$(readlink -f "$0")")/cursorsandbox"; '
+                'command=/usr/bin/true; [ -x "$command" ] || command=/bin/true; '
+                'if [ ! -x "$helper" ]; then '
+                '[ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ] && exit 4; exit 3; fi; '
+                'printf %s "$1" | "$helper" --policy /dev/stdin --preflight-only -- "$command"')
 CURSOR_POLICY = '{"sandbox":{"type":"workspace_readwrite","cwd":"/tmp"}}'
 # Imprint's tools, which print mode refuses unless the allow-list names them (ADR 0247).
 CURSOR_IMPRINT_TOOLS = 'Mcp(imprint:*)'
@@ -341,21 +348,24 @@ class Cursor(Runner):
         return {'CURSOR_CONFIG_DIR': context['client_dir']}
 
     def problem(self, binary: str, call, where: str | None = None) -> str | None:
-        if not where and not _linux():
-            system = 'macOS' if sys.platform == 'darwin' else 'Windows'
-            return f'its sandbox has been tried on Linux only, so the Dispatcher does not start it on {system} yet'
+        # Its sandbox runs on Linux (Landlock) and macOS (Seatbelt); native
+        # Windows has none, and a WSL distribution is Linux (ADRs 0247, 0269).
+        mac = not where and sys.platform == 'darwin'
+        if not where and not _linux() and not mac:
+            return 'its sandbox does not run on native Windows: for projects inside WSL the Dispatcher starts it there'
         try:
             code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY])
         except (OSError, RuntimeError, ValueError) as error:
             return f'its sandbox could not be checked: {error}'
         detail = ' '.join(str(output).split())[:200]
-        if code == 0:
+        if code == 0 or (code == 4 and mac):
             return None
         if code == 2:
-            return ("its sandbox cannot run here (on Linux it needs Landlock in the kernel)"
-                    + (f': {detail}' if detail else ''))
+            needs = 'macOS refused its Seatbelt profile' if mac else 'on Linux it needs Landlock in the kernel'
+            return f'its sandbox cannot run here ({needs})' + (f': {detail}' if detail else '')
         if code == 3:
-            return f'its sandbox helper, cursorsandbox, is not beside {binary}'
+            return f'its sandbox helper, cursorsandbox, is not beside {binary}' + (
+                ', and macOS has no sandbox-exec' if mac else '')
         return f'its sandbox check failed (exit {code})' + (f': {detail}' if detail else '')
 
 

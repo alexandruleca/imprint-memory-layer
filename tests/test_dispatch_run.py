@@ -345,6 +345,20 @@ class DispatchRunTests(DispatchCase):
                 self.assertTrue(gone(child), f'{mode}: the child outlived the session')
                 self.assertEqual(dispatched.marked(run['id']), [])
 
+    def test_on_macos_the_marker_is_read_from_ps_for_the_persons_own_processes(self):
+        """``ps -E`` adds each process's environment to its command line (ADR 0269)."""
+        listed = (f'  101 /bin/zsh -c npm test HOME=/Users/a IMPRINT_DISPATCH_RUN=run123 PATH=/usr/bin\n'
+                  f'  102 grep IMPRINT_DISPATCH_RUN=run1234 HOME=/Users/a\n'
+                  f'{os.getpid():>5} python -m imprint IMPRINT_DISPATCH_RUN=run123\n'
+                  f'  103 node worker.js IMPRINT_DISPATCH_RUN=other\n')
+        done = subprocess.CompletedProcess([], 0, stdout=listed, stderr='')
+        with patch.object(dispatched.sys, 'platform', 'darwin'), \
+             patch.object(dispatched.subprocess, 'run', return_value=done) as ran:
+            self.assertEqual(dispatched.marked('run123'), [101])  # not this process, not another run's
+        self.assertEqual(ran.call_args.args[0][:4], ['ps', '-E', '-ww', '-x'])
+        with patch.object(dispatched.sys, 'platform', 'win32'):
+            self.assertEqual(dispatched.marked('run123'), [])
+
     def test_a_session_past_its_time_limit_is_stopped_and_fails(self):
         with patch.dict(os.environ, {'FAKE_MODE': 'hang'}):
             begun = time.monotonic()
