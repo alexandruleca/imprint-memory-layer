@@ -79,6 +79,12 @@ FAKE_CLAUDE = textwrap.dedent('''\
         open(os.environ['FAKE_RECORD'] + '.took', 'w').write('1')
         time.sleep(600)
     tasks.claim(task, actor=me, token=token)
+    if mode == 'ask':
+        # Needs the person's decision: asks a Question with its recommendation and ends (ADR 0256).
+        tasks.block(task, 'Which tax table applies?', options=['2025', '2026'], recommendation='2026',
+                    category=os.environ.get('FAKE_CATEGORY', 'decision'), actor=me)
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Asked the person'}}))
+        sys.exit(0)
     if mode == 'stop-on-comment':
         # Works until the person says stop, then checkpoints and releases, as its skill says (ADR 0243).
         deadline = time.time() + 60

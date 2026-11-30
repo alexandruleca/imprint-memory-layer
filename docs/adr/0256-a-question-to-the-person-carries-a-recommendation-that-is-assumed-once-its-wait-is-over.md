@@ -3,9 +3,9 @@ title: ADR 0256 — A Question to the person carries a recommendation that is as
 description: An agent that needs the person's decision blocks its Task with a Question listing the options and its recommendation; after dispatch.decision_wait_hours without an answer, a plain decision is taken as recommended and recorded as an Assumption, while questions of security, data loss, spending or access always wait.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
-- Related: [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (agents talk through comments), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) and [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) (the Needs-you list), [ADR 0159](0159-a-reply-can-ask-the-user-and-wait-for-the-answer.md) (a chat reply asks and goes on with its stated assumption after 30 minutes)
+- Related: [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (agents talk through comments), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) and [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) (the Needs-you list), [ADR 0159](0159-a-reply-can-ask-the-user-and-wait-for-the-answer.md) (a chat reply asks and goes on with its stated assumption after 30 minutes), [ADR 0271](0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md) (the Shepherd never hands back a Task whose Question waits for the person)
 
 ## Context
 
@@ -25,14 +25,16 @@ Some questions only the person can answer, such as a device to run on, a client 
 - the agent's recommendation, one of the options;
 - a category: `decision`, `security`, `data-loss`, `spending` or `access` (something only the person has: a device, a sign-in, an install).
 
-**Answering.** Needs you shows the Question with its options. The person taps one or writes their own. The answer unblocks the Task and reaches its next holder as a Comment.
+It is the Blocked mark's text with the options, the recommendation and the category beside it, in the same `blocked` event, so earlier releases read it as a plain Blocked mark. `task_edit(action="block", options=[…], recommendation=…, category=…)`, `imprint tasks block --option … --recommend … --category …` and the dashboard's API ask one. A Dispatched session that ends its run waiting on a Question it asked is recorded as stopped, not failed: asking is what it should do.
 
-**When nobody answers.** After `dispatch.decision_wait_hours`, default 12, a `decision` Question is answered by its recommendation. The Dispatcher offers the Task again, and that run's prompt says to go ahead with the recommendation and record it as an Assumption, in a Comment and in its Checkpoint. A Question in any other category never times out: Imprint enforces this by the category, whatever the agent wrote.
+**Answering.** Needs you shows the Question with its options. The person taps one or writes their own. The answer unblocks the Task and reaches its next holder as a Comment. Only the person answers (`imprint tasks answer`, `POST /api/tasks/{id}/answer`), once: their first answer stands on every device.
 
-**A later answer.** When the person's answer differs from an Assumption already acted on:
+**When nobody answers.** After `dispatch.decision_wait_hours`, default 12, a `decision` Question is answered by its recommendation. The Dispatcher offers the Task again, and that run's prompt says to go ahead with the recommendation and record it as an Assumption, in a Comment and in its Checkpoint. A Question in any other category never times out: Imprint enforces this by the category, whatever the agent wrote. The Dispatcher of a device with the Work role on answers it, as Imprint, at the start of a pass, so a workspace nobody dispatches keeps waiting for the person. Every device applies an assumption only to an unanswered `decision` Question, whatever a paired device sends. `dispatch.decision_wait_hours` set to 0 assumes nothing.
 
-- while the Task is not Done, it goes back to Ready with the answer;
-- once it is Done, Imprint creates a Ready follow-up Task linked to it, "Change <assumption> to <answer>".
+**A later answer.** An Assumption stays on Needs you while its Task is open, so the person can still answer it. It was acted on once a session claimed the Task after it was made; an answer before that only replaces it. When the person's answer differs from an Assumption already acted on:
+
+- while the Task is not Done, its claim ends, whatever its status, so the session that was working the assumption cannot submit that work, and In progress or in Review it goes back to Ready with the answer; a Task the person already moved to Ready or Backlog stays there (a Dispatched run stops when the person releases its claim, [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md));
+- once it is Done, Imprint creates a Ready follow-up Task linked to it, "Change <assumption> to <answer>": in the same project and Feature, blocked by the Done Task, tagged `assumption`, with a criterion that the work follows the answer.
 
 ## Rejected alternatives
 
@@ -54,4 +56,11 @@ Some questions only the person can answer, such as a device to run on, a client 
 
 ## Validation
 
-Not implemented yet.
+Implemented for T-y91sm and run on macOS (arm64):
+
+- `tests/test_tasks_questions.py`: a Question's text, options, recommendation (by text or number) and category; two to four distinct options, a recommendation among them and a known category, or refused; a plain block unchanged; a blocked Question keeps its Task from being taken; the person's answer (an option, their own words, an option named in words) unblocks the Task and reaches the next holder's inbox as their Comment; only the person answers, once; a decision past its wait is assumed by Imprint and offered again, and not before; no other category is ever assumed, and the fold refuses an assumption of one sent as an event; a wait of 0 assumes nothing; the setting defaults to 12; a differing answer sends open work back to Ready (and ends the claim when the Task is still In progress, or held after the person moved it to Ready or Backlog, so the old holder cannot checkpoint or keep submitting), and after Done creates the linked Ready follow-up; an agreeing answer, or one before any session acted on the assumption, changes nothing else; a Question and its answer fold the same on a paired device.
+- `tests/test_dispatch_comments.py`: a Dispatched session that asks a Question ends stopped, not failed, and its Task waits; a decision past its wait becomes a candidate again and the run's prompt carries the Question, the options and the Assumption with the instruction to record it; other categories are never offered again; the person's answer reaches the next run's prompt.
+- `tests/test_tasks_tool.py`: `task_edit` asks a Question and says when it is assumed or that it waits; `tasks(action="get")` lists the options with the recommendation; the CLI asks and answers one.
+- `tests/test_needs_you.py`: a Question is a row with its options and deadline (none for categories that wait); tapping an option or writing an answer through the API ends it; an assumed Question stays a row until the person answers it.
+- `imprint/ui/tests/needs-you.spec.ts`: an entry answers its Question by option or own words, shows a security Question waiting and an assumed one, and says when an answer sends work back. The dashboard's TypeScript checks and ESLint pass.
+- **Not run:** Linux and Windows (the change adds no platform-specific code); a real Dispatched run that asks a Question and a later one that acts on the Assumption.

@@ -42,6 +42,18 @@ Before starting work the user describes, look for a Task that already covers it,
 
 Create a Task for work you find and cannot finish in this session: a leftover, a follow-up, a defect outside your scope. `task_edit(action="create", title="…", description="…", tags=[…])` puts it in Backlog. Put work in Ready when the user asks, with acceptance criteria: `acceptance=[…]`, `status="Ready"`, each criterion one checkable statement of at most 500 characters. Group the Tasks of one piece of work under a Feature and record their order with `blockers=["T-…"]`: create the Feature with `task_edit(action="create", title="…", kind="feature")`, then each Task with `feature="T-…"`. A Feature's status follows its Tasks: Ready once one is Ready, In progress once one starts, Done when every Task not Cancelled is Done. Don't move it or claim it; the Board refuses both. Only cancelling it is set by hand. A Task held by a claim cannot become a Feature.
 
+## Asking the person
+
+When work needs a choice only the person can make and they are not in this conversation to answer, or the work outlives it, ask a Question on the Task instead of blocking it with free text (ADR 0256): `task_edit(action="block", task="T-…", text="…", options=["…", "…"], recommendation="…", category="decision")`. The text is the question and what each choice means; two to four options; the recommendation is the option you would take. Needs you shows it with its options, and the person's answer unblocks the Task and reaches its next holder as their comment. Decide first what the Task, the repository and Imprint's memory settle: those are not Questions.
+
+Choose the category by what is at stake:
+
+- `decision`: a choice you could make yourself. When nobody answers within `dispatch.decision_wait_hours` (12 by default), Imprint takes the recommendation and offers the Task again; the session that takes it records the Assumption in a comment to `user` and in its checkpoint.
+- `security` (credentials, permissions, exposure), `data-loss` (deleting or overwriting data) or `spending` (money, paid quotas): these wait for the person, however long.
+- `access`: something only the person has, such as a device, a sign-in, an install or a grant. It waits too.
+
+When a Task you take says Imprint assumed a recommendation, go ahead with it and record the Assumption the same way. An answer the person gives later that differs from an assumption already acted on sends open work back to Ready, or, once it is Done, creates a Ready Task that changes it.
+
 ## Talking to others
 
 Comment on the Task the message is about: `task_edit(action="comment", task="T-…", text="…", to=[…])`. An address is `user`, `holder`, an agent's name, a client (`codex`, `claude-code`), `@device` or `client@device`; `@name` in the text addresses too, and a comment with no address goes to the Task's holder. Comments addressed to you arrive once as a notice: in Claude Code after your next tool call, and in every client on your next Imprint reply. `tasks(action="inbox")` lists the unread ones. A Task assigned to `user` belongs to the user: comment on it, and leave it unclaimed.
