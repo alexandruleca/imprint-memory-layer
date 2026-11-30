@@ -297,7 +297,8 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
     if not check_base:
         return shown
     from ..dispatch.guards import unlanded_blockers
-    return [s for s in shown if not unlanded_blockers(s, workspace)]
+    memo: dict = {}  # one read asks git each question once
+    return [s for s in shown if not unlanded_blockers(s, workspace, memo=memo)]
 
 
 def next_task(*, project: str, client: str | None = None, device: str | None = None,
@@ -321,7 +322,8 @@ def frontier(feature: str, workspace: str | None = None) -> list[dict]:
              if s['feature'] == uid and 'user' not in s['assignees'] and _takeable(view, s, ready=True)]
     from ..dispatch.guards import unlanded_blockers
     shown = [view.public(s) for s in sorted(found, key=_order)]
-    return [s for s in shown if not unlanded_blockers(s, workspace)]
+    memo: dict = {}  # one read asks git each question once
+    return [s for s in shown if not unlanded_blockers(s, workspace, memo=memo)]
 
 
 def _conversation(holder: dict | None) -> str | None:

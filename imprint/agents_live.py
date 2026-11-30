@@ -475,8 +475,11 @@ def _calls(session_ids: list[str]) -> dict[str, float]:
     return {row['session_id']: row['at'] for row in rows}
 
 
-def live(now: float | None = None) -> dict:
-    """This device's running agents, paired devices' Board holders, counts and today's tokens."""
+def live(now: float | None = None, *, tokens: bool = True) -> dict:
+    """This device's running agents, paired devices' Board holders, counts and today's tokens.
+    Without ``tokens`` (who waits for the person, for Needs you and the orb)
+    sessions that ended today are left out: their transcripts are found and
+    read only to count today's tokens, which then stay empty."""
     now = now if now is not None else time.time()
     from .tasks import actors
     from .tasks.sessions import conversation_id
@@ -495,6 +498,8 @@ def live(now: float | None = None) -> dict:
     for cache in (_found, _looked):
         for key in [k for k in cache if k not in ids]:
             del cache[key]
+    if not tokens:
+        sessions = [s for s in sessions if s['connected']]
     if len(_firsts) > 5000:
         _firsts.clear()
     calls = _calls([s['id'] for s in sessions])
@@ -519,7 +524,7 @@ def live(now: float | None = None) -> dict:
         client = _client(session.get('client'))
         path = paths.get(session['id'])
         state = live_transcripts.read(path, _reader(client)) if path else None
-        if state is not None and client not in TOKENLESS:
+        if state is not None and tokens and client not in TOKENLESS:
             totals = day_tokens.setdefault(client, {'new_input': 0, 'cached_input': 0, 'output': 0})
             for key, value in state.day_tokens(today).items():
                 totals[key] += value
@@ -575,11 +580,12 @@ def live(now: float | None = None) -> dict:
             'today': [{'client': client, **totals} for client, totals in sorted(day_tokens.items())]}
 
 
-def waiting(now: float | None = None) -> dict:
+def waiting(now: float | None = None, *, report: dict | None = None) -> dict:
     """The agents waiting for you, by Live's rules: ``{count, agents}``,
     each with its name, client, project, Task and since when (ADR 0232);
-    those that need your answer first, with what they ask (ADR 0246)."""
-    report = live(now)
+    those that need your answer first, with what they ask (ADR 0246).
+    ``report``: Live's report when the caller has just read it."""
+    report = live(now, tokens=False) if report is None else report
     found = [{'id': a['id'], 'name': a['name'], 'client': a['client'], 'project': a['project'],
               'task': {'id': a['task']['id'], 'title': a['task']['title']} if a['task'] else None,
               'since': a['activity']['since'], 'question': a.get('question'),

@@ -114,14 +114,7 @@ def _task_rows(workspace: str) -> list[dict]:
             found.append(_row('stale', _versioned('stale', state, claimed), state['id'], state['title'],
                               'Stale, and its last commit is on another device: push it, or take it over there.',
                               state['updated_at'], workspace, state.get('project')))
-    for state in open_states:
-        if state.get('kind') == 'feature':
-            continue
-        for blocker in guards.unlanded_blockers(state, workspace):
-            key = _versioned(f'blocker:{blocker}', state)
-            found.append(_row('blocker', key, state['id'], state['title'],
-                              f"Waiting for {blocker}'s work to reach this Task's base.",
-                              state['updated_at'], workspace, state.get('project')))
+    found += _blocker_rows(workspace, open_states, {s['id']: s for s in states})
     found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
     limit = guards.limit('dispatch.failure_limit')
     if limit > 0 and not store.roles(workspace) and guards.failures_in_a_row() >= limit:
@@ -130,6 +123,33 @@ def _task_rows(workspace: str) -> list[dict]:
         found.append(_row('dispatcher', f'dispatcher:{workspace}:{at or 0:.3f}', None, "This device's Dispatcher",
                           f'It switched itself off after {limit} Dispatched sessions failed in a row: see why on '
                           'their Tasks, then tick its roles again on the Board.', at, workspace))
+    return found
+
+
+def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict]) -> list[dict]:
+    """Done Blockers whose work has not reached their Task's base (ADR
+    0254). git runs on the device's projects: once per folder, base and
+    commit for the whole list, never over the network, and not for a row
+    the person dismissed, which stays hidden until its reason starts again
+    (ADR 0265)."""
+    from .dispatch import guards
+    candidates = []
+    for state in open_states:
+        if state.get('kind') == 'feature':
+            continue
+        commits = guards.blocker_commits(state, workspace, known)
+        if commits:
+            candidates.append((state, commits, {blocker: _versioned(f'blocker:{blocker}', state) for blocker in commits}))
+    keys = [f'{DISMISSED}{key}' for _, _, keyed in candidates for key in keyed.values()]
+    shown = set(tasks.unseen('user', keys, workspace=workspace)) if keys else set()
+    memo: dict = {}
+    found = []
+    for state, commits, keyed in candidates:
+        asked = {blocker: commit for blocker, commit in commits.items() if f'{DISMISSED}{keyed[blocker]}' in shown}
+        for blocker in guards.unlanded_blockers(state, workspace, memo=memo, commits=asked):
+            found.append(_row('blocker', keyed[blocker], state['id'], state['title'],
+                              f"Waiting for {blocker}'s work to reach this Task's base.",
+                              state['updated_at'], workspace, state.get('project')))
     return found
 
 
@@ -181,12 +201,14 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
     return found
 
 
-def _answers(workspace: str) -> list[dict]:
+def _answers(workspace: str, report: dict | None = None) -> list[dict]:
     """Agents on this device waiting for the person's answer, from the
-    Agents page's live state when it reports them (``needs_answer``)."""
+    Agents page's live state when it reports them (``needs_answer``):
+    ``report`` when the caller has it, else Live's running sessions alone,
+    without the transcripts of ended ones, read only for today's tokens."""
     try:
         from . import agents_live
-        report = agents_live.live()
+        report = agents_live.live(tokens=False) if report is None else report
     except Exception as error:  # The list must not fail because a transcript could not be read.
         print(f'[imprint] needs-you could not read the live agents: {error}', file=sys.stderr, flush=True)
         return []
@@ -216,12 +238,13 @@ def _answers(workspace: str) -> list[dict]:
     return found
 
 
-def rows(workspace: str | None = None) -> dict:
+def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     """Everything waiting for the person, newest first: comments from every
-    workspace, the rest from the workspace on show."""
+    workspace, the rest from the workspace on show. ``live``: Live's report
+    when the caller has just read it (``agents_live.live``)."""
     active = workspace or config.get_active_workspace()
     workspaces = [active, *(w for w in config.get_known_workspaces() if w != active)]
-    found = [*_comments(workspaces), *_task_rows(active), *_answers(active)]
+    found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live)]
     dismissed = set(_dismissed([r for r in found if r['kind'] != 'comment'], active))
     found = [r for r in found if r['id'] not in dismissed]
     found.sort(key=lambda r: -(r['since'] or 0))
