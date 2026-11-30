@@ -1566,7 +1566,8 @@ async def api_agent_prompt_answer(prompt_id: str, request: Request):
     always (Claude Code's suggestion), deny with a reason, or a question's
     options and typed answers. Its hook gives it to Claude Code; the reply
     says whether the hook took it (``delivered``) or will on its next look
-    (``sent``)."""
+    (``sent``); 409 when the terminal answered first, even while this
+    answer was being written."""
     from . import config, permission_prompts
     try:
         body = await request.json()
