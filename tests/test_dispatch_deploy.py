@@ -5,7 +5,7 @@ import subprocess
 from unittest.mock import patch
 
 from imprint import config_schema, needs_you, tasks
-from imprint.dispatch import deploy, dispatched, git, guards, status, store
+from imprint.dispatch import deploy, dispatched, folders, git, guards, prs, status, store
 from imprint.tasks.actors import SYSTEM
 
 from test_dispatch_loop import LoopCase
@@ -21,6 +21,8 @@ class DeployCase(LoopCase):
 
     def setUp(self):
         super().setUp()
+        deploy.reset()
+        self.addCleanup(deploy.reset)
         guards._fetched.clear()
         self.addCleanup(guards._fetched.clear)
         self.bare = self.root / 'remote.git'
@@ -72,6 +74,60 @@ class CandidateTests(DeployCase):
         status.set_roles('default', {'review'})
         self.assertIsNone(self.dispatcher.deploy())
         self.assertEqual(self.notes('deployed'), [])
+
+    def test_a_lasting_refusal_is_not_tried_again_until_the_task_changes(self):
+        self.passed()
+        with patch.object(guards, 'recorded_base', return_value='task/x1234-earlier-work'):
+            self.assertIsNone(self.dispatcher.deploy())
+            self.assertEqual(deploy.candidates('default'), [])  # held: not passed to deploy again
+            self.assertIsNone(self.dispatcher.deploy())
+        said = [e for e in tasks.history(self.task) if deploy.TASK_BASE in e['data'].get('text', '')]
+        self.assertEqual(len(said), 1)
+        tasks.comment(self.task, 'Please try again', actor=tasks.USER)
+        with patch.object(guards, 'recorded_base', return_value='task/x1234-earlier-work'):
+            self.assertEqual([s['id'] for s in deploy.candidates('default')], [self.task])
+
+    def test_listing_the_default_branch_clears_its_refusal_hold(self):
+        _git(self.repo, 'checkout', '-q', '-b', 'main', '--track', 'origin/main')
+        self.task = tasks.create('Work from main', project='shop', status='ready', acceptance=['ok'])['id']
+        self.passed()
+        self.assertIsNone(self.dispatcher.deploy())
+        self.assertEqual(deploy.candidates('default'), [])  # held while main is not listed
+        config_schema.set_value('dispatch.deploy_branches', 'main')
+        self.assertEqual([s['id'] for s in deploy.candidates('default')], [self.task])
+
+    def test_pull_request_lookups_resolve_each_project_once_and_settle(self):
+        # Two Done Tasks with no Dispatched review: only the Shepherd's PR path looks them up.
+        first = tasks.create('First done', project='shop', status='ready', acceptance=['ok'])['id']
+        second = tasks.create('Second done', project='shop', status='ready', acceptance=['ok'])['id']
+        for task in (first, second):
+            with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+                self.assertEqual(dispatched.run(task)['outcome'], 'review')
+            tasks.move(task, 'done', actor=tasks.USER)
+        # Drop the suite's review-passed Task so candidates is PR-only.
+        tasks.move(self.task, 'cancelled', actor=tasks.USER)
+        resolves = []
+        real_resolve = folders.resolve
+
+        def counting(project, workspace=None):
+            resolves.append(project)
+            return real_resolve(project, workspace)
+
+        with patch.object(folders, 'resolve', side_effect=counting), \
+                patch.object(prs, 'pull_request', return_value=None) as asked:
+            self.assertEqual(deploy.candidates('default', pull_requests=True), [])
+            self.assertEqual(resolves.count('shop'), 1)  # one folder+remote resolve for both Tasks
+            self.assertEqual(asked.call_count, 2)  # each Task's branch asked once
+            resolves.clear()
+            asked.reset_mock()
+            deploy.candidates('default', pull_requests=True)
+            self.assertEqual(resolves, [])  # settled (none): no git again
+            self.assertEqual(asked.call_count, 0)
+        tasks.comment(first, 'Look again', actor=tasks.USER)
+        with patch.object(folders, 'resolve', side_effect=counting), \
+                patch.object(prs, 'pull_request', return_value=None) as asked:
+            deploy.candidates('default', pull_requests=True)
+            self.assertEqual(asked.call_count, 1)  # only the Task that changed
 
 
 class DeployTests(DeployCase):
