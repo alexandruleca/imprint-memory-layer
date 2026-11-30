@@ -24,7 +24,7 @@ The Task is finished when it is in Review and its last checkpoint accounts for e
 
 ## Dispatched sessions
 
-If your prompt says you are a Dispatched session, Imprint's Dispatcher started you for one Task: follow the `imprint-dispatch` skill, which your prompt carries, rather than this one. Tasks a Dispatched session creates start in Backlog.
+If your prompt says you are a Dispatched session, Imprint's Dispatcher started you for one Task: follow the `imprint-dispatch` skill, which your prompt carries, rather than this one. A Task a Dispatched session creates while working on the person's Task can start in Ready, and the Dispatcher works it; what a session on such a follow-up creates waits for the person (ADR 0259).
 
 ## Taking work unasked
 

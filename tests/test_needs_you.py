@@ -68,14 +68,18 @@ class ReasonTests(NeedsYouCase):
         tasks.announce_dispatching('other', 'bedrock', True, workspace='default')  # an earlier release: on
         self.assertEqual(self.rows('review'), [])
 
-    def test_a_task_dispatched_work_fed_waits_for_the_persons_move(self):
-        dispatched.run(self.task)
-        record = self.recorded()
-        agent = tasks.agent('conversation:' + record['argv'][record['argv'].index('--session-id') + 1],
-                            client='claude-code')
-        made = tasks.create('Found while working', project='shop', acceptance=['ok'], status='ready', actor=agent)['id']
-        grouping = tasks.create('Grouped while working', project='shop', kind='feature', actor=agent)['id']
-        self.assertIn(made, [r['task'] for r in self.rows('fed')])
+    def test_a_follow_up_of_a_follow_up_waits_for_the_persons_move(self):
+        from test_dispatch_generations import dispatched_on
+        first = dispatched_on(self.task)
+        follow_up = tasks.create('Found while working', project='shop', acceptance=['ok'], status='ready',
+                                 actor=first)['id']
+        self.assertNotIn(follow_up, [r['task'] for r in self.rows('fed')])  # Generation 1: the Dispatcher takes it
+        second = dispatched_on(follow_up)
+        made = tasks.create('Found by the follow-up', project='shop', acceptance=['ok'], status='ready',
+                            actor=second)['id']
+        grouping = tasks.create('Grouped by the follow-up', project='shop', kind='feature', actor=second)['id']
+        [row] = [r for r in self.rows('fed') if r['task'] == made]
+        self.assertIn('until you move or edit it', row['reason'])
         self.assertNotIn(grouping, [r['task'] for r in self.rows('fed')])  # a Feature is never moved by the person
         tasks.move(made, 'backlog', actor=tasks.USER)
         self.assertNotIn(made, [r['task'] for r in self.rows('fed')])

@@ -171,6 +171,7 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
         {feature && task.tasks.length > 0 && <FeatureProgress task={task} />}
         <HolderPanel task={task} now={now} simple={simple} onRelease={() => act("release", {}, "Claim released")}
           onBack={() => act("move", { status: task.acceptance.length ? "ready" : "backlog" }, task.acceptance.length ? "Back in Ready" : "Back in Backlog")} />
+        <GenerationPanel task={task} />
         <BlockedPanel task={task} refs={refs} onBlock={(reason) => act("block", { reason })} onUnblock={() => act("unblock")} />
 
         <RelatedTasks task={task} related={related} known={known} onOpen={onOpenTask}
@@ -380,6 +381,29 @@ function HolderPanel({ task, now, simple, onRelease, onBack }: {
       {task.stalling && <span className="basis-full text-xs text-amber-800 dark:text-amber-200">Stalling: no progress for a while. The agent has been told; its claim is released if this goes on.</span>}
       <Button variant="outline" size="xs" className="ml-auto" onClick={onRelease}><UserMinus aria-hidden /> Release</Button>
     </div>
+  );
+}
+
+/** How far the Task is from your own work, when a Dispatched session made or moved it (ADR 0259). */
+function GenerationPanel({ task }: { task: BoardTask }) {
+  const generation = task.generation ?? 0;
+  if (generation <= 0) return null;
+  if (generation >= 2) {
+    return (
+      <Alert data-testid="task-generation" className="border-amber-500/40 bg-amber-500/10">
+        <AlertTitle>Generation {generation}: waits for you</AlertTitle>
+        <AlertDescription>
+          A Dispatched session working on a follow-up made or moved it, so no Dispatcher takes it. Move or edit it to let
+          them; it is then your own work.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <p data-testid="task-generation" className="rounded-lg border border-border p-3 text-xs text-muted-foreground">
+      <span className="font-medium text-foreground">Generation {generation}</span>: a follow-up a Dispatched session made or
+      moved while working on your Task. The Dispatcher works it; what its sessions make waits for you.
+    </p>
   );
 }
 

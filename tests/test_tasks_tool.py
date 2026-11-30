@@ -27,6 +27,8 @@ class TasksToolTests(unittest.TestCase):
                                                      'project': '/home/u/code/imprint'})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Run from a Dispatched session, the tests' agents are not one: its Tasks would start in Backlog (ADR 0259).
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)  # patch.dict puts it back
 
     def call(self, *calls, client='claude-code'):
         from fastmcp import Client

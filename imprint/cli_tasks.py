@@ -289,7 +289,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         _print(states, as_json, tasks_tool.list_text(states))
         return
     if command == 'show':
-        state = tasks.get(args.task, workspace=workspace)
+        state = {**tasks.get(args.task, workspace=workspace), 'generation': tasks.generation(args.task, workspace=workspace)}
         _print(state, as_json, tasks_tool.detail(state))
         return
     if command == 'history':

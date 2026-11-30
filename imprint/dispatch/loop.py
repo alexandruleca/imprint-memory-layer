@@ -75,7 +75,7 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     of a Feature the person lets it work (ADR 0258), open to one of the
     clients allowed where its project lives
     (``choices`` instead, when given), as the workspace's autonomy allows,
-    and not fed by dispatched work (ADR 0227)."""
+    and not a follow-up of a follow-up waiting for the person (ADR 0259)."""
     device = tasks.device_name()
     known: dict = {}
     found, seen = [], set()
@@ -88,7 +88,7 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
         return []
     # Stale Tasks before Ready ones (ADR 0220), each in the Board's order across the clients' lists.
     found.sort(key=lambda state: (not state['stale'], board_order(state)))
-    dispatched = tasks.dispatched_sessions(workspace)
+    generations = tasks.generations(workspace)
     busy = _under_way(workspace)
     chosen = []
     for state in found:
@@ -96,7 +96,7 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
             continue
         here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
         client = clients.for_task(state, here, device, workspace=workspace, place=place)
-        if client and not guards.fed_by_dispatched(state['id'], workspace, dispatched):
+        if client and not guards.waits_for_person(state['id'], generations):
             chosen.append({**state, 'client': client, 'role': 'work'})
     return chosen
 
@@ -110,15 +110,16 @@ def _switched_on_features(workspace: str) -> set[str]:
 def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     """Tasks in Review the Dispatcher would review (ADR 0221), in the
     Board's order, each with its reviewer's ``client``: standalone or of a
-    Feature the person lets it work (ADR 0258), not the person's, not held, not Blocked or waiting on another Task, not for
-    another device, not fed by dispatched work (ADR 0227), with no session
-    of its own still running here, as autonomy allows."""
+    Feature the person lets it work (ADR 0258), not the person's, not held,
+    not Blocked or waiting on another Task, not for another device, not a
+    follow-up of a follow-up waiting for the person (ADR 0259), with no
+    session of its own still running here, as autonomy allows."""
     if tasks.autonomy(workspace) == 'off':
         return []
     device = tasks.device_name()
     known: dict = {}
     found = []
-    dispatched = tasks.dispatched_sessions(workspace)
+    generations = tasks.generations(workspace)
     busy = _under_way(workspace)
     switched_on = _switched_on_features(workspace)
     for state in tasks.listing(status='review', workspace=workspace):
@@ -128,8 +129,8 @@ def reviews(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
             continue  # a Feature's Task is reviewed while the person lets the Dispatcher work it (ADR 0258)
         if state.get('blocked') or state.get('open_blockers') or state['id'] in busy:
             continue
-        if guards.fed_by_dispatched(state['id'], workspace, dispatched):
-            continue  # dispatched work that put itself in Review (ADR 0227)
+        if guards.waits_for_person(state['id'], generations):
+            continue  # a follow-up's follow-up, even one put straight in Review (ADRs 0227, 0259)
         devices = [a for a in state['assignees'] if '@' in a]
         if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
             continue
