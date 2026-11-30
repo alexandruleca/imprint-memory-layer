@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,11 @@ from pathlib import Path
 
 ENTRY = Path(__file__).resolve().parents[1] / 'imprint' / 'hook_entry.py'
 
+
+
+def time_now():
+    import time
+    return time.time()
 
 class HookTests(unittest.TestCase):
     def run_hook(self, action, data_dir, payload):
@@ -138,7 +144,7 @@ class HookTests(unittest.TestCase):
         options = learner.call_args.kwargs
         for stream in ('stdin', 'stdout', 'stderr'):
             self.assertEqual(options[stream], subprocess.DEVNULL)
-        # The workspace goes on; a Dispatched run's marker does not, or its stop would end the learner (ADR 0237).
+        # The workspace goes on; a Dispatched run's marker does not, or its stop would end the learner (ADR 0247).
         self.assertEqual(options['env']['IMPRINT_WORKSPACE'], 'work')
         self.assertNotIn('IMPRINT_DISPATCH_RUN', options['env'])
         if sys.platform == 'win32':
@@ -147,3 +153,147 @@ class HookTests(unittest.TestCase):
             self.assertTrue(options['start_new_session'])
         learner.return_value.wait.assert_not_called()
         self.assertEqual(json.loads(stdout.getvalue()), {})
+
+    # Cursor (ADR 0236): its payloads name no cwd, and it runs Claude Code's
+    # hooks beside its own, so Imprint's hook for one event can run twice.
+
+    def cursor_payload(self, event, **over):
+        return {'conversation_id': 'c1', 'session_id': 'c1', 'generation_id': 'g1', 'hook_event_name': event,
+                'cursor_version': '2026.11.22-e9042b2', 'workspace_roots': [], 'transcript_path': None, **over}
+
+    def test_cursors_first_workspace_root_stands_for_the_sessions_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'shop').mkdir()
+            (root / 'shop' / 'package.json').write_text('{"name": "shop"}')
+            payload = self.cursor_payload('sessionStart', workspace_roots=[str(root / 'shop'), str(root)])
+            context = json.loads(self.run_hook('session-start', root / 'data', payload).stdout)
+            unnamed = json.loads(self.run_hook('session-start', root / 'data', self.cursor_payload('sessionStart', session_id='c2',
+                                                                                             conversation_id='c2')).stdout)
+        text = context['hookSpecificOutput']['additionalContext']
+        self.assertIn('workspace', text)
+        self.assertNotEqual(text, unnamed['hookSpecificOutput']['additionalContext'])
+
+    def test_one_of_imprints_hooks_answers_each_cursor_event(self):
+        with tempfile.TemporaryDirectory() as directory:
+            start = self.cursor_payload('sessionStart')
+            first, second = (json.loads(self.run_hook('session-start', directory, start).stdout) for _ in range(2))
+            self.assertIn('additionalContext', first['hookSpecificOutput'])
+            self.assertEqual(second, {})
+            # Another session, and a later turn of the same one, are answered.
+            other = json.loads(self.run_hook('session-start', directory, {**start, 'session_id': 'c2'}).stdout)
+            self.assertIn('hookSpecificOutput', other)
+            compact = self.cursor_payload('preCompact', generation_id='g2')
+            answers = [json.loads(self.run_hook(action, directory, compact).stdout) for action in ('pre-compact', 'cursor-pre-compact')]
+            self.assertEqual(answers, [{'user_message': 'Save durable decisions and findings with Imprint before compaction.'}, {}])
+            # Claude Code's own payloads are answered every time.
+            claude = {'hook_event_name': 'PreCompact', 'session_id': 'c1'}
+            for _ in range(2):
+                self.assertIn('systemMessage', json.loads(self.run_hook('pre-compact', directory, claude).stdout))
+            self.assertEqual(len(list((Path(directory) / '.sessions' / 'once').iterdir())), 3)
+
+    def test_a_cursor_events_claim_holds_across_a_minute_boundary(self):
+        # Copies of one event either side of a minute are one occurrence; the
+        # same event over a minute later is another, so a resumed session,
+        # whose sessionStart repeats its generation id, is told again.
+        from unittest.mock import patch
+        from imprint import hook_entry
+        start = self.cursor_payload('sessionStart', generation_id='c1')
+        minute = 1_800_000_000  # a multiple of 60
+        with tempfile.TemporaryDirectory() as directory:
+            def first(at):
+                with patch.object(hook_entry.time, 'time', return_value=at):
+                    return hook_entry.first_hook(start, directory)
+            answers = [first(minute + offset) for offset in (-0.1, 0.1, 59.8, 60.9, 61.0, 120.8)]
+            self.assertEqual(answers, [True, False, False, True, False, False])
+            self.assertEqual(len(list((Path(directory) / '.sessions' / 'once').iterdir())), 1)
+
+    def test_one_hook_takes_over_an_earlier_occurrences_claim(self):
+        # Both copies of a repeated event find the earlier claim old. They
+        # decide one at a time, under the claims' lock: one renews it and acts.
+        import threading
+        from unittest.mock import patch
+        from imprint import hook_entry
+        start = self.cursor_payload('sessionStart', generation_id='c1')
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(hook_entry.time, 'time', return_value=time_now() - 3600):
+                self.assertTrue(hook_entry.first_hook(start, directory))  # an hour-old occurrence
+            claims = Path(directory) / '.sessions' / 'once'
+            answers = []
+            copies = [threading.Thread(target=lambda: answers.append(hook_entry.first_hook(start, directory)))
+                      for _ in range(2)]
+            with hook_entry._claims_locked(claims):  # both copies arrive while the lock is held
+                for copy in copies:
+                    copy.start()
+            for copy in copies:
+                copy.join(timeout=30)
+            self.assertEqual(sorted(answers), [False, True])
+            self.assertEqual(len(list(claims.iterdir())), 1)
+
+    def test_a_sweep_never_removes_a_claim_renewed_while_it_ran(self):
+        # T-qhy1a review: another session's sessionStart sweeps a day-old claim.
+        # Between its age check and its delete, the first copy of that claim's
+        # own event arrives. It waits for the sweep, so its renewed claim is not
+        # deleted, and the second copy stays silent.
+        import threading
+        from unittest.mock import patch
+        from imprint import hook_entry
+        resumed = self.cursor_payload('sessionStart', generation_id='c1')
+        other = self.cursor_payload('sessionStart', session_id='c2', conversation_id='c2', generation_id='c2')
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(hook_entry.time, 'time', return_value=time_now() - 2 * 86400):
+                self.assertTrue(hook_entry.first_hook(resumed, directory))
+            claims = Path(directory) / '.sessions' / 'once'
+            (old,) = claims.iterdir()
+            paused, go, unlink = threading.Event(), threading.Event(), Path.unlink
+
+            def slow_unlink(path, *args, **kwargs):
+                if path == old and not paused.is_set():
+                    paused.set()  # the sweep has found it old and is about to delete it
+                    go.wait(timeout=10)
+                return unlink(path, *args, **kwargs)
+            answers = {}
+            with patch.object(Path, 'unlink', autospec=True, side_effect=slow_unlink):
+                sweep = threading.Thread(target=lambda: answers.setdefault('other', hook_entry.first_hook(other, directory)))
+                sweep.start()
+                self.assertTrue(paused.wait(timeout=10))
+                first = threading.Thread(target=lambda: answers.setdefault('first', hook_entry.first_hook(resumed, directory)))
+                first.start()
+                first.join(timeout=0.5)
+                self.assertTrue(first.is_alive())  # waiting for the sweep to finish
+                go.set()
+                sweep.join(timeout=30)
+                first.join(timeout=30)
+            answers['second'] = hook_entry.first_hook(resumed, directory)
+            self.assertEqual(answers, {'other': True, 'first': True, 'second': False})
+            self.assertEqual(len(list(claims.iterdir())), 2)
+
+    def test_a_cursor_stop_learns_its_transcript_once(self):
+        from unittest.mock import patch
+        from imprint import hook_entry
+        with tempfile.TemporaryDirectory() as directory:
+            transcript = str(Path(directory) / 'agent-transcripts' / 'c1' / 'c1.jsonl')
+            payload = self.cursor_payload('stop', workspace_roots=[directory], transcript_path=transcript, status='completed')
+            for event, starts in (('stop', 1), ('stop', 0), ('sessionEnd', 1)):
+                with patch.object(hook_entry.sys, 'argv', ['hook_entry.py', 'stop', directory]), \
+                        patch.object(hook_entry.sys, 'stdin', io.StringIO(json.dumps({**payload, 'hook_event_name': event}))), \
+                        patch.object(hook_entry.sys, 'stdout', io.StringIO()) as stdout, \
+                        patch.dict(hook_entry.os.environ), \
+                        patch.object(hook_entry, 'remember_transcript'), \
+                        patch.object(hook_entry.subprocess, 'Popen') as learner:
+                    self.assertEqual(hook_entry.main(), 0)
+                self.assertEqual(json.loads(stdout.getvalue()), {})
+                self.assertEqual(learner.call_count, starts, event)
+                if starts:
+                    self.assertEqual(learner.call_args.args[0][1:], ['-m', 'imprint.session_learn', transcript])
+
+    def test_a_payload_after_byte_order_marks_is_read(self):
+        # Cursor on Windows sends one, or two on some computers (ADR 0236).
+        import hashlib
+        for marks, session in ((1, 'c1'), (2, 'c2')):
+            with tempfile.TemporaryDirectory() as directory:
+                payload = self.cursor_payload('postToolUse', session_id=session)
+                result = subprocess.run([sys.executable, str(ENTRY), 'post-search', directory],
+                                        input=('\ufeff' * marks + json.dumps(payload)).encode('utf-8'), capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((Path(directory) / '.sessions' / hashlib.sha256(session.encode()).hexdigest()).exists(), marks)

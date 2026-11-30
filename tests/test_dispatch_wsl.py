@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from imprint import tasks, workspace_policy
@@ -36,6 +37,26 @@ class WslCommandTests(DispatchCase):
                               'CURSOR_CONFIG_DIR': '/mnt/c/data/dispatch/r.client'}, carry=('CURSOR_CONFIG_DIR',))
         self.assertEqual(env['WSLENV'], 'IMPRINT_WORKSPACE:IMPRINT_DISPATCH_RUN:CURSOR_CONFIG_DIR')
 
+    def test_a_codex_in_a_distribution_is_asked_in_the_worktree_it_starts_in(self):
+        """``wsl.exe`` starts the client with ``--cd`` its worktree; the probe
+        and ``codex features list`` go there too, not to the folder Windows
+        gives a call without one (ADR 0260)."""
+        worktree = '/home/me/.imprint/worktrees/shop/T-1'
+        seen = []
+
+        def run(argv, **options):
+            seen.append(argv)
+            at = argv.index('--exec') + 1
+            answer = '@probe\n/usr/bin/codex\n7f454c46\n@end\n' if argv[at] == 'sh' else \
+                'network_proxy                experimental       false\n'
+            return subprocess.CompletedProcess(argv, 0, answer.encode(), b'')
+        with patch.object(wsl.subprocess, 'run', side_effect=run):
+            self.assertEqual(clients.offers(runners.CODEX, '/usr/bin/codex', DISTRO, worktree), {'loopback': True})
+            wsl.call(DISTRO, ['true'])
+        self.assertEqual([argv[:6] for argv in seen[:2]], [['wsl.exe', '-d', DISTRO, '--cd', worktree, '--exec']] * 2)
+        self.assertEqual([argv[6] for argv in seen[:2]], ['sh', '/usr/bin/codex'])
+        self.assertEqual(seen[2], ['wsl.exe', '-d', DISTRO, '--exec', 'true'])  # a call without a folder, as before
+
     def test_a_worktree_goes_under_the_distributions_home(self):
         with patch.object(wsl, 'home', return_value='/home/me'):
             self.assertEqual(worktrees.location(FOLDER, 'T-1'), '/home/me/.imprint/worktrees/shop/T-1')
@@ -53,7 +74,7 @@ class WslMarkedTests(DispatchCase):
     @unittest.skipUnless(sys.platform.startswith('linux'), "runs the distribution's script with this system's sh and /proc")
     def test_stopping_inside_the_distribution_ends_what_carries_the_runs_marker(self):
         """Cursor CLI runs its shell commands in sessions of their own, which
-        outlive the client's group; the run's marker finds them (ADR 0237)."""
+        outlive the client's group; the run's marker finds them (ADR 0247)."""
         from test_dispatch_run import end
         child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], start_new_session=True,
                                  env={**os.environ, 'IMPRINT_DISPATCH_RUN': 'runmark1'})
@@ -93,49 +114,46 @@ class WslClientTests(DispatchCase):
 
     def test_a_linux_path_setting_names_the_client_in_the_distribution(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': '/opt/claude'}), \
-             patch.object(wsl, 'is_file', return_value=True):
+             patch.object(wsl, 'is_program', return_value=True):
             self.assertEqual(clients.binary(runners.CLAUDE_CODE, DISTRO), '/opt/claude')
 
-    def test_a_setting_naming_a_link_is_checked_inside_the_distribution(self):
-        # Windows reads a link on the \\wsl.localhost share as no file, and
-        # Cursor CLI's installer makes ~/.local/bin/agent one (T-gep6e).
-        asked = []
+    def test_a_set_path_that_is_missing_there_says_so(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': '/opt/claude'}), \
+             patch.object(wsl, 'is_program', return_value=False):
+            self.assertIsNone(clients.binary(runners.CLAUDE_CODE, DISTRO))
+            found = clients.detect(runners.CLAUDE_CODE, DISTRO)
+        self.assertEqual(found['reason'], f'dispatch.claude_code.command names /opt/claude, which is not a program in {DISTRO}')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': r'C:\tools\claude.exe'}), \
+             patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]):
+            found = clients.detect(runners.CLAUDE_CODE, DISTRO)
+        self.assertIn('not installed: no claude on PATH or in VS Code, and dispatch.claude_code.command', found['reason'])
+        self.assertIn('is no Linux path', found['reason'])
 
-        def call(distro, argv, timeout=30):
-            asked.append((distro, argv))
-            return 0, '', ''
-        with patch.object(wsl, 'call', side_effect=call), \
-             patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}):
-            self.assertEqual(clients.binary(runners.CURSOR, DISTRO), '/home/me/.local/bin/agent')
-        [(distro, argv)] = asked
-        self.assertEqual(distro, DISTRO)
-        self.assertEqual(argv[-1], '/home/me/.local/bin/agent')
-        with patch.object(wsl, 'call', return_value=(1, '', '')), \
-             patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}):
-            self.assertIsNone(clients.binary(runners.CURSOR, DISTRO))
-
-    @unittest.skipIf(sys.platform == 'win32', 'runs the check with this system\'s sh, as the distribution does')
-    def test_the_check_follows_a_link_to_a_program_and_refuses_the_rest(self):
-        import shutil
+    @unittest.skipIf(sys.platform == 'win32', 'runs the check with a POSIX shell, as the distribution does')
+    def test_a_set_path_is_checked_inside_the_distribution_following_its_links(self):
+        """Cursor's installer puts a link to an absolute Linux path on PATH,
+        which the \\\\wsl.localhost share cannot follow: the check runs there."""
         import tempfile
-        from pathlib import Path
         root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root, True)
-        program = root / 'versions' / 'cursor-agent'
-        program.parent.mkdir()
-        program.write_text('#!/bin/sh\n')
-        program.chmod(0o755)
-        (root / 'agent').symlink_to(program)
-        (root / 'plain').write_text('')
+        self.addCleanup(lambda: __import__('shutil').rmtree(root, ignore_errors=True))
+        target = root / 'versions' / 'cursor-agent'
+        target.parent.mkdir()
+        target.write_text('#!/bin/sh\n')
+        target.chmod(0o755)
+        link = root / 'agent'
+        link.symlink_to(target)  # absolute, as Cursor's installer makes it
+        plain = root / 'notes.txt'
+        plain.write_text('')
 
-        def here(distro, argv, timeout=30):
-            done = subprocess.run(argv, capture_output=True, check=False)
-            return done.returncode, '', ''
-        with patch.object(wsl, 'call', side_effect=here):
-            self.assertTrue(wsl.is_file(DISTRO, str(root / 'agent')))
-            self.assertFalse(wsl.is_file(DISTRO, str(root / 'plain')))  # not executable
-            self.assertFalse(wsl.is_file(DISTRO, str(root / 'versions')))  # a folder
-            self.assertFalse(wsl.is_file(DISTRO, str(root / 'missing')))
+        def call(distro, argv, timeout=30, cwd=None):
+            done = subprocess.run(argv, capture_output=True, text=True, check=False)
+            return done.returncode, done.stdout, done.stderr
+        with patch.object(wsl, 'call', side_effect=call):
+            self.assertTrue(wsl.is_program(DISTRO, str(link)))
+            self.assertFalse(wsl.is_program(DISTRO, str(plain)))  # not executable
+            self.assertFalse(wsl.is_program(DISTRO, str(root / 'gone')))
+            with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(link)}):
+                self.assertEqual(clients.binary(runners.CURSOR, DISTRO), str(link))
 
     def test_imprint_is_connected_when_the_distributions_profile_starts_it(self):
         with patch.object(wsl, 'home', return_value='/home/me'), \
@@ -155,6 +173,50 @@ class WslClientTests(DispatchCase):
         self.assertTrue(found['claude-code']['available'])
         self.assertEqual(found['claude-code']['where'], DISTRO)
         self.assertIn('not installed', found['codex']['reason'])
+
+    def test_clients_without_a_safe_unattended_mode_are_listed_in_a_distribution_too(self):
+        """OpenCode installed inside WSL shows for that distribution, never startable (ADR 0222)."""
+        def fake_run(distro, argv, timeout=30):
+            return '9.9.9' if argv[-1] == '--version' else ''
+        with patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]), \
+             patch.object(wsl, 'run', side_effect=fake_run), \
+             patch.object(wsl, 'find', side_effect=lambda d, n, folders=(): '/home/me/.opencode/bin/opencode'
+                          if n == 'opencode' else None) as looked:
+            found = {c['client']: c for c in clients.detected(refresh=True, where=DISTRO)}
+        self.assertEqual(found['opencode']['where'], DISTRO)
+        self.assertEqual(found['opencode']['binary'], '/home/me/.opencode/bin/opencode')
+        self.assertFalse(found['opencode']['available'])
+        self.assertIn('no safe unattended mode', found['opencode']['reason'])
+        self.assertNotIn('cline', found)  # not installed there: not listed
+        self.assertIn('.opencode/bin', looked.call_args_list[0].args[2])
+        self.assertNotIn('opencode', clients.allowed(where=DISTRO))
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), "runs the distribution's script with this system's sh")
+    def test_a_command_is_found_on_the_login_path_then_in_the_folders_installers_use(self):
+        home = self.root / 'linux-home'
+        for folder, name in (('.opencode/bin', 'opencode'), ('.nvm/versions/node/v22.11.0/bin', 'cline'),
+                             ('.npm-global/bin', 'notrun')):
+            target = home / folder / name
+            target.parent.mkdir(parents=True)
+            target.write_text('#!/bin/sh\n')
+            target.chmod(0o755 if name != 'notrun' else 0o644)
+        on_path = self.root / 'path'
+        on_path.mkdir()
+        (on_path / 'openclaw').write_text('#!/bin/sh\n')
+        (on_path / 'openclaw').chmod(0o755)
+
+        def here(distro, argv, timeout=30):  # wsl.run, on this system, with the distribution's home
+            env = {'HOME': str(home), 'PATH': f'{on_path}:/usr/bin:/bin'}
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, env=env)
+            if done.returncode:
+                raise RuntimeError(done.stderr or f'exit {done.returncode}')
+            return done.stdout
+        with patch.object(wsl, 'run', side_effect=here):
+            self.assertEqual(wsl.find(DISTRO, 'opencode', clients.USER_BINS), f'{home}/.opencode/bin/opencode')
+            self.assertEqual(wsl.find(DISTRO, 'cline', clients.USER_BINS), f'{home}/.nvm/versions/node/v22.11.0/bin/cline')
+            self.assertEqual(wsl.find(DISTRO, 'openclaw', clients.USER_BINS), f'{on_path}/openclaw')
+            self.assertIsNone(wsl.find(DISTRO, 'notrun', clients.USER_BINS))  # not executable
+            self.assertIsNone(wsl.find(DISTRO, 'opencode'))  # not on PATH, and no folders given
 
     def test_the_distributions_in_use_are_read_from_mappings_without_starting_any(self):
         with patch.object(workspace_policy, 'mapped_roots', return_value=[FOLDER['path'], 'C:\\code\\app']), \
@@ -210,7 +272,7 @@ class WslStartTests(DispatchCase):
     def test_cursor_cli_in_a_distribution_reads_its_own_settings_through_the_windows_folder(self):
         """Cursor CLI's run settings are written beside the run's log on this
         runtime and reach the client in the distribution as a Linux path
-        (ADR 0237), built from the person's settings in the distribution."""
+        (ADR 0247), built from the person's settings in the distribution."""
         import json
         worktree = {'path': '/home/me/.imprint/worktrees/shop/T-1', 'cwd': '/home/me/.imprint/worktrees/shop/T-1',
                     'branch': 'task/1-x', 'base': 'dev', 'base_commit': 'a' * 40, 'tip': 'a' * 40, 'fresh': True,

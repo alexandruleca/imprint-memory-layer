@@ -5,7 +5,10 @@ description: The Dispatcher starts a client only through a one-shot mode with an
 
 - Status: Amended
 - Date: 2026-11-27
-- Amended by: [ADR 0237](0237-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) — its "Runners", "Available" and refused flags: a Cursor CLI runner with settings of the run's own, unavailable where its sandbox cannot run; `--approve-mcps` and `--sandbox disabled` refused for every runner
+- Amended by:
+  - [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) — its "Runners", "Available" and refused flags: a Cursor CLI runner with settings of the run's own, unavailable where its sandbox cannot run; `--approve-mcps` and `--sandbox disabled` refused for every runner
+  - [ADR 0261](0261-the-dispatcher-hands-new-work-to-its-clients-in-turn.md) — its default client: unassigned Tasks go to the allowed clients in turn, and `dispatch.default_client` becomes the opt-out
+  - [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md) — its "Runners" and refused flags: on Linux and in WSL the Codex command line turns on Codex's network proxy with a profile that allows loopback alone, where the binary that starts, asked in its worktree as each run starts, is a Linux program that still has the proxy; Codex settings that would open network beyond loopback refused for every runner
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher), [ADR 0053](0053-connect-clients-without-touching-the-runtime.md) (the client table), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (sessions and claim tokens)
 
 ## Context
@@ -100,4 +103,4 @@ Reviews follow [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-a
 - Windows 11 (the installed runtime's Python 3.13, from a native copy of the repository): the `test_dispatch_*` modules (121 tests), `test_tasks*`, `test_cli_tasks`, `test_sync_pairs`, `test_builtin_skills`, `test_config_help`, `test_adr_records` and `test_docs_tables` passed.
 - `tests/test_dispatch_clients.py` and `test_dispatch_wsl.py`: detection by setting, PATH and VS Code bundle, refusal of a version without the safety flags or without Imprint, OpenCode listed but never started, routing by assignee and default, every runner's command line checked against the bypass flags, and the command built for a project in WSL.
 - Real runs on Windows 11: Codex 0.166 first refused `--sandbox` beside `--approve-for-me`, then could not commit until told to escalate `git add` and `git commit`, then took a Task from Ready to Review in 63 s; with the runtime on Windows and the project in Ubuntu-26.04, VS Code's Claude Code 2.1.332 took a Task from Ready to Review in 34 s, and Stop ended the session's process group inside WSL in 1.2 s.
-- Not run: Copilot CLI (no runner yet). Cursor CLI was run on 2026-11-28, installed on the login PATH inside Ubuntu-26.04 rather than bundled, for its runner ([ADR 0237](0237-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md)); Claude Code and Codex installed on PATH inside WSL were not.
+- Not run: Copilot CLI (no runner yet). Cursor CLI was run on 2026-11-28, installed on the login PATH inside Ubuntu-26.04 rather than bundled, for its runner ([ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md)); Claude Code and Codex installed on PATH inside WSL were not.

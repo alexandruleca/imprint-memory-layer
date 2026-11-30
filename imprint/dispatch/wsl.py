@@ -34,11 +34,13 @@ def _options() -> dict:
     return options
 
 
-def call(distro: str, argv: list[str], timeout: float = TIMEOUT) -> tuple[int, str, str]:
-    """An argv inside ``distro``: (exit code, standard output, standard
-    error); RuntimeError when ``wsl.exe`` itself cannot run it."""
+def call(distro: str, argv: list[str], timeout: float = TIMEOUT, cwd: str | None = None) -> tuple[int, str, str]:
+    """An argv inside ``distro``, in its Linux folder ``cwd`` when given:
+    (exit code, standard output, standard error); RuntimeError when
+    ``wsl.exe`` itself cannot run it."""
+    where = ['--cd', cwd] if cwd else []
     try:
-        done = subprocess.run(['wsl.exe', '-d', distro, '--exec', *argv], capture_output=True, timeout=timeout,
+        done = subprocess.run(['wsl.exe', '-d', distro, *where, '--exec', *argv], capture_output=True, timeout=timeout,
                               check=False, stdin=subprocess.DEVNULL, **_options())
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError(f'wsl.exe could not run in {distro}: {error}') from None
@@ -76,6 +78,20 @@ def which(distro: str, name: str) -> str | None:
     return found[-1] if found and found[-1].startswith('/') else None
 
 
+def find(distro: str, name: str, folders: tuple[str, ...] = ()) -> str | None:
+    """A command in ``distro``: on the login shell's PATH, else in the first
+    of ``folders`` under its home (a folder may hold a ``*``) that has it."""
+    look = ' '.join(f'"$HOME"/{folder}/{shlex.quote(name)}' for folder in folders)
+    script = f'command -v {shlex.quote(name)}'
+    if look:
+        script += f' || for f in {look}; do if [ -f "$f" ] && [ -x "$f" ]; then printf "%s\\n" "$f"; break; fi; done'
+    try:
+        found = run(distro, ['sh', '-lc', script]).strip().splitlines()
+    except RuntimeError:
+        return None
+    return found[-1] if found and found[-1].startswith('/') else None
+
+
 def bundled(distro: str, runner) -> list[str]:
     """Binaries VS Code Server extensions installed for ``runner``'s client in ``distro``, newest first."""
     found = []
@@ -99,12 +115,14 @@ def linux_path(distro: str, windows_path: str) -> str:
     return run(distro, ['wslpath', '-u', windows_path]).strip()
 
 
-def is_file(distro: str, path: str) -> bool:
-    """Whether ``path`` is a program in ``distro``, asked there: Windows sees
-    a link on the \\\\wsl.localhost share as no file at all, and installers
-    put links in ``~/.local/bin`` (Cursor CLI's ``agent``, Claude Code's
-    ``claude``). RuntimeError when ``wsl.exe`` cannot run."""
-    code, _, _ = call(distro, ['sh', '-c', '[ -f "$1" ] && [ -x "$1" ]', 'sh', path])
+def is_program(distro: str, path: str) -> bool:
+    """Whether ``path`` is an executable file in ``distro``, asked there:
+    the \\\\wsl.localhost share cannot follow a symbolic link to an absolute
+    Linux path, such as the one Cursor's installer puts on PATH."""
+    try:
+        code, _, _ = call(distro, ['sh', '-c', 'test -f "$1" && test -x "$1"', 'sh', path])
+    except RuntimeError:
+        return False
     return code == 0
 
 
@@ -148,7 +166,7 @@ def _marked(run_id: str) -> str:
     """Shell that sets ``$marked``: the processes, this shell aside, whose
     environment carries the run's ``IMPRINT_DISPATCH_RUN``. A client may run
     commands in sessions of their own, which outlive its group: Cursor CLI's
-    sandboxed shell, re-parented once the client ends (ADR 0237)."""
+    sandboxed shell, re-parented once the client ends (ADR 0247)."""
     marker = shlex.quote(f'IMPRINT_DISPATCH_RUN={run_id}')
     return (f'marked=$(grep -lzxF {marker} /proc/[0-9]*/environ 2>/dev/null | '
             "sed -n 's#^/proc/\\([0-9]*\\)/environ$#\\1#p' | grep -vx \"$$\"); ")

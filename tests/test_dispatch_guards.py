@@ -69,6 +69,11 @@ class FailuresInARowTests(LoopCase):
         _ended('T-c', 'failed', started=now + 3)
         self.assertEqual(guards.failures_in_a_row(), 1)
         with patch.object(store.time, 'time', return_value=now + 10):
+            status.switch('default', True)  # already on: a role keeps when it was switched on (ADR 0237)
+        self.assertEqual(guards.failures_in_a_row(), 1)
+        with patch.object(store.time, 'time', return_value=now + 11):
+            status.switch('default', False)
+        with patch.object(store.time, 'time', return_value=now + 12):
             status.switch('default', True)
         self.assertEqual(guards.failures_in_a_row(), 0)
 
@@ -133,6 +138,57 @@ class TaskFailingTwiceTests(LoopCase):
         self.assertNotIn('user', tasks.get(self.task)['assignees'])
 
 
+
+class OutsideTheTaskTests(LoopCase):
+    """Four review rounds, and failures outside the Task that do not count (ADR 0255)."""
+
+    def test_four_returned_reviews_hand_the_task_over_by_default(self):
+        dispatched.run(self.task)
+        for n in range(2):
+            _from_another_device(self.task, {'run': f'b-review-{n}', 'role': 'review', 'outcome': 'returned',
+                                             'started': True})
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
+            dispatched.run(self.task, role='review')  # the third round: the Task stays with the agents
+        self.assertNotIn('user', tasks.get(self.task)['assignees'])
+        dispatched.run(self.task)
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
+            dispatched.run(self.task, role='review')  # the fourth
+        self.assertIn('user', tasks.get(self.task)['assignees'])
+        self.assertTrue(any('sent this Task back 4 times' in c['text'] for c in tasks.user_inbox()))
+
+    def test_a_client_that_is_not_signed_in_counts_no_failure_and_is_checked_again(self):
+        from imprint.dispatch import clients
+        with patch.dict(os.environ, {'FAKE_MODE': 'signed-out'}):
+            for _ in range(2):
+                run = dispatched.run(self.task)
+                self.assertEqual(run['outcome'], 'failed', run)
+        self.assertNotIn('user', tasks.get(self.task)['assignees'])
+        note = [e for e in tasks.history(self.task) if e['kind'] == 'comment' and e['actor'] == 'system'][-1]
+        self.assertIn('does not count toward handing the Task to you: Claude Code is not signed in', note['data']['text'])
+        self.assertIn('`claude auth login`', note['data']['text'])
+        self.assertIs(note['data']['dispatch']['counted'], False)
+        # The client's check runs again, and it is unavailable while it says it is signed out.
+        with patch.dict(os.environ, {'FAKE_SIGNED_OUT': '1'}):
+            claude = next(c for c in clients.detected() if c['client'] == 'claude-code')
+            self.assertFalse(claude['available'])
+            self.assertEqual(claude['reason'], 'Claude Code is not signed in here: run `claude auth login`')
+        claude = next(c for c in clients.detected(refresh=True) if c['client'] == 'claude-code')
+        self.assertTrue(claude['available'], claude)
+
+    def test_an_error_before_the_claim_was_taken_over_counts_no_failure(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+            for _ in range(2):
+                self.assertEqual(dispatched.run(self.task)['outcome'], 'failed')
+        self.assertNotIn('user', tasks.get(self.task)['assignees'])
+        note = [e for e in tasks.history(self.task) if e['kind'] == 'comment' and e['actor'] == 'system'][-1]
+        self.assertIn('it ended with an error before its session took the claim over', note['data']['text'])
+        # A note from an earlier release, without the flag, still counts.
+        _from_another_device(self.task, {'run': 'b-old', 'role': 'work', 'outcome': 'failed', 'started': True})
+        _from_another_device(self.task, {'run': 'b-old-2', 'role': 'work', 'outcome': 'failed', 'started': True})
+        guards.after_failure({'task': self.task, 'workspace': 'default'})
+        self.assertIn('user', tasks.get(self.task)['assignees'])
+
+
 def _from_another_device(task: str, tag: dict, *, actor: str = 'system') -> None:
     """A note at the end of a run on another paired device, arriving by sync."""
     created = next(e for e in tasks.history(task) if e['kind'] == 'created')
@@ -149,6 +205,7 @@ class PairedDevicesCountTests(LoopCase):
     """The rounds and failures every paired device made count (ADR 0234)."""
 
     def test_a_review_another_device_returned_counts_toward_the_hand_over(self):
+        self.enterContext(patch.dict(os.environ, {'IMPRINT_DISPATCH_REVIEW_ROUNDS': '2'}))
         dispatched.run(self.task)
         _from_another_device(self.task, {'run': 'b-review', 'role': 'review', 'outcome': 'returned',
                                          'started': True})
@@ -189,9 +246,9 @@ class PairedDevicesCountTests(LoopCase):
 
 
 class OwnTasksTests(LoopCase):
-    def dispatched_agent(self):
+    def dispatched_agent(self, task=None):
         """The agent a Dispatched session became after taking its claim over."""
-        dispatched.run(self.task)
+        dispatched.run(task or self.task)
         record = self.recorded()
         return tasks.agent('conversation:' + record['argv'][record['argv'].index('--session-id') + 1],
                            client='claude-code')
@@ -209,13 +266,14 @@ class OwnTasksTests(LoopCase):
         tasks.claim(self.task, actor=other)
         self.assertNotIn('conversation:interactive', tasks.dispatched_sessions())
 
-    def test_a_dispatched_sessions_new_task_starts_in_backlog(self):
+    def test_a_dispatched_sessions_follow_up_of_the_persons_task_can_be_ready(self):
         agent = self.dispatched_agent()
-        reply = tasks_tool.create(title='Follow-up found', project='shop', status='Ready', acceptance=['ok'],
-                                  actor=agent, workspace='default')
+        tasks_tool.create(title='Follow-up found', project='shop', status='Ready', acceptance=['ok'],
+                          actor=agent, workspace='default')
         made = tasks.listing(text='Follow-up found')[0]
-        self.assertEqual(made['status'], 'backlog')
-        self.assertIn('start in Backlog', reply)
+        self.assertEqual((made['status'], tasks.generation(made['id'])), ('ready', 1))  # ADR 0259
+        status.switch('default', True)
+        self.assertIn(made['id'], [s['id'] for s in loop.candidates('default')])
 
     def test_an_interactive_agents_new_task_can_be_ready(self):
         agent = tasks.agent('conversation:interactive', client='claude-code')
@@ -223,15 +281,13 @@ class OwnTasksTests(LoopCase):
                           workspace='default')
         self.assertEqual(tasks.listing(text='Planned')[0]['status'], 'ready')
 
-    def test_a_task_a_dispatched_session_moved_to_ready_is_never_dispatched(self):
+    def test_a_task_a_dispatched_session_moved_to_ready_is_a_follow_up_the_dispatcher_takes(self):
         agent = self.dispatched_agent()
         promoted = tasks.create('Found work', project='shop', acceptance=['ok'], actor=agent)['id']
         tasks.move(promoted, 'ready', actor=agent)
         status.switch('default', True)
 
-        self.assertNotIn(promoted, [s['id'] for s in loop.candidates('default')])
-        tasks.move(promoted, 'backlog')
-        tasks.move(promoted, 'ready')  # the person readies it: now it is taken
+        self.assertEqual(tasks.generation(promoted), 1)
         self.assertIn(promoted, [s['id'] for s in loop.candidates('default')])
 
     def test_a_task_a_review_sent_back_to_ready_is_taken_again(self):
@@ -242,22 +298,26 @@ class OwnTasksTests(LoopCase):
         self.assertIn(self.task, [s['id'] for s in loop.candidates('default')])
         self.assertIsNotNone(agent)
 
-
-    def test_a_dispatched_sessions_task_claimed_and_released_into_ready_is_never_dispatched(self):
-        agent = self.dispatched_agent()
-        made = tasks.create('Follow-up', project='shop', acceptance=['ok'], actor=agent)['id']  # Backlog
+    def test_a_follow_ups_task_claimed_and_released_into_ready_waits_for_the_person(self):
+        follow_up = tasks.create('Follow-up', project='shop', acceptance=['ok'], status='ready',
+                                 actor=self.dispatched_agent())['id']
+        agent = self.dispatched_agent(follow_up)  # a session on the follow-up, Generation 1
+        made = tasks.create('Its own follow-up', project='shop', acceptance=['ok'], actor=agent)['id']  # Backlog
         tasks.claim(made, actor=agent)
         tasks.release(made, actor=agent)  # with criteria, a release puts it in Ready
         self.assertEqual(tasks.get(made)['status'], 'ready')
         status.switch('default', True)
 
+        self.assertEqual(tasks.generation(made), 2)
         self.assertNotIn(made, [s['id'] for s in loop.candidates('default')])
         tasks.move(made, 'backlog', actor=tasks.USER)
         tasks.move(made, 'ready', actor=tasks.USER)  # the person decides
         self.assertIn(made, [s['id'] for s in loop.candidates('default')])
 
-    def test_a_backlog_task_a_dispatched_session_put_in_review_is_never_reviewed(self):
-        agent = self.dispatched_agent()
+    def test_a_backlog_task_a_follow_ups_session_put_in_review_is_never_reviewed(self):
+        follow_up = tasks.create('Follow-up', project='shop', acceptance=['ok'], status='ready',
+                                 actor=self.dispatched_agent())['id']
+        agent = self.dispatched_agent(follow_up)
         mine = tasks.create('Idea', project='shop', acceptance=['ok'], actor=tasks.USER)['id']  # Backlog
         tasks.move(mine, 'review', actor=agent)
         status.switch('default', True)
@@ -273,12 +333,12 @@ class OwnTasksTests(LoopCase):
         tasks.claim(mine, actor=agent)
         tasks.edit(mine, acceptance=['it works'], actor=agent)
         tasks.release(mine, status='backlog', actor=SYSTEM)  # as the Dispatcher ends a refinement
-        dispatched_sessions = tasks.dispatched_sessions('default')
-        self.assertFalse(guards.fed_by_dispatched(mine, 'default', dispatched_sessions))
+        self.assertEqual(tasks.generation(mine), 0)
         interactive = tasks.agent('conversation:interactive', client='claude-code')
         tasks.move(mine, 'ready', actor=interactive)
         status.switch('default', True)
         self.assertIn(mine, [s['id'] for s in loop.candidates('default')])
+
 
 if __name__ == '__main__':
     unittest.main()

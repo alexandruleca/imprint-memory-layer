@@ -6,7 +6,7 @@ runner says how to find the client's binary, which flags its ``--help``
 must list for it to be used (an older client without them is refused, not
 run with less safety), whatever else keeps it from running where it was
 found (Cursor CLI's sandbox), what a run needs written before it starts
-(Cursor CLI's own settings, ADR 0237), and builds its exact command line;
+(Cursor CLI's own settings, ADR 0247), and builds its exact command line;
 every command line is checked against the refused flags before it runs.
 Adding a client is one entry in ``RUNNERS``.
 """
@@ -20,11 +20,12 @@ import platform
 import re
 import shutil
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 # Flags and values that switch a client's safety off (ADR 0222's table, and
-# Cursor CLI's --approve-mcps, ADR 0237). No runner passes them; `check`
+# Cursor CLI's --approve-mcps, ADR 0247). No runner passes them; `check`
 # refuses a command line that contains one.
 REFUSED = frozenset({
     '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions', 'bypassPermissions',
@@ -54,6 +55,15 @@ class Runner:
     note: str = ''
     # Other names of the same command on PATH, looked for after ``binary``.
     also: tuple[str, ...] = ()
+    # The command that shows whether the client is signed in, how to sign in, and the words with which the
+    # client says it is not, in that command's output or at the end of a session's log (ADR 0255).
+    auth: tuple[str, ...] = ()
+    login: str = ''
+    signed_out_marks: tuple[str, ...] = ()
+
+    def signed_out(self, text: str) -> bool:
+        """Whether ``text`` says the client is not signed in."""
+        return bool(text) and any(mark in text for mark in self.signed_out_marks)
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -77,11 +87,23 @@ class Runner:
         WSL distribution the client runs in, or None. Nothing by default."""
         return {}
 
+    def unsupported(self, where: str | None = None) -> str | None:
+        """Why this client never runs Dispatched sessions on this system, or
+        in the WSL distribution ``where``, whether or not it is installed
+        there; None when it may. Checked before the client is looked for."""
+        return None
+
     def problem(self, binary: str, call, where: str | None = None) -> str | None:
         """Why this client cannot run Dispatched sessions where it was found,
         although it is new enough (its sandbox cannot run there, for one), or
         None. ``call(argv)`` runs a command there: (exit code, output)."""
         return None
+
+    def offers(self, binary: str, call, where: str | None = None) -> dict:
+        """What this client can do safely where it was found beyond what every
+        run gets, as entries for its runs' ``context`` (Codex: loopback inside
+        its sandbox, ADR 0260); checked with the client, as ``problem``. Nothing by default."""
+        return {}
 
     def bundle(self, system: str | None = None) -> tuple[str, str] | None:
         """(extension folder glob, binary inside it) on ``system`` (VS Code's
@@ -139,25 +161,136 @@ def toml_string(text: str) -> str:
     return f'"{escaped}"'
 
 
+# Codex's permission profile for a Dispatched session that may use loopback
+# (ADR 0260): the workspace-write sandbox, with network "enabled" only behind
+# Codex's managed proxy. On Linux the proxy puts commands in a network
+# namespace of their own: they bind and connect on its loopback, the device's
+# own loopback services and every outside address stay unreachable, and the
+# proxy, which allows no domain, refuses them all. allow_local_binding keeps
+# local addresses off the proxy (NO_PROXY), so clients that honour the proxy
+# variables reach the servers a test started. Without the proxy feature,
+# network.enabled opens all network: ``check`` refuses it alone.
+CODEX_PROFILE = 'imprint-dispatch'
+CODEX_PROXY = 'network_proxy'
+CODEX_LOOPBACK = ('--enable', CODEX_PROXY, '-c', f'default_permissions="{CODEX_PROFILE}"',
+                  '-c', f'permissions.{CODEX_PROFILE}.extends=":workspace"',
+                  '-c', f'permissions.{CODEX_PROFILE}.network.enabled=true',
+                  '-c', f'permissions.{CODEX_PROFILE}.network.allow_local_binding=true')
+
+
+def live_feature(listing: str, name: str) -> bool:
+    """Whether ``codex features list`` lists ``name`` at a stage other than
+    removed: Codex accepts a removed feature's name silently, but drops what it did."""
+    for line in listing.splitlines():
+        words = line.split()
+        if words and words[0] == name:
+            return len(words) >= 3 and 'removed' not in words[1:-1]
+    return False
+
+
+# What a binary is, asked where it runs and in the folder it starts in (ADR
+# 0260): the file it names with its links followed, and that file's first four
+# bytes in hex; for a "#!" script, also the one program its first line names
+# (through env, on PATH), that program's file and its first four bytes. Nothing
+# found from the folder counts: the kernel looks a relative interpreter up from
+# it, and env a program on a PATH whose entry is empty or relative, so such a
+# script gets no answer beyond its head. Its own errors stay silent, and the
+# answer comes between @probe and @end, so a warning wsl.exe adds is left
+# out; any other answer is no.
+LINUX_PROBE = ('exec 2>/dev/null; trap \'echo @end\' EXIT; echo @probe; '
+               'magic() { od -An -N4 -tx1 "$1" | tr -dc 0-9a-f; }; '
+               'real=$(readlink -f -- "$1") && [ -f "$real" ] || exit 3; '
+               'head=$(magic "$real"); printf \'%s\\n\' "$real" "$head"; '
+               'case $head in 2321*) ;; *) exit 0;; esac; '
+               'IFS= read -r line < "$real"; set -f; set -- ${line#??}; set +f; '
+               'case $1 in /*) ;; *) exit 0;; esac; [ "${1##*/}" = env ] && shift; [ $# -eq 1 ] || exit 0; '
+               'case $1 in /*) found=$1;; *) case :$PATH: in *:[!/]*) exit 0;; esac; '
+               'found=$(command -v "$1") || exit 0;; esac; '
+               'inner=$(readlink -f -- "$found") && [ -f "$inner" ] || exit 0; '
+               'printf \'%s\\n\' "$1" "$inner" "$(magic "$inner")"')
+ELF = '7f454c46'
+# Codex's npm launcher starts the build for the platform its node runs on:
+# under a Linux node, the Linux one. It is the package's own bin/codex.js
+# (codex-cli/package.json); any other node script is a wrapper, which may
+# start a Windows Codex the same way (a Codex review's finding, ADR 0260).
+CODEX_LAUNCHERS = ('node', 'nodejs')
+CODEX_NPM_LAUNCHER = '/node_modules/@openai/codex/bin/codex.js'
+
+
+def linux_program(binary: str, call) -> bool:
+    """Whether ``binary`` starts a Linux program where ``call`` runs commands,
+    in the folder the client starts in (ADR 0260): its file, links followed,
+    is an ELF executable, or Codex's npm launcher (``@openai/codex``'s
+    ``bin/codex.js``, links followed) whose ``#!`` line names node alone and
+    that node's file is one. A Windows executable, which WSL runs through
+    interop, any other script (a wrapper may start anything, a Node one
+    included), a file the probe cannot read and an answer that is not the
+    probe's are no; so are a relative ``binary``, a relative interpreter and
+    a node found through an empty or relative PATH entry, which each name
+    another file from another folder."""
+    if not binary.startswith('/'):
+        return False
+    try:
+        code, output = call(['sh', '-c', LINUX_PROBE, 'sh', binary])
+    except (OSError, RuntimeError, ValueError):
+        return False
+    lines = str(output).splitlines()
+    try:
+        lines = lines[lines.index('@probe') + 1:lines.index('@end')]
+    except ValueError:
+        return False
+    if code != 0 or not lines or not lines[0].startswith('/'):
+        return False
+    if lines[1:] == [ELF]:
+        return True
+    return (len(lines) == 5 and lines[0].endswith(CODEX_NPM_LAUNCHER) and lines[1].startswith('2321')
+            and lines[2].rpartition('/')[2] in CODEX_LAUNCHERS and lines[3].startswith('/') and lines[4] == ELF)
+
+
 class Codex(Runner):
     def argv(self, binary: str, context: dict) -> list[str]:
         # The prompt goes in on stdin. --approve-for-me runs commands in the
         # workspace-write sandbox and has approval requests reviewed for it
         # (Codex refuses --sandbox beside it). The sandbox writes in the
-        # worktree only, plus the repository's git folder its commits go to.
+        # worktree only, plus the repository's git folder its commits go to;
+        # where ``offers`` found it safe, its commands may use loopback (ADR 0260).
         writable = f"sandbox_workspace_write.writable_roots=[{toml_string(context['git_dir'])}]"
-        return [binary, 'exec', '--approve-for-me', '-C', context['cwd'], '-c', writable, '--json',
+        loopback = list(CODEX_LOOPBACK) if context.get('loopback') else []
+        return [binary, 'exec', '--approve-for-me', '-C', context['cwd'], '-c', writable, *loopback, '--json',
                 '--output-last-message', context['last_message']]
+
+    def offers(self, binary: str, call, where: str | None = None) -> dict:
+        # A Linux program on Linux only (WSL included): on Windows its sandbox
+        # already reaches loopback, the device's services too, and the profile
+        # there opens all network; WSL runs a Windows Codex through interop, so
+        # neither the place nor the path proves a Linux one, only the file that
+        # starts does, as found from the folder it starts in (``call`` runs
+        # there); on macOS it was never tried (ADR 0260).
+        if not (where or _linux()) or not linux_program(binary, call):
+            return {}
+        try:
+            code, listing = call([binary, 'features', 'list'])
+        except (OSError, RuntimeError, ValueError):
+            return {}
+        return {'loopback': True} if code == 0 and live_feature(str(listing), CODEX_PROXY) else {}
 
 
 # Cursor CLI's own check of its sandbox, run where the client runs: its helper
 # sits beside the real binary (the names on PATH are links to it), and
 # --preflight-only exits 0 where it can confine a command, 2 where it cannot
 # (on Linux, a kernel without Landlock). 3: no helper there.
-CURSOR_PROBE = ('helper="$(dirname "$(readlink -f "$0")")/cursorsandbox"; [ -x "$helper" ] || exit 3; '
-                'printf %s "$1" | "$helper" --policy /dev/stdin --preflight-only -- /bin/true')
+# Cursor's own sandbox helper, beside its binary, tried on a harmless command:
+# 0 it runs; 2 it cannot (no Landlock, Seatbelt refused); 3 no helper; with
+# "macos" as its second argument, 4 no helper but Seatbelt is there, which
+# Cursor uses itself and refuses to start without (ADR 0269). The caller says
+# which system it is, so the probe and its reading of the answer agree.
+CURSOR_PROBE = ('helper="$(dirname "$(readlink -f "$0")")/cursorsandbox"; '
+                'command=/usr/bin/true; [ -x "$command" ] || command=/bin/true; '
+                'if [ ! -x "$helper" ]; then '
+                '[ "$2" = macos ] && [ -x /usr/bin/sandbox-exec ] && exit 4; exit 3; fi; '
+                'printf %s "$1" | "$helper" --policy /dev/stdin --preflight-only -- "$command"')
 CURSOR_POLICY = '{"sandbox":{"type":"workspace_readwrite","cwd":"/tmp"}}'
-# Imprint's tools, which print mode refuses unless the allow-list names them (ADR 0237).
+# Imprint's tools, which print mode refuses unless the allow-list names them (ADR 0247).
 CURSOR_IMPRINT_TOOLS = 'Mcp(imprint:*)'
 
 
@@ -165,7 +298,7 @@ def cursor_config(person: dict | None) -> dict:
     """A Dispatched Cursor session's ``cli-config.json``: the person's own
     settings (their model, allow and deny lists) with the allow-list mode
     whatever theirs, the sandbox on, Imprint's tools allowed, and commits and
-    pull requests not attributed to the agent (ADR 0237)."""
+    pull requests not attributed to the agent (ADR 0247)."""
     config = json.loads(json.dumps(person)) if isinstance(person, dict) else {}
     config.setdefault('version', 1)
     config['approvalMode'] = 'allowlist'  # never "unrestricted", Cursor's Run Everything
@@ -209,7 +342,7 @@ class Cursor(Runner):
         # trusted, and every worktree is a new one: --trust. --sandbox enabled
         # confines its shell to the worktree, whatever the person's own
         # setting; the run's own settings (``prepare``) keep the allow-list,
-        # allow Imprint's tools and attribute nothing to the agent (ADR 0237).
+        # allow Imprint's tools and attribute nothing to the agent (ADR 0247).
         return [binary, '-p', '--output-format', 'stream-json', '--sandbox', 'enabled', '--trust']
 
     def prepare(self, folder: Path, context: dict, where: str | None = None) -> dict[str, str]:
@@ -221,37 +354,51 @@ class Cursor(Runner):
                                                 encoding='utf-8')
         return {'CURSOR_CONFIG_DIR': context['client_dir']}
 
+    def unsupported(self, where: str | None = None) -> str | None:
+        # Its sandbox runs on Linux (Landlock) and macOS (Seatbelt); native
+        # Windows has none, and a WSL distribution is Linux (ADRs 0247, 0269).
+        if not where and not _linux() and sys.platform != 'darwin':
+            return 'its sandbox does not run on native Windows: for projects inside WSL the Dispatcher starts it there'
+        return None
+
     def problem(self, binary: str, call, where: str | None = None) -> str | None:
-        if not where and not _linux():
-            system = 'macOS' if sys.platform == 'darwin' else 'Windows'
-            return f'its sandbox has been tried on Linux only, so the Dispatcher does not start it on {system} yet'
+        mac = not where and not _linux() and sys.platform == 'darwin'
+        unsupported = self.unsupported(where)
+        if unsupported:
+            return unsupported
         try:
-            code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY])
+            code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY, 'macos' if mac else 'linux'])
         except (OSError, RuntimeError, ValueError) as error:
             return f'its sandbox could not be checked: {error}'
         detail = ' '.join(str(output).split())[:200]
-        if code == 0:
+        if code == 0 or (code == 4 and mac):
             return None
         if code == 2:
-            return ("its sandbox cannot run here (on Linux it needs Landlock in the kernel)"
-                    + (f': {detail}' if detail else ''))
+            needs = 'macOS refused its Seatbelt profile' if mac else 'on Linux it needs Landlock in the kernel'
+            return f'its sandbox cannot run here ({needs})' + (f': {detail}' if detail else '')
         if code == 3:
-            return f'its sandbox helper, cursorsandbox, is not beside {binary}'
+            return f'its sandbox helper, cursorsandbox, is not beside {binary}' + (
+                ', and macOS has no sandbox-exec' if mac else '')
         return f'its sandbox check failed (exit {code})' + (f': {detail}' if detail else '')
 
 
 CLAUDE_CODE = ClaudeCode('claude-code', 'Claude Code', 'claude', 'dispatch.claude_code.command',
                          required=('--permission-mode', 'auto', '--session-id', '--output-format'),
-                         extension='anthropic.claude-code', inside='resources/native-binary/claude{exe}')
+                         extension='anthropic.claude-code', inside='resources/native-binary/claude{exe}',
+                         auth=('auth', 'status'), login='claude auth login',
+                         signed_out_marks=('"loggedIn": false', 'Not logged in', 'Please run /login', 'Invalid API key'))
 CODEX = Codex('codex', 'Codex', 'codex', 'dispatch.codex.command', help_args=('exec', '--help'),
               required=('--sandbox', 'workspace-write', '--approve-for-me', '--json', '--output-last-message'),
               extension='openai.chatgpt', inside='bin/{platform}/codex{exe}',
+              auth=('login', 'status'), login='codex login', signed_out_marks=('Not logged in', '401 Unauthorized'),
               note=('Your sandbox keeps git\'s own folders read-only, so `git add` and `git commit` fail with '
                     '"Permission denied" on an index.lock. Run each git command that writes (add, commit) with '
                     'escalated permissions: the reviewer approves commits on your task branch in your worktree. '
                     'Never escalate a push, a merge, or a command outside your worktree.'))
 # Cursor's installer puts both names on PATH; cursor-agent first, since another tool may be called agent.
 CURSOR = Cursor('cursor', 'Cursor CLI', 'cursor-agent', 'dispatch.cursor.command', also=('agent',),
+                auth=('status',), login='cursor-agent login',
+                signed_out_marks=('Not logged in', 'Authentication required', 'not authenticated'),
                 required=('--print', '--output-format', 'stream-json', '--sandbox', '--trust'),
                 note=('Your shell runs in Cursor\'s sandbox: it writes in your worktree, the repository\'s git folder '
                       'and /tmp, and nowhere else. Commit with the person\'s git identity alone: add no '
@@ -267,13 +414,24 @@ def get(client: str) -> Runner:
         raise LookupError(f'No Dispatcher runner for {client}: available are {", ".join(sorted(RUNNERS))}') from None
 
 
-def find(runner: Runner) -> str | None:
-    """The client's binary on this system: the runner's setting when set,
-    else PATH, else the binary a VS Code extension bundles."""
+def configured(runner: Runner, where: str | None = None) -> str:
+    """The binary the runner's setting names for this system, or for the WSL
+    distribution ``where``; empty when it names none for that place. In a
+    distribution only a Linux path counts; on Windows a Linux path names the
+    binary in WSL, not here."""
     from ..config_schema import resolve
-    configured = str(resolve(runner.setting)[0] or '').strip()
-    if configured:
-        return configured if os.path.isfile(configured) else shutil.which(configured)
+    value = str(resolve(runner.setting)[0] or '').strip()
+    if where:
+        return value if value.startswith('/') else ''
+    return '' if sys.platform == 'win32' and value.startswith('/') else value
+
+
+def find(runner: Runner) -> str | None:
+    """The client's binary on this system: the runner's setting when it names
+    one for this system, else PATH, else the binary a VS Code extension bundles."""
+    named = configured(runner)
+    if named:
+        return named if os.path.isfile(named) else shutil.which(named)
     found = next((path for name in runner.names if (path := shutil.which(name))), None)
     if found:
         return found
@@ -281,19 +439,91 @@ def find(runner: Runner) -> str | None:
     return bundled[0] if bundled else None
 
 
+def _bare(value: str) -> str:
+    """A setting's value as a word: TOML's quotes and a built-in profile's colon
+    taken off (``":danger-full-access"`` is ``danger-full-access``)."""
+    return value.strip().strip('"\'').lstrip(':')
+
+
+def _leaves(setting: str) -> list[tuple[tuple[str, ...], object]]:
+    """A ``-c key=value`` setting as Codex reads it, as (path, value) pairs:
+    the value parsed as TOML, else taken as a string, and inline tables
+    opened (``network={enabled=true}`` is ``network.enabled``)."""
+    key, _, value = setting.partition('=')
+    key, value = key.strip(), value.strip()
+    try:
+        document = tomllib.loads(f'{key} = {value}')
+    except tomllib.TOMLDecodeError:
+        try:
+            document = tomllib.loads(f'{key} = {toml_string(value)}')
+        except tomllib.TOMLDecodeError:
+            return [(tuple(key.split('.')), value)]
+    found = []
+
+    def walk(path, node):
+        if isinstance(node, dict) and node:
+            for name, inner in node.items():
+                walk((*path, name), inner)
+        else:
+            found.append((path, node))
+    walk((), document)
+    return found
+
+
+def _options(argv: list[str]):
+    """Each argument of ``argv`` after the binary as (option, value,
+    attached), the way Codex's parser reads a value: ``--name=value`` or
+    ``--name value``, and a short option's ``-c value``, ``-c=value`` or
+    ``-cvalue`` (ADR 0260). ``attached`` is true when the value was part of
+    the same argument."""
+    for at, arg in enumerate(argv[1:], start=1):
+        following = argv[at + 1] if at + 1 < len(argv) else ''
+        if arg.startswith('-') and not arg.startswith('--') and len(arg) > 2:
+            yield arg[:2], arg[3:] if arg[2] == '=' else arg[2:], True
+            continue
+        option, joined, value = arg.partition('=')
+        yield option, value if joined else following, bool(joined)
+
+
+def _opened(argv: list[str]) -> list[str]:
+    """The Codex settings and feature switches in ``argv`` that would let a
+    session reach beyond loopback (ADR 0260): network access in the sandbox,
+    the managed proxy switched off or network enabled without it, a domain
+    allowed through it, one of its ``dangerously_`` settings, or a refused
+    value inside a setting (``x={sandbox_mode="danger-full-access"}``)."""
+    settings, enabled, disabled = [], set(), set()
+    for option, value, _ in _options(argv):
+        if option in ('-c', '--config'):
+            settings.append(value)
+        elif option in ('--enable', '--disable'):
+            (enabled if option == '--enable' else disabled).add(value)
+    opened = [f'--disable {CODEX_PROXY}'] if CODEX_PROXY in disabled else []
+    leaves = [(setting, path, value) for setting in settings for path, value in _leaves(setting)]
+    proxy = CODEX_PROXY in enabled or any(path in (('features', CODEX_PROXY), ('features', CODEX_PROXY, 'enabled'))
+                                          and value is True for _, path, value in leaves)
+    for setting, path, value in leaves:
+        after_network = path[path.index('network') + 1:] if 'network' in path else ()
+        if ((path == ('sandbox_workspace_write', 'network_access') and value is not False)
+                or (path[:2] == ('features', CODEX_PROXY) and value is False)
+                or (path[-2:] == ('network', 'enabled') and value is not False and not proxy)
+                or (any(part.startswith('dangerously_') for part in path) and value is not False)
+                or any(part in ('domains', 'allowed_domains') for part in after_network)
+                or (isinstance(value, str) and _bare(value) in REFUSED)):
+            opened.append(setting)
+    return list(dict.fromkeys(opened))
+
+
 def check(argv: list[str], env: dict | None = None) -> list[str]:
     """``argv`` when it holds none of the refused flags; ValueError otherwise."""
     refused = [arg for arg in argv[1:] if arg in REFUSED or arg.split('=', 1)[0] in REFUSED
-               or arg.split('=', 1)[-1] in REFUSED]
-    for at, arg in enumerate(argv[1:], start=1):
-        option, joined, value = arg.partition('=')
-        if not joined:
-            value = argv[at + 1] if at + 1 < len(argv) else ''
-        if value in REFUSED_VALUES.get(option, ()):
+               or _bare(arg.split('=', 1)[-1]) in REFUSED]
+    for option, value, attached in _options(argv):
+        if value in REFUSED_VALUES.get(option, ()) or (attached and not option.startswith('--') and _bare(value) in REFUSED):
             refused.append(f'{option} {value}')
+    refused += _opened(argv)
     refused += sorted(name for name in REFUSED_ENV if (env or {}).get(name))
     if refused:
-        raise ValueError(f'A Dispatched session never runs with {", ".join(refused)} (ADR 0222)')
+        raise ValueError(f'A Dispatched session never runs with {", ".join(refused)} (ADRs 0222, 0260)')
     return argv
 
 

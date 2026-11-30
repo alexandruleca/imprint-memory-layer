@@ -85,12 +85,33 @@ def _connect() -> sqlite3.Connection:
             path         TEXT NOT NULL,
             recorded_at  REAL NOT NULL
         );
+
+        -- The person's messages to an agent session, kept with it on this device (ADR 0245).
+        CREATE TABLE IF NOT EXISTS agent_messages (
+            id            TEXT PRIMARY KEY,
+            board_session TEXT NOT NULL,
+            text          TEXT NOT NULL,
+            sent_at       REAL NOT NULL,
+            state         TEXT NOT NULL DEFAULT 'waiting',
+            via           TEXT,
+            delivered_at  REAL,
+            seen_at       REAL,
+            note          TEXT,
+            task          TEXT,
+            workspace     TEXT,
+            inbox_at      REAL
+        );
+        CREATE INDEX IF NOT EXISTS idx_agent_messages_session
+            ON agent_messages(board_session, sent_at);
         """
     )
     columns = {row[1] for row in conn.execute("PRAGMA table_info(agent_sessions)")}
     for column in ("board_session", "agent_name"):  # The Board's session and the name it chose (ADR 0216).
         if column not in columns:
             conn.execute(f"ALTER TABLE agent_sessions ADD COLUMN {column} TEXT")
+    message_columns = {row[1] for row in conn.execute("PRAGMA table_info(agent_messages)")}
+    if "inbox_at" not in message_columns:  # When a message went to Claude Code's inbox (ADR 0245).
+        conn.execute("ALTER TABLE agent_messages ADD COLUMN inbox_at REAL")
     # A finished session's model and token totals, read once from its transcript (ADR 0233).
     for column, kind in (("model", "TEXT"), ("transcript", "TEXT"), ("tokens_new", "INTEGER"), ("tokens_cached", "INTEGER"),
                          ("tokens_out", "INTEGER"), ("totals_at", "REAL")):
@@ -129,6 +150,7 @@ def start_session(directory: str | None, workspace: str | None) -> str:
     now = time.time()
     _write("DELETE FROM agent_sessions WHERE last_seen < ?", (now - RETENTION_DAYS * 86400,))
     _write("DELETE FROM agent_transcripts WHERE recorded_at < ?", (now - RETENTION_DAYS * 86400,))
+    _write("DELETE FROM agent_messages WHERE sent_at < ?", (now - RETENTION_DAYS * 86400,))
     _write(
         "INSERT INTO agent_sessions (id, pid, directory, workspace, started_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
         (_session_id, os.getpid(), directory, workspace, now, now),
@@ -159,9 +181,11 @@ def rename(board_session: str, name: str) -> None:
 def record_transcript(conversation: str, client: str | None, cwd: str | None, path: str) -> None:
     """Where a client keeps a conversation's transcript, told by its
     SessionStart or Stop hook (ADR 0233). The first record's time stays: it
-    is when the conversation started, which matches a Codex session to it."""
+    is when the conversation started, which matches a Codex or Cursor
+    session to it. An empty path is not known yet (Cursor's sessionStart,
+    ADR 0262) and never replaces a known one."""
     _write("INSERT INTO agent_transcripts (conversation, client, cwd, path, recorded_at) VALUES (?, ?, ?, ?, ?)"
-           " ON CONFLICT (conversation) DO UPDATE SET path = excluded.path,"
+           " ON CONFLICT (conversation) DO UPDATE SET path = CASE WHEN excluded.path = '' THEN path ELSE excluded.path END,"
            " client = COALESCE(excluded.client, client), cwd = COALESCE(excluded.cwd, cwd)",
            (conversation[:200], client, cwd, path, time.time()))
 
@@ -327,11 +351,22 @@ def options() -> dict:
     return {"projects": sorted({p for p in map(_project, folders) if p}), "agents": agents}
 
 
-def _filters(client: str | None, query: str | None, project: str | None = None, agent: str | None = None) -> tuple[str, list]:
+# A session shorter than this that called nothing and has no agent name is
+# a process that started Imprint's server and left (a hook, a CLI check).
+BRIEF_SECONDS = 60
+
+
+def _filters(client: str | None, query: str | None, project: str | None = None, agent: str | None = None,
+             substantial: bool = False) -> tuple[str, list]:
     """SQL conditions for a client name (as ``clients`` names it), a project,
     an agent's name and a case-insensitive substring of the folder,
-    workspace or client."""
+    workspace or client; ``substantial`` leaves out brief, empty sessions
+    (no call, no agent name, under :data:`BRIEF_SECONDS`)."""
     sql, params = "", []
+    if substantial:
+        sql += (" AND (EXISTS (SELECT 1 FROM agent_calls c WHERE c.session_id = s.id)"
+                " OR s.agent_name IS NOT NULL OR s.last_seen - s.started_at >= ?)")
+        params.append(BRIEF_SECONDS)
     if project:
         folders = _project_directories(project)
         sql += f" AND s.directory IN ({','.join('?' * len(folders))})" if folders else " AND 0"
@@ -351,7 +386,8 @@ def _filters(client: str | None, query: str | None, project: str | None = None, 
 
 
 def page_sessions(limit: int = 50, before: str | None = None, *, client: str | None = None,
-                  query: str | None = None, project: str | None = None, agent: str | None = None) -> dict:
+                  query: str | None = None, project: str | None = None, agent: str | None = None,
+                  substantial: bool = False) -> dict:
     """One page of the session history (ADR 0151).
 
     ``running`` holds every connected session, on the first page only, so
@@ -360,17 +396,21 @@ def page_sessions(limit: int = 50, before: str | None = None, *, client: str | N
     finished session's ``last_seen`` no longer changes, so ``next`` (pass
     it back as ``before``) resumes exactly where the page ended even while
     new sessions arrive. ``total`` counts the history that matches.
+    ``substantial`` leaves brief, empty sessions out of the history, not
+    out of ``running``.
     """
     empty = {"running": [], "sessions": [], "next": None, "total": 0}
     if not _db_path().exists():
         return empty
     conn = _connect()
-    where, params = _filters(client, query, project, agent)
+    # A session that just started has called nothing yet: running ones show whatever they hold.
+    open_where, open_params = _filters(client, query, project, agent)
     open_rows = conn.execute(
-        f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.ended_at IS NULL{where}"
-        " ORDER BY s.last_seen DESC, s.id DESC", params).fetchall()
+        f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.ended_at IS NULL{open_where}"
+        " ORDER BY s.last_seen DESC, s.id DESC", open_params).fetchall()
     running = [s for s in map(_session, open_rows) if s["connected"]]
     live = [s["id"] for s in running]
+    where, params = _filters(client, query, project, agent, substantial)
     not_live = f" AND s.id NOT IN ({','.join('?' * len(live))})" if live else ""
     total = conn.execute(f"SELECT COUNT(*) FROM agent_sessions s WHERE 1=1{where}{not_live}",
                          [*params, *live]).fetchone()[0]

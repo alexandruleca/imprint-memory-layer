@@ -3,10 +3,12 @@ package hooks
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -56,8 +58,7 @@ func TestHookCommandsExecuteWithSpacesAndApostrophes(t *testing.T) {
 		return err
 	}
 	// A read before searching is reminded, never refused (ADR 0142).
-	for _, command := range []string{PreReadGateCommand(bp), PostSearchSentinelCommand(bp), PreReadGateCommand(bp),
-		CursorPostReadCommand(bp)} {
+	for _, command := range []string{PreReadGateCommand(bp), PostSearchSentinelCommand(bp), PreReadGateCommand(bp)} {
 		if err := run(command); err != nil {
 			t.Fatal(err)
 		}
@@ -100,6 +101,75 @@ func TestCopilotHookCommandsExecuteInCopilotsShell(t *testing.T) {
 	}
 }
 
+// Cursor pipes the payload into a hook inside a PowerShell script block on
+// Windows, a UTF-8 BOM first, and runs it in sh elsewhere (ADR 0236). Outside
+// Windows its commands are Claude Code's, byte for byte, so Cursor drops the
+// copies of Claude Code's hooks it would otherwise run as well.
+func TestCursorHookCommandsExecuteInCursorsShell(t *testing.T) {
+	python := "python3"
+	if runtime.GOOS == "windows" {
+		python = "python"
+	}
+	interpreter, err := exec.LookPath(python)
+	if err != nil {
+		t.Skip("Python needed for hook execution fixture")
+	}
+	root := installHookFixture(t)
+	bp := Paths{ProjectDir: root, VenvPython: interpreter, DataDir: filepath.Join(root, "user's data")}
+	if runtime.GOOS != "windows" {
+		for cursor, claude := range map[string]string{CursorSessionStartCommand(bp): SessionStartCommand(bp),
+			CursorPreCompactCommand(bp): PreCompactCommand(bp), CursorPostSearchCommand(bp): PostSearchSentinelCommand(bp),
+			CursorStopCommand(bp): StopCommand(bp)} {
+			if cursor != claude {
+				t.Errorf("Cursor's %q differs from Claude Code's %q", cursor, claude)
+			}
+		}
+	}
+	var stderr bytes.Buffer
+	run := func(command, payload string) map[string]any {
+		t.Helper()
+		child := cursorShellCommand(t, command, payload)
+		stderr.Reset()
+		child.Stderr = &stderr
+		output, err := child.Output()
+		if err != nil {
+			t.Fatalf("%s: %v %s %s", command, err, output, stderr.Bytes())
+		}
+		var answer map[string]any
+		if len(bytes.TrimSpace(output)) > 0 && json.Unmarshal(output, &answer) != nil {
+			t.Fatalf("%s printed %q", command, output)
+		}
+		return answer
+	}
+	// What the hook was given, for a failure's message.
+	received := func(payload string) string {
+		probe := quote(interpreter)
+		if runtime.GOOS == "windows" {
+			probe = "& '" + strings.ReplaceAll(interpreter, "'", "''") + "'"
+		}
+		child := cursorShellCommand(t, probe+` -c "import sys;data=sys.stdin.buffer.read();print(len(data),repr(data[:64]))"`, payload)
+		output, err := child.CombinedOutput()
+		return fmt.Sprintf("%s %v; the shell said %q", bytes.TrimSpace(output), err, stderr.String())
+	}
+	cursor := `"session_id":"c1","conversation_id":"c1","cursor_version":"2026.11.22","workspace_roots":[]`
+	start := run(CursorSessionStartCommand(bp), `{"hook_event_name":"sessionStart","generation_id":"c1",`+cursor+`}`)
+	if output, _ := start["hookSpecificOutput"].(map[string]any); output == nil || output["additionalContext"] == "" {
+		t.Fatalf("sessionStart answered %v", start)
+	}
+	compactPayload := `{"hook_event_name":"preCompact","generation_id":"g1",` + cursor + `}`
+	if compact := run(CursorPreCompactCommand(bp), compactPayload); compact["user_message"] == nil {
+		t.Fatalf("preCompact answered %v; the hook got %s", compact, received(compactPayload))
+	}
+	read := `{"hook_event_name":"postToolUse","generation_id":"g1","tool_name":"Read",` + cursor + `}`
+	if reminded := run(CursorPostReadCommand(bp), read); reminded["additional_context"] == nil {
+		t.Fatalf("a read before searching answered %v", reminded)
+	}
+	run(CursorPostSearchCommand(bp), `{"hook_event_name":"postToolUse","generation_id":"g1","tool_name":"MCP:search",`+cursor+`}`)
+	if stop := run(CursorStopCommand(bp), `{"hook_event_name":"stop","generation_id":"g2","status":"completed","transcript_path":null,`+cursor+`}`); len(stop) != 0 {
+		t.Fatalf("stop answered %v", stop)
+	}
+}
+
 // Claude Code's prompt hook is a shell script, not Python (ADR 0212): it
 // prints what the conversation's Imprint server prepared, once, in an
 // install whose path has spaces and an apostrophe.
@@ -131,27 +201,109 @@ func TestPromptNoticesCommandPrintsOnce(t *testing.T) {
 	if err := os.MkdirAll(notices, 0755); err != nil {
 		t.Fatal(err)
 	}
-	prepared := `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"New comment"}}`
-	if err := os.WriteFile(filepath.Join(notices, "conversation-1.json"), []byte(prepared), 0644); err != nil {
+	// The server writes the text as one JSON string; the hook answers as the event it was registered for (ADR 0240).
+	for _, hook := range []struct{ event, command string }{
+		{"UserPromptSubmit", PromptNoticesCommand(bp)}, {"PostToolUse", ToolNoticesCommand(bp)},
+	} {
+		if err := os.WriteFile(filepath.Join(notices, "conversation-1.notice"), []byte(`"New comment"`), 0644); err != nil {
+			t.Fatal(err)
+		}
+		run := func() string {
+			child := exec.Command(shell.Path, append(shell.Args[1:], hook.command)...)
+			child.Stdin = bytes.NewBufferString(`{"session_id":"conversation-1","hook_event_name":"` + hook.event + `","prompt":"hi"}`)
+			output, err := child.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s: %v", output, err)
+			}
+			return string(output)
+		}
+		want := `{"hookSpecificOutput":{"hookEventName":"` + hook.event + `","additionalContext":"New comment"}}` + "\n"
+		got := run()
+		if got != want {
+			t.Fatalf("%s, first: %q", hook.event, got)
+		}
+		var decoded map[string]any
+		if json.Unmarshal([]byte(got), &decoded) != nil {
+			t.Fatalf("%s printed no JSON: %q", hook.event, got)
+		}
+		if again := run(); again != "" {
+			t.Fatalf("%s, second: %q", hook.event, again)
+		}
+		if by, err := os.ReadFile(filepath.Join(notices, "conversation-1.notice-by")); err != nil || string(by) != hook.event {
+			t.Fatalf("%s left %q (%v) for the server", hook.event, by, err)
+		}
+	}
+}
+
+// Codex's notice hooks run the script in sh from the user's login shell, and
+// print the notice its server named after the session id Codex puts first in
+// the hook's input (ADR 0275). Native Windows uses cmd.exe.
+func TestCodexNoticesCommandPrintsOnce(t *testing.T) {
+	bp := Paths{ProjectDir: "/unused", VenvPython: "unused", DataDir: "/unused"}
+	if runtime.GOOS == "windows" {
+		if got := CodexNoticesCommand(bp, "PostToolUse"); got != "" {
+			t.Fatalf("a Codex notice hook on Windows: %s", got)
+		}
+		return
+	}
+	shell := ""
+	for _, name := range []string{"bash", "sh"} {
+		if found, err := exec.LookPath(name); err == nil {
+			shell = found
+			break
+		}
+	}
+	if shell == "" {
+		t.Skip("a shell is needed")
+	}
+	root := filepath.Join(t.TempDir(), "Imprint's install with spaces")
+	if err := os.MkdirAll(filepath.Join(root, "imprint"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	run := func() string {
-		child := exec.Command(shell.Path, append(shell.Args[1:], PromptNoticesCommand(bp))...)
-		child.Stdin = bytes.NewBufferString(`{"session_id":"conversation-1","hook_event_name":"UserPromptSubmit","prompt":"hi"}`)
-		output, err := child.CombinedOutput()
-		if err != nil {
-			t.Fatalf("%s: %v", output, err)
+	script, err := os.ReadFile(filepath.Join("..", "..", "imprint", "prompt_notices.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "imprint", "prompt_notices.sh"), script, 0644); err != nil {
+		t.Fatal(err)
+	}
+	bp = Paths{ProjectDir: root, VenvPython: "unused", DataDir: filepath.Join(root, "user's data")}
+	notices := filepath.Join(bp.DataDir, "prompt-notices")
+	if err := os.MkdirAll(notices, 0755); err != nil {
+		t.Fatal(err)
+	}
+	session := "019dd1b2-6a4e-7c12-9f3e-0123456789ab"
+	for _, event := range []string{"PostToolUse", "UserPromptSubmit"} {
+		command := CodexNoticesCommand(bp, event)
+		if !strings.HasPrefix(command, "sh ") || !strings.HasSuffix(command, " "+event) {
+			t.Fatalf("command: %s", command)
 		}
-		return string(output)
-	}
-	if got := run(); got != prepared {
-		t.Fatalf("first prompt: %q", got)
-	}
-	if got := run(); got != "" {
-		t.Fatalf("second prompt: %q", got)
-	}
-	var decoded map[string]any
-	if json.Unmarshal([]byte(prepared), &decoded) != nil {
-		t.Fatal("fixture")
+		if err := os.WriteFile(filepath.Join(notices, session+".notice"), []byte(`"New comment"`), 0644); err != nil {
+			t.Fatal(err)
+		}
+		// Codex's input: session_id first, then the turn and, after a tool, its whole output.
+		input := `{"session_id":"` + session + `","turn_id":"turn-1","transcript_path":null,"cwd":"/work",` +
+			`"hook_event_name":"` + event + `","model":"m","permission_mode":"default","tool_name":"exec_command",` +
+			`"tool_input":{"command":"ls"},"tool_response":"` + strings.Repeat("x", 70000) + `","tool_use_id":"call-1"}`
+		run := func() string {
+			child := exec.Command(shell, "-c", command)
+			child.Stdin = strings.NewReader(input)
+			var stdout bytes.Buffer
+			child.Stdout = &stdout
+			if err := child.Run(); err != nil {
+				t.Fatalf("%s: %v", event, err)
+			}
+			return stdout.String()
+		}
+		want := `{"hookSpecificOutput":{"hookEventName":"` + event + `","additionalContext":"New comment"}}` + "\n"
+		if got := run(); got != want {
+			t.Fatalf("%s, first: %q", event, got)
+		}
+		if again := run(); again != "" {
+			t.Fatalf("%s, second: %q", event, again)
+		}
+		if by, err := os.ReadFile(filepath.Join(notices, session+".notice-by")); err != nil || string(by) != event {
+			t.Fatalf("%s left %q (%v) for the server", event, by, err)
+		}
 	}
 }

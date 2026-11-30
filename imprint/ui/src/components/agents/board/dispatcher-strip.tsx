@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { Bot, ChevronDown, Square, TerminalSquare } from "lucide-react";
 import { toast } from "sonner";
@@ -9,9 +10,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
 import { Timestamp } from "@/components/timestamp";
-import { getDispatch, setConfigValue, setDispatch, stopDispatched, type DispatchRun, type DispatchStatus } from "@/lib/api";
+import { getDispatch, setConfigValue, setDispatch, stopDispatched, type DispatchRole, type DispatchRun, type DispatchStatus } from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
@@ -24,19 +24,61 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
   stopped: { label: "stopped", tone: "text-muted-foreground" },
   lost: { label: "another device took it", tone: "text-muted-foreground" },
   refused: { label: "not started", tone: "text-muted-foreground" },
+  deployed: { label: "deployed", tone: "text-emerald-700 dark:text-emerald-300" },
+  conflict: { label: "conflicts: back to Ready", tone: "text-amber-700 dark:text-amber-300" },
+  "handed-back": { label: "handed back to agents", tone: "text-emerald-700 dark:text-emerald-300" },
+  kept: { label: "needs you", tone: "text-amber-700 dark:text-amber-300" },
 };
 
+/** The roles a device's Dispatcher can take on, each its own checkbox (ADR 0237), in the order a pass takes them. */
+const ROLES: { role: DispatchRole; label: string; doing: string; hint: string }[] = [
+  { role: "review", label: "Review", doing: "reviews tasks in Review",
+    hint: "Reviews tasks in Review, with another client than the one that did the work where one is available." },
+  { role: "work", label: "Work", doing: "takes over Stale tasks and starts Ready ones",
+    hint: "Takes over Stale tasks and starts Ready ones while nobody works on them, each in a worktree of its own." },
+  { role: "refine", label: "Refine Backlog", doing: "refines Backlog tasks when nothing else waits",
+    hint: "When nothing waits for review or work, an agent adds acceptance criteria and detail to Backlog tasks that have none. They stay in Backlog for you to move." },
+  { role: "deploy", label: "Deploy", doing: "merges and pushes each task a review passed",
+    hint: "Merges each task a Dispatched review passed into the branch its work started from and pushes it, never with force and never to the remote's default branch unless Settings lists it. No agent runs for this." },
+  { role: "shepherd", label: "Shepherd", doing: "merges approved work into dev and hands back tasks stopped only by review rounds",
+    hint: "Merges tasks whose review passed or whose GitHub pull request is approved into their branch, never into main: those wait for you on Needs you with a link. An agent also reads each task the review-round limit gave you and hands it back to agents unless it needs your input." },
+];
+
+/** The roles on, from an API that may predate them (ADR 0237): its on switch meant Work and Review. */
+function rolesOf(data: DispatchStatus): DispatchRole[] {
+  if (data.roles) return data.roles;
+  return [...(data.on ? (["work", "review"] as DispatchRole[]) : []), ...(data.refine ? (["refine"] as DispatchRole[]) : [])];
+}
+
+/** What the roles on make this device do, in a sentence. */
+function summary(roles: DispatchRole[], autonomy: DispatchStatus["autonomy"]): string {
+  if (roles.length === 0) return "Off. Tick what this device should do while nobody works on the board's tasks.";
+  const doing = ROLES.filter((r) => roles.includes(r.role)).map((r) => r.doing);
+  const said = doing.length > 1 ? `${doing.slice(0, -1).join(", ")} and ${doing[doing.length - 1]}` : doing[0];
+  const note = roles.includes("work") && autonomy === "off" ? " Agents take nothing unasked in this workspace, so Work starts nothing." : "";
+  const worktree = roles.some((r) => r !== "deploy") ? ", each in a worktree of its own" : "";
+  return `On for this device: ${said}${worktree}.${note}`;
+}
+
 /**
- * This device's Dispatcher for the workspace on show (ADR 0220): the switch,
+ * This device's Dispatcher for the workspace on show (ADR 0220): its roles (ADR 0237),
  * the Dispatched sessions running with a Stop each, what it would take next,
  * the other devices whose Dispatcher is on, and the last results. Only the
  * person switches it; agents have no tool for it.
  */
-/** The clients the Dispatcher may start here: tick or untick each, and choose the default (ADR 0222). */
+/** "In turn": unassigned Tasks go to the allowed clients one after another (ADR 0261). */
+const IN_TURN = "in-turn";
+
+/** The clients the Dispatcher may start here: tick or untick each, and choose who works unassigned
+ * Tasks, the clients in turn or one of them (ADRs 0222, 0261). */
 function ClientsPicker({ data, onChanged }: { data: DispatchStatus; onChanged: () => void }) {
-  // Ticks and the default are per client, wherever it was found; the list shows each place.
+  // Ticks and the choice are per client, wherever it was found; the list shows each place.
   const allowed = [...new Map(data.clients.filter((c) => c.allowed).map((c) => [c.client, c])).values()];
-  const chosen = data.clients.find((c) => c.allowed && c.default && !c.where) ?? allowed.find((c) => c.default) ?? allowed[0];
+  const fixed = data.default_client && allowed.some((c) => c.client === data.default_client) ? data.default_client : null;
+  const choice = data.default_client === undefined
+    ? (data.clients.find((c) => c.allowed && c.default && !c.where) ?? allowed[0])?.client ?? null  // an older API
+    : fixed ?? IN_TURN;
+  const choices = [{ value: IN_TURN, label: "In turn" }, ...allowed.map((c) => ({ value: c.client, label: c.label }))];
   const places = [...new Set(data.clients.map((c) => c.where))];
   async function save(key: string, value: string, done: string) {
     try { await setConfigValue(key, value); onChanged(); toast.success(done); }
@@ -67,7 +109,8 @@ function ClientsPicker({ data, onChanged }: { data: DispatchStatus; onChanged: (
                   <Checkbox aria-label={`Allow ${c.label}${where ? ` in ${where}` : ""}`} checked={c.allowed} disabled={!c.available}
                     onCheckedChange={(on) => tick(c.client, on === true)} />
                   <div className="min-w-0">
-                    <div className="font-medium">{c.label}{c.version && <span className="ml-1 font-normal text-muted-foreground">{c.version}</span>}</div>
+                    <div className="font-medium">{c.label}{c.version && <span className="ml-1 font-normal text-muted-foreground">{c.version}</span>}
+                      {c.allowed && c.next && !fixed && allowed.length > 1 && <span className="ml-1 font-normal text-muted-foreground">· next</span>}</div>
                     {!c.available && c.reason && <div className="text-muted-foreground">{c.reason}</div>}
                   </div>
                 </li>
@@ -78,10 +121,14 @@ function ClientsPicker({ data, onChanged }: { data: DispatchStatus; onChanged: (
         {allowed.length > 1 && (
           <label className="flex flex-wrap items-center gap-2">
             <span>For tasks assigned to no client:</span>
-            <Select items={allowed.map((c) => ({ value: c.client, label: c.label }))} value={chosen?.client ?? null}
-              onValueChange={(next) => { if (next && next !== chosen?.client) void save("dispatch.default_client", next, "Default client changed"); }}>
-              <SelectTrigger size="sm" className="h-7 text-xs" aria-label="Default client"><SelectValue /></SelectTrigger>
-              <SelectContent>{allowed.map((c) => <SelectItem key={c.client} value={c.client}>{c.label}</SelectItem>)}</SelectContent>
+            <Select items={choices} value={choice}
+              onValueChange={(next) => {
+                if (!next || next === choice) return;
+                void save("dispatch.default_client", next === IN_TURN ? "" : next,
+                  next === IN_TURN ? "Clients take tasks in turn" : "Default client changed");
+              }}>
+              <SelectTrigger size="sm" className="h-7 text-xs" aria-label="Client for unassigned tasks"><SelectValue /></SelectTrigger>
+              <SelectContent>{choices.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
             </Select>
           </label>
         )}
@@ -102,12 +149,16 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   const data = status.data;
   if (!data) return null;
 
-  async function toggle(on: boolean) {
+  const roles = rolesOf(data);
+
+  async function toggleRole(role: DispatchRole, on: boolean) {
     setSaving(true);
+    const next = on ? [...roles.filter((r) => r !== role), role] : roles.filter((r) => r !== role);
+    const label = ROLES.find((r) => r.role === role)?.label ?? role;
     try {
-      await setDispatch({ on });
+      await setDispatch({ roles: next });
       await status.refresh();
-      toast.success(on ? "Dispatcher on for this device" : "Dispatcher off: running sessions finish");
+      toast.success(on ? `${label} on for this device` : `${label} off${role === "refine" ? "" : ": running sessions finish"}`);
     } catch (e) {
       toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -115,12 +166,13 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     }
   }
 
-  async function toggleRefine(refine: boolean) {
+  /** Keep to this device (ADR 0272): only Tasks made here, and paired devices leave those alone. */
+  async function toggleKeep(on: boolean) {
     setSaving(true);
     try {
-      await setDispatch({ refine });
+      await setDispatch({ keep: on });
       await status.refresh();
-      toast.success(refine ? "Backlog refinement on for this device" : "Backlog refinement off");
+      toast.success(on ? "This device keeps to itself" : "This device takes any task again");
     } catch (e) {
       toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -145,26 +197,54 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Bot aria-hidden className="size-4 text-muted-foreground" />
         <span id="dispatcher-title" className="font-medium">Dispatcher</span>
-        <Switch aria-labelledby="dispatcher-title" checked={data.on} disabled={saving} onCheckedChange={(on) => void toggle(on)} />
-        <span className="text-xs text-muted-foreground">
-          {data.on
-            ? data.autonomy === "off"
-              ? "On, but agents take nothing unasked in this workspace."
-              : "On for this device: reviews tasks in Review, then takes over Stale and Ready ones, one at a time, each in a worktree of its own."
-            : "Off. Switch it on to have this device start agents on Ready tasks while nobody works on them."}
-        </span>
-        <span className="inline-flex items-center gap-1.5 text-xs">
-          <Switch aria-labelledby="refine-title" checked={data.refine === true} disabled={saving}
-            onCheckedChange={(on) => void toggleRefine(on)} />
-          <span id="refine-title" title="When nothing waits for review or work, an agent adds acceptance criteria and detail to Backlog tasks that have none. They stay in Backlog for you to move.">
-            Refine Backlog
-          </span>
-        </span>
+        <div role="group" aria-labelledby="dispatcher-title" className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          {ROLES.map((r) => (
+            <label key={r.role} className="inline-flex items-center gap-1.5" title={r.hint}>
+              <Checkbox aria-label={r.label} checked={roles.includes(r.role)} disabled={saving}
+                onCheckedChange={(on) => void toggleRole(r.role, on === true)} />
+              {r.label}
+            </label>
+          ))}
+          {data.keep !== undefined && (
+            <label className="inline-flex items-center gap-1.5 border-l border-border pl-3"
+              title="Takes only tasks made on this device, for every role and for agents taking work unasked here, and paired devices leave this device's tasks alone. An agent you ask can still take any task.">
+              <Checkbox aria-label="Keep to this device" checked={data.keep} disabled={saving}
+                onCheckedChange={(on) => void toggleKeep(on === true)} />
+              Keep to this device
+            </label>
+          )}
+        </div>
+        <span className="text-xs text-muted-foreground">{summary(roles, data.autonomy)}</span>
         <ClientsPicker data={data} onChanged={() => void status.refresh()} />
+        {data.limits && (
+          <span className="text-xs text-muted-foreground">
+            Today {data.limits.today} of {data.limits.daily}, {data.limits.concurrency === 1 ? "one" : data.limits.concurrency} at a time.{" "}
+            <Link href="/settings/#settings-dispatch" className="underline underline-offset-2">Limits</Link>
+          </span>
+        )}
         {data.devices.length > 0 && (
-          <span className="text-xs text-muted-foreground">Also on: {data.devices.map((d) => d.name).join(", ")}</span>
+          <span className="text-xs text-muted-foreground">
+            Also on: {data.devices.map((d) => `${d.roles?.length ? `${d.name} (${d.roles.join(", ")})` : d.name}${d.keep ? ", keeps to itself" : ""}`).join("; ")}
+          </span>
         )}
       </div>
+
+      {(data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone).length > 0 && (
+        <ul className="grid gap-1 text-xs" aria-label="Projects this device sets up">
+          {(data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone).map((s) => (
+            <li key={s.project} className="flex flex-wrap items-center gap-x-2 text-muted-foreground">
+              <span className="font-medium text-foreground">{s.project}</span>
+              {s.state === "cloning" && <span>being cloned from {s.remote}</span>}
+              {s.state === "ready" && <span>set up by Imprint{s.path ? ` at ${s.path}` : ""}</span>}
+              {s.state === "failed" && (
+                <span className="text-destructive">
+                  could not be set up: {s.reason}{s.next_at ? <> · tried again <Timestamp seconds={s.next_at} now={now} /></> : null}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
 
       {data.running.map((run) => (
         <div key={run.id} className="flex flex-wrap items-center gap-2 text-xs">
@@ -179,15 +259,15 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         </div>
       ))}
 
-      {(data.on || data.refine) && data.held && (
+      {roles.length > 0 && data.held && (
         <p className="text-xs text-amber-700 dark:text-amber-300">Starting nothing now: {data.held}.</p>
       )}
 
-      {(data.on || data.refine) && !data.held && data.running.length === 0 && (
+      {roles.length > 0 && !data.held && data.running.length === 0 && (
         <p className="text-xs text-muted-foreground">
           {data.next.length > 0
-            ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "refine" ? "to refine with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>
-            : "Nothing to take: no Ready standalone task is open to it."}
+            ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "deploy" ? "to deploy" : <>{data.next[0].role === "refine" ? "to refine with" : data.next[0].role === "shepherd" ? "to judge with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
+            : "Nothing to take for its roles right now."}
         </p>
       )}
 
@@ -204,7 +284,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                   <li key={run.id} className="flex flex-wrap items-center gap-2">
                     <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(run.task)}>{run.task}</Button>
                     <span className="min-w-0 truncate">{run.title}</span>
-                    <Badge variant="outline" className="font-normal">{run.client}</Badge>
+                    <Badge variant="outline" className="font-normal">{run.role === "deploy" ? "deploy" : run.client}</Badge>
                     <span className={cn("font-medium", outcome.tone)} title={run.detail ?? undefined}>{outcome.label}</span>
                     <Timestamp seconds={run.ended_at ?? run.started_at} now={now} className="text-muted-foreground" />
                   </li>

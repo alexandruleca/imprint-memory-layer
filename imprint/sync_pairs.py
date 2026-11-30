@@ -286,6 +286,8 @@ def cancel_peer(fingerprint):
     for task, peer_id in list(_running.values()):
         if peer_id == fingerprint and task is not current:
             task.cancel()
+    from . import live_link
+    live_link.recheck()  # its live link closes now too (ADR 0251)
 
 
 # What a running attempt is doing, by session event: the stage the paired-device

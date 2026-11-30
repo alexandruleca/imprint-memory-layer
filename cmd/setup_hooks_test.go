@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -51,13 +52,104 @@ func TestSetupHooksOwnsThePromptHookAcrossRelocationAndWithdrawal(t *testing.T) 
 	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/old place", VenvPython: "/old place/python", DataDir: "/data"}, true)
 	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/new place", VenvPython: "/new place/python", DataDir: "/data"}, true)
 	content := read()
-	if strings.Count(content, "prompt_notices.sh") != 1 || !strings.Contains(content, "/new place/imprint/prompt_notices.sh") ||
-		!strings.Contains(content, "my-own-hook") {
-		t.Fatalf("relocated prompt hook: %s", content)
+	// One notice hook on each prompt and one after each tool call (ADRs 0212, 0240).
+	if strings.Count(content, "prompt_notices.sh") != 2 || strings.Count(content, "/new place/imprint/prompt_notices.sh") != 2 ||
+		strings.Count(content, "IMPRINT_NOTICE_EVENT=PostToolUse") != 1 || !strings.Contains(content, "my-own-hook") {
+		t.Fatalf("relocated notice hooks: %s", content)
 	}
 	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/new place", VenvPython: "/new place/python", DataDir: "/data"}, false)
 	content = read()
 	if strings.Contains(content, "prompt_notices.sh") || !strings.Contains(content, "my-own-hook") {
 		t.Fatalf("withdrawn prompt hook: %s", content)
+	}
+}
+
+// Codex gets the notice hooks, after each tool call and on each prompt, where
+// a shell runs them: everywhere but Windows (ADR 0275).
+func TestCodexHooksIncludeNoticesOutsideWindows(t *testing.T) {
+	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data"}
+	found := map[string]hookSpec{}
+	for _, spec := range codexHooks(hp) {
+		found[spec.event] = spec
+	}
+	if found["SessionStart"].matcher != "startup|resume" || !found["Stop"].async {
+		t.Fatalf("lifecycle hooks: %+v", found)
+	}
+	tool, prompt := found["PostToolUse"], found["UserPromptSubmit"]
+	if runtime.GOOS == "windows" {
+		if tool.command != "" || prompt.command != "" {
+			t.Fatalf("notice hooks on Windows: %+v", found)
+		}
+		return
+	}
+	if tool.command != hooks.CodexNoticesCommand(hp, "PostToolUse") || tool.matcher != "" || tool.async || tool.timeout != 5 ||
+		prompt.command != hooks.CodexNoticesCommand(hp, "UserPromptSubmit") || prompt.async || prompt.timeout != 5 {
+		t.Fatalf("notice hooks: %+v", found)
+	}
+}
+
+func TestWriteCodexHooksOwnsTheNoticeHooksAcrossRelocation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	if err := os.WriteFile(path, []byte(`{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"my-own-hook"}]}],`+
+		`"UserPromptSubmit":[{"hooks":[{"type":"command","command":"sh '/gone/imprint/prompt_notices.sh' '/data' UserPromptSubmit"}]}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeCodexHooks(path, hooks.Paths{ProjectDir: "/old place", VenvPython: "/old place/python", DataDir: "/data"})
+	writeCodexHooks(path, hooks.Paths{ProjectDir: "/new place", VenvPython: "/new place/python", DataDir: "/data"})
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	if !strings.Contains(content, "my-own-hook") || strings.Contains(content, "/old place") || strings.Contains(content, "/gone/") {
+		t.Fatalf("hooks: %s", content)
+	}
+	notices := strings.Count(content, "prompt_notices.sh")
+	if runtime.GOOS == "windows" {
+		if notices != 0 {
+			t.Fatalf("notice hooks left on Windows: %s", content)
+		}
+		return
+	}
+	if notices != 2 || strings.Count(content, "\"PostToolUse\":") != 1 || !strings.Contains(content, "' PostToolUse") ||
+		!strings.Contains(content, "' UserPromptSubmit") {
+		t.Fatalf("notice hooks: %s", content)
+	}
+}
+
+// Claude Code's permission prompts and questions reach the dashboard through
+// a PermissionRequest hook on every platform, with or without a shell, given
+// a minute beyond its own wait (ADR 0249).
+func TestClaudeCodeHooksOfferPermissionPromptsToTheDashboard(t *testing.T) {
+	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data"}
+	for _, shell := range []bool{true, false} {
+		var found []hookSpec
+		for _, spec := range claudeCodeHooks(hp, shell) {
+			if spec.event == "PermissionRequest" {
+				found = append(found, spec)
+			}
+		}
+		if len(found) != 1 || found[0].command != hooks.PermissionRequestCommand(hp) || found[0].matcher != "" ||
+			found[0].async || found[0].timeout != hooks.PermissionRequestTimeout {
+			t.Fatalf("shell=%v: PermissionRequest hooks %+v", shell, found)
+		}
+	}
+	// The data folder is quoted as every hook command quotes it: single quotes, double quotes on Windows.
+	want := " permission-request '/opt/imprint/data'"
+	if runtime.GOOS == "windows" {
+		want = ` permission-request "/opt/imprint/data"`
+	}
+	if !strings.HasSuffix(hooks.PermissionRequestCommand(hp), want) {
+		t.Fatalf("command: %s", hooks.PermissionRequestCommand(hp))
+	}
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/python", DataDir: "/data"}, true)
+	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/python", DataDir: "/data"}, true)
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), "permission-request") != 1 || !strings.Contains(string(data), `"PermissionRequest"`) {
+		t.Fatalf("settings: %s", data)
 	}
 }

@@ -1,0 +1,60 @@
+---
+title: ADR 0252 — A device lets a paired device answer its agents only when the person allows it
+description: Answering an agent's permission prompt or question, messaging it and stopping its Dispatched run from another device go over the live link only when the person, on the agent's own device, has ticked that paired device; off by default, never granted from the asking side, and every remote action says which device sent it.
+---
+
+- Status: Proposed
+- Date: 2026-11-29
+- Related: [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) (answering a prompt from this device's dashboard), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (messages to an agent), [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) (Dispatched runs and their stop)
+
+## Context
+
+The owner asked on 2026-11-29 to answer other devices' agents "like we do for the local agents".
+
+On this device, the dashboard answers an agent's permission prompt and its choice questions ([ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md)). Allowing a prompt lets the agent run the command, edit the file or fetch the page it asked for. Answering from another device is therefore remote approval of commands on this machine.
+
+Pairing ([ADR 0020](0020-explicit-pairing-and-automatic-workspace-sync.md)) already trusts a device with memories, skills and Board work. But nothing a paired device sends today makes an agent here act at once without the person here.
+
+In the question round, the owner chose "opt-in per device" over three other options:
+- questions only remotely;
+- any paired device;
+- view only.
+
+## Decision
+
+- **A switch per paired device, on the agent's side.** Each device's pair record has "Let <device> answer my agents". It is off by default, and the person sets it only on this device: on the Devices page, or on the Agents page under that device's name. It is not synced, and nothing a peer sends can turn it on.
+- **It covers every action on this device's agents from that device:**
+  - answering a permission prompt (Allow, Allow always, Deny);
+  - answering a choice question or a plan;
+  - sending the agent a message;
+  - stopping a Dispatched run.
+
+  With the switch off, the link refuses each such request and says why. The asking device's page then shows those actions disabled, with "<device> doesn't let this device answer its agents".
+- **This device checks every request itself.** It checks the switch, that the pair is still active, and that the agent and prompt exist. Only then does it act, through the same code as its own dashboard ([ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md)). The asking device's checks are only for its display.
+- **Every remote action names its device.** The answer or message carries the asking device's name. The agent's conversation shows "from <device>", and a Board comment written for a message says the device too. The agent's own dashboard shows the prompt as answered from that device.
+- **Viewing is not covered by the switch.** A device shares the Live reports and conversations of its agents in the workspaces it sends to a paired device, through pairs both devices have on, over the link with it ([ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md), which opens one only between devices that send to each other), as it already shares learned conversations through sync.
+
+## Rejected alternatives
+
+The owner weighed these on 2026-11-29:
+
+- **Any paired device answers everything.** Pairing is trusted already, but a stolen or compromised paired device would then approve commands here with no step by the person here.
+- **Questions only remotely.** It keeps permission prompts local, which is the riskier half, but it still leaves the agent blocked when the person is away from it, which is the problem the owner asked to solve.
+- **View only.** It doesn't unblock anything.
+
+## Consequences
+
+- Answering from another device needs one tick, per device, on the device that runs the agents, made before it is needed.
+- A device that allows a peer accepts that peer's approvals as its own. "Allow always" adds the rule the agent's client suggested on the agent's device.
+- Refused requests cost one frame each and change nothing.
+- A peer whose link is older than this record cannot answer, and its page shows the actions disabled.
+
+## Invalidation conditions
+
+- If the owner wants different trust for questions and permissions (questions from any peer, permissions only from some), split the switch in two.
+- If pairs gain per-device roles of their own (a phone, a server), tie the switch to a role instead of one device.
+- If the agent's client starts recording who approved each call, record the remote device there instead of in Imprint's notes.
+
+## Validation
+
+None yet: this records the design the owner chose. The `remote-agents` Tasks implement and validate it. The checks include a refused answer while the switch is off, an allowed answer reaching a real Claude Code prompt from the other device, and the device named in the trail.

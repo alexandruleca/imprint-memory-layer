@@ -120,6 +120,18 @@ def _board_project() -> str | None:
     return derive_project(client_path(_session.get('directory') or '')) or None
 
 
+def _request_meta(context) -> dict:
+    """A tool call's ``_meta``: the request's, as the SDK keeps it, with the
+    keys a client added beside the protocol's own."""
+    request = getattr(getattr(context, 'fastmcp_context', None), 'request_context', None)
+    meta = getattr(request, 'meta', None)
+    if meta is None:
+        meta = getattr(context.message, 'meta', None)
+    if hasattr(meta, 'model_dump'):
+        meta = meta.model_dump(by_alias=True)
+    return meta if isinstance(meta, dict) else {}
+
+
 class _SessionNotice(Middleware):
     """Prefix the session's workspace question to its first tool result."""
 
@@ -146,11 +158,20 @@ class _BoardNotice(Middleware):
     prefix what the Board has for this session (ADRs 0210, 0212)."""
 
     async def on_call_tool(self, context, call_next):
+        client = _calling_client(context.fastmcp_context)
+        try:
+            from . import tasks_tool
+            from .tasks import client_id
+            # Bind Codex's conversation before the tool can name or claim it.
+            if client_id(client) == 'codex':
+                tasks_tool.learn_conversation(_request_meta(context))
+        except Exception:  # Learning it must never cost the agent its call.
+            pass
         result = await call_next(context)
         try:
             from . import tasks_tool
             tasks_tool.touch()
-            notice = tasks_tool.notices(client=_calling_client(context.fastmcp_context))
+            notice = tasks_tool.notices(client=client)
         except Exception:  # The Board must not cost the agent its result.
             return result
         if not notice or not isinstance(result, ToolResult):
@@ -163,6 +184,8 @@ class _BoardNotice(Middleware):
 
 
 mcp.add_middleware(_BoardNotice())
+
+from . import agent_messages  # noqa: E402,F401 - registers the person's messages with the notices (ADR 0245)
 
 
 def _client_info(params):
@@ -1741,6 +1764,7 @@ def task_edit(
     assignees: list[str] | None = None,
     feature: str | None = None,
     blockers: list[str] | None = None,
+    kind: str = "",
     add: list[str] | None = None,
     remove: list[str] | None = None,
     text: str = "",
@@ -1779,6 +1803,8 @@ def task_edit(
         assignees: For create, who it is for: "user", a client ("codex"), "@device" or "client@device"
         feature: The Feature (a Task id) it belongs to; for link, "" takes it out
         blockers: For create, the Tasks that must be Done first
+        kind: For create or edit, "feature" for a Feature, which groups Tasks and whose status
+              follows theirs (create it, then its Tasks with feature=its id); default "task"
         add: For tag, assign or link, the tags, assignees or blocking Tasks to add
         remove: For tag, assign or link, those to remove
         text: For append, the text; for block, the reason; for checkpoint, what is done
@@ -1800,11 +1826,12 @@ def task_edit(
         return tasks_tool.create(title=title or "", project=tasks_tool.project(project or "", _board_project()),
                                  description=description or "", status=status, priority=priority or "",
                                  acceptance=acceptance, tags=tags, assignees=assignees, feature=feature or "",
-                                 blockers=blockers, actor=who, workspace=workspace)
+                                 blockers=blockers, kind=kind, actor=who, workspace=workspace)
     return tasks_tool.change(action, task, actor=who, workspace=workspace, title=title, description=description,
                              project=project, status=status, priority=priority, position=position,
                              acceptance=acceptance, feature=feature, add=add, remove=remove, text=text,
-                             token=token, branch=branch, commit=commit, files=files, next_step=next_step, to=to)
+                             token=token, branch=branch, commit=commit, files=files, next_step=next_step, to=to,
+                             kind=kind or None)
 
 
 def _first_meaningful_line(text: str, max_len: int = 200) -> str:

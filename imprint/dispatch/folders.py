@@ -48,8 +48,10 @@ def _from_sessions(project: str) -> str | None:
     return None
 
 
-def _unavailable(project: str, reason: str, path: str | None = None, source: str | None = None) -> dict:
-    return {'project': project, 'ok': False, 'path': path, 'source': source, 'reason': reason}
+def _unavailable(project: str, reason: str, path: str | None = None, source: str | None = None, *,
+                 missing: bool = False) -> dict:
+    """``missing``: no folder is known for it here at all, so the device may set it up (ADR 0253)."""
+    return {'project': project, 'ok': False, 'path': path, 'source': source, 'reason': reason, 'missing': missing}
 
 
 def resolve(project: str, workspace: str | None = None) -> dict:
@@ -69,7 +71,7 @@ def resolve(project: str, workspace: str | None = None) -> dict:
         path, source = _from_sessions(project), 'session'
     if path is None:
         return _unavailable(project, f'No folder is known for {project} on this device: '
-                                     f'map one with `imprint workspace map {project} <dir>`')
+                                     f'map one with `imprint workspace map {project} <dir>`', missing=True)
     if not os.path.isdir(path):
         return _unavailable(project, f'{path} is not a folder on this device', path, source)
     try:

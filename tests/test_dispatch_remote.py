@@ -1,0 +1,494 @@
+"""Task branches travel through the base branch's remote (ADR 0238)."""
+
+import os
+import subprocess
+from pathlib import Path
+from unittest.mock import patch
+
+from imprint import tasks, workspace_policy
+from imprint.dispatch import dispatched, git, guards, loop
+
+from test_dispatch_loop import LoopCase
+from test_dispatch_run import _git
+
+
+def _refs(bare: Path, pattern: str) -> list[str]:
+    out = subprocess.run(['git', '--git-dir', str(bare), 'for-each-ref', '--format=%(refname)', pattern],
+                         capture_output=True, text=True, check=True).stdout
+    return out.split()
+
+
+class RemoteCase(LoopCase):
+    def setUp(self):
+        super().setUp()
+        guards._fetched.clear()
+        self.addCleanup(guards._fetched.clear)
+        self.bare = self.root / 'remote.git'
+        _git(self.root, 'init', '-q', '--bare', '-b', 'dev', str(self.bare))
+        _git(self.repo, 'remote', 'add', 'origin', str(self.bare))
+        _git(self.repo, 'push', '-q', '-u', 'origin', 'dev')
+        # Another device's copy of the project, cloned before any Task branch exists.
+        self.other = self.root / 'code' / 'shop-elsewhere'
+        _git(self.root, 'clone', '-q', '-b', 'dev', str(self.bare), str(self.other))
+
+    def worked_here(self) -> dict:
+        """A Dispatched worker here commits on the Task's branch and moves the Task to Review."""
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+            run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'review', run)
+        return run
+
+
+class PushTests(RemoteCase):
+    def test_a_run_that_reaches_review_has_its_branch_pushed_by_imprint(self):
+        run = self.worked_here()
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [f"refs/heads/{run['branch']}"])
+        tip = subprocess.run(['git', '--git-dir', str(self.bare), 'rev-parse', run['branch']],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        here = subprocess.run(['git', '-C', str(self.repo), 'rev-parse', run['branch']],
+                              capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(tip, here)
+        self.assertEqual(tip, tasks.handoff(self.task)['commit'])
+        self.assertIn('pushed', run['detail'])
+
+    def test_a_base_without_an_upstream_pushes_nothing_and_says_nothing(self):
+        _git(self.repo, 'branch', '--unset-upstream', 'dev')
+        self.worked_here()
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [])
+        self.assertFalse([c for c in tasks.user_inbox(mark=False) if 'push' in c['text']])
+
+    def test_a_failed_push_leaves_a_comment_and_the_task_in_review(self):
+        _git(self.repo, 'remote', 'set-url', 'origin', str(self.root / 'gone.git'))
+        self.worked_here()
+        self.assertEqual(tasks.get(self.task)['status'], 'review')
+        said = [c['text'] for c in tasks.user_inbox(mark=False) if 'could not push' in c['text']]
+        self.assertEqual(len(said), 1, said)
+        self.assertIn('origin', said[0])
+
+
+class FetchTests(RemoteCase):
+    def elsewhere(self):
+        """The project's folder is now the other device's copy, which lacks the work."""
+        handoff = tasks.handoff(self.task)
+        self.assertFalse(git.has_commit(str(self.other), handoff['commit']))
+        # Each device has its own home; here both share one, so the first copy's worktree goes.
+        _git(self.repo, 'worktree', 'remove', '--force', str(self.home / '.imprint' / 'worktrees' / 'shop' / self.task))
+        workspace_policy.add_root(str(self.other))
+        workspace_policy.map_project('shop', str(self.other))
+        return handoff
+
+    def test_a_review_elsewhere_fetches_the_branch_first_and_reviews_its_last_commit(self):
+        self.worked_here()
+        handoff = self.elsewhere()
+        from imprint.dispatch import folders
+        folder = folders.resolve('shop', 'default')
+        self.assertTrue(guards.takeover(tasks.get(self.task), folder, 'default', doing='review this Task')[0])
+        self.assertTrue(git.has_commit(str(self.other), handoff['commit']))
+
+        tracked = subprocess.run(['git', '-C', str(self.other), 'rev-parse', f"refs/remotes/origin/{handoff['branch']}"],
+                                 capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(tracked, handoff['commit'])
+
+        review = dispatched.run(self.task, role='review')
+        self.assertEqual(review['outcome'], 'passed', review)
+        # The reviewer's worktree was made at the work's last commit, fetched from the remote.
+        prompt = __import__('json').loads(self.record.read_text())['prompt']
+        self.assertIn(f"continuing at {handoff['commit']}", prompt)
+
+    def test_without_an_upstream_elsewhere_the_task_is_left_and_the_comment_says_why(self):
+        self.worked_here()
+        self.elsewhere()
+        _git(self.other, 'branch', '--unset-upstream', 'dev')
+        from imprint.dispatch import folders
+        folder = folders.resolve('shop', 'default')
+        self.assertFalse(guards.takeover(tasks.get(self.task), folder, 'default', doing='review this Task')[0])
+        [said] = [e['data']['text'] for e in tasks.history(self.task)
+                  if e['kind'] == 'comment' and 'did not review this Task' in e['data'].get('text', '')]
+        self.assertIn('no upstream', said)
+
+    def test_a_branch_is_fetched_at_most_once_a_pass(self):
+        self.worked_here()
+        self.elsewhere()
+        _git(self.other, 'remote', 'set-url', 'origin', str(self.root / 'gone.git'))  # every fetch fails
+        from imprint.dispatch import folders
+        folder = folders.resolve('shop', 'default')
+        with patch.object(git, 'fetch_branch', wraps=git.fetch_branch) as fetched:
+            for _ in range(3):
+                guards.takeover(tasks.get(self.task), folder, 'default', doing='review this Task')
+        self.assertEqual(fetched.call_count, 1)
+
+
+class BaseRefreshTests(RemoteCase):
+    def advance(self, file, contents):
+        (self.other / file).write_text(contents)
+        _git(self.other, 'add', file)
+        _git(self.other, 'commit', '-qm', 'Move the remote base')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        return git.run(str(self.other), 'rev-parse', 'HEAD')
+
+    def test_review_fetches_and_merges_the_original_base_even_after_the_checkout_switches(self):
+        self.worked_here()
+        first = tasks.handoff(self.task)['commit']
+        target = self.advance('base.txt', 'from dev')
+        _git(self.repo, 'checkout', '-qb', 'elsewhere')
+        before = git.run(str(self.repo), 'rev-parse', 'HEAD')
+
+        review = dispatched.run(self.task, role='review')
+
+        self.assertEqual(review['outcome'], 'passed', review)
+        where = review['worktree']
+        merged = tasks.handoff(self.task)['commit']
+        self.assertEqual(git.run(where, 'show', '-s', '--format=%P', merged).split(), [first, target])
+        self.assertEqual(git.run(where, 'show', '-s', '--format=%an <%ae>', merged), 'Alex Example <alex@example.test>')
+        self.assertIn(f'- Review against: {target}', self.recorded()['prompt'])
+        self.assertEqual(git.run(str(self.bare), 'rev-parse', review['branch']), merged)
+        self.assertEqual(git.run(str(self.repo), 'rev-parse', 'HEAD'), before)
+        self.assertFalse((self.repo / 'base.txt').exists())
+
+    def test_interrupted_runs_leave_a_fetchable_handoff(self):
+        first = self.worked_here()
+        for role in ('review', 'work'):
+            with self.subTest(role=role):
+                target = self.advance(f'{role}.txt', 'from dev')
+                if role == 'work':
+                    tasks.move(self.task, 'ready', actor=tasks.USER)
+                with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+                    run = dispatched.run(self.task, role=role)
+                self.assertEqual(run['outcome'], 'failed')
+                handoff = tasks.handoff(self.task)
+                self.assertEqual(handoff['commit'], git.run(str(self.bare), 'rev-parse', first['branch']))
+                self.assertFalse(git.has_commit(str(self.other), handoff['commit']))
+                git.fetch_branch(str(self.other), 'origin', handoff['branch'])
+                self.assertTrue(git.is_ancestor(str(self.other), target, handoff['commit']))
+
+    def test_failed_integration_push_keeps_the_previous_handoff(self):
+        self.worked_here()
+        first = tasks.handoff(self.task)
+        self.advance('base.txt', 'from dev')
+        with patch.object(git, 'push_branch', side_effect=git.GitError('remote rejected update')):
+            with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+                run = dispatched.run(self.task, role='review')
+        self.assertEqual(run['outcome'], 'failed')
+        self.assertEqual(tasks.handoff(self.task)['commit'], first['commit'])
+        self.assertIn('could not publish', self.recorded()['prompt'])
+
+    def test_review_can_pass_when_the_remote_refuses_the_integration(self):
+        self.worked_here()
+        self.advance('base.txt', 'from dev')
+        _git(self.bare, 'config', 'receive.hideRefs', 'refs/heads/task/')
+        with patch.object(git, 'push_branch', wraps=git.push_branch) as push:
+            run = dispatched.run(self.task, role='review')
+        self.assertEqual(run['outcome'], 'passed')
+        self.assertEqual(tasks.get(self.task)['status'], 'done')
+        self.assertEqual(push.call_count, 2)
+        self.assertIn('Give your verdict on the work', self.recorded()['prompt'])
+        self.assertEqual(tasks.handoff(self.task)['commit'], git.run(run['worktree'], 'rev-parse', 'HEAD'))
+
+    def test_abbreviated_handoff_conflict_starts_and_can_be_resumed(self):
+        _git(self.repo, 'branch', 'feature/x')
+        worker = tasks.agent('conversation:interactive', client='codex')
+        for file in ('one.txt', 'done.txt'):
+            _git(self.repo, 'checkout', '-q', 'feature/x')
+            (self.repo / file).write_text('interactive work')
+            _git(self.repo, 'add', file)
+            _git(self.repo, 'commit', '-qm', f'Work on {file}')
+            tip = git.run(str(self.repo), 'rev-parse', 'HEAD')
+            _git(self.repo, 'checkout', '-q', 'dev')
+            tasks.claim(self.task, actor=worker)
+            tasks.checkpoint(self.task, 'Interactive work', branch='feature/x', commit=tip[:7], actor=worker)
+            tasks.move(self.task, 'review', actor=worker)
+            if file == 'one.txt':
+                self.advance('done.txt', 'from dev')
+                with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
+                    self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'returned')
+
+        with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+            first = dispatched.run(self.task, role='review')
+        self.assertEqual(first['outcome'], 'failed')
+        self.assertEqual(git.run(first['worktree'], 'rev-parse', 'MERGE_HEAD'), tip)
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'resolve'}):
+            resumed = dispatched.run(self.task, role='review')
+        self.assertIn(f'Handoff merge in progress: Imprint started integrating checkpoint {tip}', self.recorded()['prompt'])
+        self.assertEqual(resumed['outcome'], 'passed')
+
+    def test_second_review_integrates_new_interactive_work(self):
+        self.review_interactive_twice(elsewhere=False)
+
+    def test_second_review_elsewhere_keeps_the_first_reviews_merge(self):
+        self.review_interactive_twice(elsewhere=True)
+
+    def review_interactive_twice(self, *, elsewhere):
+        _git(self.repo, 'branch', 'feature/x')
+        worker = tasks.agent('conversation:interactive', client='codex')
+        for file in ('one.txt', 'two.txt'):
+            _git(self.repo, 'checkout', '-q', 'feature/x')
+            (self.repo / file).write_text(file)
+            _git(self.repo, 'add', file)
+            _git(self.repo, 'commit', '-qm', f'Work on {file}')
+            tip = git.run(str(self.repo), 'rev-parse', 'HEAD')
+            _git(self.repo, 'checkout', '-q', 'dev')
+            tasks.claim(self.task, actor=worker)
+            if elsewhere and file == 'two.txt':
+                for step in range(10):
+                    tasks.checkpoint(self.task, f'Interactive step {step}', branch='feature/x', commit=tip, actor=worker)
+            tasks.checkpoint(self.task, 'Interactive work', branch='feature/x', commit=tip, actor=worker)
+            tasks.move(self.task, 'review', actor=worker)
+            if file == 'one.txt':
+                target = self.advance('base.txt', 'from dev')
+                with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
+                    first = dispatched.run(self.task, role='review')
+                self.assertEqual(first['outcome'], 'returned')
+                merged = tasks.handoff(self.task)['commit']
+
+        if elsewhere:
+            _git(self.repo, 'push', '-q', 'origin', 'feature/x')
+            _git(self.repo, 'worktree', 'remove', '--force', first['worktree'])
+            workspace_policy.add_root(str(self.other))
+            workspace_policy.map_project('shop', str(self.other))
+            _git(self.other, 'config', 'user.name', 'Alex Example')
+            _git(self.other, 'config', 'user.email', 'alex@example.test')
+
+        review = dispatched.run(self.task, role='review')
+        self.assertEqual(review['outcome'], 'passed')
+        head = tasks.handoff(self.task)['commit']
+        self.assertEqual(git.run(str(self.bare), 'rev-parse', review['branch']), head)
+        for commit in (merged, tip, target):
+            self.assertTrue(git.is_ancestor(review['worktree'], commit, head))
+
+    def test_review_of_an_untracked_base_does_not_push_via_another_checkout(self):
+        _git(self.repo, 'branch', '--unset-upstream', 'dev')
+        self.worked_here()
+        (self.repo / 'base.txt').write_text('new local base')
+        _git(self.repo, 'add', 'base.txt')
+        _git(self.repo, 'commit', '-qm', 'Advance dev locally')
+        _git(self.repo, 'checkout', '-qb', 'elsewhere', '--track', 'origin/dev')
+
+        self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [])
+
+    def test_conflict_is_left_in_progress_and_named_in_the_prompt(self):
+        self.worked_here()
+        first = tasks.handoff(self.task)['commit']
+        target = self.advance('done.txt', 'also added in dev')
+        tasks.move(self.task, 'ready', actor=tasks.USER)
+
+        with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+            work = dispatched.run(self.task)
+
+        where = work['worktree']
+        self.assertEqual(git.run(where, 'rev-parse', 'HEAD'), first)
+        self.assertEqual(git.run(where, 'rev-parse', 'MERGE_HEAD'), target)
+        self.assertEqual(git.run(where, 'diff', '--name-only', '--diff-filter=U'), 'done.txt')
+        self.assertIn(f'Base merge in progress: Imprint started merging dev at {target}', self.recorded()['prompt'])
+
+    def test_dirty_worktree_starts_with_the_base_merge_deferred(self):
+        first = self.worked_here()
+        where = Path(first['worktree'])
+        for staged, file in ((False, 'README.md'), (True, 'notes.txt')):
+            with self.subTest(staged=staged):
+                tasks.move(self.task, 'ready', actor=tasks.USER)
+                (where / file).write_text('Interrupted work')
+                if staged:
+                    _git(where, 'add', file)
+                target = self.advance('README.md', file)
+                with patch.dict(os.environ, {'FAKE_MODE': 'review'}):
+                    run = dispatched.run(self.task)
+                self.assertEqual(run['outcome'], 'review', run)
+                self.assertEqual((where / file).read_text(), 'Interrupted work')
+                self.assertFalse(git.is_ancestor(str(where), target, 'HEAD'))
+                self.assertIn(f'Uncommitted work deferred merging dev at {target}', self.recorded()['prompt'])
+                if not staged:
+                    _git(where, 'restore', file)
+                else:
+                    self.assertEqual(git.run(str(where), 'diff', '--cached', '--name-only'), file)
+
+    def test_dirty_worktree_preserves_a_newer_checkpoint_for_the_next_run(self):
+        first = self.worked_here()
+        where = Path(first['worktree'])
+        tip = git.run(str(where), 'rev-parse', 'HEAD')
+        next_commit = git.run(str(where), 'commit-tree', 'HEAD^{tree}', '-p', tip, '-m', 'Newer checkpoint')
+        worker = tasks.agent('conversation:elsewhere', client='codex')
+        tasks.move(self.task, 'ready', actor=tasks.USER)
+        tasks.claim(self.task, actor=worker)
+        tasks.checkpoint(self.task, 'Worked elsewhere', commit=next_commit, branch=first['branch'], actor=worker)
+        tasks.release(self.task, status='ready', actor=worker)
+        (where / 'notes.txt').write_text('Interrupted work')
+        _git(where, 'add', 'notes.txt')
+
+        with patch.dict(os.environ, {'FAKE_MODE': 'crash'}):
+            run = dispatched.run(self.task)
+
+        self.assertEqual(run['outcome'], 'failed', run)
+        self.assertEqual(git.run(str(where), 'rev-parse', 'HEAD'), tip)
+        self.assertEqual(git.run(str(where), 'diff', '--cached', '--name-only'), 'notes.txt')
+        self.assertEqual(tasks.handoff(self.task)['commit'], next_commit)
+        self.assertIn(f'The Task branch also advanced to {next_commit}', self.recorded()['prompt'])
+
+    def test_failed_fetch_uses_and_names_the_cached_base(self):
+        self.worked_here()
+        cached = git.run(str(self.repo), 'rev-parse', 'origin/dev')
+        _git(self.repo, 'remote', 'set-url', 'origin', str(self.root / 'gone.git'))
+        with self.assertLogs('imprint.dispatch.git', level='WARNING') as logged:
+            run = dispatched.run(self.task, role='review')
+        self.assertEqual(run['outcome'], 'passed', run)
+        self.assertIn('fatal:', logged.output[0])
+        self.assertIn('Base fetch failed: fatal:', self.recorded()['prompt'])
+        self.assertIn(f'Using cached base {cached}', self.recorded()['prompt'])
+
+
+class BlockerBaseTests(RemoteCase):
+    def setUp(self):
+        super().setUp()
+        self.blocker = tasks.create('Prerequisite', project='shop')['id']
+        tasks.link(self.task, add_blockers=[self.blocker], actor=tasks.USER)
+        tasks.set_autonomy('ready', workspace='default')
+
+    def done(self, commit=None):
+        worker = tasks.agent('conversation:blocker', client='codex')
+        tasks.claim(self.blocker, actor=worker)
+        tasks.checkpoint(self.blocker, 'Work complete', commit=commit, actor=worker)
+        tasks.move(self.blocker, 'done', actor=tasks.USER)
+
+    def takeable(self):
+        return self.task in [s['id'] for s in tasks.takeable(projects={'shop'}, workspace='default')]
+
+    def blocker_rows(self):
+        from imprint import needs_you
+        return [r for r in needs_you._task_rows('default') if r['kind'] == 'blocker']
+
+    def test_open_blocker_prevents_a_run(self):
+        self.assertFalse(self.takeable())
+        with self.assertRaisesRegex(ValueError, 'Blockers to reach Done'):
+            dispatched.run(self.task)
+
+    def test_done_with_no_checkpoint_commit_is_takeable(self):
+        self.done()
+        self.assertTrue(self.takeable())
+        self.assertEqual(self.blocker_rows(), [])
+        self.assertEqual(dispatched.run(self.task)['outcome'], 'review')
+
+    def test_done_blocker_from_another_project_is_takeable(self):
+        tasks.link(self.task, remove_blockers=[self.blocker], actor=tasks.USER)
+        self.blocker = tasks.create('Site prerequisite', project='site')['id']
+        tasks.link(self.task, add_blockers=[self.blocker], actor=tasks.USER)
+        self.assertFalse(self.takeable())
+        self.done('a' * 40)
+        self.assertTrue(self.takeable())
+        self.assertEqual(self.blocker_rows(), [])
+        self.assertEqual(dispatched.run(self.task)['outcome'], 'review')
+
+    def unlanded_commit(self) -> str:
+        """The Blocker Done with a commit that is not in the base."""
+        _git(self.repo, 'checkout', '-qb', 'prerequisite')
+        (self.repo / 'prerequisite.txt').write_text('work')
+        _git(self.repo, 'add', 'prerequisite.txt')
+        _git(self.repo, 'commit', '-qm', 'Finish prerequisite')
+        commit = git.run(str(self.repo), 'rev-parse', 'HEAD')
+        self.done(commit)
+        return commit
+
+    def git_calls(self, read):
+        """``read()``'s answer and the git commands it ran."""
+        calls, real = [], git.result
+
+        def counted(path, *args, **options):
+            calls.append((args, options.get('network', False)))
+            return real(path, *args, **options)
+        with patch.object(git, 'result', side_effect=counted):
+            return read(), calls
+
+    def test_needs_you_asks_git_once_per_commit_for_every_task_and_never_the_network(self):
+        for cache in (git._defaults, guards._ancestry):
+            cache.clear()
+            self.addCleanup(cache.clear)
+        commit = self.unlanded_commit()
+        # The folder stays off its mainline: its base would come from the remote's default, which a read never asks for.
+        second = tasks.create('Also waits', project='shop')['id']
+        tasks.link(second, add_blockers=[self.blocker], actor=tasks.USER)
+        rows, calls = self.git_calls(self.blocker_rows)
+        self.assertEqual(sorted(r['task'] for r in rows), sorted([self.task, second]))
+        self.assertEqual([c for c in calls if c[1] or 'ls-remote' in c[0]], [])
+        self.assertEqual(sum(1 for args, _ in calls if args[:2] == ('merge-base', '--is-ancestor') and commit in args), 1)
+        self.assertEqual(sum(1 for args, _ in calls if args[0] == 'cat-file'), 1)
+        self.assertEqual(sum(1 for args, _ in calls if args[0] == 'rev-parse' and '--show-toplevel' in args), 1)
+        # Both commits are here: the next read takes the answer it found until the base moves.
+        again, calls = self.git_calls(self.blocker_rows)
+        self.assertEqual(again, rows)
+        self.assertEqual([args[0] for args, _ in calls if args[0] in ('merge-base', 'cat-file')], [])
+        _git(self.other, 'fetch', '-q', str(self.repo), 'prerequisite')
+        _git(self.other, 'push', '-q', 'origin', 'FETCH_HEAD:dev')
+        _git(self.repo, 'fetch', '-q', 'origin')  # the base moves here, and the commit is in it
+        self.assertEqual(self.blocker_rows(), [])
+
+    def test_a_dismissed_blocker_row_asks_git_nothing_until_its_reason_starts_again(self):
+        from imprint import needs_you
+        self.unlanded_commit()
+        _git(self.repo, 'checkout', '-q', 'dev')
+        [row] = self.blocker_rows()
+        self.assertTrue(needs_you.dismiss(row['id']))
+        rows, calls = self.git_calls(self.blocker_rows)
+        self.assertEqual((rows, calls), ([], []))
+        tasks.move(self.task, 'backlog', actor=tasks.USER)  # its status changes: the reason starts again
+        self.assertEqual([r['task'] for r in self.blocker_rows()], [self.task])
+
+    def test_one_listing_gives_each_base_the_tip_base_tip_gives(self):
+        path = str(self.repo)
+        _git(self.repo, 'branch', 'local-only')
+        _git(self.repo, 'branch', '--track', 'follows-dev', 'dev')  # tracks a local branch
+        _git(self.repo, 'push', '-q', 'origin', 'dev:gone')
+        _git(self.repo, 'branch', '--track', 'gone', 'origin/gone')
+        _git(self.repo, 'update-ref', '-d', 'refs/remotes/origin/gone')  # its upstream is no longer here
+        listing = git.branches(path)
+        for base in ('dev', 'local-only', 'follows-dev'):
+            self.assertEqual(git.listed_tip(listing, base), git.base_tip(path, base, refresh=False)[0])
+        with self.assertRaises(git.GitError):
+            git.base_tip(path, 'gone', refresh=False)
+        with self.assertRaises(git.GitError):
+            git.listed_tip(listing, 'gone')
+        commit = git.run(path, 'rev-parse', 'HEAD')
+        self.assertIsNone(git.listed_tip(listing, commit))  # a detached base's commit: base_tip answers it
+        self.assertIsNone(git.listed_tip(listing, 'no-such-branch'))
+        # The project's base from a folder off its mainline: the remote's default, read from the listing too.
+        self.assertIsNone(git.default_branch(path, 'origin', network=False, listing=listing))
+        _git(self.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/dev')
+        listing = git.branches(path)
+        self.assertEqual(git.default_branch(path, 'origin', listing=listing), git.default_branch(path, 'origin'))
+        self.assertEqual(git.default_branch(path, 'origin', listing=listing), 'dev')
+        for checked in ('local-only', 'follows-dev', None):
+            folder = {'path': path, 'branch': checked, 'project': None, 'commit': commit}
+            self.assertEqual(guards.project_base(folder, 'default', network=False, listing=listing),
+                             guards.project_base(folder, 'default', network=False))
+
+    def test_a_read_uses_what_the_remote_last_said_its_default_is(self):
+        git._defaults.clear()
+        self.addCleanup(git._defaults.clear)
+        path = str(self.repo)
+        self.assertIsNone(git.default_branch(path, 'origin', network=False))
+        self.assertEqual(git.default_branch(path, 'origin'), 'dev')  # asked of the remote
+        _, calls = self.git_calls(lambda: self.assertEqual(git.default_branch(path, 'origin', network=False), 'dev'))
+        self.assertEqual([args[0] for args, _ in calls], ['symbolic-ref'])
+
+    def test_done_commit_waits_for_the_remote_base(self):
+        _git(self.repo, 'checkout', '-qb', 'prerequisite')
+        (self.repo / 'prerequisite.txt').write_text('work')
+        _git(self.repo, 'add', 'prerequisite.txt')
+        _git(self.repo, 'commit', '-qm', 'Finish prerequisite')
+        commit = git.run(str(self.repo), 'rev-parse', 'HEAD')
+        self.done(commit)
+        _git(self.repo, 'checkout', '-q', 'dev')
+        self.assertFalse(self.takeable())
+        [row] = self.blocker_rows()
+        self.assertIn(self.blocker, row['reason'])
+        with self.assertRaisesRegex(ValueError, self.blocker):
+            dispatched.run(self.task)
+
+        # Land the commit from the other clone so this checkout's origin/dev stays behind.
+        _git(self.other, 'fetch', '-q', str(self.repo), 'prerequisite')
+        _git(self.other, 'push', '-q', 'origin', 'FETCH_HEAD:dev')
+        self.assertFalse(self.takeable())
+        run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'review')
+        self.assertTrue(git.is_ancestor(run['worktree'], commit, 'HEAD'))
+        self.assertEqual(self.blocker_rows(), [])
+        tasks.move(self.task, 'ready', actor=tasks.USER)
+        self.assertTrue(self.takeable())

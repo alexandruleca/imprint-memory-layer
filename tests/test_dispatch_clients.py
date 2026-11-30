@@ -7,6 +7,7 @@ import sys
 import textwrap
 import tomllib
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
@@ -24,6 +25,13 @@ FAKE_CODEX = textwrap.dedent('''\
         print('codex-cli {version}'); sys.exit(0)
     if '--help' in args:
         print({help!r}); sys.exit(0)
+    if args[:2] == ['login', 'status']:
+        signed_in = not os.environ.get('FAKE_SIGNED_OUT')
+        print('Logged in using ChatGPT' if signed_in else 'Not logged in'); sys.exit(0 if signed_in else 1)
+    if args[:2] == ['features', 'list']:
+        if os.environ.get('FAKE_FEATURES_CWD'):
+            open(os.environ['FAKE_FEATURES_CWD'], 'w').write(os.getcwd())
+        print(os.environ.get('FAKE_FEATURES', {features!r})); sys.exit(0)
     prompt = sys.stdin.read()
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd()}}))
     from imprint import tasks
@@ -52,6 +60,10 @@ FAKE_CODEX = textwrap.dedent('''\
     sys.exit(1)
 ''')
 CODEX_HELP = '--sandbox <SANDBOX_MODE> [possible values: read-only, workspace-write] --approve-for-me --json --output-last-message'
+# As Codex 0.171 lists them: name, stage, enabled.
+CODEX_FEATURES = ('memories                                 experimental       false\n'
+                  'network_proxy                            experimental       false\n'
+                  'use_linux_sandbox_bwrap                  removed            false')
 
 
 class ClientsCase(DispatchCase):
@@ -67,7 +79,8 @@ class ClientsCase(DispatchCase):
 
     def write_codex(self, help_text, version='0.171.0'):
         self.codex_command = executable(self.codex, FAKE_CODEX.format(python=sys.executable, repo=str(REPO),
-                                                                      help=help_text, version=version))
+                                                                      help=help_text, version=version,
+                                                                      features=CODEX_FEATURES))
         clients._cache.clear()
 
 
@@ -118,6 +131,22 @@ class DetectionTests(ClientsCase):
         self.assertIn('no safe unattended mode', found['opencode']['reason'])
         self.assertNotIn('cline', found)  # not installed: not listed
         self.assertNotIn('opencode', clients.allowed())
+
+    def test_a_client_without_a_safe_mode_is_found_in_its_installers_folder_off_path(self):
+        """OpenCode's installer adds ~/.opencode/bin to PATH in shell startup files only."""
+        name = 'opencode.exe' if sys.platform == 'win32' else 'opencode'
+        target = self.home / '.opencode' / 'bin' / name
+        target.parent.mkdir(parents=True)
+        target.write_text('#!/bin/sh\n')
+        target.chmod(0o755)
+        real_which = clients.shutil.which
+        with patch.object(clients.shutil, 'which', side_effect=lambda n, path=None: real_which(n, path=path)
+                          if path else None), \
+             patch.object(clients.Path, 'home', return_value=self.home):
+            found = {c['client']: c for c in clients.detected(refresh=True)}
+        self.assertEqual(Path(found['opencode']['binary']).resolve(), target.resolve())
+        self.assertIsNone(found['opencode']['where'])
+        self.assertFalse(found['opencode']['available'])
 
     def test_unticked_clients_are_not_allowed_and_the_default_follows(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_EXCLUDED_CLIENTS': 'claude-code'}):
@@ -183,6 +212,157 @@ class CodexRunTests(ClientsCase):
         run = dispatched.run(self.task)
         self.assertEqual(run['client'], 'codex')
 
+    def _run_argv(self, *, linux, features=None, task=None, program=True):
+        # The fake Codex, a Python script, stands in for a Linux build unless
+        # ``program`` is None: then the probe of the file that starts decides.
+        clients._cache.clear()
+        linux_program = (patch.object(runners, 'linux_program', return_value=program) if program is not None
+                         else nullcontext())
+        with patch.object(runners, '_linux', return_value=linux), linux_program, \
+             patch.dict(os.environ, {'FAKE_FEATURES': features} if features is not None else {}):
+            run = dispatched.run(task or self.task, client='codex')
+        self.assertEqual(run['outcome'], 'review', run)
+        return json.loads(self.record.read_text())['argv']
+
+    def test_on_linux_codex_may_use_loopback_behind_its_proxy(self):
+        argv = self._run_argv(linux=True)
+        at = argv.index('--enable')
+        self.assertEqual(argv[at:at + len(runners.CODEX_LOOPBACK)], list(runners.CODEX_LOOPBACK))
+        self.assertEqual(argv[-3:], ['--json', '--output-last-message', argv[-1]])
+        runners.check(['codex', *argv])  # the command line the run used passes the check
+
+    def test_codex_keeps_loopback_shut_off_linux_or_once_its_proxy_feature_is_gone(self):
+        for linux, features, program in ((False, None, True), (True, 'network_proxy   removed   false', True),
+                                         (True, 'memories  stable  true', True), (True, None, False)):
+            with self.subTest(linux=linux, features=features, program=program):
+                task = tasks.create(f'Add a done file ({linux}, {features}, {program})', project='shop',
+                                    status='ready', acceptance=['done.txt exists'])['id']
+                argv = self._run_argv(linux=linux, features=features, task=task, program=program)
+                self.assertNotIn('--enable', argv)
+                self.assertFalse([arg for arg in argv if 'network' in arg or 'permissions' in arg], argv)
+
+    @unittest.skipIf(sys.platform == 'win32', 'the probe is a POSIX shell script, run where Codex runs')
+    def test_a_codex_that_is_not_a_linux_program_gets_no_network_profile(self):
+        """A Codex whose proxy is live, started through a file that is no
+        Linux program, here a script that could start a Windows Codex through
+        WSL's interop, is asked by the real probe and gets no profile, which
+        on Windows opens all network (a Codex review's finding, ADR 0260)."""
+        self.assertTrue(runners.live_feature(CODEX_FEATURES, runners.CODEX_PROXY))
+        argv = self._run_argv(linux=True, program=None)
+        self.assertNotIn('--enable', argv)
+        self.assertFalse([arg for arg in argv if 'network' in arg or 'permissions' in arg], argv)
+
+    def test_codex_is_asked_in_the_worktree_it_starts_in(self):
+        """The probe and ``codex features list`` run in the folder the client
+        starts in, not the Dispatcher's own: a launcher that finds its node
+        from its folder, or Codex settings a folder holds, answer for the run
+        that starts there (a Codex review's finding, ADR 0260)."""
+        probed = []
+
+        def probe(binary, call):  # the probe's own call, made where it would run
+            probed.append(call([sys.executable, '-c', 'import os; print(os.getcwd())'])[1].strip())
+            return True
+        asked = self.root / 'features-cwd'
+        with patch.object(runners, 'linux_program', side_effect=probe), \
+             patch.dict(os.environ, {'FAKE_FEATURES_CWD': str(asked)}):
+            argv = self._run_argv(linux=True, program=None)
+        self.assertIn('--enable', argv)
+        started = os.path.realpath(json.loads(self.record.read_text())['cwd'])
+        self.assertEqual([os.path.realpath(path) for path in (*probed, asked.read_text())], [started, started])
+        self.assertNotEqual(started, os.path.realpath(os.getcwd()))  # not the Dispatcher's folder
+
+    def test_a_codex_replaced_since_its_hourly_check_is_asked_again_as_it_starts(self):
+        """The hourly check saw a Codex whose proxy is live; by the run, the
+        binary at that path, or the one its setting now names, has the proxy
+        removed. The run asks the binary it starts and gets no network
+        profile, which without the proxy would open all network (ADR 0260)."""
+        removed = 'network_proxy                            removed            false'
+        other = self.root / 'other-bin' / 'codex'
+        other.parent.mkdir()
+        for how, path in (('updated in place', self.codex), ('another path set', other)):
+            with self.subTest(how=how):
+                self.write_codex(CODEX_HELP)  # a fresh check, of a Codex whose proxy is live
+                task = tasks.create(f'Add a done file ({how})', project='shop', status='ready',
+                                    acceptance=['done.txt exists'])['id']
+                with patch.object(runners, '_linux', return_value=True), \
+                     patch.object(runners, 'linux_program', return_value=True):  # it stands in for a Linux build
+                    codex = next(c for c in clients.detected() if c['client'] == 'codex')
+                    self.assertTrue(codex['available'], codex)
+                    command = executable(path, FAKE_CODEX.format(python=sys.executable, repo=str(REPO),
+                                                                 help=CODEX_HELP, version='0.172.0', features=removed))
+                    with patch.dict(os.environ, {'IMPRINT_DISPATCH_CODEX_COMMAND': str(command)}):
+                        warm = next(c for c in clients.detected() if c['client'] == 'codex')
+                        self.assertEqual(warm['version'], 'codex-cli 0.171.0')  # not checked again for an hour
+                        run = dispatched.run(task, client='codex')
+                self.assertEqual(run['outcome'], 'review', run)
+                argv = json.loads(self.record.read_text())['argv']
+                self.assertNotIn('--enable', argv)
+                self.assertFalse([arg for arg in argv if 'network' in arg or 'permissions' in arg], argv)
+
+
+
+class RotationTests(ClientsCase):
+    """Unassigned work and reviews go to the allowed clients in turn (ADR 0261)."""
+    THREE = ['claude-code', 'codex', 'cursor']
+
+    def test_unassigned_tasks_go_to_the_clients_in_turn_per_workspace_and_place(self):
+        both = ['claude-code', 'codex']
+        self.assertEqual(clients.default(both, workspace='default'), 'claude-code')  # none started yet: the first
+        store.rotated('default', '', 'claude-code')
+        self.assertEqual(clients.default(both, workspace='default'), 'codex')
+        store.rotated('default', '', 'codex')
+        self.assertEqual(clients.default(both, workspace='default'), 'claude-code')
+        # Each place and workspace has its own Rotation.
+        self.assertEqual(clients.default(both, workspace='default', place='Ubuntu-26.04'), 'claude-code')
+        self.assertEqual(clients.default(both, workspace='other'), 'claude-code')
+        # A client that left the choices is passed over; the order is the runners'.
+        store.rotated('default', '', 'cursor')
+        self.assertEqual(clients.default(self.THREE[::-1], workspace='default'), 'claude-code')
+
+    def test_a_client_running_a_session_here_is_skipped_while_another_is_free(self):
+        both = ['claude-code', 'codex']
+        with patch.object(clients, 'busy', return_value={'claude-code'}):
+            self.assertEqual(clients.default(both, workspace='default'), 'codex')
+        with patch.object(clients, 'busy', return_value={'claude-code', 'codex'}):
+            self.assertEqual(clients.default(both, workspace='default'), 'claude-code')  # all busy: still in turn
+
+    def test_a_task_assigned_to_a_client_keeps_it(self):
+        store.rotated('default', '', 'claude-code')
+        both = ['claude-code', 'codex']
+        self.assertEqual(clients.for_task({'assignees': ['claude-code']}, both, 'here', workspace='default'),
+                         'claude-code')
+        self.assertEqual(clients.for_task({'assignees': []}, both, 'here', workspace='default'), 'codex')
+
+    def test_a_default_client_sends_every_unassigned_task_to_it(self):
+        store.rotated('default', '', 'codex')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            self.assertEqual(clients.default(['claude-code', 'codex'], workspace='default'), 'codex')
+            listed = {c['client']: c for c in clients.listing(workspace='default')}
+            self.assertTrue(listed['codex']['next'])
+
+    def test_a_review_takes_the_next_client_that_did_not_do_the_work(self):
+        from imprint.dispatch import guards
+        store.rotated('default', '', 'claude-code')
+        with patch.object(guards, 'worker_client', return_value='codex'):
+            # After Claude Code comes Codex, which did the work: Cursor CLI reviews.
+            self.assertEqual(guards.reviewer({}, self.THREE, 'default'), 'cursor')
+            # A Default client that did the work is not its own reviewer either.
+            with patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+                self.assertEqual(guards.reviewer({}, self.THREE, 'default'), 'cursor')
+            self.assertEqual(guards.reviewer({}, ['codex'], 'default'), 'codex')  # the only one: a fresh session
+
+    def test_starting_a_run_moves_the_rotation_on(self):
+        status.switch('default', True)
+        self.assertEqual([s['client'] for s in loop.candidates('default')], ['claude-code'])
+        run = dispatched.run(self.task)
+        self.assertEqual((run['client'], run['outcome']), ('claude-code', 'review'), run)
+        self.assertEqual(store.rotation_last('default', ''), 'claude-code')
+        later = tasks.create('Next one', project='shop', status='ready', acceptance=['ok'], priority='P1')['id']
+        self.assertEqual([(s['id'], s['client']) for s in loop.candidates('default')], [(later, 'codex')])
+        shown = status.status('default', projects=False)
+        self.assertEqual(shown['default_client'], '')
+        self.assertTrue({c['client']: c for c in shown['clients'] if not c['where']}['codex']['next'])
+
 
 FAKE_CURSOR = textwrap.dedent('''\
     #!{python}
@@ -193,6 +373,9 @@ FAKE_CURSOR = textwrap.dedent('''\
         print('2026.11.22-e9042b2'); sys.exit(0)
     if '--help' in args:
         print({help!r}); sys.exit(0)
+    if args[:1] == ['status']:
+        signed_in = not os.environ.get('FAKE_SIGNED_OUT')
+        print('Logged in as me@example.com' if signed_in else 'Not logged in'); sys.exit(0 if signed_in else 1)
     prompt = sys.stdin.read()
     folder = os.environ.get('CURSOR_CONFIG_DIR', '')
     config = json.load(open(os.path.join(folder, 'cli-config.json'))) if folder else None
@@ -304,7 +487,7 @@ class CursorDetectionTests(CursorCase):
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/home/me/.local/bin/agent')
         self.assertEqual(asked, ['cursor-agent', 'agent'])
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/opt/cursor/cursor-agent'}), \
-             patch.object(wsl, 'is_file', return_value=True):
+             patch.object(wsl, 'is_program', return_value=True):
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/opt/cursor/cursor-agent')
 
     def test_a_setting_that_names_no_program_is_named_in_the_reason(self):
@@ -314,15 +497,15 @@ class CursorDetectionTests(CursorCase):
         self.assertIn(f'dispatch.cursor.command names {self.root / "gone"}, which is not a program on this system',
                       missing['reason'])
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}), \
-             patch.object(wsl, 'is_file', return_value=False):
+             patch.object(wsl, 'is_program', return_value=False):
             missing = self.cursor_found('Ubuntu-26.04')
         self.assertIn('dispatch.cursor.command names /home/me/.local/bin/agent, which is not a program in Ubuntu-26.04',
                       missing['reason'])
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': 'C:\\cursor\\agent.exe'}), \
              patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]):
             missing = self.cursor_found('Ubuntu-26.04')
-        self.assertIn('no cursor-agent or agent on PATH, and dispatch.cursor.command names no Linux path',
-                      missing['reason'])
+        self.assertIn('no cursor-agent or agent on PATH, and dispatch.cursor.command', missing['reason'])
+        self.assertIn('is no Linux path', missing['reason'])
 
     def test_imprint_is_connected_to_cursor_cli_by_its_user_mcp_json_here_and_in_wsl(self):
         from imprint.dispatch import wsl
@@ -386,26 +569,70 @@ class CursorDetectionTests(CursorCase):
         self.assertIn('its sandbox check failed (exit 1): Error: Failed to parse policy file',
                       self.cursor_found()['reason'])
 
-    def test_cursor_cli_is_not_started_where_its_sandbox_was_never_tried(self):
-        with patch.object(runners, '_linux', return_value=False):
+    def test_cursor_cli_is_never_started_on_native_windows(self):
+        probed = []
+        with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'win32'):
+            reason = runners.CURSOR.problem('agent.exe', lambda argv: probed.append(argv) or (0, ''), None)
+        self.assertIn('does not run on native Windows', reason)
+        self.assertEqual(probed, [])  # nothing is tried there
+
+    def test_on_native_windows_cursor_cli_says_its_sandbox_does_not_run_there_installed_or_not(self):
+        # Only Cursor's own check: other clients' lookups would ask Windows' APIs.
+        with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'win32'):
+            installed = clients.detect(runners.CURSOR)
+            with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '', 'PATH': str(self.root / 'empty')}):
+                missing = clients.detect(runners.CURSOR)
+        for found in (installed, missing):
+            self.assertFalse(found['available'])
+            self.assertIn('its sandbox does not run on native Windows', found['reason'])
+        self.assertEqual(self.probes, [])  # nothing is tried there
+
+    def test_on_windows_a_linux_path_setting_names_the_binary_in_wsl_not_here(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}):
+            with patch.object(runners.sys, 'platform', 'win32'):
+                self.assertEqual(runners.configured(runners.CURSOR), '')
+                self.assertEqual(runners.configured(runners.CURSOR, 'Ubuntu-26.04'), '/home/me/.local/bin/agent')
+            with patch.object(runners.sys, 'platform', 'linux'):
+                self.assertEqual(runners.configured(runners.CURSOR), '/home/me/.local/bin/agent')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': 'cursor-agent'}):
+            self.assertEqual(runners.configured(runners.CURSOR, 'Ubuntu-26.04'), '')  # in WSL only a Linux path
+
+    def test_a_set_path_that_is_not_a_program_here_is_named(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'gone' / 'agent'),
+                                     'PATH': str(self.root / 'empty')}):
             found = self.cursor_found()
-        self.assertFalse(found['available'])
-        self.assertIn('tried on Linux only', found['reason'])
-        self.assertEqual(self.probes, [])
+        self.assertEqual(found['reason'], f"dispatch.cursor.command names {self.root / 'gone' / 'agent'}, "
+                                          'which is not a program on this system')
+
+    def test_on_macos_cursor_cli_runs_where_its_sandbox_does(self):
+        """Seatbelt, which Cursor's sandbox uses there and refuses to start without (ADR 0269)."""
+        with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'darwin'):
+            self.assertTrue(self.cursor_found()['available'])  # its helper's preflight passed
+            self.sandbox = 4  # no helper beside it, and Seatbelt is there
+            self.assertTrue(self.cursor_found()['available'])
+            self.sandbox, self.sandbox_output = 2, 'sandbox_apply: Operation not permitted'
+            found = self.cursor_found()
+            self.assertFalse(found['available'])
+            self.assertIn('macOS refused its Seatbelt profile): sandbox_apply', found['reason'])
+            self.sandbox, self.sandbox_output = 3, ''
+            self.assertIn('and macOS has no sandbox-exec', self.cursor_found()['reason'])
+        self.assertEqual(len(self.probes), 4)
+        self.sandbox = 4
+        self.assertIn('check failed (exit 4)', self.cursor_found()['reason'])  # exit 4 means nothing on Linux
 
     def test_the_probe_runs_in_the_distribution_for_a_wsl_project(self):
         from imprint.dispatch import wsl
         with patch.object(wsl, 'which', side_effect=lambda d, n: '/home/me/.local/bin/agent' if n == 'agent' else None), \
              patch.object(wsl, 'run', side_effect=lambda d, argv, timeout=30: '2026.11.22' if argv[-1] == '--version'
                           else CURSOR_HELP), \
-             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'is_file', return_value=False), \
+             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'is_program', return_value=False), \
              patch.object(wsl, 'read', return_value='{"mcpServers": {"imprint": {}}}'), \
              patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': ''}):
             found = self.cursor_found('Ubuntu-26.04')
         self.assertTrue(found['available'], found)
         [(argv, where)] = self.probes
         self.assertEqual(where, 'Ubuntu-26.04')
-        self.assertEqual(argv[3:], ['/home/me/.local/bin/agent', runners.CURSOR_POLICY])
+        self.assertEqual(argv[3:], ['/home/me/.local/bin/agent', runners.CURSOR_POLICY, 'linux'])
 
 
 @unittest.skipIf(sys.platform == 'win32', 'the probe is a POSIX shell script')

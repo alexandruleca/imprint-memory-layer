@@ -51,7 +51,7 @@ class QdrantBoundaryTests(unittest.TestCase):
                     self.assertEqual(env['QDRANT__SERVICE__GRPC_PORT'], str(runner.QDRANT_GRPC_PORT))
                     # Every HTTP request at info filled a log with 1.26 GB in three days (ADR 0204).
                     self.assertEqual(env['QDRANT__LOG_LEVEL'], 'info,actix_web=warn')
-                    # A Dispatched run's stop ends what carries its marker: never the shared daemon (ADR 0237).
+                    # A Dispatched run's stop ends what carries its marker: never the shared daemon (ADR 0247).
                     self.assertNotIn('IMPRINT_DISPATCH_RUN', env)
                 finally:
                     options['stdout'].close()

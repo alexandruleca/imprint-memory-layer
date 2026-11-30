@@ -3,16 +3,18 @@
 A client is available when its binary is found, its ``--help`` lists the
 safety flags its runner passes (an older version is refused rather than
 run with less safety), nothing else keeps it from running there (Cursor
-CLI's sandbox, ADR 0237), and Imprint is connected to it, so the session
+CLI's sandbox, ADR 0247), and Imprint is connected to it, so the session
 can take its claim over. Every available client is allowed until the person
-unticks it (``dispatch.excluded_clients``); the default client is
-``dispatch.default_client``, else the first allowed one in the runners'
-order. The check runs when the dashboard server starts, every hour, and
-when the Board's strip asks for it.
+unticks it (``dispatch.excluded_clients``). A Task assigned to no client
+goes to the next allowed client in this device's Rotation for the
+workspace and place, in the runners' order, unless ``dispatch.default_client``
+names one (ADR 0261). The check runs when the dashboard server starts,
+every hour, and when the Board's strip asks for it.
 """
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import shutil
@@ -26,8 +28,17 @@ from pathlib import Path
 from . import runners
 
 # Clients with a one-shot mode but no sandbox and no check of each action:
-# listed when installed, never started (ADR 0222).
+# listed wherever they are installed, on this system and in each WSL
+# distribution, and never started (ADR 0222).
 UNSAFE = (('opencode', 'OpenCode', 'opencode'), ('cline', 'Cline', 'cline'), ('openclaw', 'OpenClaw', 'openclaw'))
+# Folders under the home where installers put such a command without the
+# login shell's PATH reaching it: OpenCode's installer (~/.opencode/bin, added
+# to PATH in .bashrc or .zshrc only), bun, npm with a user prefix, nvm and
+# Volta; on Windows also npm's and Scoop's.
+USER_BINS = ('.opencode/bin', '.bun/bin', '.npm-global/bin', '.local/bin', '.volta/bin', '.nvm/versions/node/*/bin')
+WINDOWS_BINS = ('AppData/Roaming/npm', 'scoop/shims')
+UNSAFE_REASON = ('installed, but it has no safe unattended mode (no sandbox and no check of each action), so the '
+                 'Dispatcher never starts it')
 CHECK_EVERY = 3600.0
 TIMEOUT = 15
 _cache: dict = {}
@@ -50,16 +61,17 @@ def _run(argv: list[str], where: str | None = None) -> str:
     return _call(argv)[1]
 
 
-def _call(argv: list[str], where: str | None = None) -> tuple[int, str]:
-    """(exit code, output) of ``argv`` here, or in the WSL distribution ``where``."""
+def _call(argv: list[str], where: str | None = None, cwd: str | None = None) -> tuple[int, str]:
+    """(exit code, output) of ``argv`` here, or in the WSL distribution
+    ``where``; in the folder ``cwd`` (as it is named there) when given."""
     if where:
         from . import wsl
-        code, out, err = wsl.call(where, argv, timeout=TIMEOUT)
+        code, out, err = wsl.call(where, argv, timeout=TIMEOUT, cwd=cwd)
         return code, out + err
     options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
     try:
         done = subprocess.run(argv, capture_output=True, timeout=TIMEOUT, check=False, stdin=subprocess.DEVNULL,
-                              **options)
+                              cwd=cwd, **options)
     except subprocess.SubprocessError as error:
         raise RuntimeError(str(error)) from None
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace')
@@ -72,9 +84,9 @@ def binary(runner: runners.Runner, where: str | None = None) -> str | None:
     if not where:
         return runners.find(runner)
     from . import wsl
-    configured = _setting(runner.setting)
-    if configured.startswith('/'):
-        return configured if wsl.is_file(where, configured) else None
+    configured = runners.configured(runner, where)
+    if configured:
+        return configured if wsl.is_program(where, configured) else None
     found = next((path for name in runner.names if (path := wsl.which(where, name))), None)
     if found:
         return found
@@ -121,7 +133,7 @@ def connected(runner: runners.Runner, where: str | None = None) -> bool:
 
 def _cursor_has_imprint(text: str | None) -> bool:
     """Whether Cursor's user ``mcp.json`` starts Imprint's server: user servers
-    need no approval, so a Dispatched session reaches it (ADR 0237)."""
+    need no approval, so a Dispatched session reaches it (ADR 0247)."""
     if not text:
         return False
     found = json.loads(text)
@@ -133,19 +145,15 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     'reason'}`` for one client on this system, or in the WSL distribution ``where``."""
     found = {'client': runner.client, 'label': runner.label, 'where': where, 'available': False, 'version': None,
              'binary': None, 'reason': None}
+    unsupported = runner.unsupported(where)
+    if unsupported:
+        return {**found, 'reason': unsupported}
     try:
         binary = globals()['binary'](runner, where)
     except RuntimeError as error:
         return {**found, 'reason': str(error)}
     if not binary:
-        configured = _setting(runner.setting)
-        if configured and (not where or configured.startswith('/')):
-            return {**found, 'reason': f'not installed: {runner.setting} names {configured}, which is not a program '
-                                       f'{"in " + where if where else "on this system"}'}
-        places = 'on PATH or in VS Code' if runner.extension else 'on PATH'
-        # In a distribution only a Linux path in the setting is used.
-        setting = f'{runner.setting} names no Linux path' if configured else f'{runner.setting} is not set'
-        return {**found, 'reason': f'not installed: no {runner.names_text} {places}, and {setting}'}
+        return {**found, 'reason': _missing(runner, where)}
     found['binary'] = binary
     try:
         found['version'] = (_run([binary, '--version'], where).strip().splitlines() or [''])[0][:80] or None
@@ -164,7 +172,55 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
                                    f'run `imprint wsl setup --distribution {where} --target {runner.client}`'}
     if not where and not connected(runner):
         return {**found, 'reason': f'Imprint is not connected to {runner.label}: run `imprint connect {runner.client}`'}
+    if runner.auth:
+        # Only a clear "not signed in" makes it unavailable: an answer it cannot read leaves it available (ADR 0255).
+        try:
+            output = _call([binary, *runner.auth], where)[1]
+        except (OSError, RuntimeError):
+            output = ''
+        if runner.signed_out(output):
+            return {**found, 'reason': f'{runner.label} is not signed in here: run `{runner.login}`'}
     return {**found, 'available': True}
+
+
+def _missing(runner: runners.Runner, where: str | None = None) -> str:
+    """Why the client was not found here, or in the WSL distribution ``where``."""
+    named = runners.configured(runner, where)
+    if named:
+        return f'{runner.setting} names {named}, which is not a program {f"in {where}" if where else "on this system"}'
+    places = 'on PATH or in VS Code' if runner.extension else 'on PATH'
+    value = _setting(runner.setting)
+    if not value:
+        return f'not installed: no {runner.names_text} {places}, and {runner.setting} is not set'
+    # The setting names the binary for the other place: a Linux path for WSL, or a Windows one for here.
+    other = 'is no Linux path' if where else 'names a program in WSL'
+    return f'not installed: no {runner.names_text} {places}, and {runner.setting} ({value}) {other}'
+
+
+def offers(runner: runners.Runner, binary: str, where: str | None = None, cwd: str | None = None) -> dict:
+    """``Runner.offers`` asked now of ``binary``, here or in the WSL
+    distribution ``where``, in the folder ``cwd`` the client starts in: a run
+    asks the binary it starts as it starts it and from where it starts it,
+    never the hourly detection, which may have seen another, nor from the
+    Dispatcher's own folder, from which a launcher may find another
+    interpreter (ADR 0260)."""
+    return runner.offers(binary, lambda argv: _call(argv, where, cwd), where)
+
+
+def installed(name: str, where: str | None = None) -> str | None:
+    """A command installed on this system, or in the WSL distribution
+    ``where``: on PATH (the login shell's, in WSL), else in one of the
+    folders under the home where installers put it (``USER_BINS``)."""
+    if where:
+        from . import wsl
+        return wsl.find(where, name, USER_BINS)
+    found = shutil.which(name)
+    if found:
+        return found
+    home = Path.home()
+    folders = [*USER_BINS, *(WINDOWS_BINS if sys.platform == 'win32' else ())]
+    paths = [match for folder in folders for match in sorted(glob.glob(str(home / folder)), reverse=True)]
+    return shutil.which(name, path=os.pathsep.join(paths)) if paths else None
 
 
 def detected(*, refresh: bool = False, where: str | None = None) -> list[dict]:
@@ -174,14 +230,18 @@ def detected(*, refresh: bool = False, where: str | None = None) -> list[dict]:
         cached = _cache.get(where)
         if refresh or cached is None or time.monotonic() - cached['at'] >= CHECK_EVERY:
             found = [detect(runner, where) for runner in runners.RUNNERS.values()]
-            if not where:
-                found += [{'client': client, 'label': label, 'where': None, 'available': False, 'version': None,
-                           'binary': binary,
-                           'reason': 'installed, but it has no safe unattended mode (no sandbox and no check of '
-                                     'each action), so the Dispatcher never starts it'}
-                          for client, label, name in UNSAFE if (binary := shutil.which(name))]
+            found += [{'client': client, 'label': label, 'where': where, 'available': False, 'version': None,
+                       'binary': binary, 'reason': UNSAFE_REASON}
+                      for client, label, name in UNSAFE if (binary := installed(name, where))]
             _cache[where] = cached = {'at': time.monotonic(), 'found': found}
         return [dict(found) for found in cached['found']]
+
+
+def forget(where: str | None = None) -> None:
+    """Check the clients of this system, or of the WSL distribution
+    ``where``, again on their next use: a run found one signed out (ADR 0255)."""
+    with _lock:
+        _cache.pop(where, None)
 
 
 def allowed(*, refresh: bool = False, where: str | None = None) -> list[str]:
@@ -192,31 +252,62 @@ def allowed(*, refresh: bool = False, where: str | None = None) -> list[str]:
             if found['available'] and found['client'] not in off]
 
 
-def default(choices: list[str] | None = None) -> str | None:
-    """The client for a Task assigned to none: the person's choice when it is allowed, else the first allowed."""
-    choices = allowed() if choices is None else choices
+def rotation(choices: list[str], last: str | None) -> list[str]:
+    """``choices`` in the runners' order, starting after ``last``: the order
+    a Rotation offers them in (ADR 0261)."""
+    order = [c for c in runners.RUNNERS if c in choices] + [c for c in choices if c not in runners.RUNNERS]
+    if last in order:
+        at = order.index(last) + 1
+        order = order[at:] + order[:at]
+    return order
+
+
+def busy(place: str | None = None) -> set[str]:
+    """The clients with a Dispatched session running on this device at
+    ``place`` (this system, or a WSL distribution)."""
+    from . import store
+    return {run['client'] for run in store.unfinished() if (run.get('distro') or '') == (place or '')}
+
+
+def default(choices: list[str] | None = None, *, workspace: str | None = None, place: str | None = None,
+            skip=()) -> str | None:
+    """The client for a Task assigned to none (ADR 0261): the one
+    ``dispatch.default_client`` names, when allowed; else the next in this
+    device's Rotation for ``workspace`` at ``place``, preferring one with no
+    session running there. ``skip``: clients not to choose (a reviewer's
+    worker)."""
+    choices = allowed(where=place) if choices is None else choices
     chosen = _setting('dispatch.default_client')
-    return chosen if chosen in choices else (choices[0] if choices else None)
+    if chosen in choices and chosen not in skip:
+        return chosen
+    from . import store
+    order = [c for c in rotation(choices, store.rotation_last(workspace or '', place or '')) if c not in skip]
+    running = busy(place)
+    return next((c for c in order if c not in running), order[0] if order else None)
 
 
-def listing(*, refresh: bool = False, places=()) -> list[dict]:
+def listing(*, refresh: bool = False, places=(), workspace: str | None = None) -> list[dict]:
     """The clients as the Board's strip shows them, on this system and in
-    each WSL distribution of ``places``, with ``allowed`` and ``default``."""
+    each WSL distribution of ``places``, with ``allowed`` and ``next``, the
+    one an unassigned Task in ``workspace`` would go to (``default``, its
+    earlier name, says the same)."""
     off = excluded()
     shown = []
     for where in (None, *places):
         found = detected(refresh=refresh, where=where)
         choices = [f['client'] for f in found if f['available'] and f['client'] not in off]
-        chosen = default(choices)
-        shown += [{**f, 'allowed': f['available'] and f['client'] not in off, 'default': f['client'] == chosen}
-                  for f in found]
+        chosen = default(choices, workspace=workspace, place=where)
+        shown += [{**f, 'allowed': f['available'] and f['client'] not in off, 'default': f['client'] == chosen,
+                   'next': f['client'] == chosen} for f in found]
     return shown
 
 
-def for_task(state: dict, choices: list[str], device: str) -> str | None:
+def for_task(state: dict, choices: list[str], device: str, *, workspace: str | None = None,
+             place: str | None = None) -> str | None:
     """Which client works ``state``: a client it is assigned to (alone, or
-    on this device) when allowed, else the default client; None when it is
-    assigned only to clients that are not allowed here."""
+    on this device) when allowed, else the next in the Rotation of
+    ``workspace`` at ``place`` (``default``); None when it is assigned only
+    to clients that are not allowed here."""
     named = []
     for assignee in state.get('assignees') or []:
         client, _, on = assignee.partition('@')
@@ -226,4 +317,4 @@ def for_task(state: dict, choices: list[str], device: str) -> str | None:
             named.append(client)  # a client no runner starts: never the default instead
     if named:
         return next((client for client in named if client in choices), None)
-    return default(choices)
+    return default(choices, workspace=workspace, place=place)

@@ -10,7 +10,7 @@ from . import config, tasks, tasks_tool
 
 router = APIRouter(prefix="/api/tasks")
 
-EDITABLE = ('title', 'description', 'project', 'priority', 'acceptance', 'position')
+EDITABLE = ('title', 'description', 'project', 'priority', 'acceptance', 'position', 'kind')
 
 
 def _refused(error: Exception) -> JSONResponse:
@@ -38,7 +38,7 @@ def _list(body: dict, key: str) -> list:
 def _options(states: list[dict]) -> dict:
     """What the Board's filters offer: every value the Tasks hold."""
     features = {s['feature']: s['feature_title'] for s in states if s.get('feature')}
-    features.update({s['id']: s['title'] for s in states if s.get('tasks')})
+    features.update({s['id']: s['title'] for s in states if s['kind'] == 'feature'})
     return {
         'projects': sorted({s['project'] for s in states}),
         'tags': sorted({t for s in states for t in s['tags']}),
@@ -61,11 +61,25 @@ def board(project: str = "", feature: str = "", tag: str = "", status: str = "",
         mode = tasks.autonomy()
     except (ValueError, LookupError) as error:
         return _refused(error)
+    # A Feature's status follows its Tasks, so it has no column: the Features tab shows it (ADR 0242).
+    shown = [state for state in shown if state['kind'] != 'feature']
     columns = {name: [] for name in tasks.STATUSES}
     for state in shown:
         columns[state['status']].append(state)
     return {'workspace': workspace, 'columns': columns, 'total': len(shown), 'options': _options(every),
             'autonomy': mode}
+
+
+@router.get("/features")
+def features(project: str = "", archived: bool = False):
+    """Every Feature with its progress and its Tasks in working order, for
+    the Features tab (ADR 0242)."""
+    try:
+        found = tasks.features(project=project or None, archived=archived)
+        workspace = config.get_active_workspace()
+    except (ValueError, LookupError) as error:
+        return _refused(error)
+    return {'workspace': workspace, 'features': found}
 
 
 @router.get("/progress")
@@ -93,6 +107,33 @@ def inbox():
     except (ValueError, LookupError) as error:
         return _refused(error)
     return {'workspace': active, 'comments': comments, 'review': review}
+
+
+@router.get("/needs-you")
+def needs_you():
+    """What waits for the person, each row with its reason (ADR 0241): the
+    list on Home and atop the Board."""
+    from . import needs_you as listing
+    try:
+        return listing.rows()
+    except (ValueError, LookupError) as error:
+        return _refused(error)
+
+
+@router.post("/needs-you/dismiss")
+async def needs_you_dismiss(request: Request):
+    """Dismiss one row (``id``) or several of one workspace (``ids``): a
+    comment is marked read, any other row is hidden until its Task changes;
+    the mark reaches paired devices (ADRs 0241, 0248)."""
+    from . import needs_you as listing
+    try:
+        body = await _body(request)
+        workspace = str(body.get('workspace') or '') or None
+        if 'ids' in body:
+            return {'dismissed': listing.dismiss_many(body['ids'], workspace=workspace)}
+        return {'dismissed': listing.dismiss(str(body.get('id') or ''), workspace=workspace)}
+    except (ValueError, LookupError) as error:
+        return _refused(error)
 
 
 @router.post("/inbox/read")
@@ -128,18 +169,29 @@ def dispatch_status(refresh: bool = False):
 @router.put("/dispatch")
 async def dispatch_switch(request: Request):
     """Switch this device's Dispatcher for the active workspace; the person's
-    choice, made on the Board (agents have no tool for it)."""
+    choice, made on the Board (agents have no tool for it). ``roles`` sets
+    exactly the roles on (ADR 0237); ``on`` and ``refine`` are the older
+    switches, kept as shortcuts."""
     from .dispatch import status
     try:
         body = await _body(request)
-        given = [key for key in ('on', 'refine') if key in body]
-        if not given or any(not isinstance(body[key], bool) for key in given):
-            raise ValueError('on and refine are true or false, and at least one is given')
+        given = [key for key in ('on', 'refine', 'keep') if key in body]
+        if any(not isinstance(body[key], bool) for key in given):
+            raise ValueError('on, refine and keep are true or false')
+        roles = body.get('roles')
+        if roles is not None and (not isinstance(roles, list) or not all(isinstance(r, str) for r in roles)):
+            raise ValueError('roles is a list of role names')
+        if not given and roles is None:
+            raise ValueError('give roles, on, refine or keep')
         workspace = config.get_active_workspace()
+        if roles is not None:
+            status.set_roles(workspace, roles)
         if 'on' in body:
             status.switch(workspace, body['on'])
         if 'refine' in body:
             status.switch_refining(workspace, body['refine'])  # Backlog refinement (ADR 0230)
+        if 'keep' in body:
+            tasks.set_keep_to_device(body['keep'], workspace=workspace)  # this device keeps to itself (ADR 0272)
         return status.status(workspace, projects=False)
     except (ValueError, LookupError, OSError) as error:
         return _refused(error)
@@ -164,7 +216,8 @@ async def create(request: Request):
                             status=tasks.status_ref(body['status']) if body.get('status') else 'backlog',
                             priority=str(body.get('priority') or 'P2'), acceptance=_list(body, 'acceptance'),
                             tags=_list(body, 'tags'), assignees=_list(body, 'assignees'),
-                            feature=str(body.get('feature') or '') or None, blockers=_list(body, 'blockers'))
+                            feature=str(body.get('feature') or '') or None, blockers=_list(body, 'blockers'),
+                            kind=str(body.get('kind') or 'task'))
     except (ValueError, LookupError, PermissionError) as error:
         return _refused(error)
     return {'task': made}
@@ -172,10 +225,10 @@ async def create(request: Request):
 
 @router.get("/{task_id}")
 def details(task_id: str):
-    """One Task, its history, its handoff and the Tasks it links to."""
+    """One Task with its Generation (ADR 0259), its history, its handoff and the Tasks it links to."""
     try:
-        return {'task': tasks.get(task_id), 'history': tasks.history(task_id), 'handoff': tasks.handoff(task_id),
-                'related': tasks.related(task_id)}
+        return {'task': {**tasks.get(task_id), 'generation': tasks.generation(task_id)}, 'history': tasks.history(task_id),
+                'handoff': tasks.handoff(task_id), 'related': tasks.related(task_id)}
     except (ValueError, LookupError) as error:
         return _refused(error)
 
@@ -190,10 +243,11 @@ def delete(task_id: str):
 
 @router.post("/{task_id}/{action}")
 async def change(task_id: str, action: str, request: Request):
-    """move, edit, append, comment, tags, assignees, link, block, unblock or
-    release, as the user."""
+    """move, edit, append, comment, tags, assignees, link, block, unblock,
+    release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
+    0258), as the user."""
     try:
-        body = await _body(request) if action not in ('unblock', 'release') else {}
+        body = await _body(request) if action not in ('unblock', 'release', 'pickup') else {}
         if action == 'move':
             position = body.get('position')
             state = tasks.move(task_id, tasks.status_ref(str(body.get('status') or '')),
@@ -205,6 +259,10 @@ async def change(task_id: str, action: str, request: Request):
             state = tasks.append(task_id, str(body.get('text') or ''))
         elif action == 'comment':
             state = tasks.comment(task_id, str(body.get('text') or ''), to=_list(body, 'to'))
+            # Replying reads what was written to the person on this Task (ADR 0241).
+            unread = [c['id'] for c in tasks.user_inbox(mark=False) if c['task'] == state['id']]
+            if unread:
+                tasks.mark_user_read(unread)
         elif action == 'tags':
             state = tasks.tag(task_id, add=_list(body, 'add'), remove=_list(body, 'remove'))
         elif action == 'assignees':
@@ -220,8 +278,14 @@ async def change(task_id: str, action: str, request: Request):
             state = tasks.unblock(task_id)
         elif action == 'release':
             state = tasks.release(task_id)
+        elif action == 'pickup':
+            done = tasks.ready_for_pickup(task_id)
+            return {'task': done['task'], 'read': done['read']}
+        elif action == 'dispatch':
+            state = tasks.dispatch_feature(task_id, body.get('on'))
         else:
             return JSONResponse({"error": f"Unknown action {action!r}"}, status_code=404)
+        state = {**state, 'generation': tasks.generation(state['id'])}
     except (ValueError, LookupError, PermissionError) as error:
         return _refused(error)
     return {'task': state}

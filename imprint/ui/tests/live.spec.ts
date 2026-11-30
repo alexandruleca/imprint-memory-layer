@@ -20,7 +20,8 @@ function agent(over: Record<string, unknown>) {
 
 const report = (agents: { state: unknown }[], others: unknown[] = []) => ({
   now, device: 'device-a', agents, others,
-  counts: { working: agents.filter(a => a.state === 'working').length, waiting: agents.filter(a => a.state === 'waiting').length,
+  counts: { needs_answer: agents.filter(a => a.state === 'needs_answer').length,
+    working: agents.filter(a => a.state === 'working').length, waiting: agents.filter(a => a.state === 'waiting').length,
     idle: agents.filter(a => a.state === 'idle').length, others: others.length },
   today: [{ client: 'claude-code', new_input: 1_000_000, cached_input: 19_000_000, output: 100_000 }],
 });
@@ -49,6 +50,16 @@ async function mockLive(page: Page, data = report(agents(), [{ name: 'anvil', cl
   await page.route(/\/api\/agents\?/, route => route.fulfill({ json: { running: [session], sessions: [], next: null, total: 0,
     clients: [{ client: 'claude-code', sessions: 1, connected: 1, calls: 3, errors: 0, last_seen: now }] } }));
   await page.route('**/api/agents/w1/calls**', route => route.fulfill({ json: { session, calls: [] } }));
+  // The person's messages to a session (ADR 0245).
+  await page.route(/\/api\/agents\/[^/]+\/messages$/, route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const body = request.postData() ? JSON.parse(request.postData()!) : null;
+    asked.push({ method: request.method(), path: url.pathname, body });
+    if (request.method() !== 'POST') return route.fulfill({ json: { messages: [] } });
+    return route.fulfill({ json: { message: { id: 'm1', text: body.text, sent_at: now, state: 'waiting', via: null, delivered_at: null,
+      note: null, task: url.pathname.includes('/w1/') ? 'T-aaaa1' : null } } });
+  });
   await page.route('**/api/tasks/**', route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -86,7 +97,10 @@ test('Live groups agents by project, waiting first, with what each is doing', as
   const reviewing = page.locator('li[data-agent="q1"]');
   await expect(reviewing).toContainText('Reviewing');
   await expect(reviewing.getByRole('meter', { name: 'Context in use' })).toBeVisible();
-  await expect(reviewing).toContainText('12% of the weekly window used');
+  // The rate limit is the account's: once in the summary, not on each card.
+  await expect(page.getByLabel('Tokens today on this device')).toContainText('Codex, 12% of the weekly window used');
+  await expect(reviewing).not.toContainText('weekly');
+  await expect(reviewing).toContainText('164k in · 87% cached · 441 out');
   const idle = page.locator('li[data-agent="i1"]');
   await expect(idle).toHaveCount(0);  // folded away: idle for over 30 minutes
   await page.getByRole('region', { name: 'site, 1 agent' }).getByRole('button', { name: '1 idle for over 30 minutes' }).click();
@@ -102,25 +116,62 @@ test('Live opens a Task, a History entry, messages an agent and stops only a Dis
   const working = page.locator('li[data-agent="w1"]');
   await expect(working.getByRole('button', { name: 'Stop' })).toHaveCount(0);
   await page.getByRole('button', { name: '1 idle for over 30 minutes' }).click();
-  await expect(page.locator('li[data-agent="i1"]').getByRole('button', { name: 'Message' })).toBeDisabled();
   await working.getByRole('button', { name: 'Message' }).click();
   await working.getByLabel('Message to grimforge').fill('Use the new tax table');
   await working.getByRole('button', { name: 'Send' }).click();
-  await expect(page.getByText('Sent to grimforge on T-aaaa1')).toBeVisible();
-  expect(asked.find(a => a.path === '/api/tasks/T-aaaa1/comment')?.body).toEqual({ text: 'Use the new tax table', to: ['grimforge'] });
+  await expect(page.getByText('Sent to grimforge')).toBeVisible();
+  expect(asked.find(a => a.path === '/api/agents/w1/messages' && a.method === 'POST')?.body).toEqual({ text: 'Use the new tax table' });
+  // An agent without a Task is messaged too (ADR 0245).
+  const idle = page.locator('li[data-agent="i1"]');
+  await idle.getByRole('button', { name: 'Message' }).click();
+  await idle.getByLabel('Message to the agent').fill('Are you still there?');
+  await idle.getByRole('button', { name: 'Send' }).click();
+  expect(asked.find(a => a.path === '/api/agents/i1/messages' && a.method === 'POST')?.body).toEqual({ text: 'Are you still there?' });
   const reviewing = page.locator('li[data-agent="q1"]');
   await reviewing.getByRole('button', { name: 'Stop' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Stop' }).click();
   await expect.poll(() => asked.some(a => a.path === '/api/tasks/dispatch/run9/stop' && a.method === 'POST')).toBe(true);
-  await working.getByRole('button', { name: 'Open Task' }).click();
+  await working.getByRole('button', { name: 'More for grimforge' }).click();
+  await page.getByRole('menuitem', { name: 'Open Task' }).click();
   await expect(page).toHaveURL(/\?task=T-aaaa1#board$/);
   // The Board's drawer is modal: the tabs behind it are hidden from the accessibility tree.
   await expect(page.getByRole('tab', { name: 'Board', includeHidden: true })).toHaveAttribute('aria-selected', 'true');
   await page.goto('/agents/#live');
-  await page.locator('li[data-agent="w1"]').getByRole('button', { name: 'History' }).click();
+  await page.locator('li[data-agent="w1"]').getByRole('button', { name: 'More for grimforge' }).click();
+  await page.getByRole('menuitem', { name: 'History' }).click();
   await expect(page.getByRole('tab', { name: 'History', includeHidden: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page).toHaveURL(/\?session=w1#history$/);
+});
+
+test('the summary counts filter Live, leave out nothing-counts, and the list shows one row per agent', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page);
+  await page.goto('/agents/#live');
+  const strip = page.getByRole('group', { name: 'Agents right now' });
+  await expect(strip.getByRole('button', { name: /need your answer/ })).toHaveCount(0);  // none: left out
+  await strip.getByRole('button', { name: '1 working' }).click();
+  await expect(strip.getByRole('button', { name: '1 working' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('li[data-agent]')).toHaveCount(1);
+  await expect(page.locator('li[data-agent="w1"]')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'On other devices' })).toHaveCount(0);
+  await strip.getByRole('button', { name: '1 on other devices' }).click();
+  await expect(page.locator('li[data-agent]')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'On other devices' })).toContainText('Upload retries');
+  await strip.getByRole('button', { name: 'Show every agent' }).click();
+  await expect(page.locator('li[data-agent="q1"]')).toBeVisible();
+
+  await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' }).click();
+  const row = page.locator('li[data-agent="w1"]');
+  await expect(row).toContainText('Testing');
+  await expect(row).toContainText('T-aaaa1');
+  await expect(row.getByLabel('Last actions')).toHaveCount(0);  // a row keeps to what it is doing now
+  await row.getByRole('button', { name: 'Message' }).click();
+  await expect(row.getByLabel('Message to grimforge')).toBeVisible();
+  await expect(page.locator('li[data-agent="q1"]').getByRole('button', { name: 'Stop' })).toBeVisible();
+  await page.reload();  // the choice is kept in this browser
+  await expect(page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('li[data-agent="w1"]').getByLabel('Last actions')).toHaveCount(0);
 });
 
 test('simple mode shows Live with token figures behind Details', async ({ page }) => {
@@ -149,4 +200,177 @@ test('Live says when nothing runs and fits a phone in the dark', async ({ page }
   await page.route('**/api/agents/live', route => route.fulfill({ json: report([]) }));
   await page.reload();
   await expect(page.getByText('No agents are running on this device.')).toBeVisible();
+});
+
+test("a card shows the person's last messages and how far each got (ADR 0245)", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const list: { state: unknown; [key: string]: unknown }[] = agents();
+  list[0] = { ...list[0], messages: [
+    { id: 'm1', text: 'Use the new tax table', sent_at: now - 120, state: 'delivered', via: 'tool', delivered_at: now - 100, note: null, task: 'T-aaaa1' },
+    { id: 'm2', text: 'Then run the tests', sent_at: now - 30, state: 'waiting', via: null, delivered_at: null, note: null, task: null },
+  ] };
+  await mockLive(page, report(list));
+  await page.goto('/agents/#live');
+  const sent = page.locator('li[data-agent="w1"]').getByRole('list', { name: 'Your messages' });
+  await expect(sent.getByRole('listitem')).toHaveCount(2);
+  await expect(sent.getByRole('listitem').first()).toContainText('Told after its next tool call');
+  await expect(sent.getByRole('listitem').first()).toContainText('also on T-aaaa1');
+  await expect(sent.getByRole('listitem').last()).toContainText('Waiting for its next Imprint call');
+});
+
+test('an agent that needs your answer comes first and says what it asks (ADR 0246)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const list: { state: unknown; [key: string]: unknown }[] = agents();
+  list.push(agent({ id: 'n1', name: 'anvil', state: 'needs_answer', question: 'Which database should it use?', since: now - 50,
+    activity: { kind: 'asking', label: 'Asks you to choose', detail: '', since: now - 50, long: false, rule: 'choice',
+      question: 'Which database should it use?', options: ['Postgres', 'SQLite'], hint: 'Answer it in its terminal' } }));
+  list.push(agent({ id: 'n2', name: 'quartz', state: 'needs_answer', question: 'Should I also update the docs?', since: now - 20,
+    activity: { kind: 'asking', label: 'Asked you something', detail: '', since: now - 20, long: false, rule: 'question',
+      question: 'Should I also update the docs?', options: [], hint: 'Asked you something' } }));
+  await mockLive(page, report(list));
+  await page.goto('/agents/#live');
+  await expect(page.getByRole('group', { name: 'Agents right now' })).toContainText('2 need your answer');
+  const shop = page.getByRole('region', { name: /^shop,/ });
+  await expect(shop.locator('li[data-agent]').first()).toHaveAttribute('data-agent', /^n[12]$/);
+  const choosing = page.locator('li[data-agent="n1"]').getByTestId('needs-answer');
+  await expect(choosing).toContainText('Which database should it use?');
+  await expect(choosing.getByRole('list', { name: 'Its choices' }).getByRole('listitem')).toHaveText(['Postgres', 'SQLite']);
+  await expect(choosing).toContainText('Answer it in its terminal.');
+  const asked = page.locator('li[data-agent="n2"]').getByTestId('needs-answer');
+  await expect(asked).toContainText('Should I also update the docs?');
+  await expect(asked).toContainText('Answer it in its terminal, or send it a message.');
+});
+
+// The conversation panel (ADR 0244): the whole trail from the transcript, tool
+// calls folded, the person's messages with how far each got, and a box to send.
+async function mockConversation(page: Page) {
+  let polls = 0;
+  const entries = [
+    { kind: 'prompt', id: '0:p', at: now - 300, text: 'Fix the tax rounding' },
+    { kind: 'reply', id: '100:0', at: now - 290, text: 'Running the **tests** first.' },
+    { kind: 'tool', id: '100:c1', at: now - 289, call: 'c1', tool: 'Bash', label: 'Testing', detail: 'pytest -q', input: '{"command": "pytest -q"}' },
+    { kind: 'result', id: '200:c1', at: now - 280, call: 'c1', text: '3 passed', error: false },
+    { kind: 'context', id: '300:c', at: now - 200, text: "From the user, sent from Imprint's dashboard:\n- Use the new tax table", origin: 'peer' },
+  ];
+  const messages = [{ id: 'm1', text: 'Use the new tax table', sent_at: now - 210, state: 'delivered', via: 'inbox', delivered_at: now - 205,
+    note: null, task: 'T-aaaa1', seen_at: now - 200 }];
+  await page.route(/\/api\/agents\/w1\/conversation/, route => {
+    const after = new URL(route.request().url()).searchParams.get('after');
+    if (after === null) {
+      return route.fulfill({ json: { client: 'claude', entries, start: 0, next: 400, size: 400, more_before: false, messages, transcript: true } });
+    }
+    polls += 1;
+    const fresh = polls === 1 ? [{ kind: 'reply', id: '400:0', at: now - 5, text: 'Switched to the new table.' }] : [];
+    return route.fulfill({ json: { client: 'claude', entries: fresh, start: Number(after), next: 500, size: 500, more_before: false,
+      messages, transcript: true } });
+  });
+}
+
+for (const [mode, width] of [['advanced', 1280], ['simple', 390]] as const) {
+  test(`${mode} at ${width}px: the conversation panel shows the whole trail and sends a message (ADR 0244)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await base(page, { mode, tutorials: false });
+    const asked = await mockLive(page);
+    await mockConversation(page);
+    await page.goto('/agents/#live');
+    await page.locator('li[data-agent="w1"]').getByRole('button', { name: 'Conversation' }).click();
+    const panel = page.getByRole('dialog', { name: 'grimforge' });
+    const trail = panel.getByRole('log', { name: 'Conversation with grimforge' });
+    await expect(trail.getByRole('article', { name: 'Prompt' })).toContainText('Fix the tax rounding');
+    await expect(trail.getByRole('article', { name: 'Reply' }).first()).toContainText('Running the tests first.');
+    // A tool call is one line until opened, with its result inside.
+    const tool = trail.getByRole('button', { name: /Testing\s*pytest -q/ });
+    await expect(tool).toHaveAttribute('aria-expanded', 'false');
+    await expect(trail.getByText('3 passed')).toHaveCount(0);
+    await tool.click();
+    await expect(trail.getByText('3 passed')).toBeVisible();
+    await expect(trail.getByRole('button', { name: /A message delivered to its inbox/ })).toBeVisible();
+    await expect(trail.getByRole('article', { name: 'Your message' }).getByTestId('message-state'))
+      .toHaveText('Delivered as a peer message · seen · also on T-aaaa1');
+    // What was written since shows while the panel is open.
+    await expect(trail.getByText('Switched to the new table.')).toBeVisible();
+    await panel.getByLabel('Message to grimforge').fill('Then run the linter');
+    await panel.getByRole('button', { name: 'Send' }).click();
+    await expect.poll(() => asked.find(a => a.path === '/api/agents/w1/messages' && a.method === 'POST')?.body).toEqual({ text: 'Then run the linter' });
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+}
+
+// Claude Code's permission prompts and questions, answered on the card (ADR 0249).
+const permission = { id: 'aaaa000011112222', tool: 'Bash', kind: 'permission', description: 'Run the tests', preview: 'npm test',
+  questions: [], suggestions: ["Allow Bash(npm test:*) in this project's local settings"], created_at: now - 20, expires_at: now + 3600 };
+const question = { id: 'bbbb000011112222', tool: 'AskUserQuestion', kind: 'question', description: null, preview: '', suggestions: [],
+  questions: [
+    { question: 'Which colour?', header: 'Colour', multi: false, options: [{ label: 'Blue', description: 'Calm' }, { label: 'Red', description: '' }] },
+    { question: 'Which extras?', header: 'Extras', multi: true, options: [{ label: 'Tests', description: '' }, { label: 'Docs', description: '' }] }],
+  created_at: now - 10, expires_at: now + 3600 };
+
+function prompted(id: string, prompt: typeof permission | typeof question) {
+  return agent({ id, name: id === 'p1' ? 'anvil' : 'quill', state: 'needs_answer', prompts: [prompt],
+    activity: { kind: prompt.kind === 'question' ? 'asking' : 'testing', label: prompt.kind === 'question' ? 'Asks you to choose' : 'Asks your permission',
+      detail: '', since: prompt.created_at, long: false, rule: prompt.kind === 'question' ? 'choice' : 'permission', question: 'x', options: [],
+      hint: 'Answer it here or in its terminal', prompt } });
+}
+
+async function mockAnswers(page: Page) {
+  const answered: { id: string; body: unknown }[] = [];
+  await page.route(/\/api\/agents\/prompts\/[^/]+\/answer$/, route => {
+    const id = new URL(route.request().url()).pathname.split('/')[4];
+    answered.push({ id, body: JSON.parse(route.request().postData()!) });
+    return route.fulfill({ json: { state: 'delivered' } });
+  });
+  return answered;
+}
+
+test('Live answers a permission prompt and a question on the card', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, report([prompted('p1', permission), prompted('p2', question)]));
+  const answered = await mockAnswers(page);
+  await page.goto('/agents/#live');
+  await expect(page.getByRole('group', { name: 'Agents right now' })).toContainText('2 need your answer');
+  const asking = page.locator('li[data-agent="p1"]');
+  await expect(asking).toContainText('Asks your permission');
+  await expect(asking).toContainText('Bash: Run the tests');
+  await expect(asking).toContainText('npm test');
+  await expect(asking).toContainText("Allow always: Allow Bash(npm test:*) in this project's local settings.");
+  await asking.getByRole('button', { name: 'Deny' }).click();
+  await asking.getByLabel('Why (optional)').fill('Use make test');
+  await asking.getByRole('button', { name: 'Deny' }).click();
+  await expect(asking.getByTestId('prompt-answered')).toBeVisible();
+  expect(answered[0]).toEqual({ id: permission.id, body: { decision: 'deny', message: 'Use make test' } });
+
+  const choosing = page.locator('li[data-agent="p2"]');
+  const answer = choosing.getByRole('button', { name: 'Answer' });
+  await expect(answer).toBeDisabled();
+  await choosing.getByRole('group', { name: 'Which colour?' }).getByRole('button', { name: 'Blue' }).click();
+  await choosing.getByRole('group', { name: 'Which colour?' }).getByRole('button', { name: 'Red' }).click();
+  await expect(choosing.getByRole('button', { name: 'Red' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(choosing.getByRole('button', { name: 'Blue' })).toHaveAttribute('aria-pressed', 'false');
+  const extras = choosing.getByRole('group', { name: 'Which extras?' });
+  await extras.getByRole('button', { name: 'Tests' }).click();
+  await extras.getByRole('button', { name: 'Docs' }).click();
+  await choosing.getByLabel('Your own answer to: Which extras?').fill('Lint');
+  await answer.click();
+  await expect(choosing.getByTestId('prompt-answered')).toBeVisible();
+  expect(answered[1]).toEqual({ id: question.id, body: { decision: 'answer', answers: [{ options: [1] }, { options: [0, 1], text: 'Lint' }] } });
+});
+
+test('Allow always applies Claude Code\'s suggestion, and a failed answer says why', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, report([prompted('p1', permission)]));
+  let first = true;
+  const bodies: unknown[] = [];
+  await page.route(/\/api\/agents\/prompts\/[^/]+\/answer$/, route => {
+    bodies.push(JSON.parse(route.request().postData()!));
+    if (first) { first = false; return route.fulfill({ status: 409, json: { error: 'This prompt was answered or has ended' } }); }
+    return route.fulfill({ json: { state: 'sent' } });
+  });
+  await page.goto('/agents/#live');
+  const asking = page.locator('li[data-agent="p1"]');
+  await asking.getByRole('button', { name: 'Allow always' }).click();
+  await expect(page.getByText('This prompt was answered or has ended')).toBeVisible();
+  await asking.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(page.getByText('Claude Code takes it within a moment.')).toBeVisible();
+  expect(bodies).toEqual([{ decision: 'allow_always' }, { decision: 'allow' }]);
 });

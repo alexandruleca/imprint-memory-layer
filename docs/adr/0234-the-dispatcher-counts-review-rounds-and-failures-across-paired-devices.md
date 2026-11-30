@@ -3,11 +3,12 @@ title: ADR 0234 — The Dispatcher counts review rounds and failures across pair
 description: Imprint's note at the end of each Dispatched run carries a structured tag, and the two returned reviews and two failed sessions that hand a Task to the person are counted from those tags in the Task's synced history, so every paired device's runs count.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-28
 - Amends:
   - [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) — its "Failures": the two failures that hand a Task to the person are counted on every paired device
   - [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) — its "Second failed review": the review rounds are counted on every paired device
+- Amended by: [ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md) — what counts: a failure outside the Task is tagged `counted: false` and not counted
 - Related: [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (the Board's history and its sync), [ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md) (failed starts are not the Task's), [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) (claims across devices)
 
 ## Context

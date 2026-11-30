@@ -1,9 +1,8 @@
 "use client";
 
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
-  ArrowLeft, Ban, Circle, CircleCheck, CircleDashed, CircleDot, CircleX, Eye, GitBranch, Link2, Pencil, Plus, Send, Trash2, Unlock,
-  UserMinus, X,
+  ArrowLeft, Ban, Circle, Forward, GitBranch, Link2, Pencil, Plus, RotateCcw, Send, Trash2, Unlock, UserMinus, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Markdown } from "@/components/markdown";
@@ -23,13 +22,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  TASK_STATUSES, changeTask, deleteTask, getProgress, getTask, type BoardOptions, type BoardTask, type RelatedTask, type TaskAction,
+  TASK_STATUSES, changeTask, deleteTask, getProgress, getTask, getTaskInbox, markTaskCommentsRead, readyForPickup, type BoardOptions, type BoardTask, type RelatedTask, type TaskAction,
   type TaskDetails, type TaskEvent, type TaskPriority, type TaskStatus,
 } from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "../status";
-import { PRIORITY_LABELS, STATUS_HINTS, STATUS_LABELS, ago, who } from "./format";
+import { FEATURE_HINTS, PRIORITY_LABELS, STATUS_HINTS, STATUS_LABELS, STATUS_MARKS, ago, who } from "./format";
 import { CopyId, TaskRefs, copyTask, remarkTaskLinks, taskLinkRenderer } from "./links";
 import { lines } from "./new-task-dialog";
 import { ProgressSummary } from "./progress";
@@ -65,6 +64,17 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
   const details = useCached<TaskDetails>(`task:${taskId}`, () => getTask(taskId), { refreshInterval: 5000, persist: false });
   const [deleting, setDeleting] = useState(false);
 
+  // Opening a Task reads what was written to the person on it (ADR 0241).
+  useEffect(() => {
+    let cancelled = false;
+    getTaskInbox().then((inbox) => {
+      if (cancelled || !Array.isArray(inbox.comments)) return;
+      const here = inbox.comments.filter((c) => c.task === taskId && (!c.workspace || c.workspace === inbox.workspace));
+      if (here.length) void markTaskCommentsRead(here.map((c) => c.id)).catch(() => {});
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [taskId]);
+
   async function act(action: TaskAction, body: Record<string, unknown> = {}, done?: string): Promise<boolean> {
     try {
       const { task } = await changeTask(taskId, action, body);
@@ -76,6 +86,21 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
     } catch (e) {
       toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
       return false;
+    }
+  }
+
+  /** Ready for pickup (ADR 0266): back to agents, with what it waits on the person for cleared. */
+  async function pickup() {
+    try {
+      const { task } = await readyForPickup(taskId);
+      if (details.data) details.mutate({ ...details.data, task });
+      void details.refresh();
+      onChanged();
+      toast.success(`${task.id} is ready for pickup`, {
+        description: task.status === "review" ? "It stays in Review for an agent to review." : "Agents can take it again.",
+      });
+    } catch (e) {
+      toast.error("Not handed back", { description: e instanceof Error ? e.message : String(e) });
     }
   }
 
@@ -108,6 +133,8 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
   const { task, history, handoff } = details.data;
   const related = details.data.related ?? {};
   const ended = task.status === "done" || task.status === "cancelled";
+  // A Feature's status follows its Tasks; only cancelling it is set by hand (ADR 0242).
+  const feature = task.kind === "feature";
   const refs = (text: string) => <TaskRefs text={text} onOpen={onOpenTask} />;
   return (
     <>
@@ -123,17 +150,22 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
         </div>
         <EditableTitle task={task} onSave={(title) => act("edit", { title })} />
         <SheetDescription className="text-xs">
-          {task.project}{task.tasks.length ? <> · a Feature of {task.tasks.length} tasks</> : null}
+          {task.project}{feature ? <> · a Feature of {task.tasks.length ? `${task.tasks.length} ${task.tasks.length === 1 ? "task" : "tasks"}` : "no tasks yet"}</> : null}
         </SheetDescription>
       </SheetHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Status">
-            <Select items={TASK_STATUSES.map((s) => ({ value: s, label: STATUS_LABELS[s] }))} value={task.status}
-              onValueChange={(next) => { if (next && next !== task.status) void act("move", { status: next }, `Moved to ${STATUS_LABELS[next as TaskStatus]}`); }}>
-              <SelectTrigger aria-label="Status" className="w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>{TASK_STATUSES.map((s) => <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>)}</SelectContent>
-            </Select>
+            {feature ? (
+              <p className="py-1.5 text-sm" data-testid="feature-status">{STATUS_LABELS[task.status]}
+                <span className="text-muted-foreground">{task.status === "cancelled" ? " · set by hand" : " · follows its tasks"}</span></p>
+            ) : (
+              <Select items={TASK_STATUSES.map((s) => ({ value: s, label: STATUS_LABELS[s] }))} value={task.status}
+                onValueChange={(next) => { if (next && next !== task.status) void act("move", { status: next }, `Moved to ${STATUS_LABELS[next as TaskStatus]}`); }}>
+                <SelectTrigger aria-label="Status" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>{TASK_STATUSES.map((s) => <SelectItem key={s} value={s}>{STATUS_LABELS[s]}</SelectItem>)}</SelectContent>
+              </Select>
+            )}
           </Field>
           <Field label="Priority">
             <Select items={PRIORITIES.map((p) => ({ value: p, label: PRIORITY_LABELS[p] }))} value={task.priority}
@@ -144,20 +176,29 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
           </Field>
           <ProjectField task={task} options={options} onSave={(project) => act("edit", { project }, `Project: ${project}`)} />
           <FeatureField task={task} options={options} onLink={(feature) => act("link", { feature })} />
-          <p className="-mt-1 text-xs text-muted-foreground sm:col-span-2">{STATUS_LABELS[task.status]}: {STATUS_HINTS[task.status].toLowerCase()}.</p>
+          <p className="-mt-1 text-xs text-muted-foreground sm:col-span-2">
+            {feature
+              ? <>{FEATURE_HINTS[task.status]}. A Feature is Done once every task of it that was not cancelled is Done.</>
+              : <>{STATUS_LABELS[task.status]}: {STATUS_HINTS[task.status].toLowerCase()}.</>}
+          </p>
         </div>
 
-        {task.tasks.length > 0 && <FeatureProgress task={task} />}
+        {feature && task.tasks.length > 0 && <FeatureProgress task={task} />}
         <HolderPanel task={task} now={now} simple={simple} onRelease={() => act("release", {}, "Claim released")}
           onBack={() => act("move", { status: task.acceptance.length ? "ready" : "backlog" }, task.acceptance.length ? "Back in Ready" : "Back in Backlog")} />
+        <GenerationPanel task={task} />
         <BlockedPanel task={task} refs={refs} onBlock={(reason) => act("block", { reason })} onUnblock={() => act("unblock")} />
+        {!feature && !ended && (!task.holder || task.stale) && (task.assignees.includes("user") || !!task.blocked || task.stale) && (
+          <PickupPanel task={task} onPickup={() => void pickup()} />
+        )}
 
         <RelatedTasks task={task} related={related} known={known} onOpen={onOpenTask}
           onAddBlocker={(id) => act("link", { add_blockers: [id] }, `Waits on ${id}`)}
           onRemoveBlocker={(id) => act("link", { remove_blockers: [id] }, `No longer waits on ${id}`)} />
 
         <Section title="Acceptance criteria">
-          <ListEditor items={task.acceptance} refs={refs} empty="None yet: add some before moving it to Ready."
+          <ListEditor items={task.acceptance} refs={refs}
+            empty={feature ? "None: it is Done when its tasks are." : "None yet: add some before moving it to Ready."}
             label="Acceptance criteria, one per line" onSave={(items) => act("edit", { acceptance: items })} />
         </Section>
         <Section title="Description">
@@ -170,7 +211,7 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
           <Chips values={task.assignees} label="assignee" onAdd={(v) => act("assignees", { add: [v] })} onRemove={(v) => act("assignees", { remove: [v] })} />
           <p className="text-xs text-muted-foreground">
             {task.feature ? "Agents take it when you ask for its Feature, never unasked."
-              : task.tasks.length ? "Agents work this Feature's tasks when you ask for it, never unasked."
+              : feature ? "Agents work this Feature's tasks when you ask for it, never unasked."
               : task.assignees.length ? "Only these take it unasked." : "None: any agent may take it."} &quot;user&quot; is you; also a client (codex), a device (@laptop) or both (codex@laptop).
           </p>
         </Section>
@@ -221,7 +262,12 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
         <div className="mt-auto flex flex-wrap gap-2 border-t border-border pt-4">
           {!ended && (
             <Button variant="outline" size="sm" onClick={() => void act("move", { status: "cancelled" }, "Cancelled")}>
-              <Ban aria-hidden /> Cancel task
+              <Ban aria-hidden /> {feature ? "Cancel Feature" : "Cancel task"}
+            </Button>
+          )}
+          {feature && task.status === "cancelled" && (
+            <Button variant="outline" size="sm" onClick={() => void act("move", { status: "backlog" }, "Reopened: its status follows its tasks again")}>
+              <RotateCcw aria-hidden /> Reopen Feature
             </Button>
           )}
           <Button variant="ghost" size="sm" className="text-destructive hover:text-destructive" onClick={() => setDeleting(true)}>
@@ -304,8 +350,9 @@ function EditableTitle({ task, onSave }: { task: BoardTask; onSave: (title: stri
 
 function FeatureField({ task, options, onLink }: { task: BoardTask; options: BoardOptions; onLink: (feature: string) => Promise<boolean> }) {
   const features = options.features.filter((f) => f.id !== task.id);
-  if (task.tasks.length > 0) {
-    return <Field label="Feature"><p className="py-1.5 text-sm text-muted-foreground">This is a Feature with {task.tasks.length} Tasks.</p></Field>;
+  if (task.kind === "feature") {
+    return <Field label="Feature"><p className="py-1.5 text-sm text-muted-foreground">
+      {task.tasks.length ? `This is a Feature with ${task.tasks.length} ${task.tasks.length === 1 ? "task" : "tasks"}.` : "This is a Feature, with no tasks yet."}</p></Field>;
   }
   const items = [{ value: NO_FEATURE, label: "No Feature" }, ...features.map((f) => ({ value: f.id, label: f.title }))];
   return (
@@ -351,6 +398,50 @@ function HolderPanel({ task, now, simple, onRelease, onBack }: {
       )}
       {task.stalling && <span className="basis-full text-xs text-amber-800 dark:text-amber-200">Stalling: no progress for a while. The agent has been told; its claim is released if this goes on.</span>}
       <Button variant="outline" size="xs" className="ml-auto" onClick={onRelease}><UserMinus aria-hidden /> Release</Button>
+    </div>
+  );
+}
+
+/** How far the Task is from your own work, when a Dispatched session made or moved it (ADR 0259). */
+function GenerationPanel({ task }: { task: BoardTask }) {
+  const generation = task.generation ?? 0;
+  if (generation <= 0) return null;
+  if (generation >= 2) {
+    return (
+      <Alert data-testid="task-generation" className="border-amber-500/40 bg-amber-500/10">
+        <AlertTitle>Generation {generation}: waits for you</AlertTitle>
+        <AlertDescription>
+          A Dispatched session working on a follow-up made or moved it, so no Dispatcher takes it. Move or edit it to let
+          them; it is then your own work.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <p data-testid="task-generation" className="rounded-lg border border-border p-3 text-xs text-muted-foreground">
+      <span className="font-medium text-foreground">Generation {generation}</span>: a follow-up a Dispatched session made or
+      moved while working on your Task. The Dispatcher works it; what its sessions make waits for you.
+    </p>
+  );
+}
+
+/** The person's one step to hand a Task back to agents (ADR 0266), and what it does. */
+function PickupPanel({ task, onPickup }: { task: BoardTask; onPickup: () => void }) {
+  const review = task.status === "review";
+  const missing = !review && task.acceptance.length === 0;
+  const steps = [
+    task.assignees.includes("user") && "takes you off it",
+    task.blocked && "clears the block",
+    task.stale && "releases the stale claim",
+    review ? "leaves it in Review for an agent to review" : "moves it to Ready",
+  ].filter(Boolean).join(", ");
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+      <p className="min-w-0 flex-1">
+        {missing ? "Add acceptance criteria to hand it back to agents: an agent takes only Ready tasks."
+          : <>Ready for pickup {steps}, and marks its comments to you read. The Dispatcher counts its failures and reviews from zero again.</>}
+      </p>
+      <Button variant="outline" size="sm" disabled={missing} onClick={onPickup}><Forward aria-hidden /> Ready for pickup</Button>
     </div>
   );
 }
@@ -536,15 +627,6 @@ function ProjectField({ task, options, onSave }: { task: BoardTask; options: Boa
     </Field>
   );
 }
-
-const STATUS_MARKS: Record<TaskStatus, { icon: typeof Circle; tone: string }> = {
-  backlog: { icon: CircleDashed, tone: "text-muted-foreground" },
-  ready: { icon: Circle, tone: "text-muted-foreground" },
-  in_progress: { icon: CircleDot, tone: "text-amber-600 dark:text-amber-400" },
-  review: { icon: Eye, tone: "text-sky-600 dark:text-sky-400" },
-  done: { icon: CircleCheck, tone: "text-emerald-600 dark:text-emerald-400" },
-  cancelled: { icon: CircleX, tone: "text-muted-foreground" },
-};
 
 type Link = { id: string; info: RelatedTask | null };
 

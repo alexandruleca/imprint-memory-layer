@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 
@@ -34,30 +35,62 @@ def _addresses(values, text: str) -> list[str]:
     return found[:ASSIGNEES]
 
 
-DISPATCH_OUTCOMES = ('passed', 'returned', 'failed', 'stopped')
+DISPATCH_OUTCOMES = ('passed', 'returned', 'failed', 'stopped', 'deployed', 'conflict', 'handed-back', 'kept')
+DISPATCH_ROLES = ('work', 'review', 'refine', 'deploy', 'shepherd')
 
 
 def comment(task: str, text: str, *, to=(), actor: dict | None = None, workspace: str | None = None,
             dispatch: dict | None = None) -> dict:
     """Comment on a Task, optionally addressed; ``@name`` in the text
     addresses too. ``dispatch`` tags Imprint's own note at the end of a
-    Dispatched run: ``{'run', 'role', 'outcome', 'started'}``, which every
-    paired device counts (ADR 0234); only Imprint itself may tag a note."""
+    Dispatched run: ``{'run', 'role', 'outcome', 'started'}``, and
+    ``'counted': False`` for a failure outside the Task (ADR 0255), which
+    every paired device counts (ADR 0234); only Imprint itself may tag a note."""
     text = _redacted([_text(text, 'comment', TEXT_CHARS, required=True)])[0]
     data = {'text': text, 'to': _addresses(to, text)}
     if dispatch is not None:
         data['dispatch'] = _dispatch_tag(dispatch, actor)
-    return _change(task, 'comment', data, actor, workspace)
+    state = _change(task, 'comment', data, actor, workspace)
+    _poke(state, data['to'], workspace)
+    return state
+
+
+def _poke(state: dict, to: list[str], workspace: str | None) -> None:
+    """Have the sessions a comment reaches hear it within seconds rather than
+    at their server's next renewal (ADR 0240): the Task's holder when the
+    comment is for it, and the sessions it names. Clients and devices it
+    names hear it at the renewal."""
+    try:
+        from .. import notices
+        sessions = []
+        holder = state.get('holder')
+        if holder and (not to or 'holder' in to):
+            sessions.append(holder['session'])
+        names = {a.lstrip('@').lower() for a in to if '@' not in a[1:]} - {'user', 'holder'}
+        if names:
+            with _reading(workspace) as conn:
+                if conn is not None:
+                    marks = ','.join('?' * len(names))
+                    sessions += [row['session'] for row in
+                                 conn.execute(f'SELECT session FROM names WHERE lower IN ({marks})', tuple(names))]
+        notices.poke(sessions)
+    except Exception:  # A comment is never refused because a notice could not be hurried.
+        pass
 
 
 def _dispatch_tag(tag: dict, actor: dict | None) -> dict:
     if (actor or {}).get('kind') != 'system':
         raise PermissionError('Only Imprint tags its note at the end of a Dispatched run')
     if not isinstance(tag, dict) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', str(tag.get('run') or '')) \
-            or tag.get('role') not in ('work', 'review', 'refine') or tag.get('outcome') not in DISPATCH_OUTCOMES \
+            or tag.get('role') not in DISPATCH_ROLES or tag.get('outcome') not in DISPATCH_OUTCOMES \
             or not isinstance(tag.get('started'), bool):
-        raise ValueError('a dispatch tag is {"run", "role", "outcome", "started"}')
-    return {key: tag[key] for key in ('run', 'role', 'outcome', 'started')}
+        raise ValueError('a dispatch tag is {"run", "role", "outcome", "started"}, and "counted": false at most')
+    if 'counted' in tag and tag['counted'] is not False:
+        raise ValueError('a dispatch tag is {"run", "role", "outcome", "started"}, and "counted": false at most')
+    kept = {key: tag[key] for key in ('run', 'role', 'outcome', 'started')}
+    if tag.get('counted') is False:
+        kept['counted'] = False
+    return kept
 
 
 def _addressed(to: list[str], holder: dict | None, session: str, name: str | None, client: str | None,
@@ -86,14 +119,15 @@ def _comment_rows(conn: sqlite3.Connection, view: _View) -> list[tuple[dict, dic
 
 
 def _inbox_item(event: dict, state: dict) -> dict:
-    return {'id': event['id'], 'task': state['id'], 'title': state['title'], 'text': event['data'].get('text', ''),
-            'to': event['data'].get('to', []), 'by': _who(event), 'at': event['recorded_at']}
+    return {'id': event['id'], 'task': state['id'], 'title': state['title'], 'project': state.get('project'),
+            'text': event['data'].get('text', ''), 'to': event['data'].get('to', []), 'by': _who(event),
+            'at': event['recorded_at']}
 
 
-def _unread(reader: str, wanted, mark: bool, workspace: str | None) -> list[dict]:
-    """The newest ``INBOX`` comments ``wanted(event, state, view)`` picks that
-    ``reader`` has not read and did not write, oldest first; ``mark`` marks
-    them read."""
+def _unread(reader: str, wanted, mark: bool, workspace: str | None, limit: int | None = INBOX) -> list[dict]:
+    """The newest ``limit`` comments (all with None) ``wanted(event, state,
+    view)`` picks that ``reader`` has not read and did not write, oldest
+    first; ``mark`` marks them read."""
     with _reading(workspace) as conn:
         if conn is None:
             return []
@@ -101,7 +135,8 @@ def _unread(reader: str, wanted, mark: bool, workspace: str | None) -> list[dict
         read = {row['key'] for row in conn.execute('SELECT key FROM seen WHERE session = ?', (reader,))}
         found = [_inbox_item(event, state) for event, state in _comment_rows(conn, view)
                  if event.get('session') != reader and f"read:{event['id']}" not in read and wanted(event, state, view)]
-    found = found[-INBOX:]
+    if limit is not None:
+        found = found[-limit:]
     if mark and found:
         take_unseen(reader, [f"read:{item['id']}" for item in found], workspace=workspace)
     return found
@@ -117,13 +152,31 @@ def inbox(session: str, *, name: str | None = None, client: str | None = None, d
     return _unread(session, addressed, mark, workspace)
 
 
+ENDED = ('done', 'cancelled')
+
+
+def _for_user(event: dict, state: dict, view: _View) -> bool:
+    return event['actor'] in ('agent', 'system') and 'user' in event['data'].get('to', []) \
+        and state['status'] not in ENDED
+
+
 def user_inbox(*, mark: bool = True, workspace: str | None = None) -> list[dict]:
-    """Unread comments agents, or Imprint itself (the Dispatcher, ADR 0220),
-    addressed to the user, oldest first."""
-    return _unread('user', lambda event, state, view: event['actor'] in ('agent', 'system')
-                   and 'user' in event['data'].get('to', []), mark, workspace)
+    """Every unread comment agents, or Imprint itself (the Dispatcher, ADR
+    0220), addressed to the user on a Task still open, oldest first. A Done
+    or Cancelled Task's comments wait for no one (ADR 0265), and none is left
+    out for being old: each one read is gone, never replaced by an older one."""
+    return _unread('user', _for_user, mark, workspace, limit=None)
 
 
 def mark_user_read(ids: list[str], workspace: str | None = None) -> int:
     """Mark these comments to the user read; returns how many were unread."""
     return len(take_unseen('user', [f'read:{i}' for i in ids if isinstance(i, str) and i], workspace=workspace))
+
+
+def read_task_for_user(conn: sqlite3.Connection, uid: str) -> int:
+    """Within a write, mark every comment to the user on one Task read
+    (Ready for pickup, ADR 0266); returns how many were unread."""
+    rows = conn.execute("SELECT id, data FROM events WHERE task = ? AND kind = 'comment'", (uid,)).fetchall()
+    keys = [f"read:{row['id']}" for row in rows if 'user' in (json.loads(row['data']).get('to') or [])]
+    return sum(conn.execute("INSERT OR IGNORE INTO seen (session, key) VALUES ('user', ?)", (key,)).rowcount
+               for key in keys)

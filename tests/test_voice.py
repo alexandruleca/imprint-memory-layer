@@ -270,10 +270,12 @@ class VoiceBoundaryTests(unittest.TestCase):
 
     def test_first_chat_download_has_progress_and_a_separate_budget_without_private_logs(self):
         async def events(*args, **kwargs):
+            # The download outlasts the turn budget, which still leaves the
+            # rest of the turn (speech, history) room on a loaded runner.
             yield {"type": "download_start", "path": "/PRIVATE/model.gguf", "repo": "PRIVATE"}
-            await asyncio.sleep(slack(.15))
+            await asyncio.sleep(slack(.4))
             yield {"type": "download_progress", "downloaded": 12, "total": 24}
-            await asyncio.sleep(slack(.15))
+            await asyncio.sleep(slack(.4))
             yield {"type": "load_start"}
             yield {"type": "token", "text": "A local answer."}
             yield {"type": "done"}
@@ -283,7 +285,7 @@ class VoiceBoundaryTests(unittest.TestCase):
                 patch.object(voice.sessions.worker, "stop", new_callable=AsyncMock), \
                 patch.object(voice.sessions.worker, "stream", side_effect=native), \
                 patch.object(voice, "chat_events", side_effect=events), \
-                patch.object(voice, "TURN_TIMEOUT", slack(.1)), patch.object(voice, "CHAT_SETUP_TIMEOUT", slack(5)):
+                patch.object(voice, "TURN_TIMEOUT", slack(.5)), patch.object(voice, "CHAT_SETUP_TIMEOUT", slack(5)):
             with self.client.websocket_connect("ws://127.0.0.1:8420/api/voice/stream", headers={"Origin": "http://127.0.0.1:8420"}) as ws:
                 ws.send_json({"token": self.token(engine="chat")}); ws.receive_json(); ws.receive_json()
                 ws.send_json({"type": "turn", "id": 1, "text": "Hello"})

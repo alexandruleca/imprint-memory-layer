@@ -13,7 +13,10 @@ the dashboard process and is dropped when nobody has asked for it a while.
 Claude Code writes each content block of a reply as its own line, repeating
 the reply's usage, so tokens are counted once per message id. Codex reports
 running totals in ``token_count`` events, with the model's context window
-and its rate-limit use.
+and its rate-limit use. Cursor writes a step, its text and tool calls, only
+once the step's tools have run, and records no time, result, model or usage
+(ADR 0262): its records are timed by when they were read, its tool calls
+are finished when read, and it has no tokens.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ import re
 import threading
 import time
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .redaction import redact
@@ -53,14 +56,21 @@ _SEARCH_TOOLS = {'search', 'recall', 'get_memory', 'neighbors', 'file_chunks', '
 _BOARD_TOOLS = {'tasks', 'task_edit'}
 _SAVE_TOOLS = {'store', 'ingest_url', 'ingest_content', 'kg_edit', 'skill_edit', 'delete', 'purge_sources'}
 # Claude Code's own tools that are neither code nor shell, by what they do.
-_NAMED_TOOLS = {'TodoWrite': 'Planning', 'SendMessage': 'Messaging a session', 'ToolSearch': 'Loading tools',
+_NAMED_TOOLS = {'TodoWrite': 'Planning', 'SendMessage': 'Messaging a session', 'ToolSearch': 'Loading tools', 'GetDynamicTools': 'Loading tools',
                 'Skill': 'Loading a skill', 'ScheduleWakeup': 'Scheduling', 'Monitor': 'Watching a command'}
-_EDIT_TOOLS = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch'}
+# Cursor's names are Shell, Read and Grep (seen in its transcripts, ADR 0262),
+# and StrReplace, Delete and EditNotebook, which its hooks document.
+_EDIT_TOOLS = {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'StrReplace', 'Delete', 'EditNotebook'}
 _READ_TOOLS = {'Read', 'Grep', 'Glob', 'LS', 'NotebookRead'}
 _WEB_TOOLS = {'WebFetch', 'WebSearch', 'web_search', 'web_fetch'}
 _DELEGATE_TOOLS = {'Task', 'Agent'}
 _ASK_TOOLS = {'AskUserQuestion', 'ExitPlanMode', 'request_user_input'}
-_SHELL_TOOLS = {'Bash', 'shell', 'exec_command', 'local_shell_call', 'container.exec', 'unified_exec'}
+_SHELL_TOOLS = {'Bash', 'shell', 'Shell', 'exec_command', 'local_shell_call', 'container.exec', 'unified_exec'}
+# Tools a client usually asks the person to approve: a call to one without a
+# result for a while may be waiting in its terminal (ADR 0246).
+APPROVAL_TOOLS = _SHELL_TOOLS | {'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'apply_patch', 'WebFetch', 'web_fetch'}
+QUESTION_CHARS = 300           # a question as Live and Needs you quote it
+OPTIONS = 6                    # a choice question's options shown
 
 
 def _short(text: str, limit: int = DETAIL_CHARS) -> str:
@@ -151,12 +161,91 @@ def _timestamp(record: dict) -> float | None:
         return None
 
 
+_PROMPT_TIME = re.compile(r'<timestamp>\s*\w+,\s*([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2}),\s*(\d{4}),\s*(\d{1,2}):(\d{2})\s*([AP]M)'
+                          r'\s*\(UTC(?:([+-])(\d{1,2})(?::?(\d{2}))?)?\)\s*</timestamp>', re.IGNORECASE)
+_MONTHS = {name: number for number, name in enumerate(
+    ('jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'), 1)}
+
+
+def prompt_time(text: str | None) -> float | None:
+    """When Cursor says a prompt was sent: the ``<timestamp>`` it puts before
+    the person's words, such as ``Sunday, Nov 29, 2026, 8:47 AM (UTC+2)``,
+    to the minute. None when there is none or it does not parse."""
+    found = _PROMPT_TIME.search(text or '')
+    if not found:
+        return None
+    month, day, year, hour, minute, half, sign, hours, minutes = found.groups()
+    try:
+        offset = timedelta(hours=int(hours or 0), minutes=int(minutes or 0)) * (-1 if sign == '-' else 1)
+        return datetime(int(year), _MONTHS[month.lower()], int(day), int(hour) % 12 + (12 if half.upper() == 'PM' else 0),
+                        int(minute), tzinfo=timezone(offset)).timestamp()
+    except (KeyError, ValueError, OverflowError):
+        return None
+
+
+def _cursor_tool(block: dict) -> tuple[str, object]:
+    """A Cursor tool call's name and input as the rules read them: Cursor
+    writes an MCP server's tool as ``CallDynamicTool`` with its ``namespace``,
+    ``toolName`` and ``arguments`` (seen in a real run, ADR 0262), which reads
+    as ``mcp__<namespace>__<toolName>``."""
+    name, payload = str(block.get('name') or ''), block.get('input')
+    if name == 'CallDynamicTool' and isinstance(payload, dict) and payload.get('toolName'):
+        server = re.sub(r'\W', '_', str(payload.get('namespace') or 'mcp'))
+        return f"mcp__{server}__{re.sub(r'[^\w-]', '_', str(payload['toolName']))}", payload.get('arguments')
+    return name, payload
+
+
 def _day(at: float | None) -> str:
     return time.strftime('%Y-%m-%d', time.localtime(at if at is not None else time.time()))
 
 
 def _int(value) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+
+
+def asked(tool: str, payload) -> dict:
+    """What an asking tool asks the person (ADR 0246): ``{question,
+    options}``, redacted and shortened. Claude Code's AskUserQuestion takes
+    ``questions``, each with ``options`` labelled; ExitPlanMode asks to
+    approve a plan; Codex's request_user_input names a prompt."""
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            payload = {'question': payload}
+    payload = payload if isinstance(payload, dict) else {}
+    question, options = None, []
+    questions = payload.get('questions')
+    if isinstance(questions, list) and questions and isinstance(questions[0], dict):
+        first = questions[0]
+        question = first.get('question') or first.get('header')
+        options = [o.get('label') if isinstance(o, dict) else str(o) for o in first.get('options') or []]
+        if len(questions) > 1 and question:
+            question = f'{question} (and {len(questions) - 1} more)'
+    elif tool == 'ExitPlanMode':
+        question = 'Approve its plan?'
+    else:
+        question = next((payload[k] for k in ('question', 'prompt', 'message', 'text') if isinstance(payload.get(k), str)), None)
+    return {'question': _short(redact(str(question)), QUESTION_CHARS) if question else None,
+            'options': [_short(redact(str(o)), DETAIL_CHARS) for o in options if o][:OPTIONS]}
+
+
+_TRAILING = re.compile(r'[\s*_`"\')\]]+$')
+
+
+def ending_question(text: str | None) -> str | None:
+    """The question a message ends with, quoted as its last sentence, or
+    None when it does not end by asking something (ADR 0246)."""
+    if not text:
+        return None
+    trimmed = _TRAILING.sub('', text)
+    if not trimmed.endswith('?'):
+        return None
+    line = trimmed.splitlines()[-1].strip().lstrip('-*#> ').strip()
+    starts = [m.end() for m in re.finditer(r'[.!?](?:\s+|$)', line[:-1])]
+    sentence = line[starts[-1]:] if starts else line
+    sentence = sentence.strip().strip('*_`').strip()
+    return _short(redact(sentence), QUESTION_CHARS) if sentence else None
 
 
 class State:
@@ -175,6 +264,7 @@ class State:
         self.done: deque[dict] = deque(maxlen=ACTIONS)
         self.turn_running = False
         self.turn_changed: float | None = None  # when the latest turn started or ended
+        self.last_text: str | None = None  # the agent's last message of the turn, to see whether it asked something
         self.last_at: float | None = None
         self.partial = False  # a first read began past the start of a large file
 
@@ -196,8 +286,9 @@ class State:
                                 + _int(usage.get('cache_read_input_tokens')))
             for block in message.get('content') or []:
                 if isinstance(block, dict) and block.get('type') == 'tool_use' and block.get('id'):
-                    action = classify(block.get('name') or '', block.get('input'))
-                    self.pending[block['id']] = {**action, 'at': at}
+                    self._call(block['id'], block.get('name') or '', block.get('input'), at)
+                elif isinstance(block, dict) and block.get('type') == 'text' and str(block.get('text') or '').strip():
+                    self.last_text = str(block['text'])
             if message.get('stop_reason') in ('end_turn', 'stop_sequence', 'max_tokens', 'refusal') and not self.pending:
                 self._turn(False, at)
             elif not self.turn_running:
@@ -209,6 +300,7 @@ class State:
                 self._finish(block.get('tool_use_id'), at)
             if not results and not record.get('isMeta') and not record.get('isCompactSummary') and content:
                 self.pending.clear()  # a new prompt: anything unanswered was interrupted
+                self.last_text = None  # and whatever it asked was answered
                 text = content if isinstance(content, str) else ' '.join(
                     b.get('text', '') for b in content if isinstance(b, dict) and b.get('type') == 'text')
                 self._turn(not text.lstrip().startswith(_INTERRUPTED), at)
@@ -221,7 +313,15 @@ class State:
         if kind == 'turn_context':
             self.model = payload.get('model') or self.model
         elif sub == 'task_started':
+            self.last_text = None
             self._turn(True, at)
+        elif sub == 'agent_message' and isinstance(payload.get('message'), str) and payload['message'].strip():
+            self.last_text = payload['message']
+        elif kind == 'response_item' and sub == 'message' and payload.get('role') == 'assistant':
+            text = ' '.join(b.get('text', '') for b in payload.get('content') or []
+                            if isinstance(b, dict) and b.get('type') in ('output_text', 'text'))
+            if text.strip():
+                self.last_text = text
         elif sub in ('task_complete', 'turn_aborted'):
             self.pending.clear()
             self._turn(False, at)
@@ -253,14 +353,55 @@ class State:
                     body = json.loads(body)
                 except ValueError:
                     pass
-            action = classify(payload.get('name') or sub, body)
-            self.pending[payload['call_id']] = {**action, 'at': at}
+            self._call(payload['call_id'], payload.get('name') or sub, body, at)
             if not self.turn_running:
                 self._turn(True, at)
         elif sub in ('function_call_output', 'custom_tool_call_output', 'local_shell_call_output'):
             self._finish(payload.get('call_id'), at)
 
+    # ── Cursor ───────────────────────────────────────────────────────────
+
+    def _cursor(self, record: dict, at: float | None) -> None:
+        """A user record starts a turn, at the time its ``<timestamp>`` gives
+        where it parses, and ``turn_ended`` ends it. Cursor writes a step once
+        its tools have run and never writes their results, so each tool call
+        is finished when read (ADR 0262)."""
+        if record.get('type') == 'turn_ended':
+            self.pending.clear()
+            self._turn(False, at)
+            return
+        message = record.get('message') if isinstance(record.get('message'), dict) else {}
+        content = message.get('content')
+        blocks = content if isinstance(content, list) else [{'type': 'text', 'text': content}] if isinstance(content, str) else []
+        role = record.get('role')
+        if role == 'user':
+            text = ' '.join(str(b.get('text') or '') for b in blocks if isinstance(b, dict) and b.get('type') == 'text')
+            if not text.strip():
+                return
+            self.pending.clear()
+            self.last_text = None
+            sent = prompt_time(text)
+            self._turn(True, min(sent, at) if sent is not None and at is not None else at)
+        elif role == 'assistant':
+            for block in blocks:
+                if not isinstance(block, dict):
+                    continue
+                if block.get('type') == 'tool_use':
+                    name, payload = _cursor_tool(block)
+                    self.done.append({**classify(name, payload), 'tool': name, 'at': at, 'finished_at': at})
+                elif block.get('type') == 'text' and str(block.get('text') or '').strip():
+                    self.last_text = str(block['text'])
+            if not self.turn_running:
+                self._turn(True, at)
+
     # ── Shared ───────────────────────────────────────────────────────────
+
+    def _call(self, call_id: str, tool: str, payload, at: float | None) -> None:
+        """A tool call in flight: its activity, its tool, and what an asking tool asks."""
+        action = {**classify(tool, payload), 'tool': tool, 'at': at}
+        if action['kind'] == 'asking':
+            action.update(asked(tool, payload))
+        self.pending[call_id] = action
 
     def _turn(self, running: bool, at: float | None) -> None:
         if running != self.turn_running or self.turn_changed is None:
@@ -271,14 +412,20 @@ class State:
         if action:
             self.done.append({**action, 'finished_at': at})
 
-    def feed(self, record: dict) -> None:
+    def feed(self, record: dict, read_at: float | None = None) -> None:
+        """Fold in one record; ``read_at`` times a Cursor record, which carries
+        no time of its own."""
         if not isinstance(record, dict):
             return
         at = _timestamp(record)
+        if at is None and self.client == 'cursor':
+            at = read_at
         if at is not None:
             self.last_at = max(self.last_at or at, at)
         if self.client == 'codex':
             self._codex(record, at)
+        elif self.client == 'cursor':
+            self._cursor(record, at)
         else:
             self._claude(record, at)
 
@@ -324,9 +471,13 @@ class Tail:
         """Fold in the records added since the last read; restart when the file shrank."""
         self.asked = time.monotonic()
         try:
-            size = os.path.getsize(self.path)
+            stat = os.stat(self.path)
         except OSError:
             return self.state
+        size = stat.st_size
+        # A record without a time of its own (Cursor's) is timed by its file's
+        # last write, which is no later than this read (ADR 0262).
+        read_at = min(stat.st_mtime, time.time())
         if size < self.offset:
             self.offset, self.state = 0, State(self.client)
         if size == self.offset:
@@ -345,7 +496,7 @@ class Tail:
             return self.state  # a line still being written
         for line in data[:end].splitlines():
             try:
-                self.state.feed(json.loads(line))
+                self.state.feed(json.loads(line), read_at)
             except ValueError:
                 continue
         self.offset += end + 1
@@ -357,10 +508,11 @@ def summarize(path: str, client: str) -> State | None:
     None when it cannot be read."""
     state = State(client)
     try:
+        read_at = min(os.path.getmtime(path), time.time())
         with open(path, 'rb') as handle:
             for line in handle:
                 try:
-                    state.feed(json.loads(line))
+                    state.feed(json.loads(line), read_at)
                 except ValueError:
                     continue
     except OSError:

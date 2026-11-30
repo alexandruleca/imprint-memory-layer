@@ -8,6 +8,7 @@ distribution instead, on the folder's Linux path, as ingest already does
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 import sys
@@ -30,34 +31,59 @@ def location(path: str) -> tuple[str | None, str]:
     return None, path
 
 
-def command(path: str, *args: str) -> tuple[list[str], dict]:
+# Fetching and pushing reach the network; nobody is there to answer a prompt for credentials.
+NETWORK_TIMEOUT = 120
+_NO_PROMPTS = {'GIT_TERMINAL_PROMPT': '0'}
+
+
+def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
     """The argv and subprocess options that run ``git -C <folder> <args>``
-    where the folder lives."""
+    where the folder lives, with ``env`` added to git's environment."""
     distro, where = location(path)
     options: dict = {}
     if sys.platform == 'win32':
         # Output is captured; the windowless desktop service must not open a console (ADR 0026).
         options['creationflags'] = subprocess.CREATE_NO_WINDOW
     if distro:
-        # wsl.exe's own errors in UTF-8 rather than UTF-16.
+        # wsl.exe's own errors in UTF-8 rather than UTF-16; variables reach git inside through env.
         options['env'] = {**os.environ, 'WSL_UTF8': '1'}
-        return ['wsl.exe', '-d', distro, '--exec', 'git', '-C', where, *args], options
+        added = [f'{key}={value}' for key, value in (env or {}).items()]
+        return ['wsl.exe', '-d', distro, '--exec', *(['env', *added] if added else []), 'git', '-C', where, *args], \
+            options
+    if env:
+        options['env'] = {**os.environ, **env}
     return ['git', '-C', where, *args], options
 
 
-def run(path: str, *args: str, timeout: float = TIMEOUT) -> str:
-    """git's standard output, stripped; GitError when git is missing, slow or fails."""
-    argv, options = command(path, *args)
+def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> tuple[int, str, str]:
+    """git's exit code, standard output and standard error, both stripped,
+    for a caller that tells failures apart; GitError only when git is
+    missing or slow. ``network``: a fetch or push, which never prompts for
+    credentials."""
+    argv, options = command(path, *args, env=_NO_PROMPTS if network else None)
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
     except FileNotFoundError:
         raise GitError(f'{argv[0]} is not installed') from None
     except subprocess.TimeoutExpired:
         raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
-    if proc.returncode:
-        error = proc.stderr.decode('utf-8', 'replace').strip() or f'git exited with {proc.returncode}'
-        raise GitError(error.splitlines()[-1])
-    return proc.stdout.decode('utf-8', 'replace').strip()
+    return (proc.returncode, proc.stdout.decode('utf-8', 'replace').strip(),
+            proc.stderr.decode('utf-8', 'replace').strip())
+
+
+def diagnostic(out: str, err: str, fallback: str) -> str:
+    lines = (err or out or fallback).splitlines()
+    return next((line for line in lines if line.startswith(('fatal:', 'error:'))),
+                next((line for line in out.splitlines() if line.startswith('CONFLICT')), lines[0]))
+
+
+def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> str:
+    """git's standard output, stripped; GitError when git is missing, slow or
+    fails. ``network``: a fetch or push, which never prompts for credentials."""
+    code, out, err = result(path, *args, timeout=timeout, network=network)
+    if code:
+        raise GitError(diagnostic(out, err, f'git exited with {code}'))
+    return out
 
 
 def has_commit(path: str, commit: str) -> bool:
@@ -67,3 +93,137 @@ def has_commit(path: str, commit: str) -> bool:
         return True
     except GitError:
         return False
+
+
+def upstream_remote(path: str, branch: str | None) -> str | None:
+    """The remote ``branch`` tracks in the folder's repository; None when it
+    tracks none, tracks a local branch, or is not a branch (ADR 0238)."""
+    if not branch:
+        return None
+    try:
+        remote = run(path, 'config', '--get', f'branch.{branch}.remote')
+    except GitError:
+        return None
+    return remote if remote and remote != '.' else None
+
+
+def push_branch(path: str, remote: str, branch: str) -> None:
+    """Push ``branch`` to the same name on ``remote``, never with force (ADR 0238)."""
+    run(path, 'push', '--quiet', remote, f'refs/heads/{branch}:refs/heads/{branch}', timeout=NETWORK_TIMEOUT,
+        network=True)
+
+
+def fetch_branch(path: str, remote: str, branch: str) -> None:
+    """Fetch ``branch`` from ``remote`` into its remote-tracking ref, so its
+    commits are here (ADR 0238)."""
+    run(path, 'fetch', '--quiet', '--no-tags', remote, f'+refs/heads/{branch}:refs/remotes/{remote}/{branch}',
+        timeout=NETWORK_TIMEOUT, network=True)
+
+
+def is_ancestor(path: str, older: str, newer: str) -> bool:
+    """Whether ``older`` is in ``newer``'s history (or is it)."""
+    code, _, err = result(path, 'merge-base', '--is-ancestor', older, newer)
+    if code not in (0, 1):
+        raise GitError((err or f'git exited with {code}').splitlines()[-1])
+    return code == 0
+
+
+def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
+    """Return the base commit and any refresh error, using the cached upstream on fetch failure."""
+    refresh_error = None
+    remote = upstream_remote(path, base)
+    if remote:
+        code, ref, _ = result(path, 'config', '--get', f'branch.{base}.merge')
+        if code != 0 or not ref.startswith('refs/heads/'):
+            raise GitError(f'Cannot determine the upstream branch for {base}')
+        branch = ref.removeprefix('refs/heads/')
+        if refresh:
+            try:
+                fetch_branch(path, remote, branch)
+            except GitError as error:
+                refresh_error = str(error)
+                logging.getLogger(__name__).warning("Could not refresh %s/%s in %s: %s",
+                                                    remote, branch, path, error)
+        ref = f'refs/remotes/{remote}/{branch}'
+    else:
+        # A Task first dispatched from a detached HEAD records that commit as its base.
+        ref = base if len(base) in (40, 64) and all(c in '0123456789abcdef' for c in base) else f'refs/heads/{base}'
+    return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}'), refresh_error
+
+
+def branches(path: str) -> dict:
+    """The repository's local branches, each as (commit, the remote it
+    tracks, the branch it merges), its remote-tracking branches' commits,
+    and what each remote's HEAD names: one git call for what ``base_tip``
+    asks three for each base, and the project's base its own few."""
+    out = run(path, 'for-each-ref',
+              '--format=%(refname)%09%(objectname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(symref)',
+              'refs/heads', 'refs/remotes')
+    heads: dict[str, tuple[str, str, str]] = {}
+    remotes: dict[str, str] = {}
+    symrefs: dict[str, str] = {}
+    for line in out.splitlines():
+        ref, commit, remote, merge, symref = (line.split('\t') + ['', '', '', ''])[:5]
+        if ref.startswith('refs/heads/'):
+            heads[ref[len('refs/heads/'):]] = (commit, remote, merge)
+        elif ref:
+            remotes[ref] = commit
+            if symref:
+                symrefs[ref] = symref
+    return {'heads': heads, 'remotes': remotes, 'symrefs': symrefs}
+
+
+def listed_remote(listing: dict, branch: str | None) -> str | None:
+    """``upstream_remote`` for a local branch, read from a ``branches`` listing."""
+    remote = listing['heads'].get(branch or '', ('', '', ''))[1]
+    return remote if remote and remote != '.' else None
+
+
+def listed_tip(listing: dict, base: str) -> str | None:
+    """``base_tip(refresh=False)``'s commit, read from a ``branches`` listing:
+    the upstream's commit for a local branch that tracks a remote, else the
+    branch's own; None when the listing cannot tell (``base`` is not a local
+    branch); GitError where ``base_tip`` raises it."""
+    if base not in listing['heads']:
+        return None
+    commit, remote, merge = listing['heads'][base]
+    if not remote or remote == '.':
+        return commit
+    if not merge.startswith('refs/heads/'):
+        raise GitError(f'Cannot determine the upstream branch for {base}')
+    found = listing['remotes'].get(f"refs/remotes/{remote}/{merge.removeprefix('refs/heads/')}")
+    if not found:
+        raise GitError(f'{remote}/{merge.removeprefix("refs/heads/")} is not here')
+    return found
+
+
+# What each remote last said its default branch is, by (folder, remote): a
+# Board read, which never reaches the network, uses the remote's answer
+# from this process's last asking.
+_defaults: dict[tuple[str, str], str | None] = {}
+
+
+def default_branch(path: str, remote: str, *, network: bool = True, listing: dict | None = None) -> str | None:
+    """The branch ``remote``'s HEAD names (its default, often ``main``): from
+    the local ``refs/remotes/<remote>/HEAD`` when it is set (read from
+    ``listing`` when given, a ``branches`` listing), else asked of the
+    remote; None when neither says. Without ``network`` (a Board read) the
+    remote is not asked: what it said last in this process stands in."""
+    if listing is not None:
+        named = listing['symrefs'].get(f'refs/remotes/{remote}/HEAD', '')
+        code, out = (0, named[len('refs/remotes/'):]) if named.startswith('refs/remotes/') else (1, '')
+    else:
+        code, out, _ = result(path, 'symbolic-ref', '--quiet', '--short', f'refs/remotes/{remote}/HEAD')
+    if code == 0 and out.startswith(f'{remote}/'):
+        return out[len(remote) + 1:]
+    if not network:
+        return _defaults.get((path, remote))
+    code, out, _ = result(path, 'ls-remote', '--symref', remote, 'HEAD', timeout=NETWORK_TIMEOUT, network=True)
+    found = None
+    for line in out.splitlines() if code == 0 else []:
+        if line.startswith('ref: refs/heads/') and line.endswith('\tHEAD'):
+            found = line[len('ref: refs/heads/'):-len('\tHEAD')]
+            break
+    if code == 0:
+        _defaults[(path, remote)] = found
+    return found

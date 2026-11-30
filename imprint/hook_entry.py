@@ -10,14 +10,122 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
 from pathlib import Path
 
 REMINDER = 'Imprint memory is available. Search prior context before exploring; verify source files before making changes.'
 
 
 def _cwd(payload):
+    """The session's directory. Cursor's payloads name none, and its hooks
+    run in their configuration folder, so its first workspace root stands for
+    it (ADR 0236)."""
     cwd = payload.get('cwd')
-    return cwd if isinstance(cwd, str) and cwd else None
+    if isinstance(cwd, str) and cwd:
+        return cwd
+    roots = payload.get('workspace_roots')
+    root = roots[0] if isinstance(roots, list) and roots else None
+    return root if isinstance(root, str) and root else None
+
+
+def read_payload():
+    """The hook's JSON payload, or None. Cursor on Windows puts UTF-8 byte
+    order marks before it, one or two depending on the computer (ADR 0236)."""
+    try:
+        stream = getattr(sys.stdin, 'buffer', None)
+        text = stream.read().decode('utf-8') if stream is not None else sys.stdin.read()
+        return json.loads(text.lstrip('\ufeff'))
+    except (ValueError, OSError):
+        return None
+
+
+ONCE_SECONDS = 60
+ONCE_KEEP_SECONDS = 86400
+
+
+@contextmanager
+def _claims_locked(claims):
+    """Hold the lock under which a Cursor event's claim is checked, taken and
+    swept, so that no hook decides on a claim another is changing (ADR 0236).
+    The lock file sits beside the claims folder, never swept with them."""
+    with open(claims.parent / 'once.lock', 'a+b') as file:
+        # A Windows byte-range lock also denies reading that byte to other
+        # openers: check the size without reading, and lock byte 0.
+        if os.fstat(file.fileno()).st_size == 0:
+            file.write(b'0')
+            file.flush()
+        file.seek(0)
+        if os.name == 'nt':
+            import msvcrt
+            msvcrt.locking(file.fileno(), msvcrt.LK_LOCK, 1)  # retries for 10 s, then OSError
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == 'nt':
+                file.seek(0)
+                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(file, fcntl.LOCK_UN)
+
+
+def _claim_event(claim, now):
+    """Claim one occurrence of an event, holding ``_claims_locked``: False
+    when a claim younger than ONCE_SECONDS is there (the other copy of this
+    occurrence has it), else the claim is written now and this hook acts. An
+    older claim belongs to an earlier occurrence and is renewed."""
+    try:
+        if now - claim.stat().st_mtime < ONCE_SECONDS:
+            return False
+    except FileNotFoundError:
+        pass
+    with open(claim, 'ab'):
+        pass
+    os.utime(claim, (now, now))
+    return True
+
+
+def _sweep_claims(claims, now):
+    """Remove claims older than ONCE_KEEP_SECONDS, holding ``_claims_locked``."""
+    for claim in claims.iterdir():
+        try:
+            if now - claim.stat().st_mtime > ONCE_KEEP_SECONDS:
+                claim.unlink()
+        except OSError:
+            pass
+
+
+def first_hook(payload, data_dir):
+    """Whether this is the first of Imprint's hooks to answer this event of a
+    Cursor turn. Cursor also runs Claude Code's hooks, so where both clients
+    are connected Imprint's hook for an event runs twice, at the same moment;
+    the first one acts and the other stays silent (ADR 0236). The claim names
+    the session, event and generation; one older than ONCE_SECONDS belongs
+    to an earlier occurrence, so a resumed session is told again. Claims are
+    checked, renewed and swept under one lock. Other clients' payloads, and
+    anything that cannot be told apart, always act."""
+    if not isinstance(payload, dict) or 'cursor_version' not in payload:
+        return True
+    session = payload.get('session_id') or payload.get('conversation_id')
+    event = payload.get('hook_event_name')
+    if not (isinstance(session, str) and session and isinstance(event, str) and event):
+        return True
+    now = time.time()
+    key = '\n'.join((session, event, str(payload.get('generation_id') or '')))
+    claims = Path(data_dir) / '.sessions' / 'once'
+    try:
+        claims.mkdir(parents=True, exist_ok=True)
+        with _claims_locked(claims):
+            if not _claim_event(claims / hashlib.sha256(key.encode()).hexdigest(), now):
+                return False
+            if event == 'sessionStart':
+                _sweep_claims(claims, now)
+    except OSError:
+        return True  # a second reminder is better than none
+    return True
 
 
 def pin_session(payload):
@@ -35,7 +143,7 @@ def learn_later(transcript, *options):
     queue lock, and clients stop a hook that outlives its timeout but not the
     processes it started. It inherits the session's workspace and paths, but
     not a Dispatched run's marker: stopping the run ends what carries it, and
-    the learner is meant to outlive the session (ADR 0237)."""
+    the learner is meant to outlive the session (ADR 0247)."""
     detach = ({'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
               if os.name == 'nt' else {'start_new_session': True})
     env = {key: value for key, value in os.environ.items() if key != 'IMPRINT_DISPATCH_RUN'}
@@ -46,18 +154,26 @@ def learn_later(transcript, *options):
 def remember_transcript(payload):
     """Record where the client keeps this conversation's transcript, for the
     Agents page's Live view (ADR 0233). One small write; it never fails the
-    hook. A WSL client's path is kept as this runtime reads it."""
+    hook. A WSL client's path is kept as this runtime reads it.
+
+    Cursor names no transcript at sessionStart: its conversation is recorded
+    then without one, so the record's time is the session's start, and its
+    first stop names the path (ADR 0262)."""
     try:
         session = payload.get('session_id') or payload.get('conversation_id')
         transcript = payload.get('transcript_path')
-        if not (isinstance(session, str) and session and isinstance(transcript, str) and transcript):
+        cursor = 'cursor_version' in payload
+        if not (isinstance(session, str) and session and (cursor or isinstance(transcript, str) and transcript)):
             return
+        transcript = transcript if isinstance(transcript, str) else ''
         from imprint import agent_activity
         from imprint.wsl_paths import native_path
         normalized = transcript.replace('\\', '/')
-        client = 'codex' if '/.codex/' in normalized else 'claude-code' if '/.claude/' in normalized else None
+        client = ('cursor' if cursor else 'codex' if '/.codex/' in normalized
+                  else 'claude-code' if '/.claude/' in normalized else None)
         cwd = _cwd(payload)
-        agent_activity.record_transcript(session, client, native_path(cwd) if cwd else None, native_path(transcript))
+        agent_activity.record_transcript(session, client, native_path(cwd) if cwd else None,
+                                         native_path(transcript) if transcript else '')
         agent_activity.close()
     except Exception:  # noqa: BLE001 - the session's reminder matters more
         pass
@@ -65,8 +181,8 @@ def remember_transcript(payload):
 
 def session_context(payload):
     """The session-start reminder, with the session's workspace or the
-    question the agent should ask the user about it. A payload without a cwd
-    (Cursor's) says nothing about the directory, so neither does the hook."""
+    question the agent should ask the user about it. A payload that names no
+    directory says nothing about it, so neither does the hook."""
     from imprint import workspace_policy as policy
     if not _cwd(payload):
         return REMINDER
@@ -81,7 +197,8 @@ def session_context(payload):
         from imprint import tasks_tool
         session = payload.get('session_id') or payload.get('conversation_id')
         transcript = str(payload.get('transcript_path') or '').replace('\\', '/')
-        client = 'codex' if '/.codex/' in transcript else 'claude-code' if '/.claude/' in transcript else None
+        client = ('cursor' if 'cursor_version' in payload else 'codex' if '/.codex/' in transcript
+                  else 'claude-code' if '/.claude/' in transcript else None)
         board = tasks_tool.session_start(_cwd(payload), resolution['workspace'],
                                          session if isinstance(session, str) else None, resolution.get('project'),
                                          client)
@@ -95,14 +212,17 @@ def main():
     project_dir = str(Path(__file__).resolve().parent.parent)
     os.environ['PYTHONPATH'] = project_dir
     os.environ['IMPRINT_DATA_DIR'] = data_dir
+    payload = read_payload()  # A malformed hook payload must not prevent normal tool use.
+    if action in {'session-start', 'pre-compact', 'cursor-pre-compact', 'stop'} and not first_hook(payload, data_dir):
+        print('{}')  # Another of Imprint's hooks answers this event (ADR 0236).
+        return 0
     if action in {'pre-compact', 'cursor-pre-compact'}:
-        key = 'user_message' if action == 'cursor-pre-compact' else 'systemMessage'
+        # Cursor reads user_message from preCompact (cursor-pre-compact is
+        # what its hooks ran before ADR 0236); Claude Code shows systemMessage.
+        cursor = action == 'cursor-pre-compact' or isinstance(payload, dict) and 'cursor_version' in payload
+        key = 'user_message' if cursor else 'systemMessage'
         print(json.dumps({key: 'Save durable decisions and findings with Imprint before compaction.'}))
         return 0
-    try:
-        payload = json.load(sys.stdin)
-    except (ValueError, OSError):
-        payload = None  # A malformed hook payload must not prevent normal tool use.
     if action in {'session-start', 'copilot-session-start'}:
         if isinstance(payload, dict):
             remember_transcript(payload)
@@ -116,6 +236,8 @@ def main():
         return 0
     if not isinstance(payload, dict):
         return 0
+    if action == 'permission-request':
+        return permission_request(payload, data_dir)
     if action == 'opencode-idle':
         # Imprint's OpenCode plugin: {"session_id", "cwd"} when a session goes
         # idle. The learner exports the session from OpenCode's database
@@ -154,6 +276,25 @@ def main():
         sentinel.touch()
     elif action in {'pre-read', 'cursor-post-read'}:
         return read_reminder(action, payload, sentinel)
+    return 0
+
+
+def permission_request(payload, data_dir):
+    """Claude Code's PermissionRequest (ADR 0249): offer the prompt to the
+    dashboard and wait beside the terminal's own dialog. Prints a decision
+    only when the person answered from the dashboard; otherwise nothing, and
+    Claude Code goes on as it would without the hook. Dispatched runs, print
+    mode and Cursor leave at once."""
+    from imprint import permission_prompts
+    if not permission_prompts.applies(payload):
+        return 0
+    try:
+        decided = permission_prompts.wait(payload, data_dir)
+    except Exception as error:  # noqa: BLE001 - the terminal's dialog still answers
+        print(f'Imprint could not offer this prompt to the dashboard: {error}', file=sys.stderr)
+        return 0
+    if decided is not None:
+        print(json.dumps(decided))
     return 0
 
 
