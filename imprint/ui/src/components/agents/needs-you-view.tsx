@@ -197,7 +197,7 @@ export function NeedsYouView() {
             <AlertDialogAction onClick={() => {
               setConfirming(false);
               const count = shown.length;
-              void dismiss(rowsShown).then(() => toast.success(`Dismissed ${count === 1 ? "1 entry" : `${count} entries`}`));
+              void dismiss(rowsShown).then((done) => { if (done) toast.success(`Dismissed ${count === 1 ? "1 entry" : `${count} entries`}`); });
               setPage(0);
             }}>Dismiss</AlertDialogAction>
           </AlertDialogFooter>

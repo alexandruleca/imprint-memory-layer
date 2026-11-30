@@ -186,3 +186,24 @@ def dismiss_many(row_ids: list[str], workspace: str | None = None) -> int:
     if others:
         done += len(tasks.take_unseen('user', others, workspace=active))
     return done
+
+
+def dismiss_rows(rows_: list[dict]) -> int:
+    """Dismiss rows of any workspaces at once, each workspace's as
+    :func:`dismiss_many` does: "Dismiss all" over a list that holds comments
+    from other workspaces, in one call (ADR 0248). Each row is
+    ``{id, workspace}``, a missing workspace the active one. Every id and
+    workspace is checked before any row is dismissed; returns how many were
+    shown."""
+    if not isinstance(rows_, list):
+        raise ValueError('rows must be a list of {id, workspace}')
+    known = set(config.get_known_workspaces())
+    by_workspace: dict[str, list[str]] = {}
+    for row in rows_:
+        if not isinstance(row, dict):
+            raise ValueError('a row is {id, workspace}')
+        workspace = row.get('workspace') or config.get_active_workspace()
+        if not isinstance(workspace, str) or workspace not in known:
+            raise ValueError(f'Unknown workspace {workspace!r}')
+        by_workspace.setdefault(workspace, []).append(_checked(row.get('id')))
+    return sum(dismiss_many(ids, workspace) for workspace, ids in by_workspace.items())

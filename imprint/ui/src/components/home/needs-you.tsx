@@ -85,7 +85,7 @@ export function useOpenTask() {
  * The Needs-you list (ADR 0241), shared by Home, the Board and the Agents
  * page's tab, which each read the same cached answer: its rows without those
  * the person just dismissed, grouped into entries, and a dismissal of one
- * entry or many through one call per workspace (ADR 0248).
+ * entry or many through one call, whatever workspaces they belong to (ADR 0248).
  */
 export function useNeedsYou() {
   const list = useCached<NeedsYouList>("tasks-needs-you", () => getNeedsYou(), { refreshInterval: 15_000, persist: false });
@@ -94,19 +94,19 @@ export function useNeedsYou() {
   const ready = !!list.data && Array.isArray(list.data.rows);
   const rows = ready ? list.data!.rows.filter((row) => !gone.has(row.id)) : [];
 
-  async function dismiss(dropped: NeedsYouRow[]) {
-    if (!dropped.length) return;
+  /** Dismiss rows in one call; true once every one is dismissed, false when the call failed and they are back. */
+  async function dismiss(dropped: NeedsYouRow[]): Promise<boolean> {
+    if (!dropped.length) return false;
     const ids = dropped.map((row) => row.id);
     setGone((before) => new Set([...before, ...ids]));
-    const byWorkspace = new Map<string, NeedsYouRow[]>();
-    for (const row of dropped) byWorkspace.set(row.workspace, [...(byWorkspace.get(row.workspace) ?? []), row]);
     try {
-      await Promise.all([...byWorkspace.entries()].map(([workspace, some]) =>
-        some.length === 1 ? dismissNeedsYou(some[0]) : dismissNeedsYouRows(some.map((row) => row.id), workspace)));
+      await (dropped.length === 1 ? dismissNeedsYou(dropped[0]) : dismissNeedsYouRows(dropped));
       void list.refresh();
+      return true;
     } catch (e) {
       setGone((before) => { const after = new Set(before); ids.forEach((id) => after.delete(id)); return after; });
       toast.error("Not dismissed", { description: e instanceof Error ? e.message : String(e) });
+      return false;
     }
   }
 

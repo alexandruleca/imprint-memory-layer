@@ -161,6 +161,34 @@ class ReasonTests(NeedsYouCase):
         self.assertEqual(len(self.rows()), 1)  # nothing was dismissed
         self.assertIn('error', self.api.post('/api/tasks/needs-you/dismiss', json={'ids': 'not a list'}).json())
 
+    def test_dismiss_all_takes_rows_of_several_workspaces_in_one_call(self):
+        from imprint import config
+        config.register_workspace('research')
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        tasks.comment(self.task, 'Which tax table applies?', to=['user'], actor=agent)
+        tasks.assign(self.task, add=['user'], actor=SYSTEM)
+        elsewhere = tasks.create('Read the paper', project='lab', workspace='research')['id']
+        tasks.comment(elsewhere, 'Which section?', to=['user'], actor=agent, workspace='research')
+        found = self.rows()
+        self.assertEqual(sorted(r['workspace'] for r in found), ['default', 'default', 'research'])
+        answer = self.api.post('/api/tasks/needs-you/dismiss',
+                               json={'rows': [{'id': r['id'], 'workspace': r['workspace']} for r in found]})
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {'dismissed': 3})
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(tasks.user_inbox(mark=False, workspace='research'), [])  # read in its own workspace
+
+    def test_a_dismissal_across_workspaces_checks_every_row_first(self):
+        tasks.assign(self.task, add=['user'], actor=SYSTEM)
+        [row] = self.rows()
+        mine = {'id': row['id'], 'workspace': row['workspace']}
+        for refused in ([mine, {'id': 'c1', 'workspace': 'nowhere'}], [mine, {'id': 'x' * 300, 'workspace': 'default'}],
+                        [mine, 'c1'], [mine, {'id': 'c1', 'workspace': ['default']}], 'not a list'):
+            answer = self.api.post('/api/tasks/needs-you/dismiss', json={'rows': refused})
+            self.assertEqual(answer.status_code, 400, refused)
+            self.assertIn('error', answer.json())
+        self.assertEqual(len(self.rows()), 1)  # nothing was dismissed
+
     def test_a_row_id_must_be_short_text(self):
         self.assertEqual(self.api.post('/api/tasks/needs-you/dismiss', json={'id': ''}).status_code, 400)
         self.assertEqual(self.api.post('/api/tasks/needs-you/dismiss', json={'id': 'x' * 300}).status_code, 400)

@@ -194,6 +194,7 @@ Every AI client that uses Imprint starts its own MCP server, and each one is a s
 - Reason buttons (**All**, **Answers**, **Comments**, **Assigned**, **To review**, **Your move**, **Stale**, **Dispatcher**, each with its count) filter it; filtered to one reason, each entry holds only that reason. **Find** searches ids, titles, projects and reasons, and **Project** narrows to one project while the list spans several.
 - An entry's **×** dismisses all its reasons in one call; **Dismiss all N** dismisses everything the filters show after you confirm it.
 - The simple dashboard has the tab too. In the desktop app, the tray's and the floating button's count opens it.
+- **Dismiss all N** is one call too, also when the list holds comments from other workspaces. It says **Dismissed N entries** only when that call worked; otherwise it shows the error and the entries stay.
 
 **Board** shows the workspace's [Tasks](tasks.md) in a column per status and refreshes every 5 seconds while agents work ([ADR 0208](adr/0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md)). Each column fits the window's height and scrolls on its own, its name and count staying in view.
 
