@@ -20,12 +20,57 @@ COLUMN_LINES = 20
 
 def session() -> str:
     """The agent session this MCP server serves (ADR 0210): the client's own
-    conversation id where it passes one (Claude Code's), else this process."""
-    conversation = os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION')
+    conversation id where it passes one (Claude Code's in the environment,
+    Codex's in each tool call's ``_meta``, ADR 0242), else this process."""
+    conversation = (os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION')
+                    or _codex_conversation)
     if conversation:
         return tasks.sessions.conversation(conversation)
     from . import agent_activity
     return tasks.sessions.process(agent_activity.current().get('session') or os.getpid())
+
+
+# ── The conversation a client names in its tool calls (ADR 0242) ──
+#
+# Codex gives its MCP servers no conversation id in their environment, but
+# sends its session id (the root thread's id, which its subagents share and
+# its hooks receive as session_id) in every tool call's _meta. The first one
+# a call names is this server's conversation from then on.
+
+META_KEYS = ('sessionId', 'threadId')
+_CONVERSATION = re.compile(r'[A-Za-z0-9-]{8,128}')
+_codex_conversation: str | None = None
+
+
+def conversation_in(meta) -> str | None:
+    """The conversation a tool call's ``_meta`` names: Codex's ``sessionId``,
+    else its ``threadId``; None when it names none that a file name can hold."""
+    if not isinstance(meta, dict):
+        return None
+    for key in META_KEYS:
+        value = meta.get(key)
+        if isinstance(value, str) and _CONVERSATION.fullmatch(value):
+            return value
+    return None
+
+
+def learn_conversation(meta) -> bool:
+    """Take the conversation a tool call names as this server's session, if
+    none is known yet: the environment's comes first, and the first call's
+    stays. Returns whether this call taught it."""
+    global _codex_conversation
+    if _codex_conversation or os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION'):
+        return False
+    conversation = conversation_in(meta)
+    if conversation is None:
+        return False
+    _codex_conversation = conversation
+    try:  # The Agents page finds the session's transcript by it (ADR 0233).
+        from . import agent_activity
+        agent_activity.set_board(tasks.sessions.conversation(conversation))
+    except Exception:
+        pass
+    return True
 
 
 def actor(client: str | None = None, workspace: str = '') -> dict:
@@ -198,10 +243,10 @@ def notices(workspace: str | None = None, client: str | None = None) -> str:
     return text
 
 
-# ── Claude Code's hooks (ADRs 0212, 0240) ────────────────────────
+# ── The clients' notice hooks (ADRs 0212, 0240, 0242) ────────────
 #
-# After each tool call and on each prompt, Claude Code runs a shell script
-# (prompt_notices.sh) that prints `<conversation>.notice` from
+# After each tool call and on each prompt, Claude Code and Codex run a shell
+# script (prompt_notices.sh) that prints `<conversation>.notice` from
 # data/prompt-notices as the hook's reply, without starting Python. This
 # server keeps the file current on each renewal and when poked
 # (imprint/notices.py).

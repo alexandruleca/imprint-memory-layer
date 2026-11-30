@@ -82,3 +82,15 @@ func ToolNoticesCommand(bp Paths) string {
 	return "IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " IMPRINT_NOTICE_EVENT=PostToolUse . " +
 		quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
 }
+
+// CodexNoticesCommand prints the same notice to a Codex session, for event
+// (PostToolUse or UserPromptSubmit), as the WSL bridge does (ADR 0242).
+// Codex runs a hook in the user's login shell ($SHELL -lc), which need not
+// be a POSIX shell, so the script runs in sh rather than being sourced.
+// Empty on native Windows, where Codex runs hooks in cmd.exe.
+func CodexNoticesCommand(bp Paths, event string) string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	return "sh " + quote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + " " + quote(bp.DataDir) + " " + event
+}

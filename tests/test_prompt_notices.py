@@ -1,7 +1,8 @@
-"""Claude Code's notice hooks (ADRs 0212, 0240): the session's Imprint server
+"""Claude Code and Codex notice hooks (ADRs 0212, 0240, 0242): the Imprint server
 prepares what it would announce in a file for its conversation, and a few
 lines of shell print it once, after the next tool call or on the next
 prompt, without starting Python."""
+import asyncio
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from emulation import slack
@@ -177,6 +179,42 @@ class PromptNoticeTests(unittest.TestCase):
         self.assertIn('Stop and check the tax table', self.hook(event='PostToolUse').stdout)
 
     @unittest.skipIf(os.name == 'nt', 'Git Bash timing is measured by hand (ADR 0212)')
+    def test_codex_claim_and_hook_share_the_mcp_session_id(self):
+        from fastmcp.server.middleware import MiddlewareContext
+        from mcp.types import CallToolRequestParams, Implementation
+
+        from imprint.server import _BoardNotice
+
+        params = CallToolRequestParams.model_validate({
+            'name': 'task_edit',
+            '_meta': {'sessionId': CONVERSATION, 'threadId': 'different-thread-id'},
+        })
+        client = Implementation(name='codex-mcp-client', version='0.171.0')
+        context = MiddlewareContext(
+            message=params,
+            fastmcp_context=SimpleNamespace(
+                request_context=SimpleNamespace(meta=params.meta),
+                session=SimpleNamespace(client_params=SimpleNamespace(client_info=client)),
+            ),
+        )
+
+        async def claim(_):
+            tasks.claim(self.task, actor=tasks_tool.actor('codex', 'default'), workspace='default')
+
+        with patch.dict(os.environ), patch.object(tasks_tool, '_codex_conversation', None):
+            os.environ.pop('CLAUDE_CODE_SESSION_ID', None)
+            os.environ.pop('IMPRINT_CLIENT_SESSION', None)
+            asyncio.run(_BoardNotice().on_call_tool(context, claim))
+            self.assertEqual(tasks.get(self.task, workspace='default')['holder']['session'],
+                             f'conversation:{CONVERSATION}')
+            self.assertFalse(tasks_tool.learn_conversation({'sessionId': 'different-session-id'}))
+            tasks.comment(self.task, 'Use the updated invoice rules', workspace='default')
+            self.assertTrue(tasks_tool.poked())
+            tasks_tool.refresh_prompt_notices(workspace='default')
+            reply = json.loads(self.hook(event='PostToolUse').stdout)['hookSpecificOutput']
+            self.assertIn('Use the updated invoice rules', reply['additionalContext'])
+            self.assertEqual(self.hook(event='PostToolUse').stdout, '')
+
     def test_the_hook_adds_well_under_100_ms(self):
         for event in ('UserPromptSubmit', 'PostToolUse'):
             with self.subTest(event=event):

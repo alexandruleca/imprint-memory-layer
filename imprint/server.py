@@ -120,6 +120,18 @@ def _board_project() -> str | None:
     return derive_project(client_path(_session.get('directory') or '')) or None
 
 
+def _request_meta(context) -> dict:
+    """A tool call's ``_meta``: the request's, as the SDK keeps it, with the
+    keys a client added beside the protocol's own."""
+    request = getattr(getattr(context, 'fastmcp_context', None), 'request_context', None)
+    meta = getattr(request, 'meta', None)
+    if meta is None:
+        meta = getattr(context.message, 'meta', None)
+    if hasattr(meta, 'model_dump'):
+        meta = meta.model_dump(by_alias=True)
+    return meta if isinstance(meta, dict) else {}
+
+
 class _SessionNotice(Middleware):
     """Prefix the session's workspace question to its first tool result."""
 
@@ -146,11 +158,20 @@ class _BoardNotice(Middleware):
     prefix what the Board has for this session (ADRs 0210, 0212)."""
 
     async def on_call_tool(self, context, call_next):
+        client = _calling_client(context.fastmcp_context)
+        try:
+            from . import tasks_tool
+            from .tasks import client_id
+            # Bind Codex's conversation before the tool can name or claim it.
+            if client_id(client) == 'codex':
+                tasks_tool.learn_conversation(_request_meta(context))
+        except Exception:  # Learning it must never cost the agent its call.
+            pass
         result = await call_next(context)
         try:
             from . import tasks_tool
             tasks_tool.touch()
-            notice = tasks_tool.notices(client=_calling_client(context.fastmcp_context))
+            notice = tasks_tool.notices(client=client)
         except Exception:  # The Board must not cost the agent its result.
             return result
         if not notice or not isinstance(result, ToolResult):

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -60,5 +61,58 @@ func TestSetupHooksOwnsThePromptHookAcrossRelocationAndWithdrawal(t *testing.T) 
 	content = read()
 	if strings.Contains(content, "prompt_notices.sh") || !strings.Contains(content, "my-own-hook") {
 		t.Fatalf("withdrawn prompt hook: %s", content)
+	}
+}
+
+// Codex gets the notice hooks, after each tool call and on each prompt, where
+// a shell runs them: everywhere but Windows (ADR 0242).
+func TestCodexHooksIncludeNoticesOutsideWindows(t *testing.T) {
+	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data"}
+	found := map[string]hookSpec{}
+	for _, spec := range codexHooks(hp) {
+		found[spec.event] = spec
+	}
+	if found["SessionStart"].matcher != "startup|resume" || !found["Stop"].async {
+		t.Fatalf("lifecycle hooks: %+v", found)
+	}
+	tool, prompt := found["PostToolUse"], found["UserPromptSubmit"]
+	if runtime.GOOS == "windows" {
+		if tool.command != "" || prompt.command != "" {
+			t.Fatalf("notice hooks on Windows: %+v", found)
+		}
+		return
+	}
+	if tool.command != hooks.CodexNoticesCommand(hp, "PostToolUse") || tool.matcher != "" || tool.async || tool.timeout != 5 ||
+		prompt.command != hooks.CodexNoticesCommand(hp, "UserPromptSubmit") || prompt.async || prompt.timeout != 5 {
+		t.Fatalf("notice hooks: %+v", found)
+	}
+}
+
+func TestWriteCodexHooksOwnsTheNoticeHooksAcrossRelocation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hooks.json")
+	if err := os.WriteFile(path, []byte(`{"hooks":{"PostToolUse":[{"hooks":[{"type":"command","command":"my-own-hook"}]}],`+
+		`"UserPromptSubmit":[{"hooks":[{"type":"command","command":"sh '/gone/imprint/prompt_notices.sh' '/data' UserPromptSubmit"}]}]}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeCodexHooks(path, hooks.Paths{ProjectDir: "/old place", VenvPython: "/old place/python", DataDir: "/data"})
+	writeCodexHooks(path, hooks.Paths{ProjectDir: "/new place", VenvPython: "/new place/python", DataDir: "/data"})
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	if !strings.Contains(content, "my-own-hook") || strings.Contains(content, "/old place") || strings.Contains(content, "/gone/") {
+		t.Fatalf("hooks: %s", content)
+	}
+	notices := strings.Count(content, "prompt_notices.sh")
+	if runtime.GOOS == "windows" {
+		if notices != 0 {
+			t.Fatalf("notice hooks left on Windows: %s", content)
+		}
+		return
+	}
+	if notices != 2 || strings.Count(content, "\"PostToolUse\":") != 1 || !strings.Contains(content, "' PostToolUse") ||
+		!strings.Contains(content, "' UserPromptSubmit") {
+		t.Fatalf("notice hooks: %s", content)
 	}
 }

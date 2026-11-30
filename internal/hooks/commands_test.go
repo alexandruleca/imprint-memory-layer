@@ -234,3 +234,76 @@ func TestPromptNoticesCommandPrintsOnce(t *testing.T) {
 		}
 	}
 }
+
+// Codex's notice hooks run the script in sh from the user's login shell, and
+// print the notice its server named after the session id Codex puts first in
+// the hook's input (ADR 0242). Native Windows uses cmd.exe.
+func TestCodexNoticesCommandPrintsOnce(t *testing.T) {
+	bp := Paths{ProjectDir: "/unused", VenvPython: "unused", DataDir: "/unused"}
+	if runtime.GOOS == "windows" {
+		if got := CodexNoticesCommand(bp, "PostToolUse"); got != "" {
+			t.Fatalf("a Codex notice hook on Windows: %s", got)
+		}
+		return
+	}
+	shell := ""
+	for _, name := range []string{"bash", "sh"} {
+		if found, err := exec.LookPath(name); err == nil {
+			shell = found
+			break
+		}
+	}
+	if shell == "" {
+		t.Skip("a shell is needed")
+	}
+	root := filepath.Join(t.TempDir(), "Imprint's install with spaces")
+	if err := os.MkdirAll(filepath.Join(root, "imprint"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	script, err := os.ReadFile(filepath.Join("..", "..", "imprint", "prompt_notices.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "imprint", "prompt_notices.sh"), script, 0644); err != nil {
+		t.Fatal(err)
+	}
+	bp = Paths{ProjectDir: root, VenvPython: "unused", DataDir: filepath.Join(root, "user's data")}
+	notices := filepath.Join(bp.DataDir, "prompt-notices")
+	if err := os.MkdirAll(notices, 0755); err != nil {
+		t.Fatal(err)
+	}
+	session := "019dd1b2-6a4e-7c12-9f3e-0123456789ab"
+	for _, event := range []string{"PostToolUse", "UserPromptSubmit"} {
+		command := CodexNoticesCommand(bp, event)
+		if !strings.HasPrefix(command, "sh ") || !strings.HasSuffix(command, " "+event) {
+			t.Fatalf("command: %s", command)
+		}
+		if err := os.WriteFile(filepath.Join(notices, session+".notice"), []byte(`"New comment"`), 0644); err != nil {
+			t.Fatal(err)
+		}
+		// Codex's input: session_id first, then the turn and, after a tool, its whole output.
+		input := `{"session_id":"` + session + `","turn_id":"turn-1","transcript_path":null,"cwd":"/work",` +
+			`"hook_event_name":"` + event + `","model":"m","permission_mode":"default","tool_name":"exec_command",` +
+			`"tool_input":{"command":"ls"},"tool_response":"` + strings.Repeat("x", 70000) + `","tool_use_id":"call-1"}`
+		run := func() string {
+			child := exec.Command(shell, "-c", command)
+			child.Stdin = strings.NewReader(input)
+			var stdout bytes.Buffer
+			child.Stdout = &stdout
+			if err := child.Run(); err != nil {
+				t.Fatalf("%s: %v", event, err)
+			}
+			return stdout.String()
+		}
+		want := `{"hookSpecificOutput":{"hookEventName":"` + event + `","additionalContext":"New comment"}}` + "\n"
+		if got := run(); got != want {
+			t.Fatalf("%s, first: %q", event, got)
+		}
+		if again := run(); again != "" {
+			t.Fatalf("%s, second: %q", event, again)
+		}
+		if by, err := os.ReadFile(filepath.Join(notices, session+".notice-by")); err != nil || string(by) != event {
+			t.Fatalf("%s left %q (%v) for the server", event, by, err)
+		}
+	}
+}
