@@ -238,6 +238,8 @@ def main():
         return 0
     if action == 'permission-request':
         return permission_request(payload, data_dir)
+    if action == 'cursor-approval':
+        return cursor_approval(payload, data_dir)
     if action == 'opencode-idle':
         # Imprint's OpenCode plugin: {"session_id", "cwd"} when a session goes
         # idle. The learner exports the session from OpenCode's database
@@ -292,6 +294,26 @@ def permission_request(payload, data_dir):
         decided = permission_prompts.wait(payload, data_dir)
     except Exception as error:  # noqa: BLE001 - the terminal's dialog still answers
         print(f'Imprint could not offer this prompt to the dashboard: {error}', file=sys.stderr)
+        return 0
+    if decided is not None:
+        print(json.dumps(decided))
+    return 0
+
+
+def cursor_approval(payload, data_dir):
+    """Cursor CLI's beforeShellExecution and beforeMCPExecution (ADR 0278):
+    for a call Cursor will ask about, offer it to the dashboard for a short
+    wait before Cursor's own prompt. Prints a deny only when the person
+    refused it there; otherwise nothing, and Cursor asks in its terminal.
+    Dispatched runs, print mode, Run Everything and calls Cursor settles by
+    itself leave at once."""
+    from imprint import permission_prompts
+    try:
+        if not permission_prompts.cursor_applies(payload):
+            return 0
+        decided = permission_prompts.cursor_wait(payload, data_dir)
+    except Exception as error:  # noqa: BLE001 - Cursor's own prompt still asks
+        print(f'Imprint could not offer this call to the dashboard: {error}', file=sys.stderr)
         return 0
     if decided is not None:
         print(json.dumps(decided))

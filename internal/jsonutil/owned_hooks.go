@@ -72,8 +72,9 @@ func SetOwnedHookWithMatcher(path, event, matcher, command string, timeout int, 
 }
 
 // SetOwnedCursorHook replaces Imprint's entry for one event and matcher,
-// keeping other handlers and Imprint's entries for other matchers.
-func SetOwnedCursorHook(path, event, matcher, command string) error {
+// keeping other handlers and Imprint's entries for other matchers. A timeout
+// above zero is the seconds Cursor gives the hook before it stops it.
+func SetOwnedCursorHook(path, event, matcher, command string, timeout int) error {
 	data, err := ReadJSON(path)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -99,6 +100,9 @@ func SetOwnedCursorHook(path, event, matcher, command string) error {
 	entry := map[string]any{"command": command}
 	if matcher != "" {
 		entry["matcher"] = matcher
+	}
+	if timeout > 0 {
+		entry["timeout"] = timeout
 	}
 	hooks[event] = append(keep, entry)
 	if _, ok := data["version"]; !ok {

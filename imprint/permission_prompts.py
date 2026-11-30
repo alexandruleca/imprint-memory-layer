@@ -194,7 +194,9 @@ def check_answer(record: dict, answer) -> dict:
     ``{"decision": "allow"}``; ``{"decision": "allow_always"}`` when Claude
     Code suggested permissions; ``{"decision": "deny", "message": "…"}``; for
     a question, ``{"decision": "answer", "answers": [{"options": [0, 2],
-    "text": "…"}, …]}``, one per question, options by their place."""
+    "text": "…"}, …]}``, one per question, options by their place. A Cursor
+    call takes only deny and ``{"decision": "terminal"}``, which lets
+    Cursor's own prompt ask at once (ADR 0278)."""
     if not isinstance(answer, dict):
         raise ValueError('An answer is an object with a decision')
     decision = answer.get('decision')
@@ -204,6 +206,10 @@ def check_answer(record: dict, answer) -> dict:
     message = (message or '').strip()[:ANSWER_CHARS]
     if decision == 'deny':
         return {'decision': 'deny', 'message': message}
+    if record.get('terminal_allow'):  # Cursor: Allow is given in its terminal (ADR 0278)
+        if decision != 'terminal':
+            raise ValueError(TERMINAL_ONLY)
+        return {'decision': 'terminal'}
     if decision == 'allow':
         if record.get('kind') == 'question':
             raise ValueError('Answer the question: choose its options or type an answer')
@@ -641,6 +647,261 @@ def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: floa
     finally:
         # The record first: once it is gone, an answer still beside it was not
         # taken, and the API removes it if it comes after this one.
+        for stale in (path, answer_path):
+            _unlink(stale)
+        for number, previous in handlers.items():
+            try:
+                signal.signal(number, previous)
+            except (ValueError, OSError):
+                pass
+
+
+# ── Cursor CLI's shell and MCP calls (ADR 0278) ───────────────────────
+#
+# Cursor runs no PermissionRequest hook. Its beforeShellExecution and
+# beforeMCPExecution hooks run before its own prompt, which waits until they
+# end; an answer can refuse the call (deny) but not approve it (Cursor's own
+# gate still decides after an allow). So for a call Cursor will ask about,
+# the hook records it, waits :data:`CURSOR_WAIT_SECONDS` for the dashboard's
+# Deny, or its "ask in the terminal now", and then steps aside: Cursor shows
+# its prompt in the terminal and Allow is given there.
+
+CURSOR_WAIT_SECONDS = 10    # how long Cursor's own prompt waits for the dashboard; setup gives Cursor's timeout 5 s more
+CURSOR_EVENTS = ('beforeShellExecution', 'beforeMCPExecution')
+CURSOR_SKIP_FLAGS = {'-p', '--print', '-f', '--force', '--yolo', '--auto-review'}
+TERMINAL_ONLY = 'Cursor takes Allow only in its terminal: deny it here, or let the terminal ask now'
+_SHELL_SPLIT = re.compile(r'\|\||&&|[;|&\n]')
+_ENV_ASSIGN = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=\S*\s+')
+
+
+def _cursor_args(environ=None) -> list[str] | None:
+    """Cursor CLI's own command line, found among the hook's ancestors, or
+    None where it cannot be read. Natively the hook reads ``/proc`` (``ps``
+    on macOS); through the WSL bridge it reads the distribution's ``/proc``
+    from Windows, starting at the launcher the bridge names."""
+    environ = os.environ if environ is None else environ
+    proc, start = environ.get('IMPRINT_CLIENT_PROC'), environ.get('IMPRINT_CLIENT_PID')
+    if proc and start and start.isdigit():
+        pid = int(start)
+    elif sys.platform.startswith('linux'):
+        proc, pid = '/proc', os.getppid()
+    elif sys.platform == 'darwin':
+        proc, pid = None, os.getppid()
+    else:
+        return None
+    for _ in range(8):
+        if pid <= 1:
+            return None
+        if proc:
+            try:
+                argv = Path(proc, str(pid), 'cmdline').read_bytes().decode('utf-8', 'replace').split('\0')
+                stat = Path(proc, str(pid), 'stat').read_text(encoding='utf-8', errors='replace')
+                parent = int(stat.rsplit(')', 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
+                return None
+        else:
+            import subprocess
+            try:
+                found = subprocess.run(['ps', '-o', 'ppid=,command=', '-p', str(pid)], capture_output=True, text=True,
+                                       timeout=2).stdout.strip()
+                parent_text, _, command = found.partition(' ')
+                parent, argv = int(parent_text), command.split()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return None
+        for place, arg in enumerate(argv):
+            normalized = arg.replace('\\', '/')
+            if normalized.endswith('/index.js') and '/cursor-agent/' in normalized:
+                return [a for a in argv[place + 1:] if a]
+        pid = parent
+    return None
+
+
+def _cursor_config(payload, environ) -> dict:
+    """Cursor CLI's settings where it reads them, with each workspace root's
+    ``.cursor/cli.json`` permissions added; empty when none can be read."""
+    home = environ.get('IMPRINT_WSL_HOME')
+    if home:  # the WSL bridge: the distribution's own file, read from Windows
+        try:
+            from imprint.wsl_paths import linux_to_windows
+            folder = linux_to_windows(home + '/.cursor', environ.get('IMPRINT_WSL_DISTRO', ''),
+                                      environ.get('IMPRINT_WSL_MOUNTS', ''))
+        except Exception:  # noqa: BLE001 - unknown settings: the call is offered
+            folder = None
+    else:
+        folder = (environ.get('CURSOR_CONFIG_DIR') or '').strip() or (
+            os.path.join(environ['XDG_CONFIG_HOME'], 'cursor') if (environ.get('XDG_CONFIG_HOME') or '').strip()
+            else str(Path.home() / '.cursor'))
+    config = _read(Path(folder, 'cli-config.json')) if folder else None
+    config = config or {}
+    permissions = config.get('permissions') if isinstance(config.get('permissions'), dict) else {}
+    allow = [r for r in permissions.get('allow') or [] if isinstance(r, str)]
+    deny = [r for r in permissions.get('deny') or [] if isinstance(r, str)]
+    for root in payload.get('workspace_roots') or []:
+        if isinstance(root, str) and root:
+            project = _read(Path(root, '.cursor', 'cli.json')) or {}
+            extra = project.get('permissions') if isinstance(project.get('permissions'), dict) else {}
+            allow += [r for r in extra.get('allow') or [] if isinstance(r, str)]
+            deny += [r for r in extra.get('deny') or [] if isinstance(r, str)]
+    return {**config, 'permissions': {'allow': allow, 'deny': deny}}
+
+
+def _cursor_rule(kind: str, rule: str) -> str | None:
+    """The pattern of a ``Shell(...)`` or ``Mcp(...)`` rule of this kind."""
+    match = re.fullmatch(rf'\s*{kind}\((.*)\)\s*', rule)
+    return match.group(1).strip() if match else None
+
+
+def _shell_matches(pattern: str, command: str) -> bool:
+    """Cursor's own test of one command against a ``Shell(...)`` rule: the
+    whole command or its first word, exactly, by glob or as a prefix."""
+    import fnmatch
+    base = command.split(' ', 1)[0]
+    if ':' in pattern:  # Shell(command:arguments)
+        name, _, arguments = pattern.partition(':')
+        rest = command.split(' ', 1)[1].strip() if ' ' in command else ''
+        if (fnmatch.fnmatchcase(base, name) or fnmatch.fnmatchcase(command, name)) and fnmatch.fnmatchcase(rest, arguments):
+            return True
+    return (fnmatch.fnmatchcase(command, pattern) or command.startswith(pattern + ' ')
+            or fnmatch.fnmatchcase(base, pattern) or base == pattern)
+
+
+def _shell_commands(command: str) -> list[str]:
+    parts = []
+    for part in _SHELL_SPLIT.split(command or ''):
+        part = part.strip().lstrip('(').rstrip(')').strip()
+        while _ENV_ASSIGN.match(part):
+            part = _ENV_ASSIGN.sub('', part, count=1)
+        if part:
+            parts.append(part)
+    return parts
+
+
+def _listed(payload: dict, rules: list[str]) -> str:
+    """``"all"`` when the call is covered by these rules, ``"some"`` when a
+    part of it is, else ``""``."""
+    import fnmatch
+    if payload.get('hook_event_name') == 'beforeMCPExecution':
+        name = f"{payload.get('mcp_server_name') or ''}:{payload.get('tool_name') or ''}"
+        patterns = [p for p in (_cursor_rule('Mcp', r) for r in rules) if p]
+        return 'all' if any(fnmatch.fnmatchcase(name, p) for p in patterns) else ''
+    patterns = [p for p in (_cursor_rule('Shell', r) for r in rules) if p]
+    commands = _shell_commands(payload.get('command') or '')
+    hits = [any(_shell_matches(p, c) for p in patterns) for c in commands]
+    return 'all' if hits and all(hits) else 'some' if any(hits) else ''
+
+
+def cursor_applies(payload, environ=None, args=None) -> bool:
+    """Whether Cursor CLI will ask the person about this shell or MCP call
+    in an attended session, so the dashboard may refuse it first. Dispatched
+    runs, print mode, Run Everything (``--force``, ``--yolo`` or the
+    settings' ``unrestricted``), Auto-review, a sandboxed command and a call
+    the allow or deny lists settle are left alone: the hook says nothing and
+    Cursor goes on at once. ``args`` is Cursor's command line, else read."""
+    environ = os.environ if environ is None else environ
+    if not isinstance(payload, dict) or 'cursor_version' not in payload:
+        return False
+    if payload.get('hook_event_name') not in CURSOR_EVENTS or environ.get('IMPRINT_DISPATCH_RUN'):
+        return False
+    session = payload.get('conversation_id') or payload.get('session_id')
+    if not isinstance(session, str) or not session:
+        return False
+    if payload['hook_event_name'] == 'beforeShellExecution':
+        if payload.get('sandbox') is True or not isinstance(payload.get('command'), str) or not payload['command'].strip():
+            return False
+    elif not isinstance(payload.get('tool_name'), str) or not payload['tool_name']:
+        return False
+    args = _cursor_args(environ) if args is None else args
+    if args is not None and any(a in CURSOR_SKIP_FLAGS for a in args):
+        return False
+    config = _cursor_config(payload, environ)
+    if config.get('approvalMode') == 'unrestricted':
+        return False
+    rules = config['permissions']
+    if _listed(payload, rules['deny']) or _listed(payload, rules['allow']) == 'all':
+        return False
+    return True
+
+
+def cursor_describe(payload: dict, now: float | None = None, pid: int | None = None,
+                    wait_seconds: float = CURSOR_WAIT_SECONDS) -> dict:
+    """The record the dashboard reads for one Cursor call waiting to be asked."""
+    now = time.time() if now is None else now
+    shell = payload['hook_event_name'] == 'beforeShellExecution'
+    if shell:
+        tool, text, tool_input = 'Shell', payload['command'], {'command': payload['command']}
+    else:
+        raw = payload.get('tool_input')
+        try:
+            tool_input = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            tool_input = raw
+        server = payload.get('mcp_server_name') or ''
+        tool = f"MCP {server}: {payload['tool_name']}" if server else f"MCP: {payload['tool_name']}"
+        text = _preview(tool, tool_input) if isinstance(tool_input, dict) else str(tool_input or '')
+    roots = payload.get('workspace_roots')
+    cwd = payload.get('cwd') or (roots[0] if isinstance(roots, list) and roots and isinstance(roots[0], str) else None)
+    return {
+        'id': secrets.token_hex(8), 'session': payload.get('conversation_id') or payload.get('session_id'),
+        'transcript': payload.get('transcript_path') or None, 'cwd': cwd or None, 'client': 'cursor',
+        'tool': tool, 'kind': 'permission', 'description': None, 'preview': _short(text, PREVIEW_CHARS),
+        'questions': [], 'suggestions': [], 'terminal_allow': True, 'digest': _digest(tool_input),
+        'pid': os.getpid() if pid is None else pid, 'created_at': now, 'expires_at': now + wait_seconds,
+    }
+
+
+def cursor_output(answer: dict) -> dict | None:
+    """The hook's output for Cursor: a deny with the person's reason, which
+    Cursor shows in the terminal and gives the agent; None lets Cursor's own
+    prompt ask at once."""
+    if answer['decision'] != 'deny':
+        return None
+    message = DENIED + (f" They said: {answer['message']}" if answer.get('message') else '')
+    return {'permission': 'deny', 'user_message': message, 'agent_message': message}
+
+
+def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECONDS, poll: float = 0.25) -> dict | None:
+    """Record the call, wait for the dashboard's Deny or "ask in the terminal
+    now" and return the hook's output; None when the person let the terminal
+    ask, Cursor went away or the time ran out. Cursor's prompt waits for this
+    hook, so the terminal cannot answer meanwhile. The record and an answer it
+    did not take are removed either way."""
+    record = cursor_describe(payload, wait_seconds=wait_seconds)
+    path = folder(data_dir) / f"{record['id']}.json"
+    answer_path, taken = _answer_paths(path)
+    parent = os.getppid() if os.name != 'nt' else None
+    handlers = {}
+    for name in ('SIGTERM', 'SIGHUP', 'SIGINT'):
+        number = getattr(signal, name, None)
+        if number is not None:
+            try:
+                handlers[number] = signal.signal(number, _stop)
+            except (ValueError, OSError):
+                pass
+    try:
+        _write(path, record)
+        deadline = time.monotonic() + wait_seconds
+        while time.monotonic() < deadline:
+            given = _read(answer_path)
+            if given is not None:
+                try:
+                    kept = check_answer(record, given)
+                except ValueError as error:
+                    print(f'Imprint ignored an answer: {error}', file=sys.stderr)
+                    _unlink(answer_path)
+                else:
+                    try:
+                        os.rename(answer_path, taken)
+                    except OSError:  # held open on Windows: looked at again next time
+                        pass
+                    else:
+                        return cursor_output(kept)
+            if parent is not None and os.getppid() != parent:
+                return None  # Cursor ended
+            time.sleep(poll)
+        return None
+    except _Stopped:
+        return None
+    finally:
         for stale in (path, answer_path):
             _unlink(stale)
         for number, previous in handlers.items():

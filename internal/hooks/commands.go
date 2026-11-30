@@ -69,6 +69,15 @@ func CursorPreCompactCommand(bp Paths) string   { return powershellCommand(bp, "
 func CursorPostSearchCommand(bp Paths) string   { return powershellCommand(bp, "post-search") }
 func CursorStopCommand(bp Paths) string         { return powershellCommand(bp, "stop") }
 
+// CursorApprovalCommand offers a shell or MCP call Cursor will ask about to
+// the dashboard, which may refuse it, for CursorApprovalTimeout less five
+// seconds before Cursor's own prompt shows (ADR 0278). Cursor's hook gate
+// cannot approve, so Allow stays in the terminal; a hook past its timeout is
+// stopped and Cursor asks as without it.
+func CursorApprovalCommand(bp Paths) string { return powershellCommand(bp, "cursor-approval") }
+
+const CursorApprovalTimeout = 15
+
 // CursorPostReadCommand reminds a Cursor session that reads before searching
 // Imprint, after the read (ADR 0142): Cursor's preToolUse can only allow or deny.
 func CursorPostReadCommand(bp Paths) string { return powershellCommand(bp, "cursor-post-read") }

@@ -57,6 +57,9 @@ func TestCursorSetupWritesItsHooksBesideTheUsersOwn(t *testing.T) {
 			{"command": hooks.CursorPostReadCommand(hp), "matcher": "Read|Grep"}},
 		"stop":       {{"command": "./mine.sh"}, {"command": hooks.CursorStopCommand(hp)}},
 		"sessionEnd": {{"command": hooks.CursorStopCommand(hp)}},
+		// Cursor's prompt waits for these, bounded by their timeout (ADR 0278).
+		"beforeShellExecution": {{"command": hooks.CursorApprovalCommand(hp), "timeout": hooks.CursorApprovalTimeout}},
+		"beforeMCPExecution":   {{"command": hooks.CursorApprovalCommand(hp), "timeout": hooks.CursorApprovalTimeout}},
 	}
 	got, _ := json.Marshal(data["hooks"])
 	wanted, _ := json.Marshal(want)

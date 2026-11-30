@@ -86,7 +86,7 @@ func SetupCursor(backend func() backendPaths) {
 	}
 	hooksOK := 0
 	for _, h := range cursorHooks {
-		if err := jsonutil.SetOwnedCursorHook(hooksPath, h.event, h.matcher, h.command); err != nil {
+		if err := jsonutil.SetOwnedCursorHook(hooksPath, h.event, h.matcher, h.command, h.timeout); err != nil {
 			output.Fail("Could not set " + h.event + " hook: " + err.Error())
 		} else {
 			label := h.event
@@ -128,20 +128,28 @@ func cursorSessionEnv() map[string]any {
 	}
 }
 
-type cursorHook struct{ event, matcher, command string }
+type cursorHook struct {
+	event, matcher, command string
+	timeout                 int // seconds Cursor gives the hook; 0 leaves Cursor's own
+}
 
 // cursorHookSet is what Imprint registers in Cursor's hooks.json (ADR 0236).
 // Cursor's preCompact is observational (it cannot block), so the hook nudges
 // the user to save context; stop fires after each interactive turn and
-// sessionEnd when a session ends, print mode included.
+// sessionEnd when a session ends, print mode included. beforeShellExecution
+// and beforeMCPExecution run before Cursor's own prompt, which waits for them.
 func cursorHookSet(hp hooks.Paths) []cursorHook {
 	return []cursorHook{
-		{"sessionStart", "", hooks.CursorSessionStartCommand(hp)},
-		{"preCompact", "", hooks.CursorPreCompactCommand(hp)},
-		{"postToolUse", "MCP:search", hooks.CursorPostSearchCommand(hp)},
+		{"sessionStart", "", hooks.CursorSessionStartCommand(hp), 0},
+		{"preCompact", "", hooks.CursorPreCompactCommand(hp), 0},
+		{"postToolUse", "MCP:search", hooks.CursorPostSearchCommand(hp), 0},
 		// A read before any Imprint search gets one reminder, never a refusal (ADR 0142).
-		{"postToolUse", "Read|Grep", hooks.CursorPostReadCommand(hp)},
-		{"stop", "", hooks.CursorStopCommand(hp)},
-		{"sessionEnd", "", hooks.CursorStopCommand(hp)},
+		{"postToolUse", "Read|Grep", hooks.CursorPostReadCommand(hp), 0},
+		{"stop", "", hooks.CursorStopCommand(hp), 0},
+		{"sessionEnd", "", hooks.CursorStopCommand(hp), 0},
+		// A shell or MCP call Cursor will ask about waits briefly for the
+		// dashboard's Deny before Cursor's own prompt (ADR 0278).
+		{"beforeShellExecution", "", hooks.CursorApprovalCommand(hp), hooks.CursorApprovalTimeout},
+		{"beforeMCPExecution", "", hooks.CursorApprovalCommand(hp), hooks.CursorApprovalTimeout},
 	}
 }

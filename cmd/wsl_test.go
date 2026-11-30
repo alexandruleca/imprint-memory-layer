@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hunter/imprint/internal/hooks"
 	"github.com/hunter/imprint/internal/instructions"
 	"github.com/hunter/imprint/internal/jsonutil"
 )
@@ -163,7 +164,10 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 		// Claude Code's conversation, so the Windows server holds claims as it (ADR 0210).
 		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\"",
 		// Claude Code's inbox reaches the Windows server, which relays messages to it (ADR 0245).
-		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED\""} {
+		// and a Dispatched run's marker, so its hooks leave its calls alone (ADR 0278).
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN\"",
+		// The launcher's process, whose ancestors hold Cursor's command line (ADR 0278).
+		"--client-pid \"$$\""} {
 		if !strings.Contains(script, part) {
 			t.Fatalf("missing %s", part)
 		}
@@ -477,6 +481,9 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 		"postToolUse":  {{"command": command("post-search"), "matcher": "MCP:search"}, {"command": command("cursor-post-read"), "matcher": "Read|Grep"}},
 		"stop":         {{"command": "./mine.sh"}, {"command": command("stop")}},
 		"sessionEnd":   {{"command": command("stop")}},
+		// Cursor's prompt waits for these, bounded by their timeout (ADR 0278).
+		"beforeShellExecution": {{"command": command("cursor-approval"), "timeout": hooks.CursorApprovalTimeout}},
+		"beforeMCPExecution":   {{"command": command("cursor-approval"), "timeout": hooks.CursorApprovalTimeout}},
 	}
 	gotHooks, _ := json.Marshal(hooksData["hooks"])
 	wantHooks, _ := json.Marshal(want)

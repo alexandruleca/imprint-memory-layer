@@ -89,7 +89,7 @@ func TestOwnedCursorHooksKeepOtherMatchersAndRetireTheReadGate(t *testing.T) {
 	search := "'/py' '/app/imprint/hook_entry.py' post-search '/data'"
 	reminder := "'/py' '/app/imprint/hook_entry.py' cursor-post-read '/data'"
 	for _, step := range [][2]string{{"MCP:search", search}, {"Read|Grep", reminder}, {"MCP:search", search}} {
-		if err := SetOwnedCursorHook(path, "postToolUse", step[0], step[1]); err != nil {
+		if err := SetOwnedCursorHook(path, "postToolUse", step[0], step[1], 0); err != nil {
 			t.Fatal(err)
 		}
 	}
