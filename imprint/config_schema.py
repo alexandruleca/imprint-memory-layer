@@ -126,6 +126,11 @@ def dispatch_decision_wait_hours(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.decision_wait_hours'])
 
 
+def hosted_max(raw: Any) -> int:
+    """Hosted agent sessions at once on this device (ADR 0278): 0 starts none."""
+    return _bounded_integer(raw, 0, 16)
+
+
 def research_tokens(raw):
     return _bounded_integer(raw, 1024, 2_000_000)
 
@@ -474,6 +479,12 @@ SETTINGS: list[Setting] = [
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,
             "Comma-separated branches deploy may push to though they are the remote's default (ADR 0239)"),
+
+    # ── Hosted agent sessions (ADR 0278) ──────────────────────
+    # Sessions the person starts and talks to on the Agents page; the
+    # Dispatcher's limits do not count them.
+    Setting("agents.hosted_max",            "IMPRINT_AGENTS_HOSTED_MAX",            4,  hosted_max,
+            "Hosted Cursor sessions that may run at once on this device (0 to 16; 0 starts none)"),
 
     # ── Client rules (ADR 0214) ───────────────────────────────
     # Setup gives clients that load skills a short rules block pointing to

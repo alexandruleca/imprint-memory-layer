@@ -6,7 +6,9 @@ description: Live opens a side panel on a running Claude Code or Codex session w
 - Status: Amended
 - Date: 2026-11-28
 - Amends: [ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md) — its "Decision" that Live reads only transcript tails and keeps no message text: an open panel reads a session's whole conversation
-- Amended by: [ADR 0276](0276-the-conversation-panel-reads-cursor-cli-sessions-without-tool-results-or-seen-marks.md) — its clients (Claude Code and Codex) and its seen rule: Cursor CLI sessions have the panel too, and their messages are never marked seen
+- Amended by:
+  - [ADR 0276](0276-the-conversation-panel-reads-cursor-cli-sessions-without-tool-results-or-seen-marks.md) — its clients (Claude Code and Codex) and its seen rule: Cursor CLI sessions have the panel too, and their messages are never marked seen
+  - [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md) — where the panel reads: a hosted session's conversation comes from the record Imprint keeps of it
 - Related: [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (the messages the panel shows), [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) (what Live says an agent asks)
 
 ## Context
