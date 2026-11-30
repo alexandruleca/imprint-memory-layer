@@ -228,7 +228,7 @@ async def _watch(link: 'Link', body: dict):
 @handler('live')
 async def _live(link: 'Link', body: dict):
     """This device's report now, as a push would carry it."""
-    return await link.report_now()
+    return await link._read_report()
 
 
 # ── One link ─────────────────────────────────────────────────────
@@ -286,9 +286,9 @@ class Link:
         """Whether this device shows ``agent`` (a Live agent) to the other one."""
         return isinstance(agent, dict) and agent.get('workspace') in self.workspaces
 
-    async def report_now(self) -> dict:
-        report = await asyncio.to_thread(self._report)
-        return shared(report, self.workspaces)  # as the pairs are now, not when it began reading
+    async def _read_report(self) -> dict:
+        """Read locally; the wire path scopes it when the frame is sent."""
+        return await asyncio.to_thread(self._report)
 
     def set_scope(self, scope: Scope) -> None:
         """This device's pairs with the other one changed (a pause, a resume):
@@ -428,7 +428,7 @@ class Link:
             elif len(self._handlers) >= AT_ONCE:
                 await self._send({'id': ask, 'ok': False, 'error': 'busy'})
             else:
-                task = self._spawn(self._handle(ask, fn, body))
+                task = self._spawn(self._handle(ask, op, fn, body))
                 self._handlers.add(task)
                 task.add_done_callback(self._handlers.discard)
         elif 'ok' in message:
@@ -455,7 +455,7 @@ class Link:
         else:
             await self._refuse('unknown frame')
 
-    async def _handle(self, ask: str, fn: Handler, body: dict) -> None:
+    async def _handle(self, ask: str, op: str, fn: Handler, body: dict) -> None:
         try:
             reply = {'id': ask, 'ok': True, 'body': await fn(self, body)}
         except LinkError as error:
@@ -464,7 +464,10 @@ class Link:
             reply = {'id': ask, 'ok': False, 'error': f'{type(error).__name__}: {error}'[:240]}
         with contextlib.suppress(LinkError):  # a link that closed meanwhile answers nobody
             try:
-                await self._send(reply)
+                if op == 'live' and reply['ok']:
+                    await self._send_report(reply)
+                else:
+                    await self._send(reply)
             except FrameTooLarge:
                 await self._send({'id': ask, 'ok': False, 'error': 'the answer is too large for a frame'})
 
@@ -474,17 +477,28 @@ class Link:
     async def _send(self, message: dict) -> None:
         await self._send_bytes(_compact(message).encode())
 
+    async def _send_report(self, message: dict) -> None:
+        async with self._send_lock:
+            # A pair may be paused while this report waits behind another frame.
+            # Scope, serialize and seal without yielding before the socket write.
+            report = shared(message['body'], self.workspaces)
+            await self._write_bytes(_compact({**message, 'body': report}).encode())
+
     async def _send_bytes(self, data: bytes, *, checked: bool = True) -> None:
+        async with self._send_lock:  # sealing counts frames: seal and send in one order
+            await self._write_bytes(data, checked=checked)
+
+    async def _write_bytes(self, data: bytes, *, checked: bool = True) -> None:
+        """Write a frame while the caller holds the send lock."""
         if checked and len(data) > FRAME_LIMIT:
             raise FrameTooLarge(f'a frame of {len(data)} bytes is over the limit of {FRAME_LIMIT}')
         channel = self._channel
         if channel is None:
             raise LinkError(f'{self.name} is offline')
-        async with self._send_lock:  # sealing counts frames: seal and send in one order
-            try:
-                await channel.ws.send(channel.cipher.seal(data))
-            except websockets.exceptions.ConnectionClosed:
-                raise LinkError(f'The link with {self.name} closed') from None
+        try:
+            await channel.ws.send(channel.cipher.seal(data))
+        except websockets.exceptions.ConnectionClosed:
+            raise LinkError(f'The link with {self.name} closed') from None
 
     def _spawn(self, coroutine) -> asyncio.Task:
         task = asyncio.create_task(coroutine)
@@ -581,8 +595,8 @@ class Link:
         while self.watched and self.online:
             began = loop.time()
             try:
-                report = await self.report_now()
-                await self._send({'push': 'live', 'body': report, 'at': time.time()})
+                report = await self._read_report()
+                await self._send_report({'push': 'live', 'body': report, 'at': time.time()})
             except LinkError:
                 return
             except Exception as error:  # one report that failed to read; the next one may not

@@ -233,6 +233,8 @@ While the dashboard server runs, it keeps a live link with each paired device it
 - **What it carries.** A versioned hello naming each device's active, enabled pairs with the other, a new list when one is paused or resumed, requests that get an answer or a refusal within their timeout, and the device's Live report every 3 seconds while the other device watches. A report holds only the agents in workspaces of pairs both devices have on, in the direction they send; Board holders of other devices, prompts of sessions Live does not show and today's token totals stay on the device. A frame carries at most 4 MiB; a larger one, or one the device cannot read (not JSON, an id that is not a short string, an unknown kind), is refused and the link stays.
 - **Nothing is stored.** Reports live in the dashboard server's memory. A link that drops reconnects within a second to a minute; a device that speaks no common version is tried again after 10 minutes, and an older device without the link stays on the Board-derived line.
 
+Pushes and `live` answers are filtered against the current pair scope under the send lock, immediately before the frame is sealed and written. Pausing a workspace while its report waits behind another frame removes its agents from that queued report too; the peer's pause has the same effect once received.
+
 The dashboard renews its watch for 15 seconds while the Agents page polls. A failed or timed-out watch request leaves the remote watch state unknown; the link retries the current wish every 2 seconds until acknowledged, including off when the page closed while the request waited. A late answer to an expired request is ignored.
 
 ### The share code

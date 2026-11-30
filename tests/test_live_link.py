@@ -63,6 +63,61 @@ def ids(report):
     return None if report is None else [x['id'] for x in report['agents']]
 
 
+class SendingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_queued_push_or_live_answer_uses_the_scope_when_it_is_sent(self):
+        from imprint.sync_crypto import Cipher
+
+        for kind in ('push', 'answer'):
+            for changed_by in ('local', 'peer'):
+                with self.subTest(kind=kind, changed_by=changed_by):
+                    frames, queued = [], asyncio.Event()
+                    receiver = Cipher(b'b' * 32, b'a' * 32)
+
+                    class Wire:
+                        async def send(self, frame):
+                            frames.append(json.loads(receiver.open(frame)))
+
+                    class SendLock(asyncio.Lock):
+                        async def acquire(self):
+                            if self.locked():
+                                queued.set()
+                            return await super().acquire()
+
+                    plan = Plan(A, 'live_test', SECRET, 'ws://127.0.0.1', False, 'device-a')
+                    link = Link(plan, BOTH, identity(B), report=lambda: REPORT_B)
+                    link.online = True
+                    link.theirs = live_link._their_pairs(BOTH.told())
+                    link._told = BOTH.told()
+                    link._channel = live_link.sync_ws._Channel(Wire(), Cipher(b'a' * 32, b'b' * 32))
+                    link._send_lock = SendLock()
+                    try:
+                        async with link._send_lock:
+                            if kind == 'push':
+                                link.watched_on(True)
+                            else:
+                                await link._dispatch({'id': 'queued', 'op': 'live', 'body': {}})
+                            # The report has been read and is waiting behind another frame.
+                            await asyncio.wait_for(queued.wait(), slack(10))
+                            self.assertEqual(frames, [])
+                            if changed_by == 'local':
+                                link.set_scope(ONE)
+                            else:
+                                await link._dispatch({'pairs': ONE.told()})
+                            self.assertEqual(link.workspaces, {'default'})
+                        self.assertTrue(await until(lambda: frames))
+                        sent = next(frame for frame in frames if 'body' in frame)
+                        self.assertEqual(ids(sent['body']), ['b1'], sent)
+                        self.assertEqual(sent['body']['counts'],
+                                         {'needs_answer': 0, 'waiting': 0, 'working': 1, 'idle': 0})
+                        self.assertNotIn('others', sent['body'])
+                        self.assertNotIn('today', sent['body'])
+                        self.assertNotIn('prompts', sent['body'])
+                    finally:
+                        tasks = list(link._tasks)
+                        link._down()
+                        await asyncio.gather(*tasks, return_exceptions=True)
+
+
 class DroppingRelay(Relay):
     """Frees a room once its peers left, as cmd/relay.go does, and can drop
     every connection at once."""
