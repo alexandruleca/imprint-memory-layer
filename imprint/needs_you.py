@@ -152,7 +152,8 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
     Task's kept comments, a refusal note with no "Deployed" note after it.
     A Done Task waits here though its comments do not (ADR 0265)."""
     from .dispatch import deploy
-    refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE)
+    refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE, deploy.BASE_GONE,
+                deploy.FAILED)  # ADR 0274: a failed deploy, a Task's branch as base
     # A passed review's note waits too, when no device's Deploy or Shepherd would merge it.
     passed = () if _merged_somewhere(workspace) else (PASSED_NOTE,)
     found = []

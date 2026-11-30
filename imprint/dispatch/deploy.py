@@ -13,6 +13,14 @@ the Task back to Ready for a worker to resolve; a second one hands it to
 the person. A push the remote rejects because the base moved meanwhile is
 tried again on the next pass.
 
+A deploy that fails (the remote unreachable, the base gone from it) tells
+the person once, with git's reason, on Needs you, and counts toward no
+limit: it is no Dispatched session. This device tries that Task again when
+its branch, its status or anything the person does changes it, or an hour
+later, when its base may have come back. A Task whose base is another
+Task's branch is never deployed into it, and waits for the person
+(ADR 0274).
+
 The Shepherd role (ADR 0270) merges the same way: Tasks a Dispatched review
 passed, and Tasks in Review or Done whose GitHub pull request is approved,
 but never into the remote's default branch, whatever
@@ -36,6 +44,11 @@ CONFLICTS_TO_PERSON = 2
 NO_REMOTE = 'cannot deploy it: its base branch tracks no remote here'
 DEFAULT_REFUSED = "will not deploy it: its base is the remote's default branch"
 NOT_HERE = 'cannot deploy it: its last commit is not in this copy of the repository'
+TASK_BASE = "will not deploy it: its base is another Task's branch"
+BASE_GONE = 'cannot deploy it: its base branch is gone from the remote'
+FAILED = 'could not deploy it'
+# How long a Task whose deploy failed waits, unchanged, before this device tries it again (ADR 0274).
+RETRY_AFTER = 3600.0
 _REJECTED = ('[rejected]', 'non-fast-forward', 'fetch first', 'failed to update ref', 'cannot lock ref')
 
 
@@ -72,12 +85,26 @@ def candidates(workspace: str, *, pull_requests: bool = False) -> list[dict]:
             history = tasks.history(state['id'], workspace=workspace)
         except LookupError:
             continue  # deleted meanwhile
+        if _held(state['id'], workspace, history):
+            continue  # its last deploy here failed, and nothing changed since (ADR 0274)
         if state['status'] == 'done' and waiting(history):
             found.append({**state, 'via': 'review'})
         elif pull_requests and not state.get('holder') and not _deployed_since_moved(history) \
                 and prs.approved(_pull_request(state, workspace)):
             found.append({**state, 'via': 'pr'})
     return sorted(found, key=lambda s: s['status_at'])
+
+
+def _held(task: str, workspace: str, history: list[dict], now: float | None = None) -> bool:
+    """Whether this device's last deploy of ``task`` failed less than
+    ``RETRY_AFTER`` ago and nothing changed the Task since: no checkpoint (a
+    new commit), no move, nothing the person did (ADR 0274)."""
+    last = next((run for run in store.runs_of(task)
+                 if run['role'] == 'deploy' and run['workspace'] == workspace and run['ended_at'] is not None), None)
+    if last is None or last['outcome'] != 'failed' or (now or time.time()) - last['ended_at'] >= RETRY_AFTER:
+        return False
+    return not any(event['recorded_at'] > last['ended_at']
+                   and (event['actor'] == 'user' or event['kind'] in ('checkpoint', 'moved')) for event in history)
 
 
 def _deployed_since_moved(history: list[dict]) -> bool:
@@ -120,12 +147,20 @@ def _allowed(base: str, default: str | None, *, never_default: bool = False) -> 
     return base not in ('main', 'master')  # the default is unknown: the usual defaults wait for the list
 
 
-def _say_once(task: str, workspace: str, marker: str, text: str) -> None:
-    """Comment once to the person why a Task waits, until the reason changes."""
-    said = any(e['kind'] == 'comment' and e['actor'] == 'system' and marker in e['data'].get('text', '')
-               for e in tasks.history(task, workspace=workspace))
-    if not said:
-        tasks.comment(task, text, to=['user'], actor=SYSTEM, workspace=workspace)
+def _said(task: str, workspace: str, marker: str, *, since_moved: bool = False) -> bool:
+    """Whether Imprint already wrote ``marker`` on the Task: ever, or with
+    ``since_moved`` since the Task's last move."""
+    history = tasks.history(task, workspace=workspace)
+    moved = [i for i, e in enumerate(history) if e['kind'] == 'moved'] if since_moved else []
+    return any(e['kind'] == 'comment' and e['actor'] == 'system' and marker in e['data'].get('text', '')
+               for e in history[moved[-1] if moved else 0:])
+
+
+def _say_once(task: str, workspace: str, marker: str, text) -> None:
+    """Comment once to the person why a Task waits, until the reason changes.
+    ``text`` may be a function, called only when the comment is written."""
+    if not _said(task, workspace, marker):
+        tasks.comment(task, text() if callable(text) else text, to=['user'], actor=SYSTEM, workspace=workspace)
 
 
 def _note(task: str, workspace: str, run_id: str, outcome: str, text: str, *, to=()) -> None:
@@ -136,8 +171,8 @@ def _note(task: str, workspace: str, run_id: str, outcome: str, text: str, *, to
 def _record(run_id: str, state: dict, workspace: str, started: float, outcome: str, detail: str,
             branch: str | None, base: str | None) -> dict:
     """A deploy in the device's run record, ended as it is written: it holds
-    no session and counts toward neither concurrency nor the daily limit;
-    a failed one counts toward ``dispatch.failure_limit``."""
+    no session and counts toward neither concurrency, the daily limit nor
+    ``dispatch.failure_limit`` (ADR 0274)."""
     return store.add({'id': run_id, 'workspace': workspace, 'task': state['id'], 'title': state['title'],
                       'project': state['project'], 'client': 'imprint', 'role': 'deploy', 'session': None,
                       'started_at': started, 'ended_at': time.time(), 'outcome': outcome, 'detail': detail,
@@ -178,6 +213,9 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
         base = None  # only a Task branch checked out there: nowhere to deploy to (ADR 0268)
     if not commit or not base:
         return None
+    if guards.is_task_branch(base):  # made from another Task's branch before ADR 0268: never deployed into it
+        _say_once(task, workspace, TASK_BASE, lambda: _task_base_note(folder, workspace, base, branch))
+        return None
     remote = guards.remote_of(folder, base)
     if not remote:
         _say_once(task, workspace, NO_REMOTE, f'The Dispatcher on this device {NO_REMOTE} ({base}). Merge it yourself, '
@@ -213,7 +251,7 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
         detail = f'could not deploy to {remote}/{base}: {error}'
         run = _record(run_id, state, workspace, started, 'failed', detail, branch, base)
         print(f'[imprint] dispatcher {detail} ({task})', file=sys.stderr, flush=True)
-        guards.switch_off_after_failures(run)
+        _failed(task, workspace, run_id, folder, remote, base, branch, str(error))
         return run
     if branch and branch.startswith('task/') and branch != base:
         git.result(path, 'push', '--quiet', remote, '--delete', branch, timeout=git.NETWORK_TIMEOUT, network=True)
@@ -223,6 +261,34 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
           f'Deployed {commit[:12]} to {remote}/{base}: {how}' + (f' ({pushed[:12]}).' if pushed != commit else '.'))
     return _record(run_id, state, workspace, started, 'deployed', f'{how}; {remote}/{base} at {pushed[:12]}',
                    branch, base)
+
+
+def _task_base_note(folder: dict, workspace: str, base: str, branch: str | None) -> str:
+    """Why a Task made from another Task's branch waits, and where to merge it instead."""
+    try:
+        main = guards.project_base(folder, workspace)
+    except ValueError:
+        main = None
+    into = main if main and not guards.is_task_branch(main) else None
+    return (f"The Dispatcher on this device {TASK_BASE} ({base}): work goes into the project's main branch "
+            f"(ADR 0268). Merge it yourself{f' into {into}' if into else ''}. "
+            f"{_merge_link(folder, guards.remote_of(folder, into) if into else None, into or base, branch)}")
+
+
+def _failed(task: str, workspace: str, run_id: str, folder: dict, remote: str, base: str, branch: str | None,
+            error: str) -> None:
+    """Tell the person why a deploy failed, once for each reason since the
+    Task last moved: this device tries again when the Task changes or an
+    hour later (ADR 0274). A base the remote no longer has gets its own
+    reason."""
+    gone = "couldn't find remote ref" in error and f'refs/heads/{base}' in error
+    first = f'{BASE_GONE} ({remote}/{base})' if gone else f'{FAILED} to {remote}/{base}: {error.rstrip(".")}'
+    if _said(task, workspace, first, since_moved=True):
+        return
+    then = ('Merge it yourself into the branch it should land in.' if gone else
+            'It tries again when the Task changes, or in an hour; merge it yourself if it should land now.')
+    _note(task, workspace, run_id, 'failed',
+          f'The Dispatcher on this device {first}. {then} {_merge_link(folder, remote, base, branch)}', to=['user'])
 
 
 def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: str, base: str,

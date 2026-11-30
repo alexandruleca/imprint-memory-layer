@@ -3,7 +3,8 @@
 - ``dispatch.daily_limit`` sessions start a day on this device;
 - after ``dispatch.failure_limit`` failures in a row, sessions that failed
   to start included, the Dispatcher switches itself off and tells the
-  person (ADR 0228);
+  person (ADR 0228); a failed deploy is no session and does not count
+  (ADR 0274);
 - a Task whose Dispatched sessions fail twice, for reasons of the Task's
   own, goes to the person, as does one returned by
   ``dispatch.review_rounds`` reviews (ADR 0255); each count starts again
@@ -67,11 +68,13 @@ def held() -> str | None:
 
 def failures_in_a_row() -> int:
     """Failed runs since the last success, counting only runs started after
-    the Dispatcher was last switched on; stopped and refused runs do not count."""
+    the Dispatcher was last switched on; stopped and refused runs do not
+    count, and a deploy, which starts no session, neither counts nor ends
+    the row (ADR 0274)."""
     since = store.last_switched_on()
     count = 0
     for run in store.recent(100):
-        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused'):
+        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused') or run['role'] == 'deploy':
             continue
         if run['started_at'] < since or run['outcome'] != 'failed':
             break

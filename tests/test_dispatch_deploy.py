@@ -4,7 +4,7 @@ import os
 import subprocess
 from unittest.mock import patch
 
-from imprint import config_schema, tasks
+from imprint import config_schema, needs_you, tasks
 from imprint.dispatch import deploy, dispatched, git, guards, status, store
 from imprint.tasks.actors import SYSTEM
 
@@ -161,13 +161,86 @@ class RefusalTests(DeployCase):
         said = [e for e in tasks.history(self.task) if deploy.NO_REMOTE in e['data'].get('text', '')]
         self.assertEqual(len(said), 1)
 
-    def test_a_failure_is_recorded_and_counts_toward_switching_off(self):
+    def test_a_failure_is_recorded_tells_the_person_once_and_counts_toward_nothing(self):
         self.passed()
         _git(self.repo, 'remote', 'set-url', 'origin', str(self.root / 'gone.git'))
         run = self.dispatcher.deploy()
         self.assertEqual((run['outcome'], run['role']), ('failed', 'deploy'))
         self.assertIn('could not deploy to origin/dev', run['detail'])
-        self.assertEqual(guards.failures_in_a_row(), 1)
+        self.assertEqual(guards.failures_in_a_row(), 0)  # a deploy is no Dispatched session (ADR 0274)
+        [note] = [e for e in tasks.history(self.task) if deploy.FAILED in e['data'].get('text', '')]
+        self.assertEqual(note['data']['to'], ['user'])
+        self.assertIn('could not deploy it to origin/dev:', note['data']['text'])
+        [row] = needs_you._merge_rows('default', [])
+        self.assertEqual(row['task'], self.task)
+        self.assertIn('Reviewed and ready to merge, but Imprint could not deploy it to origin/dev', row['reason'])
+
+    def test_failed_deploys_in_a_row_leave_every_role_on(self):
+        config_schema.set_value('dispatch.failure_limit', '3')
+        status.set_roles('default', {'deploy', 'work', 'review'})
+        self.passed()
+        _git(self.repo, 'remote', 'set-url', 'origin', str(self.root / 'gone.git'))
+        with patch.object(deploy, 'RETRY_AFTER', 0.0):  # tried on every pass
+            runs = [self.dispatcher.deploy() for _ in range(4)]
+        self.assertEqual([r['outcome'] for r in runs], ['failed'] * 4)
+        self.assertEqual(store.roles('default'), {'deploy', 'work', 'review'})
+        self.assertFalse([e for e in tasks.history(self.task) if 'switched itself off' in e['data'].get('text', '')])
+        # The same reason is said once.
+        self.assertEqual(len([e for e in tasks.history(self.task) if deploy.FAILED in e['data'].get('text', '')]), 1)
+
+    def test_a_failed_task_waits_until_it_changes_or_an_hour_passes(self):
+        self.passed()
+        _git(self.repo, 'remote', 'set-url', 'origin', str(self.root / 'gone.git'))
+        self.assertEqual(self.dispatcher.deploy()['outcome'], 'failed')
+        self.assertEqual(deploy.candidates('default'), [])
+        self.assertIsNone(self.dispatcher.deploy())  # not tried on the next pass
+        self.assertEqual(len([r for r in store.runs_of(self.task) if r['role'] == 'deploy']), 1)
+        # An hour later it is tried again: its base may have come back.
+        with patch.object(deploy, 'RETRY_AFTER', 0.0):
+            self.assertEqual([s['id'] for s in deploy.candidates('default')], [self.task])
+        # Something the person does lets it go at once.
+        tasks.comment(self.task, 'The remote is back', actor=tasks.USER)
+        self.assertEqual([s['id'] for s in deploy.candidates('default')], [self.task])
+        _git(self.repo, 'remote', 'set-url', 'origin', str(self.bare))
+        self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
+        self.assertEqual(needs_you._merge_rows('default', []), [])  # the Deployed note ends the entry
+
+    def test_a_task_that_goes_round_again_is_tried_again(self):
+        self.passed()
+        _git(self.repo, 'remote', 'set-url', 'origin', str(self.root / 'gone.git'))
+        self.dispatcher.deploy()
+        self.assertEqual(deploy.candidates('default'), [])
+        tasks.move(self.task, 'review', actor=SYSTEM)  # not the person: a move of the Task's own
+        self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        self.assertEqual([s['id'] for s in deploy.candidates('default')], [self.task])
+
+    def test_a_base_gone_from_the_remote_is_not_deployed_and_goes_to_the_person(self):
+        self.passed()
+        _git(self.repo, 'push', '-q', 'origin', '--delete', 'dev')
+        run = self.dispatcher.deploy()
+        self.assertEqual(run['outcome'], 'failed')
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        [note] = [e['data']['text'] for e in tasks.history(self.task) if deploy.BASE_GONE in e['data'].get('text', '')]
+        self.assertIn('(origin/dev)', note)
+        self.assertNotIn('dev', _out('--git-dir', str(self.bare), 'branch', '--list'))  # nothing pushed
+        self.assertIsNone(self.dispatcher.deploy())  # waits
+        [row] = needs_you._merge_rows('default', [])
+        self.assertIn(deploy.BASE_GONE, row['reason'])
+
+    def test_a_task_made_from_another_tasks_branch_is_never_deployed_into_it(self):
+        self.passed()
+        before = self.remote('refs/heads/dev')
+        with patch.object(guards, 'recorded_base', return_value='task/x1234-earlier-work'):
+            self.assertIsNone(self.dispatcher.deploy())
+            self.assertIsNone(self.dispatcher.deploy())
+        said = [e['data']['text'] for e in tasks.history(self.task) if deploy.TASK_BASE in e['data'].get('text', '')]
+        self.assertEqual(len(said), 1)
+        self.assertIn('(task/x1234-earlier-work)', said[0])
+        self.assertIn('Merge it yourself into dev', said[0])
+        self.assertEqual(self.remote('refs/heads/dev'), before)
+        self.assertEqual([r for r in store.recent(10) if r['role'] == 'deploy'], [])  # no run, no failure
+        [row] = needs_you._merge_rows('default', [])
+        self.assertIn(deploy.TASK_BASE, row['reason'])
 
 
 class ConflictTests(DeployCase):
