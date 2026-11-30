@@ -178,7 +178,6 @@ class PromptNoticeTests(unittest.TestCase):
         self.assertFalse(tasks_tool.poked())
         self.assertIn('Stop and check the tax table', self.hook(event='PostToolUse').stdout)
 
-    @unittest.skipIf(os.name == 'nt', 'Git Bash timing is measured by hand (ADR 0212)')
     def test_codex_claim_and_hook_share_the_mcp_session_id(self):
         from fastmcp.server.middleware import MiddlewareContext
         from mcp.types import CallToolRequestParams, Implementation
@@ -215,6 +214,7 @@ class PromptNoticeTests(unittest.TestCase):
             self.assertIn('Use the updated invoice rules', reply['additionalContext'])
             self.assertEqual(self.hook(event='PostToolUse').stdout, '')
 
+    @unittest.skipIf(os.name == 'nt', 'Git Bash timing is measured by hand (ADR 0212)')
     def test_the_hook_adds_well_under_100_ms(self):
         for event in ('UserPromptSubmit', 'PostToolUse'):
             with self.subTest(event=event):
