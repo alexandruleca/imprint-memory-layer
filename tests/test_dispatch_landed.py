@@ -151,6 +151,19 @@ class LandedCase(unittest.TestCase):
         self.assertEqual(tip, work)
         self.assertTrue(guards.landed(self.path(), self.task, tip, base, branch='task/abc12-work'))
 
+    def test_a_negative_answer_against_a_ref_rechecks_when_the_tip_moves(self):
+        """Caching None against a symbolic ref must not stick after a squash
+        advances that ref's tip (Deploy passes refs/remotes/…; ADR 0282)."""
+        work = self.branch_work()
+        base_ref = 'refs/heads/dev'
+        self.assertIsNone(guards.landing(self.path(), self.task, work, base_ref, branch='task/abc12-work'))
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _git(self.repo, 'merge', '--squash', '-q', 'task/abc12-work')
+        _git(self.repo, 'commit', '-qm', 'Task/abc12 squash')
+        landing = _git(self.repo, 'rev-parse', 'HEAD')
+        found = guards.landing(self.path(), self.task, work, base_ref, branch='task/abc12-work')
+        self.assertEqual(found, ('evidence', landing))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -527,18 +527,22 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
         created_at = created_at if created_at is not None else task.get('created_at')
     if not work or not base:
         return None
-    key = (path, work, base, task_id)
+    # Key by the tip OID, never a symbolic ref name: Deploy passes
+    # refs/remotes/<remote>/<into>, and a later fetch that advances that tip
+    # must recompute (ADR 0282). Caching None against the ref name stuck.
+    tip = git.tip_of(path, base)
+    if not tip or not git.has_commit(path, work):
+        return None  # not cached: a fetch may bring them, so asked again next read
+    key = (path, work, tip, task_id)
     if key in _landing_cache:
         return _landing_cache[key]
-    if not git.has_commit(path, work) or not git.has_commit(path, base):
-        return None  # not cached: a fetch may bring them, so asked again next read
     found: tuple[str, str] | None = None
-    if git.is_ancestor(path, work, base):
+    if git.is_ancestor(path, work, tip):
         found = ('ancestor', work)
     else:
-        evidence = _merge_evidence(path, task_id, base, branch=branch, created_at=created_at,
+        evidence = _merge_evidence(path, task_id, tip, branch=branch, created_at=created_at,
                                    remote_url=remote_url)
-        if evidence and git.content_noop(path, base, work):
+        if evidence and git.content_noop(path, tip, work):
             found = ('evidence', evidence)
     if len(_landing_cache) >= LANDING_KEPT:
         _landing_cache.clear()

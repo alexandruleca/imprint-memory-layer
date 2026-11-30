@@ -202,6 +202,35 @@ class DeployTests(DeployCase):
         self.assertIn(f'through {landing[:12]}, squash/cherry-pick', note)
         self.assertEqual(deploy.candidates('default'), [])
 
+    def test_a_squash_after_a_not_landed_probe_still_clears_already_in(self):
+        """A negative landing answer must not stick when a later squash advances
+        the same refs/remotes tip Deploy keys through (ADR 0282)."""
+        handoff = self.passed()
+        # First pass: Task-branch base → lasting TASK_BASE hold, and landing()
+        # caches None against the then tip of refs/remotes/origin/dev.
+        with patch.object(guards, 'recorded_base', return_value='task/x1234-earlier-work'):
+            self.assertIsNone(self.dispatcher.deploy())
+            self.assertEqual(self.ids(), [])
+            said = [e for e in tasks.history(self.task) if deploy.TASK_BASE in e['data'].get('text', '')]
+            self.assertEqual(len(said), 1)
+            # Squash onto the project base so the work lands without ancestry.
+            self.move_base('NOTES.md', 'meanwhile\n')
+            _git(self.other, 'pull', '-q', '--ff-only')
+            _git(self.other, 'fetch', '-q', 'origin', handoff['branch'])
+            _git(self.other, 'merge', '--squash', f"origin/{handoff['branch']}")
+            _git(self.other, 'commit', '-qm', f'Task/{self.task[2:]} squash ({self.task})')
+            landing = _out('-C', str(self.other), 'rev-parse', 'HEAD')
+            _git(self.other, 'push', '-q', 'origin', 'dev')
+            # Probe re-checks and clears the lasting hold; deploy writes already-in.
+            with patch.object(deploy, 'PROBE_EVERY', 0.0):
+                self.assertEqual(self.ids(probe=True), [self.task])
+                run = self.dispatcher.deploy()
+            self.assertEqual(run['outcome'], 'deployed')
+            note = self.notes('deployed')[0]
+            self.assertIn('already in origin/dev', note)
+            self.assertIn(f'through {landing[:12]}, squash/cherry-pick', note)
+            self.assertEqual(deploy.candidates('default'), [])
+
     def test_a_push_the_moved_base_rejects_is_tried_again_and_counts_as_nothing(self):
         handoff = self.passed()
         real_fetch = git.fetch_branch
