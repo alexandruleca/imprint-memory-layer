@@ -49,6 +49,18 @@ class WSLPathTests(unittest.TestCase):
                 self.assertEqual(wsl_bridge.main(bridge + ['--client-session', given, 'probe']), 0)
                 self.assertEqual(os.environ.get('IMPRINT_CLIENT_SESSION'), expected)
 
+    def test_the_launchers_process_lets_the_hook_read_cursors_command_line(self):
+        # ADR 0277: the distribution's /proc, read from Windows, from the launcher up.
+        bridge = ['--data-dir', 'C:\\data', '--distribution', 'Ubuntu', '--cwd', '/home/test/project', '--home', '/home/test']
+        for given, pid, proc in (('4242', '4242', r'\\wsl.localhost\Ubuntu\proc'), ('', None, None), ('12; rm', None, None)):
+            with self.subTest(given=given), patch.dict(os.environ, {}, clear=False), \
+                    patch.object(wsl_bridge.os, 'chdir'), patch.object(wsl_bridge.sys, 'platform', 'win32'), \
+                    patch.object(wsl_bridge.sys, 'stdout', io.StringIO()):
+                os.environ.pop('IMPRINT_CLIENT_PID', None)
+                os.environ.pop('IMPRINT_CLIENT_PROC', None)
+                self.assertEqual(wsl_bridge.main(bridge + ['--client-pid', given, 'probe']), 0)
+                self.assertEqual((os.environ.get('IMPRINT_CLIENT_PID'), os.environ.get('IMPRINT_CLIENT_PROC')), (pid, proc))
+
     def test_namespace_and_mount_paths_do_not_assume_automount_root(self):
         convert = wsl_paths.linux_to_windows
         self.assertEqual(convert('/home/test/project/../file.py', 'Ubuntu'),

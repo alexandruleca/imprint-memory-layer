@@ -173,6 +173,22 @@ def _released(state: dict, event: dict) -> dict:
         state['holder'] = None
         if event['data'].get('status') and event['data']['status'] != state['status']:
             state['status'], state['status_at'] = event['data']['status'], event['recorded_at']
+        if event['actor'] == 'system' and event['data'].get('ready_at') is not None and _can_promote(state):
+            state['ready_to_go'] = {'id': event['id'], 'at': event['data']['ready_at']}
+    return state
+
+
+def _can_promote(state: dict) -> bool:
+    return (state['status'] == 'backlog' and bool(state['acceptance']) and not state['blocked']
+            and not state['holder'] and state['kind'] != 'feature' and 'user' not in state['assignees'])
+
+
+def _refinement_promoted(state: dict, event: dict) -> dict:
+    # Recheck the exact mark on replay: another device may sync a timely objection later.
+    mark = state.get('ready_to_go')
+    if (event['actor'] == 'system' and mark and mark['id'] == event['data'].get('mark')
+            and event['recorded_at'] >= mark['at'] and _can_promote(state)):
+        return _moved(state, {**event, 'data': {'status': 'ready'}})
     return state
 
 
@@ -205,7 +221,7 @@ def _renamed(state: dict, event: dict) -> dict:
 
 _APPLY = {'renamed': _renamed, 'created': _created, 'comment': _commented, 'claimed': _claimed, 'released': _released, 'checkpoint': _checkpoint, 'edited': _edited, 'appended': _appended, 'moved': _moved, 'tagged': _tagged,
           'assigned': _assigned, 'linked': _linked, 'blocked': _blocked, 'unblocked': _unblocked,
-          'answered': _answered}
+          'answered': _answered, 'refinement_promoted': _refinement_promoted}
 
 
 def _fold(events: list[dict]) -> dict:
@@ -218,7 +234,13 @@ def _fold(events: list[dict]) -> dict:
         apply = _APPLY.get(event['kind'])
         if apply is None or (state is None and event['kind'] != 'created'):
             continue  # A kind from a newer release, or an event before its Task's creation arrived.
+        mark = state.get('ready_to_go') if state else None
+        if (mark and event['actor'] == 'user' and event['recorded_at'] <= mark['at']
+                and event['kind'] in ('comment', 'edited', 'appended', 'tagged', 'assigned', 'linked')):
+            state.pop('ready_to_go')
         state = apply(state, event)
+        if state.get('ready_to_go') and (event['kind'] == 'moved' or not _can_promote(state)):
+            state.pop('ready_to_go')
         state['updated_at'] = max(state['updated_at'], event['recorded_at'])
         holder = state['holder']
         if holder and event['session'] == holder['session']:  # Anything the holder writes is progress.

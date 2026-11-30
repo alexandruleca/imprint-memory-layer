@@ -20,6 +20,7 @@ import time
 import uuid
 
 from .. import processes, tasks
+from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from . import folders, git, guards, runners, store, worktrees
 
@@ -315,25 +316,27 @@ def under_way() -> list[dict]:
 
 
 def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRACE, *,
-         distro: str | None = None, run_id: str | None = None, identity: str | None = None) -> None:
+         distro: str | None = None, run_id: str | None = None, identity: str | None = None,
+         variable: str = 'IMPRINT_DISPATCH_RUN') -> None:
     """End a client and everything it started: SIGTERM to its process group
     (a tree kill on Windows; the group inside its WSL distribution for a
     project there), then SIGKILL after ``grace`` seconds; the same for what
     it started outside its group, found by its run's marker on Linux and
     inside the distribution (ADR 0247). Works on a session another process started, by its pid and the ``identity`` it
     started with (``processes.started``): a pid that now belongs to another
-    process, or one whose identity is unknown, is never signalled."""
+    process, or one whose identity is unknown, is never signalled.
+    ``variable`` names the marker: a hosted session's is its own (ADR 0278)."""
     def alive():
         return proc.poll() is None if proc else processes.same(pid, identity)
     if distro and run_id:
         # The group inside the distribution first: ending wsl.exe alone leaves it running.
         from . import wsl
-        if wsl.kill(distro, run_id, force=False):
+        if wsl.kill(distro, run_id, force=False, variable=variable):
             deadline = time.monotonic() + grace
-            while wsl.group_alive(distro, run_id) and time.monotonic() < deadline:
+            while wsl.group_alive(distro, run_id, variable) and time.monotonic() < deadline:
                 time.sleep(0.2)
-            if wsl.group_alive(distro, run_id):
-                wsl.kill(distro, run_id, force=True)
+            if wsl.group_alive(distro, run_id, variable):
+                wsl.kill(distro, run_id, force=True, variable=variable)
     if pid and alive():
         _signal_group(pid, force=False)
         deadline = time.monotonic() + grace
@@ -344,19 +347,20 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
     if proc:
         proc.wait()
     if not distro:
-        _end_marked(run_id, grace)  # what it started outside its group
+        _end_marked(run_id, grace, variable)  # what it started outside its group
 
 
-def marked(run_id: str | None) -> list[int]:
+def marked(run_id: str | None, variable: str = 'IMPRINT_DISPATCH_RUN') -> list[int]:
     """Processes on this Linux or macOS system, this one aside, whose
-    environment carries the run's ``IMPRINT_DISPATCH_RUN``: what its client
-    started in sessions of their own, as Cursor CLI's sandboxed shell does,
-    which outlive its process group (ADRs 0247, 0269). Empty elsewhere."""
+    environment carries the run's ``IMPRINT_DISPATCH_RUN`` (``variable``):
+    what its client started in sessions of their own, as Cursor CLI's
+    sandboxed shell does, which outlive its process group (ADRs 0247, 0269).
+    Empty elsewhere."""
     if run_id and sys.platform == 'darwin':
-        return _marked_on_macos(run_id)
+        return _marked_on_macos(run_id, variable)
     if not run_id or not sys.platform.startswith('linux'):
         return []
-    marker, found = f'IMPRINT_DISPATCH_RUN={run_id}'.encode(), []
+    marker, found = f'{variable}={run_id}'.encode(), []
     try:
         entries = [entry.name for entry in os.scandir('/proc') if entry.name.isdigit()]
     except OSError:
@@ -373,11 +377,11 @@ def marked(run_id: str | None) -> list[int]:
     return found
 
 
-def _marked_on_macos(run_id: str) -> list[int]:
+def _marked_on_macos(run_id: str, variable: str = 'IMPRINT_DISPATCH_RUN') -> list[int]:
     """The person's own processes whose environment carries the run's marker:
     ``ps -E`` adds each one's environment to its command line, for the
     person's processes only (ADR 0269)."""
-    marker = f'IMPRINT_DISPATCH_RUN={run_id}'
+    marker = f'{variable}={run_id}'
     try:
         listed = subprocess.run(['ps', '-E', '-ww', '-x', '-o', 'pid=,command='], capture_output=True, text=True,
                                 timeout=10, check=False).stdout
@@ -391,10 +395,10 @@ def _marked_on_macos(run_id: str) -> list[int]:
     return found
 
 
-def _end_marked(run_id: str | None, grace: float = STOP_GRACE) -> None:
+def _end_marked(run_id: str | None, grace: float = STOP_GRACE, variable: str = 'IMPRINT_DISPATCH_RUN') -> None:
     """SIGTERM to the run's marked processes, then SIGKILL after ``grace`` seconds."""
     for force in (False, True):
-        left = marked(run_id)
+        left = marked(run_id, variable)
         if not left:
             return
         for pid in left:
@@ -403,7 +407,7 @@ def _end_marked(run_id: str | None, grace: float = STOP_GRACE) -> None:
             except OSError:
                 pass
         deadline = time.monotonic() + grace
-        while marked(run_id) and time.monotonic() < deadline and not force:
+        while marked(run_id, variable) and time.monotonic() < deadline and not force:
             time.sleep(0.1)
 
 
@@ -465,10 +469,10 @@ def _remove_client_dir(run_id: str) -> None:
     shutil.rmtree(client_dir_path(run_id), ignore_errors=True)  # a file still open on Windows stays: harmless
 
 
-def log_tail(path, limit: int = LOG_TAIL) -> str:
+def log_tail(path, limit: int = LOG_TAIL, *, client: str = '') -> str:
     """The end of a session's log as people read it: the final message the
-    client wrote beside it, else its final result, else its last message,
-    else the raw end of the log."""
+    client wrote beside it, Cursor's final assistant event if it has text,
+    the final result, the last message, or the raw end of the log."""
     try:
         with open(str(path)[:-len('.log')] + '.last' if str(path).endswith('.log') else '', encoding='utf-8',
                   errors='replace') as last:
@@ -482,7 +486,8 @@ def log_tail(path, limit: int = LOG_TAIL) -> str:
             lines = log.read().splitlines()
     except OSError:
         return ''
-    last_text = ''
+    last_text = result = ''
+    prefer_assistant = client == 'cursor'
     for line in reversed(lines):
         try:
             event = json.loads(line)
@@ -490,16 +495,32 @@ def log_tail(path, limit: int = LOG_TAIL) -> str:
             continue
         if not isinstance(event, dict):
             continue
-        if event.get('type') == 'result' and isinstance(event.get('result'), str) and event['result'].strip():
-            return event['result'].strip()[-limit:]
+        if not result and event.get('type') == 'result' and isinstance(event.get('result'), str):
+            result = event['result'].strip()
+        if result and not prefer_assistant:
+            return result[-limit:]
         item = event.get('item') if isinstance(event.get('item'), dict) else {}
         if not last_text and item.get('type') == 'agent_message' and isinstance(item.get('text'), str):
             last_text = item['text'].strip()
-        if not last_text and event.get('type') == 'assistant':
-            content = (event.get('message') or {}).get('content') or []
-            texts = [part.get('text', '') for part in content if isinstance(part, dict) and part.get('type') == 'text']
-            last_text = '\n'.join(t for t in texts if t).strip()
-    return (last_text or '\n'.join(lines).strip())[-limit:]
+        if (prefer_assistant or not last_text) and event.get('type') == 'assistant':
+            message = event.get('message')
+            content = message.get('content') if isinstance(message, dict) else None
+            parts = content if isinstance(content, list) else []
+            texts = [part['text'] for part in parts
+                     if isinstance(part, dict) and part.get('type') == 'text'
+                     and isinstance(part.get('text'), str) and part['text']]
+            text = '\n'.join(texts).strip()
+            if prefer_assistant:
+                # Cursor's result joins all assistant messages. If the final
+                # event has no text, resume the usual result-first fallback.
+                if text:
+                    return text[-limit:]
+                prefer_assistant = False
+                if result:
+                    return result[-limit:]
+            if not last_text:
+                last_text = text
+    return (result or last_text or '\n'.join(lines).strip())[-limit:]
 
 
 GONE = 'the Task was deleted'
@@ -875,29 +896,30 @@ def _uncounted(run: dict, exit_code: int | None, tail: str, took_over: bool) -> 
     return None
 
 
-def _refinement_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
-    """The outcome of a refinement that ended on its own (ADR 0230): ``refined``
-    when the Task gained acceptance criteria or the session commented on it,
-    else ``failed``. Its claim goes back to Backlog, and a Task it moved out
-    of Backlog is moved back."""
+def _refinement_ended(run: dict, state: dict, label: str, exit_code: int | None) -> tuple[str, str]:
+    """Finish a refinement that ended on its own (ADRs 0230 and 0257).
+    A successful ready-to-go verdict can schedule a move after the wait.
+    Criteria, a Question or a comment can complete the run without a move."""
     task, workspace = run['task'], run['workspace']
     ours = _our_sessions(task, run['id'], workspace)
     commented = any(e['kind'] == 'comment' and e['session'] in ours and e['recorded_at'] >= run['started_at']
                     for e in tasks.history(task, workspace=workspace))
-    left = state['status'] not in ('backlog', 'in_progress')
-    holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
-    if holder and holder['session'] in ours:
-        tasks.release(task, status='backlog', actor=SYSTEM, workspace=workspace)
-    if tasks.get(task, workspace=workspace)['status'] != 'backlog':
-        tasks.move(task, 'backlog', actor=SYSTEM, workspace=workspace)  # refinement never moves a Task on
+    tail = log_tail(store.log_path(run['id']), client=run['client'])
+    verdict = tail.splitlines()[-1].strip() if tail else ''
+    asked = asked_in_run(run, state)
+    marked, left = refinement.finish(task, ours, workspace=workspace, started_at=run['started_at'],
+                                     ready=exit_code == 0 and not asked and verdict == 'REFINEMENT: ready to go')
     if left:
-        outcome, detail = 'failed', (f"moved the Task to {tasks.STATUS_LABELS.get(state['status'], state['status'])}, "
+        outcome, detail = 'failed', (f"moved the Task to {tasks.STATUS_LABELS[left]}, "
                                      'which a refinement never does')
+    elif asked:
+        return 'refined', 'asked the person a Question, and its Task stays in Backlog'
+    elif marked:
+        return 'refined', 'marked the Task ready to go'
     elif state['acceptance'] or commented:
         return 'refined', 'refined the Task, which stays in Backlog'
     else:
         outcome, detail = 'failed', 'ended without refining the Task'
-    tail = log_tail(store.log_path(run['id']))
     text = f'The Dispatched refinement ({label}) {detail}.'
     if tail:
         text += f'\n\nThe end of its log:\n\n{tail}'
@@ -1047,7 +1069,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         guards.after_review(store.get(run_id), outcome)
         return store.get(run_id)
     elif not reason and run['role'] == 'refine':
-        outcome, detail = _refinement_ended(run, state, label)
+        outcome, detail = _refinement_ended(run, state, label, exit_code)
     elif not reason and run['role'] == 'shepherd':
         outcome, detail = _shepherd_ended(run, state, label)
     else:
@@ -1061,7 +1083,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         # A holder whose process ended is Stale at once, and the Board shows it as the previous holder.
         holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
         ours = _our_sessions(task, run_id, workspace)
-        tail = log_tail(store.log_path(run_id))
+        tail = log_tail(store.log_path(run_id), client=run['client'])
         # Only a failure that ended by itself is judged: a time limit or a stop says what it says.
         uncounted = (_uncounted(run, exit_code, tail, took_over=bool(ours - {session_of(run_id)}))
                      if outcome == 'failed' and not reason else None)

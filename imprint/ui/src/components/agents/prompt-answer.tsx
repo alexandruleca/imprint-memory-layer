@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Check, CheckCheck, X } from "lucide-react";
+import { Check, CheckCheck, SquareTerminal, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,6 +14,10 @@ import { cn } from "@/lib/utils";
  * suggestion), Deny with an optional reason; a question's options, several
  * where it allows, or a typed answer. The terminal's dialog stays up: the
  * first answer, there or here, settles it.
+ *
+ * A Cursor CLI call (ADR 0277) waits a few seconds before Cursor asks in its
+ * terminal: Deny refuses it here, with the reason the agent sees; Allow is
+ * given in the terminal, whose prompt "Ask in the terminal now" brings up at once.
  */
 export function PromptAnswer({ prompt, onAnswered, className }: {
   prompt: AgentPrompt; onAnswered?: () => void; className?: string;
@@ -25,13 +29,14 @@ export function PromptAnswer({ prompt, onAnswered, className }: {
   const [chosen, setChosen] = useState<number[][]>(() => prompt.questions.map(() => []));
   const [typed, setTyped] = useState<string[]>(() => prompt.questions.map(() => ""));
   const reasonId = useId();
+  const client = prompt.client === "cursor" ? "Cursor" : "Claude Code";
 
   async function send(answer: Answer, said: string) {
     setBusy(true);
     try {
       const { state } = await answerAgentPrompt(prompt.id, answer);
       setDone(true);
-      toast.success(said, { description: state === "delivered" ? "Claude Code has it." : "Claude Code takes it within a moment." });
+      toast.success(said, { description: state === "delivered" ? `${client} has it.` : `${client} takes it within a moment.` });
       onAnswered?.();
     } catch (e) {
       toast.error("Not answered", { description: e instanceof Error ? e.message : String(e) });
@@ -40,7 +45,7 @@ export function PromptAnswer({ prompt, onAnswered, className }: {
     }
   }
 
-  if (done) return <p className={cn("text-xs text-muted-foreground", className)} data-testid="prompt-answered">Answered; waiting for Claude Code to go on.</p>;
+  if (done) return <p className={cn("text-xs text-muted-foreground", className)} data-testid="prompt-answered">Answered; waiting for {client} to go on.</p>;
 
   const deny = denying ? (
     <form className="flex gap-2" onSubmit={(e) => {
@@ -98,6 +103,31 @@ export function PromptAnswer({ prompt, onAnswered, className }: {
         </div>
         {deny}
       </form>
+    );
+  }
+
+  if (prompt.terminal_allow) {
+    return (
+      <div className={cn("grid gap-2", className)} data-testid="prompt-answer" data-client="cursor">
+        <div className="grid gap-1">
+          <p className="text-sm"><span className="font-medium">{prompt.tool}</span></p>
+          {prompt.preview && (
+            <pre className="max-h-40 overflow-auto rounded-md bg-muted/70 px-2 py-1.5 font-mono text-xs break-words whitespace-pre-wrap">{prompt.preview}</pre>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!denying && (
+            <Button size="sm" variant="destructive" disabled={busy} onClick={() => setDenying(true)}><X aria-hidden /> Deny</Button>
+          )}
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void send({ decision: "terminal" }, "Asked in the terminal")}>
+            <SquareTerminal aria-hidden /> Ask in the terminal now
+          </Button>
+        </div>
+        {deny}
+        <p className="text-[11px] text-muted-foreground">
+          Allow it in its terminal: Cursor asks there once this closes, within seconds. Only Deny can be given from here.
+        </p>
+      </div>
     );
   }
 
