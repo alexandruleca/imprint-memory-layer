@@ -238,6 +238,40 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ids(await a.request('live')), ['b1'])
         self.assertEqual(ids(await b.request('live')), ['a1'])
 
+    async def test_a_late_watch_answer_is_reconciled_with_the_current_wish(self):
+        a, b = await self.linked()
+        applied, release = asyncio.Event(), asyncio.Event()
+        asked = []
+        watch, request = live_link.HANDLERS['watch'], a.request
+
+        async def late(link, body):
+            asked.append(body['on'])
+            answer = await watch(link, body)
+            if len(asked) == 1:
+                applied.set()
+                await release.wait()  # the remote side applied on, but its answer arrives too late
+            return answer
+
+        async def short(op, body=None, timeout=None):
+            return await request(op, body, timeout=slack(0.1))
+
+        with patch.dict(live_link.HANDLERS, {'watch': late}), patch.object(a, 'request', short), \
+                patch.object(live_link, 'TICK', slack(0.05)):
+            a.want_watch(True)
+            await asyncio.wait_for(applied.wait(), slack(10))
+            a.want_watch(False)  # the page closes while its watch-on request is still pending
+            self.assertTrue(await until(lambda: 'did not answer' in a.error))
+            release.set()
+            self.assertTrue(await until(lambda: not b.watched and a.watching is False), asked)
+            self.assertEqual(asked, [True, False])
+            self.assertIsNone(a.report)
+            # No more reconciliation once off is acknowledged, even after the late on answer.
+            await asyncio.sleep(slack(0.2))
+            self.assertEqual(asked, [True, False])
+            a.want_watch(True)
+            self.assertTrue(await until(lambda: b.watched and a.report is not None))
+            self.assertEqual(asked, [True, False, True])
+
     async def test_a_pause_of_one_pair_on_either_device_hides_its_workspace_on_both(self):
         shown_a = report(A, [agent('a1', 'default'), agent('a2', 'private')])
         a, b = await self.linked(shown_a, BOTH)

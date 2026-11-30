@@ -250,7 +250,7 @@ class Link:
         self.error = ''
         self.refusals = 0        # frames the other device would not read
         self.watched = False     # the other device watches this one
-        self.watching = False    # this device asked the other one to watch it
+        self.watching: bool | None = False  # acknowledged watch; None after an ambiguous failure
         self._want = False
         self._channel: sync_ws._Channel | None = None
         self._send_lock = asyncio.Lock()
@@ -544,10 +544,14 @@ class Link:
             await self.request('watch', {'on': on})
         except LinkError as error:
             self.error = str(error)
-            return
-        self.watching = on
-        if not on:
-            self.report = self.report_at = None
+            # The peer may have applied the request before its answer was lost.
+            # Reconcile even if the wish went back to the last acknowledged state.
+            self.watching = None
+            await asyncio.sleep(TICK)
+        else:
+            self.watching = on
+            if not on:
+                self.report = self.report_at = None
         self._watch_change = None
         self._sync_watch()  # the wish may have changed meanwhile
 
