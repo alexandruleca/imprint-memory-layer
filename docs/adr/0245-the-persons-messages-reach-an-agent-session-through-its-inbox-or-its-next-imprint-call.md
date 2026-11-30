@@ -50,7 +50,7 @@ Decided with the owner in two grill rounds and a follow-up (2026-11-28):
 
 ## Consequences
 
-- An idle Claude Code session that offers its inbox wakes on the person's message. Every other client, and a Claude Code session without an inbox, a transcript to confirm by or a message it took in, hears it on its next Imprint call, tool call or prompt: when idle, only once someone types there.
+- An idle Claude Code session that offers its inbox, and whose transcript Imprint finds to confirm by, wakes on the person's message. Every other client, and a Claude Code session without an inbox, a transcript to confirm by or a message it took in, hears it on its next Imprint call, tool call or prompt: when idle, only once someone types there.
 - Claude Code frames the message as another session's, so the agent treats it as a teammate's instruction or information. It does not treat it as the person's approval of a permission prompt, which the person gives in the terminal ([ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)).
 - If a held message is approved in the session after the notice path told it, the agent hears it twice.
 - The inbox is Claude Code's internal format. If a release changes it, sends fail or are never queued, and messages fall back to the notice path within 30 seconds.
