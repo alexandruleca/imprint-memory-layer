@@ -1200,7 +1200,7 @@ export type AgentSession = {
   project?: string; tasks?: string[]; outcome?: string | null; dispatched_role?: string | null; model?: string | null;
   tokens?: { new_input: number; cached_input: number; output: number } | null;
   conversation?: { source: string; project: string } | null;
-  /** A Cursor session Imprint hosted: History opens its record and can reopen it (ADR 0279). */
+  /** A Cursor session Imprint hosted: History opens its record and can reopen it (ADR 0282). */
   hosted?: boolean; reopenable?: boolean;
 };
 export type AgentClient = { client: string; sessions: number; connected: number; calls: number; errors: number; last_seen: number };
@@ -1286,7 +1286,7 @@ export type LiveAgent = {
   messages?: AgentMessage[];
   /** Prompts its client shows, which the dashboard can answer (ADR 0249). */
   prompts?: AgentPrompt[];
-  /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0279). */
+  /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0282). */
   hosted?: boolean; title?: string | null;
 };
 /** One of the person's messages to an agent session, and how far it got (ADR 0245). */
@@ -1385,7 +1385,7 @@ export function sendHostedMessage(id: string, text: string, now = false) {
 export function stopHosted(id: string) {
   return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/stop`, { method: "POST" });
 }
-/** Reopen an ended hosted session: a new process loads Cursor's ACP session (ADR 0279). */
+/** Reopen an ended hosted session: a new process loads Cursor's ACP session (ADR 0282). */
 export function reopenHosted(id: string) {
   return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/reopen`, { method: "POST" });
 }

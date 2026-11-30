@@ -424,7 +424,7 @@ class StopTests(HostedCase):
 
 
 class LiveHistoryIdleTests(HostedCase):
-    """Live card, History, learning, idle close and reopen (ADR 0279)."""
+    """Live card, History, learning, idle close and reopen (ADR 0282)."""
 
     def test_a_hosted_session_has_a_live_card_and_is_not_matched_as_a_terminal_session(self):
         from imprint import agents_live
@@ -483,25 +483,90 @@ class LiveHistoryIdleTests(HostedCase):
         session = self.start()
         self.wait_state(session, 'waiting')
         sid, acp_id = session.id, session.acp_session
+        first_prompt = next(e for e in self.entries(session) if e.get('kind') == 'prompt')
         pids = wait_until(self.helper_pids, what="the agent's helpers")
-        with patch.object(sessions, 'IDLE_SECONDS', 0.01):
+        # The idle watcher closes a quiet session; patch the intervals small, start a
+        # fresh watcher (the first may still be mid-sleep at the old interval), and wait.
+        with patch.object(sessions, 'IDLE_SECONDS', 0.05), patch.object(sessions, 'IDLE_CHECK', 0.05):
+            with sessions._lock:
+                sessions._idle_started = False
+            sessions._ensure_idle_watcher()
             session.active_at = time.time() - 1
-            self.assertTrue(session.idle_due())
-            session.end('idle', 'Closed after 2 hours with no turn.')
+            wait_until(lambda: session.outcome == 'idle', 5, 'the idle watcher to close the session')
         wait_until(lambda: not any(processes.is_alive(pid) for pid in pids), 5, 'every process of the session to end')
-        self.assertEqual(session.outcome, 'idle')
         self.assertEqual(session.view()['state'], 'ended')
-        # Reopen: a new process, session/load with Cursor's ACP id.
+        # Reopen: a new process, session/load with Cursor's ACP id; prior entries stay in the panel;
+        # Cursor's load replay is not recorded again.
         sessions._sessions.pop(sid, None)
+        before_load = len(self.received())
         reopened = hosted.reopen(sid)
         self.assertEqual(reopened['id'], sid)
         self.assertNotEqual(reopened['state'], 'ended')
         again = hosted.get(sid)
         self.wait_state(again, 'waiting')
         self.assertTrue(any(m.get('method') == 'session/load' and m['params'].get('sessionId') == acp_id
-                            for m in self.received()))
+                            for m in self.received()[before_load:]))
+        kinds = [e.get('kind') for e in self.entries(again)]
+        self.assertIn('prompt', kinds)
+        self.assertEqual(next(e for e in self.entries(again) if e.get('kind') == 'prompt')['text'], first_prompt['text'])
         self.assertTrue(any(e.get('kind') == 'notice' and 'Reopened' in (e.get('text') or '')
                             for e in self.entries(again)))
+        self.assertFalse(any(e.get('kind') == 'reply' and 'Loaded prior' in (e.get('text') or '')
+                             for e in self.entries(again)))
+        # The conversation continues: a new prompt uses the loaded session id and gets a reply.
+        again.send('Continue please')
+        self.wait_state(again, 'waiting')
+        self.assertTrue(any(m.get('method') == 'session/prompt' and m['params'].get('sessionId') == acp_id
+                            and any(b.get('text') == 'Continue please' for b in m['params'].get('prompt') or [])
+                            for m in self.received()))
+        self.assertTrue(any(e.get('kind') == 'reply' and e.get('text') == 'Hello there'
+                            for e in self.entries(again)))
+        hosted.stop(sid)
+
+    def test_a_failed_reopen_keeps_the_session_reopenable(self):
+        session = self.start()
+        self.wait_state(session, 'waiting')
+        sid, acp_id = session.id, session.acp_session
+        hosted.stop(sid)
+        self.wait_state(session, 'ended')
+        sessions._sessions.pop(sid, None)
+        with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}):
+            hosted.reopen(sid)
+            failed = hosted.get(sid)
+            wait_until(lambda: failed.state == 'ended', 5, 'the failed reopen to end')
+        meta = json.loads((self.data / 'hosted' / f'{sid}.json').read_text(encoding='utf-8'))
+        self.assertEqual(meta.get('acp_session'), acp_id)
+        sessions._sessions.pop(sid, None)
+        again = hosted.reopen(sid)
+        self.assertEqual(again['id'], sid)
+        self.wait_state(hosted.get(sid), 'waiting')
+        hosted.stop(sid)
+
+    def test_concurrent_reopen_starts_only_one_process(self):
+        session = self.start()
+        self.wait_state(session, 'waiting')
+        sid = session.id
+        hosted.stop(sid)
+        self.wait_state(session, 'ended')
+        sessions._sessions.pop(sid, None)
+        results, errors = [], []
+
+        def try_reopen():
+            try:
+                results.append(('ok', hosted.reopen(sid)['id']))
+            except Exception as error:  # noqa: BLE001
+                errors.append(str(error))
+
+        first = threading.Thread(target=try_reopen)
+        second = threading.Thread(target=try_reopen)
+        first.start()
+        second.start()
+        first.join()
+        second.join()
+        self.assertEqual(len(results), 1, f'results={results!r} errors={errors!r}')
+        self.assertEqual(results[0], ('ok', sid))
+        self.assertTrue(any('still running' in e for e in errors) or len(errors) == 1)
+        self.wait_state(hosted.get(sid), 'waiting')
         hosted.stop(sid)
 
 

@@ -1,5 +1,5 @@
 """Hosted agent sessions: started by the person from the dashboard, talked to
-there, stopped there (ADRs 0278, 0279, 0281).
+there, stopped there (ADRs 0278, 0281, 0282).
 
 Each session is one ACP server process of its client (``cursor-agent acp``),
 started in the project's folder, inside the project's WSL distribution on a
@@ -21,7 +21,7 @@ marker each one's record names.
 A hosted session has a Live card whose state comes from the stream
 (Working, Waiting for you, Idle); when it ends it appears on History, its
 record is learned as ``conversation/<first 8 of its id>``, and History can
-reopen it with ``session/load`` in a new process (ADR 0279). A message the
+reopen it with ``session/load`` in a new process (ADR 0282). A message the
 person sends while a turn runs waits and goes as the next turn; sent
 "now", it cancels the turn (``session/cancel``) and goes as soon as the
 agent has stopped. A permission request or a question
@@ -160,8 +160,10 @@ class Session:
         self.proc: subprocess.Popen | None = None
         self.identity: str | None = None
         self.conn: acp.Connection | None = None
-        self.acp_session: str | None = None
+        # Keep Cursor's id across a reopen that fails before session/load returns (ADR 0282).
+        self.acp_session: str | None = load_id
         self.load_id = load_id          # Cursor's ACP session id to reopen with session/load
+        self._loading = False           # True while session/load runs: drop its replayed content
         path = folder() / f'{self.id}.jsonl'
         self.record = Record.reopened(path) if load_id and path.is_file() else Record(path)
         self._lock = threading.RLock()
@@ -203,8 +205,14 @@ class Session:
                 'clientCapabilities': {'fs': {'readTextFile': False, 'writeTextFile': False}, 'terminal': False},
                 'clientInfo': {'name': 'imprint', 'title': 'Imprint', 'version': acp.CLIENT_VERSION}}, timeout=START_TIMEOUT)
             if self.load_id:
-                opened = self.conn.request('session/load', {
-                    'sessionId': self.load_id, 'cwd': self.place['cwd'], 'mcpServers': []}, timeout=START_TIMEOUT)
+                # Cursor replays its store as session/update while load runs; Imprint
+                # already has the conversation, so _update drops that content (ADR 0282).
+                self._loading = True
+                try:
+                    opened = self.conn.request('session/load', {
+                        'sessionId': self.load_id, 'cwd': self.place['cwd'], 'mcpServers': []}, timeout=START_TIMEOUT)
+                finally:
+                    self._loading = False
             else:
                 opened = self.conn.request('session/new', {'cwd': self.place['cwd'], 'mcpServers': []},
                                            timeout=START_TIMEOUT)
@@ -215,6 +223,7 @@ class Session:
                 self.conn.request('session/set_mode', {'sessionId': self.acp_session, 'modeId': self.mode},
                                   timeout=MODE_TIMEOUT)
         except Exception as error:  # noqa: BLE001 - whatever it was, the session did not start
+            self._loading = False
             if self.state == 'starting':
                 why = 'it took too long' if isinstance(error, TimeoutError) else str(error) or type(error).__name__
                 action = 'reopen' if self.load_id else 'start'
@@ -425,6 +434,9 @@ class Session:
             return
         update = params.get('update') if isinstance(params.get('update'), dict) else {}
         kind = update.get('sessionUpdate')
+        # Title and mode still apply during session/load; content is already in our record.
+        if self._loading and kind not in ('session_info_update', 'current_mode_update'):
+            return
         if kind == 'agent_message_chunk':
             content = update.get('content') if isinstance(update.get('content'), dict) else {}
             if content.get('type') == 'text':
@@ -518,7 +530,7 @@ class Session:
             self._ledger(ended=False)
 
     def _ledger(self, *, ended: bool) -> None:
-        """Keep History's row for this hosted session (ADR 0279)."""
+        """Keep History's row for this hosted session (ADR 0282)."""
         from .. import agent_activity
         try:
             if ended:
@@ -545,13 +557,14 @@ class Session:
     def meta(self) -> dict:
         return {'id': self.id, 'client': self.client.client, 'project': self.project, 'workspace': self.workspace,
                 'path': self.place.get('path'), 'distro': self.place.get('distro'), 'cwd': self.place.get('cwd'),
-                'model': self.model, 'mode': self.mode, 'title': self.title, 'acp_session': self.acp_session,
+                'model': self.model, 'mode': self.mode, 'title': self.title,
+                'acp_session': self.acp_session or self.load_id,
                 'run_id': self.run_id, 'pid': self.proc.pid if self.proc else None, 'pid_started': self.identity,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail,
                 'active_at': self.active_at, 'hosted': True}
 
     def _stream_state(self, now: float | None = None) -> str:
-        """Working / Waiting for you / Idle from the stream (ADR 0279)."""
+        """Working / Waiting for you / Idle from the stream (ADR 0282)."""
         now = now if now is not None else time.time()
         if self.state == 'starting':
             return 'starting'
@@ -581,7 +594,7 @@ class Session:
             }
 
     def live_card(self, now: float | None = None) -> dict:
-        """A Live agent card for this session (ADR 0279): stream state, Board
+        """A Live agent card for this session (ADR 0282): stream state, Board
         name and held Task when its MCP bridge named itself."""
         from .. import agent_activity, agents_live
         now = now if now is not None else time.time()
@@ -644,7 +657,7 @@ def busy() -> bool:
 
 
 def cards(now: float | None = None) -> list[dict]:
-    """Live cards for every running hosted session (ADR 0279)."""
+    """Live cards for every running hosted session (ADR 0282)."""
     _ensure_idle_watcher()
     return [s.live_card(now) for s in running()]
 
@@ -707,7 +720,7 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
 
 def reopen(session_id: str) -> dict:
     """Start a new process for an ended hosted session and ``session/load``
-    Cursor's ACP session so the conversation continues (ADR 0279)."""
+    Cursor's ACP session so the conversation continues (ADR 0282)."""
     if not session_id.isalnum():
         raise LookupError('No such hosted session on this device')
     with _lock:
@@ -734,6 +747,10 @@ def reopen(session_id: str) -> dict:
                       started_at=meta.get('started_at') if isinstance(meta.get('started_at'), (int, float)) else None,
                       title=meta.get('title') if isinstance(meta.get('title'), str) else None)
     with _lock:
+        # Re-check under the same lock that inserts: two concurrent reopens must not both pass.
+        current = _sessions.get(session_id)
+        if current is not None and current.state != 'ended':
+            raise ValueError('This session is still running')
         cap = limit()
         if len([s for s in _sessions.values() if s.state != 'ended']) >= cap:
             raise Full(f'{cap} hosted session{"s run" if cap != 1 else " runs"} already, the most agents.hosted_max '

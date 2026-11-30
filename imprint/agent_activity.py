@@ -117,7 +117,7 @@ def _connect() -> sqlite3.Connection:
                          ("tokens_out", "INTEGER"), ("totals_at", "REAL")):
         if column not in columns:
             conn.execute(f"ALTER TABLE agent_sessions ADD COLUMN {column} {kind}")
-    # Hosted Cursor sessions (ADR 0279): the session Imprint hosts, and the MCP
+    # Hosted Cursor sessions (ADR 0282): the session Imprint hosts, and the MCP
     # bridge a hosted process started (suppressed on Live so it is not a card).
     for column in ("hosted_id", "hosted_run"):
         if column not in columns:
@@ -153,7 +153,7 @@ def start_session(directory: str | None, workspace: str | None) -> str:
 
     When this process was started by a hosted Cursor session
     (``IMPRINT_HOSTED_SESSION``), the run id is kept so Live can hide this
-    MCP bridge and show the hosted card instead (ADR 0279).
+    MCP bridge and show the hosted card instead (ADR 0282).
     """
     global _session_id
     _session_id = uuid.uuid4().hex
@@ -306,7 +306,7 @@ def end_session() -> None:
 def upsert_hosted(session_id: str, *, pid: int, directory: str | None, workspace: str | None,
                   model: str | None, started_at: float, run_id: str, agent_name: str | None = None,
                   board_session: str | None = None) -> None:
-    """Record or refresh a hosted Cursor session for Live and History (ADR 0279).
+    """Record or refresh a hosted Cursor session for Live and History (ADR 0282).
 
     The row's id is the hosted session id; ``client`` is ``cursor-hosted`` so
     History and filters tell it apart from a terminal Cursor session. Its MCP
@@ -337,7 +337,7 @@ def upsert_hosted(session_id: str, *, pid: int, directory: str | None, workspace
 
 
 def end_hosted(session_id: str, *, ended_at: float | None = None) -> None:
-    """Mark a hosted session finished so History lists it (ADR 0279)."""
+    """Mark a hosted session finished so History lists it (ADR 0282)."""
     at = ended_at if ended_at is not None else time.time()
     _write('UPDATE agent_sessions SET ended_at = ?, last_seen = ? WHERE id = ? AND ended_at IS NULL',
            (at, at, session_id))
@@ -430,7 +430,7 @@ def _filters(client: str | None, query: str | None, project: str | None = None, 
     (no call, no agent name, under :data:`BRIEF_SECONDS`)."""
     sql, params = "", []
     if substantial:
-        # Hosted Cursor sessions are never brief empty MCP probes (ADR 0279).
+        # Hosted Cursor sessions are never brief empty MCP probes (ADR 0282).
         sql += (" AND (EXISTS (SELECT 1 FROM agent_calls c WHERE c.session_id = s.id)"
                 " OR s.agent_name IS NOT NULL OR s.hosted_id IS NOT NULL OR s.last_seen - s.started_at >= ?)")
         params.append(BRIEF_SECONDS)
@@ -472,7 +472,7 @@ def page_sessions(limit: int = 50, before: str | None = None, *, client: str | N
     conn = _connect()
     # A session that just started has called nothing yet: running ones show whatever they hold.
     open_where, open_params = _filters(client, query, project, agent)
-    # MCP bridges of hosted Cursor sessions are not History rows of their own (ADR 0279).
+    # MCP bridges of hosted Cursor sessions are not History rows of their own (ADR 0282).
     bridge = " AND (s.hosted_run IS NULL OR s.hosted_id IS NOT NULL)"
     open_rows = conn.execute(
         f"SELECT {_SESSION_COLUMNS} FROM agent_sessions s WHERE s.ended_at IS NULL{bridge}{open_where}"

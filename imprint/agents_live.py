@@ -540,7 +540,7 @@ def _today(now: float, *, earliest: float | None = None) -> tuple[float, list[di
     newest: dict[str, dict] = {}
     for session in agent_activity.connected_sessions(seen_since=matching_since - ROUNDING):
         # Hosted Cursor's MCP bridge and its History row are not Live cards of
-        # their own: the hosted session's stream card is (ADR 0279).
+        # their own: the hosted session's stream card is (ADR 0282).
         if session.get('hosted_run') or session.get('hosted_id') or session.get('client') == 'cursor-hosted':
             continue
         if not session['connected']:
@@ -649,7 +649,7 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
             'prompts': [_prompt_view(p) for p in own],
         })
     # Hosted Cursor sessions: Live cards from Imprint's stream record, not from
-    # transcript matching (ADR 0279). Their MCP bridges were left out above.
+    # transcript matching (ADR 0282). Their MCP bridges were left out above.
     try:
         from . import hosted
         agents.extend(hosted.cards(now))
@@ -828,7 +828,7 @@ def _hosted_meta(session_id: str) -> dict | None:
 
 
 def _hosted_reopenable(session_id: str) -> bool:
-    """Whether History can reopen this ended hosted session (ADR 0279)."""
+    """Whether History can reopen this ended hosted session (ADR 0282)."""
     meta = _hosted_meta(session_id)
     return bool(meta and meta.get('ended_at') and isinstance(meta.get('acp_session'), str) and meta.get('acp_session'))
 

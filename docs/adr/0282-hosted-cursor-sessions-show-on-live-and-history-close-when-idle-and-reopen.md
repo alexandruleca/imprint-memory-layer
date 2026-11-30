@@ -1,5 +1,5 @@
 ---
-title: ADR 0279 — Hosted Cursor sessions show on Live and History, close when idle, and reopen
+title: ADR 0282 — Hosted Cursor sessions show on Live and History, close when idle, and reopen
 description: A hosted Cursor session has a Live card from Imprint's stream record (not transcript matching), appears on History when it ends and opens in the panel from that record, is learned as conversation/<first 8 of its id>, closes after two hours with no turn, and reopens from History via session/load in a new process.
 ---
 

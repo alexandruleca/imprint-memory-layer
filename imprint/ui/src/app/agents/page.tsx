@@ -424,6 +424,7 @@ function SessionRow({ session: s, group, now, onOpen, onRead, onReopened }: {
   session: AgentSession; group?: string; now: Date; onOpen: () => void; onRead: () => void;
   onReopened?: (id: string) => void;
 }) {
+  const [reopening, setReopening] = useState(false);
   const name = clientName(s.client);
   const folder = folderName(s.directory) || s.project || "Hosted session";
   const errors = s.errors > 0 ? `, ${plural(s.errors, "error")}` : "";
@@ -460,16 +461,20 @@ function SessionRow({ session: s, group, now, onOpen, onRead, onReopened }: {
               </button>
             )}
             {hosted && s.reopenable && !s.connected && (
-              <button type="button" data-testid={`reopen-hosted-${s.id}`} onClick={async (e) => {
+              <button type="button" data-testid={`reopen-hosted-${s.id}`} disabled={reopening} onClick={async (e) => {
                 e.stopPropagation();
+                if (reopening) return;
+                setReopening(true);
                 try {
                   const { session } = await reopenHosted(s.id);
                   onReopened?.(session.id);
                 } catch (err) {
                   toast.error("Not reopened", { description: err instanceof Error ? err.message : String(err) });
+                } finally {
+                  setReopening(false);
                 }
-              }} className="rounded underline decoration-muted-foreground/40 underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
-                Reopen
+              }} className="rounded underline decoration-muted-foreground/40 underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50">
+                {reopening ? "Reopening…" : "Reopen"}
               </button>
             )}
           </span>
