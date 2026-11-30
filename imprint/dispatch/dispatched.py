@@ -187,6 +187,37 @@ def assumption_lines(state: dict) -> list[str]:
             f"- Assumption: {_line(assumed['answer']['text'])}"]
 
 
+def landability_lines(worktree: dict, handoff: dict | None = None) -> list[str]:
+    """What Imprint already knows about whether the Task branch can land alone:
+    Landing 4's checkpoint flags (not pushed, stacked) and whether the base
+    merge was clean. Each named problem is a finding that sends the Task back."""
+    if worktree.get('scratch'):
+        return []
+    lines = []
+    last = (handoff or {}).get('last_checkpoint') or {}
+    if last.get('pushed') is False:
+        branch = _line(last.get('branch') or worktree.get('branch') or 'the Task branch')
+        lines.append(f'- Landability: not pushed — push {branch} so others and Deploy can see it. '
+                     "An interactive worker's unpushed checkpoint is a finding that sends the Task back.")
+    stacked = last.get('stacked_on') or ()
+    if stacked:
+        named = ', '.join(_line(t) for t in stacked)
+        lines.append(f'- Landability: stacked on {named} — the branch carries another Task\'s commits '
+                     'that are not on the base. That is a finding that sends the Task back.')
+    if worktree.get('merge_pending') and not worktree.get('catch_up'):
+        lines.append('- Landability: base merge unclean — Imprint could not take the base in cleanly '
+                     '(conflicts remain). That is a finding once settled, or return the Task to Ready '
+                     'if the base still needs to be merged.')
+    elif worktree.get('merge_deferred') and not worktree.get('catch_up'):
+        lines.append('- Landability: base merge unclean — uncommitted work deferred merging the base. '
+                     'Return this Task to Ready so a worker can preserve the edits and take in the base.')
+    elif not any(worktree.get(key) for key in ('merge_pending', 'merge_deferred', 'catch_up', 'handoff_pending')):
+        lines.append(f"- Landability: base merge clean — Imprint took {worktree['base']} at "
+                     f"{worktree['base_commit']} into the Task branch without conflict "
+                     '(or it was already there).')
+    return lines
+
+
 def asked_in_run(run: dict, state: dict) -> bool:
     """Whether this run's session ended waiting on a Question it asked (ADR
     0256): it stopped for the person, which is not a failure."""
@@ -194,6 +225,33 @@ def asked_in_run(run: dict, state: dict) -> bool:
     if not asked or asked['at'] < run['started_at']:
         return False
     return (asked.get('by') or {}).get('session') in _our_sessions(run['task'], run['id'], run['workspace'])
+
+
+def linked_blocker_in_run(run: dict, state: dict) -> str | None:
+    """The public id of an open Blocker this run's session linked during the
+    run, or None. Linking a missing Blocker and ending is a stop, not a
+    failure (ADR 0284): only this session's link counts, and only while the
+    Blocker is still open."""
+    open_ids = list(state.get('open_blockers') or [])
+    if not open_ids:
+        return None
+    try:
+        history = tasks.history(run['task'], workspace=run['workspace'])
+    except LookupError:
+        return None
+    ours = _our_sessions(run['task'], run['id'], run['workspace'])
+    from ..tasks.store import _reading, _uid
+    with _reading(run['workspace']) as conn:
+        open_by_uid = {_uid(conn, blocker): blocker for blocker in open_ids}
+    for event in history:
+        if event['recorded_at'] < run['started_at']:
+            continue
+        if event['kind'] != 'linked' or event.get('session') not in ours:
+            continue
+        for uid in event['data'].get('add_blockers') or []:
+            if uid in open_by_uid:
+                return open_by_uid[uid]
+    return None
 
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
@@ -250,6 +308,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         f'- Your claim token: {token}',
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
+        *(landability_lines(worktree, handoff) if role == 'review' else []),
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
         *(['- Your role: shepherd. Follow the "Shepherding" part of the instructions below, and end your last '
            'message with its verdict line.'] if role == 'shepherd' else []),
@@ -839,6 +898,9 @@ class Session:
         if verdict == claimcheck.RELEASED:
             if _released_at_persons_word(self.run):
                 return "released its claim at the person's word and was stopped", True
+            blocker = linked_blocker_in_run(self.run, state)
+            if blocker:
+                return f'linked {blocker} as a Blocker and was stopped', True
             return 'released its claim without finishing and was stopped', False
         if verdict == claimcheck.ENDED:
             return f'was stopped: {who}', True
@@ -1088,6 +1150,9 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             stopped, reason = True, "released its claim at the person's word"
         elif not stopped and not reason and run['role'] == 'work' and asked_in_run(run, state):
             stopped, reason = True, 'asked the person a Question, and its Task waits for the answer'
+        elif not stopped and not reason and run['role'] == 'work' and (
+                blocker := linked_blocker_in_run(run, state)):
+            stopped, reason = True, f'linked {blocker} as a Blocker; the Task waits for it'
         outcome = 'stopped' if stopped else 'failed'
         detail = reason or (f'ended (exit code {exit_code}) without moving the Task to Review'
                             if run['role'] == 'work' else f'ended (exit code {exit_code}) without deciding the review')

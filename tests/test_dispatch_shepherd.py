@@ -70,6 +70,23 @@ class MergeTests(DeployCase):
         with patch.object(prs, 'pull_request', return_value=PR):
             self.assertEqual(deploy.candidates('default', pull_requests=True), [])  # deployed: not again
 
+    def test_an_approved_pull_request_waits_for_its_blockers_to_land(self):
+        work = self.worked()
+        blocker = tasks.create('Prerequisite', project='shop', status='ready', acceptance=['ok'])['id']
+        tasks.link(self.task, add_blockers=[blocker], actor=tasks.USER)
+        with patch.object(prs, 'pull_request', return_value=PR) as asked:
+            self.assertEqual(deploy.candidates('default', pull_requests=True), [])
+            self.assertIsNone(self.dispatcher.deploy())
+            asked.assert_not_called()  # a Task that waits asks GitHub nothing
+            [waiting] = deploy.lined_up('default', pull_requests=True)[1]
+            self.assertEqual((waiting['id'], waiting['via']), (self.task, 'pr'))
+            self.assertEqual(waiting['waits'], f'waits for {blocker} to land')
+            self.assertEqual(tasks.get(self.task)['status'], 'review')
+            tasks.move(blocker, 'done', actor=tasks.USER)  # no commit of its own here: landed
+            self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
+        self.assertEqual(tasks.get(self.task)['status'], 'done')
+        self.assertEqual(_out('--git-dir', str(self.bare), 'merge-base', '--is-ancestor', work['commit'], 'dev'), '')
+
     def test_an_unapproved_or_draft_pull_request_is_not_merged(self):
         self.worked()
         for pr in ({**PR, 'reviewDecision': 'REVIEW_REQUIRED'}, {**PR, 'isDraft': True}, None):
