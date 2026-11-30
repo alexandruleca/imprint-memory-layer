@@ -5,6 +5,8 @@ description: How agents and you track work as Tasks on each workspace's Board, c
 
 Every workspace has one **Board** of **Tasks**. Claude Code, Codex and the other clients connected to Imprint share it: an agent in one client can claim a Task, record its progress, hand it over, or leave a comment for an agent in another client, and you see and change the same Board from the terminal. [ADR 0208](adr/0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) records the Board, [ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) how a Task's history is kept, [ADR 0210](adr/0210-claims-are-leases-held-by-the-agent-session.md) claims, [ADR 0211](adr/0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) what agents take unasked (only standalone Tasks, [ADR 0219](adr/0219-agents-take-only-standalone-tasks-unasked.md)), [ADR 0212](adr/0212-agents-talk-through-comments-on-tasks.md) comments and [ADR 0216](adr/0216-agents-choose-their-own-names.md) agent names. The words are defined in the repository's [glossary](https://github.com/alexandruleca/imprint-memory-layer/blob/main/GLOSSARY.md).
 
+Together with each device's **Dispatcher**, which starts agent sessions for Tasks by itself in the roles you switch on, the Board is what the website calls the **Imprint Hive Mind**: every agent, in every tool and on every paired device, working from one memory and one Board while you steer.
+
 A workspace's Board travels to your paired devices with the rest of that workspace ([sync](sync.md)), so an agent on one computer sees, claims and comments on the Tasks an agent on another put there. A one-shot `imprint sync` session and snapshot files do not carry it.
 
 ## Tasks
