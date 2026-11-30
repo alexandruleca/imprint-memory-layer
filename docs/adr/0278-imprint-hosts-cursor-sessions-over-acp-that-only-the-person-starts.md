@@ -3,9 +3,10 @@ title: ADR 0278 — Imprint hosts Cursor sessions over ACP that only the person 
 description: The person starts a Cursor CLI session from the Agents page; Imprint runs one cursor-agent acp process for it in the project's folder, in a process group of its own, acts as its ACP client, keeps its own redacted record of the conversation for the panel, and has the person answer its permission requests there; the session has no sandbox, belongs to the dashboard server, ends with Stop or the server, and no MCP tool can start one.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-30
 - Amends: [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) — where the panel reads: a hosted session's conversation comes from the record Imprint keeps of it, not from a transcript read only while the panel is open
+- Amended by: [ADR 0281](0281-a-hosted-sessions-requests-and-questions-wait-in-the-prompt-store-with-cursors-own-choices.md) — its permission requests and questions wait in ADR 0249's prompt store, shown and answered wherever prompts are, with Allow always and `cursor/ask_question` answered instead of refused
 - Related: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (the Dispatcher's runners, whose Cursor lookup and refused flags this reuses), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (only the person starts sessions), [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) (Dispatched Cursor CLI, in its sandbox), [ADR 0145](0145-a-request-runs-until-it-is-answered-or-explicitly-stopped.md) (requests belong to the API, not the connection), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) (Claude Code's prompts answered from the dashboard), [ADR 0264](0264-cursors-imprint-entry-forwards-the-sessions-workspace-and-dispatcher-run.md) (an unexpanded `${env:…}` value counts as unset), [ADR 0276](0276-the-conversation-panel-reads-cursor-cli-sessions-without-tool-results-or-seen-marks.md) (the panel's Cursor CLI reading), Task T-z9c79, design T-pwc9q, Feature T-ner81
 
 ## Context
