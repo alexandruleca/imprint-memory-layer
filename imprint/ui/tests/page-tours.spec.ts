@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { PAGES } from '../src/lib/pages';
 import { TOURS, WELCOME, stepsIn } from '../src/lib/tours';
+import { mockCatalog } from './command-catalog';
 import { base } from './ui-fixtures';
 
 // Every page has a short tutorial (ADR 0183), and every step that is not
@@ -29,12 +30,35 @@ for (const mode of ['simple', 'advanced'] as const) {
     test(`${mode}: the steps of ${tour.id} point at controls of the page`, async ({ page }) => {
       await base(page, { mode, tutorials: false });
       // Empty, well-formed answers where a page reads fields of its answer.
+      // The catch-all `{}` from base() makes /topics throw on data.topics.length
+      // and /sources on scope.exclusions.length; without these the header vanishes
+      // once the answer renders, so the check races the crash (T-ps0dz). The
+      // stricter settle below also needs well-formed answers for pages that
+      // stay on their loading skeleton when `{}` never becomes list data.
       await page.route('**/api/schedule**', route => route.fulfill({ json: { entries: [], total: 0, next: null } }));
       await page.route('**/api/core', route => route.fulfill({ json: { memories: [], budget: 3000, used: 0, kinds: ['preference'], max_text: 500 } }));
       await page.route('**/api/graph?**', route => route.fulfill({ json: { scope: 'root', center: '', nodes: [], edges: [] } }));
       await page.route('**/api/agents?**', route => route.fulfill({ json: { running: [], sessions: [], next: null, total: 0, clients: [] } }));
       await page.route('**/api/recordings', route => route.fulfill({ json: { recordings: [], default_project: '' } }));
+      await page.route('**/api/topics?**', route => route.fulfill({
+        json: { topics: [], total: 0, matched: 0, topic_count: 0, offset: 0, limit: 50, sort: 'count' },
+      }));
+      await page.route('**/api/workspace/roots?**', route => route.fulfill({
+        json: { workspace: 'default', roots: [], exclusions: [] },
+      }));
+      await page.route('**/api/chat/sessions', route => route.fulfill({ json: { sessions: [] } }));
+      await page.route('**/api/organize', route => route.fulfill({
+        json: { workspace: 'default', proposals: [], profiles: [], last_run: null },
+      }));
+      await page.route('**/api/queue**', route => route.fulfill({ json: { active: null, queued: [], recent: [] } }));
+      await mockCatalog(page);
+      const pageErrors: string[] = [];
+      page.on('pageerror', error => pageErrors.push(error.message));
       await page.goto(`${tour.page}/`.replace('//', '/'));
+      // Wait until the first data answers have rendered (skeletons gone). A page
+      // that throws on its answer fails here via pageerror, every run.
+      await expect(page.locator('[data-slot="skeleton"]')).toHaveCount(0);
+      expect(pageErrors, pageErrors.join('\n') || 'uncaught page error').toEqual([]);
       for (const step of stepsIn(tour, mode === 'simple')) {
         if (!step.target || step.optional) continue;
         await expect(page.locator(`[data-tour="${step.target}"]`).first(), `${step.title}: ${step.target}`).toBeVisible();
