@@ -185,6 +185,25 @@ test('the Board shows five one-line entries and its See all opens the tab', asyn
   await expect(page.locator('[data-tour="home-needs-you"]').getByRole('list', { name: 'What needs you' })).toHaveCount(0);
 });
 
+test('a list that cannot be read says why on Home and the tab, and Retry reads it again', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockNeedsYou(page);
+  let failing = true;
+  await page.route('**/api/tasks/needs-you', route => failing
+    ? route.fulfill({ status: 500, json: { error: 'The Board could not be read' } })
+    : route.fulfill({ json: { workspace: 'default', rows: rows() } }));
+  await page.goto('/');
+  const card = page.locator('[data-tour="home-needs-you"]');
+  await expect(card.getByRole('alert')).toContainText('Needs you could not be loaded. The Board could not be read');
+  await page.goto('/agents/#needs-you');
+  const alert = page.getByRole('alert').filter({ hasText: 'Needs you could not be loaded.' });
+  await expect(alert).toContainText('The Board could not be read');
+  failing = false;
+  await alert.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('list', { name: 'What needs you' }).locator(':scope > li')).toHaveCount(10);
+  await expect(alert).toHaveCount(0);
+});
+
 test('the simple dashboard lists the Needs-you tab too', async ({ page }) => {
   await base(page, { mode: 'simple', tutorials: false });
   await mockNeedsYou(page, []);
