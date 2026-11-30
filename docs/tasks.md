@@ -99,7 +99,7 @@ The Agents page's **Board** tab (`/agents/#board`), called **Tasks** in the simp
 
 ## Questions
 
-An agent that needs your choice blocks its Task with a **Question** instead of free text: the question, two to four options, the one it recommends, and a category ([ADR 0256](adr/0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md)). Needs you shows it with its options: tap one or write your own answer. Your answer unblocks the Task and reaches the next agent that takes it as your comment, in its Dispatched prompt or when it claims the Task. A Dispatched session that ends its run on its own Question stopped for you; it did not fail.
+An agent that needs your choice blocks its Task with a **Question** instead of free text: the question, two to four options, the one it recommends, and a category ([ADR 0256](adr/0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md)). Needs you shows it with its options: tap one or write your own answer. Your answer unblocks the Task and reaches the next agent that takes it as your comment, in its Dispatched prompt or when it claims the Task. A Dispatched session that ends its run on its own Question stopped for you; it did not fail. A Dispatched session that links a missing Blocker and ends also stopped; it did not fail, and the Task is offered again once that Blocker is Done and its work has reached the base ([ADR 0279](adr/0279-a-dispatched-session-that-links-a-missing-blocker-and-stops-is-not-a-failure.md)).
 
 The category decides what happens when you do not answer:
 

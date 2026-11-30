@@ -196,6 +196,33 @@ def asked_in_run(run: dict, state: dict) -> bool:
     return (asked.get('by') or {}).get('session') in _our_sessions(run['task'], run['id'], run['workspace'])
 
 
+def linked_blocker_in_run(run: dict, state: dict) -> str | None:
+    """The public id of an open Blocker this run's session linked during the
+    run, or None. Linking a missing Blocker and ending is a stop, not a
+    failure (ADR 0279): only this session's link counts, and only while the
+    Blocker is still open."""
+    open_ids = list(state.get('open_blockers') or [])
+    if not open_ids:
+        return None
+    try:
+        history = tasks.history(run['task'], workspace=run['workspace'])
+    except LookupError:
+        return None
+    ours = _our_sessions(run['task'], run['id'], run['workspace'])
+    from ..tasks.store import _reading, _uid
+    with _reading(run['workspace']) as conn:
+        open_by_uid = {_uid(conn, blocker): blocker for blocker in open_ids}
+    for event in history:
+        if event['recorded_at'] < run['started_at']:
+            continue
+        if event['kind'] != 'linked' or event.get('session') not in ours:
+            continue
+        for uid in event['data'].get('add_blockers') or []:
+            if uid in open_by_uid:
+                return open_by_uid[uid]
+    return None
+
+
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
            note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = ()) -> str:
     """The Dispatched session's prompt: the Task, where to work, the claim
@@ -811,6 +838,9 @@ class Session:
         if verdict == claimcheck.RELEASED:
             if _released_at_persons_word(self.run):
                 return "released its claim at the person's word and was stopped", True
+            blocker = linked_blocker_in_run(self.run, state)
+            if blocker:
+                return f'linked {blocker} as a Blocker and was stopped', True
             return 'released its claim without finishing and was stopped', False
         if verdict == claimcheck.ENDED:
             return f'was stopped: {who}', True
@@ -1060,6 +1090,9 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             stopped, reason = True, "released its claim at the person's word"
         elif not stopped and not reason and run['role'] == 'work' and asked_in_run(run, state):
             stopped, reason = True, 'asked the person a Question, and its Task waits for the answer'
+        elif not stopped and not reason and run['role'] == 'work' and (
+                blocker := linked_blocker_in_run(run, state)):
+            stopped, reason = True, f'linked {blocker} as a Blocker; the Task waits for it'
         outcome = 'stopped' if stopped else 'failed'
         detail = reason or (f'ended (exit code {exit_code}) without moving the Task to Review'
                             if run['role'] == 'work' else f'ended (exit code {exit_code}) without deciding the review')
