@@ -1,9 +1,10 @@
 """New Task branches start from the project's main branch, never a Task's own (ADR 0268)."""
 
 import time
+from unittest.mock import patch
 
 from imprint import tasks
-from imprint.dispatch import dispatched, folders, guards, setup
+from imprint.dispatch import dispatched, folders, git, guards, setup
 
 from test_dispatch_run import DispatchCase, _git
 
@@ -77,8 +78,20 @@ class RecordedBaseTests(BaseCase):
 
     def test_a_device_records_the_projects_mainline_not_the_task_branch_it_has_out(self):
         _git(self.repo, 'remote', 'add', 'origin', 'git@github.com:alex/shop.git')
+        # The remote's default as a clone or fetch left it here, so nothing asks GitHub: main, not a branch here.
+        _git(self.repo, 'update-ref', 'refs/remotes/origin/main', 'dev')
+        _git(self.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main')
         self.checkout('-b', 'task/26akv-billing-self-service')
-        self.assertTrue(setup.record('default', 'shop', folders.resolve('shop', 'default')))
+        asked, real = [], git.result
+
+        def offline(path, *args, **options):
+            if options.get('network') or 'ls-remote' in args:
+                asked.append(args)
+                return 128, '', 'fatal: this test reaches no network'
+            return real(path, *args, **options)
+        with patch.object(git, 'result', side_effect=offline):
+            self.assertTrue(setup.record('default', 'shop', folders.resolve('shop', 'default')))
+        self.assertEqual(asked, [])
         self.assertEqual(tasks.project_source('shop')['base'], 'dev')
 
 
