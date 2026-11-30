@@ -3,14 +3,15 @@
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Bot, ChevronDown, CircleHelp, Clock, Eye, Hand, MessageSquare, UserRound, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, CircleAlert, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, MessagesSquare, RotateCw, UserRound, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Timestamp } from "@/components/timestamp";
 import { useNow } from "@/components/home/activity";
-import { dismissNeedsYou, dismissNeedsYouRows, getNeedsYou, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
+import { dismissNeedsYou, dismissNeedsYouRows, getNeedsYou, readyForPickup, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
 import { PromptAnswer } from "@/components/agents/prompt-answer";
+import { QuestionAnswer } from "@/components/agents/question-answer";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
@@ -35,11 +36,14 @@ type Kind = NeedsYouRow["kind"];
 /** Each reason: its icon, what one row of it is, and the filter's name for them, in the order the filters show. */
 export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: string }> = {
   answer: { icon: CircleHelp, label: "Waiting for your answer", plural: "Answers" },
+  question: { icon: MessagesSquare, label: "Question for you", plural: "Questions" },
   comment: { icon: MessageSquare, label: "Comment for you", plural: "Comments" },
   assigned: { icon: UserRound, label: "Assigned to you", plural: "Assigned" },
   review: { icon: Eye, label: "To review", plural: "To review" },
   fed: { icon: Hand, label: "Waiting for your move", plural: "Your move" },
   stale: { icon: Clock, label: "Stale", plural: "Stale" },
+  blocker: { icon: Hand, label: "Waiting for a blocker to land", plural: "Blockers" },
+  merge: { icon: GitMerge, label: "Ready to merge", plural: "To merge" },
   dispatcher: { icon: Bot, label: "Dispatcher", plural: "Dispatcher" },
 };
 export const KIND_ORDER = Object.keys(KINDS) as Kind[];
@@ -68,8 +72,16 @@ export function groupNeedsYou(rows: NeedsYouRow[]): NeedsYouEntry[] {
       kinds: KIND_ORDER.filter((k) => sorted.some((r) => r.kind === k)),
     };
   });
-  const blocked = (e: NeedsYouEntry) => (e.kinds.includes("answer") ? 0 : 1);
+  // An agent waiting for an answer is blocked now; a Task's Question holds its work (ADR 0256).
+  const blocked = (e: NeedsYouEntry) => (e.kinds.includes("answer") ? 0 : e.kinds.includes("question") ? 1 : 2);
   return entries.sort((a, b) => blocked(a) - blocked(b) || (b.since ?? 0) - (a.since ?? 0));
+}
+
+/** The reasons Ready for pickup ends (ADR 0266); a Task in Review that no device reviews still waits. */
+const PICKUP_CLEARS: Kind[] = ["comment", "assigned", "fed", "stale"];
+/** Whether an entry can be handed back to agents from the list: a Task of the workspace on show, waiting for a reason pickup ends. */
+export function canPickUp(entry: NeedsYouEntry, here: string | null): boolean {
+  return !!entry.task && (!here || entry.workspace === here) && entry.kinds.some((k) => PICKUP_CLEARS.includes(k));
 }
 
 /** Open a Task where the person works on it: the desktop app's Agents window, else the Board on this page. */
@@ -89,7 +101,9 @@ export function useOpenTask() {
  * entry or many through one call per workspace (ADR 0248).
  */
 export function useNeedsYou() {
-  const list = useCached<NeedsYouList>("tasks-needs-you", () => getNeedsYou(), { refreshInterval: 15_000, persist: false });
+  // A failed or slow answer is tried again at the list's own pace, not every few seconds.
+  const list = useCached<NeedsYouList>("tasks-needs-you", () => getNeedsYou(),
+    { refreshInterval: 15_000, retryMs: 15_000, persist: false });
   const [gone, setGone] = useState<Set<string>>(new Set());
   // An older API answers without the list: nothing to show.
   const ready = !!list.data && Array.isArray(list.data.rows);
@@ -111,7 +125,47 @@ export function useNeedsYou() {
     }
   }
 
-  return { ready, rows, entries: groupNeedsYou(rows), here: list.data?.workspace ?? null, dismiss, refresh: list.refresh };
+  /** Ready for pickup (ADR 0266): the Task goes back to agents, and what it waited for the person for ends. */
+  async function pickup(entry: NeedsYouEntry) {
+    if (!entry.task) return;
+    const ids = entry.rows.filter((row) => PICKUP_CLEARS.includes(row.kind)).map((row) => row.id);
+    setGone((before) => new Set([...before, ...ids]));
+    try {
+      const { task } = await readyForPickup(entry.task);
+      toast.success(`${task.id} is ready for pickup`, {
+        description: task.status === "review" ? "It stays in Review for an agent to review." : "Agents can take it again.",
+      });
+      void list.refresh();
+    } catch (e) {
+      setGone((before) => { const after = new Set(before); ids.forEach((id) => after.delete(id)); return after; });
+      toast.error("Not handed back", { description: e instanceof Error ? e.message : String(e) });
+    }
+  }
+
+  return {
+    ready, rows, entries: groupNeedsYou(rows), here: list.data?.workspace ?? null, dismiss, pickup, refresh: list.refresh,
+    // Why there is nothing to show yet, and whether a new request is on its way.
+    error: ready ? undefined : list.error, retrying: list.loading,
+  };
+}
+
+/** The list could not be read: what went wrong, and a way to try again now. */
+export function NeedsYouError({ error, retrying, onRetry, className }: {
+  error: Error; retrying: boolean; onRetry: () => void; className?: string;
+}) {
+  return (
+    <div role="alert" className={cn("flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm", className)}>
+      <CircleAlert aria-hidden className="size-4 shrink-0 text-destructive" />
+      <span className="min-w-0 flex-1">
+        <span className="font-medium">Needs you could not be loaded.</span>{" "}
+        <span className="text-muted-foreground">{error.message}</span>
+      </span>
+      <Button variant="outline" size="xs" disabled={retrying} onClick={onRetry}>
+        <RotateCw aria-hidden className={cn("size-3", retrying && "animate-spin")} />
+        {retrying ? "Retrying" : "Retry"}
+      </Button>
+    </div>
+  );
 }
 
 /** How many entries hold each reason, for the filters and the preview's summary. */
@@ -119,12 +173,14 @@ export function kindCounts(entries: NeedsYouEntry[]): { kind: Kind; count: numbe
   return KIND_ORDER.map((kind) => ({ kind, count: entries.filter((e) => e.kinds.includes(kind)).length })).filter((k) => k.count > 0);
 }
 
-/** One entry: its Task, its newest reason, the others behind "+N more", and one dismissal for all of them. */
-export function NeedsYouItem({ entry, here, now, showProject, dense = false, onOpen, onDismiss, onAnswered }: {
+/** One entry: its Task, its newest reason, the others behind "+N more", one dismissal for all of them, and Ready for pickup. */
+export function NeedsYouItem({ entry, here, now, showProject, dense = false, onOpen, onDismiss, onPickup, onAnswered }: {
   entry: NeedsYouEntry; here: string | null; now: Date; showProject: boolean;
   /** One line, its reason cut short after the title: the previews on Home and the Board. */
   dense?: boolean;
   onOpen: (task: string | null) => void; onDismiss: (rows: NeedsYouRow[]) => void;
+  /** Hand the Task back to agents (ADR 0266); without it the entry offers no pickup. */
+  onPickup?: (entry: NeedsYouEntry) => void;
   /** After a prompt is answered here (ADR 0249). */
   onAnswered?: () => void;
 }) {
@@ -136,6 +192,8 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
   const count = entry.rows.length;
   // An agent's prompt is answered in the entry itself, in the previews too: it blocks the agent (ADR 0249).
   const prompt = entry.rows.find((row) => row.prompt)?.prompt;
+  // A Task's Question is answered in the entry too, so its work can go on (ADR 0256).
+  const question = entry.rows.find((row) => row.question);
   return (
     <li className={cn("flex items-start gap-2.5 px-3 text-sm", dense ? "py-1.5" : "py-2.5")} data-entry={entry.task ?? first.id}>
       <Icon aria-label={kind.label} className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground", first.kind === "answer" && "text-rose-600 dark:text-rose-400")} />
@@ -159,7 +217,21 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
           {dense && <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground" title={first.reason}>{first.reason}</span>}
         </div>
         {!dense && <p className="line-clamp-2 text-xs break-words text-muted-foreground">{first.reason}</p>}
+        {entry.rows.some((row) => row.links?.length) && (
+          <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs">
+            {entry.rows.flatMap((row) => row.links ?? []).map((link) => (
+              <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded text-primary underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50">
+                <ExternalLink aria-hidden className="size-3" />{link.label}
+              </a>
+            ))}
+          </p>
+        )}
         {prompt && !elsewhere && <PromptAnswer key={prompt.id} prompt={prompt} onAnswered={onAnswered} className="mt-2" />}
+        {question?.question && question.task && !elsewhere && (
+          <QuestionAnswer key={question.question.id} task={question.task} workspace={question.workspace} question={question.question}
+            now={now} onAnswered={onAnswered} className="mt-2" />
+        )}
         {rest.length > 0 && (
           <>
             <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
@@ -188,6 +260,12 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
         )}
       </div>
       {entry.since !== null && <Timestamp seconds={entry.since} now={now} className="mt-0.5 shrink-0 text-xs text-muted-foreground tabular-nums" />}
+      {onPickup && canPickUp(entry, here) && (
+        <Button variant="ghost" size="icon-xs" aria-label={`Ready for pickup: ${entry.title}`}
+          title="Ready for pickup: hand it back to agents and clear what it waits on you for" onClick={() => onPickup(entry)}>
+          <Forward aria-hidden />
+        </Button>
+      )}
       <Button variant="ghost" size="icon-xs" aria-label={count > 1 ? `Dismiss all ${count}: ${entry.title}` : `Dismiss: ${entry.title}`}
         title={count > 1 ? `Dismiss all ${count}` : "Dismiss"} onClick={() => onDismiss(entry.rows)}>
         <X aria-hidden />
@@ -202,7 +280,7 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
  * the Agents page's Needs-you tab. Each entry is one Task's reasons: comments
  * written to the person, tasks assigned to them or waiting for their review
  * or move, stale work left elsewhere, a Dispatcher that switched itself off,
- * and agents waiting for an answer. An entry leaves when its reasons end,
+ * agents waiting for an answer, and Questions agents asked on Tasks (ADR 0256). An entry leaves when its reasons end,
  * or when the person dismisses it.
  */
 export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit = 5 }: {
@@ -216,7 +294,7 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
   /** How many entries show here. */
   limit?: number;
 }) {
-  const { ready, entries, here, dismiss, refresh } = useNeedsYou();
+  const { ready, entries, here, dismiss, pickup, refresh, error, retrying } = useNeedsYou();
   const navigate = useOpenTask();
   const router = useRouter();
   const openTask = (id: string | null) => (id && onOpen ? onOpen(id) : navigate(id));
@@ -224,7 +302,15 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
     : router.push(`/agents/${kind ? `?needs=${kind}` : ""}#needs-you`));
   const now = new Date(useNow(30_000));
   const folded = useSyncExternalStore(subscribeFolded, () => foldable && readFolded(), () => false);
-  if (!ready) return null;
+  if (!ready) {
+    if (!error) return null;
+    return (
+      <Card className={cn("gap-3", className)} size="sm" data-tour="home-needs-you" aria-labelledby="needs-you-title">
+        <CardHeader><CardTitle className="text-sm"><h2 id="needs-you-title">Needs you</h2></CardTitle></CardHeader>
+        <CardContent><NeedsYouError error={error} retrying={retrying} onRetry={() => void refresh()} /></CardContent>
+      </Card>
+    );
+  }
   const shown = entries.slice(0, limit);
   const counts = kindCounts(entries);
   const projects = new Set(entries.map((e) => e.project).filter(Boolean));
@@ -274,7 +360,8 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
             <ul className="divide-y divide-border overflow-hidden rounded-lg border bg-card" aria-label="What needs you">
               {shown.map((entry) => (
                 <NeedsYouItem key={entry.key} entry={entry} here={here} now={now} showProject={projects.size > 1} dense
-                  onOpen={openTask} onDismiss={(rows) => void dismiss(rows)} onAnswered={() => void refresh()} />
+                  onOpen={openTask} onDismiss={(rows) => void dismiss(rows)} onPickup={(e) => void pickup(e)}
+                  onAnswered={() => void refresh()} />
               ))}
             </ul>
           )}

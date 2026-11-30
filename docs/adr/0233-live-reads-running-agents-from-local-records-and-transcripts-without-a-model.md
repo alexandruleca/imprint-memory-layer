@@ -3,9 +3,13 @@ title: ADR 0233 — Live reads what running agents do from local records and tra
 description: The dashboard's Live view joins the Imprint servers' session records, the Board, the Dispatcher and the tails of the clients' own transcripts to show what each running agent on this device is doing, with tokens and context, using rules for activity labels, reading only new transcript bytes while asked, and calling no model.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-28
 - Amends: [ADR 0217](0217-the-simple-dashboard-lists-the-board-as-tasks.md) — its "the Board alone": the simple dashboard's Tasks page shows Live beside the Board
+- Amended by:
+  - [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) — its "Decision" that Live reads only transcript tails and keeps no message text: an open panel reads a session's whole conversation
+  - [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) — its states (working, waiting for you, idle): a fourth, needs your answer, sorted first and counted
+  - [ADR 0262](0262-live-reads-cursor-transcripts-by-when-their-steps-were-written.md) — its clients: Live reads Cursor CLI sessions' transcripts too
 - Related: [ADR 0117](0117-the-dashboard-shows-each-agent-session-and-its-calls.md) (the session records this builds on), [ADR 0151](0151-agent-sessions-page-by-last-activity-with-a-cursor.md) (the session history), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (claims and the Board's session), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (Dispatched runs and their roles), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md) (redaction), [dashboard](../dashboard.md)
 
 ## Context

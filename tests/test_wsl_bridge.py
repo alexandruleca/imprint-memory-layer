@@ -181,6 +181,7 @@ class WSLPathTests(unittest.TestCase):
                 patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(Path(directory) / 'data'), 'IMPRINT_WORKSPACE': ''}):
             project = Path(directory).resolve() / 'project'
             (project / '.git').mkdir(parents=True)
+            (project / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
             config.register_workspace('beta')
             policy.use_workspace('beta', project)
             seen = []

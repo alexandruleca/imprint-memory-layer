@@ -1,0 +1,40 @@
+name: Branch tests
+
+# A branch other than dev and main (a Task's, a fix's) runs the Python suite
+# once on Linux: no dashboard build, no native matrix, no installers or smoke
+# (ADR 0273). The full CI runs when the work reaches dev, main or a pull
+# request. Only people with write access push branches here, so the trusted
+# runners take it (ADR 0112).
+on:
+  push:
+    branches-ignore: [main, dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branch-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      # The runners' image carries the locked dependencies; pip below adds only changes.
+      - name: Dependencies baked into the runner
+        id: baked
+        shell: bash
+        run: |
+          if [ -x /opt/imprint-ci/bin/python ]; then
+            echo /opt/imprint-ci/bin >> "$GITHUB_PATH"
+            echo VIRTUAL_ENV=/opt/imprint-ci >> "$GITHUB_ENV"
+            echo venv=true >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.baked.outputs.venv != 'true'
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
+      - run: python -m unittest discover -s tests

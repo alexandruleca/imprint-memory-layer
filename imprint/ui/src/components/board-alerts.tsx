@@ -10,6 +10,8 @@ import { who } from "@/components/agents/board/format";
 
 const SEEN_KEY = "imprint.board.review-seen";
 const TOLD_KEY = "imprint.board.comments-told";
+/** More new comments than this at once are told in one toast. */
+const BURST = 3;
 
 /** Comments already toasted in this browser: closing a toast no longer reads one (ADR 0241), so a reload must not toast it again. */
 function toldComments(): Set<string> {
@@ -62,8 +64,17 @@ export function BoardAlerts() {
     const here = inbox.data?.workspace;
     // A comment stays unread, and on Home's Needs-you list, until it is opened, answered or dismissed there (ADR 0241).
     const told = toldComments();
-    for (const comment of comments) {
-      if (shown.current.has(comment.id) || told.has(comment.id)) continue;
+    const fresh = comments.filter((comment) => !shown.current.has(comment.id) && !told.has(comment.id));
+    // Every unread comment comes back now, not the newest twenty (ADR 0265): a burst is told once, in sum.
+    if (fresh.length > BURST) {
+      for (const comment of fresh) { shown.current.add(comment.id); told.add(comment.id); }
+      const seeAll = () => router.push("/agents/?needs=comment#needs-you");
+      const title = `${fresh.length} comments for you`;
+      const description = "Agents wrote to you on several tasks. Needs you lists them; dismiss or answer each there.";
+      toast(title, { id: "task-comments-burst", description, duration: 20_000, action: { label: "See them", onClick: seeAll } });
+      notifyDesktop(title, description, seeAll);
+    }
+    for (const comment of fresh.length > BURST ? [] : fresh) {
       shown.current.add(comment.id);
       told.add(comment.id);
       const read = () => { void markTaskCommentsRead([comment.id], comment.workspace).catch(() => {}); };

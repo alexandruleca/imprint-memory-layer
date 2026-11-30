@@ -25,14 +25,17 @@ type Row =
   | { type: "message"; at: number; message: AgentMessage };
 
 /** The conversation's entries and the person's messages, in time order; each
- * tool call carries its result, and results are not shown on their own. */
+ * tool call carries its result, and results are not shown on their own. An
+ * entry without a time (most of Cursor's, ADR 0276) takes the one before it,
+ * and no entry sorts before an earlier one: Cursor's prompt times are only
+ * to the minute. */
 function rows(entries: ConversationEntry[], messages: AgentMessage[]): Row[] {
   const results = new Map(entries.filter((e) => e.kind === "result" && e.call).map((e) => [e.call!, e]));
   const shown: Row[] = [];
   let last = 0;
   for (const entry of entries) {
     if (entry.kind === "result") continue;
-    last = entry.at ?? last;
+    last = Math.max(last, entry.at ?? 0);
     shown.push({ type: "entry", at: last, entry, result: entry.kind === "tool" && entry.call ? results.get(entry.call) : undefined });
   }
   for (const message of messages) shown.push({ type: "message", at: message.sent_at, message });
@@ -131,7 +134,7 @@ export function ConversationPanel({ agent, now }: { agent: LiveAgent; now: Date 
         )}
         {rows(entries, messages).map((row) => row.type === "message"
           ? <MessageRow key={`m-${row.message.id}`} message={row.message} now={now} />
-          : <EntryRow key={row.entry.id} entry={row.entry} result={row.result} now={now} />)}
+          : <EntryRow key={row.entry.id} entry={row.entry} result={row.result} client={clientName(agent.client)} now={now} />)}
       </div>
       {agent.prompts && agent.prompts.length > 0 && (
         <section className="grid gap-2 border-t border-rose-500/40 bg-rose-500/5 p-3" aria-label="It asks you">
@@ -150,7 +153,21 @@ function When({ at, now }: { at: number | null; now: Date }) {
   return at ? <Timestamp seconds={at} now={now} className="text-[11px] text-muted-foreground" /> : null;
 }
 
-function EntryRow({ entry, result, now }: { entry: ConversationEntry; result?: ConversationEntry; now: Date }) {
+function EntryRow({ entry, result, client, now }: { entry: ConversationEntry; result?: ConversationEntry; client: string; now: Date }) {
+  if (entry.kind === "turn") {
+    // The end of a Cursor turn, between one prompt's work and the next (ADR 0276).
+    const said = entry.error ? `Turn ended: ${entry.status}` : "Turn ended";
+    return (
+      <div role="separator" aria-label={said}
+        className={cn("flex items-center gap-2 text-[11px] text-muted-foreground", entry.error && "text-destructive")}>
+        <span className="h-px flex-1 bg-border" aria-hidden />
+        <span className="flex shrink-0 items-center gap-1">
+          {entry.error && <CircleAlert className="size-3" aria-hidden />}{said} <When at={entry.at} now={now} />
+        </span>
+        <span className="h-px flex-1 bg-border" aria-hidden />
+      </div>
+    );
+  }
   if (entry.kind === "prompt") {
     return (
       <article className="ml-6 grid gap-1 self-end rounded-xl bg-primary/10 px-3 py-2 sm:ml-16" aria-label="Prompt">
@@ -176,11 +193,12 @@ function EntryRow({ entry, result, now }: { entry: ConversationEntry; result?: C
   }
   return (
     <Folded label={entry.label ?? entry.tool ?? "Tool"} detail={entry.detail} now={now} at={entry.at}
-      state={result ? (result.error ? "error" : "done") : "running"}>
+      state={entry.no_result ? undefined : result ? (result.error ? "error" : "done") : "running"}>
       {entry.input && <><p className="text-[11px] font-medium text-muted-foreground">{entry.tool}</p>
         <pre className="text-xs break-words whitespace-pre-wrap">{entry.input}</pre></>}
       {result?.text && <><p className="mt-2 text-[11px] font-medium text-muted-foreground">Result</p>
         <pre className="text-xs break-words whitespace-pre-wrap">{result.text}</pre></>}
+      {entry.no_result && <p className="mt-2 text-[11px] text-muted-foreground">{client} records no tool results.</p>}
     </Folded>
   );
 }

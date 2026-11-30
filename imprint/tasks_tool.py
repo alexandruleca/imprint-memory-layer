@@ -20,12 +20,57 @@ COLUMN_LINES = 20
 
 def session() -> str:
     """The agent session this MCP server serves (ADR 0210): the client's own
-    conversation id where it passes one (Claude Code's), else this process."""
-    conversation = os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION')
+    conversation id where it passes one (Claude Code's in the environment,
+    Codex's in each tool call's ``_meta``, ADR 0275), else this process."""
+    conversation = (os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION')
+                    or _codex_conversation)
     if conversation:
         return tasks.sessions.conversation(conversation)
     from . import agent_activity
     return tasks.sessions.process(agent_activity.current().get('session') or os.getpid())
+
+
+# ── The conversation a client names in its tool calls (ADR 0275) ──
+#
+# Codex gives its MCP servers no conversation id in their environment, but
+# sends its session id (the root thread's id, which its subagents share and
+# its hooks receive as session_id) in every tool call's _meta. The first one
+# a call names is this server's conversation from then on.
+
+META_KEYS = ('sessionId', 'threadId')
+_CONVERSATION = re.compile(r'[A-Za-z0-9-]{8,128}')
+_codex_conversation: str | None = None
+
+
+def conversation_in(meta) -> str | None:
+    """The conversation a tool call's ``_meta`` names: Codex's ``sessionId``,
+    else its ``threadId``; None when it names none that a file name can hold."""
+    if not isinstance(meta, dict):
+        return None
+    for key in META_KEYS:
+        value = meta.get(key)
+        if isinstance(value, str) and _CONVERSATION.fullmatch(value):
+            return value
+    return None
+
+
+def learn_conversation(meta) -> bool:
+    """Take the conversation a tool call names as this server's session, if
+    none is known yet: the environment's comes first, and the first call's
+    stays. Returns whether this call taught it."""
+    global _codex_conversation
+    if _codex_conversation or os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION'):
+        return False
+    conversation = conversation_in(meta)
+    if conversation is None:
+        return False
+    _codex_conversation = conversation
+    try:  # The Agents page finds the session's transcript by it (ADR 0233).
+        from . import agent_activity
+        agent_activity.set_board(tasks.sessions.conversation(conversation))
+    except Exception:
+        pass
+    return True
 
 
 def actor(client: str | None = None, workspace: str = '') -> dict:
@@ -86,15 +131,19 @@ def renew_now() -> int:
     return renewed
 
 
+_renewing: dict = {'thread': None, 'stop': None}
+
+
 def start_renewing(interval: float = 60) -> None:
     """Renew this session's leases now and then every ``interval`` seconds,
-    for as long as the process runs, and prepare its notices again within
+    until ``stop_renewing``, and prepare its notices again within
     ``POKE_SECONDS`` of a poke (ADR 0240)."""
     import threading
+    stop = threading.Event()
 
     def loop():
         renewed = None
-        while True:
+        while not stop.is_set():
             try:  # The person's messages go to Claude Code's inbox first, when it has one (ADR 0245).
                 from . import agent_messages
                 agent_messages.by_inbox(session())
@@ -108,8 +157,22 @@ def start_renewing(interval: float = 60) -> None:
                     refresh_prompt_notices()
             except Exception:  # A busy or missing store must not end the renewals.
                 pass
-            time.sleep(min(POKE_SECONDS, interval))
-    threading.Thread(target=loop, name='imprint-task-leases', daemon=True).start()
+            stop.wait(min(POKE_SECONDS, interval))
+    thread = threading.Thread(target=loop, name='imprint-task-leases', daemon=True)
+    _renewing.update(thread=thread, stop=stop)
+    thread.start()
+
+
+def stop_renewing(timeout: float = 10.0) -> None:
+    """Stop the renewals and wait for a pass under way to end: the server's
+    exit closes the activity database next, which a pass still reading it
+    would crash on."""
+    stop, thread = _renewing['stop'], _renewing['thread']
+    if stop is None or thread is None:
+        return
+    stop.set()
+    thread.join(timeout)
+    _renewing.update(thread=None, stop=None)
 
 
 def project(given: str = '', session_project: str | None = None) -> str:
@@ -206,10 +269,10 @@ def notices(workspace: str | None = None, client: str | None = None) -> str:
     return text
 
 
-# ── Claude Code's hooks (ADRs 0212, 0240) ────────────────────────
+# ── The clients' notice hooks (ADRs 0212, 0240, 0275) ────────────
 #
-# After each tool call and on each prompt, Claude Code runs a shell script
-# (prompt_notices.sh) that prints `<conversation>.notice` from
+# After each tool call and on each prompt, Claude Code and Codex run a shell
+# script (prompt_notices.sh) that prints `<conversation>.notice` from
 # data/prompt-notices as the hook's reply, without starting Python. This
 # server keeps the file current on each renewal and when poked
 # (imprint/notices.py).
@@ -392,6 +455,37 @@ def line(state: dict) -> str:
     return text
 
 
+def question_lines(asked: dict) -> list[str]:
+    """A Question waiting for the person (ADR 0256), with its options."""
+    lines = [f"Question for the person ({asked.get('category')}, {_who(asked['by'])}): {asked['text']}"]
+    for number, option in enumerate(asked['options'], 1):
+        lines.append(f"  {number}. {option}" + (' (recommended)' if number - 1 == asked.get('recommendation') else ''))
+    return lines
+
+
+def question_note(state: dict) -> str:
+    """What happens to a Question just asked: assumed after the wait, or never."""
+    asked = tasks.pending_question(state) or {}
+    if asked.get('category') != 'decision':
+        return (f"A {asked.get('category')} Question waits for the person's answer however long it takes; "
+                'end your run, or work on what does not depend on it.')
+    from .tasks import questions
+    hours = questions.wait_hours()
+    if hours <= 0:
+        return "It waits for the person's answer: this device assumes no recommendation."
+    return (f'If nobody answers within {hours:g} hours, Imprint assumes your recommendation and offers the Task '
+            'again; the session that takes it goes ahead and records it as an Assumption.')
+
+
+def generation_text(generation: int) -> str:
+    """What a Task's Generation means (ADR 0259); Generation 0, the person's own work, goes unsaid."""
+    if generation >= tasks.LAST_GENERATION:
+        return (f'Generation {generation}: a Dispatched session working on a follow-up made or moved it, so the '
+                'Dispatcher leaves it to the person until they move or edit it')
+    return (f'Generation {generation}: a follow-up a Dispatched session made or moved while working on the '
+            "person's work; the Dispatcher works it, and what its sessions make waits for the person")
+
+
 def detail(state: dict) -> str:
     lines = [f"{state['id']} · {state['title']}",
              f"Status: {STATUS_LABELS[state['status']]} · Priority: {state['priority']} · Project: {state['project']}"]
@@ -411,8 +505,17 @@ def detail(state: dict) -> str:
                                                 for b in state['blockers']))
     if state.get('blocking'):
         lines.append('Blocks: ' + ', '.join(state['blocking']))
-    if state.get('blocked'):
+    asked = tasks.pending_question(state)
+    if asked:
+        lines.extend(question_lines(asked))
+    elif state.get('blocked'):
         lines.append(f"Blocked: {state['blocked']['reason']} ({_who(state['blocked']['by'])})")
+    assumed = tasks.assumption(state)
+    if assumed and not asked:
+        lines.append(f"Assumption: nobody answered \"{assumed['text']}\" in time, so Imprint assumed "
+                     f"\"{assumed['answer']['text']}\" (the recommendation); the person may still answer")
+    if state.get('generation'):
+        lines.append(generation_text(state['generation']))
     holder = state.get('holder')
     if holder:
         lines.append(f"Held by {tasks.label(holder)} on {holder['device']} since {_when(holder['since'])}, "
@@ -619,7 +722,7 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
     if not task:
         raise ValueError(f'Name the task: task="T-…"')
     if action == 'get':
-        return detail(tasks.get(task, workspace=workspace))
+        return detail({**tasks.get(task, workspace=workspace), 'generation': tasks.generation(task, workspace=workspace)})
     if action == 'history':
         return history_text(tasks.history(task, workspace=workspace))
     if action == 'handoff':
@@ -627,32 +730,38 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
     raise ValueError(f'Unknown action {action!r}')
 
 
-def _dispatched(actor: dict, workspace: str) -> bool:
-    """Whether this agent is a Dispatched session (ADR 0220): the Dispatcher
-    marks the sessions it starts, and the Board's history names them."""
-    return bool(os.environ.get('IMPRINT_DISPATCH_RUN')) or \
-        actor.get('session') in tasks.dispatched_sessions(workspace or None)
+def _follow_up(actor: dict, workspace: str) -> int:
+    """The Generation of a Task this agent creates now (ADR 0259): 0 for a
+    session that is not Dispatched, else one past the Task it works. A
+    session the Dispatcher started that the Board does not know by its claim
+    yet counts as working on a follow-up."""
+    generation = tasks.follow_up_generation(actor.get('session'), workspace or None)
+    if not generation and os.environ.get('IMPRINT_DISPATCH_RUN'):
+        return tasks.LAST_GENERATION
+    return generation
 
 
 def create(*, title: str, project: str, description: str = '', status: str = '', priority: str = '',
            acceptance=None, tags=None, assignees=None, feature: str = '', blockers=None, kind: str = '',
            actor: dict, workspace: str = '') -> str:
     note = ''
-    if status and tasks.status_ref(status) == 'ready' and _dispatched(actor, workspace):
-        # Dispatched work cannot feed itself: the person readies what a Dispatched session finds.
-        status, note = 'backlog', 'A Dispatched session\'s Tasks start in Backlog; the person moves them to Ready.\n'
+    if status and tasks.status_ref(status) == 'ready' and _follow_up(actor, workspace) >= tasks.LAST_GENERATION:
+        # A follow-up's own follow-ups wait for the person: dispatched work cannot feed itself without end.
+        status, note = 'backlog', ("This session works on a follow-up of the person's work, so the Tasks it creates "
+                                   'start in Backlog; the person moves them to Ready (ADR 0259).\n')
     made = tasks.create(title, project=project, description=description or '',
                         status=tasks.status_ref(status) if status else 'backlog', priority=priority or 'P2',
                         acceptance=acceptance or (), tags=tags or (), assignees=assignees or (),
                         feature=feature or None, blockers=blockers or (), kind=kind or 'task', actor=actor,
                         workspace=workspace or None)
+    made['generation'] = tasks.generation(made['id'], workspace=workspace or None)
     return f"{note}Created {made['id']}.\n{detail(made)}"
 
 
 def change(action: str, task: str, *, actor: dict, workspace: str = '', title=None, description=None,
            project=None, status='', priority=None, position=None, acceptance=None, feature=None,
            add=None, remove=None, text='', token='', branch='', commit='', files=None, next_step='', to=None,
-           kind=None) -> str:
+           kind=None, options=None, recommendation='', category='') -> str:
     """Every task_edit action but create, on one existing Task."""
     if not task:
         raise ValueError('Name the task: task="T-…"')
@@ -701,6 +810,10 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
             links['feature'] = feature
         state = tasks.link(task, **links, **where)
     elif action == 'block':
+        if options or recommendation or category:
+            state = tasks.block(task, text, options=options or [], recommendation=recommendation, category=category,
+                                **where)
+            return f"Asked the person. {question_note(state)}\n{detail(state)}"
         state = tasks.block(task, text, **where)
     elif action == 'unblock':
         state = tasks.unblock(task, **where)

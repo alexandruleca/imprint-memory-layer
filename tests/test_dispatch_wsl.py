@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from imprint import tasks, workspace_policy
@@ -35,6 +36,26 @@ class WslCommandTests(DispatchCase):
         env = wsl.launch_env({'IMPRINT_WORKSPACE': 'default', 'IMPRINT_DISPATCH_RUN': 'r',
                               'CURSOR_CONFIG_DIR': '/mnt/c/data/dispatch/r.client'}, carry=('CURSOR_CONFIG_DIR',))
         self.assertEqual(env['WSLENV'], 'IMPRINT_WORKSPACE:IMPRINT_DISPATCH_RUN:CURSOR_CONFIG_DIR')
+
+    def test_a_codex_in_a_distribution_is_asked_in_the_worktree_it_starts_in(self):
+        """``wsl.exe`` starts the client with ``--cd`` its worktree; the probe
+        and ``codex features list`` go there too, not to the folder Windows
+        gives a call without one (ADR 0260)."""
+        worktree = '/home/me/.imprint/worktrees/shop/T-1'
+        seen = []
+
+        def run(argv, **options):
+            seen.append(argv)
+            at = argv.index('--exec') + 1
+            answer = '@probe\n/usr/bin/codex\n7f454c46\n@end\n' if argv[at] == 'sh' else \
+                'network_proxy                experimental       false\n'
+            return subprocess.CompletedProcess(argv, 0, answer.encode(), b'')
+        with patch.object(wsl.subprocess, 'run', side_effect=run):
+            self.assertEqual(clients.offers(runners.CODEX, '/usr/bin/codex', DISTRO, worktree), {'loopback': True})
+            wsl.call(DISTRO, ['true'])
+        self.assertEqual([argv[:6] for argv in seen[:2]], [['wsl.exe', '-d', DISTRO, '--cd', worktree, '--exec']] * 2)
+        self.assertEqual([argv[6] for argv in seen[:2]], ['sh', '/usr/bin/codex'])
+        self.assertEqual(seen[2], ['wsl.exe', '-d', DISTRO, '--exec', 'true'])  # a call without a folder, as before
 
     def test_a_worktree_goes_under_the_distributions_home(self):
         with patch.object(wsl, 'home', return_value='/home/me'):
@@ -93,8 +114,46 @@ class WslClientTests(DispatchCase):
 
     def test_a_linux_path_setting_names_the_client_in_the_distribution(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': '/opt/claude'}), \
-             patch.object(wsl, 'is_file', return_value=True):
+             patch.object(wsl, 'is_program', return_value=True):
             self.assertEqual(clients.binary(runners.CLAUDE_CODE, DISTRO), '/opt/claude')
+
+    def test_a_set_path_that_is_missing_there_says_so(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': '/opt/claude'}), \
+             patch.object(wsl, 'is_program', return_value=False):
+            self.assertIsNone(clients.binary(runners.CLAUDE_CODE, DISTRO))
+            found = clients.detect(runners.CLAUDE_CODE, DISTRO)
+        self.assertEqual(found['reason'], f'dispatch.claude_code.command names /opt/claude, which is not a program in {DISTRO}')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': r'C:\tools\claude.exe'}), \
+             patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]):
+            found = clients.detect(runners.CLAUDE_CODE, DISTRO)
+        self.assertIn('not installed: no claude on PATH or in VS Code, and dispatch.claude_code.command', found['reason'])
+        self.assertIn('is no Linux path', found['reason'])
+
+    @unittest.skipIf(sys.platform == 'win32', 'runs the check with a POSIX shell, as the distribution does')
+    def test_a_set_path_is_checked_inside_the_distribution_following_its_links(self):
+        """Cursor's installer puts a link to an absolute Linux path on PATH,
+        which the \\\\wsl.localhost share cannot follow: the check runs there."""
+        import tempfile
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(root, ignore_errors=True))
+        target = root / 'versions' / 'cursor-agent'
+        target.parent.mkdir()
+        target.write_text('#!/bin/sh\n')
+        target.chmod(0o755)
+        link = root / 'agent'
+        link.symlink_to(target)  # absolute, as Cursor's installer makes it
+        plain = root / 'notes.txt'
+        plain.write_text('')
+
+        def call(distro, argv, timeout=30, cwd=None):
+            done = subprocess.run(argv, capture_output=True, text=True, check=False)
+            return done.returncode, done.stdout, done.stderr
+        with patch.object(wsl, 'call', side_effect=call):
+            self.assertTrue(wsl.is_program(DISTRO, str(link)))
+            self.assertFalse(wsl.is_program(DISTRO, str(plain)))  # not executable
+            self.assertFalse(wsl.is_program(DISTRO, str(root / 'gone')))
+            with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(link)}):
+                self.assertEqual(clients.binary(runners.CURSOR, DISTRO), str(link))
 
     def test_imprint_is_connected_when_the_distributions_profile_starts_it(self):
         with patch.object(wsl, 'home', return_value='/home/me'), \

@@ -15,18 +15,19 @@ from pathlib import Path
 from .. import config
 
 # What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237).
-ROLES = ('work', 'review', 'refine', 'deploy')
+ROLES = ('work', 'review', 'refine', 'deploy', 'shepherd')  # Shepherd: ADRs 0270, 0271
 # The old single switch meant both of these (ADR 0220).
 SWITCH_ROLES = ('work', 'review')
 
 COLUMNS = ('id', 'workspace', 'task', 'title', 'project', 'client', 'role', 'session', 'conversation', 'claim',
            'pid', 'worktree', 'branch', 'base', 'started_at', 'ended_at', 'exit_code', 'outcome', 'detail',
-           'watcher', 'stop_reason', 'distro', 'cleaned', 'pid_started', 'watcher_started')
+           'watcher', 'stop_reason', 'distro', 'cleaned', 'pid_started', 'watcher_started', 'refs')
 # Columns later Tasks of the Dispatcher added to a store that existed before them. ``pid_started``
 # and ``watcher_started`` identify the processes behind ``pid`` and ``watcher`` (processes.started),
-# so a pid the system gave to another process later is never taken for them.
+# so a pid the system gave to another process later is never taken for them. ``refs``: where a failed
+# deploy's branch and base stood, as JSON, so the Task waits until one of them moves (ADR 0274).
 _ADDED = {'watcher': 'INTEGER', 'stop_reason': 'TEXT', 'distro': 'TEXT', 'cleaned': 'REAL', 'pid_started': 'TEXT',
-          'watcher_started': 'TEXT'}
+          'watcher_started': 'TEXT', 'refs': 'TEXT'}
 
 
 def _db_path() -> Path:

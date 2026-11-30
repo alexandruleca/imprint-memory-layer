@@ -162,6 +162,9 @@ async def _start_queue_dispatcher():
     asyncio.create_task(job_queue.reaper_loop())
     from .sync_pairs import run
     app.state.sync_worker = asyncio.create_task(run())
+    # A live link with each paired device, for its agents on the Agents page (ADR 0251).
+    from . import live_link
+    app.state.live_links = asyncio.create_task(live_link.run())
     # Reminders, timers and scheduled jobs fire from this process (ADR 0158).
     from . import schedule
     schedule.start(run_prompt=_scheduled_prompt)
@@ -190,7 +193,7 @@ async def _stop_sync_worker():
     from .dispatch import loop as dispatch_loop
     await asyncio.to_thread(dispatch_loop.stop)
     chat_replies.stop_all()
-    for name in ('sync_worker', 'registry_pass'):
+    for name in ('sync_worker', 'live_links', 'registry_pass'):
         task = getattr(app.state, name, None)
         if task:
             task.cancel()
@@ -1530,7 +1533,9 @@ def api_agent_conversation(session_id: str, after: int | None = None, before: in
     """A running session's conversation from its transcript on this device,
     redacted, without its thinking (ADR 0244): the end of it, an earlier
     part (``before``), or what was written since ``after``; with the
-    person's messages to it and their states."""
+    person's messages to it and their states. A Cursor transcript records
+    no tool results, where its messages would show, so none is marked seen
+    (ADR 0276)."""
     from . import agent_conversation, agent_messages, agents_live
     found = agents_live.transcript_for(session_id)
     board_session = agent_messages.board_session_of(session_id, running=False)
@@ -1544,7 +1549,7 @@ def api_agent_conversation(session_id: str, after: int | None = None, before: in
     except OSError as error:
         return JSONResponse({"error": f"Its transcript could not be read: {error}"}, status_code=409)
     raw = part.pop("raw")
-    shown = agent_conversation.seen(raw, sent)
+    shown = agent_conversation.seen(raw, sent) if client != "cursor" else []
     if shown:
         agent_messages.mark_seen(shown)
         sent = agent_messages.messages(board_session)
@@ -1565,8 +1570,9 @@ async def api_agent_prompt_answer(prompt_id: str, request: Request):
     """The person's answer to a pending prompt (ADR 0249): allow, allow
     always (Claude Code's suggestion), deny with a reason, or a question's
     options and typed answers. Its hook gives it to Claude Code; the reply
-    says whether the hook took it (``delivered``) or will on its next look
-    (``sent``)."""
+    says whether the hook took this submission (``delivered``) or will on
+    its next look (``sent``); 409 when another answer already won or the
+    terminal answered first, even while this answer was being written."""
     from . import config, permission_prompts
     try:
         body = await request.json()
@@ -1586,15 +1592,19 @@ def api_agents_waiting():
     """The agents on this device waiting for you, for the desktop app's orb
     and tray (ADR 0232): Live's rules, no model; with ``needs_you``, the
     Needs-you entries beyond those agents, so the orb counts both (ADR 0241),
-    one per Task as the dashboard groups them (ADR 0248)."""
+    one per Task as the dashboard groups them (ADR 0248); with
+    ``needs_you_listed``, every entry the Needs-you tab shows, an asking
+    agent's too, so a count leads there whenever the tab holds something."""
     from . import agents_live, needs_you
-    found = agents_live.waiting()
+    report = agents_live.live(tokens=False)  # read once for both: Live's rules and Needs you's answers
+    found = agents_live.waiting(report=report)
     try:
-        rows = needs_you.rows()['rows']
+        rows = needs_you.rows(live=report)['rows']
     except (ValueError, LookupError, OSError) as error:  # the agents still count without the list
         print(f'[imprint] needs-you count failed: {error}', file=sys.stderr, flush=True)
         rows = []
-    return {**found, 'needs_you': needs_you.entries(needs_you.beyond(rows, (a['id'] for a in found['agents'])))}
+    return {**found, 'needs_you': needs_you.entries(needs_you.beyond(rows, (a['id'] for a in found['agents']))),
+            'needs_you_listed': needs_you.entries(rows)}
 
 
 @app.get("/api/agents/search-first")

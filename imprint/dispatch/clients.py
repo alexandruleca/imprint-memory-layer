@@ -61,16 +61,17 @@ def _run(argv: list[str], where: str | None = None) -> str:
     return _call(argv)[1]
 
 
-def _call(argv: list[str], where: str | None = None) -> tuple[int, str]:
-    """(exit code, output) of ``argv`` here, or in the WSL distribution ``where``."""
+def _call(argv: list[str], where: str | None = None, cwd: str | None = None) -> tuple[int, str]:
+    """(exit code, output) of ``argv`` here, or in the WSL distribution
+    ``where``; in the folder ``cwd`` (as it is named there) when given."""
     if where:
         from . import wsl
-        code, out, err = wsl.call(where, argv, timeout=TIMEOUT)
+        code, out, err = wsl.call(where, argv, timeout=TIMEOUT, cwd=cwd)
         return code, out + err
     options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
     try:
         done = subprocess.run(argv, capture_output=True, timeout=TIMEOUT, check=False, stdin=subprocess.DEVNULL,
-                              **options)
+                              cwd=cwd, **options)
     except subprocess.SubprocessError as error:
         raise RuntimeError(str(error)) from None
     return done.returncode, (done.stdout + done.stderr).decode('utf-8', 'replace')
@@ -83,9 +84,9 @@ def binary(runner: runners.Runner, where: str | None = None) -> str | None:
     if not where:
         return runners.find(runner)
     from . import wsl
-    configured = _setting(runner.setting)
-    if configured.startswith('/'):
-        return configured if wsl.is_file(where, configured) else None
+    configured = runners.configured(runner, where)
+    if configured:
+        return configured if wsl.is_program(where, configured) else None
     found = next((path for name in runner.names if (path := wsl.which(where, name))), None)
     if found:
         return found
@@ -144,13 +145,15 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     'reason'}`` for one client on this system, or in the WSL distribution ``where``."""
     found = {'client': runner.client, 'label': runner.label, 'where': where, 'available': False, 'version': None,
              'binary': None, 'reason': None}
+    unsupported = runner.unsupported(where)
+    if unsupported:
+        return {**found, 'reason': unsupported}
     try:
         binary = globals()['binary'](runner, where)
     except RuntimeError as error:
         return {**found, 'reason': str(error)}
     if not binary:
-        places = 'on PATH or in VS Code' if runner.extension else 'on PATH'
-        return {**found, 'reason': f'not installed: no {runner.names_text} {places}, and {runner.setting} is not set'}
+        return {**found, 'reason': _missing(runner, where)}
     found['binary'] = binary
     try:
         found['version'] = (_run([binary, '--version'], where).strip().splitlines() or [''])[0][:80] or None
@@ -174,6 +177,30 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
         if runner.signed_out(output):
             return {**found, 'reason': f'{runner.label} is not signed in here: run `{runner.login}`'}
     return {**found, 'available': True}
+
+
+def _missing(runner: runners.Runner, where: str | None = None) -> str:
+    """Why the client was not found here, or in the WSL distribution ``where``."""
+    named = runners.configured(runner, where)
+    if named:
+        return f'{runner.setting} names {named}, which is not a program {f"in {where}" if where else "on this system"}'
+    places = 'on PATH or in VS Code' if runner.extension else 'on PATH'
+    value = _setting(runner.setting)
+    if not value:
+        return f'not installed: no {runner.names_text} {places}, and {runner.setting} is not set'
+    # The setting names the binary for the other place: a Linux path for WSL, or a Windows one for here.
+    other = 'is no Linux path' if where else 'names a program in WSL'
+    return f'not installed: no {runner.names_text} {places}, and {runner.setting} ({value}) {other}'
+
+
+def offers(runner: runners.Runner, binary: str, where: str | None = None, cwd: str | None = None) -> dict:
+    """``Runner.offers`` asked now of ``binary``, here or in the WSL
+    distribution ``where``, in the folder ``cwd`` the client starts in: a run
+    asks the binary it starts as it starts it and from where it starts it,
+    never the hourly detection, which may have seen another, nor from the
+    Dispatcher's own folder, from which a launcher may find another
+    interpreter (ADR 0260)."""
+    return runner.offers(binary, lambda argv: _call(argv, where, cwd), where)
 
 
 def installed(name: str, where: str | None = None) -> str | None:

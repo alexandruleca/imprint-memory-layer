@@ -13,7 +13,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/components/timestamp";
-import { KINDS, NeedsYouItem, kindCounts, useNeedsYou } from "@/components/home/needs-you";
+import { KINDS, NeedsYouError, NeedsYouItem, kindCounts, useNeedsYou } from "@/components/home/needs-you";
 import type { NeedsYouRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { openTask } from "./live";
@@ -41,7 +41,7 @@ function rememberKind(kind: Kind | null) {
  * of everything the filters show after the person confirms it.
  */
 export function NeedsYouView() {
-  const { ready, entries, here, dismiss, refresh } = useNeedsYou();
+  const { ready, entries, here, dismiss, pickup, refresh, error, retrying } = useNeedsYou();
   const now = useNow(30_000);
   const [kind, setKindState] = useState<Kind | null>(null);
   const [project, setProject] = useState<string | null>(null);
@@ -57,6 +57,13 @@ export function NeedsYouView() {
   }, []);
   const setKind = (next: Kind | null) => { setKindState(next); rememberKind(next); setPage(0); };
 
+  if (!ready && error) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 sm:px-8">
+        <NeedsYouError error={error} retrying={retrying} onRetry={() => void refresh()} />
+      </div>
+    );
+  }
   if (!ready) {
     return (
       <div className="mx-auto max-w-5xl space-y-3 px-4 sm:px-8" aria-busy>
@@ -156,7 +163,8 @@ export function NeedsYouView() {
         <ul className="divide-y divide-border overflow-hidden rounded-xl border bg-card" aria-label="What needs you">
           {visible.map((entry) => (
             <NeedsYouItem key={entry.key} entry={entry} here={here} now={now} showProject={projects.length > 1 && !project}
-              onOpen={(task) => task && openTask(task)} onDismiss={(rows) => void dismiss(rows)} onAnswered={() => void refresh()} />
+              onOpen={(task) => task && openTask(task)} onDismiss={(rows) => void dismiss(rows)} onPickup={(e) => void pickup(e)}
+              onAnswered={() => void refresh()} />
           ))}
         </ul>
       )}
@@ -177,7 +185,8 @@ export function NeedsYouView() {
         )}
         <p className="min-w-0 flex-1">
           Those that block an agent come first, then the newest. Each stays until it is dealt with or you dismiss it: a dismissed comment
-          is read, and anything else comes back when its Task changes.
+          is read, and anything else comes back only when its reason starts again. Nothing of a Done or Cancelled task waits. Ready for
+          pickup hands a task back to agents and clears what it waits on you for.
           {filtered && <> <Button variant="link" size="sm" className="h-auto px-0 text-xs" onClick={clear}>Clear filters</Button></>}
         </p>
       </div>
@@ -189,7 +198,7 @@ export function NeedsYouView() {
             <AlertDialogDescription>
               {rowsShown.length === shown.length ? "" : `They hold ${rowsShown.length} reasons. `}
               {filtered ? "Only what the filters show is dismissed. " : ""}
-              Comments are marked read; the rest come back when their Task changes.
+              Comments are marked read; the rest come back only when their reason starts again, such as being assigned to you again.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

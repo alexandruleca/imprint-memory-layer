@@ -175,14 +175,14 @@ async def dispatch_switch(request: Request):
     from .dispatch import status
     try:
         body = await _body(request)
-        given = [key for key in ('on', 'refine') if key in body]
+        given = [key for key in ('on', 'refine', 'keep') if key in body]
         if any(not isinstance(body[key], bool) for key in given):
-            raise ValueError('on and refine are true or false')
+            raise ValueError('on, refine and keep are true or false')
         roles = body.get('roles')
         if roles is not None and (not isinstance(roles, list) or not all(isinstance(r, str) for r in roles)):
             raise ValueError('roles is a list of role names')
         if not given and roles is None:
-            raise ValueError('give roles, on or refine')
+            raise ValueError('give roles, on, refine or keep')
         workspace = config.get_active_workspace()
         if roles is not None:
             status.set_roles(workspace, roles)
@@ -190,6 +190,8 @@ async def dispatch_switch(request: Request):
             status.switch(workspace, body['on'])
         if 'refine' in body:
             status.switch_refining(workspace, body['refine'])  # Backlog refinement (ADR 0230)
+        if 'keep' in body:
+            tasks.set_keep_to_device(body['keep'], workspace=workspace)  # this device keeps to itself (ADR 0272)
         return status.status(workspace, projects=False)
     except (ValueError, LookupError, OSError) as error:
         return _refused(error)
@@ -223,10 +225,10 @@ async def create(request: Request):
 
 @router.get("/{task_id}")
 def details(task_id: str):
-    """One Task, its history, its handoff and the Tasks it links to."""
+    """One Task with its Generation (ADR 0259), its history, its handoff and the Tasks it links to."""
     try:
-        return {'task': tasks.get(task_id), 'history': tasks.history(task_id), 'handoff': tasks.handoff(task_id),
-                'related': tasks.related(task_id)}
+        return {'task': {**tasks.get(task_id), 'generation': tasks.generation(task_id)}, 'history': tasks.history(task_id),
+                'handoff': tasks.handoff(task_id), 'related': tasks.related(task_id)}
     except (ValueError, LookupError) as error:
         return _refused(error)
 
@@ -241,10 +243,11 @@ def delete(task_id: str):
 
 @router.post("/{task_id}/{action}")
 async def change(task_id: str, action: str, request: Request):
-    """move, edit, append, comment, tags, assignees, link, block, unblock,
-    release or dispatch (a Feature, ADR 0258), as the user."""
+    """move, edit, append, comment, tags, assignees, link, block (a Question
+    with ``options``), answer (a Question, ADR 0256), unblock, release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
+    0258), as the user."""
     try:
-        body = await _body(request) if action not in ('unblock', 'release') else {}
+        body = await _body(request) if action not in ('unblock', 'release', 'pickup') else {}
         if action == 'move':
             position = body.get('position')
             state = tasks.move(task_id, tasks.status_ref(str(body.get('status') or '')),
@@ -270,15 +273,30 @@ async def change(task_id: str, action: str, request: Request):
                 links['feature'] = str(body.get('feature') or '')
             state = tasks.link(task_id, **links)
         elif action == 'block':
-            state = tasks.block(task_id, str(body.get('reason') or ''))
+            if body.get('options') is not None:
+                state = tasks.block(task_id, str(body.get('reason') or ''), options=_list(body, 'options'),
+                                    recommendation=body.get('recommendation'), category=str(body.get('category') or ''))
+            else:
+                state = tasks.block(task_id, str(body.get('reason') or ''))
+        elif action == 'answer':
+            # The person's answer to its Question (ADR 0256), from Needs you or the Task.
+            option = body.get('option')
+            done = tasks.answer(task_id, str(body.get('text') or ''), option=option,
+                                question=str(body.get('question') or '') or None,
+                                workspace=str(body.get('workspace') or '') or None)
+            return {'task': done['task'], 'reopened': done['reopened'], 'follow_up': done['follow_up']}
         elif action == 'unblock':
             state = tasks.unblock(task_id)
         elif action == 'release':
             state = tasks.release(task_id)
+        elif action == 'pickup':
+            done = tasks.ready_for_pickup(task_id)
+            return {'task': done['task'], 'read': done['read']}
         elif action == 'dispatch':
             state = tasks.dispatch_feature(task_id, body.get('on'))
         else:
             return JSONResponse({"error": f"Unknown action {action!r}"}, status_code=404)
+        state = {**state, 'generation': tasks.generation(state['id'])}
     except (ValueError, LookupError, PermissionError) as error:
         return _refused(error)
     return {'task': state}

@@ -34,11 +34,13 @@ def _options() -> dict:
     return options
 
 
-def call(distro: str, argv: list[str], timeout: float = TIMEOUT) -> tuple[int, str, str]:
-    """An argv inside ``distro``: (exit code, standard output, standard
-    error); RuntimeError when ``wsl.exe`` itself cannot run it."""
+def call(distro: str, argv: list[str], timeout: float = TIMEOUT, cwd: str | None = None) -> tuple[int, str, str]:
+    """An argv inside ``distro``, in its Linux folder ``cwd`` when given:
+    (exit code, standard output, standard error); RuntimeError when
+    ``wsl.exe`` itself cannot run it."""
+    where = ['--cd', cwd] if cwd else []
     try:
-        done = subprocess.run(['wsl.exe', '-d', distro, '--exec', *argv], capture_output=True, timeout=timeout,
+        done = subprocess.run(['wsl.exe', '-d', distro, *where, '--exec', *argv], capture_output=True, timeout=timeout,
                               check=False, stdin=subprocess.DEVNULL, **_options())
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError(f'wsl.exe could not run in {distro}: {error}') from None
@@ -113,11 +115,15 @@ def linux_path(distro: str, windows_path: str) -> str:
     return run(distro, ['wslpath', '-u', windows_path]).strip()
 
 
-def is_file(distro: str, path: str) -> bool:
+def is_program(distro: str, path: str) -> bool:
+    """Whether ``path`` is an executable file in ``distro``, asked there:
+    the \\\\wsl.localhost share cannot follow a symbolic link to an absolute
+    Linux path, such as the one Cursor's installer puts on PATH."""
     try:
-        return os.path.isfile(native(path, distro))
-    except (OSError, ValueError):
+        code, _, _ = call(distro, ['sh', '-c', 'test -f "$1" && test -x "$1"', 'sh', path])
+    except RuntimeError:
         return False
+    return code == 0
 
 
 def read(distro: str, path: str) -> str | None:

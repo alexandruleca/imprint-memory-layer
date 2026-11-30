@@ -104,6 +104,26 @@ class TasksSyncTests(unittest.TestCase):
         self.both()
         self.assertEqual(tasks.autonomy(workspace='peer'), 'ready')
 
+    def test_what_the_person_dismissed_or_read_never_comes_back_from_a_paired_device(self):
+        """The user's read marks only add up (ADR 0265): a dismissal on one
+        device reaches the other, and a sync in either direction restores
+        nothing; a malformed mark is skipped."""
+        made = tasks.create('Dismissed', project='shop', acceptance=['x'], status='ready', workspace='default')['id']
+        tasks.assign(made, add=['user'], workspace='default')
+        tasks.comment(made, 'Which bucket?', to=['user'], actor=QUILL, workspace='default')
+        self.both()
+        dismissal = f'read:dismissed:assigned:{made}:1796016853.315'
+        tasks.take_unseen('user', [dismissal], workspace='default')
+        tasks.user_inbox(workspace='peer')  # the comment read on the other device
+        self.both()
+        self.both()
+        self.assertEqual(tasks.unseen('user', [dismissal], workspace='peer'), [])
+        self.assertEqual(tasks.user_inbox(mark=False, workspace='default'), [])
+        self.assertEqual(tasks.user_inbox(mark=False, workspace='peer'), [])
+        stats = tasks.sync_import([{'type': 'read', 'id': 'dismissed:assigned:T-x:1 OR 1=1'},
+                                   {'type': 'read', 'id': 'nothing-like-a-mark'}], workspace='peer')
+        self.assertEqual(stats['skipped'], 2)
+
     def test_agents_read_state_and_names_stay_on_their_device(self):
         made = tasks.create('Talk', project='shop', workspace='default')['id']
         tasks.choose_name('conversation:c1', 'grimforge', workspace='default')

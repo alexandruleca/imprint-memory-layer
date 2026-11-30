@@ -426,6 +426,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many times Dispatched reviews may send a Task back to Ready, counted on every paired device, before the Dispatcher hands the Task to you (ADR 0255). A reviewer that finds an earlier round's finding still unfixed hands it to you sooner. 4 by default.",
         "example": "2: to see a Task after its second failed review.",
     },
+    "dispatch.decision_wait_hours": {
+        "help": "How long a decision Question an agent asked on a Task waits for your answer before Imprint takes the agent's recommendation, records it as an Assumption and offers the Task again (ADR 0256). Questions about security, data loss, spending or access always wait for you. You can still answer later: an answer that differs sends the work back. 12 by default; 0 never takes a recommendation.",
+        "example": "48: to have two days to answer before agents go ahead.",
+    },
     "dispatch.codex.command": {
         "help": "The Codex binary the Dispatcher starts for Dispatched sessions, when codex is neither on the PATH of the system the project lives on nor bundled with the ChatGPT/Codex VS Code extension. Empty by default.",
         "example": "/opt/codex/bin/codex: when Codex is installed outside PATH.",

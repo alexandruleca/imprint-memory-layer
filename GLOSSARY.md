@@ -53,7 +53,7 @@ The recommended answer an agent went ahead with because the person had not answe
 _Avoid_: default, guess
 
 **Blocker**:
-Another Task that must be Done before this one can start.
+Another Task that must be Done before this one can start. If a Blocker in the same project names a commit in its latest Checkpoint, that commit must also be in this Task's base history.
 _Avoid_: dependency, prerequisite
 
 **Feature**:
@@ -129,7 +129,7 @@ A Dispatched session that grooms one Backlog Task without acceptance criteria (c
 _Avoid_: enhancement agent, grooming bot, triage
 
 **Generation**:
-How far a Task is from the person's own work: 0 for what the person or an interactive agent session created or started, 1 for what a Dispatched session created while working a Generation 0 Task, 2 for what came from Generation 1; the Dispatcher takes Generations 0 and 1 only.
+How far a Task is from the person's own work: 0 for what the person or an interactive agent session created or moved to Ready, 1 for what a Dispatched session created or took out of Backlog while working a Generation 0 Task, 2 for what a session working a later Generation did; the Dispatcher takes Generations 0 and 1 only, and the person moving or editing a Task makes it 0.
 _Avoid_: depth, level, lineage
 
 **Rotation**:

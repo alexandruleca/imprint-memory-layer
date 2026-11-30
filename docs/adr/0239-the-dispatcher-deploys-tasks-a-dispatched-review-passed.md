@@ -3,11 +3,14 @@ title: ADR 0239 — The Dispatcher deploys Tasks a Dispatched review passed
 description: On a device with the Deploy role, Imprint's own git code merges the branch of each Task a Dispatched review passed into the branch its work started from and pushes it, without force and never to the remote's default branch unless the person allows it.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-28
 - Amends:
   - [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — its "Never push or merge" and its rejected "reviewer merging a passing branch": on a device with the Deploy role, Imprint merges and pushes a Task a Dispatched review passed
   - [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) — its "Pass": the branch a passing review names is deployed by a device with the Deploy role, else merged by the person
+- Amended by:
+  - [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — its "When it cannot": a Task deploy may not merge is a Needs-you entry with links, not only a comment
+  - [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md) — its "When it cannot": a failed deploy counts toward no limit, tells the person once and waits until the Task's branch or base moves or the person acts; a base that is a Task's branch or gone from the remote waits for the person
 - Related: [ADR 0234](0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md) (end-of-run tags), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) (the Deploy role), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches on the remote)
 
 ## Context

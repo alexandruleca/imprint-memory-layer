@@ -26,6 +26,8 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
   refused: { label: "not started", tone: "text-muted-foreground" },
   deployed: { label: "deployed", tone: "text-emerald-700 dark:text-emerald-300" },
   conflict: { label: "conflicts: back to Ready", tone: "text-amber-700 dark:text-amber-300" },
+  "handed-back": { label: "handed back to agents", tone: "text-emerald-700 dark:text-emerald-300" },
+  kept: { label: "needs you", tone: "text-amber-700 dark:text-amber-300" },
 };
 
 /** The roles a device's Dispatcher can take on, each its own checkbox (ADR 0237), in the order a pass takes them. */
@@ -38,6 +40,8 @@ const ROLES: { role: DispatchRole; label: string; doing: string; hint: string }[
     hint: "When nothing waits for review or work, an agent adds acceptance criteria and detail to Backlog tasks that have none. They stay in Backlog for you to move." },
   { role: "deploy", label: "Deploy", doing: "merges and pushes each task a review passed",
     hint: "Merges each task a Dispatched review passed into the branch its work started from and pushes it, never with force and never to the remote's default branch unless Settings lists it. No agent runs for this." },
+  { role: "shepherd", label: "Shepherd", doing: "merges approved work into dev and hands back tasks stopped only by review rounds",
+    hint: "Merges tasks whose review passed or whose GitHub pull request is approved into their branch, never into main: those wait for you on Needs you with a link. An agent also reads each task the review-round limit gave you and hands it back to agents unless it needs your input." },
 ];
 
 /** The roles on, from an API that may predate them (ADR 0237): its on switch meant Work and Review. */
@@ -162,6 +166,20 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     }
   }
 
+  /** Keep to this device (ADR 0272): only Tasks made here, and paired devices leave those alone. */
+  async function toggleKeep(on: boolean) {
+    setSaving(true);
+    try {
+      await setDispatch({ keep: on });
+      await status.refresh();
+      toast.success(on ? "This device keeps to itself" : "This device takes any task again");
+    } catch (e) {
+      toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function stop(run: DispatchRun) {
     try {
       await stopDispatched(run.id);
@@ -187,6 +205,14 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
               {r.label}
             </label>
           ))}
+          {data.keep !== undefined && (
+            <label className="inline-flex items-center gap-1.5 border-l border-border pl-3"
+              title="Takes only tasks made on this device, for every role and for agents taking work unasked here, and paired devices leave this device's tasks alone. An agent you ask can still take any task.">
+              <Checkbox aria-label="Keep to this device" checked={data.keep} disabled={saving}
+                onCheckedChange={(on) => void toggleKeep(on === true)} />
+              Keep to this device
+            </label>
+          )}
         </div>
         <span className="text-xs text-muted-foreground">{summary(roles, data.autonomy)}</span>
         <ClientsPicker data={data} onChanged={() => void status.refresh()} />
@@ -198,7 +224,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         )}
         {data.devices.length > 0 && (
           <span className="text-xs text-muted-foreground">
-            Also on: {data.devices.map((d) => d.roles?.length ? `${d.name} (${d.roles.join(", ")})` : d.name).join("; ")}
+            Also on: {data.devices.map((d) => `${d.roles?.length ? `${d.name} (${d.roles.join(", ")})` : d.name}${d.keep ? ", keeps to itself" : ""}`).join("; ")}
           </span>
         )}
       </div>
@@ -240,7 +266,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
       {roles.length > 0 && !data.held && data.running.length === 0 && (
         <p className="text-xs text-muted-foreground">
           {data.next.length > 0
-            ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "deploy" ? "to deploy" : <>{data.next[0].role === "refine" ? "to refine with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
+            ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "deploy" ? "to deploy" : <>{data.next[0].role === "refine" ? "to refine with" : data.next[0].role === "shepherd" ? "to judge with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
             : "Nothing to take for its roles right now."}
         </p>
       )}

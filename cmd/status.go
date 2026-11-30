@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/hunter/imprint/internal/jsonutil"
 	"github.com/hunter/imprint/internal/output"
 	"github.com/hunter/imprint/internal/platform"
 	"github.com/hunter/imprint/internal/runner"
@@ -157,8 +158,10 @@ print(json.dumps({**s, 'mem_total': mem_total, 'by_project': by_project}))`)
 	_ = os.Stdout
 }
 
-// countImprintHooks walks settings.json and counts hook entries whose
-// command string mentions any of our shell-out modules / sentinels.
+// countImprintHooks walks settings.json and counts the hook entries whose
+// command Imprint wrote: today's hook_entry.py, WSL launcher and
+// prompt_notices.sh forms, the historical ones, or a command naming the
+// data directory's session folder.
 func countImprintHooks(settingsPath, dataDir string) int {
 	raw, err := os.ReadFile(settingsPath)
 	if err != nil {
@@ -171,15 +174,6 @@ func countImprintHooks(settingsPath, dataDir string) int {
 	hooks, ok := parsed["hooks"].(map[string]any)
 	if !ok {
 		return 0
-	}
-	needles := []string{
-		"imprint.cli_conversations",
-		"imprint.cli_extract",
-		"imprint.cli_index",
-		"COMPACTION IMMINENT",
-		"Imprint MCP available",
-		"Imprint MCP gate",
-		dataDir + "/.sessions",
 	}
 	count := 0
 	for _, raw := range hooks {
@@ -199,11 +193,8 @@ func countImprintHooks(settingsPath, dataDir string) int {
 					continue
 				}
 				cmd, _ := hm["command"].(string)
-				for _, n := range needles {
-					if strings.Contains(cmd, n) {
-						count++
-						break
-					}
+				if jsonutil.IsImprintCommand(cmd) || strings.Contains(cmd, dataDir+"/.sessions") {
+					count++
 				}
 			}
 		}

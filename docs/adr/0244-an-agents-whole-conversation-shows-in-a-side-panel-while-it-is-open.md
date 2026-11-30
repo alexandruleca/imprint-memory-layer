@@ -3,9 +3,11 @@ title: ADR 0244 — An agent's whole conversation shows in a side panel while it
 description: Live opens a side panel on a running Claude Code or Codex session with its whole conversation, read from the client's transcript on this device only while the panel is open, redacted, without thinking, with the person's messages and how far each got.
 ---
 
-- Status: Proposed
+- Status: Amended
 - Date: 2026-11-28
-- Related: [ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md) (Live reads transcript tails and keeps no message text, which this would amend), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (the messages the panel shows), [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) (what Live says an agent asks)
+- Amends: [ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md) — its "Decision" that Live reads only transcript tails and keeps no message text: an open panel reads a session's whole conversation
+- Amended by: [ADR 0276](0276-the-conversation-panel-reads-cursor-cli-sessions-without-tool-results-or-seen-marks.md) — its clients (Claude Code and Codex) and its seen rule: Cursor CLI sessions have the panel too, and their messages are never marked seen
+- Related: [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (the messages the panel shows), [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) (what Live says an agent asks)
 
 ## Context
 

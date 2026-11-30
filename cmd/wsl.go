@@ -318,10 +318,11 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 
 func wslBridge(project string) string { return filepath.Join(project, "imprint", "wsl_bridge.py") }
 
-// wslPromptScript is Claude Code's notice hook in a WSL profile (ADRs 0212,
-// 0240): the Windows installation's shell script over the Windows data
-// folder, where the conversation's Windows Imprint server writes, without
-// Python. Its first argument is the hook event, UserPromptSubmit by default.
+// wslPromptScript is Claude Code's and Codex's notice hook in a WSL profile
+// (ADRs 0212, 0240, 0275): the Windows installation's shell script over the
+// Windows data folder, where the conversation's Windows Imprint server
+// writes, without Python. Its first argument is the hook event,
+// UserPromptSubmit by default.
 func wslPromptScript(bp backendPaths) string {
 	return "#!/bin/sh\n" + wslBridgeMarker + " (imprint-prompt).\n" +
 		"exec sh \"$(wslpath -u " + shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + ")\"" +
@@ -444,7 +445,7 @@ type wslLayout struct {
 	hookSet           []wslHook
 	ownedHooks        string // Copilot's hooks file, which Imprint owns whole
 	permission        bool   // Claude Code's permission for Imprint's tools
-	prompt            string // Claude Code's prompt hook script; "" for other clients
+	prompt            string // the notice hooks' script (Claude Code, Codex); "" for other clients
 }
 
 func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
@@ -463,8 +464,10 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 				wslHook{"PreToolUse", "Read|Grep|Glob", "pre-read", 10, false},
 				wslHook{"PermissionRequest", "", "permission-request", hooks.PermissionRequestTimeout, false})}
 	case "codex":
+		// Codex's notice hooks run the same script as Claude Code's (ADR 0275).
 		return wslLayout{registry: path.Join(dir, "config.toml"), rootKey: "mcp_servers", toml: true, spec: stdio,
-			rules: path.Join(dir, "AGENTS.md"), rule: instructions.CodexRule, hooks: path.Join(dir, "hooks.json"), hookSet: lifecycle}
+			rules: path.Join(dir, "AGENTS.md"), rule: instructions.CodexRule, hooks: path.Join(dir, "hooks.json"),
+			prompt: path.Join(dir, "imprint-prompt"), hookSet: lifecycle}
 	case "copilot":
 		// The Copilot home's MCP servers, instructions and hooks (ADR 0057).
 		return wslLayout{registry: path.Join(dir, "mcp-config.json"), rootKey: "mcpServers",
@@ -475,8 +478,11 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 		// Cursor CLI runs inside the distribution and reads the profile's
 		// MCP servers, user rules and hooks; the Windows app's agent is wired
 		// by Imprint's Windows Cursor setup (ADRs 0052, 0235). Its hooks are
-		// the ones Windows Cursor gets, through the launcher (ADR 0236).
-		return wslLayout{registry: path.Join(dir, "mcp.json"), rootKey: "mcpServers", spec: stdio, idle: p.CursorCLI == "",
+		// the ones Windows Cursor gets, through the launcher (ADR 0236). Its
+		// entry forwards the session's IMPRINT_* variables as the native one
+		// does (ADR 0264).
+		cursor := map[string]any{"command": launcher, "args": []any{"mcp"}, "env": cursorSessionEnv()}
+		return wslLayout{registry: path.Join(dir, "mcp.json"), rootKey: "mcpServers", spec: cursor, idle: p.CursorCLI == "",
 			rules: path.Join(dir, "rules", "imprint.mdc"), rule: instructions.CursorRule, ownRules: true,
 			hooks: path.Join(dir, "hooks.json"), cursorHooks: true, hookSet: []wslHook{
 				{"sessionStart", "", "session-start", 0, false},
