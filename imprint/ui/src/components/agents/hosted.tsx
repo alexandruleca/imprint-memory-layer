@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, MessagesSquare, Plus, Send, ShieldAlert, Square, X, Zap } from "lucide-react";
+import { MessagesSquare, Plus, Send, ShieldAlert, Square, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Spinner } from "@/components/loaders";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -18,12 +18,13 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import {
-  answerHostedPrompt, getHostedConversation, getHostedModels, getHostedOptions, getHostedSessions, sendHostedMessage, startHosted,
-  stopHosted, type HostedEntry, type HostedList, type HostedModel, type HostedOptions, type HostedPrompt, type HostedSession,
+  getHostedConversation, getHostedModels, getHostedOptions, getHostedSessions, sendHostedMessage, startHosted, stopHosted,
+  type HostedEntry, type HostedList, type HostedModel, type HostedOptions, type HostedSession,
 } from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { EntryRow, rows } from "./conversation";
+import { PromptAnswer } from "./prompt-answer";
 
 /** How often the list of hosted sessions is read. */
 const LIST_MS = 3000;
@@ -87,7 +88,9 @@ export function HostedSessions({ now }: { now: Date }) {
               </div>
               <span className="text-xs text-muted-foreground">{STATE_LABELS[session.state]}</span>
               {session.prompts.length > 0 && (
-                <Badge variant="outline" className="border-rose-500/50 text-rose-700 dark:text-rose-300">Asks your permission</Badge>
+                <Badge variant="outline" className="border-rose-500/50 text-rose-700 dark:text-rose-300">
+                  {session.prompts[0].kind === "question" ? "Asks you to choose" : "Asks your permission"}
+                </Badge>
               )}
               <div className="flex items-center gap-1">
                 <Button variant="ghost" size="xs" onClick={() => setOpenId(session.id)}><MessagesSquare aria-hidden /> Open</Button>
@@ -97,6 +100,12 @@ export function HostedSessions({ now }: { now: Date }) {
                   </Button>
                 )}
               </div>
+              {/* Its request, answered under the row as on an agent's card (ADRs 0249, 0281). */}
+              {session.prompts[0] && (
+                <div className="basis-full">
+                  <PromptAnswer key={session.prompts[0].id} prompt={session.prompts[0]} onAnswered={() => void list.refresh()} />
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -396,9 +405,12 @@ function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged:
         )}
       </div>
       {session && session.prompts.length > 0 && (
+        // The same prompt Live and Needs you show; the first answer, from any of them, counts (ADR 0281).
         <section className="grid gap-3 border-t border-rose-500/40 bg-rose-500/5 p-3" aria-label="It asks you">
-          <p className="text-xs font-medium text-rose-800 dark:text-rose-200">It asks your permission</p>
-          {session.prompts.map((p) => <HostedPromptAnswer key={p.id} session={session.id} prompt={p} onAnswered={changed} />)}
+          <p className="text-xs font-medium text-rose-800 dark:text-rose-200">
+            {session.prompts[0].kind === "question" ? "It asks you to choose" : "It asks your permission"}
+          </p>
+          {session.prompts.map((p) => <PromptAnswer key={p.id} prompt={p} onAnswered={changed} quiet />)}
         </section>
       )}
       {session && (session.state === "ended"
@@ -406,41 +418,6 @@ function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged:
         : <HostedComposer session={session} onSent={changed} />)}
       <StopHosted session={stopping} onOpenChange={(o) => { if (!o) setStopping(null); }} onStopped={changed} />
     </>
-  );
-}
-
-/** Cursor's own choices for one request; this release offers Allow once and Reject. */
-function HostedPromptAnswer({ session, prompt, onAnswered }: { session: string; prompt: HostedPrompt; onAnswered: () => void }) {
-  const [busy, setBusy] = useState(false);
-  async function answer(option: HostedPrompt["options"][number]) {
-    setBusy(true);
-    try {
-      // The panel shows the answer in the conversation: no toast over its message box on a phone.
-      await answerHostedPrompt(session, prompt.id, option.id);
-      onAnswered();
-    } catch (e) {
-      toast.error("Not answered", { description: e instanceof Error ? e.message : String(e) });
-      onAnswered();
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="grid gap-2" data-testid="hosted-prompt">
-      <p className="text-sm break-words">
-        <span className="font-mono font-medium">{prompt.title}</span>
-        {prompt.description && <span className="text-muted-foreground"> · {prompt.description}</span>}
-      </p>
-      {prompt.preview && (
-        <pre className="max-h-40 overflow-auto rounded-md bg-muted/70 px-2 py-1.5 font-mono text-xs break-words whitespace-pre-wrap">{prompt.preview}</pre>
-      )}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {prompt.options.map((option) => option.kind.startsWith("allow")
-          ? <Button key={option.id} size="sm" disabled={busy} onClick={() => void answer(option)}><Check aria-hidden /> {option.name}</Button>
-          : <Button key={option.id} size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busy}
-            onClick={() => void answer(option)}><X aria-hidden /> {option.name}</Button>)}
-      </div>
-    </div>
   );
 }
 

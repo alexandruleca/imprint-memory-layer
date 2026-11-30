@@ -184,7 +184,8 @@ def unseen(session: str, keys: list[str], workspace: str | None = None) -> list[
     if not keys:
         return []
     with _reading(workspace) as conn:
-        told = {key for (key,) in conn.execute('SELECT key FROM seen WHERE session = ?', (session,))}
+        # A workspace without a Board yet has told nobody anything.
+        told = {key for (key,) in conn.execute('SELECT key FROM seen WHERE session = ?', (session,))} if conn else set()
     return [key for key in keys if key not in told]
 
 

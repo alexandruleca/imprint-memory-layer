@@ -16,7 +16,8 @@ import time
 
 from . import git
 
-# How long one branch's answer is kept: the Dispatcher looks every pass.
+# How long one open branch's answer is kept. Merged, closed or missing PRs are
+# remembered on the Task until it changes (deploy._settled_prs, ADR 0280).
 TTL = 300.0
 _FAILING = {'FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'}
 _cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
