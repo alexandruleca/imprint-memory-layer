@@ -21,12 +21,13 @@ SWITCH_ROLES = ('work', 'review')
 
 COLUMNS = ('id', 'workspace', 'task', 'title', 'project', 'client', 'role', 'session', 'conversation', 'claim',
            'pid', 'worktree', 'branch', 'base', 'started_at', 'ended_at', 'exit_code', 'outcome', 'detail',
-           'watcher', 'stop_reason', 'distro', 'cleaned', 'pid_started', 'watcher_started')
+           'watcher', 'stop_reason', 'distro', 'cleaned', 'pid_started', 'watcher_started', 'refs')
 # Columns later Tasks of the Dispatcher added to a store that existed before them. ``pid_started``
 # and ``watcher_started`` identify the processes behind ``pid`` and ``watcher`` (processes.started),
-# so a pid the system gave to another process later is never taken for them.
+# so a pid the system gave to another process later is never taken for them. ``refs``: where a failed
+# deploy's branch and base stood, as JSON, so the Task waits until one of them moves (ADR 0274).
 _ADDED = {'watcher': 'INTEGER', 'stop_reason': 'TEXT', 'distro': 'TEXT', 'cleaned': 'REAL', 'pid_started': 'TEXT',
-          'watcher_started': 'TEXT'}
+          'watcher_started': 'TEXT', 'refs': 'TEXT'}
 
 
 def _db_path() -> Path:
@@ -227,15 +228,17 @@ def unfinished() -> list[dict]:
         return [dict(row) for row in conn.execute('SELECT * FROM runs WHERE ended_at IS NULL ORDER BY started_at')]
 
 
-def uncleaned() -> list[dict]:
-    """Ended runs whose worktree has not been removed yet, one per Task, newest first."""
+def uncleaned(known_workspaces: set[str]) -> list[dict]:
+    """Ended runs awaiting cleanup, newest first. In existing workspaces
+    the latest run determines cleanup for the Task's shared worktree."""
     with closing(_connect()) as conn:
         rows = conn.execute('SELECT * FROM runs WHERE ended_at IS NOT NULL AND cleaned IS NULL AND worktree IS NOT NULL '
                             'ORDER BY started_at DESC').fetchall()
     seen, found = set(), []
     for row in rows:
-        if (row['workspace'], row['task']) not in seen:
-            seen.add((row['workspace'], row['task']))
+        key = (row['workspace'], row['task'])
+        if row['workspace'] not in known_workspaces or key not in seen:
+            seen.add(key)
             found.append(dict(row))
     return found
 

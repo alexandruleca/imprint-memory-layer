@@ -1226,19 +1226,26 @@ export type LiveActivity = {
   /** The prompt its client shows, which the dashboard can answer (ADR 0249). */
   prompt?: AgentPrompt;
 };
-/** A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249). */
+/**
+ * A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249),
+ * or a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277).
+ */
 export type AgentPrompt = {
   id: string; tool: string; kind: "permission" | "question"; description: string | null; preview: string;
   questions: { question: string; header: string; multi: boolean; options: { label: string; description: string }[] }[];
   /** What "Allow always" adds, in words: Claude Code's own suggestions. */
   suggestions: string[]; created_at: number; expires_at: number; answered?: boolean;
   session?: string; cwd?: string | null;
+  /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`). */
+  client?: "cursor" | null; terminal_allow?: boolean | null;
 };
 export type PromptAnswer =
   | { decision: "allow" | "allow_always" }
   | { decision: "deny"; message?: string }
-  | { decision: "answer"; answers: { options: number[]; text?: string }[] };
-/** Claude Code's prompts waiting on this device. */
+  | { decision: "answer"; answers: { options: number[]; text?: string }[] }
+  /** Cursor's: let its own prompt ask in the terminal at once. */
+  | { decision: "terminal" };
+/** Claude Code's prompts, and Cursor's calls about to be asked, waiting on this device. */
 export const getAgentPrompts = () => fetchAPI<{ prompts: AgentPrompt[] }>("/api/agents/prompts");
 /** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). 409 when another answer already won or the terminal answered first. */
 export function answerAgentPrompt(id: string, answer: PromptAnswer) {
@@ -1282,11 +1289,13 @@ export function getAgentMessages(sessionId: string) {
   return fetchAPI<{ messages: AgentMessage[] }>(`/api/agents/${encodeURIComponent(sessionId)}/messages`);
 }
 /** One part of a session's conversation, read from its transcript (ADR 0244). A Cursor tool call has
- * `no_result` (Cursor records none), and `turn` is the end of a Cursor turn with its `status` (ADR 0276). */
+ * `no_result` (Cursor records none), and `turn` is the end of a Cursor turn with its `status` (ADR 0276).
+ * A hosted session's record (ADR 0278) adds `permission` (the person's answer to a request, its `decision`),
+ * `notice` (what Imprint says: a failed start, a stop) and `open` on a reply still being written. */
 export type ConversationEntry = {
-  kind: "prompt" | "reply" | "tool" | "result" | "context" | "turn"; id: string; at: number | null;
+  kind: "prompt" | "reply" | "tool" | "result" | "context" | "turn" | "permission" | "notice"; id: string; at: number | null;
   text?: string; call?: string | null; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
-  no_result?: boolean; status?: string | null;
+  no_result?: boolean; status?: string | null; open?: boolean; decision?: "allowed" | "rejected" | "unanswered";
 };
 export type ConversationPart = {
   client: "claude" | "codex" | "cursor" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
@@ -1310,6 +1319,62 @@ export type LiveReport = {
 /** This device's running agents and what each is doing (ADR 0233). */
 export function getLive() {
   return fetchAPI<LiveReport>("/api/agents/live");
+}
+
+// ── Hosted sessions (ADR 0278) ─────────────────────────────────
+
+/** A hosted session's permission request, with the answers this release offers: Allow once and Reject. */
+export type HostedPrompt = {
+  id: string; kind: "permission"; tool: string; title: string; description: string | null; preview: string | null;
+  options: { id: string; name: string; kind: string }[]; created_at: number;
+};
+export type HostedState = "starting" | "working" | "waiting" | "stopping" | "ended";
+/** A Cursor session Imprint hosts over ACP: started, talked to and stopped from the dashboard. */
+export type HostedSession = {
+  id: string; client: string; label: string; project: string; workspace: string; folder: string | null; distro: string | null;
+  model: string | null; mode: "agent" | "plan" | "ask"; title: string | null; state: HostedState; turn_at: number | null;
+  started_at: number; ended_at: number | null; outcome: string | null; detail: string | null; last_at: number | null;
+  sandbox: boolean; notice: string; queue: { id: string; text: string; sent_at: number }[]; prompts: HostedPrompt[];
+};
+export type HostedEntry = ConversationEntry & { n: number; v?: number };
+export type HostedList = { sessions: HostedSession[]; max: number; running: number; notice: string };
+export type HostedProject = { project: string; path: string; distro: string | null; cwd: string; available: boolean; reason: string | null };
+export type HostedOptions = {
+  client: string; label: string; workspace: string; projects: HostedProject[]; modes: string[]; max: number; running: number; notice: string;
+};
+export type HostedModel = { id: string; name: string; current: boolean };
+export type HostedConversation = { session: HostedSession; entries: HostedEntry[]; version: number };
+
+export function getHostedSessions() {
+  return fetchAPI<HostedList>("/api/agents/hosted");
+}
+/** What the start form offers: the projects with a folder here, the modes and the cap. */
+export function getHostedOptions() {
+  return fetchAPI<HostedOptions>("/api/agents/hosted/options");
+}
+/** Cursor's models where the project's session would run. */
+export function getHostedModels(project: string) {
+  return fetchAPI<{ models: HostedModel[] }>(`/api/agents/hosted/models?${new URLSearchParams({ project })}`);
+}
+export function startHosted(body: { project: string; text: string; model?: string | null; mode?: string }) {
+  return fetchAPI<{ session: HostedSession }>("/api/agents/hosted", { method: "POST", body: JSON.stringify(body) });
+}
+/** The session and the entries of its record changed after `after` (0: all of it). */
+export function getHostedConversation(id: string, after = 0) {
+  return fetchAPI<HostedConversation>(`/api/agents/hosted/${encodeURIComponent(id)}/conversation?after=${after}`);
+}
+/** Sent at once when no turn runs, else when it ends; `now` cancels the running turn and sends it next. */
+export function sendHostedMessage(id: string, text: string, now = false) {
+  return fetchAPI<{ message: { id: string; text: string; sent_at: number; state: "waiting" | "sent" } }>(
+    `/api/agents/hosted/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text, now }) });
+}
+export function answerHostedPrompt(id: string, promptId: string, option: string) {
+  return fetchAPI<{ state: "delivered"; answer: string }>(
+    `/api/agents/hosted/${encodeURIComponent(id)}/prompts/${encodeURIComponent(promptId)}/answer`,
+    { method: "POST", body: JSON.stringify({ option }) });
+}
+export function stopHosted(id: string) {
+  return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/stop`, { method: "POST" });
 }
 
 export function getAgents({ limit = 50, before, client, q, project, agent, substantial }: {
@@ -1354,6 +1419,8 @@ export type BoardTask = {
   dispatch?: boolean;
   position: number | null; acceptance: string[]; tags: string[]; assignees: string[];
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
+  /** Unix seconds when a ready-to-go Refinement can move to Ready. */
+  ready_at?: number;
   /** The Tasks that wait on this one. */
   blocking: string[];
   /** `question`: the id of the Question the mark asks (ADR 0256). */

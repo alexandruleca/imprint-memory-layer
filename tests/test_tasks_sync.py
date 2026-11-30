@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import config, sync_delta, sync_ws, tasks
+from imprint.tasks import refinement
 
 GRIM = tasks.agent('conversation:c1', name='grimforge', client='claude-code')
 QUILL = tasks.agent('process:p2', name='quill', client='codex')
@@ -66,6 +67,28 @@ class TasksSyncTests(unittest.TestCase):
         self.assertIn('Resolved: round half up.', a[here]['description'])
         self.assertEqual(a[there]['tags'], ['search'])
         self.assertEqual(self.send('default', 'peer'), {})  # Nothing new: nothing sent.
+
+    def test_a_synced_objection_cancels_a_refinement_move_even_if_it_arrives_late(self):
+        made = tasks.create('Refine this', project='shop')['id']
+        started = time.time()
+        tasks.claim(made, actor=GRIM)
+        tasks.edit(made, acceptance=['It works'], actor=GRIM)
+        with patch.object(refinement, 'wait_hours', return_value=1):
+            self.assertEqual(refinement.finish(made, {GRIM['session']}, ready=True, started_at=started,
+                                               workspace='default'), (True, None))
+        deadline = tasks.get(made)['ready_at']
+        self.send()
+        self.assertEqual(tasks.get(made, workspace='peer')['ready_at'], deadline)
+        tasks.comment(made, 'Wait for my edits', workspace='peer')
+
+        with patch('imprint.tasks.refinement.time.time', return_value=deadline + 1):
+            self.assertEqual(refinement.promote_due('default'), [made])
+        self.both()
+
+        for workspace in ('default', 'peer'):
+            state = tasks.get(made, workspace=workspace)
+            self.assertEqual(state['status'], 'backlog')
+            self.assertNotIn('ready_at', state)
 
     def test_a_task_deleted_on_one_device_is_deleted_on_the_other(self):
         made = tasks.create('Secret plan', project='shop', description='Very private.', workspace='default')['id']

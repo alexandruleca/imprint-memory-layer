@@ -22,6 +22,7 @@ import threading
 import time
 
 from .. import config, processes, tasks
+from ..tasks import refinement
 from ..tasks.view import _order as board_order
 from . import clients, dispatched, folders, guards, runners, store, worktrees
 
@@ -196,7 +197,8 @@ def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dic
     kept = tasks.keeping(workspace)
     for state in tasks.listing(status='backlog', workspace=workspace):
         # A Feature, with Tasks or not yet, is worked through its Tasks (ADR 0242).
-        if state['acceptance'] or 'user' in state['assignees'] or state.get('kind') == 'feature' or state.get('holder'):
+        if (state['acceptance'] or state['blocked'] or 'user' in state['assignees']
+                or state.get('kind') == 'feature' or state.get('holder')):
             continue
         if tasks.kept_away(state, kept):
             continue
@@ -220,8 +222,17 @@ def cleanup() -> int:
     Windows, a process may keep it as its folder for a while after the
     session ends) is tried again on a later pass. Returns how many went."""
     removed = 0
-    for run in store.uncleaned():
+    known_workspaces = set(config.get_known_workspaces())
+    for run in store.uncleaned(known_workspaces):
         if any(r['task'] == run['task'] for r in running_runs()):
+            continue
+        if run['workspace'] not in known_workspaces:
+            deleted = worktrees.remove_recorded(run['worktree'], run['distro'])
+            store.mark_run_cleaned(run['id'])
+            removed += 1
+            result = 'removed its worktree' if deleted else 'skipped its worktree'
+            print(f"[imprint] dispatcher cleaned run {run['id']} of {run['task']} in deleted workspace "
+                  f"{run['workspace']}: {result}", file=sys.stderr, flush=True)
             continue
         if run['role'] in dispatched.READ_ONLY_ROLES:  # its throwaway copy goes whatever the Task's status (ADR 0230)
             try:
@@ -353,10 +364,18 @@ class Dispatcher:
         started, a Backlog refinement where the Refine role is on (ADRs 0230,
         0237)."""
         self.deploy()  # starts no session, so neither limit holds it (ADR 0239)
+        workspaces = store.switched_on_workspaces()
+        for workspace in workspaces:
+            if store.roles(workspace) & {'work', 'refine'}:
+                try:
+                    refinement.promote_due(workspace)
+                except Exception as error:
+                    print(f'[imprint] dispatcher could not move ready-to-go Tasks in {workspace}: {error}',
+                          file=sys.stderr, flush=True)
         if len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held():
             return None
         self.skipped = {}
-        for workspace in store.switched_on_workspaces():
+        for workspace in workspaces:
             roles = store.roles(workspace)
             if 'work' in roles:
                 assume_due(workspace)
@@ -385,7 +404,7 @@ class Dispatcher:
         from . import deploy
         for workspace in sorted(set(store.workspaces_with('deploy')) | set(store.workspaces_with('shepherd'))):
             roles = store.roles(workspace)
-            for state in deploy.candidates(workspace, pull_requests='shepherd' in roles):
+            for state in deploy.candidates(workspace, pull_requests='shepherd' in roles, probe=True):
                 if self._stopping.is_set():
                     return None
                 # Deploy's own Tasks follow its list; whatever only the Shepherd takes never goes to main.

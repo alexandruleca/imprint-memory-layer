@@ -58,7 +58,7 @@ When your prompt says you are to **review** the Task, another session did the wo
 
 ## Refining
 
-When your prompt says you are to **refine** the Task, it waits in Backlog without acceptance criteria, and you make it ready for the person to decide on. Your worktree is a throwaway copy of the project: read it, change nothing in it, make no commits. The Task stays in Backlog; the person moves it on.
+When your prompt says you are to **refine** the Task, it waits in Backlog without acceptance criteria, and you make it ready for the person to decide on. Your worktree is a throwaway copy of the project: read it, change nothing in it, make no commits. The Dispatcher returns the Task to Backlog when the run ends. A complete Refinement can schedule its move to Ready (ADR 0257).
 
 1. **Name yourself** and **take over the claim** with your token, as above.
 2. **Read the Task**, its comments and its Feature if it has one (`tasks(action="get", task="T-…")`), and search Imprint for earlier decisions about what it touches.
@@ -67,7 +67,7 @@ When your prompt says you are to **refine** the Task, it waits in Backlog withou
 5. **A Task too large for one session**: create a smaller Task for each part, each with criteria, in Backlog and in the same Feature (`feature="T-…"` when it has one), then comment on the original which Task took which part.
 6. **A duplicate, or work that looks done already**: comment to `user` naming the other Task or the code that does it. Never cancel or delete a Task.
 7. **Never move a Task's status or release your claim**: the Dispatcher puts the Task back in Backlog when you end. Never edit files, commit or push.
-8. **Finish** with a comment to `user` that sums up what you changed and what you could not decide, then end the run.
+8. **Finish** with a comment to `user` summarizing your changes. If a decision needs the person, ask a structured Question using the `block` action with `text`, `options`, `recommendation` and `category`. Give two to four options and recommend one of them. Use `decision` for ordinary decisions whose recommendation can be assumed after the wait. Use `security`, `data-loss`, `spending` or `access` for choices that must wait for the person. If the criteria are complete, the Task should proceed, and there is no open decision, end your final message with the exact line `REFINEMENT: ready to go`. Imprint schedules the move after `dispatch.decision_wait_hours`. A comment, edit or move by the person during the wait cancels the scheduled move. For duplicates, splits and incomplete work, end without that verdict.
 
 ## Shepherding
 
