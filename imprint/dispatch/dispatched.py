@@ -604,9 +604,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         # The client's own folder beside the .last file, as the client sees it.
         context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
                    'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client'}
-        argv = runners.check(runner.argv(binary, context))
-        if distro:
-            argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
+        runners.check(runner.argv(binary, context))  # a refused command line goes no further
         fields = {'worktree': worktree['path'], 'branch': worktree['branch'], 'base': worktree['base']}
         publish_integration = worktree.get('integrated') or (
             role == 'review' and start_at and not worktree.get('catch_up') and not worktree.get('handoff_pending')
@@ -643,6 +641,15 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         review_base = (worktree['merge_pending'] or worktree['base_commit']) if role == 'review' else None
         text = prompt(claimed['task'], workspace=workspace, worktree=worktree, token=claimed['token'], role=role,
                       note=runner.note, handoff=handoff, base=review_base, said=persons_comments(state['id'], workspace))
+        # What the client may do where it runs beyond what every run gets
+        # (Codex: loopback behind its proxy), asked of the binary that starts
+        # now, in the worktree it starts in: a Codex updated or replaced since
+        # its hourly check, or a launcher that finds another interpreter from
+        # the worktree, must not get network its proxy does not hold in (ADR 0260).
+        context = {**clients.offers(runner, binary, distro, worktree['cwd']), **context}
+        argv = runners.check(runner.argv(binary, context))
+        if distro:
+            argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
         _call_off(cancelled)  # the last moment it can be called off
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
