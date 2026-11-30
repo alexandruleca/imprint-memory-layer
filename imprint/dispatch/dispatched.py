@@ -187,6 +187,37 @@ def assumption_lines(state: dict) -> list[str]:
             f"- Assumption: {_line(assumed['answer']['text'])}"]
 
 
+def landability_lines(worktree: dict, handoff: dict | None = None) -> list[str]:
+    """What Imprint already knows about whether the Task branch can land alone:
+    Landing 4's checkpoint flags (not pushed, stacked) and whether the base
+    merge was clean. Each named problem is a finding that sends the Task back."""
+    if worktree.get('scratch'):
+        return []
+    lines = []
+    last = (handoff or {}).get('last_checkpoint') or {}
+    if last.get('pushed') is False:
+        branch = _line(last.get('branch') or worktree.get('branch') or 'the Task branch')
+        lines.append(f'- Landability: not pushed — push {branch} so others and Deploy can see it. '
+                     "An interactive worker's unpushed checkpoint is a finding that sends the Task back.")
+    stacked = last.get('stacked_on') or ()
+    if stacked:
+        named = ', '.join(_line(t) for t in stacked)
+        lines.append(f'- Landability: stacked on {named} — the branch carries another Task\'s commits '
+                     'that are not on the base. That is a finding that sends the Task back.')
+    if worktree.get('merge_pending') and not worktree.get('catch_up'):
+        lines.append('- Landability: base merge unclean — Imprint could not take the base in cleanly '
+                     '(conflicts remain). That is a finding once settled, or return the Task to Ready '
+                     'if the base still needs to be merged.')
+    elif worktree.get('merge_deferred') and not worktree.get('catch_up'):
+        lines.append('- Landability: base merge unclean — uncommitted work deferred merging the base. '
+                     'Return this Task to Ready so a worker can preserve the edits and take in the base.')
+    elif not any(worktree.get(key) for key in ('merge_pending', 'merge_deferred', 'catch_up', 'handoff_pending')):
+        lines.append(f"- Landability: base merge clean — Imprint took {worktree['base']} at "
+                     f"{worktree['base_commit']} into the Task branch without conflict "
+                     '(or it was already there).')
+    return lines
+
+
 def asked_in_run(run: dict, state: dict) -> bool:
     """Whether this run's session ended waiting on a Question it asked (ADR
     0256): it stopped for the person, which is not a failure."""
@@ -250,6 +281,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         f'- Your claim token: {token}',
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
+        *(landability_lines(worktree, handoff) if role == 'review' else []),
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
         *(['- Your role: shepherd. Follow the "Shepherding" part of the instructions below, and end your last '
            'message with its verdict line.'] if role == 'shepherd' else []),
