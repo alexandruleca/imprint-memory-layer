@@ -377,6 +377,97 @@ class BlockerBaseTests(RemoteCase):
         self.assertEqual(self.blocker_rows(), [])
         self.assertEqual(dispatched.run(self.task)['outcome'], 'review')
 
+    def unlanded_commit(self) -> str:
+        """The Blocker Done with a commit that is not in the base."""
+        _git(self.repo, 'checkout', '-qb', 'prerequisite')
+        (self.repo / 'prerequisite.txt').write_text('work')
+        _git(self.repo, 'add', 'prerequisite.txt')
+        _git(self.repo, 'commit', '-qm', 'Finish prerequisite')
+        commit = git.run(str(self.repo), 'rev-parse', 'HEAD')
+        self.done(commit)
+        return commit
+
+    def git_calls(self, read):
+        """``read()``'s answer and the git commands it ran."""
+        calls, real = [], git.result
+
+        def counted(path, *args, **options):
+            calls.append((args, options.get('network', False)))
+            return real(path, *args, **options)
+        with patch.object(git, 'result', side_effect=counted):
+            return read(), calls
+
+    def test_needs_you_asks_git_once_per_commit_for_every_task_and_never_the_network(self):
+        for cache in (git._defaults, guards._ancestry):
+            cache.clear()
+            self.addCleanup(cache.clear)
+        commit = self.unlanded_commit()
+        # The folder stays off its mainline: its base would come from the remote's default, which a read never asks for.
+        second = tasks.create('Also waits', project='shop')['id']
+        tasks.link(second, add_blockers=[self.blocker], actor=tasks.USER)
+        rows, calls = self.git_calls(self.blocker_rows)
+        self.assertEqual(sorted(r['task'] for r in rows), sorted([self.task, second]))
+        self.assertEqual([c for c in calls if c[1] or 'ls-remote' in c[0]], [])
+        self.assertEqual(sum(1 for args, _ in calls if args[:2] == ('merge-base', '--is-ancestor') and commit in args), 1)
+        self.assertEqual(sum(1 for args, _ in calls if args[0] == 'cat-file'), 1)
+        self.assertEqual(sum(1 for args, _ in calls if args[0] == 'rev-parse' and '--show-toplevel' in args), 1)
+        # Both commits are here: the next read takes the answer it found until the base moves.
+        again, calls = self.git_calls(self.blocker_rows)
+        self.assertEqual(again, rows)
+        self.assertEqual([args[0] for args, _ in calls if args[0] in ('merge-base', 'cat-file')], [])
+        _git(self.other, 'fetch', '-q', str(self.repo), 'prerequisite')
+        _git(self.other, 'push', '-q', 'origin', 'FETCH_HEAD:dev')
+        _git(self.repo, 'fetch', '-q', 'origin')  # the base moves here, and the commit is in it
+        self.assertEqual(self.blocker_rows(), [])
+
+    def test_a_dismissed_blocker_row_asks_git_nothing_until_its_reason_starts_again(self):
+        from imprint import needs_you
+        self.unlanded_commit()
+        _git(self.repo, 'checkout', '-q', 'dev')
+        [row] = self.blocker_rows()
+        self.assertTrue(needs_you.dismiss(row['id']))
+        rows, calls = self.git_calls(self.blocker_rows)
+        self.assertEqual((rows, calls), ([], []))
+        tasks.move(self.task, 'backlog', actor=tasks.USER)  # its status changes: the reason starts again
+        self.assertEqual([r['task'] for r in self.blocker_rows()], [self.task])
+
+    def test_one_listing_gives_each_base_the_tip_base_tip_gives(self):
+        path = str(self.repo)
+        _git(self.repo, 'branch', 'local-only')
+        _git(self.repo, 'branch', '--track', 'follows-dev', 'dev')  # tracks a local branch
+        _git(self.repo, 'push', '-q', 'origin', 'dev:gone')
+        _git(self.repo, 'branch', '--track', 'gone', 'origin/gone')
+        _git(self.repo, 'update-ref', '-d', 'refs/remotes/origin/gone')  # its upstream is no longer here
+        listing = git.branches(path)
+        for base in ('dev', 'local-only', 'follows-dev'):
+            self.assertEqual(git.listed_tip(listing, base), git.base_tip(path, base, refresh=False)[0])
+        with self.assertRaises(git.GitError):
+            git.base_tip(path, 'gone', refresh=False)
+        with self.assertRaises(git.GitError):
+            git.listed_tip(listing, 'gone')
+        commit = git.run(path, 'rev-parse', 'HEAD')
+        self.assertIsNone(git.listed_tip(listing, commit))  # a detached base's commit: base_tip answers it
+        self.assertIsNone(git.listed_tip(listing, 'no-such-branch'))
+        # The project's base from a folder off its mainline: the remote's default, read from the listing too.
+        self.assertIsNone(git.default_branch(path, 'origin', network=False, listing=listing))
+        _git(self.repo, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/dev')
+        listing = git.branches(path)
+        self.assertEqual(git.default_branch(path, 'origin', listing=listing), git.default_branch(path, 'origin'))
+        self.assertEqual(git.default_branch(path, 'origin', listing=listing), 'dev')
+        for checked in ('local-only', 'follows-dev', None):
+            folder = {'path': path, 'branch': checked, 'project': None, 'commit': commit}
+            self.assertEqual(guards.project_base(folder, 'default', network=False, listing=listing),
+                             guards.project_base(folder, 'default', network=False))
+
+    def test_a_read_uses_what_the_remote_last_said_its_default_is(self):
+        git._defaults.clear()
+        self.addCleanup(git._defaults.clear)
+        path = str(self.repo)
+        self.assertIsNone(git.default_branch(path, 'origin', network=False))
+        self.assertEqual(git.default_branch(path, 'origin'), 'dev')  # asked of the remote
+        _, calls = self.git_calls(lambda: self.assertEqual(git.default_branch(path, 'origin', network=False), 'dev'))
+        self.assertEqual([args[0] for args, _ in calls], ['symbolic-ref'])
+
     def test_done_commit_waits_for_the_remote_base(self):
         _git(self.repo, 'checkout', '-qb', 'prerequisite')
         (self.repo / 'prerequisite.txt').write_text('work')
