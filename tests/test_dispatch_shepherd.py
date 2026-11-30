@@ -187,6 +187,28 @@ class HandBackTests(LoopCase):
         self.stopped_by_rounds()
         self.assertEqual(loop.handbacks('default'), [])
 
+    def ask(self):
+        tasks.block(self.task, 'Which account may deploy?', options=['staging', 'production'], recommendation=1,
+                    category='access', actor=tasks.agent('conversation:worker', client='codex'))
+
+    def test_a_task_asking_the_person_a_question_is_not_offered(self):
+        self.stopped_by_rounds()
+        self.ask()
+        self.assertEqual(loop.handbacks('default'), [])
+
+    def test_a_question_asked_during_the_review_stays_for_the_person_to_answer(self):
+        self.stopped_by_rounds()
+        with patch.object(guards, 'awaits_shepherd', return_value=True):  # asked after the run was chosen
+            self.ask()
+            run = dispatched.run(self.task, role='shepherd')
+        self.assertEqual(run['outcome'], 'kept', run)
+        state = tasks.get(self.task)
+        self.assertEqual(state['assignees'], ['user'])
+        asked = tasks.pending_question(state)
+        self.assertEqual(asked['text'], 'Which account may deploy?')
+        [said] = [c for c in tasks.user_inbox(mark=False) if 'could not be handed back' in c['text']]
+        self.assertIn("waits for the person's answer to a Question", said['text'])
+
     def test_the_verdict_is_read_from_the_last_line(self):
         self.assertEqual(dispatched.shepherd_verdict('Read it.\n\nSHEPHERD: hand back — fixed'), ('hand back', 'fixed'))
         self.assertEqual(dispatched.shepherd_verdict('**SHEPHERD: Needs you: pick one**'), ('needs you', 'pick one**'))

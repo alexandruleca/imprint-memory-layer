@@ -103,7 +103,41 @@ def _linked(state: dict, event: dict) -> dict:
 
 
 def _blocked(state: dict, event: dict) -> dict:
-    state['blocked'] = {'reason': event['data']['reason'], 'by': _who(event), 'at': event['recorded_at']}
+    data = event['data']
+    state['blocked'] = {'reason': data['reason'], 'by': _who(event), 'at': event['recorded_at']}
+    question = data.get('question')
+    if isinstance(question, dict) and isinstance(question.get('options'), list):
+        # A Question (ADR 0256): the Blocked mark's text, its options, the recommended one and its category.
+        asked = {'id': event['id'], 'text': data['reason'], 'options': list(question['options']),
+                 'recommendation': question.get('recommendation'), 'category': question.get('category'),
+                 'by': _who(event), 'at': event['recorded_at'], 'answer': None}
+        state['blocked']['question'] = asked['id']
+        state['questions'] = [*state.get('questions', []), asked]
+    return state
+
+
+def _answered(state: dict, event: dict) -> dict:
+    """The person's answer to a Question, or Imprint's assumption of its
+    recommendation once its wait is over (ADR 0256). An assumption applies
+    only to an unanswered ``decision`` Question, whatever a device sends;
+    the person's first answer stands, and replaces an assumption, which is
+    kept beside it."""
+    data = event['data']
+    question = next((q for q in state.get('questions', []) if q['id'] == data.get('question')), None)
+    if question is None:
+        return state
+    assumed = data.get('assumed') is True
+    held = question.get('answer')
+    if assumed and (held or question.get('category') != 'decision'):
+        return state
+    if held and not held.get('assumed'):
+        return state
+    if held:
+        question['assumption'] = held
+    question['answer'] = {'text': data.get('answer', ''), 'option': data.get('option'), 'assumed': assumed,
+                          'by': _who(event), 'at': event['recorded_at']}
+    if (state.get('blocked') or {}).get('question') == question['id']:
+        state['blocked'] = None
     return state
 
 
@@ -170,7 +204,8 @@ def _renamed(state: dict, event: dict) -> dict:
 
 
 _APPLY = {'renamed': _renamed, 'created': _created, 'comment': _commented, 'claimed': _claimed, 'released': _released, 'checkpoint': _checkpoint, 'edited': _edited, 'appended': _appended, 'moved': _moved, 'tagged': _tagged,
-          'assigned': _assigned, 'linked': _linked, 'blocked': _blocked, 'unblocked': _unblocked}
+          'assigned': _assigned, 'linked': _linked, 'blocked': _blocked, 'unblocked': _unblocked,
+          'answered': _answered}
 
 
 def _fold(events: list[dict]) -> dict:

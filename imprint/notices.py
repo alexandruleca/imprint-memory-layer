@@ -5,12 +5,12 @@ it lost and its Stalling claims, and other sessions' messages to it. Settle
 handlers, one per key prefix, mark what was told. A session hears it on
 whichever path comes first:
 
-- in Claude Code, after its next tool call and on its next prompt: the
-  conversation's Imprint server keeps ``<conversation>.notice`` (the text,
-  one JSON string) and ``<conversation>.notice-keys`` (its keys) in
-  ``data/prompt-notices``, and a sourced shell script prints the hook's
-  reply around the text for the event its hook command names, takes the
-  file, and writes ``<conversation>.notice-by`` naming the event;
+- in Claude Code and Codex, after its next tool call and on its next
+  prompt: the conversation's Imprint server keeps ``<conversation>.notice``
+  (the text, one JSON string) and ``<conversation>.notice-keys`` (its keys)
+  in ``data/prompt-notices``, and a shell script prints the hook's reply
+  around the text for the event its hook command names, takes the file,
+  and writes ``<conversation>.notice-by`` naming the event;
 - on its next Imprint tool reply, in every client;
 - through another session's inbox delivery, which settles with ``inbox``.
 
@@ -130,7 +130,7 @@ def settle(keys: list[str], session: str, via: str, at: float | None = None, *,
     return told
 
 
-# ── The files the Claude Code hooks print ────────────────────────
+# ── The files the clients' notice hooks print ────────────────────
 
 
 @dataclass
@@ -143,8 +143,9 @@ class Files:
 
 
 def files(board_session: str) -> Files | None:
-    """The notice files of a Claude Code conversation (``conversation:<id>``);
-    None for any other session, which hears through tool replies only."""
+    """The notice files of a client conversation (``conversation:<id>``,
+    Claude Code's or Codex's); None for any other session, which hears
+    through tool replies only."""
     kind, _, conversation = (board_session or '').partition(':')
     if kind != 'conversation' or not _CONVERSATION_ID.fullmatch(conversation):
         return None
@@ -156,7 +157,7 @@ def files(board_session: str) -> Files | None:
 
 def poke(board_sessions) -> None:
     """Have each session's server refresh its notice within seconds: touch
-    ``<conversation>.poke`` for each Claude Code conversation among them."""
+    ``<conversation>.poke`` for each client conversation among them."""
     for board_session in dict.fromkeys(board_sessions):
         found = files(board_session)
         if found is None:

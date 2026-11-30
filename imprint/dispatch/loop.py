@@ -103,6 +103,21 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     return chosen
 
 
+def assume_due(workspace: str) -> list[str]:
+    """Answer the decision Questions nobody answered within
+    ``dispatch.decision_wait_hours`` by their recommendation, so this pass
+    offers their Tasks again (ADR 0256). Never raises: a pass goes on."""
+    try:
+        assumed = tasks.assume_due(workspace)
+    except Exception as error:
+        print(f'[imprint] dispatcher could not assume overdue Questions in {workspace}: {error}',
+              file=sys.stderr, flush=True)
+        return []
+    for task in assumed:
+        print(f"[imprint] dispatcher assumed the recommendation of {task}'s Question", file=sys.stderr, flush=True)
+    return assumed
+
+
 def _switched_on_features(workspace: str) -> set[str]:
     """The Features the person lets the Dispatcher work (ADR 0258)."""
     return {s['id'] for s in tasks.listing(workspace=workspace)
@@ -343,6 +358,8 @@ class Dispatcher:
         self.skipped = {}
         for workspace in store.switched_on_workspaces():
             roles = store.roles(workspace)
+            if 'work' in roles:
+                assume_due(workspace)
             for state in [*(reviews(workspace) if 'review' in roles else []),  # reviews first (ADR 0221)
                           *(candidates(workspace) if 'work' in roles else [])]:
                 started = self._start(state, workspace)
