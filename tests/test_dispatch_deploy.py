@@ -204,7 +204,7 @@ class DeployTests(DeployCase):
 
     def test_a_squash_after_a_not_landed_probe_still_clears_already_in(self):
         """A negative landing answer must not stick when a later squash advances
-        the same refs/remotes tip Deploy keys through (ADR 0282)."""
+        the same refs/remotes tip Deploy keys through (ADR 0283)."""
         handoff = self.passed()
         # First pass: Task-branch base → lasting TASK_BASE hold, and landing()
         # caches None against the then tip of refs/remotes/origin/dev.

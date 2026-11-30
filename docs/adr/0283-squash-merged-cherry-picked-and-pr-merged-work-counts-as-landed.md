@@ -1,5 +1,5 @@
 ---
-title: ADR 0282 — Squash-merged, cherry-picked and PR-merged work counts as landed
+title: ADR 0283 — Squash-merged, cherry-picked and PR-merged work counts as landed
 description: Deploy and Blocker checks treat a Task's work as in a base when the checkpoint commit is an ancestor, when a recorded landing commit is, or when merge evidence and a no-op merge-tree -Xours agree that bringing the work in would change nothing.
 ---
 
@@ -8,7 +8,7 @@ description: Deploy and Blocker checks treat a Task's work as in a base when the
 - Amends:
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — its "already in the base": ancestry alone is replaced by one `landed` check that also recognises squash, cherry-pick and pull-request merges
   - [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) — its Blocker rule: a Done Blocker's work counts once `landed` is true for the Task's base (and the project's main base when the recorded base is another Task's branch)
-- Related: [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) (never deploy into a Task's branch), [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md) (Task-branch bases wait for the person), [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) (lasting Task-base refusals; a Dispatcher pass re-checks them for an already-in landing)
+- Related: [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) (never deploy into a Task's branch), [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md) (Task-branch bases wait for the person), [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) (lasting Task-base refusals; a Dispatcher pass re-checks them for an already-in landing), [ADR 0282](0282-deploy-waits-for-a-tasks-blockers-to-land.md) (Deploy and the Shepherd wait for Blockers to land, by this same check)
 
 ## Context
 
