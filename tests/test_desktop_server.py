@@ -78,6 +78,25 @@ class ParentWatchTests(unittest.TestCase):
                 proc.wait()
             proc.stdout.close()
 
+    # Host credentials and remote provider settings must not reach the disposable
+    # service: a Dispatched or interactive session often has ANTHROPIC_API_KEY set,
+    # and inheriting it made sandbox runs treat lifetime checks as outbound calls.
+    _PROVIDER_KEYS = ('ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GOOGLE_API_KEY', 'HF_TOKEN')
+
+    def sealed_env(self, data):
+        """Environment for the disposable service: loopback only, local providers."""
+        env = {key: value for key, value in os.environ.items() if key not in self._PROVIDER_KEYS}
+        env.update({
+            'IMPRINT_DATA_DIR': data,
+            'PYTHONPATH': str(ROOT),
+            'IMPRINT_CHAT_PROVIDER': 'local',
+            'IMPRINT_LLM_TAGGER_PROVIDER': 'local',
+            'IMPRINT_SUMMARIZER_PROVIDER': 'local',
+            'HF_HUB_OFFLINE': '1',
+            'TRANSFORMERS_OFFLINE': '1',
+        })
+        return env
+
     def serve(self, data, log):
         """Start the real desktop service; return it and its port once it answers."""
         if emulated():
@@ -85,7 +104,7 @@ class ParentWatchTests(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
-        env = {**os.environ, 'IMPRINT_DATA_DIR': data, 'PYTHONPATH': str(ROOT)}
+        env = self.sealed_env(data)
         proc = subprocess.Popen(
             [sys.executable, '-m', 'imprint.desktop_server', '--port', str(port)],
             cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log,
@@ -102,6 +121,22 @@ class ParentWatchTests(unittest.TestCase):
                     log.seek(0)
                     self.fail(log.read().decode(errors='replace'))
                 time.sleep(.1)
+
+    def test_sealed_env_keeps_remote_providers_out_of_the_service(self):
+        with patch.dict(os.environ, {
+            'ANTHROPIC_API_KEY': 'sk-ant-test',
+            'OPENAI_API_KEY': 'sk-test',
+            'GOOGLE_API_KEY': 'g-test',
+            'HF_TOKEN': 'hf_test',
+            'IMPRINT_CHAT_PROVIDER': 'anthropic',
+        }):
+            env = self.sealed_env('/tmp/imprint-desktop-sealed')
+        for key in self._PROVIDER_KEYS:
+            self.assertNotIn(key, env)
+        self.assertEqual(env['IMPRINT_CHAT_PROVIDER'], 'local')
+        self.assertEqual(env['IMPRINT_LLM_TAGGER_PROVIDER'], 'local')
+        self.assertEqual(env['IMPRINT_SUMMARIZER_PROVIDER'], 'local')
+        self.assertEqual(env['HF_HUB_OFFLINE'], '1')
 
     @staticmethod
     def reap(proc):
