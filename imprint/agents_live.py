@@ -370,13 +370,15 @@ def _imprint_activity(tool: str | None) -> dict:
 ANSWER_HINTS = {'choice': 'Answer it in its terminal', 'permission': 'May be waiting for your permission in its terminal',
                 'question': 'Asked you something'}
 PROMPT_FIELDS = ('id', 'tool', 'kind', 'description', 'preview', 'questions', 'suggestions', 'created_at', 'expires_at',
-                 'answered', 'client', 'terminal_allow')
+                 'answered', 'client', 'terminal_allow', 'hosted', 'project', 'allowlist', 'options')
 
 
 def prompts() -> list[dict]:
     """Claude Code's permission prompts and questions waiting on this
-    device, as its PermissionRequest hook recorded them (ADR 0249); those
-    whose hook has gone are dropped."""
+    device, as its PermissionRequest hook recorded them (ADR 0249), with
+    Cursor CLI's (ADR 0277) and those of the sessions this device hosts (ADR
+    0281); those whose hook or server has gone are dropped. A hosted one
+    matches no session's card: Live shows it on its hosted session's row."""
     from . import config, permission_prompts, processes
     try:
         return permission_prompts.pending(config.get_data_dir(), alive=processes.is_alive)
@@ -406,6 +408,8 @@ def _prompted(current: dict, prompt: dict) -> tuple[str, dict]:
         doing['label'] = 'Asks your permission'
     # Cursor's gate takes no approval from a hook: Deny here, Allow in its terminal (ADR 0277).
     hint = 'Deny it here, or allow it in its terminal' if prompt.get('terminal_allow') else 'Answer it here or in its terminal'
+    if prompt.get('hosted'):
+        hint = 'Answer it here'
     doing.update(hint=hint, prompt=_prompt_view(prompt), long=False)
     return state, doing
 
@@ -537,6 +541,10 @@ def _today(now: float, *, earliest: float | None = None) -> tuple[float, list[di
     # One card per conversation: a client that restarted its Imprint server keeps its newest process.
     newest: dict[str, dict] = {}
     for session in agent_activity.connected_sessions(seen_since=matching_since - ROUNDING):
+        # Hosted Cursor's MCP bridge and its History row are not Live cards of
+        # their own: the hosted session's stream card is (ADR 0283).
+        if session.get('hosted_run') or session.get('hosted_id') or session.get('client') == 'cursor-hosted':
+            continue
         if not session['connected']:
             if _client(session.get('client')) in TOKENLESS:
                 ended.append(session)
@@ -613,7 +621,7 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
         conversation = conversation_id(session.get('board_session'))
         # Its client's own prompts, recorded by the PermissionRequest hook, come first (ADR 0249);
         # a Cursor call names its conversation, which is its transcript's name (ADR 0277).
-        own = [p for p in waiting_prompts if p['id'] not in matched
+        own = [p for p in waiting_prompts if p['id'] not in matched and not p.get('hosted')
                and ((conversation and p.get('session') == conversation) or _same_path(p.get('transcript'), path)
                     or (client == 'cursor' and p.get('client') == 'cursor' and path and _stem(path) == p.get('session')))]
         matched.update(p['id'] for p in own)
@@ -642,6 +650,21 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
             # The prompts its client shows, which the dashboard can answer (ADR 0249).
             'prompts': [_prompt_view(p) for p in own],
         })
+    # Hosted Cursor sessions: Live cards from Imprint's stream record, not from
+    # transcript matching (ADR 0283). Their MCP bridges were left out above.
+    try:
+        from . import hosted
+        hosted_cards = hosted.cards(now)
+        for card in hosted_cards:
+            own = [p for p in waiting_prompts if p.get('hosted') == card['id']]
+            if own:
+                state, doing = _prompted(card['activity'], own[0])
+                card.update(state=state, activity=doing, question=doing['question'], since=doing['since'],
+                            prompts=[_prompt_view(p) for p in own])
+                matched.update(p['id'] for p in own)
+        agents.extend(hosted_cards)
+    except Exception:  # noqa: BLE001 - Live shows terminal sessions rather than nothing
+        pass
     order = {'needs_answer': 0, 'waiting': 1, 'working': 2, 'idle': 3}
     agents.sort(key=lambda a: (a['project'] or '~', order[a['state']], -(a['activity'].get('since') or 0)))
     others = [{'name': t['holder'].get('name'), 'client': t['holder'].get('client'), 'device': t['holder'].get('device'),
@@ -760,7 +783,13 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
             session.update(model=state.model if state else None, transcript=path if state else None, totals_at=now,
                            tokens_new=(figures or {}).get('new_input'), tokens_cached=(figures or {}).get('cached_input'),
                            tokens_out=(figures or {}).get('output'))
-    keys = {s['id']: _source_key(s.get('transcript') or _found.get(s['id']), conversations[s['id']]) for s in sessions}
+    keys = {}
+    for s in sessions:
+        if s.get('hosted_id') or s.get('client') == 'cursor-hosted':
+            from .hosted import learn as hosted_learn
+            keys[s['id']] = hosted_learn.source_key(s.get('hosted_id') or s['id'])
+        else:
+            keys[s['id']] = _source_key(s.get('transcript') or _found.get(s['id']), conversations[s['id']])
     learned: dict[str, str] = {}
     for workspace in {s.get('workspace') or _active_workspace() for s in sessions}:
         try:
@@ -771,11 +800,21 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         board = boards[session['id']]
         run = next((r for r in runs if (conversations[session['id']] and r.get('conversation') == conversations[session['id']])
                     or r.get('session') == board), None)
-        session['project'] = _project(session.get('directory'))
+        hosted = bool(session.get('hosted_id') or session.get('client') == 'cursor-hosted')
+        session['hosted'] = hosted
+        session['project'] = session.get('project') or _project(session.get('directory'))
         session['tasks'] = claims.get(board, [])
         session['outcome'] = (run or {}).get('outcome')
         session['dispatched_role'] = (run or {}).get('role')
-        if session.get('connected') and session['id'] in _found:  # running: Live's tail, never saved
+        if hosted:
+            # History opens the panel from Imprint's record; no transcript totals.
+            session['tokens'] = None
+            if not session.get('project'):
+                meta = _hosted_meta(session['id'])
+                if meta and meta.get('project'):
+                    session['project'] = meta['project']
+            session['reopenable'] = _hosted_reopenable(session['id'])
+        elif session.get('connected') and session['id'] in _found:  # running: Live's tail, never saved
             client = _client(session.get('client'))
             state = live_transcripts.read(_found[session['id']], _reader(client))
             figures = state.tokens() if client not in TOKENLESS else None
@@ -788,6 +827,20 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         key = keys[session['id']]
         session['conversation'] = {'source': key, 'project': learned[key]} if key in learned else None
     return sessions
+
+
+def _hosted_meta(session_id: str) -> dict | None:
+    from .hosted import sessions as hosted_sessions
+    try:
+        return hosted_sessions._read(hosted_sessions.folder() / f'{session_id}.json')
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _hosted_reopenable(session_id: str) -> bool:
+    """Whether History can reopen this ended hosted session (ADR 0283)."""
+    meta = _hosted_meta(session_id)
+    return bool(meta and meta.get('ended_at') and isinstance(meta.get('acp_session'), str) and meta.get('acp_session'))
 
 
 def _active_workspace() -> str:

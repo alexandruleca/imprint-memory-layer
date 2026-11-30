@@ -71,7 +71,7 @@ class StopTests(LoopCase):
 
 class BlockerStopTests(LoopCase):
     """A Dispatched session that links a missing Blocker and ends is stopped,
-    not failed (ADR 0279)."""
+    not failed (ADR 0284)."""
 
     def test_a_session_that_links_an_open_blocker_stops_and_does_not_fail(self):
         with patch.dict(os.environ, {'FAKE_MODE': 'link-blocker'}):

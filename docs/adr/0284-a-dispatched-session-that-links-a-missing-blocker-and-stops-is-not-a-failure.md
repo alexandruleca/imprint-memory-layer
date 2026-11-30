@@ -1,5 +1,5 @@
 ---
-title: ADR 0279 — A Dispatched session that links a missing Blocker and stops is not a failure
+title: ADR 0284 — A Dispatched session that links a missing Blocker and stops is not a failure
 description: When a Dispatched work session links an open Blocker during its run and ends without moving the Task to Review, the Dispatcher records the run as stopped rather than failed, so waiting on missing work never counts toward handing the Task over or switching the Dispatcher off.
 ---
 
