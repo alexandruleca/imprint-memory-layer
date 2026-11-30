@@ -345,6 +345,55 @@ class TasksToolTests(unittest.TestCase):
         self.assertIn('its status follows its Tasks (now Ready)', moved)
 
 
+class QuestionToolTests(unittest.TestCase):
+    """task_edit asks a Question (ADR 0256); the CLI asks and answers one."""
+
+    setUp = TasksToolTests.setUp
+    call = TasksToolTests.call
+
+    def test_an_agent_asks_a_question_and_the_task_shows_its_options(self):
+        made = tasks.create('Pick a format', project='imprint', status='ready', acceptance=['Picked'],
+                            workspace='default')['id']
+        _, [(failed, asked), (_, got)] = self.call(
+            ('task_edit', {'action': 'block', 'task': made, 'text': 'Which format?', 'options': ['CSV', 'JSON'],
+                           'recommendation': 'JSON', 'category': 'decision'}),
+            ('tasks', {'action': 'get', 'task': made}))
+        self.assertFalse(failed, asked)
+        self.assertIn('Asked the person.', asked)
+        self.assertIn('If nobody answers within 12 hours, Imprint assumes your recommendation', asked)
+        for text in ('Question for the person (decision', 'Which format?', '1. CSV', '2. JSON (recommended)'):
+            self.assertIn(text, got)
+
+    def test_a_question_that_must_wait_says_so_and_a_bad_one_is_refused(self):
+        made = tasks.create('Grant access', project='imprint', workspace='default')['id']
+        _, [(failed, asked), (refused, why)] = self.call(
+            ('task_edit', {'action': 'block', 'task': made, 'text': 'May I read the vault?',
+                           'options': ['Yes', 'No'], 'recommendation': '2', 'category': 'access'}),
+            ('task_edit', {'action': 'block', 'task': made, 'text': 'Which?', 'options': ['Only'],
+                           'recommendation': 'Only', 'category': 'decision'}))
+        self.assertFalse(failed, asked)
+        self.assertIn("waits for the person's answer however long it takes", asked)
+        self.assertTrue(refused)
+        self.assertIn('2 to 4 options', why)
+
+    def test_the_cli_asks_and_answers_a_question(self):
+        import io
+        from contextlib import redirect_stdout
+        from imprint import cli_tasks
+        made = tasks.create('Pick a format', project='imprint', status='ready', acceptance=['Picked'],
+                            workspace='default')['id']
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(cli_tasks.main(['block', made, 'Which format?', '--option', 'CSV', '--option', 'JSON',
+                                             '--recommend', '2', '--category', 'decision']), 0)
+            self.assertEqual(cli_tasks.main(['answer', made, '--option', '1']), 0)
+        self.assertIn('2. JSON (recommended)', out.getvalue())
+        self.assertIn(f'Answered {made}.', out.getvalue())
+        state = tasks.get(made, workspace='default')
+        self.assertIsNone(state['blocked'])
+        self.assertEqual(state['questions'][0]['answer']['text'], 'CSV')
+
+
 class SkillExamplesTests(unittest.TestCase):
     """The built-in imprint-tasks skill teaches calls the tools accept."""
 
