@@ -3,9 +3,10 @@ title: ADR 0262 — Live reads Cursor CLI sessions from their transcripts, timed
 description: Cursor CLI writes a step only once its tools have run and records no time, tool result, model or usage, so Live matches a Cursor session to its folder's conversation by the hook's sessionStart record, and by a transcript's first prompt only where the hook recorded none, times its records by the file's last write, shows Thinking while a turn runs and Waiting for you after turn_ended, and shows no model or tokens.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-29
 - Amends: [ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md) — its transcripts of Claude Code and Codex: Live reads Cursor's too
+- Amended by: [ADR 0276](0276-the-conversation-panel-reads-cursor-cli-sessions-without-tool-results-or-seen-marks.md) — its "Cursor's conversation panel stays empty": the panel reads the transcript Live found
 - Related: [ADR 0235](0235-cursor-cli-inside-wsl-gets-imprints-mcp-entry-and-rule.md) (Cursor's MCP servers get no conversation id), [ADR 0236](0236-cursor-gets-imprints-hooks-wherever-it-runs-and-one-hook-answers-each-event.md) (Cursor's hook payloads), [ADR 0052](0052-learn-cursor-conversations-from-their-folder-names.md) (Cursor's transcript folders), [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) (needs your answer), Task T-942kz
 
 ## Context
