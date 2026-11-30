@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Bot, ChevronDown, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, UserRound, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, CircleAlert, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, RotateCw, UserRound, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -98,7 +98,9 @@ export function useOpenTask() {
  * entry or many through one call per workspace (ADR 0248).
  */
 export function useNeedsYou() {
-  const list = useCached<NeedsYouList>("tasks-needs-you", () => getNeedsYou(), { refreshInterval: 15_000, persist: false });
+  // A failed or slow answer is tried again at the list's own pace, not every few seconds.
+  const list = useCached<NeedsYouList>("tasks-needs-you", () => getNeedsYou(),
+    { refreshInterval: 15_000, retryMs: 15_000, persist: false });
   const [gone, setGone] = useState<Set<string>>(new Set());
   // An older API answers without the list: nothing to show.
   const ready = !!list.data && Array.isArray(list.data.rows);
@@ -137,7 +139,30 @@ export function useNeedsYou() {
     }
   }
 
-  return { ready, rows, entries: groupNeedsYou(rows), here: list.data?.workspace ?? null, dismiss, pickup, refresh: list.refresh };
+  return {
+    ready, rows, entries: groupNeedsYou(rows), here: list.data?.workspace ?? null, dismiss, pickup, refresh: list.refresh,
+    // Why there is nothing to show yet, and whether a new request is on its way.
+    error: ready ? undefined : list.error, retrying: list.loading,
+  };
+}
+
+/** The list could not be read: what went wrong, and a way to try again now. */
+export function NeedsYouError({ error, retrying, onRetry, className }: {
+  error: Error; retrying: boolean; onRetry: () => void; className?: string;
+}) {
+  return (
+    <div role="alert" className={cn("flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm", className)}>
+      <CircleAlert aria-hidden className="size-4 shrink-0 text-destructive" />
+      <span className="min-w-0 flex-1">
+        <span className="font-medium">Needs you could not be loaded.</span>{" "}
+        <span className="text-muted-foreground">{error.message}</span>
+      </span>
+      <Button variant="outline" size="xs" disabled={retrying} onClick={onRetry}>
+        <RotateCw aria-hidden className={cn("size-3", retrying && "animate-spin")} />
+        {retrying ? "Retrying" : "Retry"}
+      </Button>
+    </div>
+  );
 }
 
 /** How many entries hold each reason, for the filters and the preview's summary. */
@@ -260,7 +285,7 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
   /** How many entries show here. */
   limit?: number;
 }) {
-  const { ready, entries, here, dismiss, pickup, refresh } = useNeedsYou();
+  const { ready, entries, here, dismiss, pickup, refresh, error, retrying } = useNeedsYou();
   const navigate = useOpenTask();
   const router = useRouter();
   const openTask = (id: string | null) => (id && onOpen ? onOpen(id) : navigate(id));
@@ -268,7 +293,15 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
     : router.push(`/agents/${kind ? `?needs=${kind}` : ""}#needs-you`));
   const now = new Date(useNow(30_000));
   const folded = useSyncExternalStore(subscribeFolded, () => foldable && readFolded(), () => false);
-  if (!ready) return null;
+  if (!ready) {
+    if (!error) return null;
+    return (
+      <Card className={cn("gap-3", className)} size="sm" data-tour="home-needs-you" aria-labelledby="needs-you-title">
+        <CardHeader><CardTitle className="text-sm"><h2 id="needs-you-title">Needs you</h2></CardTitle></CardHeader>
+        <CardContent><NeedsYouError error={error} retrying={retrying} onRetry={() => void refresh()} /></CardContent>
+      </Card>
+    );
+  }
   const shown = entries.slice(0, limit);
   const counts = kindCounts(entries);
   const projects = new Set(entries.map((e) => e.project).filter(Boolean));

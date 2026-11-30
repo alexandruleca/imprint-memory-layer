@@ -13,7 +13,7 @@ import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/components/timestamp";
-import { KINDS, NeedsYouItem, kindCounts, useNeedsYou } from "@/components/home/needs-you";
+import { KINDS, NeedsYouError, NeedsYouItem, kindCounts, useNeedsYou } from "@/components/home/needs-you";
 import type { NeedsYouRow } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { openTask } from "./live";
@@ -41,7 +41,7 @@ function rememberKind(kind: Kind | null) {
  * of everything the filters show after the person confirms it.
  */
 export function NeedsYouView() {
-  const { ready, entries, here, dismiss, pickup, refresh } = useNeedsYou();
+  const { ready, entries, here, dismiss, pickup, refresh, error, retrying } = useNeedsYou();
   const now = useNow(30_000);
   const [kind, setKindState] = useState<Kind | null>(null);
   const [project, setProject] = useState<string | null>(null);
@@ -57,6 +57,13 @@ export function NeedsYouView() {
   }, []);
   const setKind = (next: Kind | null) => { setKindState(next); rememberKind(next); setPage(0); };
 
+  if (!ready && error) {
+    return (
+      <div className="mx-auto max-w-5xl px-4 sm:px-8">
+        <NeedsYouError error={error} retrying={retrying} onRetry={() => void refresh()} />
+      </div>
+    );
+  }
   if (!ready) {
     return (
       <div className="mx-auto max-w-5xl space-y-3 px-4 sm:px-8" aria-busy>

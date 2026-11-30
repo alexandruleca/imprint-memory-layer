@@ -151,15 +151,79 @@ def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
     return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}'), refresh_error
 
 
-def default_branch(path: str, remote: str) -> str | None:
+def branches(path: str) -> dict:
+    """The repository's local branches, each as (commit, the remote it
+    tracks, the branch it merges), its remote-tracking branches' commits,
+    and what each remote's HEAD names: one git call for what ``base_tip``
+    asks three for each base, and the project's base its own few."""
+    out = run(path, 'for-each-ref',
+              '--format=%(refname)%09%(objectname)%09%(upstream:remotename)%09%(upstream:remoteref)%09%(symref)',
+              'refs/heads', 'refs/remotes')
+    heads: dict[str, tuple[str, str, str]] = {}
+    remotes: dict[str, str] = {}
+    symrefs: dict[str, str] = {}
+    for line in out.splitlines():
+        ref, commit, remote, merge, symref = (line.split('\t') + ['', '', '', ''])[:5]
+        if ref.startswith('refs/heads/'):
+            heads[ref[len('refs/heads/'):]] = (commit, remote, merge)
+        elif ref:
+            remotes[ref] = commit
+            if symref:
+                symrefs[ref] = symref
+    return {'heads': heads, 'remotes': remotes, 'symrefs': symrefs}
+
+
+def listed_remote(listing: dict, branch: str | None) -> str | None:
+    """``upstream_remote`` for a local branch, read from a ``branches`` listing."""
+    remote = listing['heads'].get(branch or '', ('', '', ''))[1]
+    return remote if remote and remote != '.' else None
+
+
+def listed_tip(listing: dict, base: str) -> str | None:
+    """``base_tip(refresh=False)``'s commit, read from a ``branches`` listing:
+    the upstream's commit for a local branch that tracks a remote, else the
+    branch's own; None when the listing cannot tell (``base`` is not a local
+    branch); GitError where ``base_tip`` raises it."""
+    if base not in listing['heads']:
+        return None
+    commit, remote, merge = listing['heads'][base]
+    if not remote or remote == '.':
+        return commit
+    if not merge.startswith('refs/heads/'):
+        raise GitError(f'Cannot determine the upstream branch for {base}')
+    found = listing['remotes'].get(f"refs/remotes/{remote}/{merge.removeprefix('refs/heads/')}")
+    if not found:
+        raise GitError(f'{remote}/{merge.removeprefix("refs/heads/")} is not here')
+    return found
+
+
+# What each remote last said its default branch is, by (folder, remote): a
+# Board read, which never reaches the network, uses the remote's answer
+# from this process's last asking.
+_defaults: dict[tuple[str, str], str | None] = {}
+
+
+def default_branch(path: str, remote: str, *, network: bool = True, listing: dict | None = None) -> str | None:
     """The branch ``remote``'s HEAD names (its default, often ``main``): from
-    the local ``refs/remotes/<remote>/HEAD`` when it is set, else asked of
-    the remote; None when neither says."""
-    code, out, _ = result(path, 'symbolic-ref', '--quiet', '--short', f'refs/remotes/{remote}/HEAD')
+    the local ``refs/remotes/<remote>/HEAD`` when it is set (read from
+    ``listing`` when given, a ``branches`` listing), else asked of the
+    remote; None when neither says. Without ``network`` (a Board read) the
+    remote is not asked: what it said last in this process stands in."""
+    if listing is not None:
+        named = listing['symrefs'].get(f'refs/remotes/{remote}/HEAD', '')
+        code, out = (0, named[len('refs/remotes/'):]) if named.startswith('refs/remotes/') else (1, '')
+    else:
+        code, out, _ = result(path, 'symbolic-ref', '--quiet', '--short', f'refs/remotes/{remote}/HEAD')
     if code == 0 and out.startswith(f'{remote}/'):
         return out[len(remote) + 1:]
+    if not network:
+        return _defaults.get((path, remote))
     code, out, _ = result(path, 'ls-remote', '--symref', remote, 'HEAD', timeout=NETWORK_TIMEOUT, network=True)
+    found = None
     for line in out.splitlines() if code == 0 else []:
         if line.startswith('ref: refs/heads/') and line.endswith('\tHEAD'):
-            return line[len('ref: refs/heads/'):-len('\tHEAD')]
-    return None
+            found = line[len('ref: refs/heads/'):-len('\tHEAD')]
+            break
+    if code == 0:
+        _defaults[(path, remote)] = found
+    return found

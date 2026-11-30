@@ -696,6 +696,26 @@ class LiveTests(LiveCase):
         self.assertEqual((report['agents'][0]['question'], report['counts']['needs_answer']), ('Ship it now?', 1))
         self.assertEqual([(a['name'], a['question']) for a in found['agents']], [('anvil', 'Ship it now?'), ('quill', None)])
 
+    def test_without_tokens_a_session_that_ended_is_neither_found_nor_read_nor_forgotten(self):
+        now = time.time()
+        self.session('claude-code', '/home/alex/code/shop', board='conversation:w8', name='quill')
+        ended = self.session('claude-code', '/home/alex/code/shop', board='conversation:e1', name='anvil')
+        aa._write('UPDATE agent_sessions SET ended_at = ?, last_seen = ? WHERE id = ?', (now - 30, now - 30, ended))
+        projects = self.home / '.claude' / 'projects' / '-home-alex-code-shop'
+        self.transcript(projects / 'w8.jsonl', [prompt('Go', now - 100), answer(now - 60)])
+        self.transcript(projects / 'e1.jsonl', [prompt('Go', now - 200), answer(now - 150)])
+        with patch.object(agents_live, '_runs', return_value=[]):
+            full = agents_live.live(now)
+            self.assertIn(ended, agents_live._found)  # found for today's tokens
+            read, real = [], lt.read
+            with patch.object(lt, 'read', side_effect=lambda path, *rest: read.append(path) or real(path, *rest)):
+                lean = agents_live.live(now, tokens=False)
+                found = agents_live.waiting(now, report=lean)
+        self.assertEqual([Path(p).name for p in read], ['w8.jsonl'])
+        self.assertEqual((lean['agents'], lean['today']), (full['agents'], []))
+        self.assertEqual([a['name'] for a in found['agents']], ['quill'])
+        self.assertIn(ended, agents_live._found)  # a full Live later need not look for it again
+
     def test_live_calls_no_model(self):
         with patch('imprint.tagger.build_payload_tags', side_effect=AssertionError('model')), \
                 patch('imprint.embeddings.embed_document', side_effect=AssertionError('model')), \

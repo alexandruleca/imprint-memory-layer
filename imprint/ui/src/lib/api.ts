@@ -1410,8 +1410,17 @@ export type NeedsYouRow = {
   links?: { label: string; url: string }[];
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
-export function getNeedsYou() {
-  return fetchAPI<NeedsYouList>("/api/tasks/needs-you");
+/** How long the Needs-you list may take before the dashboard says so and offers a retry. */
+export const NEEDS_YOU_TIMEOUT_MS = 30_000;
+export async function getNeedsYou() {
+  try {
+    return await fetchAPI<NeedsYouList>("/api/tasks/needs-you", { signal: AbortSignal.timeout(NEEDS_YOU_TIMEOUT_MS) });
+  } catch (e) {
+    if ((e as { name?: string } | null)?.name === "TimeoutError") {
+      throw new Error(`The list did not answer within ${NEEDS_YOU_TIMEOUT_MS / 1000} seconds.`);
+    }
+    throw e;
+  }
 }
 /** Dismiss one row: a comment is read; another row hides until its reason starts again (ADR 0265). */
 export function dismissNeedsYou(row: Pick<NeedsYouRow, "id" | "workspace">) {
