@@ -1226,19 +1226,26 @@ export type LiveActivity = {
   /** The prompt its client shows, which the dashboard can answer (ADR 0249). */
   prompt?: AgentPrompt;
 };
-/** A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249). */
+/**
+ * A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249),
+ * or a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277).
+ */
 export type AgentPrompt = {
   id: string; tool: string; kind: "permission" | "question"; description: string | null; preview: string;
   questions: { question: string; header: string; multi: boolean; options: { label: string; description: string }[] }[];
   /** What "Allow always" adds, in words: Claude Code's own suggestions. */
   suggestions: string[]; created_at: number; expires_at: number; answered?: boolean;
   session?: string; cwd?: string | null;
+  /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`). */
+  client?: "cursor" | null; terminal_allow?: boolean | null;
 };
 export type PromptAnswer =
   | { decision: "allow" | "allow_always" }
   | { decision: "deny"; message?: string }
-  | { decision: "answer"; answers: { options: number[]; text?: string }[] };
-/** Claude Code's prompts waiting on this device. */
+  | { decision: "answer"; answers: { options: number[]; text?: string }[] }
+  /** Cursor's: let its own prompt ask in the terminal at once. */
+  | { decision: "terminal" };
+/** Claude Code's prompts, and Cursor's calls about to be asked, waiting on this device. */
 export const getAgentPrompts = () => fetchAPI<{ prompts: AgentPrompt[] }>("/api/agents/prompts");
 /** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). 409 when another answer already won or the terminal answered first. */
 export function answerAgentPrompt(id: string, answer: PromptAnswer) {
@@ -1412,6 +1419,8 @@ export type BoardTask = {
   dispatch?: boolean;
   position: number | null; acceptance: string[]; tags: string[]; assignees: string[];
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
+  /** Unix seconds when a ready-to-go Refinement can move to Ready. */
+  ready_at?: number;
   /** The Tasks that wait on this one. */
   blocking: string[];
   /** `question`: the id of the Question the mark asks (ADR 0256). */

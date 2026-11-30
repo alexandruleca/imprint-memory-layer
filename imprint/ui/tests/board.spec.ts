@@ -136,6 +136,17 @@ test('the Board tab opens from its address and lays Tasks out by status', async 
   await expect(page.getByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true');
 });
 
+test('a ready-to-go Refinement shows its scheduled move on the Board', async ({ page }) => {
+  await base(page);
+  const deadline = now + 3600;
+  await mockBoard(page, [task({ id: 'T-ref01', title: 'Refined export', acceptance: ['Exports CSV'], ready_at: deadline })]);
+  await page.goto('/agents/#board');
+
+  const card = page.locator('[data-task="T-ref01"]');
+  await expect(card).toContainText('Ready to go');
+  await expect(card.locator('time')).toHaveAttribute('datetime', new Date(deadline * 1000).toISOString());
+});
+
 test('a new Task is created from the dialog and opens', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const asked = await mockBoard(page, board());
