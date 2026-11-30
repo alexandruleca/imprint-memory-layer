@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -241,6 +242,49 @@ class PlanTests(unittest.TestCase):
         self.assertGreater(out['truncated'], 0)
         self.assertEqual(len(out['agents']) + out['truncated'], 200)
         self.assertLess(len(json.dumps({'push': 'live', 'body': out, 'at': time.time()}, separators=(',', ':'))), 20_000)
+
+
+
+class ManagerTests(unittest.IsolatedAsyncioTestCase):
+    """manage() keeps the links the pairs ask for, whatever process changed them."""
+
+    async def test_links_follow_the_pairs_at_once_on_recheck_and_survive_a_busy_database(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        records = [[pair('p1', B)]]
+
+        def pairs():
+            if records[0] is None:
+                raise sqlite3.OperationalError('database is locked')
+            return records[0]
+
+        for item in (patch.dict(os.environ, {'IMPRINT_DATA_DIR': temp.name}),
+                     patch.object(sync_pairs, 'pairs', side_effect=pairs),
+                     patch.object(live_link.sync_ws, 'get_device_identity', return_value=identity(A)),
+                     patch.object(Link, 'run', lambda link: asyncio.Event().wait())):  # the links themselves: LinkTests
+            item.start()
+            self.addCleanup(item.stop)
+        worker = asyncio.create_task(live_link.manage(tick=60))
+        self.addAsyncCleanup(self._stop, worker)
+        self.assertTrue(await until(lambda: [p['fingerprint'] for p in live_link.peers()] == [B]))
+        link = live_link._links[B]
+        self.assertEqual((link.plan.room, link.workspaces), (room_for(pair('p1', B)), {'default'}))
+        records[0] = None  # a busy database keeps the links as they are
+        live_link.recheck()
+        await asyncio.sleep(0.1)
+        self.assertIs(live_link._links.get(B), link)
+        for changed in ({'enabled': False}, {'state': 'forget_pending'}, {'direction': 'receive'}, None):
+            records[0] = [pair('p1', B)]
+            live_link.recheck()
+            self.assertTrue(await until(lambda: bool(live_link.peers())))
+            records[0] = [] if changed is None else [{**records[0][0], **changed}]  # None: removed
+            live_link.recheck()  # what sync_pairs.cancel_peer does after a pause, forget or remove
+            self.assertTrue(await until(lambda: not live_link.peers(), 2), changed)
+
+    async def _stop(self, worker):
+        worker.cancel()
+        await asyncio.gather(worker, return_exceptions=True)
+        self.assertEqual(live_link.peers(), [])
 
 
 DEVICE = '''

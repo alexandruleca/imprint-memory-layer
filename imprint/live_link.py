@@ -31,6 +31,7 @@ import json
 import random
 import secrets
 import socket
+import sqlite3
 import time
 from dataclasses import dataclass
 from typing import Awaitable, Callable
@@ -246,12 +247,12 @@ class Link:
                 channel, peer = await sync_ws._accept(ws, plan.room, plan.secret)
                 self._check_identity(peer)
                 await channel.send({**hello, 'device': self.identity})
-                theirs = await channel.recv(timeout=HELLO_WAIT)
+                theirs = await self._hello(channel)
                 if theirs.get('refused') == 'version':
                     raise self._outdated(theirs)
             else:
                 channel = await sync_ws._join(ws, plan.room, plan.secret, self.identity, wait=None)
-                theirs = await channel.recv(timeout=HELLO_WAIT)
+                theirs = await self._hello(channel)
                 self._check_identity(sync_ws._peer_info(theirs.get('device')))
             try:
                 version = self._agree(theirs)
@@ -265,6 +266,13 @@ class Link:
             self.online, self.since, self.seen_at, self.error = True, time.time(), time.time(), ''
             self._sync_watch()
             await self._read(ws, channel)
+
+    @staticmethod
+    async def _hello(channel) -> dict:
+        try:
+            return await channel.recv(timeout=HELLO_WAIT)
+        except TimeoutError:
+            raise sync_ws.HandshakeError('The other device did not finish the live hello') from None
 
     def _check_identity(self, peer: dict) -> None:
         if peer['fingerprint'] != self.plan.fingerprint:
@@ -419,6 +427,7 @@ class Link:
         self.watching = on
         if not on:
             self.report = self.report_at = None
+        self._watch_change = None
         self._sync_watch()  # the wish may have changed meanwhile
 
     def watched_on(self, on: bool) -> None:
@@ -450,10 +459,8 @@ def _describe(error: Exception) -> str:
         return 'A frame failed authentication; the link closed'
     if isinstance(error, (sync_ws.HandshakeError, sync_ws.PeerNotice, LinkError)):
         return str(error)
-    if isinstance(error, OSError):
-        return f'Cannot reach the relay: {error}'[:240]
-    if isinstance(error, TimeoutError):
-        return 'The other device did not finish the live hello'
+    if isinstance(error, OSError):  # TimeoutError too: the relay did not open the connection in time
+        return f'Cannot reach the relay: {error or type(error).__name__}'[:240]
     return f'{type(error).__name__}: {error}'[:240]
 
 
@@ -527,8 +534,14 @@ async def manage(*, tick: float = TICK, report: Callable[[], dict] = _report) ->
         stopping: set[asyncio.Task] = set()
         try:
             while True:
-                identity = sync_ws.get_device_identity()
-                wanted = plans(await asyncio.to_thread(sync_pairs.pairs), identity['fingerprint'])
+                try:
+                    identity = sync_ws.get_device_identity()
+                    wanted = plans(await asyncio.to_thread(sync_pairs.pairs), identity['fingerprint'])
+                except (OSError, ValueError, sqlite3.Error):  # a busy database: keep the links, read again
+                    _wake.clear()
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(_wake.wait(), tick)
+                    continue
                 for fingerprint in list(_links):
                     if fingerprint not in wanted or wanted[fingerprint][0] != _links[fingerprint].plan:
                         _links.pop(fingerprint)
