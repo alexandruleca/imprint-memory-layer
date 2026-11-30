@@ -213,7 +213,7 @@ curl -s "http://localhost:8420/api/search?q=chunking&project=imprint&type=decisi
 
 ### The Board
 
-The active workspace's [Tasks](tasks.md) ([ADRs 0208-0212](adr/0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md)). Every change is the user's; a change that breaks the Board's rules is refused with `{error}` and 400 (403 for what only the user or another session may do, 404 for an unknown or deleted Task).
+The active workspace's [Tasks](tasks.md) ([ADRs 0208-0212](adr/0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md)). Ready-to-go Tasks include `ready_at`, the earliest time a Dispatcher can move them to Ready, in Unix seconds ([ADR 0257](adr/0257-a-refinement-that-finds-a-task-complete-moves-it-to-ready-unless-the-person-objects.md)). Every change is the user's; a change that breaks the Board's rules is refused with `{error}` and 400 (403 for what only the user or another session may do, 404 for an unknown or deleted Task).
 
 | Method | Path | Purpose |
 |---|---|---|

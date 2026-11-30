@@ -1354,6 +1354,8 @@ export type BoardTask = {
   dispatch?: boolean;
   position: number | null; acceptance: string[]; tags: string[]; assignees: string[];
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
+  /** Unix seconds when a ready-to-go Refinement can move to Ready. */
+  ready_at?: number;
   /** The Tasks that wait on this one. */
   blocking: string[];
   /** `question`: the id of the Question the mark asks (ADR 0256). */
