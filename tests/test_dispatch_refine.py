@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import tasks
-from imprint.dispatch import dispatched, guards, loop, store
+from imprint.dispatch import dispatched, loop, store
 
 from test_dispatch_loop import LoopCase
 
@@ -52,6 +52,10 @@ class ChoiceTests(RefineCase):
         self.assertEqual((run['task'], run['role']), (self.task, 'refine'))
         self.settle()
 
+    def test_a_feature_without_tasks_yet_is_not_refined(self):
+        feature = tasks.create('A Feature to come', project='shop', kind='feature', actor=tasks.USER)['id']
+        self.assertNotIn(feature, [s['id'] for s in loop.refinements('default')])
+
     def test_its_own_switch_refines_while_the_dispatcher_is_off(self):
         self.assertEqual(store.roles('default'), {'refine'})  # neither Work nor Review (ADR 0237)
         run = self.dispatcher.dispatch()
@@ -77,7 +81,7 @@ class RunTests(RefineCase):
         self.assertTrue(seen['cwd'].endswith(f'{self.task}.refine'))
         self.assertFalse(Path(seen['cwd']).exists())  # removed when it ended
         self.assertEqual(self.branches(), '')  # no branch made
-        self.assertFalse(guards.fed_by_dispatched(self.task, 'default', tasks.dispatched_sessions('default')))
+        self.assertEqual(tasks.generation(self.task), 0)  # left in Backlog: it fed no work (ADR 0259)
 
     def test_a_task_is_refined_once_until_the_person_changes_it(self):
         with patch.dict(os.environ, {'FAKE_REFINE': 'nothing'}):

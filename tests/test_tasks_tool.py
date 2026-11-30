@@ -4,6 +4,7 @@ import asyncio
 import os
 import re
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -27,6 +28,8 @@ class TasksToolTests(unittest.TestCase):
                                                      'project': '/home/u/code/imprint'})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Run from a Dispatched session, the tests' agents are not one: its Tasks would start in Backlog (ADR 0259).
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)  # patch.dict puts it back
 
     def call(self, *calls, client='claude-code'):
         from fastmcp import Client
@@ -175,6 +178,20 @@ class TasksToolTests(unittest.TestCase):
         [(_, released)] = self.as_session('conv-3', ('task_edit', {'action': 'release', 'task': task}))
         self.assertIn('Status: Ready', released)
 
+    def test_a_claim_tells_the_persons_unread_comments_once(self):
+        task = tasks.create('Parser', project='imprint', acceptance=['Parses'], status='ready',
+                            workspace='default')['id']
+        tasks.comment(task, 'Keep the old grammar working.\nIt ships tomorrow.', actor=tasks.USER, workspace='default')
+        [(failed, claimed)] = self.as_session('conv-1', ('task_edit', {'action': 'claim', 'task': task}))
+        self.assertFalse(failed, claimed)
+        self.assertIn('From the person on this Task, which outranks your plan', claimed)
+        self.assertIn('Keep the old grammar working.\nIt ships tomorrow.', claimed)  # whole
+        token = re.search(r'claim token: (\S+)', claimed).group(1)
+        [(_, again), (_, board)] = self.as_session('conv-1', ('task_edit', {'action': 'claim', 'task': task, 'token': token}),
+                                                   ('tasks', {}))
+        self.assertNotIn('From the person on this Task', again)  # told once
+        self.assertNotIn('New comment on', board)  # and no notice repeats it
+
     def test_a_lost_claim_is_told_once_on_the_next_reply(self):
         task = tasks.create('Race', project='imprint', acceptance=['x'], status='ready', workspace='default')['id']
         self.as_session('conv-1', ('task_edit', {'action': 'claim', 'task': task}))
@@ -311,6 +328,23 @@ class TasksToolTests(unittest.TestCase):
         self.assertIn(f'{feature} Checkout redesign (imprint): 1 of 2 done (50%)', text)
         self.assertIn('not enough finished work to estimate yet', text)
 
+    def test_an_agent_creates_a_feature_and_reads_it_apart_from_the_columns(self):
+        """A Feature's status follows its Tasks (ADR 0242)."""
+        [(failed, made)] = self.as_session('conv-1', ('task_edit', {
+            'action': 'create', 'title': 'Checkout redesign', 'kind': 'feature'}))
+        self.assertFalse(failed, made)
+        feature = tasks.listing(workspace='default')[0]['id']
+        self.assertIn('A Feature: its status follows its Tasks, and it has none yet', made)
+        tasks.create('Total line', project='imprint', acceptance=['x'], status='ready', feature=feature,
+                     workspace='default')
+        [(_, board), (moved_failed, moved)] = self.as_session(
+            'conv-1', ('tasks', {}), ('task_edit', {'action': 'move', 'task': feature, 'status': 'Done'}))
+        self.assertIn('Features (1)', board)
+        self.assertIn(f'{feature} P2 Checkout redesign · imprint (Feature, Ready: 0 of 1 done)', board)
+        self.assertIn('Ready (1)', board)
+        self.assertTrue(moved_failed)
+        self.assertIn('its status follows its Tasks (now Ready)', moved)
+
 
 class SkillExamplesTests(unittest.TestCase):
     """The built-in imprint-tasks skill teaches calls the tools accept."""
@@ -335,3 +369,31 @@ class SkillExamplesTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RenewalThreadTests(unittest.TestCase):
+    """The server's exit stops the renewals before it closes the activity
+    database: a pass still reading it would crash the process."""
+
+    def test_stop_renewing_ends_the_thread_and_a_pass_under_way(self):
+        from imprint import tasks_tool
+        started, release = threading.Event(), threading.Event()
+
+        def slow_pass():
+            started.set()
+            release.wait(5)
+            return 0
+        with patch.object(tasks_tool, 'renew_now', side_effect=slow_pass), \
+                patch('imprint.agent_messages.by_inbox', return_value=None):
+            tasks_tool.start_renewing(interval=60)
+            thread = tasks_tool._renewing['thread']
+            self.assertTrue(started.wait(5))
+            stopper = threading.Thread(target=tasks_tool.stop_renewing)
+            stopper.start()
+            time.sleep(0.1)
+            self.assertTrue(stopper.is_alive())  # it waits for the pass under way
+            release.set()
+            stopper.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertIsNone(tasks_tool._renewing['thread'])
+        tasks_tool.stop_renewing()  # again, harmlessly

@@ -7,8 +7,9 @@ Usage:
     python -m imprint.cli_tasks history TASK [--json]
     python -m imprint.cli_tasks create TITLE [--project P] [--description D] [--ready] [--priority P0-P3]
                                       [--criterion C]... [--tag T]... [--assign A]... [--feature F] [--blocker B]...
+                                      [--kind task|feature]
     python -m imprint.cli_tasks edit TASK [--title T] [--description D] [--project P] [--priority P]
-                                    [--criterion C]... [--position N]
+                                    [--criterion C]... [--position N] [--kind task|feature]
     python -m imprint.cli_tasks append TASK TEXT
     python -m imprint.cli_tasks move TASK STATUS [--position N]
     python -m imprint.cli_tasks tag|assign TASK [--add X]... [--remove X]...
@@ -21,8 +22,11 @@ Usage:
     python -m imprint.cli_tasks inbox [--read]
     python -m imprint.cli_tasks block TASK REASON
     python -m imprint.cli_tasks unblock|cancel|release TASK
+    python -m imprint.cli_tasks pickup TASK
     python -m imprint.cli_tasks delete TASK --yes
     python -m imprint.cli_tasks dispatch on|off|status
+    python -m imprint.cli_tasks dispatch feature TASK on|off
+    python -m imprint.cli_tasks dispatch keep on|off
     python -m imprint.cli_tasks dispatch run TASK [--client claude-code] [--minutes N] [--review]
     python -m imprint.cli_tasks dispatch stop RUN
 
@@ -67,7 +71,8 @@ def _parser() -> argparse.ArgumentParser:
     listing.add_argument('--archived', action='store_true', help='Include Tasks that ended over 14 days ago')
     for name, help_text in (('show', 'One Task'), ('history', "One Task's changes"),
                             ('unblock', 'Clear the Blocked mark'), ('cancel', 'Move it to Cancelled'),
-                            ('release', "End an agent's claim on it")):
+                            ('release', "End an agent's claim on it"),
+                            ('pickup', 'Ready for pickup: hand it back to agents and clear what waits for you on it')):
         commands.add_parser(name, parents=[common], help=help_text).add_argument('task')
     create = commands.add_parser('create', parents=[common], help='Put a new Task on the Board')
     create.add_argument('title')
@@ -80,12 +85,15 @@ def _parser() -> argparse.ArgumentParser:
     create.add_argument('--assign', action='append', default=[], help='An assignee (repeatable)')
     create.add_argument('--feature', help='The Feature it belongs to')
     create.add_argument('--blocker', action='append', default=[], help='A Task that must be Done first (repeatable)')
+    create.add_argument('--kind', choices=tasks.KINDS, default='task',
+                        help='feature: a Feature, which groups Tasks and whose status follows theirs (ADR 0242)')
     edit = commands.add_parser('edit', parents=[common], help='Replace some of its fields')
     edit.add_argument('task')
     for name in ('title', 'description', 'project', 'priority'):
         edit.add_argument(f'--{name}')
     edit.add_argument('--criterion', action='append', help='Replaces the acceptance criteria (repeatable)')
     edit.add_argument('--position', type=float)
+    edit.add_argument('--kind', choices=tasks.KINDS, help='Make it a Feature, or a Feature without Tasks a Task')
     append = commands.add_parser('append', parents=[common], help='Add text to its description')
     append.add_argument('task')
     append.add_argument('text')
@@ -139,14 +147,22 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument('--review', action='store_true', help='Review a Task in Review instead of working on it')
     roles = actions.add_parser('roles', parents=[common],
                                help="Choose what this device's Dispatcher does for the workspace (ADR 0237)")
-    roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: work, review, refine; '
-                       'or none')
+    roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: work, review, refine, '
+                       'deploy, shepherd; or none')
     actions.add_parser('on', parents=[common], help="Switch the Work and Review roles on for the workspace")
     actions.add_parser('off', parents=[common], help="Switch every role of this device's Dispatcher off for the "
                        'workspace')
     refine = actions.add_parser('refine', parents=[common],
                                 help="Switch the Refine role, Backlog refinement, on or off for the workspace (ADR 0230)")
     refine.add_argument('state', choices=('on', 'off'))
+    keep = actions.add_parser('keep', parents=[common],
+                              help='Keep to this device: take only Tasks made on it, and have paired devices leave '
+                                   'those alone (ADR 0272)')
+    keep.add_argument('state', choices=('on', 'off'))
+    feature = actions.add_parser('feature', parents=[common],
+                                 help="Let every device's Dispatcher work a Feature's Tasks, or stop it (ADR 0258)")
+    feature.add_argument('task', help='The Feature, e.g. T-gx3ck')
+    feature.add_argument('state', choices=('on', 'off'))
     actions.add_parser('status', parents=[common], help='What the Dispatcher does on this device')
     actions.add_parser('stop', parents=[common], help='Stop a running Dispatched session').add_argument('run')
     return parser
@@ -164,8 +180,11 @@ def _dispatch_status_text(status: dict) -> str:
              f"Agents take unasked here: {status['autonomy']}"]
     if status['on'] and status['held']:
         lines.append(f"Starting nothing now: {status['held']}")
+    if status.get('keep'):
+        lines.append('Keeps to this device: takes only Tasks made here, and paired devices leave those alone')
     if status['devices']:
         lines.append('Also on: ' + ', '.join(f"{d['name']} ({', '.join(d.get('roles') or [])})"
+                                            f"{', keeps to itself' if d.get('keep') else ''}"
                                             for d in status['devices']))
     lines.append('Clients:')
     lines += [f"  {c['label']}: {'default' if c['default'] else 'allowed' if c['allowed'] else 'unticked' if c['available'] else c['reason']}"
@@ -197,8 +216,15 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     from .dispatch import dispatched, guards, loop, status as dispatch_status
     from .workspace_policy import workspace_name
     action, name = args.dispatch_command, workspace_name(workspace)
-    if action in ('on', 'run') or (action == 'refine' and args.state == 'on'):
-        _refuse_inside_dispatched('refine on' if action == 'refine' else action)
+    if action in ('on', 'run', 'keep') or (action in ('refine', 'feature') and args.state == 'on'):
+        _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on',
+                                   'keep': f'keep {getattr(args, "state", "")}'}.get(action, action))
+    if action == 'feature':
+        state = tasks.dispatch_feature(args.task, args.state == 'on', workspace=name)
+        _print({'task': state['id'], 'dispatch': state.get('dispatch') is True}, as_json,
+               f"{state['id']} {state['title']}: the Dispatcher {'works' if args.state == 'on' else 'does not work'} "
+               f"its Tasks{' on every device with the Work or Review role on' if args.state == 'on' else ''}.")
+        return
     if action == 'roles':
         wanted = set() if args.roles.strip().lower() == 'none' else \
             {role.strip().lower() for role in args.roles.split(',') if role.strip()}
@@ -211,6 +237,13 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
                 ' It dispatches while the dashboard server runs: start it with `imprint ui start`.')
         _print({'workspace': name, 'roles': shown, 'on': bool(now)}, as_json,
                f"Dispatcher for {name} on this device: {', '.join(shown) if shown else 'off'}.{note}")
+        return
+    if action == 'keep':
+        tasks.set_keep_to_device(args.state == 'on', workspace=name)
+        _print({'workspace': name, 'keep': args.state == 'on'}, as_json,
+               f"This device keeps to itself in {name}: {args.state}. "
+               + ('It takes only Tasks made on it, and paired devices leave those alone.' if args.state == 'on'
+                  else 'It takes any Task, and paired devices may take its Tasks.'))
         return
     if action == 'refine':
         dispatch_status.switch_refining(name, args.state == 'on')
@@ -273,7 +306,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         _print(states, as_json, tasks_tool.list_text(states))
         return
     if command == 'show':
-        state = tasks.get(args.task, workspace=workspace)
+        state = {**tasks.get(args.task, workspace=workspace), 'generation': tasks.generation(args.task, workspace=workspace)}
         _print(state, as_json, tasks_tool.detail(state))
         return
     if command == 'history':
@@ -315,7 +348,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         state = tasks.create(args.title, project=project, description=args.description,
                              status='ready' if args.ready else 'backlog', priority=args.priority,
                              acceptance=args.criterion, tags=args.tag, assignees=args.assign,
-                             feature=args.feature, blockers=args.blocker, **user)
+                             feature=args.feature, blockers=args.blocker, kind=args.kind, **user)
         _print(state, as_json, f"Created {state['id']}.\n{tasks_tool.detail(state)}")
         return
     if command == 'delete':
@@ -328,7 +361,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
     if command == 'edit':
         fields = {k: v for k, v in {'title': args.title, 'description': args.description, 'project': args.project,
                                     'priority': args.priority, 'acceptance': args.criterion,
-                                    'position': args.position}.items() if v is not None}
+                                    'position': args.position, 'kind': args.kind}.items() if v is not None}
         state = tasks.edit(args.task, **fields, **user)
     elif command == 'append':
         state = tasks.append(args.task, args.text, **user)
@@ -351,6 +384,16 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         state = tasks.comment(args.task, args.text, to=args.to, **user)
     elif command == 'release':
         state = tasks.release(args.task, **user)
+    elif command == 'pickup':
+        if os.environ.get('IMPRINT_DISPATCH_RUN'):
+            # Its hand-back would restart the counts that hand a Task to the person (ADR 0266).
+            raise PermissionError('`imprint tasks pickup` is refused inside a Dispatched session: only the person '
+                                  'hands a Task back to agents')
+        done = tasks.ready_for_pickup(args.task, **user)
+        state, read = done['task'], done['read']
+        said = f" {read} comment{'s' if read != 1 else ''} to you marked read." if read else ''
+        _print(done, as_json, f"{state['id']} is ready for pickup.{said}\n{tasks_tool.detail(state)}")
+        return
     else:  # unblock
         state = tasks.unblock(args.task, **user)
     _print(state, as_json, tasks_tool.detail(state))

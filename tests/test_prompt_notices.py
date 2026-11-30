@@ -1,4 +1,4 @@
-"""Claude Code and Codex notice hooks (ADRs 0212, 0240, 0242): the Imprint server
+"""Claude Code and Codex notice hooks (ADRs 0212, 0240, 0275): the Imprint server
 prepares what it would announce in a file for its conversation, and a few
 lines of shell print it once, after the next tool call or on the next
 prompt, without starting Python."""

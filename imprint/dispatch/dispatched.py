@@ -21,13 +21,20 @@ import uuid
 
 from .. import processes, tasks
 from ..tasks.actors import SYSTEM
-from . import folders, runners, store, worktrees
+from . import folders, git, guards, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
 # How the Dispatcher's checkpoint starts when it starts a refinement: a refinement since the person's last change (ADR 0230).
 REFINE_MARK = 'Dispatched to refine'
+# A Shepherd judging whether a Task the review-round limit stopped needs the person (ADR 0271).
+SHEPHERD_MARK = 'Dispatched to shepherd'
+# Roles whose session reads a throwaway copy and changes no code: no Task branch, no base merge.
+READ_ONLY_ROLES = ('refine', 'shepherd')
+# The verdict line a Shepherd session ends its last message with (ADR 0271).
+_VERDICT = re.compile(r'^\W*SHEPHERD:\s*(hand back|needs you)\s*(?:[-—–:]+\s*(.*))?$', re.I | re.M)
 SKILL = 'imprint-dispatch'
 WORKABLE = ('backlog', 'ready', 'in_progress')
+BASE_UPDATED = 'taking in the Task base'
 STOP_GRACE = 3.0
 RENEW_EVERY = 60.0
 POLL = 2.0
@@ -99,6 +106,48 @@ def _block(text) -> str:
     return '\n'.join([lines[0], *(f'  {line}' if line else '' for line in lines[1:])]) if lines else ''
 
 
+def persons_comments(task: str, workspace: str) -> list[str]:
+    """The person's comments on ``task`` since its last Dispatched run ended,
+    on any paired device, or since it was created; each a prompt line with
+    its time, kept under its bullet, the newest within the notice cap (ADR 0240)."""
+    from ..notices import CAP
+    history = tasks.history(task, workspace=workspace)
+    since = max([e['recorded_at'] for e in history if e['kind'] == 'comment' and e['actor'] == 'system'
+                 and isinstance(e['data'].get('dispatch'), dict)]
+                + [r['ended_at'] for r in store.runs_of(task) if r['ended_at'] and r['workspace'] == workspace]
+                + [0.0])
+    lines = [f"- {time.strftime('%Y-%m-%d %H:%M', time.localtime(e['recorded_at']))}: {_block(e['data']['text'])}"
+             for e in history if e['kind'] == 'comment' and e['actor'] == 'user' and e['recorded_at'] > since
+             and e['data'].get('text')]
+    kept, used = [], 0
+    for line in reversed(lines):
+        if used + len(line) > CAP and kept:
+            break
+        kept.insert(0, line)
+        used += len(line) + 1
+    return kept
+
+
+def _released_at_persons_word(run: dict) -> bool:
+    """Whether this run's session released its claim after a comment from
+    the person, as the skill tells it to on "stop" or "hold" (ADR 0243): a
+    stop, not a failure."""
+    try:
+        history = tasks.history(run['task'], workspace=run['workspace'])
+    except LookupError:
+        return False
+    ours = _our_sessions(run['task'], run['id'], run['workspace'])
+    said = False
+    for event in history:
+        if event['recorded_at'] < run['started_at']:
+            continue
+        if event['kind'] == 'comment' and event['actor'] == 'user':
+            said = True
+        elif event['kind'] == 'released' and said and event['session'] in ours:
+            return True
+    return False
+
+
 def handoff_lines(handoff: dict | None, project: str) -> list[str]:
     """Earlier work on the Task, from its Handoff: where the session continues."""
     if not handoff or not handoff.get('checkpoints'):
@@ -123,11 +172,12 @@ def handoff_lines(handoff: dict | None, project: str) -> list[str]:
 
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
-           note: str = '', handoff: dict | None = None, base: str | None = None) -> str:
+           note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = ()) -> str:
     """The Dispatched session's prompt: the Task, where to work, the claim
     token, its Handoff when it was worked on before, its client's ``note``
     about its own sandbox, and the instructions of ``imprint-dispatch``."""
-    doing = {'work': 'work on', 'review': 'review', 'refine': 'refine'}[role]
+    doing = {'work': 'work on', 'review': 'review', 'refine': 'refine',
+             'shepherd': 'judge whether the person is needed on'}[role]
     project = _line(state['project'])
     if worktree.get('scratch'):
         where = (f"- Your worktree: {worktree['cwd']}, a throwaway copy of {worktree['base']} at "
@@ -144,11 +194,43 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         f'- Workspace: {workspace}: pass workspace="{workspace}" on every Imprint call',
         f"- Project: {project}: pass project=\"{project}\" when you create a Task",
         where,
+        *([f"- Base: {worktree['base']} at {worktree['base_commit']}"]
+          if not worktree.get('scratch') and not worktree.get('fresh', True) else []),
+        *([f"- Base merge in progress: Imprint started merging {worktree['base']} at "
+           f"{worktree['merge_pending']} into your Task branch. After taking over the claim and reading the Task, resolve and commit this merge."]
+          if worktree.get('merge_pending') and not worktree.get('catch_up') else []),
+        *([f"- The base has advanced to {worktree['base_commit']} since this merge began. After committing it, "
+           "return this Task to Ready for another run to take in the latest base."]
+          if worktree.get('merge_pending') and worktree['merge_pending'] != worktree['base_commit']
+          and not worktree.get('catch_up') else []),
+        *([f"- Base fetch failed: {_line(worktree['refresh_error'])}. Using cached base {worktree['base_commit']}."]
+          if worktree.get('refresh_error') else []),
+        *([f"- Uncommitted work deferred merging {worktree['base']} at {worktree['base_commit']}. "
+           + ("Return this Task to Ready so a worker can preserve the edits and take in the base."
+              if role == 'review' else "Preserve and commit the edits before merging that base into your Task branch.")
+           ] if worktree.get('merge_deferred') and not worktree.get('catch_up') else []),
+        *([f"- The Task branch also advanced to {worktree['catch_up']} on another device. "
+           + ("A base merge is in progress. Preserve any resolution edits before clearing its merge state. "
+              if worktree.get('merge_pending') else "")
+           + "Set the local changes aside safely, record where to recover them in a Task comment, "
+           "and return the Task to Ready so Imprint can integrate that commit before the next worker reapplies them."
+           ] if worktree.get('catch_up') else []),
+        *([f"- Handoff merge in progress: Imprint started integrating checkpoint {worktree['handoff_pending']}. "
+           "Finish and checkpoint the merge Imprint started. If the result is missing the named base, "
+           "return the Task to Ready for another run to take it in."]
+          if worktree.get('handoff_pending') else []),
+        *(["- Imprint could not publish the integrated Task branch. Give your verdict on the work. "
+           "Checkpoint the reviewed Task branch and commit immediately before moving the Task so Imprint can "
+           "retry publication for that verdict."] if role == 'review' and worktree.get('publication_failed') else []),
         f'- Your claim token: {token}',
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
+        *(['- Your role: shepherd. Follow the "Shepherding" part of the instructions below, and end your last '
+           'message with its verdict line.'] if role == 'shepherd' else []),
         *handoff_lines(handoff, state['project']),
+        *(['', "The person's comments on this Task since its last Dispatched run, which outrank the Task and your "
+               'plan: follow them, and reply on the Task.', *said] if said else []),
         *(['', note] if note else []),
         '',
         'Follow these instructions:',
@@ -211,8 +293,9 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
          distro: str | None = None, run_id: str | None = None, identity: str | None = None) -> None:
     """End a client and everything it started: SIGTERM to its process group
     (a tree kill on Windows; the group inside its WSL distribution for a
-    project there), then SIGKILL after ``grace`` seconds. Works on a
-    session another process started, by its pid and the ``identity`` it
+    project there), then SIGKILL after ``grace`` seconds; the same for what
+    it started outside its group, found by its run's marker on Linux and
+    inside the distribution (ADR 0247). Works on a session another process started, by its pid and the ``identity`` it
     started with (``processes.started``): a pid that now belongs to another
     process, or one whose identity is unknown, is never signalled."""
     def alive():
@@ -226,18 +309,77 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
                 time.sleep(0.2)
             if wsl.group_alive(distro, run_id):
                 wsl.kill(distro, run_id, force=True)
-    if not pid or not alive():
-        if proc:
-            proc.wait()
-        return
-    _signal_group(pid, force=False)
-    deadline = time.monotonic() + grace
-    while alive() and time.monotonic() < deadline:
-        time.sleep(0.1)
-    if alive():
-        _signal_group(pid, force=True)
+    if pid and alive():
+        _signal_group(pid, force=False)
+        deadline = time.monotonic() + grace
+        while alive() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if alive():
+            _signal_group(pid, force=True)
     if proc:
         proc.wait()
+    if not distro:
+        _end_marked(run_id, grace)  # what it started outside its group
+
+
+def marked(run_id: str | None) -> list[int]:
+    """Processes on this Linux or macOS system, this one aside, whose
+    environment carries the run's ``IMPRINT_DISPATCH_RUN``: what its client
+    started in sessions of their own, as Cursor CLI's sandboxed shell does,
+    which outlive its process group (ADRs 0247, 0269). Empty elsewhere."""
+    if run_id and sys.platform == 'darwin':
+        return _marked_on_macos(run_id)
+    if not run_id or not sys.platform.startswith('linux'):
+        return []
+    marker, found = f'IMPRINT_DISPATCH_RUN={run_id}'.encode(), []
+    try:
+        entries = [entry.name for entry in os.scandir('/proc') if entry.name.isdigit()]
+    except OSError:
+        return []
+    for name in entries:
+        if int(name) == os.getpid():
+            continue
+        try:
+            with open(f'/proc/{name}/environ', 'rb') as environ:
+                if marker in environ.read().split(b'\0'):
+                    found.append(int(name))
+        except OSError:
+            continue
+    return found
+
+
+def _marked_on_macos(run_id: str) -> list[int]:
+    """The person's own processes whose environment carries the run's marker:
+    ``ps -E`` adds each one's environment to its command line, for the
+    person's processes only (ADR 0269)."""
+    marker = f'IMPRINT_DISPATCH_RUN={run_id}'
+    try:
+        listed = subprocess.run(['ps', '-E', '-ww', '-x', '-o', 'pid=,command='], capture_output=True, text=True,
+                                timeout=10, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = []
+    for line in listed.splitlines():
+        pid, _, rest = line.strip().partition(' ')
+        if pid.isdigit() and int(pid) != os.getpid() and marker in rest.split():
+            found.append(int(pid))
+    return found
+
+
+def _end_marked(run_id: str | None, grace: float = STOP_GRACE) -> None:
+    """SIGTERM to the run's marked processes, then SIGKILL after ``grace`` seconds."""
+    for force in (False, True):
+        left = marked(run_id)
+        if not left:
+            return
+        for pid in left:
+            try:
+                os.kill(pid, signal.SIGKILL if force else signal.SIGTERM)
+            except OSError:
+                pass
+        deadline = time.monotonic() + grace
+        while marked(run_id) and time.monotonic() < deadline and not force:
+            time.sleep(0.1)
 
 
 def _group_alive(pgid: int) -> bool:
@@ -256,7 +398,8 @@ def end_leftovers(run: dict, grace: float = STOP_GRACE) -> None:
     keep its worktree in use (T-2tsmh). Called as soon as the client is
     seen to end: a group with members keeps its id, so it is never another
     process's. On Windows the group cannot be found once its first process
-    has ended, and nothing is done."""
+    has ended, and nothing is done. On Linux, processes carrying the run's
+    marker go too, whatever their group (ADR 0247)."""
     try:
         if run.get('distro'):
             from . import wsl
@@ -264,18 +407,18 @@ def end_leftovers(run: dict, grace: float = STOP_GRACE) -> None:
                 kill(0, grace=grace, distro=run['distro'], run_id=run['id'])
             return
         pgid = run.get('pid')
-        if sys.platform == 'win32' or not pgid or not _group_alive(pgid):
-            return
-        for force in (False, True):
-            try:
-                os.killpg(pgid, signal.SIGKILL if force else signal.SIGTERM)
-            except OSError:
-                return
-            deadline = time.monotonic() + grace
-            while _group_alive(pgid) and time.monotonic() < deadline:
-                time.sleep(0.1)
-            if not _group_alive(pgid):
-                return
+        if sys.platform != 'win32' and pgid and _group_alive(pgid):
+            for force in (False, True):
+                try:
+                    os.killpg(pgid, signal.SIGKILL if force else signal.SIGTERM)
+                except OSError:
+                    break
+                deadline = time.monotonic() + grace
+                while _group_alive(pgid) and time.monotonic() < deadline:
+                    time.sleep(0.1)
+                if not _group_alive(pgid):
+                    break
+        _end_marked(run.get('id'), grace)  # and what it started outside its group (ADR 0247)
     except Exception as error:  # what it left must not keep the run from being recorded
         print(f"[imprint] dispatcher could not end what run {run.get('id')} left running: {error}",
               file=sys.stderr, flush=True)
@@ -284,6 +427,17 @@ def end_leftovers(run: dict, grace: float = STOP_GRACE) -> None:
 def last_message_path(run_id: str):
     """Where a client that writes its final message to a file (Codex) puts it."""
     return store.log_path(run_id).with_suffix('.last')
+
+
+def client_dir_path(run_id: str):
+    """A folder of the run's own for its client (Cursor CLI's settings,
+    ADR 0247), beside its log; it goes when the run ends."""
+    return store.log_path(run_id).with_suffix('.client')
+
+
+def _remove_client_dir(run_id: str) -> None:
+    import shutil
+    shutil.rmtree(client_dir_path(run_id), ignore_errors=True)  # a file still open on Windows stays: harmless
 
 
 def log_tail(path, limit: int = LOG_TAIL) -> str:
@@ -324,6 +478,13 @@ def log_tail(path, limit: int = LOG_TAIL) -> str:
 
 
 GONE = 'the Task was deleted'
+# A Task linked to the run's Task on a paired device before its claim got there (ADR 0250).
+BECAME_FEATURE = 'the Task became a Feature, which is worked through its own Tasks'
+
+
+def _a_feature(task: str, workspace: str) -> bool:
+    """Whether the run's Task is a Feature now (ADR 0242)."""
+    return (_state_or_none(task, workspace) or {}).get('kind') == 'feature'
 
 
 def _state_or_none(task: str, workspace: str) -> dict | None:
@@ -348,8 +509,8 @@ def _our_sessions(task: str, run_id: str, workspace: str) -> set[str]:
 def start(task: str, *, workspace: str | None = None, client: str | None = None,
           role: str = 'work', on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
     """Claim ``task`` and start a Dispatched session of ``client`` on it
-    (by default, the client the Task is assigned to, else the default
-    client, ADR 0222): (the run's record, the client's process).
+    (by default, the client the Task is assigned to, else the next in the
+    device's Rotation, ADR 0261): (the run's record, the client's process).
     ``cancelled`` says why the run must not start after all, or None; it
     is asked while the claim travels and once more before the client
     starts, and an answer raises ``Cancelled``."""
@@ -362,6 +523,9 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         raise ValueError(f"{state['id']} is not in Review: a Dispatched review checks finished work")
     if role == 'refine' and state['status'] != 'backlog':
         raise ValueError(f"{state['id']} is not in Backlog: a Dispatched refinement grooms Backlog Tasks (ADR 0230)")
+    if role == 'shepherd' and not guards.awaits_shepherd(state, workspace):
+        raise ValueError(f"{state['id']} is not a Ready Task the review-round limit handed to the person and no "
+                         'Shepherd has judged since (ADR 0271)')
     under = next((r for r in store.unfinished() if r['task'] == state['id'] and r['workspace'] == workspace), None)
     if under:  # one session a Task on this device: a reviewer never shares a worker's worktree (T-2tsmh)
         raise ValueError(f"{state['id']} already has a Dispatched session on this device "
@@ -373,10 +537,9 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     distro = folder.get('distro')
     where = f' in {distro}' if distro else ''
     if client is None:
-        from . import guards
         choices = clients.allowed(where=distro)
-        client = (guards.reviewer(state, choices, workspace) if role == 'review'
-                  else clients.for_task(state, choices, tasks.device_name()))
+        client = (guards.reviewer(state, choices, workspace, distro) if role == 'review'
+                  else clients.for_task(state, choices, tasks.device_name(), workspace=workspace, place=distro))
         if client is None:
             raise LookupError(f"No client this device may start for {state['id']}{where}: "
                               '`imprint tasks dispatch status` says which are available')
@@ -388,38 +551,58 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                           f"{(found or {}).get('reason') or 'no runner checked it'}")
     binary = clients.binary(runner, distro)  # before claiming: a missing client claims nothing
     if not binary:
-        raise LookupError(f'{runner.label} was not found{where}: put {runner.binary} on PATH or set {runner.setting}')
+        raise LookupError(f'{runner.label} was not found{where}: put {runner.names_text} on PATH or set {runner.setting}')
+    base = target = refresh_error = None
+    if role not in READ_ONLY_ROLES:
+        if state.get('blocked') or state.get('open_blockers'):
+            raise ValueError(f"{state['id']} is blocked or waiting for its Blockers to reach Done")
+        base = guards.task_base(state, folder, workspace)
+        commits = guards.blocker_commits(state, workspace)
+        if commits:
+            target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
+            waiting_on = guards.missing_from_base(folder['path'], target, commits)
+            if waiting_on:
+                raise ValueError(f"{state['id']} is waiting for {', '.join(waiting_on)} to reach {base}")
     # A Task worked on before continues from its Handoff: on its own task
     # branch, at its last commit when that branch is not here yet (ADR 0223).
-    handoff = tasks.handoff(state['id'], workspace=workspace) if state.get('checkpoints') and role != 'refine' else None
+    handoff = (tasks.handoff(state['id'], workspace=workspace)
+               if state.get('checkpoints') and role not in READ_ONLY_ROLES else None)
     start_at = None
     on_branch = (handoff or {}).get('branch') or ''
     if handoff and handoff.get('commit') and (role == 'review' or on_branch.startswith(worktrees.branch_prefix(state['id']))):
         # A review checks the work where it ends, on whatever branch it was done.
-        from . import git, guards
         guards.fetch_work(state['id'], folder, workspace, handoff)  # from the remote, when not here (ADR 0238)
-        start_at = handoff['commit'] if git.has_commit(folder['path'], handoff['commit']) else None
-    worktree = (worktrees.scratch(folder, state['id']) if role == 'refine'  # read only, no branch (ADR 0230)
-                else worktrees.prepare(folder, state['id'], state['title'], start=start_at))
+        start_at = handoff['commit']
+        try:
+            start_at = git.run(folder['path'], 'rev-parse', '--verify', '--end-of-options', f'{start_at}^{{commit}}')
+        except git.GitError as error:
+            raise LookupError(f"{state['id']}: checkpoint commit {start_at} is missing here") from error
+    prior_branch = prior_tip = None
+    if role == 'review' and start_at and not on_branch.startswith(worktrees.branch_prefix(state['id'])):
+        # Keep the published Task history when a different device reviews later interactive work.
+        prior = next((event['data'] for event in reversed(tasks.history(state['id'], workspace=workspace))
+                      if event['kind'] == 'checkpoint' and event['data'].get('commit')
+                      and (event['data'].get('branch') or '').startswith(worktrees.branch_prefix(state['id']))), None)
+        if prior:
+            guards.fetch_work(state['id'], folder, workspace, prior)
+            if git.has_commit(folder['path'], prior['commit']):
+                prior_branch, prior_tip = prior['branch'], prior['commit']
     run_id = uuid.uuid4().hex[:12]
     conversation = str(uuid.uuid4())
     last_message = str(last_message_path(run_id))
     if distro:
         from . import wsl
         last_message = wsl.linux_path(distro, last_message)
-    argv = runners.check(runner.argv(binary, {'session_id': conversation, 'cwd': worktree['cwd'],
-                                              'git_dir': worktree['git_dir'], 'last_message': last_message}))
-    if distro:
-        argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
     actor = tasks.agent(session_of(run_id), client=runner.client)
     run = store.add({'id': run_id, 'workspace': workspace, 'task': state['id'], 'title': state['title'],
                      'project': state['project'], 'client': runner.client, 'role': role,
-                     'session': session_of(run_id), 'conversation': conversation, 'worktree': worktree['path'],
-                     'branch': worktree['branch'], 'base': worktree['base'], 'started_at': time.time(),
+                     'session': session_of(run_id), 'conversation': conversation, 'started_at': time.time(),
                      'watcher': os.getpid(), 'watcher_started': processes.started(os.getpid()), 'distro': distro})
+    store.rotated(workspace, distro or '', runner.client)  # the next unassigned Task goes to the next client (ADR 0261)
     proc = None
     try:
-        claimed = tasks.claim(state['id'], actor=actor, pid=os.getpid(), workspace=workspace)
+        claimed = tasks.claim(state['id'], actor=actor, pid=os.getpid(), workspace=workspace,
+                              for_person=role == 'shepherd')
     except (PermissionError, ValueError) as error:
         store.update(run_id, ended_at=time.time(), outcome='refused', detail=str(error))
         raise
@@ -430,42 +613,85 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             on_wait()
         _call_off(cancelled)
     try:
-        if role == 'refine':
-            text = (f"{REFINE_MARK} with {runner.label} on this device{where}: a read-only copy at {worktree['path']} "
-                    f"of {worktree['base']} at {worktree['base_commit']}.")
-            branch = commit = None
-        else:
-            # The branch's own last commit; the base only when the branch was just made from it (ADR 0223).
-            where_from = (f"made from {worktree['base']} at {worktree['base_commit']}" if worktree['fresh']
-                          else f"continuing at {worktree['tip']}")
-            text = (f"Dispatched to {runner.label} on this device{where}: worktree {worktree['path']} "
-                    f"on {worktree['branch']}, {where_from}.")
-            branch, commit = worktree['branch'], worktree['tip']
-        tasks.checkpoint(state['id'], text, branch=branch, commit=commit,
-                         next_step='The Dispatched session takes the claim over and works the Task.',
-                         actor=actor, workspace=workspace)
         # The claim must reach the paired devices before the client starts (ADR 0224).
         from . import claimcheck
         verdict, who = claimcheck.confirm(state['id'], workspace, session_of(run_id), claimed_at, on_wait=waiting)
+        if verdict == claimcheck.HELD and _a_feature(state['id'], workspace):
+            verdict, who = claimcheck.ENDED, BECAME_FEATURE  # the exchange brought a Task of its own
         if verdict == claimcheck.LOST:
             finish(run_id, None, lost=who, started=False)
             raise ClaimLost(f"{state['id']} was claimed first by {who}: no session started")
         if verdict != claimcheck.HELD:
             finish(run_id, None, reason=f'was not started: {who or "its claim ended"}', stopped=True, started=False)
             raise ClaimLost(f"{state['id']}: {who or 'its claim ended'} before the session started")
-        base = None
-        if role == 'review':
-            from . import guards
-            base = guards.review_base(state, workspace, folder=folder, tip=worktree['tip']) or \
-                f"the merge base of HEAD and {folder.get('branch') or 'the main branch'}"
+        _call_off(cancelled)
+        if role not in READ_ONLY_ROLES:
+            # Sync can bring new Blocker links or a changed Blocker's work while the claim travels.
+            current = tasks.get(state['id'], workspace=workspace)
+            if current.get('blocked') or current.get('open_blockers') or \
+                    guards.blocker_commits(current, workspace) != commits:
+                raise Cancelled('its Blockers changed while the claim travelled')
+        worktree = (worktrees.scratch(folder, state['id']) if role in READ_ONLY_ROLES  # read only, no branch (ADR 0230)
+                    else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
+                                           base=base, target=target, refresh_error=refresh_error,
+                                           prior_branch=prior_branch, prior_tip=prior_tip))
+        # The client's own folder beside the .last file, as the client sees it.
+        context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
+                   'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client'}
+        runners.check(runner.argv(binary, context))  # a refused command line goes no further
+        fields = {'worktree': worktree['path'], 'branch': worktree['branch'], 'base': worktree['base']}
+        publish_integration = worktree.get('integrated') or (
+            role == 'review' and start_at and not worktree.get('catch_up') and not worktree.get('handoff_pending')
+            and (start_at != worktree['tip'] or on_branch != worktree['branch']))
+        if any(worktree.get(key) for key in ('merge_pending', 'handoff_pending')):
+            fields['detail'] = BASE_UPDATED
+        store.update(run_id, **fields)
+        run.update(fields)
+        if role in READ_ONLY_ROLES:
+            text = (f"{REFINE_MARK if role == 'refine' else SHEPHERD_MARK} with {runner.label} on this device{where}: "
+                    f"a read-only copy at {worktree['path']} of {worktree['base']} at {worktree['base_commit']}.")
+            branch = commit = None
+        else:
+            # Keep the previous Handoff reachable if an integration cannot be published.
+            where_from = (f"made from {worktree['base']} at {worktree['base_commit']}" if worktree['fresh']
+                          else f"continuing at {worktree['tip']}, base {worktree['base']} at {worktree['base_commit']}")
+            text = (f"Dispatched to {runner.label} on this device{where}: worktree {worktree['path']} "
+                    f"on {worktree['branch']}, {where_from}.")
+            branch, commit = worktree['branch'], worktree['tip']
+            if worktree.get('catch_up') or worktree.get('handoff_pending'):
+                branch, commit = on_branch, start_at
+            elif publish_integration:
+                _call_off(cancelled)
+                published, _ = _push(run)
+                if published is False:
+                    worktree['publication_failed'] = True
+                    store.update(run_id, detail=BASE_UPDATED)
+                    branch, commit = on_branch or branch, start_at or worktree['previous_tip']
+            elif role == 'work' and start_at and start_at != commit:
+                branch, commit = on_branch, start_at
+        tasks.checkpoint(state['id'], text, branch=branch, commit=commit,
+                         next_step='The Dispatched session takes the claim over and works the Task.',
+                         actor=actor, workspace=workspace)
+        review_base = (worktree['merge_pending'] or worktree['base_commit']) if role == 'review' else None
         text = prompt(claimed['task'], workspace=workspace, worktree=worktree, token=claimed['token'], role=role,
-                      note=runner.note, handoff=handoff, base=base)
+                      note=runner.note, handoff=handoff, base=review_base, said=persons_comments(state['id'], workspace))
+        # What the client may do where it runs beyond what every run gets
+        # (Codex: loopback behind its proxy), asked of the binary that starts
+        # now, in the worktree it starts in: a Codex updated or replaced since
+        # its hourly check, or a launcher that finds another interpreter from
+        # the worktree, must not get network its proxy does not hold in (ADR 0260).
+        context = {**clients.offers(runner, binary, distro, worktree['cwd']), **context}
+        argv = runners.check(runner.argv(binary, context))
+        if distro:
+            argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
         _call_off(cancelled)  # the last moment it can be called off
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
         env = _env(workspace, run_id)
+        own = runner.prepare(client_dir_path(run_id), context, distro)  # Cursor CLI: the run's own settings
+        env.update(own)
         if distro:
-            env = wsl.launch_env(env)  # wsl.exe starts the client in its worktree inside the distribution
+            env = wsl.launch_env(env, carry=tuple(own))  # wsl.exe starts the client in its worktree inside the distribution
         with open(log, 'wb') as output:
             proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
                                     stdout=output, stderr=subprocess.STDOUT, env=env, **_group())
@@ -506,7 +732,6 @@ class Session:
     records the outcome once it has ended."""
 
     def __init__(self, run: dict, proc: subprocess.Popen | None = None, *, minutes: float | None = None):
-        from . import guards
         self.run, self.proc, self.pid = run, proc, run['pid']
         self.limit = 60 * float(minutes if minutes is not None else guards.limit('dispatch.session_minutes'))
         self.renewed, self.reason, self.stopped, self.lost = time.monotonic(), None, False, None
@@ -541,21 +766,27 @@ class Session:
 
     def _claim_ended(self) -> tuple[str, bool] | None:
         """Why the session must stop because it no longer holds its claim,
-        and whether that is a stop rather than a failure; None while it
-        holds it or has finished with it (ADRs 0224, 0225)."""
+        or because its Task became a Feature while it held it, and whether
+        that is a stop rather than a failure; None while it holds a Task or
+        has finished with it (ADRs 0224, 0225, 0250)."""
         from . import claimcheck
         self.checked = time.monotonic()
         task, workspace = self.run['task'], self.run['workspace']
-        if _state_or_none(task, workspace) is None:
+        state = _state_or_none(task, workspace)
+        if state is None:
             return f'was stopped: {GONE}', True
         verdict, who = claimcheck.standing(task, workspace, session_of(self.run['id']))
         if verdict == claimcheck.LOST:
             self.lost = who
             return f'lost its claim to {who} and was stopped', False
         if verdict == claimcheck.RELEASED:
+            if _released_at_persons_word(self.run):
+                return "released its claim at the person's word and was stopped", True
             return 'released its claim without finishing and was stopped', False
         if verdict == claimcheck.ENDED:
             return f'was stopped: {who}', True
+        if verdict == claimcheck.HELD and state.get('kind') == 'feature':
+            return f'was stopped: {BECAME_FEATURE}', True  # a stop, not a failure: its claim is released
         return None
 
 
@@ -595,10 +826,28 @@ def _remove_scratch(run: dict) -> None:
         pass
 
 
-def _tag(run: dict, outcome: str) -> dict:
+def _tag(run: dict, outcome: str, counted: bool = True) -> dict:
     """The tag on Imprint's note at a run's end, which every paired device
-    counts toward handing a Task to the person (ADR 0234)."""
-    return {'run': run['id'], 'role': run['role'], 'outcome': outcome, 'started': bool(run.get('pid'))}
+    counts toward handing a Task to the person (ADR 0234); ``counted`` is
+    False for a failure outside the Task (ADR 0255)."""
+    tag = {'run': run['id'], 'role': run['role'], 'outcome': outcome, 'started': bool(run.get('pid'))}
+    if not counted:
+        tag['counted'] = False
+    return tag
+
+
+def _uncounted(run: dict, exit_code: int | None, tail: str, took_over: bool) -> str | None:
+    """Why a run that failed by itself says nothing about its Task, or None
+    when it counts (ADR 0255): its client was not signed in, or it ended with
+    an error before its session took the claim over."""
+    if took_over:
+        return None
+    runner = runners.RUNNERS.get(run['client'])
+    if runner and runner.signed_out(tail):
+        return f'{runner.label} is not signed in on this device'
+    if exit_code not in (0, None):
+        return 'it ended with an error before its session took the claim over'
+    return None
 
 
 def _refinement_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
@@ -631,12 +880,57 @@ def _refinement_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
     return outcome, detail
 
 
+def shepherd_verdict(text: str) -> tuple[str, str] | None:
+    """A Shepherd session's verdict from its last message (ADR 0271):
+    ``('hand back' | 'needs you', why)``, the last verdict line, or None."""
+    found = list(_VERDICT.finditer(text or ''))
+    if not found:
+        return None
+    kind, why = found[-1].group(1).lower(), (found[-1].group(2) or '').strip()
+    return kind, why[:600]
+
+
+def _shepherd_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
+    """Act on a Shepherd session's verdict (ADR 0271): release its claim, then
+    either mark the Task ready for pickup as Imprint, or tell the person what
+    it needs from them. No verdict changes nothing and counts as failed."""
+    task, workspace = run['task'], run['workspace']
+    verdict = shepherd_verdict(log_tail(store.log_path(run['id']), limit=4000))
+    holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
+    if holder and holder['session'] in _our_sessions(task, run['id'], workspace):
+        tasks.release(task, status='ready' if state['acceptance'] else 'backlog', actor=SYSTEM, workspace=workspace)
+    if verdict is None:
+        tasks.comment(task, f'The Dispatched Shepherd ({label}) ended without a verdict, so the Task stays with you.',
+                      actor=SYSTEM, workspace=workspace, dispatch=_tag(run, 'failed'))
+        return 'failed', 'ended without a verdict'
+    kind, why = verdict
+    history = tasks.history(task, workspace=workspace)
+    if kind == 'hand back' and guards.shepherd_handbacks(history) < guards.SHEPHERD_HANDBACKS:
+        try:
+            tasks.ready_for_pickup(task, actor=SYSTEM, shepherd=True, workspace=workspace)
+        except (ValueError, PermissionError, LookupError) as error:
+            kind, why = 'needs you', f'it could not be handed back: {error}'
+        else:
+            tasks.comment(task, f'The Dispatched Shepherd ({label}) found nothing here that needs you, so Imprint '
+                          f'marked it ready for pickup and the review rounds count from zero again'
+                          + (f': {why}' if why else '.'), actor=SYSTEM, workspace=workspace,
+                          dispatch=_tag(run, 'handed-back'))
+            return 'handed-back', 'handed the Task back to agents'
+    if kind == 'hand back':
+        why = (f'it was handed back {guards.SHEPHERD_HANDBACKS} times already, so it stays with you'
+               + (f' ({why})' if why else ''))
+    tasks.comment(task, f'The Dispatched Shepherd ({label}) found that this Task needs you'
+                  + (f': {why}' if why else '.'), to=['user'], actor=SYSTEM, workspace=workspace,
+                  dispatch=_tag(run, 'kept'))
+    return 'kept', 'left the Task with the person'
+
+
 def _lost(run: dict, winner: str, started: bool) -> str:
     """Record a run whose claim another device's earlier claim beat
     (ADR 0224): its worktree goes, its commits stay on the branch."""
     detail = (f'lost its claim to {winner} and was stopped' if started else
               f'was not started: {winner} claimed the Task first')
-    if started and run['role'] == 'refine':
+    if started and run['role'] in READ_ONLY_ROLES:
         _remove_scratch(run)
     elif started:
         try:
@@ -653,27 +947,26 @@ def _lost(run: dict, winner: str, started: bool) -> str:
     return detail
 
 
-def _push(run: dict) -> str:
+def _push(run: dict) -> tuple[bool | None, str]:
     """Push a run's Task branch to the remote its base tracks, never with
-    force, as Imprint and not as the session (ADR 0238); what happened, or
-    '' when there is nowhere to push. A failed push tells the person."""
-    from . import git, guards
+    force, as Imprint and not as the session (ADR 0238). Return whether
+    it succeeded (None when there is no remote), and a summary."""
     if not run.get('branch'):
-        return ''
+        return None, ''
     folder = folders.resolve(run['project'], run['workspace'])
     if not folder.get('ok'):
-        return ''
-    remote = guards.remote_of(folder, run.get('base'))
+        return None, ''
+    remote = git.upstream_remote(folder['path'], run.get('base'))
     if not remote:
-        return ''
+        return None, ''
     try:
         git.push_branch(folder['path'], remote, run['branch'])
     except git.GitError as error:
         tasks.comment(run['task'], f"Imprint could not push {run['branch']} to {remote}: {error}. Other devices "
                       'cannot review or take over this work until the branch is pushed.', to=['user'], actor=SYSTEM,
                       workspace=run['workspace'])
-        return f"could not push {run['branch']} to {remote}"
-    return f"pushed {run['branch']} to {remote}"
+        return False, f"could not push {run['branch']} to {remote}"
+    return True, f"pushed {run['branch']} to {remote}"
 
 
 def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, stopped: bool = False,
@@ -687,6 +980,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     if run['ended_at'] is not None:
         return run  # Already recorded, by whoever saw it end first.
     workspace, task = run['workspace'], run['task']
+    _remove_client_dir(run_id)  # the client has ended, or never started
     if lost:
         detail = _lost(run, lost, started)
         store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome='lost', detail=detail)
@@ -694,17 +988,22 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     if run.get('stop_reason'):
         reason, stopped = run['stop_reason'], True
     state = _state_or_none(task, workspace)
+    if state is not None and state.get('kind') == 'feature' and not stopped:
+        # A Feature's status follows its Tasks (ADR 0242), never the run's decision: a run that ended before
+        # its next check, at its time limit or unwatched once its Task became one is stopped too (ADR 0250).
+        reason, stopped = f'was stopped: {BECAME_FEATURE}', True
     label = runners.RUNNERS[run['client']].label if run['client'] in runners.RUNNERS else run['client']
     if state is None:
         # Nothing to release or comment on; cleanup removes its worktree, keeping the branch.
         outcome, detail = 'stopped', reason or f'ended: {GONE}'
     elif not reason and run['role'] == 'work' and state['status'] == 'review':
         outcome, detail = 'review', 'moved the Task to Review'
-        pushed = _push(run)  # so another device can review it (ADR 0238)
+        _, pushed = _push(run)  # so another device can review it (ADR 0238)
         if pushed:
             detail = f'{detail}; {pushed}'
     elif not reason and run['role'] == 'review' and state['status'] in ('done', 'ready'):
-        from . import guards
+        # A review may have taken in a new base or finished its merge.
+        _, pushed = _push(run) if run['detail'] == BASE_UPDATED else (None, '')
         if state['status'] == 'done':
             outcome, detail = 'passed', 'passed the review and moved the Task to Done'
             tasks.comment(task, f"A Dispatched review ({label}) passed this Task: {run['branch']} is ready to merge.",
@@ -717,33 +1016,50 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
             if holder and holder['session'] in _our_sessions(task, run_id, workspace):
                 tasks.release(task, actor=SYSTEM, workspace=workspace)
+        if pushed:
+            detail = f'{detail}; {pushed}'
         store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
         guards.after_review(store.get(run_id), outcome)
         return store.get(run_id)
     elif not reason and run['role'] == 'refine':
         outcome, detail = _refinement_ended(run, state, label)
+    elif not reason and run['role'] == 'shepherd':
+        outcome, detail = _shepherd_ended(run, state, label)
     else:
+        if not stopped and not reason and run['role'] == 'work' and _released_at_persons_word(run):
+            stopped, reason = True, "released its claim at the person's word"
         outcome = 'stopped' if stopped else 'failed'
         detail = reason or (f'ended (exit code {exit_code}) without moving the Task to Review'
                             if run['role'] == 'work' else f'ended (exit code {exit_code}) without deciding the review')
         # A holder whose process ended is Stale at once, and the Board shows it as the previous holder.
         holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
+        ours = _our_sessions(task, run_id, workspace)
+        tail = log_tail(store.log_path(run_id))
+        # Only a failure that ended by itself is judged: a time limit or a stop says what it says.
+        uncounted = (_uncounted(run, exit_code, tail, took_over=bool(ours - {session_of(run_id)}))
+                     if outcome == 'failed' and not reason else None)
         released = False
-        if holder and holder['session'] in _our_sessions(task, run_id, workspace) and \
+        if holder and holder['session'] in ours and \
                 (state['status'] != 'review' or run['role'] == 'review'):
             # A reviewer's release leaves it in Review; a refinement's puts it back in Backlog (ADR 0230).
             tasks.release(task, actor=SYSTEM, workspace=workspace,
                           **({'status': 'backlog'} if run['role'] == 'refine' else {}))
             released = True
-        tail = log_tail(store.log_path(run_id))
         text = f'The Dispatched session ({label}) {detail}.'
         if released:
             text += ' Its claim is released.'
+        if uncounted:
+            text += f' This does not count toward handing the Task to you: {uncounted}.'
+            runner = runners.RUNNERS.get(run['client'])
+            if runner and runner.signed_out(tail):
+                from . import clients
+                clients.forget(run.get('distro'))  # checked again before its next run, so it waits until signed in
+                text += f' The Dispatcher starts it again once `{runner.login}` has signed it in.'
         if tail:
             text += f'\n\nThe end of its log:\n\n{tail}'
-        tasks.comment(task, text, actor=SYSTEM, workspace=workspace, dispatch=_tag(run, outcome))
+        tasks.comment(task, text, actor=SYSTEM, workspace=workspace, dispatch=_tag(run, outcome, not uncounted))
     store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
-    if run['role'] == 'refine':
+    if run['role'] in READ_ONLY_ROLES:
         _remove_scratch(run)
     if run.get('distro'):
         from . import wsl
@@ -753,7 +1069,6 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             pass  # A file in the distribution's /tmp; it goes with the next restart.
     ended = store.get(run_id)
     if outcome == 'failed':
-        from . import guards
         guards.after_failure(ended)
     return ended
 

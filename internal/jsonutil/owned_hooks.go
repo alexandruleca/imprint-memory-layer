@@ -5,7 +5,10 @@ import (
 	"strings"
 )
 
-func isImprintCommand(command string) bool {
+// IsImprintCommand reports whether a hook command is one Imprint wrote, in
+// today's forms (hook_entry.py, the WSL launcher, prompt_notices.sh) or a
+// historical one.
+func IsImprintCommand(command string) bool {
 	for _, marker := range []string{"imprint/hook_entry.py", `imprint\hook_entry.py`, "imprint-wsl' hook ", "prompt_notices.sh", "imprint-prompt", "imprint.cli_", "Imprint MCP available", "Imprint MCP gate:", "COMPACTION IMMINENT", "Imprint MCP: compaction"} {
 		if strings.Contains(command, marker) {
 			return true
@@ -47,7 +50,7 @@ func SetOwnedHookWithMatcher(path, event, matcher, command string, timeout int, 
 		for _, value := range previous {
 			current, ok := value.(map[string]any)
 			cmd, _ := current["command"].(string)
-			if !ok || !isImprintCommand(cmd) && cmd != command {
+			if !ok || !IsImprintCommand(cmd) && cmd != command {
 				keep = append(keep, value)
 			}
 		}
@@ -89,7 +92,7 @@ func SetOwnedCursorHook(path, event, matcher, command string) error {
 		entry, ok := value.(map[string]any)
 		cmd, _ := entry["command"].(string)
 		existing, _ := entry["matcher"].(string)
-		if !ok || cmd != command && (!isImprintCommand(cmd) || existing != matcher) {
+		if !ok || cmd != command && (!IsImprintCommand(cmd) || existing != matcher) {
 			keep = append(keep, value)
 		}
 	}
@@ -123,7 +126,7 @@ func RemoveOwnedCursorHooks(path, event string) (int, error) {
 	for _, value := range entries {
 		entry, ok := value.(map[string]any)
 		cmd, _ := entry["command"].(string)
-		if !ok || !isImprintCommand(cmd) {
+		if !ok || !IsImprintCommand(cmd) {
 			keep = append(keep, value)
 		}
 	}

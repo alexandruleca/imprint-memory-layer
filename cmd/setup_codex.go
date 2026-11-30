@@ -69,7 +69,7 @@ func SetupCodex(backend func() backendPaths) {
 	}
 
 	// Step 4: hooks.json: SessionStart and Stop, and the notice hooks after
-	// each tool call and on each prompt (ADR 0242). The Read|Grep gate and
+	// each tool call and on each prompt (ADR 0275). The Read|Grep gate and
 	// the search sentinel are Claude Code's; Codex relies on the AGENTS.md rule.
 	hooksPath := platform.CodexHooksPath()
 	hp := hooks.Paths{ProjectDir: bp.ProjectDir, VenvPython: bp.VenvPython, DataDir: bp.DataDir}
@@ -93,7 +93,7 @@ func SetupCodex(backend func() backendPaths) {
 
 // codexHooks are the hooks Imprint registers with Codex: SessionStart and
 // Stop, and, where a shell runs them, the notice hooks after each tool call
-// and on each prompt (ADR 0242). Codex sends the session id its hooks receive
+// and on each prompt (ADR 0275). Codex sends the session id its hooks receive
 // in each MCP call's _meta, so the session's Imprint server names its notice
 // file after it.
 func codexHooks(hp hooks.Paths) []hookSpec {

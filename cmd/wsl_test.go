@@ -121,7 +121,7 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 			}
 			// Claude Code's and Codex's notice hooks, on each prompt and after
 			// each tool call, are one script beside the launcher (ADRs 0212,
-			// 0240, 0242).
+			// 0240, 0275).
 			prompt := path.Join(path.Dir(hooksFile), "imprint-prompt")
 			if strings.Count(string(encoded), "imprint-prompt'\"") != 1 || strings.Count(string(encoded), "imprint-prompt' PostToolUse") != 1 ||
 				!strings.Contains(string(encoded), "UserPromptSubmit") {
@@ -130,6 +130,11 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 			script, err := os.ReadFile(local(prompt))
 			if err != nil || !strings.Contains(string(script), wslBridgeMarker) || !strings.Contains(string(script), filepath.Join(`D:\Relocated Imprint`, "imprint", "prompt_notices.sh")) {
 				t.Fatalf("prompt script: %s %v", script, err)
+			}
+			// Claude Code's permission prompts reach the Windows dashboard through the launcher (ADR 0249).
+			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-wsl' hook permission-request") != want ||
+				strings.Contains(string(encoded), "PermissionRequest") != (want == 1) {
+				t.Fatalf("%s permission hook: %s", target, encoded)
 			}
 			if err := removeWSLProfile(p, target, local); err != nil {
 				t.Fatal(err)
@@ -156,7 +161,9 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 	script := wslLauncher(p, bp, "imprint-wsl")
 	for _, part := range []string{"wslpath -u", "exec \"$python\"", "--data-dir", "--cwd \"$PWD\"", "\"$@\"",
 		// Claude Code's conversation, so the Windows server holds claims as it (ADR 0210).
-		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\""} {
+		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\"",
+		// Claude Code's inbox reaches the Windows server, which relays messages to it (ADR 0245).
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED\""} {
 		if !strings.Contains(script, part) {
 			t.Fatalf("missing %s", part)
 		}
@@ -443,6 +450,10 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	entry := servers["imprint"].(map[string]any)
 	if entry["command"] != launcher || !slices.Equal(entry["args"].([]any), []any{"mcp"}) || servers["other"] == nil || data["keep"] != true {
 		t.Fatalf("mcp.json = %v", data)
+	}
+	// It forwards the session's workspace pin and run marker as the native entry does (ADR 0264).
+	if env, _ := json.Marshal(entry["env"]); string(env) != `{"IMPRINT_DISPATCH_RUN":"${env:IMPRINT_DISPATCH_RUN}","IMPRINT_WORKSPACE":"${env:IMPRINT_WORKSPACE}"}` {
+		t.Fatalf("mcp.json env = %s", env)
 	}
 	if !strings.HasPrefix(first[2], "#!/bin/sh\n"+wslBridgeMarker+" (imprint-wsl).\n") || !strings.Contains(first[2], shellQuote(wslBridge(project))) {
 		t.Fatalf("launcher = %s", first[2])

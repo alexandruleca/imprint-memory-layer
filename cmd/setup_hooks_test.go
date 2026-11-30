@@ -65,7 +65,7 @@ func TestSetupHooksOwnsThePromptHookAcrossRelocationAndWithdrawal(t *testing.T) 
 }
 
 // Codex gets the notice hooks, after each tool call and on each prompt, where
-// a shell runs them: everywhere but Windows (ADR 0242).
+// a shell runs them: everywhere but Windows (ADR 0275).
 func TestCodexHooksIncludeNoticesOutsideWindows(t *testing.T) {
 	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data"}
 	found := map[string]hookSpec{}
@@ -114,5 +114,42 @@ func TestWriteCodexHooksOwnsTheNoticeHooksAcrossRelocation(t *testing.T) {
 	if notices != 2 || strings.Count(content, "\"PostToolUse\":") != 1 || !strings.Contains(content, "' PostToolUse") ||
 		!strings.Contains(content, "' UserPromptSubmit") {
 		t.Fatalf("notice hooks: %s", content)
+	}
+}
+
+// Claude Code's permission prompts and questions reach the dashboard through
+// a PermissionRequest hook on every platform, with or without a shell, given
+// a minute beyond its own wait (ADR 0249).
+func TestClaudeCodeHooksOfferPermissionPromptsToTheDashboard(t *testing.T) {
+	hp := hooks.Paths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/.venv/bin/python", DataDir: "/opt/imprint/data"}
+	for _, shell := range []bool{true, false} {
+		var found []hookSpec
+		for _, spec := range claudeCodeHooks(hp, shell) {
+			if spec.event == "PermissionRequest" {
+				found = append(found, spec)
+			}
+		}
+		if len(found) != 1 || found[0].command != hooks.PermissionRequestCommand(hp) || found[0].matcher != "" ||
+			found[0].async || found[0].timeout != hooks.PermissionRequestTimeout {
+			t.Fatalf("shell=%v: PermissionRequest hooks %+v", shell, found)
+		}
+	}
+	// The data folder is quoted as every hook command quotes it: single quotes, double quotes on Windows.
+	want := " permission-request '/opt/imprint/data'"
+	if runtime.GOOS == "windows" {
+		want = ` permission-request "/opt/imprint/data"`
+	}
+	if !strings.HasSuffix(hooks.PermissionRequestCommand(hp), want) {
+		t.Fatalf("command: %s", hooks.PermissionRequestCommand(hp))
+	}
+	settings := filepath.Join(t.TempDir(), "settings.json")
+	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/python", DataDir: "/data"}, true)
+	writeClaudeCodeHooks(settings, backendPaths{ProjectDir: "/opt/imprint", VenvPython: "/opt/imprint/python", DataDir: "/data"}, true)
+	data, err := os.ReadFile(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(data), "permission-request") != 1 || !strings.Contains(string(data), `"PermissionRequest"`) {
+		t.Fatalf("settings: %s", data)
 	}
 }

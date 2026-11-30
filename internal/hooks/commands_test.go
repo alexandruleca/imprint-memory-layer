@@ -237,7 +237,7 @@ func TestPromptNoticesCommandPrintsOnce(t *testing.T) {
 
 // Codex's notice hooks run the script in sh from the user's login shell, and
 // print the notice its server named after the session id Codex puts first in
-// the hook's input (ADR 0242). Native Windows uses cmd.exe.
+// the hook's input (ADR 0275). Native Windows uses cmd.exe.
 func TestCodexNoticesCommandPrintsOnce(t *testing.T) {
 	bp := Paths{ProjectDir: "/unused", VenvPython: "unused", DataDir: "/unused"}
 	if runtime.GOOS == "windows" {

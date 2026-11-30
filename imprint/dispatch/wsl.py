@@ -34,17 +34,25 @@ def _options() -> dict:
     return options
 
 
-def run(distro: str, argv: list[str], timeout: float = TIMEOUT) -> str:
-    """An argv's standard output inside ``distro``; RuntimeError when it fails."""
+def call(distro: str, argv: list[str], timeout: float = TIMEOUT, cwd: str | None = None) -> tuple[int, str, str]:
+    """An argv inside ``distro``, in its Linux folder ``cwd`` when given:
+    (exit code, standard output, standard error); RuntimeError when
+    ``wsl.exe`` itself cannot run it."""
+    where = ['--cd', cwd] if cwd else []
     try:
-        done = subprocess.run(['wsl.exe', '-d', distro, '--exec', *argv], capture_output=True, timeout=timeout,
+        done = subprocess.run(['wsl.exe', '-d', distro, *where, '--exec', *argv], capture_output=True, timeout=timeout,
                               check=False, stdin=subprocess.DEVNULL, **_options())
     except (OSError, subprocess.SubprocessError) as error:
         raise RuntimeError(f'wsl.exe could not run in {distro}: {error}') from None
-    if done.returncode:
-        raise RuntimeError((done.stderr or done.stdout).decode('utf-8', 'replace').strip()
-                           or f'{argv[0]} exited with {done.returncode} in {distro}')
-    return done.stdout.decode('utf-8', 'replace')
+    return done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace')
+
+
+def run(distro: str, argv: list[str], timeout: float = TIMEOUT) -> str:
+    """An argv's standard output inside ``distro``; RuntimeError when it fails."""
+    code, out, err = call(distro, argv, timeout)
+    if code:
+        raise RuntimeError((err or out).strip() or f'{argv[0]} exited with {code} in {distro}')
+    return out
 
 
 @lru_cache(maxsize=8)
@@ -65,6 +73,20 @@ def which(distro: str, name: str) -> str | None:
     """A command on the login shell's PATH in ``distro``."""
     try:
         found = run(distro, ['sh', '-lc', f'command -v {shlex.quote(name)}']).strip().splitlines()
+    except RuntimeError:
+        return None
+    return found[-1] if found and found[-1].startswith('/') else None
+
+
+def find(distro: str, name: str, folders: tuple[str, ...] = ()) -> str | None:
+    """A command in ``distro``: on the login shell's PATH, else in the first
+    of ``folders`` under its home (a folder may hold a ``*``) that has it."""
+    look = ' '.join(f'"$HOME"/{folder}/{shlex.quote(name)}' for folder in folders)
+    script = f'command -v {shlex.quote(name)}'
+    if look:
+        script += f' || for f in {look}; do if [ -f "$f" ] && [ -x "$f" ]; then printf "%s\\n" "$f"; break; fi; done'
+    try:
+        found = run(distro, ['sh', '-lc', script]).strip().splitlines()
     except RuntimeError:
         return None
     return found[-1] if found and found[-1].startswith('/') else None
@@ -93,11 +115,15 @@ def linux_path(distro: str, windows_path: str) -> str:
     return run(distro, ['wslpath', '-u', windows_path]).strip()
 
 
-def is_file(distro: str, path: str) -> bool:
+def is_program(distro: str, path: str) -> bool:
+    """Whether ``path`` is an executable file in ``distro``, asked there:
+    the \\\\wsl.localhost share cannot follow a symbolic link to an absolute
+    Linux path, such as the one Cursor's installer puts on PATH."""
     try:
-        return os.path.isfile(native(path, distro))
-    except (OSError, ValueError):
+        code, _, _ = call(distro, ['sh', '-c', 'test -f "$1" && test -x "$1"', 'sh', path])
+    except RuntimeError:
         return False
+    return code == 0
 
 
 def read(distro: str, path: str) -> str | None:
@@ -121,12 +147,14 @@ def launch(distro: str, cwd: str, argv: list[str], run_id: str) -> list[str]:
             'echo $$ > "$0"; exec "$@"', pid_file(run_id), *argv]
 
 
-def launch_env(env: dict) -> dict:
+def launch_env(env: dict, carry: tuple[str, ...] = ()) -> dict:
     """``env`` with WSLENV naming the carried variables, so they reach the
     client in the distribution and, through its WSL profile, Imprint's
-    server on Windows."""
+    server on Windows; ``carry`` names a runner's own (Linux values, passed as they are)."""
     names = [part for part in env.get('WSLENV', '').split(':') if part]
-    names += [name for name in CARRIED if name in env and name not in {n.split('/')[0] for n in names}]
+    for name in (*CARRIED, *carry):
+        if name in env and name not in {n.split('/')[0] for n in names}:
+            names.append(name)
     return {**env, 'WSLENV': ':'.join(names)}
 
 
@@ -134,12 +162,25 @@ def _group(run_id: str) -> str:
     return f'pgid=$(cat {shlex.quote(pid_file(run_id))} 2>/dev/null) && [ -n "$pgid" ] || exit 1; '
 
 
+def _marked(run_id: str) -> str:
+    """Shell that sets ``$marked``: the processes, this shell aside, whose
+    environment carries the run's ``IMPRINT_DISPATCH_RUN``. A client may run
+    commands in sessions of their own, which outlive its group: Cursor CLI's
+    sandboxed shell, re-parented once the client ends (ADR 0247)."""
+    marker = shlex.quote(f'IMPRINT_DISPATCH_RUN={run_id}')
+    return (f'marked=$(grep -lzxF {marker} /proc/[0-9]*/environ 2>/dev/null | '
+            "sed -n 's#^/proc/\\([0-9]*\\)/environ$#\\1#p' | grep -vx \"$$\"); ")
+
+
 def kill(distro: str, run_id: str, *, force: bool) -> bool:
-    """Signal the session's process group inside ``distro``; False when it is gone.
+    """Signal the session's process group inside ``distro``, and every
+    process there that carries its run's marker; False when none is left.
     procps' kill takes ``--`` before a group; dash's builtin, Ubuntu's sh, does not."""
     signal = 'KILL' if force else 'TERM'
-    script = _group(run_id) + (f'if [ -x /bin/kill ]; then /bin/kill -s {signal} -- "-$pgid"; '
-                               f'else kill -{signal} "-$pgid"; fi 2>/dev/null')
+    script = (_marked(run_id) + f'pgid=$(cat {shlex.quote(pid_file(run_id))} 2>/dev/null); found=; '
+              f'if [ -n "$pgid" ] && {{ if [ -x /bin/kill ]; then /bin/kill -s {signal} -- "-$pgid"; '
+              f'else kill -{signal} "-$pgid"; fi; }} 2>/dev/null; then found=1; fi; '
+              f'if [ -n "$marked" ]; then kill -{signal} $marked 2>/dev/null; found=1; fi; [ -n "$found" ]')
     try:
         run(distro, ['sh', '-c', script], timeout=10)
         return True
@@ -148,9 +189,11 @@ def kill(distro: str, run_id: str, *, force: bool) -> bool:
 
 
 def group_alive(distro: str, run_id: str) -> bool:
-    """Whether any process of the session's group still runs inside ``distro``."""
+    """Whether any process of the session's group, or any carrying its run's
+    marker, still runs inside ``distro``."""
+    script = (_marked(run_id) + '[ -n "$marked" ] && exit 0; ' + _group(run_id) + 'ps -o pid= -g "$pgid" >/dev/null')
     try:
-        run(distro, ['sh', '-c', _group(run_id) + 'ps -o pid= -g "$pgid" >/dev/null'], timeout=10)
+        run(distro, ['sh', '-c', script], timeout=10)
         return True
     except RuntimeError:
         return False

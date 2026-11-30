@@ -1,5 +1,5 @@
 #!/bin/sh
-# Imprint's Claude Code and Codex notice hook (ADRs 0212, 0240, 0242): print, once, what this
+# Imprint's Claude Code and Codex notice hook (ADRs 0212, 0240, 0275): print, once, what this
 # conversation's Imprint server prepared for it, after a tool call
 # (PostToolUse) or before a prompt (UserPromptSubmit), without starting
 # Python. Claude Code sources it in the hook's own shell

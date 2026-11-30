@@ -1,5 +1,5 @@
 ---
-title: ADR 0242 — Codex delivers conversation notices after tool calls
+title: ADR 0275 — Codex delivers conversation notices after tool calls
 description: Imprint uses the Codex session ID from MCP tool-call metadata to share a notice file with Codex's PostToolUse and UserPromptSubmit hooks.
 ---
 

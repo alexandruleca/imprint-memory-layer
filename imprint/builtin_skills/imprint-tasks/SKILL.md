@@ -5,7 +5,7 @@ description: Imprint's Board of Tasks, shared by every agent, client and paired 
 
 # The Board
 
-Each Imprint workspace has one Board of Tasks. Claude Code, Codex and the other clients on every paired device read it with the `tasks` tool and change it with `task_edit`. A Task has a status (Backlog, Ready, In progress, Review, Done, Cancelled), a project, a priority from P0 to P3, acceptance criteria, tags and assignees, and may belong to a Feature: a Task that groups the Tasks building one piece of work.
+Each Imprint workspace has one Board of Tasks. Claude Code, Codex and the other clients on every paired device read it with the `tasks` tool and change it with `task_edit`. A Task has a status (Backlog, Ready, In progress, Review, Done, Cancelled), a project, a priority from P0 to P3, acceptance criteria, tags and assignees, and may belong to a Feature: a Task that groups the Tasks building one piece of work, whose status follows theirs.
 
 ## Your name
 
@@ -16,15 +16,16 @@ Before your first claim or comment in a session, choose the name you go by on th
 1. **Claim** it: `task_edit(action="claim", task="T-…")`. Keep the claim token from the reply in this conversation. If your session restarts, take the claim back with `task_edit(action="claim", task="T-…", token="…")`. A Task held by a live session is refused: choose another.
 2. **Re-check** the claim before long work: `tasks(action="get", task="T-…")` shows you as its holder. Of two claims made on two devices within the same minute, the earlier one holds; a notice on your next Imprint reply tells you if you lost yours. Stop working on that Task at once.
 3. **Branch**: work on `task/<id>-<slug>`, for example `task/7f3kq-retry-uploads`. Commit and push as far as the repository and the user already allow. Other sessions may work in the same checkout: stage and commit only the files you changed (`git commit --only <paths>`), and leave the rest as you found it.
-   When the Task builds on another Task's work, check that work is in your branch first: Done means its review passed, and its branch may still wait to be merged. When it is missing, comment to `user` naming what must land, and work on something else meanwhile.
+   When the Task builds on another Task's work, check that work is in your branch first: Done means its review passed, and its branch may still wait to be merged. When it is missing, link that Task as a Blocker, `task_edit(action="link", task="T-…", add=["T-…"])`, rather than blocking yours with text: `next` and the Dispatcher then hold your Task until the Blocker is Done and its work has reached the base (ADR 0254), and offer it again by themselves, while a text block stays until someone removes it. Comment to `user` naming what must land, and work on something else meanwhile.
 4. **Checkpoint** at each meaningful step and at least every 30 minutes: `task_edit(action="checkpoint", task="T-…", text="what is done", next_step="what comes next", branch="…", commit="…", files=[…])`. A claim with no progress for 60 minutes is Stalling; at 120 minutes it is Stale, and the next agent takes it over from your last checkpoint. The next agent's Handoff reads the branch and commit from your last checkpoint, so when a commit's hash changes (a rebase, an amend, a rewritten history), record a new checkpoint with the new one.
 5. **Finish**: when every acceptance criterion holds, record a checkpoint saying how you verified each one, then `task_edit(action="move", task="T-…", status="Review")`. The user, or a different session that reviews the work, moves it to Done. Tasks it blocks start once it is Done, so tell the user which ones wait on its review. To stop before finishing, checkpoint where you stopped and `task_edit(action="release", task="T-…")`; it goes back to Ready.
+   **When you merge a Task's branch into its base yourself**, move the Task in the same step. A comment that says it landed changes nothing on the Board: a Task left in Ready is offered to agents and the Dispatcher again, and the Tasks that wait on it keep waiting. Move it to Done when another session's review passed the work and you merged it unchanged; when you fixed anything or resolved conflicts in the merge, move it to Review, as for any work you did.
 
 The Task is finished when it is in Review and its last checkpoint accounts for every acceptance criterion.
 
 ## Dispatched sessions
 
-If your prompt says you are a Dispatched session, Imprint's Dispatcher started you for one Task: follow the `imprint-dispatch` skill, which your prompt carries, rather than this one. Tasks a Dispatched session creates start in Backlog.
+If your prompt says you are a Dispatched session, Imprint's Dispatcher started you for one Task: follow the `imprint-dispatch` skill, which your prompt carries, rather than this one. A Task a Dispatched session creates while working on the person's Task can start in Ready, and the Dispatcher works it; what a session on such a follow-up creates waits for the person (ADR 0259).
 
 ## Taking work unasked
 
@@ -39,7 +40,7 @@ Once you have finished what you were asked, or during a run the user started to 
 
 Before starting work the user describes, look for a Task that already covers it, in any status: `tasks(action="list", text="…")`. Another session may already be designing or building it.
 
-Create a Task for work you find and cannot finish in this session: a leftover, a follow-up, a defect outside your scope. `task_edit(action="create", title="…", description="…", tags=[…])` puts it in Backlog. Put work in Ready when the user asks, with acceptance criteria: `acceptance=[…]`, `status="Ready"`, each criterion one checkable statement of at most 500 characters. Group the Tasks of one piece of work under a Feature (`feature="T-…"`) and record their order with `blockers=["T-…"]`. Create the Feature in Backlog and its Tasks under it, then move the Feature to Ready: a Ready Feature without linked Tasks looks like a standalone Task that agents and the Dispatcher may take.
+Create a Task for work you find and cannot finish in this session: a leftover, a follow-up, a defect outside your scope. `task_edit(action="create", title="…", description="…", tags=[…])` puts it in Backlog. Put work in Ready when the user asks, with acceptance criteria: `acceptance=[…]`, `status="Ready"`, each criterion one checkable statement of at most 500 characters. Group the Tasks of one piece of work under a Feature and record their order with `blockers=["T-…"]`: create the Feature with `task_edit(action="create", title="…", kind="feature")`, then each Task with `feature="T-…"`. A Feature's status follows its Tasks: Ready once one is Ready, In progress once one starts, Done when every Task not Cancelled is Done. Don't move it or claim it; the Board refuses both. Only cancelling it is set by hand. A Task held by a claim cannot become a Feature.
 
 ## Talking to others
 

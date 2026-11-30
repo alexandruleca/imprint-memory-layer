@@ -52,6 +52,14 @@ func SessionStartCommand(bp Paths) string       { return command(bp, "session-st
 func PostSearchSentinelCommand(bp Paths) string { return command(bp, "post-search") }
 func PreReadGateCommand(bp Paths) string        { return command(bp, "pre-read") }
 
+// PermissionRequestCommand offers Claude Code's permission prompts and
+// questions to the dashboard and waits beside the terminal's dialog for the
+// person's answer (ADR 0249). PermissionRequestTimeout is Claude Code's
+// limit for it, a minute beyond the hook's own wait.
+func PermissionRequestCommand(bp Paths) string { return command(bp, "permission-request") }
+
+const PermissionRequestTimeout = 3660
+
 // Cursor's hooks (ADR 0236). Outside Windows each is byte for byte the
 // command Claude Code gets for the same action, so Cursor, which also runs
 // Claude Code's hooks, drops Claude Code's copy as a duplicate. The hook
@@ -84,7 +92,7 @@ func ToolNoticesCommand(bp Paths) string {
 }
 
 // CodexNoticesCommand prints the same notice to a Codex session, for event
-// (PostToolUse or UserPromptSubmit), as the WSL bridge does (ADR 0242).
+// (PostToolUse or UserPromptSubmit), as the WSL bridge does (ADR 0275).
 // Codex runs a hook in the user's login shell ($SHELL -lc), which need not
 // be a POSIX shell, so the script runs in sh rather than being sourced.
 // Empty on native Windows, where Codex runs hooks in cmd.exe.
