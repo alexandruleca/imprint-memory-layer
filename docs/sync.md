@@ -224,6 +224,15 @@ says so. The dashboard's paired devices list what the last sync deleted. The
 digest check scans local exported records, and imports can cause one extra
 deduplicating pass. See [ADR 0020](adr/0020-explicit-pairing-and-automatic-workspace-sync.md).
 
+### Live link between paired devices
+
+While the dashboard server runs, it keeps a live link with each paired device it both sends to and receives from ([`live_link.py`](../imprint/live_link.py), [ADR 0251](adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md)). It carries what changes second by second and a sync would bring too late: another device's agents for the Agents page.
+
+- **A room of its own.** The link meets in a relay room whose id is an HMAC of the pair's room keyed by its secret. It is the room of the active pair with the lowest id, so a device paired in several workspaces has one link with that device. The same key exchange on the pair's secret seals it end to end, the lower fingerprint opening the room; a device that answers there under another identity closes it.
+- **Which devices.** A link needs active, enabled pairs in both directions. A pair set to receive only or send only, a paused pair and a forgotten or removed one open none, and pausing, forgetting or removing closes a running link at once. Pausing one of several pairs keeps the link and hides that pair's workspace on both devices.
+- **What it carries.** A versioned hello naming each device's active, enabled pairs with the other, a new list when one is paused or resumed, requests that get an answer or a refusal within their timeout, and the device's Live report every 3 seconds while the other device watches. A watch or stop request without an answer in time is asked again, as what is wanted by then, until one is answered. A report holds only the agents in workspaces of pairs both devices have on, in the direction they send; Board holders of other devices, prompts of sessions Live does not show and today's token totals stay on the device. A frame carries at most 4 MiB; a larger one, or one the device cannot read (not JSON, an id that is not a short string, an unknown kind), is refused and the link stays.
+- **Nothing is stored.** Reports live in the dashboard server's memory. A link that drops reconnects within a second to a minute; a device that speaks no common version is tried again after 10 minutes, and an older device without the link stays on the Board-derived line.
+
 ### The share code
 
 `imprint sync serve` prints one argument for the other machine: `7f3a9c21-Ab3xY9Kq` on the default relay, or `wss://sync.example.com/7f3a9c21-Ab3xY9Kq` on any other. Before the dash is the room ID, which tells the relay which two connections to pair; after it is the 8-character PIN, generated per session, which only the two machines use. The joining side also accepts `<host>/<code>` and `ws://` addresses. A code works for one session; serve again for a new one.
