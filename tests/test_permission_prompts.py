@@ -586,9 +586,6 @@ class LiveReportTests(LiveCase):
         self.assertEqual(json.loads(taken.read_text())['decision'], 'deny')
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 # ── Cursor CLI's shell and MCP calls (ADR 0278) ───────────────────────
 
@@ -786,3 +783,40 @@ class CursorLiveTests(unittest.TestCase):
             [row] = needs_you._answers('default')
         self.assertIn('Cursor asks: Shell: touch notes.txt', row['reason'])
         self.assertEqual(row['title'], 'Cursor in /home/alex/shop')
+
+
+class CursorLiveReportTests(LiveCase):
+    def test_a_cursor_call_lands_on_its_sessions_card_and_the_api_takes_only_deny_or_the_terminal(self):
+        now = float(int(time.time()))
+        folder = '/home/alex/code/shop'
+        self.session('Cursor', folder, started=now - 300)
+        self.cursor_start('f2dc5f87', folder, now - 295)
+        self.cursor_transcript('home-alex-code-shop', 'f2dc5f87', [cursor_prompt_line('Make notes', now - 290)])
+        # Cursor's payload names no transcript on its first turn: its conversation finds the card.
+        mine = {**pp.cursor_describe(cursor_shell(workspace_roots=[folder]), now=now), 'pid': os.getpid()}
+        pp._write(pp.folder(self.data) / f"{mine['id']}.json", mine)
+        with patch.object(agents_live, '_runs', return_value=[]):
+            report = agents_live.live(now)
+        [agent] = report['agents']
+        self.assertEqual([p['id'] for p in agent['prompts']], [mine['id']])
+        self.assertEqual(agent['activity']['hint'], 'Deny it here, or allow it in its terminal')
+        self.assertEqual(report['prompts'], [])
+        from fastapi.testclient import TestClient
+        from imprint.api import app
+        client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        [listed] = client.get('/api/agents/prompts').json()['prompts']
+        self.assertEqual((listed['client'], listed['terminal_allow']), ('cursor', True))
+        refused = client.post(f"/api/agents/prompts/{mine['id']}/answer", json={'decision': 'allow'})
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn('only in its terminal', refused.json()['error'])
+        sent = client.post(f"/api/agents/prompts/{mine['id']}/answer", json={'decision': 'deny', 'message': 'not here'})
+        self.assertEqual(sent.status_code, 200)
+
+
+def cursor_prompt_line(text, at):
+    from test_agents_live import cursor_prompt
+    return cursor_prompt(text, at)
+
+
+if __name__ == '__main__':
+    unittest.main()

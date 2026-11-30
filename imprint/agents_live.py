@@ -585,9 +585,11 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
         if client == 'cursor':
             _bounded(doing, actions, session, now)
         conversation = conversation_id(session.get('board_session'))
-        # Its client's own prompts, recorded by the PermissionRequest hook, come first (ADR 0249).
+        # Its client's own prompts, recorded by the PermissionRequest hook, come first (ADR 0249);
+        # a Cursor call names its conversation, which is its transcript's name (ADR 0278).
         own = [p for p in waiting_prompts if p['id'] not in matched
-               and ((conversation and p.get('session') == conversation) or _same_path(p.get('transcript'), path))]
+               and ((conversation and p.get('session') == conversation) or _same_path(p.get('transcript'), path)
+                    or (client == 'cursor' and p.get('client') == 'cursor' and path and _stem(path) == p.get('session')))]
         matched.update(p['id'] for p in own)
         if own:
             status, doing = _prompted(doing, own[0])
