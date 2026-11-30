@@ -161,6 +161,8 @@ def _setting_ok(key: str, value) -> bool:
     project is cloned from (ADR 0253)."""
     if key == 'autonomy':
         return value in ('off', 'stale', 'ready')
+    if re.fullmatch(r'keep:[A-Za-z0-9_-]{8,128}', key):  # a device keeping to itself (ADR 0272)
+        return value in ('on', 'off')
     if key.startswith('project:') and 8 < len(key) <= 8 + 256 and isinstance(value, str) and len(value) <= 2048:
         from .work import clean_branch, clean_remote
         try:

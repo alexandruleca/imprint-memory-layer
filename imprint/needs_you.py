@@ -19,6 +19,7 @@ not on any other change to its Task.
 
 from __future__ import annotations
 
+import re
 import sys
 
 from . import config, tasks
@@ -121,6 +122,7 @@ def _task_rows(workspace: str) -> list[dict]:
             found.append(_row('blocker', key, state['id'], state['title'],
                               f"Waiting for {blocker}'s work to reach this Task's base.",
                               state['updated_at'], workspace, state.get('project')))
+    found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
     limit = guards.limit('dispatch.failure_limit')
     if limit > 0 and not store.roles(workspace) and guards.failures_in_a_row() >= limit:
         last = store.recent(1)
@@ -128,6 +130,53 @@ def _task_rows(workspace: str) -> list[dict]:
         found.append(_row('dispatcher', f'dispatcher:{workspace}:{at or 0:.3f}', None, "This device's Dispatcher",
                           f'It switched itself off after {limit} Dispatched sessions failed in a row: see why on '
                           'their Tasks, then tick its roles again on the Board.', at, workspace))
+    return found
+
+
+_LINK = re.compile(r'https?://[^\s)>\]]+')
+# What a passed Dispatched review writes to the person (dispatched.finish).
+PASSED_NOTE = 'is ready to merge.'
+
+
+def _merged_somewhere(workspace: str) -> bool:
+    """Whether a device's Dispatcher, this one or a paired one, deploys or shepherds this workspace's Tasks."""
+    from .dispatch import store
+    if store.roles(workspace) & {'deploy', 'shepherd'}:
+        return True
+    return any(d['on'] and {'deploy', 'shepherd'} & set(d.get('roles') or []) for d in tasks.dispatching(workspace))
+
+
+def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
+    """Reviewed Tasks Deploy or the Shepherd may not merge, waiting for the
+    person to merge them, with the link Imprint wrote (ADR 0270): from the
+    Task's kept comments, a refusal note with no "Deployed" note after it.
+    A Done Task waits here though its comments do not (ADR 0265)."""
+    from .dispatch import deploy
+    refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE)
+    # A passed review's note waits too, when no device's Deploy or Shepherd would merge it.
+    passed = () if _merged_somewhere(workspace) else (PASSED_NOTE,)
+    found = []
+    for state in [*tasks.listing(status='done', workspace=workspace), *in_review]:
+        note = None
+        for comment in state.get('comments') or []:
+            if (comment.get('by') or {}).get('kind') != 'system':
+                continue
+            text = comment.get('text') or ''
+            if any(marker in text for marker in (*refusals, *passed)):
+                note = comment
+            elif text.startswith('Deployed '):
+                note = None
+        if note is None:
+            continue
+        if PASSED_NOTE in note['text']:
+            reason = f"{note['text']} No device's Deploy or Shepherd merges it: merge it yourself."
+        else:
+            reason = 'Reviewed and ready to merge, but Imprint ' + note['text'].replace('The Dispatcher on this device ', '', 1)
+        row = _row('merge', f"merge:{state['id']}:{note['id']}", state['id'], state['title'], _short(reason),
+                   note['at'], workspace, state.get('project'))
+        row['links'] = [{'label': 'Pull request' if '/pull/' in url else 'Compare and merge', 'url': url}
+                        for url in dict.fromkeys(_LINK.findall(note['text']))][:3]
+        found.append(row)
     return found
 
 

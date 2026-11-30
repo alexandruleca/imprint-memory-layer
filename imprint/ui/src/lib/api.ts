@@ -1240,7 +1240,7 @@ export type PromptAnswer =
   | { decision: "answer"; answers: { options: number[]; text?: string }[] };
 /** Claude Code's prompts waiting on this device. */
 export const getAgentPrompts = () => fetchAPI<{ prompts: AgentPrompt[] }>("/api/agents/prompts");
-/** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). 409 when the terminal answered first. */
+/** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). 409 when another answer already won or the terminal answered first. */
 export function answerAgentPrompt(id: string, answer: PromptAnswer) {
   return fetchAPI<{ state: "delivered" | "sent" }>(`/api/agents/prompts/${encodeURIComponent(id)}/answer`, {
     method: "POST", body: JSON.stringify(answer),
@@ -1400,12 +1400,14 @@ export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: s
 
 /** One thing waiting for the person, with its reason (ADR 0241). */
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "dispatcher" | "answer";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
   /** Its Task's project; absent from an older API (ADR 0248). */
   project?: string | null;
+  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270). */
+  links?: { label: string; url: string }[];
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 export function getNeedsYou() {
@@ -1468,7 +1470,7 @@ export type DispatchRun = {
   ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "conflict" | null; detail: string | null;
 };
 /** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
-export type DispatchRole = "work" | "review" | "refine" | "deploy";
+export type DispatchRole = "work" | "review" | "refine" | "deploy" | "shepherd";
 /** This device's Dispatcher for the active workspace: the Board's strip. */
 export type DispatchStatus = {
   workspace: string; on: boolean; server: boolean; autonomy: Autonomy; running: DispatchRun[]; recent: DispatchRun[];
@@ -1496,7 +1498,11 @@ export type DispatchStatus = {
   setup?: { project: string; state: "cloning" | "failed" | "ready"; reason?: string; remote?: string; path?: string;
     distro?: string | null; next_at?: number; at: number; imprint_clone?: boolean }[];
   /** Other paired devices whose Dispatcher is on for this workspace, with the roles each announced. */
-  devices: { device: string; name: string; on: boolean; roles?: string[]; at: number }[];
+  devices: { device: string; name: string; on: boolean; roles?: string[]; at: number; keep?: boolean }[];
+  /** Whether this device keeps to itself (ADR 0272); an older API omits it. */
+  keep?: boolean;
+  /** Paired devices, by id, that keep to themselves. */
+  keeping?: string[];
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */
 export function getDispatch(refresh = false) {
@@ -1504,7 +1510,7 @@ export function getDispatch(refresh = false) {
 }
 /** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), or the older
  * on/refine switches; the person's choice only. */
-export function setDispatch(change: { roles?: DispatchRole[]; on?: boolean; refine?: boolean }) {
+export function setDispatch(change: { roles?: DispatchRole[]; on?: boolean; refine?: boolean; keep?: boolean }) {
   return fetchAPI<DispatchStatus>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });
 }
 export function stopDispatched(id: string) {

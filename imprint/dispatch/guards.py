@@ -79,12 +79,52 @@ def failures_in_a_row() -> int:
     return count
 
 
+def _handed_back(event: dict) -> bool:
+    """The person taken off a Task by themselves, or by Imprint on a Shepherd's verdict (ADR 0271)."""
+    return event['kind'] == 'assigned' and 'user' in (event['data'].get('remove') or []) and (
+        event['actor'] == 'user' or (event['actor'] == 'system' and event['data'].get('by') == 'shepherd'))
+
+
 def handed_back_at(history: list[dict]) -> float:
     """When the person last took themselves off the Task, by Ready for
-    pickup or by hand: what the Dispatcher counted before that handed the
-    Task to them, and is settled (ADR 0266). 0 when they never did."""
-    return max((event['recorded_at'] for event in history if event['kind'] == 'assigned'
-                and event['actor'] == 'user' and 'user' in (event['data'].get('remove') or [])), default=0.0)
+    pickup or by hand, or the Shepherd handed it back: what the Dispatcher
+    counted before that handed the Task to them, and is settled (ADRs 0266,
+    0271). 0 when it never was."""
+    return max((event['recorded_at'] for event in history if _handed_back(event)), default=0.0)
+
+
+# How often the Shepherd hands one Task back before it stays with the person (ADR 0271).
+SHEPHERD_HANDBACKS = 2
+# The note after_review leaves when the review-round limit hands a Task to the person.
+ROUNDS_HANDOFF = 'Dispatched reviews sent this Task back'
+
+
+def shepherd_handbacks(history: list[dict]) -> int:
+    return sum(1 for event in history if _handed_back(event) and event['actor'] == 'system')
+
+
+def awaits_shepherd(state: dict, workspace: str | None) -> bool:
+    """Whether the Shepherd may judge ``state`` (ADR 0271): Ready, assigned
+    to the person by the review-round limit's latest hand-off, not judged by
+    a Shepherd since, and handed back fewer than ``SHEPHERD_HANDBACKS`` times."""
+    if state['status'] != 'ready' or 'user' not in state['assignees'] or state.get('kind') == 'feature':
+        return False
+    try:
+        history = tasks.history(state['id'], workspace=workspace)
+    except LookupError:
+        return False
+    if shepherd_handbacks(history) >= SHEPHERD_HANDBACKS:
+        return False
+    handoff = judged = 0.0
+    for event in history:
+        if event['kind'] != 'comment' or event['actor'] != 'system':
+            continue
+        tag = event['data'].get('dispatch')
+        if ROUNDS_HANDOFF in (event['data'].get('text') or '') and not tag:
+            handoff = event['recorded_at']
+        elif isinstance(tag, dict) and tag.get('role') == 'shepherd':
+            judged = event['recorded_at']
+    return handoff > 0 and judged < handoff
 
 
 def run_ends(task: str, workspace: str) -> dict[str, dict]:

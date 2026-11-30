@@ -89,6 +89,11 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.release(task, actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Released it, as the person asked'}}))
         sys.exit(0)
+    if '- Your role: shepherd' in prompt:
+        verdict = os.environ.get('FAKE_SHEPHERD', 'hand back - the findings were fixed and nothing is asked of the person')
+        said = 'Read the Task, its reviews and the commits since.' + ('\\n\\nSHEPHERD: ' + verdict if verdict else '')
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': said}}))
+        sys.exit(0)
     if '- Your role: review' in prompt:
         verdict = os.environ.get('FAKE_REVIEW', 'pass')
         if verdict == 'resolve':
@@ -183,7 +188,7 @@ def child_of(record: Path, timeout: float = 60) -> int | None:
 def executable(path: Path, script: str) -> Path:
     """A fake client a Popen can start: the script itself where a shebang
     runs it, else (Windows) a .cmd beside it that runs it with this Python."""
-    path.write_text(script)
+    path.write_text(script, encoding='utf-8')  # Python reads a script as UTF-8; Windows' default is not
     path.chmod(path.stat().st_mode | stat.S_IEXEC)
     if sys.platform != 'win32':
         return path
@@ -652,7 +657,8 @@ class RunnerTests(unittest.TestCase):
                                                               where), {})
                         self.assertEqual(calls, [])
 
-    @unittest.skipIf(sys.platform == 'win32', 'the probe is a POSIX shell script, run where Codex runs')
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'it stands a Linux ELF (true) in for a Linux program, '
+                         'which only Linux has: Codex runs Linux where the probe runs (ADR 0260)')
     def test_the_linux_probe_reads_the_file_that_starts(self):
         true = os.path.realpath(shutil.which('true'))
         with tempfile.TemporaryDirectory() as tmp:
