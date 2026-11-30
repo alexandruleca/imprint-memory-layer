@@ -483,6 +483,30 @@ class PromptTests(unittest.TestCase):
                                  worktree=self.WORKTREE, token='t', handoff=handoff)
         self.assertIn('- Last checkpoint: Done:\n  - the parser\n\n  - the tests\n', text)
 
+    def test_a_review_prompt_carries_landability_facts_when_known(self):
+        handoff = {'checkpoints': [{}], 'last_checkpoint': {
+            'text': 'Done.', 'branch': 'task/abc12-fix-it', 'commit': 'deadbeef',
+            'pushed': False, 'stacked_on': ['T-other'],
+        }}
+        unclean = {**self.WORKTREE, 'merge_pending': 'abc1234'}
+        text = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
+                                 worktree=unclean, token='t', role='review', base='abc1234', handoff=handoff)
+        self.assertIn('- Your role: review', text)
+        self.assertIn('- Landability: not pushed — push task/abc12-fix-it so others and Deploy can see it.', text)
+        self.assertIn('- Landability: stacked on T-other — the branch carries another Task\'s commits '
+                      'that are not on the base.', text)
+        self.assertIn('- Landability: base merge unclean — Imprint could not take the base in cleanly', text)
+        clean = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
+                                  worktree=self.WORKTREE, token='t', role='review', base='abc1234')
+        self.assertIn('- Landability: base merge clean — Imprint took dev at abc1234 into the Task branch '
+                      'without conflict', clean)
+        self.assertNotIn('Landability: not pushed', clean)
+        self.assertNotIn('Landability: stacked', clean)
+        # Work sessions do not carry landability; the reviewer is the one who judges it.
+        work = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
+                                 worktree=unclean, token='t', handoff=handoff)
+        self.assertNotIn('Landability:', work)
+
 
 class RunnerTests(unittest.TestCase):
     CONTEXT = {'session_id': 'sid-1', 'cwd': '/wt', 'git_dir': '/repo/.git', 'last_message': '/data/run.last'}
