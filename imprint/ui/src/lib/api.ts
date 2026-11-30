@@ -1354,7 +1354,8 @@ export type BoardTask = {
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
   /** The Tasks that wait on this one. */
   blocking: string[];
-  blocked: { reason: string; by: TaskPerson; at: number } | null;
+  /** `question`: the id of the Question the mark asks (ADR 0256). */
+  blocked: { reason: string; by: TaskPerson; at: number; question?: string } | null;
   holder: TaskHolder | null; previous_holder: TaskHolder | null; stalling: boolean; stale: boolean; worked_by: string | null;
   last_checkpoint: TaskCheckpoint | null; checkpoints: number; comments: TaskComment[]; comment_count: number;
   created_at: number; created_by: TaskPerson; updated_at: number; ended_at: number | null; status_at: number;
@@ -1399,11 +1400,20 @@ export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assi
 export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: string; title: string; workspace?: string })[]; review: BoardTask[] };
 
 /** One thing waiting for the person, with its reason (ADR 0241). */
+/** A Question an agent asked on a Task (ADR 0256): its options, the recommended one (an index) and its category.
+ * `assumed` is what Imprint took once a decision's wait was over; `until`, when a decision will be assumed. */
+export type TaskQuestion = {
+  id: string; text: string; options: string[]; recommendation: number | null;
+  category: "decision" | "security" | "data-loss" | "spending" | "access";
+  assumed: string | null; assumed_at: number | null; until: number | null;
+};
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
+  /** The Question the row answers (ADR 0256). */
+  question?: TaskQuestion;
   /** Its Task's project; absent from an older API (ADR 0248). */
   project?: string | null;
   /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270). */
@@ -1458,6 +1468,11 @@ export function changeTask(id: string, action: TaskAction, body: Record<string, 
  * Answers the Task and how many comments to the person it marked read. */
 export function readyForPickup(id: string) {
   return fetchAPI<{ task: BoardTask; read: number }>(`/api/tasks/${encodeURIComponent(id)}/pickup`, { method: "POST" });
+}
+/** Answer a Task's Question (ADR 0256): an option by its number from 1, or the person's own words. */
+export function answerQuestion(id: string, answer: { option?: number; text?: string; question?: string; workspace?: string }) {
+  return fetchAPI<{ task: BoardTask; reopened: boolean; follow_up: string | null }>(
+    `/api/tasks/${encodeURIComponent(id)}/answer`, { method: "POST", body: JSON.stringify(answer) });
 }
 export function deleteTask(id: string) {
   return fetchAPI<{ id: string; deleted: boolean }>(`/api/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });

@@ -171,6 +171,30 @@ def handoff_lines(handoff: dict | None, project: str) -> list[str]:
     return lines
 
 
+def assumption_lines(state: dict) -> list[str]:
+    """A Question nobody answered within its wait, which Imprint answered by
+    its recommendation (ADR 0256): the session goes ahead with it and
+    records it as an Assumption."""
+    assumed = tasks.assumption(state)
+    if not assumed:
+        return []
+    return ['', 'Nobody answered the Question asked on this Task in time, so Imprint assumed its recommendation. '
+                'Go ahead with it, and record it as an Assumption, in a Comment to the user and in your '
+                "Checkpoint, so the person can still answer; an answer that differs sends the work back.",
+            f"- Question: {_block(assumed['text'])}",
+            '- Options: ' + '; '.join(f'{n}. {_line(o)}' for n, o in enumerate(assumed['options'], 1)),
+            f"- Assumption: {_line(assumed['answer']['text'])}"]
+
+
+def asked_in_run(run: dict, state: dict) -> bool:
+    """Whether this run's session ended waiting on a Question it asked (ADR
+    0256): it stopped for the person, which is not a failure."""
+    asked = tasks.pending_question(state)
+    if not asked or asked['at'] < run['started_at']:
+        return False
+    return (asked.get('by') or {}).get('session') in _our_sessions(run['task'], run['id'], run['workspace'])
+
+
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
            note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = ()) -> str:
     """The Dispatched session's prompt: the Task, where to work, the claim
@@ -229,6 +253,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         *(['- Your role: shepherd. Follow the "Shepherding" part of the instructions below, and end your last '
            'message with its verdict line.'] if role == 'shepherd' else []),
         *handoff_lines(handoff, state['project']),
+        *(assumption_lines(state) if role == 'work' else []),
         *(['', "The person's comments on this Task since its last Dispatched run, which outrank the Task and your "
                'plan: follow them, and reply on the Task.', *said] if said else []),
         *(['', note] if note else []),
@@ -1028,6 +1053,8 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     else:
         if not stopped and not reason and run['role'] == 'work' and _released_at_persons_word(run):
             stopped, reason = True, "released its claim at the person's word"
+        elif not stopped and not reason and run['role'] == 'work' and asked_in_run(run, state):
+            stopped, reason = True, 'asked the person a Question, and its Task waits for the answer'
         outcome = 'stopped' if stopped else 'failed'
         detail = reason or (f'ended (exit code {exit_code}) without moving the Task to Review'
                             if run['role'] == 'work' else f'ended (exit code {exit_code}) without deciding the review')

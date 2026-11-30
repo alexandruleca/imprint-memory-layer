@@ -243,8 +243,8 @@ def delete(task_id: str):
 
 @router.post("/{task_id}/{action}")
 async def change(task_id: str, action: str, request: Request):
-    """move, edit, append, comment, tags, assignees, link, block, unblock,
-    release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
+    """move, edit, append, comment, tags, assignees, link, block (a Question
+    with ``options``), answer (a Question, ADR 0256), unblock, release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
     0258), as the user."""
     try:
         body = await _body(request) if action not in ('unblock', 'release', 'pickup') else {}
@@ -273,7 +273,18 @@ async def change(task_id: str, action: str, request: Request):
                 links['feature'] = str(body.get('feature') or '')
             state = tasks.link(task_id, **links)
         elif action == 'block':
-            state = tasks.block(task_id, str(body.get('reason') or ''))
+            if body.get('options') is not None:
+                state = tasks.block(task_id, str(body.get('reason') or ''), options=_list(body, 'options'),
+                                    recommendation=body.get('recommendation'), category=str(body.get('category') or ''))
+            else:
+                state = tasks.block(task_id, str(body.get('reason') or ''))
+        elif action == 'answer':
+            # The person's answer to its Question (ADR 0256), from Needs you or the Task.
+            option = body.get('option')
+            done = tasks.answer(task_id, str(body.get('text') or ''), option=option,
+                                question=str(body.get('question') or '') or None,
+                                workspace=str(body.get('workspace') or '') or None)
+            return {'task': done['task'], 'reopened': done['reopened'], 'follow_up': done['follow_up']}
         elif action == 'unblock':
             state = tasks.unblock(task_id)
         elif action == 'release':
