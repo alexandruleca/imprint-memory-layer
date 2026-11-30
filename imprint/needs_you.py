@@ -103,9 +103,10 @@ def _question_rows(open_states: list[dict], workspace: str) -> list[dict]:
         asked = tasks.pending_question(state)
         assumed = None if asked else tasks.assumption(state)
         if asked:
-            who = tasks.label(asked['by']) if asked['by'].get('kind') == 'agent' else 'Imprint'
+            kind = asked['by'].get('kind')
+            who = tasks.label(asked['by']) if kind == 'agent' else 'You' if kind == 'user' else 'Imprint'
             row = _row('question', f"question:{state['id']}:{asked['id']}", state['id'], state['title'],
-                       _short(f"{who} asks: {asked['text']}"), asked['at'], workspace, state.get('project'))
+                       _short(f"{who} {'ask' if who == 'You' else 'asks'}: {asked['text']}"), asked['at'], workspace, state.get('project'))
             row['question'] = _question(asked, hours)
             found.append(row)
         elif assumed:

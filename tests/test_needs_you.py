@@ -276,6 +276,11 @@ class QuestionTests(NeedsYouCase):
                          (['2025', '2026'], 1, 'decision', None))
         self.assertGreater(question['until'], time.time())
 
+    def test_a_question_the_person_asked_says_so(self):
+        tasks.block(self.task, 'Which?', options=['a', 'b'], recommendation='a', category='decision')
+        [row] = self.rows('question')
+        self.assertTrue(row['reason'].startswith('You ask: Which?'))
+
     def test_a_question_that_never_times_out_has_no_deadline(self):
         self.ask('security')
         [row] = self.rows('question')
