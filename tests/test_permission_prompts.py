@@ -434,14 +434,16 @@ class WaitTests(DataCase):
         pp._write(path, record)
         answer_path, taken = pp._answer_paths(path)
         self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'deny'}, settle=0), {'state': 'sent'})
-        deny = json.loads(answer_path.read_text())
         os.rename(answer_path, taken)
         # Before the answered marker: the submission path is free, but the taken file is not.
+        # (Before the fix, Allow was written and reported delivered by consuming Deny's taken file.)
         with self.assertRaises(LookupError) as raised:
             pp.answer(self.data, record['id'], {'decision': 'allow'}, settle=1)
         self.assertEqual(str(raised.exception), pp.ALREADY)
+        self.assertFalse(answer_path.exists())
         self.assertTrue(taken.exists())
-        self.assertEqual(json.loads(taken.read_text())['token'], deny['token'])
+        deny = json.loads(taken.read_text())
+        self.assertEqual(deny['decision'], 'deny')
         self.assertEqual(pp._delivery(path, token=deny['token']), 'delivered')
         self.assertFalse(taken.exists())
 
@@ -574,6 +576,14 @@ class LiveReportTests(LiveCase):
         self.assertIn(sent.json()['state'], ('sent', 'delivered'))
         again = client.post(f"/api/agents/prompts/{mine['id']}/answer", json={'decision': 'allow'})
         self.assertEqual(again.status_code, 409)
+        # The hook takes Deny; until its prompt is removed, another tab's Allow is refused and Deny stays delivered.
+        answer_path, taken = pp._answer_paths(pp.folder(self.data) / f"{mine['id']}.json")
+        os.rename(answer_path, taken)
+        late = client.post(f"/api/agents/prompts/{mine['id']}/answer", json={'decision': 'allow'})
+        self.assertEqual(late.status_code, 409, late.json())
+        self.assertEqual(late.json()['error'], pp.ALREADY)
+        self.assertFalse(answer_path.exists())
+        self.assertEqual(json.loads(taken.read_text())['decision'], 'deny')
 
 
 if __name__ == '__main__':
