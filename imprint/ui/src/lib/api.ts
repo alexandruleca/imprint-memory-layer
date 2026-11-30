@@ -1281,13 +1281,15 @@ export function sendAgentMessage(sessionId: string, text: string) {
 export function getAgentMessages(sessionId: string) {
   return fetchAPI<{ messages: AgentMessage[] }>(`/api/agents/${encodeURIComponent(sessionId)}/messages`);
 }
-/** One part of a session's conversation, read from its transcript (ADR 0244). */
+/** One part of a session's conversation, read from its transcript (ADR 0244). A Cursor tool call has
+ * `no_result` (Cursor records none), and `turn` is the end of a Cursor turn with its `status` (ADR 0276). */
 export type ConversationEntry = {
-  kind: "prompt" | "reply" | "tool" | "result" | "context"; id: string; at: number | null;
-  text?: string; call?: string; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
+  kind: "prompt" | "reply" | "tool" | "result" | "context" | "turn"; id: string; at: number | null;
+  text?: string; call?: string | null; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
+  no_result?: boolean; status?: string | null;
 };
 export type ConversationPart = {
-  client: "claude" | "codex" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
+  client: "claude" | "codex" | "cursor" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
   messages: AgentMessage[]; transcript: boolean;
 };
 /** A running session's conversation: its end, an earlier part (`before`), or what was written since `after`. */

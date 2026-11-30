@@ -548,7 +548,7 @@ class LiveTests(LiveCase):
         self.assertEqual((agents[early]['model'], agents[early]['tokens'], report['today']), (None, None, []))
         self.assertEqual(agents_live._found, {early: str(early_path), late: str(late_path)})
         self.assertEqual([(a['id'], a['client']) for a in found['agents']], [(early, 'cursor')])
-        self.assertIsNone(agents_live.transcript_for(early))  # its conversation panel waits for T-nyctm
+        self.assertEqual(agents_live.transcript_for(early), (str(early_path), 'cursor'))  # its conversation panel (ADR 0276)
 
     def cursor_start(self, conversation, folder, at, path=None):
         """The hook's record of a Cursor conversation's sessionStart (no path yet), or of its stop."""
