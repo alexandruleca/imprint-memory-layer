@@ -265,6 +265,7 @@ class Dispatcher:
         self.interval, self.poll = interval, poll
         self.sessions: dict[str, dispatched.Session] = {}
         self.skipped: dict[str, str] = {}  # project -> why it was passed over on the last pass
+        self._pass_over_reasons: dict[tuple[str, str], tuple[str, str]] = {}
         self._stopping, self._wake = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
         self._next_pass = self._next_cleanup = self._next_setup = 0.0
@@ -375,26 +376,40 @@ class Dispatcher:
         if len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held():
             return None
         self.skipped = {}
+        self._pass_over_reasons = {
+            key: entry for key, entry in self._pass_over_reasons.items() if key[0] in workspaces
+        }
         for workspace in workspaces:
             roles = store.roles(workspace)
             if 'work' in roles:
                 assume_due(workspace)
-            for state in [*(reviews(workspace) if 'review' in roles else []),  # reviews first (ADR 0221)
-                          *(candidates(workspace) if 'work' in roles else [])]:
+            # Reviews first (ADR 0221). Build both lists before attempting a start.
+            review_tasks = reviews(workspace) if 'review' in roles else []
+            work_tasks = candidates(workspace) if 'work' in roles else []
+            self._forget_departed(workspace, 'review', review_tasks)
+            self._forget_departed(workspace, 'work', work_tasks)
+            for state in review_tasks + work_tasks:
                 started = self._start(state, workspace)
                 if started is not _PASSED:
                     return started
-        for workspace in store.workspaces_with('shepherd'):
-            for state in handbacks(workspace):  # before refinements: these Tasks wait on the person (ADR 0271)
-                started = self._start(state, workspace)
-                if started is not _PASSED:
-                    return started
-        for workspace in store.workspaces_with('refine'):
-            for state in refinements(workspace):
-                started = self._start(state, workspace)
-                if started is not _PASSED:
-                    return started
+        # Shepherding precedes refinement (ADR 0271).
+        for role, find in (('shepherd', handbacks), ('refine', refinements)):
+            enabled = set(store.workspaces_with(role))
+            for workspace in workspaces:
+                states = find(workspace) if workspace in enabled else []
+                self._forget_departed(workspace, role, states)
+                for state in states:
+                    started = self._start(state, workspace)
+                    if started is not _PASSED:
+                        return started
         return None
+
+    def _forget_departed(self, workspace: str, role: str, states: list[dict]) -> None:
+        # A pass may end early. Only prune roles whose candidate lists were checked.
+        candidates = {state['id'] for state in states}
+        for key, (last_role, _) in list(self._pass_over_reasons.items()):
+            if key[0] == workspace and last_role == role and key[1] not in candidates:
+                del self._pass_over_reasons[key]
 
     def deploy(self) -> dict | None:
         """Deploy one Task a Dispatched review passed, in the workspaces whose
@@ -431,24 +446,33 @@ class Dispatcher:
             return _PASSED
         if state.get('stale') and not guards.takeover(state, folder, workspace)[0]:
             return _PASSED
+        key = workspace, state['id']
         try:
             run, proc = dispatched.start(state['id'], workspace=workspace, client=state['client'],
                                          role=state['role'],
                                          on_wait=self.watch,  # its sessions are watched while the claim travels
                                          cancelled=lambda: self._called_off(workspace, state['role']))
         except dispatched.Cancelled as called_off:
+            self._pass_over_reasons.pop(key, None)
             print(f"[imprint] dispatcher did not start {state['id']}: {called_off}", file=sys.stderr, flush=True)
             return None  # switched off or stopping: the pass ends
         except dispatched.StartFailed as failed:
             # A claimed Task that would not start: it counts toward switching off, and ends
             # the pass, so a broken setup fails one Task a pass, not every one (ADR 0228).
+            self._pass_over_reasons.pop(key, None)
             print(f"[imprint] dispatcher {failed}", file=sys.stderr, flush=True)
             guards.switch_off_after_failures(failed.run)
             return None
         except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
-            print(f"[imprint] dispatcher passed over {state['id']}: {error}", file=sys.stderr, flush=True)
+            reason = str(error)
+            previous = self._pass_over_reasons.get(key)
+            if previous is None or reason != previous[1]:
+                print(f"[imprint] dispatcher passed over {state['id']}: {reason}", file=sys.stderr, flush=True)
+            self._pass_over_reasons[key] = state['role'], reason
             return _PASSED
         self.sessions[run['id']] = dispatched.Session({**run, 'watcher': os.getpid()}, proc)
+        if self._pass_over_reasons.pop(key, None) is not None:
+            print(f"[imprint] dispatcher started {state['id']}", file=sys.stderr, flush=True)
         return run
 
 
