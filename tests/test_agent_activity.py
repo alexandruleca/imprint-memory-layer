@@ -78,6 +78,15 @@ class RecordingTests(AgentActivityCase):
         self.assertFalse(session['connected'])
         self.assertEqual(session['ended_at'], session['last_seen'])
 
+    def test_a_recently_ended_session_can_be_found_after_its_last_activity_ages_out(self):
+        sid = aa.start_session('/work', 'default')
+        cutoff = time.time() - 3600
+        aa._write('UPDATE agent_sessions SET started_at = ?, last_seen = ? WHERE id = ?', (cutoff - 60, cutoff - 60, sid))
+        aa.end_session()
+
+        self.assertEqual([session['id'] for session in aa.connected_sessions(seen_since=cutoff)], [sid])
+        self.assertEqual(aa.connected_sessions(), [])
+
     def test_arguments_are_shortened_and_redacted(self):
         secret = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8'
         summary = aa.summarize_arguments({'content': 'x' * 1000, 'note': f'token {secret}', 'n': 3})
