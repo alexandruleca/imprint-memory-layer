@@ -3,8 +3,8 @@
 A hosted agent writes no transcript Imprint could read (Cursor's ACP mode
 writes none, and runs no hooks), so Imprint records the conversation itself
 from the protocol's stream: the person's prompts, the agent's replies, each
-tool call with its result, the person's answers to its permission requests,
-the end of each turn, and what Imprint has to say (a start that failed, a
+tool call with its result, the person's answers to its permission requests
+and questions, the end of each turn, and what Imprint has to say (a start that failed, a
 stop). Thinking is left out, as everywhere on the conversation panel (ADR
 0244). Entries have the panel's shape, so the panel shows them as it shows a
 transcript's.
@@ -229,16 +229,18 @@ class Record:
         self._add('x', {'kind': 'result', 'call': entry['id'], 'text': clean(text, TOOL_CHARS) if text else 'No output.',
                         'error': failed})
 
-    def decided(self, call: str | None, title: str, answer: str, allowed: bool | None) -> None:
-        """The person's answer to a permission request: ``allowed`` None when
-        nobody answered it (the turn was stopped, the session ended)."""
+    def decided(self, call: str | None, title: str, answer: str, allowed: bool | None, *,
+                decision: str | None = None) -> None:
+        """The person's answer to a permission request or a question:
+        ``allowed`` None when nobody answered it (the turn was stopped, the
+        session ended); ``decision`` names a question's (answered, skipped)."""
         with self._lock:
             entry_id = self._tools.get(call) if isinstance(call, str) else None
             if entry_id and not allowed:
                 self._not_run[entry_id] = ('Not run: you rejected it.' if allowed is False
                                            else 'Not run: its request was not answered.')
             self._add('a', {'kind': 'permission', 'text': clean(answer, 300), 'detail': _detail(title),
-                            'decision': 'allowed' if allowed else 'rejected' if allowed is False else 'unanswered',
+                            'decision': decision or ('allowed' if allowed else 'rejected' if allowed is False else 'unanswered'),
                             'call': entry_id})
 
     def turn(self, status: str | None, error: bool = False) -> None:
