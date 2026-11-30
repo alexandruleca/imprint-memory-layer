@@ -420,7 +420,7 @@ test('Live answers a permission prompt and a question on the card', async ({ pag
   expect(answered[1]).toEqual({ id: question.id, body: { decision: 'answer', answers: [{ options: [1] }, { options: [0, 1], text: 'Lint' }] } });
 });
 
-// A Cursor CLI call about to be asked in its terminal: Deny here, Allow there (ADR 0278).
+// A Cursor CLI call about to be asked in its terminal: Deny here, Allow there (ADR 0277).
 const cursorCall = { id: 'cccc000011112222', tool: 'Shell', kind: 'permission', description: null, preview: 'touch notes.txt',
   questions: [], suggestions: [], created_at: now - 2, expires_at: now + 8, client: 'cursor', terminal_allow: true };
 

@@ -587,7 +587,7 @@ class LiveReportTests(LiveCase):
 
 
 
-# ── Cursor CLI's shell and MCP calls (ADR 0278) ───────────────────────
+# ── Cursor CLI's shell and MCP calls (ADR 0277) ───────────────────────
 
 INTERACTIVE = ['--trust']   # Cursor's own command line in a terminal session
 

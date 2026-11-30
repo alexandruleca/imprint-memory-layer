@@ -388,7 +388,7 @@ def _prompted(current: dict, prompt: dict) -> tuple[str, dict]:
         said = prompt.get('description') or prompt.get('preview') or prompt['tool']
         state, doing = _needs_answer(current, prompt['created_at'], 'permission', f"{prompt['tool']}: {said}")
         doing['label'] = 'Asks your permission'
-    # Cursor's gate takes no approval from a hook: Deny here, Allow in its terminal (ADR 0278).
+    # Cursor's gate takes no approval from a hook: Deny here, Allow in its terminal (ADR 0277).
     hint = 'Deny it here, or allow it in its terminal' if prompt.get('terminal_allow') else 'Answer it here or in its terminal'
     doing.update(hint=hint, prompt=_prompt_view(prompt), long=False)
     return state, doing
@@ -586,7 +586,7 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
             _bounded(doing, actions, session, now)
         conversation = conversation_id(session.get('board_session'))
         # Its client's own prompts, recorded by the PermissionRequest hook, come first (ADR 0249);
-        # a Cursor call names its conversation, which is its transcript's name (ADR 0278).
+        # a Cursor call names its conversation, which is its transcript's name (ADR 0277).
         own = [p for p in waiting_prompts if p['id'] not in matched
                and ((conversation and p.get('session') == conversation) or _same_path(p.get('transcript'), path)
                     or (client == 'cursor' and p.get('client') == 'cursor' and path and _stem(path) == p.get('session')))]

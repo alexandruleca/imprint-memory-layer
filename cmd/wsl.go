@@ -310,7 +310,7 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 		// how the session runs, so print mode keeps its permission prompts to
 		// itself (ADR 0249); a Dispatched run's marker, so its hooks leave
 		// its calls alone, and this process, whose ancestors hold Cursor's
-		// command line (ADR 0278).
+		// command line (ADR 0277).
 		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN\"\n" +
 		"exec \"$python\" " + shellQuote(wslBridge(bp.ProjectDir)) +
 		" --cli " + shellQuote(cli) + " --data-dir " + shellQuote(bp.DataDir) + " --distribution " + shellQuote(p.Distribution) +
@@ -493,7 +493,7 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 				{"postToolUse", "Read|Grep", "cursor-post-read", 0, false},
 				{"stop", "", "stop", 0, false},
 				{"sessionEnd", "", "stop", 0, false},
-				// A call Cursor will ask about waits briefly for the dashboard's Deny (ADR 0278).
+				// A call Cursor will ask about waits briefly for the dashboard's Deny (ADR 0277).
 				{"beforeShellExecution", "", "cursor-approval", hooks.CursorApprovalTimeout, false},
 				{"beforeMCPExecution", "", "cursor-approval", hooks.CursorApprovalTimeout, false}}}
 	case "cline":

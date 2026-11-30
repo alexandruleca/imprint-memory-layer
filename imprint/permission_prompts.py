@@ -196,7 +196,7 @@ def check_answer(record: dict, answer) -> dict:
     a question, ``{"decision": "answer", "answers": [{"options": [0, 2],
     "text": "…"}, …]}``, one per question, options by their place. A Cursor
     call takes only deny and ``{"decision": "terminal"}``, which lets
-    Cursor's own prompt ask at once (ADR 0278)."""
+    Cursor's own prompt ask at once (ADR 0277)."""
     if not isinstance(answer, dict):
         raise ValueError('An answer is an object with a decision')
     decision = answer.get('decision')
@@ -206,7 +206,7 @@ def check_answer(record: dict, answer) -> dict:
     message = (message or '').strip()[:ANSWER_CHARS]
     if decision == 'deny':
         return {'decision': 'deny', 'message': message}
-    if record.get('terminal_allow'):  # Cursor: Allow is given in its terminal (ADR 0278)
+    if record.get('terminal_allow'):  # Cursor: Allow is given in its terminal (ADR 0277)
         if decision != 'terminal':
             raise ValueError(TERMINAL_ONLY)
         return {'decision': 'terminal'}
@@ -656,7 +656,7 @@ def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: floa
                 pass
 
 
-# ── Cursor CLI's shell and MCP calls (ADR 0278) ───────────────────────
+# ── Cursor CLI's shell and MCP calls (ADR 0277) ───────────────────────
 #
 # Cursor runs no PermissionRequest hook. Its beforeShellExecution and
 # beforeMCPExecution hooks run before its own prompt, which waits until they

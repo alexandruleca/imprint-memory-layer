@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
  * where it allows, or a typed answer. The terminal's dialog stays up: the
  * first answer, there or here, settles it.
  *
- * A Cursor CLI call (ADR 0278) waits a few seconds before Cursor asks in its
+ * A Cursor CLI call (ADR 0277) waits a few seconds before Cursor asks in its
  * terminal: Deny refuses it here, with the reason the agent sees; Allow is
  * given in the terminal, whose prompt "Ask in the terminal now" brings up at once.
  */

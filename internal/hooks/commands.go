@@ -71,7 +71,7 @@ func CursorStopCommand(bp Paths) string         { return powershellCommand(bp, "
 
 // CursorApprovalCommand offers a shell or MCP call Cursor will ask about to
 // the dashboard, which may refuse it, for CursorApprovalTimeout less five
-// seconds before Cursor's own prompt shows (ADR 0278). Cursor's hook gate
+// seconds before Cursor's own prompt shows (ADR 0277). Cursor's hook gate
 // cannot approve, so Allow stays in the terminal; a hook past its timeout is
 // stopped and Cursor asks as without it.
 func CursorApprovalCommand(bp Paths) string { return powershellCommand(bp, "cursor-approval") }

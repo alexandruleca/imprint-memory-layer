@@ -1228,7 +1228,7 @@ export type LiveActivity = {
 };
 /**
  * A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249),
- * or a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0278).
+ * or a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277).
  */
 export type AgentPrompt = {
   id: string; tool: string; kind: "permission" | "question"; description: string | null; preview: string;

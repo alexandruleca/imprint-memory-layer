@@ -301,7 +301,7 @@ def permission_request(payload, data_dir):
 
 
 def cursor_approval(payload, data_dir):
-    """Cursor CLI's beforeShellExecution and beforeMCPExecution (ADR 0278):
+    """Cursor CLI's beforeShellExecution and beforeMCPExecution (ADR 0277):
     for a call Cursor will ask about, offer it to the dashboard for a short
     wait before Cursor's own prompt. Prints a deny only when the person
     refused it there; otherwise nothing, and Cursor asks in its terminal.

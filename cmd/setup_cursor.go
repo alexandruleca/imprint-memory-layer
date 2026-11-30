@@ -148,7 +148,7 @@ func cursorHookSet(hp hooks.Paths) []cursorHook {
 		{"stop", "", hooks.CursorStopCommand(hp), 0},
 		{"sessionEnd", "", hooks.CursorStopCommand(hp), 0},
 		// A shell or MCP call Cursor will ask about waits briefly for the
-		// dashboard's Deny before Cursor's own prompt (ADR 0278).
+		// dashboard's Deny before Cursor's own prompt (ADR 0277).
 		{"beforeShellExecution", "", hooks.CursorApprovalCommand(hp), hooks.CursorApprovalTimeout},
 		{"beforeMCPExecution", "", hooks.CursorApprovalCommand(hp), hooks.CursorApprovalTimeout},
 	}

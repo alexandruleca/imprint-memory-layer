@@ -52,7 +52,7 @@ def main(argv=None):
     # Claude Code's conversation id, when the client sets one (ADR 0210).
     parser.add_argument('--client-session', default='')
     # The launcher's own process in the distribution, whose ancestors hold
-    # the client's command line (Cursor's flags, ADR 0278).
+    # the client's command line (Cursor's flags, ADR 0277).
     parser.add_argument('--client-pid', default='')
     parser.add_argument('action', choices=['mcp', 'hook', 'cli', 'probe'])
     parser.add_argument('args', nargs=argparse.REMAINDER)
