@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .actors import _actor
 from .comments import read_task_for_user
+from .questions import pending
 from .store import _append, _project, _uid, _writing
 from .view import _view
 
@@ -21,7 +22,8 @@ def ready_for_pickup(task: str, *, actor: dict | None = None, workspace: str | N
     the Dispatcher starts counting failed sessions and returned reviews
     again (``dispatch.guards.handed_back_at``). The person does it, or
     Imprint on a Shepherd session's verdict (``shepherd``, ADR 0271), whose
-    unassignment says so. Returns ``{'task': state, 'read': comments marked
+    unassignment says so; Imprint never clears a Question the person has
+    not answered (ADR 0256). Returns ``{'task': state, 'read': comments marked
     read}``."""
     actor = _actor(actor)
     if not (actor['kind'] == 'user' or (shepherd and actor['kind'] == 'system')):
@@ -34,6 +36,8 @@ def ready_for_pickup(task: str, *, actor: dict | None = None, workspace: str | N
             raise ValueError(f"{state['id']} is a Feature: its status follows its Tasks, so mark those ready for pickup")
         if state['status'] in ENDED:
             raise ValueError(f"{state['id']} is {state['status'].title()}: move it back first if there is more to do")
+        if shepherd and pending(state):
+            raise ValueError(f"{state['id']} waits for the person's answer to a Question")
         holder = state['holder']
         stale = bool(holder) and view.claim(state)[1]
         if holder and not stale:

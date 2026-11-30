@@ -98,6 +98,7 @@ DISPATCH_LIMITS = {
     'dispatch.session_minutes': (5, 1440),
     'dispatch.failure_limit': (0, 100),
     'dispatch.review_rounds': (1, 20),
+    'dispatch.decision_wait_hours': (0, 720),
 }
 
 
@@ -119,6 +120,10 @@ def dispatch_failure_limit(raw: Any) -> int:
 
 def dispatch_review_rounds(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.review_rounds'])
+
+
+def dispatch_decision_wait_hours(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.decision_wait_hours'])
 
 
 def research_tokens(raw):
@@ -454,6 +459,9 @@ SETTINGS: list[Setting] = [
             "Clone the projects this device's Dispatcher has work for but no folder for"),
     Setting("dispatch.review_rounds",       "IMPRINT_DISPATCH_REVIEW_ROUNDS",       4,  dispatch_review_rounds,
             "Returned Dispatched reviews after which a Task goes to the person (1 to 20)"),
+    Setting("dispatch.decision_wait_hours", "IMPRINT_DISPATCH_DECISION_WAIT_HOURS", 12, dispatch_decision_wait_hours,
+            "Hours a decision Question waits for your answer before its recommendation is assumed; "
+            "security, data-loss, spending and access Questions always wait (0 never assumes, up to 720; ADR 0256)"),
     Setting("dispatch.claude_code.command", "IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND", "", str,
             "Claude Code's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.codex.command",       "IMPRINT_DISPATCH_CODEX_COMMAND",       "", str,

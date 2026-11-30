@@ -119,20 +119,17 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 			if strings.Count(string(encoded), "imprint-wsl' hook stop") != 1 {
 				t.Fatalf("duplicate stop hook: %s", encoded)
 			}
-			// Claude Code's notice hooks, on each prompt and after each tool call,
-			// are one script beside the launcher (ADRs 0212, 0240).
-			prompt := path.Join(p.ClaudeHome, "imprint-prompt")
-			if target == "claude-code" {
-				if strings.Count(string(encoded), "imprint-prompt'\"") != 1 || strings.Count(string(encoded), "imprint-prompt' PostToolUse") != 1 ||
-					!strings.Contains(string(encoded), "UserPromptSubmit") {
-					t.Fatalf("notice hooks: %s", encoded)
-				}
-				script, err := os.ReadFile(local(prompt))
-				if err != nil || !strings.Contains(string(script), wslBridgeMarker) || !strings.Contains(string(script), filepath.Join(`D:\Relocated Imprint`, "imprint", "prompt_notices.sh")) {
-					t.Fatalf("prompt script: %s %v", script, err)
-				}
-			} else if strings.Contains(string(encoded), "UserPromptSubmit") {
-				t.Fatalf("%s got Claude Code's prompt hook", target)
+			// Claude Code's and Codex's notice hooks, on each prompt and after
+			// each tool call, are one script beside the launcher (ADRs 0212,
+			// 0240, 0275).
+			prompt := path.Join(path.Dir(hooksFile), "imprint-prompt")
+			if strings.Count(string(encoded), "imprint-prompt'\"") != 1 || strings.Count(string(encoded), "imprint-prompt' PostToolUse") != 1 ||
+				!strings.Contains(string(encoded), "UserPromptSubmit") {
+				t.Fatalf("%s notice hooks: %s", target, encoded)
+			}
+			script, err := os.ReadFile(local(prompt))
+			if err != nil || !strings.Contains(string(script), wslBridgeMarker) || !strings.Contains(string(script), filepath.Join(`D:\Relocated Imprint`, "imprint", "prompt_notices.sh")) {
+				t.Fatalf("prompt script: %s %v", script, err)
 			}
 			// Claude Code's permission prompts reach the Windows dashboard through the launcher (ADR 0249).
 			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-wsl' hook permission-request") != want ||

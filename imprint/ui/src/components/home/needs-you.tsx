@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Bot, ChevronDown, CircleAlert, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, RotateCw, UserRound, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, CircleAlert, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, MessagesSquare, RotateCw, UserRound, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,6 +11,7 @@ import { Timestamp } from "@/components/timestamp";
 import { useNow } from "@/components/home/activity";
 import { dismissNeedsYou, dismissNeedsYouRows, getNeedsYou, readyForPickup, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
 import { PromptAnswer } from "@/components/agents/prompt-answer";
+import { QuestionAnswer } from "@/components/agents/question-answer";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +36,7 @@ type Kind = NeedsYouRow["kind"];
 /** Each reason: its icon, what one row of it is, and the filter's name for them, in the order the filters show. */
 export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: string }> = {
   answer: { icon: CircleHelp, label: "Waiting for your answer", plural: "Answers" },
+  question: { icon: MessagesSquare, label: "Question for you", plural: "Questions" },
   comment: { icon: MessageSquare, label: "Comment for you", plural: "Comments" },
   assigned: { icon: UserRound, label: "Assigned to you", plural: "Assigned" },
   review: { icon: Eye, label: "To review", plural: "To review" },
@@ -70,7 +72,8 @@ export function groupNeedsYou(rows: NeedsYouRow[]): NeedsYouEntry[] {
       kinds: KIND_ORDER.filter((k) => sorted.some((r) => r.kind === k)),
     };
   });
-  const blocked = (e: NeedsYouEntry) => (e.kinds.includes("answer") ? 0 : 1);
+  // An agent waiting for an answer is blocked now; a Task's Question holds its work (ADR 0256).
+  const blocked = (e: NeedsYouEntry) => (e.kinds.includes("answer") ? 0 : e.kinds.includes("question") ? 1 : 2);
   return entries.sort((a, b) => blocked(a) - blocked(b) || (b.since ?? 0) - (a.since ?? 0));
 }
 
@@ -189,6 +192,8 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
   const count = entry.rows.length;
   // An agent's prompt is answered in the entry itself, in the previews too: it blocks the agent (ADR 0249).
   const prompt = entry.rows.find((row) => row.prompt)?.prompt;
+  // A Task's Question is answered in the entry too, so its work can go on (ADR 0256).
+  const question = entry.rows.find((row) => row.question);
   return (
     <li className={cn("flex items-start gap-2.5 px-3 text-sm", dense ? "py-1.5" : "py-2.5")} data-entry={entry.task ?? first.id}>
       <Icon aria-label={kind.label} className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground", first.kind === "answer" && "text-rose-600 dark:text-rose-400")} />
@@ -223,6 +228,10 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
           </p>
         )}
         {prompt && !elsewhere && <PromptAnswer key={prompt.id} prompt={prompt} onAnswered={onAnswered} className="mt-2" />}
+        {question?.question && question.task && !elsewhere && (
+          <QuestionAnswer key={question.question.id} task={question.task} workspace={question.workspace} question={question.question}
+            now={now} onAnswered={onAnswered} className="mt-2" />
+        )}
         {rest.length > 0 && (
           <>
             <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
@@ -271,7 +280,7 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
  * the Agents page's Needs-you tab. Each entry is one Task's reasons: comments
  * written to the person, tasks assigned to them or waiting for their review
  * or move, stale work left elsewhere, a Dispatcher that switched itself off,
- * and agents waiting for an answer. An entry leaves when its reasons end,
+ * agents waiting for an answer, and Questions agents asked on Tasks (ADR 0256). An entry leaves when its reasons end,
  * or when the person dismisses it.
  */
 export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit = 5 }: {

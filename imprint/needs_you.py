@@ -6,7 +6,10 @@ Tasks assigned to the person, follow-ups of follow-ups that dispatched
 work fed (Generation 2, ADRs 0227, 0259), Stale
 Tasks whose work is on another device, Blockers whose commits have yet to
 reach the base, a Dispatcher that switched itself
-off, and agents waiting for the person's answer on the Agents page.
+off, agents waiting for the person's answer on the Agents page, and
+Questions agents asked on Tasks, answered right in the list, with those
+Imprint answered by their recommendation, which the person may still
+change (ADR 0256).
 
 A row stays until its reason ends or the person dismisses it, and nothing
 of a Done or Cancelled Task waits (ADR 0265). Dismissing a comment marks it
@@ -77,11 +80,50 @@ def _assigned_at(state: dict, workspace: str) -> float:
     return since
 
 
+def _question(asked: dict, hours: float) -> dict:
+    """What the list shows of a Question and offers to answer."""
+    answer = asked.get('answer') or {}
+    waits = hours > 0 and asked.get('category') == 'decision' and not answer
+    return {'id': asked['id'], 'text': asked['text'], 'options': asked['options'],
+            'recommendation': asked.get('recommendation'), 'category': asked.get('category'),
+            'assumed': answer.get('text') if answer.get('assumed') else None,
+            'assumed_at': answer.get('at') if answer.get('assumed') else None,
+            'until': asked['at'] + hours * 3600 if waits else None}
+
+
+def _question_rows(open_states: list[dict], workspace: str) -> list[dict]:
+    """A Question waiting on each Task, and one Imprint assumed that the
+    person has not answered: each is answered in the list (ADR 0256)."""
+    from .tasks import questions
+    try:
+        hours = questions.wait_hours()
+    except Exception:  # a broken setting must not empty the list
+        hours = 0.0
+    found = []
+    for state in open_states:
+        asked = tasks.pending_question(state)
+        assumed = None if asked else tasks.assumption(state)
+        if asked:
+            kind = asked['by'].get('kind')
+            who = tasks.label(asked['by']) if kind == 'agent' else 'You' if kind == 'user' else 'Imprint'
+            row = _row('question', f"question:{state['id']}:{asked['id']}", state['id'], state['title'],
+                       _short(f"{who} {'ask' if who == 'You' else 'asks'}: {asked['text']}"), asked['at'], workspace, state.get('project'))
+            row['question'] = _question(asked, hours)
+            found.append(row)
+        elif assumed:
+            row = _row('question', f"assumed:{state['id']}:{assumed['id']}", state['id'], state['title'],
+                       _short(f"Nobody answered in time, so Imprint assumed \"{assumed['answer']['text']}\" for: "
+                              f"{assumed['text']}"), assumed['answer']['at'], workspace, state.get('project'))
+            row['question'] = _question(assumed, hours)
+            found.append(row)
+    return found
+
+
 def _task_rows(workspace: str) -> list[dict]:
     from .dispatch import guards, store
     states = tasks.listing(workspace=workspace)
     open_states = [s for s in states if s['status'] not in ('done', 'cancelled')]
-    found = []
+    found = _question_rows(open_states, workspace)
     for state in open_states:
         if 'user' in state['assignees']:
             since = _assigned_at(state, workspace)

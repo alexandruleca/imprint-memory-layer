@@ -20,7 +20,8 @@ Usage:
     python -m imprint.cli_tasks autonomy [off|stale|ready]
     python -m imprint.cli_tasks comment TASK TEXT [--to A]...
     python -m imprint.cli_tasks inbox [--read]
-    python -m imprint.cli_tasks block TASK REASON
+    python -m imprint.cli_tasks block TASK REASON [--option O --option O... --recommend O --category C]
+    python -m imprint.cli_tasks answer TASK [ANSWER] [--option N]
     python -m imprint.cli_tasks unblock|cancel|release TASK
     python -m imprint.cli_tasks pickup TASK
     python -m imprint.cli_tasks delete TASK --yes
@@ -130,9 +131,20 @@ def _parser() -> argparse.ArgumentParser:
                          '"@device", "client@device" or "holder"')
     inbox = commands.add_parser('inbox', parents=[common], help='Unread comments agents addressed to you')
     inbox.add_argument('--read', action='store_true', help='Mark them read')
-    block = commands.add_parser('block', parents=[common], help='Mark it Blocked')
+    block = commands.add_parser('block', parents=[common],
+                                help='Mark it Blocked; with --option, a Question to the person (ADR 0256)')
     block.add_argument('task')
-    block.add_argument('reason')
+    block.add_argument('reason', help='Why it is blocked, or the question')
+    block.add_argument('--option', action='append', default=[], help="A Question's option (2 to 4, repeatable)")
+    block.add_argument('--recommend', default='', help='The recommended option: its text or number, from 1')
+    block.add_argument('--category', default='',
+                       help='decision (assumed as recommended after dispatch.decision_wait_hours), security, '
+                            'data-loss, spending or access (these always wait)')
+    answer = commands.add_parser('answer', parents=[common],
+                                 help="Answer a Task's Question: an option or your own words (ADR 0256)")
+    answer.add_argument('task')
+    answer.add_argument('text', nargs='?', default='', help='Your answer in your own words')
+    answer.add_argument('--option', default='', help='The option you choose: its number, from 1, or its text')
     delete = commands.add_parser('delete', parents=[common], help='Delete it, leaving only a tombstone')
     delete.add_argument('task')
     delete.add_argument('--yes', action='store_true', help='Confirm the deletion')
@@ -379,7 +391,18 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
             links['feature'] = '' if args.no_feature else args.feature
         state = tasks.link(args.task, **links, **user)
     elif command == 'block':
-        state = tasks.block(args.task, args.reason, **user)
+        if args.option or args.recommend or args.category:
+            state = tasks.block(args.task, args.reason, options=args.option, recommendation=args.recommend,
+                                category=args.category, **user)
+        else:
+            state = tasks.block(args.task, args.reason, **user)
+    elif command == 'answer':
+        done = tasks.answer(args.task, args.text, option=args.option or None, **user)
+        state = done['task']
+        said = (' It goes back to Ready: the work followed a different assumption.' if done['reopened'] else '') + \
+            (f" {done['follow_up']} changes what was done on the assumption." if done['follow_up'] else '')
+        _print(done, as_json, f"Answered {state['id']}.{said}\n{tasks_tool.detail(state)}")
+        return
     elif command == 'comment':
         state = tasks.comment(args.task, args.text, to=args.to, **user)
     elif command == 'release':

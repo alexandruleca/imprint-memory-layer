@@ -67,3 +67,66 @@ class StopTests(LoopCase):
                if e['kind'] == 'comment' and isinstance(e['data'].get('dispatch'), dict)][-1]
         self.assertEqual(tag['outcome'], 'stopped')
         self.assertEqual(guards.failures_in_a_row(), 0)
+
+
+class QuestionTests(LoopCase):
+    """A Dispatched session asks a Question; the Dispatcher offers the Task
+    again once a decision's wait is over, and the run's prompt says to go
+    ahead with the recommendation (ADR 0256)."""
+
+    def prompt(self):
+        return json.loads(self.record.read_text())['prompt']
+
+    def ask_long_ago(self, category='decision'):
+        with patch.dict(os.environ, {'FAKE_MODE': 'ask', 'FAKE_CATEGORY': category}):
+            return dispatched.run(self.task)
+
+    def later(self, hours=13):
+        """The Questions module's clock, ``hours`` from now."""
+        from imprint.tasks import questions
+        clock = type('Clock', (), {'time': staticmethod(lambda: time.time() + hours * 3600)})
+        return patch.object(questions, 'time', clock)
+
+    def test_a_session_that_asks_a_question_stopped_for_the_person_and_did_not_fail(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'ask'}):
+            run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'stopped')
+        self.assertIn('asked the person a Question', run['detail'])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        state = tasks.get(self.task)
+        self.assertEqual((state['status'], state['holder']), ('ready', None))
+        self.assertEqual(tasks.pending_question(state)['text'], 'Which tax table applies?')
+
+    def test_a_decision_past_its_wait_is_offered_again_with_the_assumption_in_the_prompt(self):
+        from imprint.dispatch import loop
+        self.ask_long_ago()
+        self.assertEqual(loop.candidates('default', choices=['claude-code']), [])  # still waiting
+        self.assertEqual(loop.assume_due('default'), [])  # within its twelve hours
+        with self.later():
+            self.assertEqual(loop.assume_due('default'), [self.task])
+        self.assertEqual([c['id'] for c in loop.candidates('default', choices=['claude-code'])], [self.task])
+        dispatched.run(self.task)
+        prompt = self.prompt()
+        self.assertIn('so Imprint assumed its recommendation', prompt)
+        self.assertIn('record it as an Assumption, in a Comment to the user and in your Checkpoint', prompt)
+        self.assertIn('- Question: Which tax table applies?', prompt)
+        self.assertIn('- Assumption: 2026', prompt)
+
+    def test_a_question_of_another_category_is_never_offered_again_by_itself(self):
+        from imprint.dispatch import loop
+        for category in ('security', 'data-loss', 'spending', 'access'):
+            with self.subTest(category=category):
+                tasks.unblock(self.task)
+                self.ask_long_ago(category)
+                with self.later(10_000):
+                    self.assertEqual(loop.assume_due('default'), [])
+                self.assertEqual(loop.candidates('default', choices=['claude-code']), [])
+
+    def test_the_persons_answer_reaches_the_next_runs_prompt(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'ask'}):
+            dispatched.run(self.task)
+        tasks.answer(self.task, option=1)
+        dispatched.run(self.task)
+        prompt = self.prompt()
+        self.assertIn('Answer to the Question "Which tax table applies?": 2025', prompt)
+        self.assertNotIn('Imprint assumed its recommendation', prompt)
