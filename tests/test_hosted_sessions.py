@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from emulation import slack
-from imprint import hosted, processes, workspace_policy
+from imprint import agent_activity, hosted, processes, workspace_policy
 from imprint.hosted import acp, clients, record, sessions
 
 FAKE = Path(__file__).with_name('fake_acp_agent.py')
@@ -49,6 +49,12 @@ class HostedCase(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         os.environ.pop('IMPRINT_AGENTS_HOSTED_MAX', None)
+        agent_activity.close()   # this test's data dir, not a prior one's cached connection
+        self.addCleanup(agent_activity.close)
+        # Learning needs a vector store; these tests cover it separately with mocks.
+        learn_patch = patch.object(sessions.Session, '_learn')
+        learn_patch.start()
+        self.addCleanup(learn_patch.stop)
         workspace_policy.map_project('shop', str(self.project_dir), 'default')
         self.addCleanup(self._stop_everything)
 
@@ -289,6 +295,88 @@ class StopTests(HostedCase):
         again = api.post('/api/agents/hosted', json={'project': 'shop', 'text': 'Say hello'})
         self.assertEqual(again.status_code, 200, again.text)
         self.assertEqual(api.get('/api/agents/hosted/nonexistent/conversation').status_code, 404)
+
+
+class LiveHistoryIdleTests(HostedCase):
+    """Live card, History, learning, idle close and reopen (ADR 0279)."""
+
+    def test_a_hosted_session_has_a_live_card_and_is_not_matched_as_a_terminal_session(self):
+        from imprint import agents_live
+        session = self.start()
+        self.wait_state(session, 'waiting')
+        # Its MCP bridge would look like a Cursor session; mark one and show Live still uses the hosted card.
+        agent_activity._write(
+            'INSERT INTO agent_sessions (id, pid, client, directory, workspace, started_at, last_seen, hosted_run) '
+            'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            ('bridge1', os.getpid(), 'cursor-vscode', str(self.project_dir), 'default', time.time(), time.time(),
+             session.run_id))
+        report = agents_live.live()
+        hosted_cards = [a for a in report['agents'] if a.get('hosted') or a['client'] == 'cursor-hosted']
+        self.assertEqual(len(hosted_cards), 1)
+        card = hosted_cards[0]
+        self.assertEqual(card['id'], session.id)
+        self.assertEqual(card['client'], 'cursor-hosted')
+        self.assertEqual(card['project'], 'shop')
+        self.assertIn(card['state'], ('waiting', 'idle', 'working'))
+        self.assertFalse(any(a['id'] == 'bridge1' for a in report['agents']))
+
+    def test_when_it_ends_history_lists_it_and_its_record_is_learned(self):
+        from imprint import agents_live
+        from imprint.hosted import learn
+        session = self.start(f'Say hello; the key is {GITHUB_TOKEN}')
+        self.wait_state(session, 'waiting')
+        sid = session.id
+        hosted.stop(sid)
+        self.wait_state(session, 'ended')
+        row = agent_activity.get_session(sid)
+        self.assertIsNotNone(row)
+        self.assertEqual(row['client'], 'cursor-hosted')
+        self.assertIsNotNone(row['ended_at'])
+        agents_live.history([row])
+        self.assertTrue(row.get('hosted'))
+        self.assertEqual(learn.source_key(sid), f'conversation/{sid[:8]}')
+        doc = learn.document(self.data / 'hosted' / f'{sid}.jsonl', project='shop', session_id=sid)
+        self.assertEqual(doc['source'], learn.source_key(sid))
+        self.assertNotIn(GITHUB_TOKEN, doc['text'])
+        self.assertGreater(doc['event_count'], 0)
+        with patch('imprint.vectorstore.replace_source', return_value=(2, 0)) as replace, \
+                patch('imprint.vectorstore.complete_conversation'), \
+                patch('imprint.source_memory.records', return_value=[{
+                    'content': 'hello', 'source_start': 0, 'source_end': 5, 'chunk_index': 0,
+                    'project': 'shop', 'source': learn.source_key(sid)}]), \
+                patch('imprint.long_events.chunk_spans', return_value=[]), \
+                patch('imprint.source_state.fingerprint', return_value={
+                    'source_hash': 'ab', 'source_size': 1, 'source_mtime': 1.0,
+                    'source_path': str(self.data / 'hosted' / f'{sid}.jsonl'),
+                    'source_device': {'id': 't'}, 'source_path_local': True}):
+            stored = learn.index(sid, 'shop', self.data / 'hosted' / f'{sid}.jsonl', workspace='default')
+        self.assertEqual(stored, 2)
+        self.assertEqual(replace.call_args.args[1], learn.source_key(sid))
+
+    def test_idle_close_ends_the_process_group_and_reopen_loads_the_session(self):
+        session = self.start()
+        self.wait_state(session, 'waiting')
+        sid, acp_id = session.id, session.acp_session
+        pids = wait_until(self.helper_pids, what="the agent's helpers")
+        with patch.object(sessions, 'IDLE_SECONDS', 0.01):
+            session.active_at = time.time() - 1
+            self.assertTrue(session.idle_due())
+            session.end('idle', 'Closed after 2 hours with no turn.')
+        wait_until(lambda: not any(processes.is_alive(pid) for pid in pids), 5, 'every process of the session to end')
+        self.assertEqual(session.outcome, 'idle')
+        self.assertEqual(session.view()['state'], 'ended')
+        # Reopen: a new process, session/load with Cursor's ACP id.
+        sessions._sessions.pop(sid, None)
+        reopened = hosted.reopen(sid)
+        self.assertEqual(reopened['id'], sid)
+        self.assertNotEqual(reopened['state'], 'ended')
+        again = hosted.get(sid)
+        self.wait_state(again, 'waiting')
+        self.assertTrue(any(m.get('method') == 'session/load' and m['params'].get('sessionId') == acp_id
+                            for m in self.received()))
+        self.assertTrue(any(e.get('kind') == 'notice' and 'Reopened' in (e.get('text') or '')
+                            for e in self.entries(again)))
+        hosted.stop(sid)
 
 
 class RecordTests(unittest.TestCase):

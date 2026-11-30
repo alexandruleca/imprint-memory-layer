@@ -537,6 +537,10 @@ def _today(now: float, *, earliest: float | None = None) -> tuple[float, list[di
     # One card per conversation: a client that restarted its Imprint server keeps its newest process.
     newest: dict[str, dict] = {}
     for session in agent_activity.connected_sessions(seen_since=matching_since - ROUNDING):
+        # Hosted Cursor's MCP bridge and its History row are not Live cards of
+        # their own: the hosted session's stream card is (ADR 0279).
+        if session.get('hosted_run') or session.get('hosted_id') or session.get('client') == 'cursor-hosted':
+            continue
         if not session['connected']:
             if _client(session.get('client')) in TOKENLESS:
                 ended.append(session)
@@ -642,6 +646,13 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
             # The prompts its client shows, which the dashboard can answer (ADR 0249).
             'prompts': [_prompt_view(p) for p in own],
         })
+    # Hosted Cursor sessions: Live cards from Imprint's stream record, not from
+    # transcript matching (ADR 0279). Their MCP bridges were left out above.
+    try:
+        from . import hosted
+        agents.extend(hosted.cards(now))
+    except Exception:  # noqa: BLE001 - Live shows terminal sessions rather than nothing
+        pass
     order = {'needs_answer': 0, 'waiting': 1, 'working': 2, 'idle': 3}
     agents.sort(key=lambda a: (a['project'] or '~', order[a['state']], -(a['activity'].get('since') or 0)))
     others = [{'name': t['holder'].get('name'), 'client': t['holder'].get('client'), 'device': t['holder'].get('device'),
@@ -760,7 +771,13 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
             session.update(model=state.model if state else None, transcript=path if state else None, totals_at=now,
                            tokens_new=(figures or {}).get('new_input'), tokens_cached=(figures or {}).get('cached_input'),
                            tokens_out=(figures or {}).get('output'))
-    keys = {s['id']: _source_key(s.get('transcript') or _found.get(s['id']), conversations[s['id']]) for s in sessions}
+    keys = {}
+    for s in sessions:
+        if s.get('hosted_id') or s.get('client') == 'cursor-hosted':
+            from .hosted import learn as hosted_learn
+            keys[s['id']] = hosted_learn.source_key(s.get('hosted_id') or s['id'])
+        else:
+            keys[s['id']] = _source_key(s.get('transcript') or _found.get(s['id']), conversations[s['id']])
     learned: dict[str, str] = {}
     for workspace in {s.get('workspace') or _active_workspace() for s in sessions}:
         try:
@@ -771,11 +788,21 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         board = boards[session['id']]
         run = next((r for r in runs if (conversations[session['id']] and r.get('conversation') == conversations[session['id']])
                     or r.get('session') == board), None)
-        session['project'] = _project(session.get('directory'))
+        hosted = bool(session.get('hosted_id') or session.get('client') == 'cursor-hosted')
+        session['hosted'] = hosted
+        session['project'] = session.get('project') or _project(session.get('directory'))
         session['tasks'] = claims.get(board, [])
         session['outcome'] = (run or {}).get('outcome')
         session['dispatched_role'] = (run or {}).get('role')
-        if session.get('connected') and session['id'] in _found:  # running: Live's tail, never saved
+        if hosted:
+            # History opens the panel from Imprint's record; no transcript totals.
+            session['tokens'] = None
+            if not session.get('project'):
+                meta = _hosted_meta(session['id'])
+                if meta and meta.get('project'):
+                    session['project'] = meta['project']
+            session['reopenable'] = _hosted_reopenable(session['id'])
+        elif session.get('connected') and session['id'] in _found:  # running: Live's tail, never saved
             client = _client(session.get('client'))
             state = live_transcripts.read(_found[session['id']], _reader(client))
             figures = state.tokens() if client not in TOKENLESS else None
@@ -788,6 +815,20 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         key = keys[session['id']]
         session['conversation'] = {'source': key, 'project': learned[key]} if key in learned else None
     return sessions
+
+
+def _hosted_meta(session_id: str) -> dict | None:
+    from .hosted import sessions as hosted_sessions
+    try:
+        return hosted_sessions._read(hosted_sessions.folder() / f'{session_id}.json')
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _hosted_reopenable(session_id: str) -> bool:
+    """Whether History can reopen this ended hosted session (ADR 0279)."""
+    meta = _hosted_meta(session_id)
+    return bool(meta and meta.get('ended_at') and isinstance(meta.get('acp_session'), str) and meta.get('acp_session'))
 
 
 def _active_workspace() -> str:

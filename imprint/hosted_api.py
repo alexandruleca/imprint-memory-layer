@@ -136,3 +136,15 @@ async def hosted_stop(session_id: str):
         return {"session": await asyncio.to_thread(hosted.stop, session_id)}
     except LookupError as error:
         return _refused(error)
+
+
+@router.post("/{session_id}/reopen")
+async def hosted_reopen(session_id: str):
+    """Reopen an ended hosted session: a new process loads Cursor's ACP
+    session so the conversation continues in the dashboard (ADR 0279)."""
+    try:
+        return {"session": await asyncio.to_thread(hosted.reopen, session_id)}
+    except (ValueError, LookupError, hosted.Full) as error:
+        return _refused(error)
+    except OSError as error:
+        return JSONResponse({"error": f"It could not reopen: {error}"}, status_code=409)
