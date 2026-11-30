@@ -10,13 +10,22 @@ pair's room keyed by its secret, and the sync handshake (``sync_ws._accept``
 and ``_join``) runs on the secret as its PIN, the lower fingerprint
 providing. After it, sealed JSON frames::
 
-    provider → {"live": V, "min": M, "name": …, "device": {fingerprint, …}}
-    consumer → {"live": V, "min": M, "name": …}  or  {"refused": "version", "live": V, "min": M}
+    provider → {"live": V, "min": M, "name": …, "pairs": P, "device": {fingerprint, …}}
+    consumer → {"live": V, "min": M, "name": …, "pairs": P}
+               or  {"refused": "version", "live": V, "min": M}
     either   → {"id": …, "op": …, "body": {…}}                  a request
              → {"id": …, "ok": true, "body": …}                 its answer
              → {"id": …, "ok": false, "error": "…"}             its refusal
              → {"push": "live", "body": report, "at": t}        while watched
+             → {"pairs": P}                                     its pairs changed
              → {"refused": "…"}                                 a frame it would not read
+
+``P`` is ``{"sends": [pair id, …], "receives": [pair id, …]}``: the active,
+enabled pairs with the other device that send from this one and that bring
+to it. A device shows the agents of a workspace only through a pair it
+sends by that the other one receives by, and keeps only those of a
+workspace it receives by a pair the other one sends by, so a pause on
+either device hides that pair's workspace on both (ADR 0251).
 
 A frame over ``FRAME_LIMIT`` is opened (each direction counts its frames)
 and refused; the link stays. One over ``SOCKET_LIMIT`` closes it.
@@ -53,6 +62,7 @@ AT_ONCE = 8              # requests from one device handled at the same time
 BACKOFF = (1, 2, 5, 10, 30, 60)
 OUTDATED_WAIT = 600.0    # before trying a device that speaks no common version again
 TICK = 2.0               # how often the pairs are read again
+PAIRS_LIMIT = 256        # pair ids one side may name in a hello or a pairs frame
 WATCH_LEASE = 15.0       # how long one want() keeps the other devices watched
 _STATES = ('needs_answer', 'waiting', 'working', 'idle')
 
@@ -83,21 +93,50 @@ class Plan:
     hostname: str
 
 
+@dataclass(frozen=True)
+class Scope:
+    """This device's active, enabled pairs with one device: by pair id, the
+    workspace each sends from here and the one each brings from there. A
+    change is told to the other device; the link stays."""
+
+    sends: tuple[tuple[str, str], ...] = ()     # (pair id, this device's workspace)
+    receives: tuple[tuple[str, str], ...] = ()  # (pair id, the other device's workspace)
+
+    def told(self) -> dict:
+        """What the other device hears of it: the ids only."""
+        return {'sends': sorted(pair for pair, _ in self.sends), 'receives': sorted(pair for pair, _ in self.receives)}
+
+
+def _their_pairs(value) -> dict | None:
+    """The other device's ``P``, or None when it is malformed."""
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    for key in ('sends', 'receives'):
+        ids = value.get(key)
+        if (not isinstance(ids, list) or len(ids) > PAIRS_LIMIT
+                or not all(isinstance(pair, str) and 0 < len(pair) <= 64 for pair in ids)):
+            return None
+        out[key] = frozenset(ids)
+    return out
+
+
 def room_for(pair: dict) -> str:
     """The live room of a pair: unrelated to its sync room for the relay."""
     digest = hmac.new(pair['secret'].encode(), b'imprint-live/1 ' + pair['room'].encode(), hashlib.sha256)
     return 'live_' + digest.hexdigest()[:32]
 
 
-def plans(records: list[dict], me: str) -> dict[str, tuple[Plan, frozenset]]:
-    """The links this device keeps, by the peer's fingerprint, each with the
-    workspaces it shares with that device.
+def plans(records: list[dict], me: str) -> dict[str, tuple[Plan, Scope]]:
+    """The links this device keeps, by the peer's fingerprint, each with its
+    active, enabled pairs with that device.
 
     The room is the lowest-id active pair's with that device, so both devices
     pick the same one whatever either paused. A link needs this device to
     send to that device and receive from it through active, enabled pairs:
     the other device then wants one too. A device paired only one way, paused
-    or forgotten gets none. Shared are the workspaces of the pairs that send.
+    or forgotten gets none. What crosses it is narrowed further to the pairs
+    the other device has on as well (``Link.workspaces``).
     """
     by_peer: dict[str, list[dict]] = {}
     for record in records:
@@ -108,12 +147,13 @@ def plans(records: list[dict], me: str) -> dict[str, tuple[Plan, frozenset]]:
             continue
         active = sorted((r for r in records_ if r.get('state') == 'active'), key=lambda r: r['id'])
         enabled = [(r, sync_ws.SyncPolicy.parse(r['direction'])) for r in active if r.get('enabled') is True]
-        workspaces = frozenset(r['workspace'] for r, policy in enabled if policy.send)
-        if not workspaces or not any(policy.receive for _, policy in enabled):
+        scope = Scope(tuple((r['id'], r['workspace']) for r, policy in enabled if policy.send),
+                      tuple((r['id'], r['remote_workspace']) for r, policy in enabled if policy.receive))
+        if not scope.sends or not scope.receives:
             continue
         first = active[0]
         found[fingerprint] = (Plan(fingerprint, room_for(first), first['secret'], first['relay'], me < fingerprint,
-                                   sync_ws._printable(first['peer'].get('hostname') or fingerprint, 128)), workspaces)
+                                   sync_ws._printable(first['peer'].get('hostname') or fingerprint, 128)), scope)
     return found
 
 
@@ -122,9 +162,8 @@ def shared(report: dict, workspaces: frozenset) -> dict:
     the workspaces it shares with it, counted again. Never the Board holders
     of other devices, prompts of sessions Live does not show, or today's
     totals, which count every workspace."""
-    agents = [a for a in report.get('agents') or [] if isinstance(a, dict) and a.get('workspace') in workspaces]
-    out = {'now': report.get('now'), 'device': report.get('device'), 'agents': agents,
-           'counts': {state: sum(1 for a in agents if a.get('state') == state) for state in _STATES}}
+    agents = _within(report.get('agents'), workspaces)
+    out = {'now': report.get('now'), 'device': report.get('device'), 'agents': agents, 'counts': _counts(agents)}
     # Hundreds of agents may outgrow a frame: show the first ones and say how many more.
     if len(_compact(out)) > FRAME_LIMIT - 1024:
         room = FRAME_LIMIT - 1024 - len(_compact({**out, 'agents': [], 'truncated': len(agents)}))
@@ -136,6 +175,14 @@ def shared(report: dict, workspaces: frozenset) -> dict:
             kept.append(one)
         out['agents'], out['truncated'] = kept, len(agents) - len(kept)
     return out
+
+
+def _within(agents, workspaces: frozenset) -> list:
+    return [a for a in agents or [] if isinstance(a, dict) and a.get('workspace') in workspaces]
+
+
+def _counts(agents: list) -> dict:
+    return {state: sum(1 for a in agents if a.get('state') == state) for state in _STATES}
 
 
 def _compact(value) -> str:
@@ -182,8 +229,9 @@ class Link:
 
     speaks = (VERSION, MIN_VERSION)  # tests stand in for an older release
 
-    def __init__(self, plan: Plan, workspaces: frozenset, identity: dict, *, report: Callable[[], dict] = _report):
-        self.plan, self.workspaces, self.identity, self._report = plan, workspaces, identity, report
+    def __init__(self, plan: Plan, scope: Scope, identity: dict, *, report: Callable[[], dict] = _report):
+        self.plan, self.scope, self.identity, self._report = plan, scope, identity, report
+        self.theirs: dict | None = None  # the other device's pairs, from its hello and later frames
         self.name = plan.hostname
         self.online = False
         self.since = self.seen_at = self.report_at = None
@@ -201,18 +249,56 @@ class Link:
         self._handlers: set[asyncio.Task] = set()
         self._pusher: asyncio.Task | None = None
         self._watch_change: asyncio.Task | None = None
+        self._told: dict | None = None   # the pairs the other device last heard of
+        self._telling: asyncio.Task | None = None
 
     def state(self) -> dict:
         return {'fingerprint': self.plan.fingerprint, 'name': self.name, 'online': self.online,
                 'since': self.since, 'seen_at': self.seen_at, 'report': self.report, 'report_at': self.report_at,
                 'watched': self.watched, 'version': self.version, 'error': self.error}
 
+    @property
+    def workspaces(self) -> frozenset:
+        """What this device shows the other one: the workspaces of its pairs
+        that send there and that the other device receives by; none while
+        the link is down."""
+        theirs = self.theirs['receives'] if self.theirs else frozenset()
+        return frozenset(workspace for pair, workspace in self.scope.sends if pair in theirs)
+
+    @property
+    def received(self) -> frozenset:
+        """The other device's workspaces this device takes: those of its pairs
+        that receive and that the other device sends by."""
+        theirs = self.theirs['sends'] if self.theirs else frozenset()
+        return frozenset(workspace for pair, workspace in self.scope.receives if pair in theirs)
+
     def shares(self, agent: dict) -> bool:
         """Whether this device shows ``agent`` (a Live agent) to the other one."""
         return isinstance(agent, dict) and agent.get('workspace') in self.workspaces
 
     async def report_now(self) -> dict:
-        return shared(await asyncio.to_thread(self._report), self.workspaces)
+        report = await asyncio.to_thread(self._report)
+        return shared(report, self.workspaces)  # as the pairs are now, not when it began reading
+
+    def set_scope(self, scope: Scope) -> None:
+        """This device's pairs with the other one changed (a pause, a resume):
+        drop what it no longer takes and tell the other device."""
+        if scope != self.scope:
+            self.scope = scope
+            self._narrow()
+            self._announce()
+
+    def _taken(self, report: dict) -> dict:
+        """What this device keeps of the other one's report: its agents in
+        the workspaces this device receives from it now, counted again. A
+        pause on either device hides them here at once, whatever the other
+        device sent before it heard of the pause."""
+        agents = _within(report.get('agents'), self.received)
+        return {**report, 'agents': agents, 'counts': _counts(agents)}
+
+    def _narrow(self) -> None:
+        if self.report is not None:
+            self.report = self._taken(self.report)
 
     # The connection ────────────────────────────────────────────
 
@@ -242,7 +328,8 @@ class Link:
         relay = sync_ws.parse_relay(plan.relay)
         role = 'provider' if plan.provider else 'consumer'
         async with ws_connect(relay.url(plan.room, role), max_size=SOCKET_LIMIT, max_queue=4, close_timeout=2) as ws:
-            hello = {'live': self.speaks[0], 'min': self.speaks[1], 'name': socket.gethostname()}
+            told = self.scope.told()
+            hello = {'live': self.speaks[0], 'min': self.speaks[1], 'name': socket.gethostname(), 'pairs': told}
             if plan.provider:
                 channel, peer = await sync_ws._accept(ws, plan.room, plan.secret)
                 self._check_identity(peer)
@@ -259,12 +346,16 @@ class Link:
             except Outdated:
                 await channel.send({'refused': 'version', 'live': self.speaks[0], 'min': self.speaks[1]})
                 raise
+            pairs = _their_pairs(theirs.get('pairs'))
+            if pairs is None:
+                raise sync_ws.HandshakeError('The other device sent a malformed live hello')
             if not plan.provider:
                 await channel.send(hello)
-            self._channel, self.version = channel, version
+            self._channel, self.version, self.theirs, self._told = channel, version, pairs, told
             self.name = sync_ws._printable(theirs.get('name') or self.name, 128)
             self.online, self.since, self.seen_at, self.error = True, time.time(), time.time(), ''
             self._sync_watch()
+            self._announce()  # the pairs may have changed since the hello
             await self._read(ws, channel)
 
     @staticmethod
@@ -337,7 +428,14 @@ class Link:
         elif message.get('push') == 'live':
             report = message.get('body')
             if isinstance(report, dict) and isinstance(report.get('agents'), list) and self._want:
-                self.report, self.report_at = report, time.time()
+                self.report, self.report_at = self._taken(report), time.time()
+        elif 'pairs' in message:  # frames come in order: what follows is sent knowing of it
+            pairs = _their_pairs(message.get('pairs'))
+            if pairs is None:
+                await self._refuse('malformed pairs')
+            else:
+                self.theirs = pairs
+                self._narrow()
         elif 'refused' in message:
             self.refusals += 1
         else:
@@ -383,9 +481,10 @@ class Link:
     def _down(self) -> None:
         self._channel, self.online, self.report, self.report_at = None, False, None, None
         self.watched = self.watching = False
+        self.theirs = self._told = None
         for task in list(self._tasks):
             task.cancel()
-        self._pusher = self._watch_change = None
+        self._pusher = self._watch_change = self._telling = None
         for waiting in self._pending.values():
             if not waiting.done():
                 waiting.set_exception(LinkError(f'The link with {self.name} closed'))
@@ -399,15 +498,23 @@ class Link:
         waiting = asyncio.get_running_loop().create_future()
         self._pending[ask] = waiting
         try:
-            await self._send({'id': ask, 'op': op, 'body': body or {}})
-            reply = await asyncio.wait_for(waiting, timeout)
+            # One deadline for sending and the answer: a send may wait behind
+            # other frames or for room in the socket. Cancelling it keeps the
+            # frames in order: websockets writes a frame whole as send() starts
+            # and only then waits, and the send lock is left in order.
+            async with asyncio.timeout(timeout):
+                await self._send({'id': ask, 'op': op, 'body': body or {}})
+                reply = await waiting
         except TimeoutError:
             raise LinkError(f'{self.name} did not answer in time') from None
         finally:
             self._pending.pop(ask, None)
-        if reply.get('ok') is True:
-            return reply.get('body')
-        raise LinkError(sync_ws._printable(reply.get('error') or 'refused', 240))
+        if reply.get('ok') is not True:
+            raise LinkError(sync_ws._printable(reply.get('error') or 'refused', 240))
+        answer = reply.get('body')
+        if op == 'live' and isinstance(answer, dict) and isinstance(answer.get('agents'), list):
+            answer = self._taken(answer)  # as a push is kept
+        return answer
 
     def want_watch(self, on: bool) -> None:
         """Whether this device wants the other one's reports; asked over the link."""
@@ -429,6 +536,19 @@ class Link:
             self.report = self.report_at = None
         self._watch_change = None
         self._sync_watch()  # the wish may have changed meanwhile
+
+    def _announce(self) -> None:
+        if (self.online and self._told != self.scope.told()
+                and (self._telling is None or self._telling.done())):
+            self._telling = self._spawn(self._tell())
+
+    async def _tell(self) -> None:
+        while self.online and self._told != (told := self.scope.told()):
+            try:
+                await self._send({'pairs': told})
+            except LinkError:
+                return
+            self._told = told
 
     def watched_on(self, on: bool) -> None:
         self.watched = on
@@ -549,12 +669,12 @@ async def manage(*, tick: float = TICK, report: Callable[[], dict] = _report) ->
                         task.cancel()
                         stopping.add(task)
                 watch = time.monotonic() < _wanted_until
-                for fingerprint, (plan, workspaces) in wanted.items():
+                for fingerprint, (plan, scope) in wanted.items():
                     link = _links.get(fingerprint)
                     if link is None:
-                        link = _links[fingerprint] = Link(plan, workspaces, identity, report=report)
+                        link = _links[fingerprint] = Link(plan, scope, identity, report=report)
                         tasks[fingerprint] = asyncio.create_task(link.run())
-                    link.workspaces = workspaces
+                    link.set_scope(scope)
                     link.want_watch(watch)
                 stopping = {task for task in stopping if not task.done()}
                 _wake.clear()

@@ -20,7 +20,7 @@ from unittest.mock import patch
 from websockets.asyncio.server import serve
 
 from imprint import live_link, sync_pairs
-from imprint.live_link import Link, LinkError, Plan, plans, room_for, shared
+from imprint.live_link import Link, LinkError, Plan, Scope, plans, room_for, shared
 from test_sync_live import Relay
 from emulation import slack, until
 
@@ -48,6 +48,19 @@ def report(device, agents):
 
 REPORT_B = report(B, [agent('b1', 'default'), agent('b2', 'private', 'waiting'), agent('b3', None, 'idle')])
 REPORT_A = report(A, [agent('a1', 'default')])
+
+
+def scope(*pairs):
+    """Pairs that go both ways, each (id, workspace here, workspace there)."""
+    return Scope(tuple((id_, here) for id_, here, _ in pairs), tuple((id_, there) for id_, _, there in pairs))
+
+
+ONE = scope(('p1', 'default', 'default'))
+BOTH = scope(('p1', 'default', 'default'), ('p2', 'private', 'private'))
+
+
+def ids(report):
+    return None if report is None else [x['id'] for x in report['agents']]
 
 
 class DroppingRelay(Relay):
@@ -92,17 +105,28 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.server.close()
         await self.server.wait_closed()
 
-    def link(self, me, peer, shown=REPORT_A, workspaces=('default',), secret=SECRET):
+    def link(self, me, peer, shown=REPORT_A, pairs=ONE, secret=SECRET):
         plan = Plan(peer, room_for({'room': 'paired_r', 'secret': secret}), secret, self.endpoint, me < peer,
                     'device-' + peer[0])
-        link = Link(plan, frozenset(workspaces), identity(me), report=lambda: shown)
+        link = Link(plan, pairs, identity(me), report=lambda: shown)
         self.tasks.append(asyncio.create_task(link.run()))
         return link
 
-    async def linked(self):
-        a, b = self.link(A, B, REPORT_A), self.link(B, A, REPORT_B)
+    async def linked(self, shown_a=REPORT_A, pairs=ONE):
+        a, b = self.link(A, B, shown_a, pairs), self.link(B, A, REPORT_B, pairs)
         self.assertTrue(await until(lambda: a.online and b.online), (a.error, b.error))
         return a, b
+
+    @staticmethod
+    def spy(link):
+        """The frames ``link`` gets, before it keeps what it takes of them."""
+        frames, dispatch = [], link._dispatch
+
+        async def record(message):
+            frames.append((time.time(), message))
+            await dispatch(message)
+        link._dispatch = record
+        return frames
 
     async def test_a_watching_device_gets_reports_and_a_request_gets_an_answer(self):
         a, b = await self.linked()
@@ -190,6 +214,69 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
             await a.request('slow', timeout=0.2)
         self.assertEqual((await b.request('live'))['agents'][0]['id'], 'a1')
 
+    async def test_a_request_held_up_in_sending_still_waits_only_its_timeout(self):
+        a, b = await self.linked()
+        loop = asyncio.get_running_loop()
+        ws, drain = a._channel.ws, a._channel.ws.drain
+
+        async def full():
+            await asyncio.sleep(slack(1))
+            await drain()
+
+        async def times_out(case):
+            began = loop.time()
+            with self.assertRaisesRegex(LinkError, 'did not answer in time'):  # bounded: a wrong wait fails, not hangs
+                await asyncio.wait_for(a.request('live', timeout=0.1), slack(5))
+            self.assertLess(loop.time() - began, 0.1 + slack(0.4), case)
+            self.assertEqual(a._pending, {})
+        async with a._send_lock:  # behind another frame that waits for room in the socket
+            await times_out('behind another frame')
+        with patch.object(ws, 'drain', full):  # its own frame, written, waits for room in the socket
+            await times_out('waiting for room')
+        # The frames kept their order: the link still reads both ways.
+        self.assertTrue(a.online and b.online)
+        self.assertEqual(ids(await a.request('live')), ['b1'])
+        self.assertEqual(ids(await b.request('live')), ['a1'])
+
+    async def test_a_pause_of_one_pair_on_either_device_hides_its_workspace_on_both(self):
+        shown_a = report(A, [agent('a1', 'default'), agent('a2', 'private')])
+        a, b = await self.linked(shown_a, BOTH)
+        to_a, to_b = self.spy(a), self.spy(b)
+        a.want_watch(True)
+        b.want_watch(True)
+        self.assertTrue(await until(lambda: ids(a.report) == ['b1', 'b2'] and ids(b.report) == ['a1', 'a2']))
+        for pauses, other, frames in ((a, b, to_a), (b, a, to_b)):
+            pauses.set_scope(ONE)  # p2 paused on one device only; p1 keeps the link
+            self.assertEqual(pauses.workspaces, {'default'})
+            self.assertEqual(len(ids(pauses.report)), 1)  # at once, whatever the other device sends meanwhile
+            # The other device hears of it: it drops what it kept and sends that workspace no more.
+            self.assertTrue(await until(lambda: other.workspaces == other.received == {'default'}), other.theirs)
+            heard = time.time()
+            self.assertEqual(len(ids(other.report)), 1)
+            self.assertFalse(other.shares(agent('x', 'private')))
+            self.assertTrue(other.shares(agent('x', 'default')))
+            self.assertTrue(await until(lambda: any(m.get('push') == 'live' and m['at'] > heard for _, m in frames)))
+            pushed = next(m for _, m in frames if m.get('push') == 'live' and m['at'] > heard)
+            self.assertEqual(len(ids(pushed['body'])), 1, pushed)
+            self.assertEqual(pushed['body']['counts']['waiting'], 0)
+            frames.clear()
+            self.assertEqual(len(ids(await pauses.request('live'))), 1)
+            answer = next(m for _, m in frames if 'ok' in m)
+            self.assertEqual(len(ids(answer['body'])), 1, answer)  # what it sent, not only what was kept
+            self.assertEqual(len(ids(await other.request('live'))), 1)
+            # Resumed, both show it again.
+            pauses.set_scope(BOTH)
+            self.assertTrue(await until(lambda: ids(a.report) == ['b1', 'b2'] and ids(b.report) == ['a1', 'a2']))
+        self.assertTrue(a.online and b.online)
+        self.assertEqual(self.relay.connections, 2)  # the link stayed throughout
+
+    async def test_malformed_pairs_are_refused_and_the_link_stays(self):
+        a, b = await self.linked()
+        await a._send({'pairs': {'sends': 'p1'}})
+        self.assertTrue(await until(lambda: a.refusals == 1))
+        self.assertEqual(b.theirs, {'sends': {'p1'}, 'receives': {'p1'}})
+        self.assertTrue(a.online and b.online)
+
     async def test_a_dropped_link_reconnects_and_the_watch_resumes(self):
         a, b = await self.linked()
         a.want_watch(True)
@@ -210,9 +297,9 @@ def pair(id_, peer, direction='both', enabled=True, state='active', workspace='d
 class PlanTests(unittest.TestCase):
     def test_a_pair_both_ways_gets_a_link_in_a_room_of_its_own(self):
         found = plans([pair('p1', B)], A)
-        plan, workspaces = found[B]
+        plan, pairs = found[B]
         self.assertEqual((plan.provider, plan.secret, plan.relay, plan.hostname), (True, 'p1' * 4, 'wss://relay.example', 'host-b'))
-        self.assertEqual(workspaces, {'default'})
+        self.assertEqual(pairs, ONE)
         self.assertRegex(plan.room, r'^live_[0-9a-f]{32}$')
         self.assertEqual(plan.room, room_for(pair('p1', B)))
         self.assertNotEqual(plan.room, room_for({**pair('p1', B), 'secret': 'other'}))
@@ -228,12 +315,26 @@ class PlanTests(unittest.TestCase):
         # Sending one workspace and receiving another is a link both ways.
         found = plans([pair('p2', B, 'receive', workspace='theirs'), pair('p1', B, 'send', workspace='mine')], A)
         self.assertEqual(found[B][0].room, room_for(pair('p1', B)))
-        self.assertEqual(found[B][1], {'mine'})
+        self.assertEqual(found[B][1], Scope((('p1', 'mine'),), (('p2', 'default'),)))
+        self.assertEqual(found[B][1].told(), {'sends': ['p1'], 'receives': ['p2']})
         # A paused pair keeps the room (the other device may not know of the pause) but shares nothing.
         found = plans([pair('p1', B, enabled=False, workspace='one'), pair('p2', B, workspace='two'),
                        pair('p0', B, state='forget_pending')], A)
         self.assertEqual(found[B][0].room, room_for(pair('p1', B)))
-        self.assertEqual(found[B][1], {'two'})
+        self.assertEqual(found[B][1], Scope((('p2', 'two'),), (('p2', 'default'),)))
+
+    def test_a_link_shows_and_takes_only_pairs_both_devices_have_on_in_their_direction(self):
+        plan = plans([pair('p1', B)], A)[B][0]
+        link = Link(plan, scope(('p1', 'default', 'theirs1'), ('p2', 'private', 'theirs2')), identity(A))
+        self.assertEqual((link.workspaces, link.received), (set(), set()))  # down: nothing either way
+        # The other device paused p2 for sending and p1 for receiving, or is paired so.
+        link.theirs = {'sends': frozenset({'p2'}), 'receives': frozenset({'p1'})}
+        self.assertEqual((link.workspaces, link.received), ({'default'}, {'theirs2'}))
+        link.report = report(B, [agent('b1', 'theirs1'), agent('b2', 'theirs2', 'waiting')])
+        link.set_scope(scope(('p1', 'default', 'theirs1')))  # this device paused p2
+        self.assertEqual((link.workspaces, link.received), ({'default'}, set()))
+        self.assertEqual(link.report['agents'], [])
+        self.assertEqual(link.report['counts']['waiting'], 0)
 
     def test_a_report_too_large_for_a_frame_shows_its_first_agents(self):
         many = report(B, [agent(f'a{i}', 'default') for i in range(200)])
@@ -268,10 +369,18 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self._stop, worker)
         self.assertTrue(await until(lambda: [p['fingerprint'] for p in live_link.peers()] == [B]))
         link = live_link._links[B]
-        self.assertEqual((link.plan.room, link.workspaces), (room_for(pair('p1', B)), {'default'}))
+        self.assertEqual((link.plan.room, link.scope), (room_for(pair('p1', B)), ONE))
         records[0] = None  # a busy database keeps the links as they are
         live_link.recheck()
         await asyncio.sleep(0.1)
+        self.assertIs(live_link._links.get(B), link)
+        # Pausing one of two pairs keeps the link and narrows what it carries.
+        records[0] = [pair('p1', B), pair('p2', B, workspace='private')]
+        live_link.recheck()
+        self.assertTrue(await until(lambda: len(link.scope.sends) == 2))
+        records[0] = [pair('p1', B), pair('p2', B, workspace='private', enabled=False)]
+        live_link.recheck()
+        self.assertTrue(await until(lambda: link.scope == ONE))
         self.assertIs(live_link._links.get(B), link)
         for changed in ({'enabled': False}, {'state': 'forget_pending'}, {'direction': 'receive'}, None):
             records[0] = [pair('p1', B)]
@@ -292,10 +401,25 @@ import asyncio, json, sys, time
 sys.path.insert(0, sys.argv[1])
 from imprint import live_link
 mode, peer, shown = sys.argv[2], sys.argv[3], json.loads(sys.argv[4])
+got = {}  # the last report and answer as the other device sent them, before this one keeps its part
+dispatch = live_link.Link._dispatch
+
+
+async def record(link, message):
+    if message.get('push') == 'live':
+        got['push'] = message['body']
+    elif message.get('ok') is True and isinstance(message.get('body'), dict) and 'agents' in message['body']:
+        got['answer'] = message['body']
+    await dispatch(link, message)
+live_link.Link._dispatch = record
 
 
 def say(**event):
     print(json.dumps(event), flush=True)
+
+
+def ids(report):
+    return [x['id'] for x in report['agents']]
 
 
 async def main():
@@ -327,11 +451,21 @@ async def main():
         await live_link.request(peer, 'nope')
     except live_link.LinkError as error:
         say(event='refused', error=str(error))
-    await until(lambda: not state().get('online'))  # the test pauses the other device's pair
+    say(event='ready')
+    await asyncio.to_thread(sys.stdin.readline)  # the test paused one pair on this device
+    link = live_link._links[peer]
+    await until(lambda: len(link.scope.sends) == 1)
+    await until(lambda: 'push' in got and ids(got['push']) == ['b1'])  # the other device heard
+    kept, answer = state()['report'], await live_link.request(peer, 'live')
+    say(event='narrowed', pushed=got['push'], kept=kept, answer=answer, sent=got['answer'])
+    await until(lambda: not state().get('online'))  # the test pauses the other device's pairs
     say(event='offline', error=state().get('error'))
 
 asyncio.run(main())
 '''
+
+
+P1, P2 = '1f' * 16, '3a' * 16
 
 
 class TwoDeviceTests(unittest.TestCase):
@@ -347,10 +481,11 @@ class TwoDeviceTests(unittest.TestCase):
             (data / 'device_id.txt').write_text(me + '\n')
             self.env[me] = {**os.environ, 'IMPRINT_DATA_DIR': str(data), 'IMPRINT_WORKSPACE': 'default'}
             with self._as(me):
-                sync_pairs.save({'id': '1f' * 16, 'room': 'paired_' + '2e' * 16, 'secret': SECRET,
-                                 'workspace': 'default', 'remote_workspace': 'default', 'relay': self.relay,
-                                 'direction': 'both', 'peer': {**identity(peer)}, 'enabled': True, 'state': 'active',
-                                 'created_at': time.time(), 'last_seen': None, 'last_sync': None, 'last_error': ''})
+                for id_, workspace in ((P1, 'default'), (P2, 'private')):
+                    sync_pairs.save({'id': id_, 'room': 'paired_' + id_[::-1], 'secret': SECRET, 'workspace': workspace,
+                                     'remote_workspace': workspace, 'relay': self.relay, 'direction': 'both',
+                                     'peer': {**identity(peer)}, 'enabled': True, 'state': 'active',
+                                     'created_at': time.time(), 'last_seen': None, 'last_sync': None, 'last_error': ''})
 
     @contextlib.contextmanager
     def _as(self, me):
@@ -381,31 +516,46 @@ class TwoDeviceTests(unittest.TestCase):
 
     def _start(self, me, mode, peer, shown):
         proc = subprocess.Popen([sys.executable, '-c', DEVICE, str(REPO), mode, peer, json.dumps(shown),
-                                 str(slack(60))], env=self.env[me], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                text=True)
+                                 str(slack(60))], env=self.env[me], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: proc.poll() is not None or (proc.kill(), proc.communicate()))
         return proc
 
-    def test_the_watching_device_gets_a_report_every_3_seconds_and_answers_until_the_pair_is_paused(self):
+    def _events(self, proc, until):
+        events = []
+        while not events or events[-1]['event'] not in (until, 'timeout'):
+            line = proc.stdout.readline()
+            self.assertTrue(line, proc.stderr.read() if proc.poll() is not None else 'no output')
+            events.append(json.loads(line))
+        return events
+
+    def test_the_watching_device_gets_a_report_every_3_seconds_and_answers_until_the_pairs_are_paused(self):
         self._start(A, 'serve', B, REPORT_B)
         watcher = self._start(B, 'watch', A, REPORT_A)
-        events = []
-        while not events or events[-1]['event'] not in ('refused', 'timeout'):
-            line = watcher.stdout.readline()
-            self.assertTrue(line, watcher.stderr.read() if watcher.poll() is not None else 'no output')
-            events.append(json.loads(line))
-        self.assertEqual([e['event'] for e in events], ['online', 'report', 'report', 'report', 'answer', 'refused'],
-                         events)
+        events = self._events(watcher, 'ready')
+        self.assertEqual([e['event'] for e in events],
+                         ['online', 'report', 'report', 'report', 'answer', 'refused', 'ready'], events)
         reports = [e for e in events if e['event'] == 'report']
         for earlier, later in zip(reports, reports[1:]):
             self.assertGreater(later['at'] - earlier['at'], live_link.PUSH_EVERY - 0.5)
             self.assertLess(later['at'] - earlier['at'], live_link.PUSH_EVERY + slack(1.5))
         for shown in [e['report'] for e in reports] + [events[4]['body']]:
-            self.assertEqual([x['id'] for x in shown['agents']], ['b1'])  # its 'private' and no-workspace agents stay
+            self.assertEqual([x['id'] for x in shown['agents']], ['b1', 'b2'])  # its no-workspace agent stays
             self.assertNotIn('others', shown)
         self.assertIn("unknown op 'nope'", events[5]['error'])
-        with self._as(A):  # pausing on the other device closes the link
-            sync_pairs.set_enabled('1f' * 16, False)
+        # Pausing one pair on the watching device only: the other device, told over the link, sends
+        # neither reports nor answers with that pair's workspace, and the link stays.
+        with self._as(B):
+            sync_pairs.set_enabled(P2, False)
+        watcher.stdin.write('paused\n')
+        watcher.stdin.flush()
+        narrowed = self._events(watcher, 'narrowed')
+        self.assertEqual([e['event'] for e in narrowed], ['narrowed'], narrowed)
+        for key in ('pushed', 'kept', 'answer', 'sent'):
+            self.assertEqual([x['id'] for x in narrowed[0][key]['agents']], ['b1'], key)
+        with self._as(A):  # pausing the other device's pairs closes the link
+            for id_ in (P2, P1):
+                sync_pairs.set_enabled(id_, False)
         out, err = watcher.communicate(timeout=slack(30))
         self.assertEqual(watcher.returncode, 0, err)
         self.assertEqual(json.loads(out.strip().splitlines()[-1])['event'], 'offline')
