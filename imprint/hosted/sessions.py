@@ -354,7 +354,7 @@ class Session:
 
     # ── Ending ────────────────────────────────────────────────────────
 
-    def stop(self, why: str = 'You stopped it') -> None:
+    def stop(self, why: str = 'You stopped this session.') -> None:
         with self._lock:
             if self.state in ('stopping', 'ended'):
                 return
