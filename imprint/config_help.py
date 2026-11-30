@@ -402,6 +402,10 @@ HELP: dict[str, dict[str, str]] = {
         "example": "stale: to let agents finish abandoned work but start nothing new by themselves.",
     },
     # ── The Dispatcher ───────────────────────────────────────────────────
+    "agents.hosted_max": {
+        "help": "How many Cursor sessions you started from the Agents page (New Cursor session) may run at once on this device. Imprint runs each one and you talk to it in its panel; they have no sandbox, so commands outside Cursor's allowlist ask you there. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
+        "example": "2: to keep at most two hosted Cursor sessions open at a time.",
+    },
     "dispatch.concurrency": {
         "help": "How many Dispatched sessions may run at once on this device, across every workspace whose Dispatcher you switched on, counting ones started with imprint tasks dispatch run. Each one works in its own worktree and uses your client's usage. 1 by default; 0 starts none.",
         "example": "2: to let two Tasks be worked at the same time.",

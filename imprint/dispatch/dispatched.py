@@ -316,25 +316,27 @@ def under_way() -> list[dict]:
 
 
 def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRACE, *,
-         distro: str | None = None, run_id: str | None = None, identity: str | None = None) -> None:
+         distro: str | None = None, run_id: str | None = None, identity: str | None = None,
+         variable: str = 'IMPRINT_DISPATCH_RUN') -> None:
     """End a client and everything it started: SIGTERM to its process group
     (a tree kill on Windows; the group inside its WSL distribution for a
     project there), then SIGKILL after ``grace`` seconds; the same for what
     it started outside its group, found by its run's marker on Linux and
     inside the distribution (ADR 0247). Works on a session another process started, by its pid and the ``identity`` it
     started with (``processes.started``): a pid that now belongs to another
-    process, or one whose identity is unknown, is never signalled."""
+    process, or one whose identity is unknown, is never signalled.
+    ``variable`` names the marker: a hosted session's is its own (ADR 0278)."""
     def alive():
         return proc.poll() is None if proc else processes.same(pid, identity)
     if distro and run_id:
         # The group inside the distribution first: ending wsl.exe alone leaves it running.
         from . import wsl
-        if wsl.kill(distro, run_id, force=False):
+        if wsl.kill(distro, run_id, force=False, variable=variable):
             deadline = time.monotonic() + grace
-            while wsl.group_alive(distro, run_id) and time.monotonic() < deadline:
+            while wsl.group_alive(distro, run_id, variable) and time.monotonic() < deadline:
                 time.sleep(0.2)
-            if wsl.group_alive(distro, run_id):
-                wsl.kill(distro, run_id, force=True)
+            if wsl.group_alive(distro, run_id, variable):
+                wsl.kill(distro, run_id, force=True, variable=variable)
     if pid and alive():
         _signal_group(pid, force=False)
         deadline = time.monotonic() + grace
@@ -345,19 +347,20 @@ def kill(pid: int, proc: subprocess.Popen | None = None, grace: float = STOP_GRA
     if proc:
         proc.wait()
     if not distro:
-        _end_marked(run_id, grace)  # what it started outside its group
+        _end_marked(run_id, grace, variable)  # what it started outside its group
 
 
-def marked(run_id: str | None) -> list[int]:
+def marked(run_id: str | None, variable: str = 'IMPRINT_DISPATCH_RUN') -> list[int]:
     """Processes on this Linux or macOS system, this one aside, whose
-    environment carries the run's ``IMPRINT_DISPATCH_RUN``: what its client
-    started in sessions of their own, as Cursor CLI's sandboxed shell does,
-    which outlive its process group (ADRs 0247, 0269). Empty elsewhere."""
+    environment carries the run's ``IMPRINT_DISPATCH_RUN`` (``variable``):
+    what its client started in sessions of their own, as Cursor CLI's
+    sandboxed shell does, which outlive its process group (ADRs 0247, 0269).
+    Empty elsewhere."""
     if run_id and sys.platform == 'darwin':
-        return _marked_on_macos(run_id)
+        return _marked_on_macos(run_id, variable)
     if not run_id or not sys.platform.startswith('linux'):
         return []
-    marker, found = f'IMPRINT_DISPATCH_RUN={run_id}'.encode(), []
+    marker, found = f'{variable}={run_id}'.encode(), []
     try:
         entries = [entry.name for entry in os.scandir('/proc') if entry.name.isdigit()]
     except OSError:
@@ -374,11 +377,11 @@ def marked(run_id: str | None) -> list[int]:
     return found
 
 
-def _marked_on_macos(run_id: str) -> list[int]:
+def _marked_on_macos(run_id: str, variable: str = 'IMPRINT_DISPATCH_RUN') -> list[int]:
     """The person's own processes whose environment carries the run's marker:
     ``ps -E`` adds each one's environment to its command line, for the
     person's processes only (ADR 0269)."""
-    marker = f'IMPRINT_DISPATCH_RUN={run_id}'
+    marker = f'{variable}={run_id}'
     try:
         listed = subprocess.run(['ps', '-E', '-ww', '-x', '-o', 'pid=,command='], capture_output=True, text=True,
                                 timeout=10, check=False).stdout
@@ -392,10 +395,10 @@ def _marked_on_macos(run_id: str) -> list[int]:
     return found
 
 
-def _end_marked(run_id: str | None, grace: float = STOP_GRACE) -> None:
+def _end_marked(run_id: str | None, grace: float = STOP_GRACE, variable: str = 'IMPRINT_DISPATCH_RUN') -> None:
     """SIGTERM to the run's marked processes, then SIGKILL after ``grace`` seconds."""
     for force in (False, True):
-        left = marked(run_id)
+        left = marked(run_id, variable)
         if not left:
             return
         for pid in left:
@@ -404,7 +407,7 @@ def _end_marked(run_id: str | None, grace: float = STOP_GRACE) -> None:
             except OSError:
                 pass
         deadline = time.monotonic() + grace
-        while marked(run_id) and time.monotonic() < deadline and not force:
+        while marked(run_id, variable) and time.monotonic() < deadline and not force:
             time.sleep(0.1)
 
 
