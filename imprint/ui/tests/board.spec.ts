@@ -91,6 +91,12 @@ async function mockBoard(page: Page, tasks: Task[], inbox: { comments?: unknown[
       }
       found.status = body.status;
     }
+    if (parts[1] === 'pickup') {  // as the API (ADR 0266): off the person, unblocked, Ready
+      found.assignees = (found.assignees as string[]).filter(a => a !== 'user');
+      found.blocked = null;
+      if (found.status !== 'review') found.status = 'ready';
+      return route.fulfill({ json: { task: found, read: 1 } });
+    }
     if (parts[1] === 'edit' && body.project) found.project = body.project;
     if (parts[1] === 'link' && body.add_blockers) found.blockers = [...(found.blockers as string[]), ...body.add_blockers];
     if (parts[1] === 'comment') {
@@ -288,6 +294,26 @@ test('what needs the user is counted and shows only those Tasks', async ({ page 
   await expect(page.locator('li[data-task="T-cccc3"]')).toBeVisible();
 });
 
+test('a long column scrolls on its own, its header in view', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const many = Array.from({ length: 30 }, (_, i) => task({ id: `T-r${String(i).padStart(4, '0')}`, title: `Ready task ${i}`, status: 'ready', acceptance: ['works'] }));
+  await mockBoard(page, many);
+  await page.goto('/agents/#board');
+  const ready = page.getByRole('region', { name: 'Ready, 30 tasks' });
+  await expect(ready.locator('li[data-task]')).toHaveCount(30);
+  const body = ready.locator('[data-column-body]');
+  const sizes = await body.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+  expect(sizes.scroll).toBeGreaterThan(sizes.client);
+  expect((await ready.boundingBox())!.height).toBeLessThanOrEqual(800);
+  const heading = ready.getByRole('heading', { name: 'Ready' });
+  const before = (await heading.boundingBox())!.y;
+  const last = (await ready.locator('li[data-task="T-r0029"]').boundingBox())!.y;
+  await body.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect.poll(async () => (await ready.locator('li[data-task="T-r0029"]').boundingBox())!.y).toBeLessThan(last);
+  expect((await heading.boundingBox())!.y).toBe(before);  // the header stays while the cards scroll
+});
+
 test('Done and Cancelled unfold, and stay unfolded after a reload', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, [...board(), task({ id: 'T-ffff6', title: 'Shipped thing', status: 'done', ended_at: now - 60 })]);
@@ -298,6 +324,20 @@ test('Done and Cancelled unfold, and stay unfolded after a reload', async ({ pag
   await expect(page.locator('li[data-task="T-ffff6"]')).toBeVisible();
   await page.getByRole('button', { name: 'Fold Done' }).click();
   await expect(page.locator('li[data-task="T-ffff6"]')).toHaveCount(0);
+});
+
+test('Backlog starts open, folds away, and stays folded after a reload', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  await page.goto('/agents/#board');
+  await expect(page.locator('li[data-task="T-bbbb2"]')).toBeVisible();  // a Backlog task
+  await page.getByRole('button', { name: 'Fold Backlog' }).click();
+  await expect(page.locator('li[data-task="T-bbbb2"]')).toHaveCount(0);
+  await expect(page.getByRole('region', { name: /^Backlog, \d+ tasks, folded$/ })).toBeVisible();
+  await page.reload();
+  await expect(page.locator('li[data-task="T-bbbb2"]')).toHaveCount(0);
+  await page.getByRole('button', { name: /^Show Backlog/ }).click();
+  await expect(page.locator('li[data-task="T-bbbb2"]')).toBeVisible();
 });
 
 test("the drawer says a Feature and its Tasks are taken only when asked (ADR 0219)", async ({ page }) => {
@@ -503,6 +543,68 @@ test('New Feature creates a Feature, and a Task is added to it from its row', as
   await empty.getByRole('button', { name: 'add one' }).click();
   const adding = page.getByRole('dialog', { name: 'New task' });
   await expect(adding.getByRole('combobox', { name: 'Feature' })).toContainText('Resumable uploads');
+});
+
+test('the Features tab filters by project and remembers it', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, [...planned(), task({ id: 'T-feat3', title: 'Site search', kind: 'feature', project: 'site', tasks: [],
+    progress: { done: 0, working: 0, total: 0 } })]);
+  await page.goto('/agents/#features');
+  const open = page.getByRole('list', { name: 'Open Features' });
+  await expect(open.getByRole('heading', { name: 'Site search' })).toBeVisible();
+  await expect(open.getByRole('heading', { name: 'Checkout redesign' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Project' }).click();
+  await page.getByRole('option', { name: 'site' }).click();
+  await expect(open.getByRole('heading', { name: 'Site search' })).toBeVisible();
+  await expect(open.getByRole('heading', { name: 'Checkout redesign' })).toHaveCount(0);
+  await expect(page.getByText(/1 open in site/)).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('combobox', { name: 'Project' })).toContainText('site');
+  await expect(page.getByRole('list', { name: 'Open Features' }).getByRole('heading', { name: 'Checkout redesign' })).toHaveCount(0);
+});
+
+test('the drawer hands a Task waiting for the person back to agents (ADR 0266)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockBoard(page, [...board(), task({ id: 'T-mine1', title: 'Pick the tax table', status: 'ready',
+    acceptance: ['The table is chosen'], assignees: ['user'], blocked: { reason: 'Which table?', by: { kind: 'agent', name: 'anvil' }, at: now } })]);
+  await page.goto('/agents/?task=T-mine1#board');
+  const drawer = page.getByRole('dialog', { name: /Pick the tax table/ });
+  await expect(drawer).toContainText('Ready for pickup takes you off it, clears the block, moves it to Ready');
+  await drawer.getByRole('button', { name: 'Ready for pickup' }).click();
+  expect(asked.some(a => a.method === 'POST' && a.path === '/api/tasks/T-mine1/pickup')).toBe(true);
+  await expect(page.getByText('T-mine1 is ready for pickup')).toBeVisible();
+  await expect(drawer.getByRole('button', { name: 'Ready for pickup' })).toHaveCount(0);
+});
+
+test('the Dispatcher strip offers the Shepherd role and Keep to this device, off by default (ADRs 0270-0272)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const changes: unknown[] = [];
+  const dispatch = { workspace: 'default', on: false, server: true, autonomy: 'ready', running: [], recent: [], roles: [] as string[],
+    refine: false, held: null, next: [], clients: [], devices: [], keep: false };
+  await page.route('**/api/tasks/dispatch**', route => {
+    if (route.request().method() === 'PUT') {
+      const body = JSON.parse(route.request().postData() ?? '{}');
+      changes.push(body);
+      dispatch.roles = body.roles ?? dispatch.roles;
+      dispatch.on = dispatch.roles.length > 0;
+      dispatch.keep = body.keep ?? dispatch.keep;
+    }
+    return route.fulfill({ json: dispatch });
+  });
+  await page.goto('/agents/#board');
+  const shepherd = page.getByRole('checkbox', { name: 'Shepherd' });
+  await expect(shepherd).not.toBeChecked();
+  await shepherd.click();
+  await expect.poll(() => changes.length).toBe(1);
+  expect(changes[0]).toMatchObject({ roles: ['shepherd'] });
+  // Keep to this device (ADR 0272): its own switch beside the roles.
+  const keep = page.getByRole('checkbox', { name: 'Keep to this device' });
+  await expect(keep).not.toBeChecked();
+  await keep.click();
+  await expect.poll(() => changes.length).toBe(2);
+  expect(changes[1]).toEqual({ keep: true });
+  await expect(keep).toBeChecked();
 });
 
 test('the Features tab is in the simple dashboard too and fits a phone', async ({ page }) => {

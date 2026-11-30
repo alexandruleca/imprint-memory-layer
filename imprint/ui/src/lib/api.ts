@@ -1223,7 +1223,29 @@ export type LiveActivity = {
   long: boolean;
   /** When it needs the person's answer (ADR 0246): by which rule, what it asks, its choices and where to answer. */
   rule?: "choice" | "permission" | "question"; question?: string | null; options?: string[]; hint?: string;
+  /** The prompt its client shows, which the dashboard can answer (ADR 0249). */
+  prompt?: AgentPrompt;
 };
+/** A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249). */
+export type AgentPrompt = {
+  id: string; tool: string; kind: "permission" | "question"; description: string | null; preview: string;
+  questions: { question: string; header: string; multi: boolean; options: { label: string; description: string }[] }[];
+  /** What "Allow always" adds, in words: Claude Code's own suggestions. */
+  suggestions: string[]; created_at: number; expires_at: number; answered?: boolean;
+  session?: string; cwd?: string | null;
+};
+export type PromptAnswer =
+  | { decision: "allow" | "allow_always" }
+  | { decision: "deny"; message?: string }
+  | { decision: "answer"; answers: { options: number[]; text?: string }[] };
+/** Claude Code's prompts waiting on this device. */
+export const getAgentPrompts = () => fetchAPI<{ prompts: AgentPrompt[] }>("/api/agents/prompts");
+/** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). 409 when another answer already won or the terminal answered first. */
+export function answerAgentPrompt(id: string, answer: PromptAnswer) {
+  return fetchAPI<{ state: "delivered" | "sent" }>(`/api/agents/prompts/${encodeURIComponent(id)}/answer`, {
+    method: "POST", body: JSON.stringify(answer),
+  });
+}
 export type LiveAction = { kind: LiveActivity["kind"]; label: string; detail: string; at: number | null; running: boolean };
 export type LiveTokens = {
   context: number; window: number | null; new_input: number; cached_input: number; output: number; thinking: number;
@@ -1242,6 +1264,8 @@ export type LiveAgent = {
   actions: LiveAction[]; tokens: LiveTokens | null; transcript: boolean; last_call_at: number | null;
   /** The person's last messages to it, oldest first (ADR 0245). */
   messages?: AgentMessage[];
+  /** Prompts its client shows, which the dashboard can answer (ADR 0249). */
+  prompts?: AgentPrompt[];
 };
 /** One of the person's messages to an agent session, and how far it got (ADR 0245). */
 export type AgentMessage = {
@@ -1286,10 +1310,13 @@ export function getLive() {
   return fetchAPI<LiveReport>("/api/agents/live");
 }
 
-export function getAgents({ limit = 50, before, client, q, project, agent }: {
+export function getAgents({ limit = 50, before, client, q, project, agent, substantial }: {
   limit?: number; before?: string; client?: string; q?: string; project?: string; agent?: string;
+  /** Leave out brief sessions that called nothing. */
+  substantial?: boolean;
 } = {}) {
   const qs = new URLSearchParams({ limit: String(limit) });
+  if (substantial) qs.set("substantial", "true");
   if (before) qs.set("before", before);
   if (client) qs.set("client", client);
   if (q) qs.set("q", q);
@@ -1321,6 +1348,8 @@ export type BoardTask = {
   id: string; title: string; description: string; project: string; status: TaskStatus; priority: TaskPriority;
   /** A Feature groups Tasks, and its status follows theirs (ADR 0242). */
   kind: "task" | "feature";
+  /** On a Feature: the person lets the Dispatcher work its Tasks (ADR 0258); an older API omits it. */
+  dispatch?: boolean;
   position: number | null; acceptance: string[]; tags: string[]; assignees: string[];
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
   /** The Tasks that wait on this one. */
@@ -1333,6 +1362,9 @@ export type BoardTask = {
   former_ids?: string[];
   /** On a Feature: its Done Tasks, and those In progress or in Review, out of all but the Cancelled ones. */
   progress?: { done: number; working?: number; total: number } | null;
+  /** In one Task's details: 0 the person's own work, 1 a Dispatched session's follow-up of it, 2 a follow-up of a
+   * follow-up, which waits for the person (ADR 0259); the Board's lists and an older API omit it. */
+  generation?: number;
 };
 /** How far a project or Feature is; `days_left` is null until 3 Tasks were finished in the last 14 days. */
 export type ProgressEntry = {
@@ -1362,22 +1394,32 @@ export type NewTask = { title: string; project: string; description?: string; st
 /** A Feature, how far it is, and its Tasks in the order they can be worked in. */
 export type FeatureEntry = { feature: BoardTask; summary: ProgressEntry; tasks: BoardTask[] };
 export type FeaturesData = { workspace: string; features: FeatureEntry[] };
-export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assignees" | "link" | "block" | "unblock" | "release";
+export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assignees" | "link" | "block" | "unblock" | "release" | "dispatch";
 /** Comments to the user from every workspace (each names its own), and the Tasks in Review on the workspace on show. */
 export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: string; title: string; workspace?: string })[]; review: BoardTask[] };
 
 /** One thing waiting for the person, with its reason (ADR 0241). */
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "dispatcher" | "answer";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
+  /** An agent's prompt the row answers (ADR 0249). */
+  prompt?: AgentPrompt;
+  /** Its Task's project; absent from an older API (ADR 0248). */
+  project?: string | null;
+  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270). */
+  links?: { label: string; url: string }[];
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 export function getNeedsYou() {
   return fetchAPI<NeedsYouList>("/api/tasks/needs-you");
 }
-/** Dismiss one row: a comment is read; another row hides until its Task changes. */
+/** Dismiss one row: a comment is read; another row hides until its reason starts again (ADR 0265). */
 export function dismissNeedsYou(row: Pick<NeedsYouRow, "id" | "workspace">) {
   return fetchAPI<{ dismissed: boolean }>("/api/tasks/needs-you/dismiss", { method: "POST", body: JSON.stringify({ id: row.id, workspace: row.workspace }) });
+}
+/** Dismiss several rows of one workspace in one call; answers how many were shown (ADR 0248). */
+export function dismissNeedsYouRows(ids: string[], workspace: string) {
+  return fetchAPI<{ dismissed: number }>("/api/tasks/needs-you/dismiss", { method: "POST", body: JSON.stringify({ ids, workspace }) });
 }
 
 /** The workspace's Board by status, filtered, with what every filter offers. */
@@ -1403,6 +1445,11 @@ export function createTask(task: NewTask) {
 export function changeTask(id: string, action: TaskAction, body: Record<string, unknown> = {}) {
   return fetchAPI<{ task: BoardTask }>(`/api/tasks/${encodeURIComponent(id)}/${action}`, { method: "POST", body: JSON.stringify(body) });
 }
+/** Ready for pickup (ADR 0266): hand the Task back to agents, clearing what waits for the person on it.
+ * Answers the Task and how many comments to the person it marked read. */
+export function readyForPickup(id: string) {
+  return fetchAPI<{ task: BoardTask; read: number }>(`/api/tasks/${encodeURIComponent(id)}/pickup`, { method: "POST" });
+}
 export function deleteTask(id: string) {
   return fetchAPI<{ id: string; deleted: boolean }>(`/api/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
@@ -1423,7 +1470,7 @@ export type DispatchRun = {
   ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "conflict" | null; detail: string | null;
 };
 /** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
-export type DispatchRole = "work" | "review" | "refine" | "deploy";
+export type DispatchRole = "work" | "review" | "refine" | "deploy" | "shepherd";
 /** This device's Dispatcher for the active workspace: the Board's strip. */
 export type DispatchStatus = {
   workspace: string; on: boolean; server: boolean; autonomy: Autonomy; running: DispatchRun[]; recent: DispatchRun[];
@@ -1441,10 +1488,21 @@ export type DispatchStatus = {
   /** The clients it can start here (ADR 0222): available ones with a version, the rest with the reason. */
   clients: { client: string; label: string; available: boolean; version: string | null; reason: string | null;
     allowed: boolean; default: boolean;
+    /** Whether the next unassigned Task at its place goes to it (ADR 0261); an older API omits it. */
+    next?: boolean;
     /** The WSL distribution it was found in, or null for this system. */
     where: string | null }[];
+  /** The client every unassigned Task goes to, or "" when they go to the clients in turn (ADR 0261); an older API omits it. */
+  default_client?: string;
+  /** Projects this device clones because a role has work there and it has no folder (ADR 0253); an older API omits it. */
+  setup?: { project: string; state: "cloning" | "failed" | "ready"; reason?: string; remote?: string; path?: string;
+    distro?: string | null; next_at?: number; at: number; imprint_clone?: boolean }[];
   /** Other paired devices whose Dispatcher is on for this workspace, with the roles each announced. */
-  devices: { device: string; name: string; on: boolean; roles?: string[]; at: number }[];
+  devices: { device: string; name: string; on: boolean; roles?: string[]; at: number; keep?: boolean }[];
+  /** Whether this device keeps to itself (ADR 0272); an older API omits it. */
+  keep?: boolean;
+  /** Paired devices, by id, that keep to themselves. */
+  keeping?: string[];
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */
 export function getDispatch(refresh = false) {
@@ -1452,7 +1510,7 @@ export function getDispatch(refresh = false) {
 }
 /** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), or the older
  * on/refine switches; the person's choice only. */
-export function setDispatch(change: { roles?: DispatchRole[]; on?: boolean; refine?: boolean }) {
+export function setDispatch(change: { roles?: DispatchRole[]; on?: boolean; refine?: boolean; keep?: boolean }) {
   return fetchAPI<DispatchStatus>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });
 }
 export function stopDispatched(id: string) {

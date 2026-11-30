@@ -1465,7 +1465,7 @@ def api_queue_history(limit: int = 25, before: str | None = None, bounds: str = 
 
 @app.get("/api/agents")
 def api_agents(limit: int = 50, before: str | None = None, client: str | None = None, q: str | None = None,
-               project: str | None = None, agent: str | None = None):
+               project: str | None = None, agent: str | None = None, substantial: bool = False):
     """The agents that used this Imprint's MCP server (ADR 0117): the
     connected sessions (``running``, first page only), one page of the
     others by last activity (``sessions``, ``next`` cursor for ``before``,
@@ -1474,10 +1474,12 @@ def api_agents(limit: int = 50, before: str | None = None, client: str | None = 
     (``clients``), and what the project and agent filters offer
     (``options``). Each session carries its project, the Tasks it claimed,
     a Dispatched run's outcome, its model and tokens, and its learned
-    conversation (ADR 0233)."""
+    conversation (ADR 0233). ``substantial`` leaves out brief sessions that
+    called nothing."""
     from . import agent_activity, agents_live
     try:
-        page = agent_activity.page_sessions(limit, before, client=client, query=q, project=project, agent=agent)
+        page = agent_activity.page_sessions(limit, before, client=client, query=q, project=project, agent=agent,
+                                            substantial=substantial)
     except ValueError:
         return JSONResponse({"error": "Invalid cursor"}, status_code=400)
     agents_live.history([*page["running"], *page["sessions"]])
@@ -1549,11 +1551,45 @@ def api_agent_conversation(session_id: str, after: int | None = None, before: in
     return {**part, "client": client, "messages": sent, "transcript": True}
 
 
+@app.get("/api/agents/prompts")
+def api_agent_prompts():
+    """Claude Code's permission prompts and questions waiting on this
+    device, which the dashboard can answer (ADR 0249)."""
+    from . import agents_live
+    return {"prompts": [{key: p.get(key) for key in (*agents_live.PROMPT_FIELDS, "session", "cwd")}
+                        for p in agents_live.prompts()]}
+
+
+@app.post("/api/agents/prompts/{prompt_id}/answer")
+async def api_agent_prompt_answer(prompt_id: str, request: Request):
+    """The person's answer to a pending prompt (ADR 0249): allow, allow
+    always (Claude Code's suggestion), deny with a reason, or a question's
+    options and typed answers. Its hook gives it to Claude Code; the reply
+    says whether the hook took this submission (``delivered``) or will on
+    its next look (``sent``); 409 when another answer already won or the
+    terminal answered first, even while this answer was being written."""
+    from . import config, permission_prompts
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    try:
+        result = await asyncio.to_thread(permission_prompts.answer, config.get_data_dir(), prompt_id, body)
+    except LookupError as error:
+        return JSONResponse({"error": str(error)}, status_code=409)
+    except ValueError as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    return result
+
+
 @app.get("/api/agents/waiting")
 def api_agents_waiting():
     """The agents on this device waiting for you, for the desktop app's orb
     and tray (ADR 0232): Live's rules, no model; with ``needs_you``, the
-    Needs-you rows beyond those agents, so the orb counts both (ADR 0241)."""
+    Needs-you entries beyond those agents, so the orb counts both (ADR 0241),
+    one per Task as the dashboard groups them (ADR 0248); with
+    ``needs_you_listed``, every entry the Needs-you tab shows, an asking
+    agent's too, so a count leads there whenever the tab holds something."""
     from . import agents_live, needs_you
     found = agents_live.waiting()
     try:
@@ -1561,7 +1597,8 @@ def api_agents_waiting():
     except (ValueError, LookupError, OSError) as error:  # the agents still count without the list
         print(f'[imprint] needs-you count failed: {error}', file=sys.stderr, flush=True)
         rows = []
-    return {**found, 'needs_you': len(needs_you.beyond(rows, (a['id'] for a in found['agents'])))}
+    return {**found, 'needs_you': needs_you.entries(needs_you.beyond(rows, (a['id'] for a in found['agents']))),
+            'needs_you_listed': needs_you.entries(rows)}
 
 
 @app.get("/api/agents/search-first")

@@ -197,8 +197,11 @@ function apiJSON(pathname, timeout = 800) {
 // waiting is told once; those already waiting when the app starts are not.
 const WAITING_POLL = 30000;
 let waitingAgents = [];
-// Rows of the dashboard's Needs-you list beyond those agents (ADR 0241): counted with them.
+// Entries of the dashboard's Needs-you list beyond those agents (ADR 0241): counted with them.
 let needsYou = 0;
+// Whether the Needs-you tab shows anything, an asking agent included, which
+// the count above leaves to the agents: the count then leads to that tab (ADR 0248).
+let needsYouListed = false;
 let waitingSeen = null;
 const waitingNotes = new Set();
 function waitingAgent(value) {
@@ -215,6 +218,8 @@ async function refreshWaiting() {
   if (!data || !Array.isArray(data.agents)) return;
   const agents = data.agents.slice(0, 50).map(waitingAgent).filter(Boolean);
   const rows = Number.isInteger(data.needs_you) && data.needs_you > 0 ? Math.min(data.needs_you, 999) : 0;
+  // An API before ADR 0248's fix has no listed count: the rows beyond the agents stand for it.
+  const listed = Number.isInteger(data.needs_you_listed) ? data.needs_you_listed > 0 : rows > 0;
   const keys = new Set(agents.map(agent => `${agent.id}@${agent.since}`));
   if (waitingSeen !== null) {
     const fresh = agents.filter(agent => !waitingSeen.has(`${agent.id}@${agent.since}`));
@@ -225,6 +230,7 @@ async function refreshWaiting() {
     || rows !== needsYou;
   waitingAgents = agents;
   needsYou = rows;
+  needsYouListed = listed || rows > 0;
   if (changed) { notifyLauncher(); notifyHalo(); refreshTray(true); }
 }
 function notifyWaiting(agent) {
@@ -932,13 +938,13 @@ function trayMenu(activity) {
   ]);
 }
 
-// On a Task, or on the Board, where the Needs-you list is, when rows of it
-// wait (ADR 0241); else on Live.
-function agentsURL(task, board = false) {
+// On a Task's drawer on the Board, or on the Needs-you tab when something
+// waits for the person (ADRs 0241, 0248); else on Live.
+function agentsURL(task, needsYou = false) {
   const url = new URL('/agents/', UI_ORIGIN);
   url.searchParams.set('window', 'agents');
   if (task) url.searchParams.set('task', task);
-  url.hash = task || board ? 'board' : 'live';
+  url.hash = task ? 'board' : needsYou ? 'needs-you' : 'live';
   return url.toString();
 }
 
@@ -947,9 +953,9 @@ function agentsURL(task, board = false) {
 function openAgents(task = null) {
   if (quitting || phase !== 'ready') return null;
   const target = typeof task === 'string' && TASK_ID.test(task) ? task : null;
-  const board = !target && needsYou > 0;  // the count leads to the list (ADR 0241)
+  const list = !target && needsYouListed;  // the count leads to the list (ADRs 0241, 0248)
   if (agentsWin && !agentsWin.isDestroyed()) {
-    if (target || board) agentsWin.loadURL(agentsURL(target, board)).catch(() => {});
+    if (target || list) agentsWin.loadURL(agentsURL(target, list)).catch(() => {});
     if (agentsWin.isMinimized()) agentsWin.restore();
     agentsWin.show();
     agentsWin.focus();
@@ -982,7 +988,7 @@ function openAgents(task = null) {
       if (externalURL(url)) shell.openExternal(url);
     }
   });
-  window.loadURL(agentsURL(target, board)).then(() => {
+  window.loadURL(agentsURL(target, list)).then(() => {
     if (!window.isDestroyed()) { window.show(); window.focus(); }
   }).catch(() => { if (!window.isDestroyed()) window.destroy(); });
   return window;

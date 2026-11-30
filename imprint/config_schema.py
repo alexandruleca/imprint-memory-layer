@@ -97,6 +97,7 @@ DISPATCH_LIMITS = {
     'dispatch.daily_limit': (0, 500),
     'dispatch.session_minutes': (5, 1440),
     'dispatch.failure_limit': (0, 100),
+    'dispatch.review_rounds': (1, 20),
 }
 
 
@@ -114,6 +115,10 @@ def dispatch_session_minutes(raw: Any) -> int:
 
 def dispatch_failure_limit(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.failure_limit'])
+
+
+def dispatch_review_rounds(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.review_rounds'])
 
 
 def research_tokens(raw):
@@ -445,6 +450,10 @@ SETTINGS: list[Setting] = [
             "Dispatched sessions the Dispatcher starts a day on this device (0 to 500)"),
     Setting("dispatch.failure_limit",       "IMPRINT_DISPATCH_FAILURE_LIMIT",       3,  dispatch_failure_limit,
             "Failed Dispatched sessions in a row after which the Dispatcher switches itself off; 0 never (up to 100)"),
+    Setting("dispatch.setup_projects",      "IMPRINT_DISPATCH_SETUP_PROJECTS",      True, bool,
+            "Clone the projects this device's Dispatcher has work for but no folder for"),
+    Setting("dispatch.review_rounds",       "IMPRINT_DISPATCH_REVIEW_ROUNDS",       4,  dispatch_review_rounds,
+            "Returned Dispatched reviews after which a Task goes to the person (1 to 20)"),
     Setting("dispatch.claude_code.command", "IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND", "", str,
             "Claude Code's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.codex.command",       "IMPRINT_DISPATCH_CODEX_COMMAND",       "", str,
@@ -452,7 +461,7 @@ SETTINGS: list[Setting] = [
     Setting("dispatch.cursor.command",      "IMPRINT_DISPATCH_CURSOR_COMMAND",      "", str,
             "Cursor CLI's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.default_client",      "IMPRINT_DISPATCH_DEFAULT_CLIENT",      "", str,
-            "The client Dispatched sessions use for a Task assigned to none; empty: the first allowed"),
+            "The client every Task assigned to none goes to; empty: the allowed clients in turn"),
     Setting("dispatch.excluded_clients",    "IMPRINT_DISPATCH_EXCLUDED_CLIENTS",    "", str,
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,

@@ -15,7 +15,7 @@ from pathlib import Path
 from .. import config
 
 # What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237).
-ROLES = ('work', 'review', 'refine', 'deploy')
+ROLES = ('work', 'review', 'refine', 'deploy', 'shepherd')  # Shepherd: ADRs 0270, 0271
 # The old single switch meant both of these (ADR 0220).
 SWITCH_ROLES = ('work', 'review')
 
@@ -64,7 +64,43 @@ def _connect() -> sqlite3.Connection:
             for role in SWITCH_ROLES:
                 conn.execute('INSERT INTO roles SELECT workspace, ?, enabled, changed_at FROM switches', (role,))
             conn.execute("INSERT INTO roles SELECT workspace, 'refine', enabled, changed_at FROM refine_switches")
+    conn.execute('CREATE TABLE IF NOT EXISTS rotation (workspace TEXT NOT NULL, place TEXT NOT NULL, last TEXT NOT NULL,'
+                 ' changed_at REAL NOT NULL, PRIMARY KEY (workspace, place))')
+    # The projects this device's Dispatcher cloned because it had no folder for them (ADR 0253).
+    conn.execute('CREATE TABLE IF NOT EXISTS clones (workspace TEXT NOT NULL, project TEXT NOT NULL, path TEXT NOT NULL,'
+                 ' distro TEXT, remote TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (workspace, project))')
     return conn
+
+
+def rotation_last(workspace: str, place: str) -> str | None:
+    """The client this device last started in ``workspace`` at ``place``
+    (this system: '', else a WSL distribution), where its Rotation goes on
+    from (ADR 0261); kept on this device only."""
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT last FROM rotation WHERE workspace = ? AND place = ?', (workspace, place)).fetchone()
+    return row['last'] if row else None
+
+
+def rotated(workspace: str, place: str, client: str) -> None:
+    """Record that this device started ``client`` in ``workspace`` at ``place``."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT INTO rotation (workspace, place, last, changed_at) VALUES (?, ?, ?, ?)'
+                     ' ON CONFLICT(workspace, place) DO UPDATE SET last = excluded.last, changed_at = excluded.changed_at',
+                     (workspace, place, client, time.time()))
+
+
+def add_clone(workspace: str, project: str, path: str, distro: str | None, remote: str) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT OR REPLACE INTO clones (workspace, project, path, distro, remote, created_at)'
+                     ' VALUES (?, ?, ?, ?, ?, ?)', (workspace, project, path, distro, remote, time.time()))
+
+
+def clones(workspace: str | None = None) -> list[dict]:
+    """The projects this device's Dispatcher set up (ADR 0253); Imprint never deletes them."""
+    with closing(_connect()) as conn:
+        rows = conn.execute('SELECT * FROM clones' + (' WHERE workspace = ?' if workspace else '') + ' ORDER BY project',
+                            (workspace,) if workspace else ()).fetchall()
+    return [dict(row) for row in rows]
 
 
 def roles(workspace: str) -> set[str]:

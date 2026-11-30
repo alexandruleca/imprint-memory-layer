@@ -28,12 +28,16 @@ import { TaskCard } from "./task-card";
 import { TaskSheet, useLinkedTask } from "./task-sheet";
 
 type Group = "none" | "project" | "feature";
-/** The viewer's filters and grouping, and the ended columns they unfolded. */
-type View = { filters: BoardFilters; group: Group; unfolded: TaskStatus[] };
+/** The viewer's filters and grouping, the ended columns they unfolded and the open ones they folded. */
+type View = { filters: BoardFilters; group: Group; unfolded: TaskStatus[]; folded: TaskStatus[] };
 const VIEW_KEY = "imprint.board.view";
-const EMPTY_VIEW: View = { filters: {}, group: "none", unfolded: [] };
+const EMPTY_VIEW: View = { filters: {}, group: "none", unfolded: [], folded: [] };
+/** Columns the viewer folds away: Backlog, which waits on planning, and the ended ones. */
+const FOLDABLE: TaskStatus[] = ["backlog", "done", "cancelled"];
 /** Ended columns start folded: they need the least attention and take the most room. */
-const FOLDABLE: TaskStatus[] = ["done", "cancelled"];
+const STARTS_FOLDED: TaskStatus[] = ["done", "cancelled"];
+const isFolded = (view: View, status: TaskStatus) => FOLDABLE.includes(status)
+  && (STARTS_FOLDED.includes(status) ? !view.unfolded.includes(status) : view.folded.includes(status));
 const AUTONOMY_LABELS: Record<Autonomy, string> = { ready: "Standalone Ready and Stale tasks", stale: "Only standalone Stale tasks", off: "Nothing" };
 const FILTER_NAMES: Record<string, string> = { project: "Project", feature: "Feature", tag: "Tag", priority: "Priority", assignee: "Assignee", holder: "Agent" };
 
@@ -74,10 +78,21 @@ function parseView(raw: string): View {
   try {
     const saved = JSON.parse(raw);
     if (saved && typeof saved === "object") {
-      return { filters: saved.filters ?? {}, group: saved.group ?? "none", unfolded: Array.isArray(saved.unfolded) ? saved.unfolded : [] };
+      return { filters: saved.filters ?? {}, group: saved.group ?? "none", unfolded: Array.isArray(saved.unfolded) ? saved.unfolded : [],
+        folded: Array.isArray(saved.folded) ? saved.folded : [] };
     }
   } catch { /* Nothing kept yet. */ }
   return EMPTY_VIEW;
+}
+
+/** Open the Needs-you tab, on one reason or all of them (ADR 0248). */
+function showNeedsYou(kind?: string) {
+  const url = new URL(window.location.href);
+  url.searchParams.delete("task");
+  if (kind) url.searchParams.set("needs", kind); else url.searchParams.delete("needs");
+  url.hash = "needs-you";
+  window.history.replaceState(null, "", url);
+  window.dispatchEvent(new HashChangeEvent("hashchange"));
 }
 
 /** Open the Board on one Feature's Tasks, keeping how the viewer groups it. */
@@ -131,8 +146,9 @@ export function BoardView() {
   const setFilter = (name: keyof BoardFilters, value: string) =>
     setView((v) => ({ ...v, filters: { ...v.filters, [name]: value || undefined } }));
   const clear = () => { setText(""); setAttention(null); setView((v) => ({ ...v, filters: {} })); };
-  const fold = (status: TaskStatus, open: boolean) => setView((v) => ({
-    ...v, unfolded: open ? [...new Set([...v.unfolded, status])] : v.unfolded.filter((s) => s !== status) }));
+  const fold = (status: TaskStatus, open: boolean) => setView((v) => STARTS_FOLDED.includes(status)
+    ? { ...v, unfolded: open ? [...new Set([...v.unfolded, status])] : v.unfolded.filter((s) => s !== status) }
+    : { ...v, folded: open ? v.folded.filter((s) => s !== status) : [...new Set([...v.folded, status])] });
 
   async function move(task: BoardTask, status: TaskStatus, position?: number) {
     if (!board.data || (task.status === status && position === undefined)) return;
@@ -209,7 +225,9 @@ export function BoardView() {
   return (
     <div className="space-y-4 pb-10">
       {nothingYet ? (
-        <div className="px-4 sm:px-8">
+        <div className="space-y-4 px-4 sm:px-8">
+          {/* What waits for the person can come from other workspaces or the Dispatcher, so it shows on an empty Board too. */}
+          <NeedsYou foldable onOpen={open} onSeeAll={showNeedsYou} />
           <Empty className="border border-border bg-card">
             <EmptyHeader>
               <EmptyMedia variant="icon"><ClipboardList aria-hidden /></EmptyMedia>
@@ -257,37 +275,45 @@ export function BoardView() {
               items={[{ value: "project", label: "Group by project" }, { value: "feature", label: "Group by Feature" }]} />
             <Button size="sm" className="ml-auto" onClick={() => setCreating(true)}><Plus aria-hidden /> New task</Button>
           </div>
-          {activeFilters.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5 px-4 sm:px-8" aria-label="Filters on">
-              {activeFilters.map(([name, value]) => (
-                <Badge key={name} variant="secondary" className="h-6 gap-1 pr-0.5 font-normal">
-                  {FILTER_NAMES[name]}: {name === "feature" ? featureName(value) : value === "user" ? "you" : value}
-                  <Button variant="ghost" size="icon-xs" className="size-5" aria-label={`Clear the ${FILTER_NAMES[name].toLowerCase()} filter`}
-                    onClick={() => setFilter(name as keyof BoardFilters, "")}><X aria-hidden /></Button>
-                </Badge>
-              ))}
-              <Button variant="link" size="sm" className="h-auto px-1 text-xs" onClick={clear}>Clear all</Button>
+          {/* The ways to narrow the columns, together: what needs the person or is stuck, then the filters on. */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 sm:px-8">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="What needs you" data-tour="board-attention">
+              {needs.length === 0 ? (
+                <span className="text-xs text-muted-foreground">Nothing waits for you, and nothing is stuck.</span>
+              ) : <>
+                <span className="text-xs text-muted-foreground">Show only</span>
+                {needs.map(({ key, count }) => (
+                  <Button key={key} size="xs" variant={attention === key ? "secondary" : "outline"} aria-pressed={attention === key}
+                    className={cn(ATTENTION[key].tone, attention === key && "ring-2 ring-ring/40")}
+                    onClick={() => setAttention(attention === key ? null : key)}>
+                    <span className="font-semibold tabular-nums">{count}</span> {ATTENTION[key].label}
+                  </Button>
+                ))}
+              </>}
+              {attention && <Button variant="link" size="sm" className="h-auto px-1 text-xs" onClick={() => setAttention(null)}>Show every task</Button>}
             </div>
-          )}
-          <div className="px-4 sm:px-8"><NeedsYou foldable onOpen={open} /></div>
-          <div className="flex flex-wrap items-center gap-1.5 px-4 sm:px-8" role="group" aria-label="What needs you" data-tour="board-attention">
-            {needs.length === 0 ? (
-              <span className="text-xs text-muted-foreground">Nothing waits for you, and nothing is stuck.</span>
-            ) : needs.map(({ key, count }) => (
-              <Button key={key} size="xs" variant={attention === key ? "secondary" : "outline"} aria-pressed={attention === key}
-                className={cn(ATTENTION[key].tone, attention === key && "ring-2 ring-ring/40")}
-                onClick={() => setAttention(attention === key ? null : key)}>
-                <span className="font-semibold tabular-nums">{count}</span> {ATTENTION[key].label}
-              </Button>
-            ))}
-            {attention && <Button variant="link" size="sm" className="h-auto px-1 text-xs" onClick={() => setAttention(null)}>Show every task</Button>}
+            {activeFilters.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 sm:border-l sm:border-border sm:pl-3" aria-label="Filters on">
+                {activeFilters.map(([name, value]) => (
+                  <Badge key={name} variant="secondary" className="h-6 gap-1 pr-0.5 font-normal">
+                    {FILTER_NAMES[name]}: {name === "feature" ? featureName(value) : value === "user" ? "you" : value}
+                    <Button variant="ghost" size="icon-xs" className="size-5" aria-label={`Clear the ${FILTER_NAMES[name].toLowerCase()} filter`}
+                      onClick={() => setFilter(name as keyof BoardFilters, "")}><X aria-hidden /></Button>
+                  </Badge>
+                ))}
+                <Button variant="link" size="sm" className="h-auto px-1 text-xs" onClick={clear}>Clear all</Button>
+              </div>
+            )}
           </div>
+          {/* The first few of what waits for the person; the whole list has its own tab (ADR 0248). */}
+          <div className="px-4 sm:px-8"><NeedsYou foldable onOpen={open} onSeeAll={showNeedsYou} /></div>
           <DispatcherStrip now={now} onOpen={open} />
-          <div className="flex snap-x gap-3 overflow-x-auto px-4 pb-2 sm:px-8" data-tour="board-columns">
+          {/* Each column scrolls on its own within the window's height, its header in view. */}
+          <div className="flex snap-x items-start gap-3 overflow-x-auto px-4 pb-2 sm:px-8" data-tour="board-columns">
             {TASK_STATUSES.map((status) => (
               <Column key={status} status={status} tasks={shownIn(status)} group={view.group} now={now} simple={simple}
                 showProject={view.group !== "project" && options.projects.length > 1}
-                folded={FOLDABLE.includes(status) && !view.unfolded.includes(status) && over !== status}
+                folded={isFolded(view, status) && over !== status}
                 onFold={(unfold) => fold(status, unfold)} dragging={dragging} over={over === status}
                 onOver={(on) => setOver(on ? status : null)} onDrop={(before) => drop(status, before)}
                 onOpen={open} onMove={(task, to) => void move(task, to)}
@@ -376,7 +402,7 @@ function Column({ status, tasks, group, now, simple, showProject, folded, onFold
   if (folded) {
     return (
       <section aria-label={`${STATUS_LABELS[status]}, ${tasks.length} tasks, folded`} {...target}
-        className="flex w-11 shrink-0 snap-start flex-col items-center gap-2 rounded-xl border border-border bg-muted/40 py-2">
+        className="flex max-h-[calc(100dvh-7rem)] min-h-64 w-11 shrink-0 snap-start flex-col items-center gap-2 self-stretch rounded-xl border border-border bg-muted/40 py-2">
         <Button variant="ghost" size="icon-sm" aria-label={`Show ${STATUS_LABELS[status]}, ${tasks.length} tasks`} onClick={() => onFold(true)}>
           <ChevronLeft aria-hidden />
         </Button>
@@ -387,9 +413,9 @@ function Column({ status, tasks, group, now, simple, showProject, folded, onFold
   }
   return (
     <section aria-label={`${STATUS_LABELS[status]}, ${tasks.length} tasks`} {...target}
-      className={cn("flex max-w-[22rem] min-w-[15rem] flex-1 shrink-0 snap-start flex-col rounded-xl border border-border bg-muted/40 transition-colors",
+      className={cn("flex max-h-[calc(100dvh-7rem)] max-w-[22rem] min-w-[15rem] flex-1 shrink-0 snap-start flex-col rounded-xl border border-border bg-muted/40 transition-colors",
         over && "border-primary/60 bg-primary/5")}>
-      <header className="px-3 pt-3 pb-2">
+      <header className="shrink-0 border-b border-border/60 px-3 pt-3 pb-2">
         <div className="flex items-center gap-2">
           <h2 className="text-sm font-semibold">{STATUS_LABELS[status]}</h2>
           <span className="text-xs text-muted-foreground tabular-nums">{tasks.length}</span>
@@ -401,7 +427,7 @@ function Column({ status, tasks, group, now, simple, showProject, folded, onFold
         </div>
         <p className="text-[11px] leading-snug text-muted-foreground">{STATUS_HINTS[status]}</p>
       </header>
-      <div className="flex min-h-24 flex-1 flex-col gap-2 px-2 pb-2">
+      <div className="flex min-h-24 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-2 pt-2 pb-2" data-column-body>
         {tasks.length === 0 && <p className="px-1 py-6 text-center text-xs text-muted-foreground">{over ? "Drop here" : "Nothing here"}</p>}
         {groups.map(({ key, tasks: list }) => (
           <div key={key || "all"} className="space-y-2">

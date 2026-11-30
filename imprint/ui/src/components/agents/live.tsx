@@ -2,8 +2,9 @@
 
 import { useId, useState } from "react";
 import {
-  Bot, BookOpen, Brain, Clock, Eye, FlaskConical, Globe, Hammer, Hourglass, KanbanSquare, Library, MessageCircleQuestion,
-  MessageSquare, MessagesSquare, Moon, PencilLine, RotateCw, Send, Split, Square, Terminal, type LucideIcon,
+  Bot, BookOpen, Brain, Clock, Eye, FlaskConical, Globe, Hammer, Hourglass, KanbanSquare, LayoutGrid, Library, List,
+  MessageCircleQuestion, MessageSquare, MessagesSquare, Moon, MoreHorizontal, PencilLine, RotateCw, Send, Split, Square,
+  Terminal, type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -14,6 +15,8 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -21,9 +24,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useNow } from "@/components/timestamp";
 import { getLive, sendAgentMessage, stopDispatched, type AgentMessage, type LiveAgent, type LiveReport, type LiveTokens } from "@/lib/api";
 import { useUiMode } from "@/lib/ui-mode";
+import { useStoredString } from "@/lib/use-stored";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { ConversationPanel } from "./conversation";
+import { PromptAnswer } from "./prompt-answer";
 import { clientName, folderName, messageState } from "./format";
 import { ago } from "./board/format";
 import { TaskLink } from "./board/links";
@@ -45,6 +50,30 @@ const STATE_ORDER: Record<LiveAgent["state"], number> = { needs_answer: 0, waiti
 const ROLE_LABELS: Record<NonNullable<LiveAgent["task"]>["role"], string> = {
   working: "Working on", reviewing: "Reviewing", "taking-over": "Taking over", refining: "Refining",
 };
+/** Last actions a card shows; the conversation holds the rest. */
+const ACTIONS_SHOWN = 3;
+/** What the summary's chips narrow Live to. */
+type LiveFilter = LiveAgent["state"] | "others";
+type LiveLayout = "cards" | "list";
+const LAYOUT_KEY = "imprint.live.layout";
+
+/** Cards or one row per agent, kept in this browser. */
+function useLayout(): [LiveLayout, (next: LiveLayout) => void] {
+  const [stored, store] = useStoredString(LAYOUT_KEY);
+  return [stored === "list" ? "list" : "cards", store];
+}
+
+/** Each client's rate-limit window as its agents last reported it: the account's, not one agent's. */
+function rateLimits(agents: LiveAgent[]): Map<string, NonNullable<LiveTokens["rate_limit"]>> {
+  const found = new Map<string, NonNullable<LiveTokens["rate_limit"]>>();
+  for (const agent of agents) {
+    const limit = agent.tokens?.rate_limit;
+    if (!limit) continue;
+    const known = found.get(agent.client);
+    if (!known || limit.used_percent > known.used_percent) found.set(agent.client, limit);
+  }
+  return found;
+}
 
 /** 1234 → "1.2k", 48_300_000 → "48.3M". */
 export function tokens(value: number): string {
@@ -105,6 +134,8 @@ export function LiveView() {
   const live = useCached<LiveReport>("agents-live", getLive, { refreshInterval: POLL_MS, persist: false });
   // The session whose conversation is open in the side panel (ADR 0244).
   const [talking, setTalking] = useState<string | null>(null);
+  const [filter, setFilter] = useState<LiveFilter | null>(null);
+  const [layout, setLayout] = useLayout();
   if (!live.data) {
     return (
       <div className="space-y-4 px-4 sm:px-8" aria-busy={!live.error}>
@@ -123,11 +154,15 @@ export function LiveView() {
   // A partial answer (an older server, a proxy) shows as nothing running rather than failing the page.
   const data: LiveReport = { ...live.data, agents: live.data.agents ?? [], others: live.data.others ?? [], today: live.data.today ?? [],
     counts: { working: 0, waiting: 0, idle: 0, others: 0, ...(live.data.counts as Partial<LiveReport["counts"]> | undefined) } };
-  const projects = [...new Set(data.agents.map((a) => a.project || ""))];
+  // A chip's filter whose count went to nothing lets go, so the page never shows an empty filter it cannot explain.
+  const counted = (key: LiveFilter) => key === "others" ? data.others.length : data.agents.filter((a) => a.state === key).length;
+  const shownFilter = filter && counted(filter) > 0 ? filter : null;
+  const agentsShown = shownFilter === "others" ? [] : shownFilter ? data.agents.filter((a) => a.state === shownFilter) : data.agents;
+  const projects = [...new Set(agentsShown.map((a) => a.project || ""))];
   const open = talking ? data.agents.find((a) => a.id === talking) ?? null : null;
   return (
     <div className="space-y-5 px-4 pb-10 sm:px-8">
-      <Summary data={data} simple={simple} />
+      <Summary data={data} simple={simple} filter={shownFilter} onFilter={setFilter} layout={layout} onLayout={setLayout} />
       {data.agents.length === 0 ? (
         <Empty className="border border-border bg-card">
           <EmptyHeader>
@@ -140,32 +175,37 @@ export function LiveView() {
           </EmptyHeader>
         </Empty>
       ) : projects.map((project) => {
-        const agents = data.agents.filter((a) => (a.project || "") === project)
+        const agents = agentsShown.filter((a) => (a.project || "") === project)
           .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.activity.since - a.activity.since);
         // Agents idle for over 30 minutes (a client left open) fold away, so those at work come first.
         const quiet = agents.filter((a) => quietFor(a, now));
         const active = agents.filter((a) => !quietFor(a, now));
-        const card = (agent: LiveAgent) => <AgentCard key={agent.id} agent={agent} now={now} simple={simple} onChanged={() => void live.refresh()}
-          onConversation={() => setTalking(agent.id)} />;
+        const card = (agent: LiveAgent) => layout === "list"
+          ? <AgentRow key={agent.id} agent={agent} now={now} onChanged={() => void live.refresh()} onConversation={() => setTalking(agent.id)} />
+          : <AgentCard key={agent.id} agent={agent} now={now} simple={simple} onChanged={() => void live.refresh()}
+            onConversation={() => setTalking(agent.id)} />;
+        const listClass = layout === "list"
+          ? "divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
+          : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
         return (
           <section key={project || "none"} aria-label={`${project || "No project"}, ${agents.length} ${agents.length === 1 ? "agent" : "agents"}`} className="space-y-2">
             <h2 className="flex items-baseline gap-2 text-sm font-semibold">
               {project || "No project"}
               <span className="text-xs font-normal text-muted-foreground tabular-nums">{agents.length}</span>
             </h2>
-            {active.length > 0 && <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{active.map(card)}</ul>}
+            {active.length > 0 && <ul className={listClass}>{active.map(card)}</ul>}
             {quiet.length > 0 && (
               <Collapsible>
                 <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" />}>
                   <Moon aria-hidden /> {quiet.length} idle for over 30 minutes
                 </CollapsibleTrigger>
-                <CollapsibleContent><ul className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{quiet.map(card)}</ul></CollapsibleContent>
+                <CollapsibleContent><ul className={cn("mt-2", listClass)}>{quiet.map(card)}</ul></CollapsibleContent>
               </Collapsible>
             )}
           </section>
         );
       })}
-      {data.others.length > 0 && <Others data={data} now={now} />}
+      {data.others.length > 0 && (!shownFilter || shownFilter === "others") && <Others data={data} now={now} />}
       <Sheet open={!!open} onOpenChange={(o) => { if (!o) setTalking(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
           {open && <ConversationPanel key={open.id} agent={open} now={now} />}
@@ -179,38 +219,65 @@ export function LiveView() {
   );
 }
 
-function Summary({ data, simple }: { data: LiveReport; simple: boolean }) {
-  const chips: { key: string; count: number; label: string; tone: string }[] = [
+function Summary({ data, simple, filter, onFilter, layout, onLayout }: {
+  data: LiveReport; simple: boolean; filter: LiveFilter | null; onFilter: (next: LiveFilter | null) => void;
+  layout: LiveLayout; onLayout: (next: LiveLayout) => void;
+}) {
+  const chips: { key: LiveFilter; count: number; label: string; tone: string }[] = [
     { key: "needs_answer", count: data.counts.needs_answer ?? 0, label: "need your answer", tone: "text-rose-700 dark:text-rose-300" },
     { key: "waiting", count: data.counts.waiting, label: "waiting for you", tone: "text-amber-700 dark:text-amber-300" },
     { key: "working", count: data.counts.working, label: "working", tone: "text-emerald-700 dark:text-emerald-300" },
     { key: "idle", count: data.counts.idle, label: "idle", tone: "text-muted-foreground" },
     { key: "others", count: data.counts.others, label: "on other devices", tone: "text-muted-foreground" },
   ];
+  // Rate limits belong to the account, so they show once per client here, not on every card.
+  const limits = rateLimits(data.agents);
+  const clients = [...new Set([...data.today.map((t) => t.client), ...limits.keys()])];
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-2" role="group" aria-label="Agents right now" data-tour="live-summary">
+      {/* Each count shows only those agents; a count of nothing is left out. */}
       <div className="flex flex-wrap gap-1.5">
-        {chips.map((c) => (
-          <span key={c.key} className={cn("rounded-md border border-border bg-card px-2 py-1 text-xs", c.tone, !c.count && "opacity-60")}>
+        {chips.filter((c) => c.count > 0).map((c) => (
+          <Button key={c.key} variant={filter === c.key ? "secondary" : "outline"} size="xs" aria-pressed={filter === c.key}
+            className={cn("font-normal", c.tone, filter === c.key && "ring-2 ring-ring/40")} onClick={() => onFilter(filter === c.key ? null : c.key)}>
             <span className="font-semibold tabular-nums">{c.count}</span> {c.label}
-          </span>
+          </Button>
         ))}
+        {filter && <Button variant="link" size="sm" className="h-auto px-1 text-xs" onClick={() => onFilter(null)}>Show every agent</Button>}
       </div>
-      {!simple && data.today.length > 0 && (
-        <p className="text-xs text-muted-foreground sm:ml-auto" aria-label="Tokens today on this device">
-          Today:{" "}
-          {data.today.map((t, i) => {
-            const given = t.new_input + t.cached_input;
-            return (
-              <span key={t.client}>
-                {i > 0 && " · "}
-                {clientName(t.client)} <span className="font-medium text-foreground/80 tabular-nums">{tokens(given + t.output)}</span>
-                {given > 0 && <span className="tabular-nums"> ({Math.round((100 * t.cached_input) / given)}% cached)</span>}
-              </span>
-            );
-          })}
-        </p>
-      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:ml-auto">
+        {!simple && (data.today.length > 0 || limits.size > 0) && (
+          <p className="text-xs text-muted-foreground" aria-label="Tokens today on this device">
+            Today:{" "}
+            {clients.map((client, i) => {
+              const t = data.today.find((d) => d.client === client);
+              const given = t ? t.new_input + t.cached_input : 0;
+              const limit = limits.get(client);
+              return (
+                <span key={client}>
+                  {i > 0 && " · "}
+                  {clientName(client)}
+                  {t && <> <span className="font-medium text-foreground/80 tabular-nums">{tokens(given + t.output)}</span></>}
+                  {t && given > 0 && <span className="tabular-nums"> ({Math.round((100 * t.cached_input) / given)}% cached)</span>}
+                  {limit && (
+                    <span className={cn("tabular-nums", limit.used_percent >= 85 && "text-amber-700 dark:text-amber-300")}
+                      title={limit.resets_at ? `Resets ${new Date(limit.resets_at * 1000).toLocaleString()}` : undefined}>
+                      {", "}{Math.round(limit.used_percent)}% of the {windowName(limit.window_minutes)} used
+                    </span>
+                  )}
+                </span>
+              );
+            })}
+          </p>
+        )}
+        {data.agents.length > 0 && (
+          <ToggleGroup aria-label="Show agents as" size="sm" spacing={0} variant="outline" value={[layout]}
+            onValueChange={(v: string[]) => v[0] && onLayout(v[0] as LiveLayout)}>
+            <ToggleGroupItem value="cards" aria-label="Cards" title="Cards"><LayoutGrid aria-hidden /></ToggleGroupItem>
+            <ToggleGroupItem value="list" aria-label="List" title="One row per agent"><List aria-hidden /></ToggleGroupItem>
+          </ToggleGroup>
+        )}
+      </div>
     </div>
   );
 }
@@ -252,7 +319,7 @@ function AgentCard({ agent, now, simple, onChanged, onConversation }: {
               {agent.state === "idle" ? ` ${lasting(seconds - agent.activity.since)}` : ` · ${lasting(seconds - agent.activity.since)}`}
             </span>
           </p>
-          {agent.state === "needs_answer" ? <NeedsAnswer activity={agent.activity} /> : <>
+          {agent.state === "needs_answer" ? <NeedsAnswer activity={agent.activity} onAnswered={onChanged} /> : <>
             {agent.activity.detail && <p className="truncate font-mono text-xs text-muted-foreground" title={agent.activity.detail}>{agent.activity.detail}</p>}
             {agent.activity.long && <p className="text-xs text-amber-800 dark:text-amber-200">No result for a while: it may be waiting for your approval.</p>}
           </>}
@@ -284,7 +351,7 @@ function AgentCard({ agent, now, simple, onChanged, onConversation }: {
 
       {agent.actions.length > 0 && (
         <ol className="grid gap-0.5 text-xs text-muted-foreground" aria-label="Last actions">
-          {agent.actions.map((action, i) => {
+          {agent.actions.slice(0, ACTIONS_SHOWN).map((action, i) => {
             const ActionIcon = ACTIVITY_ICONS[action.kind] ?? Bot;
             return (
               <li key={i} className="flex min-w-0 items-center gap-1.5">
@@ -301,13 +368,13 @@ function AgentCard({ agent, now, simple, onChanged, onConversation }: {
         <p className="text-xs text-muted-foreground">Its transcript is not found yet, so only its Imprint calls show.</p>
       )}
 
-      <div className="mt-auto flex flex-wrap items-center gap-1 border-t border-border pt-2">
-        {agent.task && <Button variant="ghost" size="xs" onClick={() => openTask(agent.task!.id)}><KanbanSquare aria-hidden /> Open Task</Button>}
-        <Button variant="ghost" size="xs" onClick={() => openHistory(agent.id)}><Clock aria-hidden /> History</Button>
-        <Button variant="ghost" size="xs" onClick={onConversation}><MessagesSquare aria-hidden /> Conversation</Button>
+      {/* One row: talking to it first, the rest in its menu, Stop apart. */}
+      <div className="mt-auto flex items-center gap-1 border-t border-border pt-2">
         <Button variant="ghost" size="xs" onClick={() => setMessaging((m) => !m)} aria-expanded={messaging}>
           <MessageSquare aria-hidden /> Message
         </Button>
+        <Button variant="ghost" size="xs" onClick={onConversation}><MessagesSquare aria-hidden /> Conversation</Button>
+        <MoreActions agent={agent} />
         {agent.dispatched && (
           <Button variant="ghost" size="xs" className="ml-auto text-destructive hover:text-destructive" onClick={() => setStopping(true)}>
             <Square aria-hidden /> Stop
@@ -318,32 +385,143 @@ function AgentCard({ agent, now, simple, onChanged, onConversation }: {
       {messaging && (
         <MessageForm agent={agent} onSent={() => { setMessaging(false); onChanged(); }} onCancel={() => setMessaging(false)} />
       )}
-      {agent.dispatched && (
-        <AlertDialog open={stopping} onOpenChange={setStopping}>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Stop {name}?</AlertDialogTitle>
-              <AlertDialogDescription>
-                The Dispatcher stops this session and keeps its worktree{agent.task ? `; ${agent.task.id} goes back to the Board` : ""}.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Keep it running</AlertDialogCancel>
-              <AlertDialogAction variant="destructive" onClick={async () => {
-                setStopping(false);
-                try { await stopDispatched(agent.dispatched!.run); toast.success(`Stopping ${name}`); onChanged(); }
-                catch (e) { toast.error("Not stopped", { description: e instanceof Error ? e.message : String(e) }); }
-              }}>Stop</AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      )}
+      {agent.dispatched && <StopDialog agent={agent} name={name} open={stopping} onOpenChange={setStopping} onChanged={onChanged} />}
     </li>
   );
 }
 
-/** What an agent asks the person, and where to answer (ADR 0246). */
-function NeedsAnswer({ activity }: { activity: LiveAgent["activity"] }) {
+/** The rest of an agent's actions: its Task on the Board and its session in History. */
+function MoreActions({ agent }: { agent: LiveAgent }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={`More for ${agent.name || clientName(agent.client)}`} />}>
+        <MoreHorizontal aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-44">
+        {agent.task && <DropdownMenuItem onClick={() => openTask(agent.task!.id)}><KanbanSquare aria-hidden /> Open Task</DropdownMenuItem>}
+        <DropdownMenuItem onClick={() => openHistory(agent.id)}><Clock aria-hidden /> History</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** One agent in a row: for many agents at once. Its question, its message form and its Stop stay with it. */
+function AgentRow({ agent, now, onChanged, onConversation }: {
+  agent: LiveAgent; now: Date; onChanged: () => void; onConversation: () => void;
+}) {
+  const seconds = now.getTime() / 1000;
+  const Icon = ACTIVITY_ICONS[agent.activity.kind] ?? Bot;
+  const name = agent.name || clientName(agent.client);
+  const dim = quietFor(agent, now);
+  const [messaging, setMessaging] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const figures = agent.tokens;
+  const share = figures?.window ? Math.min(1, figures.context / figures.window) : null;
+  return (
+    <li data-agent={agent.id} aria-label={`${name}, ${agent.activity.label}`}
+      className={cn("grid gap-x-4 gap-y-1.5 px-3.5 py-2.5 text-sm transition-opacity md:grid-cols-[minmax(9rem,1fr)_minmax(12rem,1.6fr)_minmax(12rem,1.6fr)_7rem_6.5rem] md:items-center",
+        agent.state === "needs_answer" && "bg-rose-500/5", agent.state === "waiting" && "bg-amber-500/5", dim && "opacity-60")}>
+      <div className="flex min-w-0 items-center gap-2">
+        <span className={cn("size-2 shrink-0 rounded-full", STATE_TONE[agent.state], agent.state === "working" && "animate-pulse")} aria-hidden />
+        <div className="min-w-0">
+          <p className="truncate font-semibold">{name}</p>
+          <p className="truncate text-xs text-muted-foreground" title={agent.directory ?? undefined}>
+            {agent.name ? clientName(agent.client) : folderName(agent.directory)}{agent.model ? ` · ${agent.model}` : ""}
+          </p>
+        </div>
+      </div>
+      <div className="flex min-w-0 items-start gap-1.5">
+        <Icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <div className="min-w-0">
+          <p className="truncate">
+            <span className="font-medium">{agent.activity.label}</span>
+            <span className="text-muted-foreground"> · {lasting(seconds - agent.activity.since)}</span>
+          </p>
+          {agent.state === "needs_answer"
+            ? <p className="line-clamp-2 text-xs break-words text-rose-800 dark:text-rose-200">{agent.activity.question || agent.activity.hint || "It waits for your answer in its terminal."}</p>
+            : agent.activity.detail && <p className="truncate font-mono text-xs text-muted-foreground" title={agent.activity.detail}>{agent.activity.detail}</p>}
+        </div>
+      </div>
+      <div className="min-w-0 text-xs">
+        {agent.task ? (
+          <p className="flex min-w-0 items-center gap-1.5">
+            <span className={cn("shrink-0 text-muted-foreground", agent.task.role === "reviewing" && "text-sky-700 dark:text-sky-300")}>{ROLE_LABELS[agent.task.role]}</span>
+            <TaskLink id={agent.task.id} onOpen={openTask} className="shrink-0" />
+            <span className="min-w-0 truncate text-sm" title={agent.task.title}>{agent.task.title}</span>
+          </p>
+        ) : <p className="text-muted-foreground">No Task on the Board.</p>}
+      </div>
+      <div className="text-xs text-muted-foreground tabular-nums" title={figures ? `Context ${tokens(figures.context)}${figures.window ? ` of ${tokens(figures.window)}` : ""}` : undefined}>
+        {figures ? (
+          <>
+            <span>{share !== null ? `${Math.round(share * 100)}% context` : `${tokens(figures.context)} context`}</span>
+            {share !== null && (
+              <div role="meter" aria-label="Context in use" aria-valuemin={0} aria-valuemax={figures.window ?? 0} aria-valuenow={figures.context}
+                className="mt-1 h-1 overflow-hidden rounded-full bg-muted">
+                <div className={cn("h-full rounded-full", share > 0.85 ? "bg-amber-500" : "bg-primary")} style={{ width: `${share * 100}%` }} />
+              </div>
+            )}
+          </>
+        ) : <span title="Running for"><Clock className="mr-0.5 inline size-3" aria-hidden />{lasting(seconds - agent.started_at)}</span>}
+      </div>
+      <div className="flex items-center gap-0.5 md:justify-end">
+        <Button variant="ghost" size="icon-xs" aria-label="Message" title="Message" aria-expanded={messaging} onClick={() => setMessaging((m) => !m)}>
+          <MessageSquare aria-hidden />
+        </Button>
+        <Button variant="ghost" size="icon-xs" aria-label="Conversation" title="Conversation" onClick={onConversation}><MessagesSquare aria-hidden /></Button>
+        <MoreActions agent={agent} />
+        {agent.dispatched && (
+          <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive" aria-label="Stop" title="Stop" onClick={() => setStopping(true)}>
+            <Square aria-hidden />
+          </Button>
+        )}
+      </div>
+      {/* Its client's prompt, answered under the row (ADR 0249). */}
+      {agent.state === "needs_answer" && agent.activity.prompt && (
+        <div className="md:col-span-5">
+          <PromptAnswer key={agent.activity.prompt.id} prompt={agent.activity.prompt} onAnswered={onChanged} />
+        </div>
+      )}
+      {messaging && (
+        <div className="md:col-span-5">
+          <MessageForm agent={agent} onSent={() => { setMessaging(false); onChanged(); }} onCancel={() => setMessaging(false)} />
+        </div>
+      )}
+      {agent.dispatched && <StopDialog agent={agent} name={name} open={stopping} onOpenChange={setStopping} onChanged={onChanged} />}
+    </li>
+  );
+}
+
+/** Ask before stopping a Dispatched session. */
+function StopDialog({ agent, name, open, onOpenChange, onChanged }: {
+  agent: LiveAgent; name: string; open: boolean; onOpenChange: (open: boolean) => void; onChanged: () => void;
+}) {
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Stop {name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            The Dispatcher stops this session and keeps its worktree{agent.task ? `; ${agent.task.id} goes back to the Board` : ""}.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep it running</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={async () => {
+            onOpenChange(false);
+            try { await stopDispatched(agent.dispatched!.run); toast.success(`Stopping ${name}`); onChanged(); }
+            catch (e) { toast.error("Not stopped", { description: e instanceof Error ? e.message : String(e) }); }
+          }}>Stop</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** What an agent asks the person, and where to answer (ADR 0246); a prompt
+ * its client shows is answered right here (ADR 0249). */
+function NeedsAnswer({ activity, onAnswered }: { activity: LiveAgent["activity"]; onAnswered: () => void }) {
+  if (activity.prompt) return <PromptAnswer key={activity.prompt.id} prompt={activity.prompt} onAnswered={onAnswered} className="mt-1" />;
   return (
     <div className="grid gap-1" data-testid="needs-answer">
       {activity.question && <p className="text-sm break-words whitespace-pre-wrap">{activity.question}</p>}
@@ -374,15 +552,13 @@ function TokenFigures({ figures }: { figures: LiveTokens }) {
           <div className={cn("h-full rounded-full", share > 0.85 ? "bg-amber-500" : "bg-primary")} style={{ width: `${share * 100}%` }} />
         </div>
       )}
-      <p className="tabular-nums">
-        In {tokens(figures.new_input)} new · {tokens(figures.cached_input)} cached
-        {figures.cache_share !== null && ` (${Math.round(figures.cache_share * 100)}%)`} · Out {tokens(figures.output)}
-        {figures.thinking > 0 && ` (${tokens(figures.thinking)} thinking)`}
-        {figures.partial && <span title="The transcript is large; only its recent part was read"> · recent part</span>}
+      {/* One line; the split and the thinking share in its tooltip. The rate limit is the account's: in the summary. */}
+      <p className="truncate tabular-nums" title={`In ${tokens(figures.new_input)} new and ${tokens(figures.cached_input)} cached · Out ${tokens(figures.output)}`
+        + `${figures.thinking > 0 ? ` (${tokens(figures.thinking)} thinking)` : ""}${figures.partial ? " · from the transcript's recent part" : ""}`}>
+        {tokens(figures.new_input + figures.cached_input)} in
+        {figures.cache_share !== null && ` · ${Math.round(figures.cache_share * 100)}% cached`} · {tokens(figures.output)} out
+        {figures.partial && " · recent part"}
       </p>
-      {figures.rate_limit && (
-        <p className="tabular-nums">Rate limit: {Math.round(figures.rate_limit.used_percent)}% of the {windowName(figures.rate_limit.window_minutes)} used</p>
-      )}
     </div>
   );
 }

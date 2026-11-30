@@ -52,6 +52,14 @@ func SessionStartCommand(bp Paths) string       { return command(bp, "session-st
 func PostSearchSentinelCommand(bp Paths) string { return command(bp, "post-search") }
 func PreReadGateCommand(bp Paths) string        { return command(bp, "pre-read") }
 
+// PermissionRequestCommand offers Claude Code's permission prompts and
+// questions to the dashboard and waits beside the terminal's dialog for the
+// person's answer (ADR 0249). PermissionRequestTimeout is Claude Code's
+// limit for it, a minute beyond the hook's own wait.
+func PermissionRequestCommand(bp Paths) string { return command(bp, "permission-request") }
+
+const PermissionRequestTimeout = 3660
+
 // Cursor's hooks (ADR 0236). Outside Windows each is byte for byte the
 // command Claude Code gets for the same action, so Cursor, which also runs
 // Claude Code's hooks, drops Claude Code's copy as a duplicate. The hook

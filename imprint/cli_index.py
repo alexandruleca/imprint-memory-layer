@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from imprint import tagger, vectorstore as vs
 from imprint import data_files, extractors
 from imprint.progress import Task
+from imprint.git_marker import is_repository_marker
 from imprint.long_paths import os_path
 from imprint.source_state import (allowed_source, secret_name, fingerprint, stamp_records, unchanged, missing_sources,
                                   extraction_profile, no_text_reason, known_no_text, remember_no_text)
@@ -233,10 +234,12 @@ def summarize_file(content: str, rel_path: str, max_len: int = 1500) -> str:
 
 
 def _in_git_repository(dir_path: str) -> bool:
-    """Whether dir_path or a folder above it holds a .git entry (a directory,
-    or the file of a worktree or submodule), found without running git."""
+    """Whether dir_path or a folder above it holds a .git entry git may take
+    for a repository's (a worktree's or submodule's file, or a directory
+    holding HEAD; ADR 0263). Found without running git, so a missing git
+    cannot make a repository look like a plain folder (ADR 0107)."""
     path = os.path.abspath(dir_path)
-    while not os.path.lexists(os_path(os.path.join(path, ".git"))):
+    while not is_repository_marker(os_path(os.path.join(path, ".git"))):
         parent = os.path.dirname(path)
         if parent == path:
             return False
@@ -249,7 +252,9 @@ def _git_tracked_files(dir_path: str) -> set[str] | None:
     paths relative to dir_path. Returns None if dir_path isn't in a git repo,
     so callers fall back to the hardcoded filters. Inside one, a listing git
     cannot give raises: a walk without the repository's ignore rules would
-    index its build output and caches (ADR 0107).
+    index its build output and caches (ADR 0107). When git, looking up from
+    dir_path, finds no repository, the .git entry above was not one: None,
+    as outside any repository (ADR 0263).
 
     This defers .gitignore / .git/info/exclude / global excludesFile handling
     to git itself — no in-repo gitignore reimplementation. A repository in a
@@ -261,16 +266,21 @@ def _git_tracked_files(dir_path: str) -> set[str] | None:
     if not _in_git_repository(dir_path):
         return None
     ls_files = ["ls-files", "--cached", "--others", "--exclude-standard", "-z"]
-    command, options = ["git", "-C", dir_path, *ls_files], {}
+    # git's messages untranslated, so its answer that there is no repository
+    # can be recognised; -z output is the same in every locale.
+    command, options = ["git", "-C", dir_path, *ls_files], {"env": {**os.environ, "LC_ALL": "C"}}
     if sys.platform == "win32":
         # Output is captured; the windowless desktop service must not open
         # a console for it (ADR 0026).
         options["creationflags"] = subprocess.CREATE_NO_WINDOW
         if located := windows_to_linux(dir_path):
             distribution, linux_path = located
-            command = ["wsl.exe", "-d", distribution, "--exec", "git", "-C", linux_path, *ls_files]
+            # The distribution does not get Windows' environment: env sets
+            # the locale there.
+            command = ["wsl.exe", "-d", distribution, "--exec", "env", "LC_ALL=C",
+                       "git", "-C", linux_path, *ls_files]
             # wsl.exe's own errors in UTF-8 rather than UTF-16.
-            options["env"] = {**os.environ, "WSL_UTF8": "1"}
+            options["env"]["WSL_UTF8"] = "1"
     try:
         proc = subprocess.run(command, capture_output=True, timeout=30, check=False, **options)
     except FileNotFoundError:
@@ -280,6 +290,11 @@ def _git_tracked_files(dir_path: str) -> set[str] | None:
         raise OSError(f"git did not list the files of {dir_path} within 30 seconds") from None
     if proc.returncode != 0:
         detail = proc.stderr.decode("utf-8", "replace").strip()
+        # "(or any of the parent directories)", or "(or any parent up to mount
+        # point …)": git searched upward and found no repository. A broken
+        # worktree link ("not a git repository: <path>") still raises.
+        if "fatal: not a git repository (or any " in detail:
+            return None
         raise OSError(f"git could not list the files of {dir_path}: {detail}")
     # Names as the filesystem layer decodes them, not in the locale's
     # encoding (cp1252 on Windows cannot decode every UTF-8 path git prints).

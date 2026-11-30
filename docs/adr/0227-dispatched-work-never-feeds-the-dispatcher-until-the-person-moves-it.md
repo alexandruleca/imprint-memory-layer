@@ -3,9 +3,10 @@ title: ADR 0227 — Dispatched work never feeds the Dispatcher until the person 
 description: The Dispatcher neither works on nor reviews a Task that a Dispatched session created, or took out of Backlog by any path, until the person moves that Task; a Task a review sends back, or one claimed and released back to Backlog, was not fed.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-28
 - Amends: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) — its "Its own Tasks": which Tasks dispatched work has fed, and that the guard covers reviews as well as work
+- Amended by: [ADR 0259](0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md) — its guard: only work fed by a session that works on a follow-up (Generation 2) waits for the person, and a Dispatched session may create a Ready Task while it works on the person's
 - Related: [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) (reviews), [ADR 0208](0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) (statuses and moves), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (claims and releases)
 
 ## Context

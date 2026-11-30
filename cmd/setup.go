@@ -1096,6 +1096,8 @@ func setupShellAlias(name, targetPath string) {
 //   - PreToolUse(Read|Grep|Glob): until the session has searched Imprint,
 //     remind the model once to prefer mcp__imprint__search; never refuse the
 //     read (ADR 0142)
+//   - PermissionRequest: offer each permission prompt and question to the
+//     dashboard beside the terminal's dialog (ADR 0249)
 func setupHooks(settingsPath string, bp backendPaths) {
 	writeClaudeCodeHooks(settingsPath, bp, runtime.GOOS != "windows" || gitBashFound())
 }
@@ -1118,6 +1120,7 @@ func claudeCodeHooks(hp hooks.Paths, promptHook bool) []hookSpec {
 		{"SessionStart", "startup|resume", hooks.SessionStartCommand(hp), 10, false},
 		{"PostToolUse", "mcp__imprint__search", hooks.PostSearchSentinelCommand(hp), 10, true},
 		{"PreToolUse", "Read|Grep|Glob", hooks.PreReadGateCommand(hp), 10, false},
+		{"PermissionRequest", "", hooks.PermissionRequestCommand(hp), hooks.PermissionRequestTimeout, false},
 	}
 	if promptHook {
 		specs = append(specs, hookSpec{"UserPromptSubmit", "", hooks.PromptNoticesCommand(hp), 5, false},

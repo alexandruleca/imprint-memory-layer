@@ -418,6 +418,14 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many Dispatched sessions may fail in a row (end without reaching Review, crash, or run past their time limit) before the Dispatcher switches itself off on this device and tells you in a comment. Sessions you stop do not count. 3 by default; 0 never switches it off.",
         "example": "1: to look at the very first failure before anything else runs.",
     },
+    "dispatch.setup_projects": {
+        "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Imprint never deletes a clone. On by default.",
+        "example": "false: to keep this device to the projects you set up yourself.",
+    },
+    "dispatch.review_rounds": {
+        "help": "How many times Dispatched reviews may send a Task back to Ready, counted on every paired device, before the Dispatcher hands the Task to you (ADR 0255). A reviewer that finds an earlier round's finding still unfixed hands it to you sooner. 4 by default.",
+        "example": "2: to see a Task after its second failed review.",
+    },
     "dispatch.codex.command": {
         "help": "The Codex binary the Dispatcher starts for Dispatched sessions, when codex is neither on the PATH of the system the project lives on nor bundled with the ChatGPT/Codex VS Code extension. Empty by default.",
         "example": "/opt/codex/bin/codex: when Codex is installed outside PATH.",
@@ -427,8 +435,8 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/home/me/.local/bin/cursor-agent: when Cursor CLI is installed outside PATH.",
     },
     "dispatch.default_client": {
-        "help": "The client a Dispatched session uses for a Task that is not assigned to a client: claude-code, codex or cursor. Empty by default, which picks the first available client you allow: Claude Code, then Codex, then Cursor CLI. A Task assigned to a client always goes to that client, or waits when it is not available here.",
-        "example": "codex: to have Codex work unassigned Tasks, and Claude Code review them.",
+        "help": "Empty by default: Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead. A Task assigned to a client always goes to that client, or waits when it is not available here.",
+        "example": "codex: to have Codex work every unassigned Task, and the other clients review it.",
     },
     "dispatch.deploy_branches": {
         "help": "Deploy, a role of the Dispatcher you tick per device, merges each Task a Dispatched review passed into the branch its work started from and pushes it (ADR 0239). It never pushes to the remote's default branch, usually main, unless that branch is listed here. Empty by default: deploy pushes to working branches such as dev only.",

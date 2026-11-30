@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import {
-  ArrowLeft, Ban, Circle, GitBranch, Link2, Pencil, Plus, RotateCcw, Send, Trash2, Unlock, UserMinus, X,
+  ArrowLeft, Ban, Circle, Forward, GitBranch, Link2, Pencil, Plus, RotateCcw, Send, Trash2, Unlock, UserMinus, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Markdown } from "@/components/markdown";
@@ -22,7 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  TASK_STATUSES, changeTask, deleteTask, getProgress, getTask, getTaskInbox, markTaskCommentsRead, type BoardOptions, type BoardTask, type RelatedTask, type TaskAction,
+  TASK_STATUSES, changeTask, deleteTask, getProgress, getTask, getTaskInbox, markTaskCommentsRead, readyForPickup, type BoardOptions, type BoardTask, type RelatedTask, type TaskAction,
   type TaskDetails, type TaskEvent, type TaskPriority, type TaskStatus,
 } from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
@@ -86,6 +86,21 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
     } catch (e) {
       toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
       return false;
+    }
+  }
+
+  /** Ready for pickup (ADR 0266): back to agents, with what it waits on the person for cleared. */
+  async function pickup() {
+    try {
+      const { task } = await readyForPickup(taskId);
+      if (details.data) details.mutate({ ...details.data, task });
+      void details.refresh();
+      onChanged();
+      toast.success(`${task.id} is ready for pickup`, {
+        description: task.status === "review" ? "It stays in Review for an agent to review." : "Agents can take it again.",
+      });
+    } catch (e) {
+      toast.error("Not handed back", { description: e instanceof Error ? e.message : String(e) });
     }
   }
 
@@ -171,7 +186,11 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
         {feature && task.tasks.length > 0 && <FeatureProgress task={task} />}
         <HolderPanel task={task} now={now} simple={simple} onRelease={() => act("release", {}, "Claim released")}
           onBack={() => act("move", { status: task.acceptance.length ? "ready" : "backlog" }, task.acceptance.length ? "Back in Ready" : "Back in Backlog")} />
+        <GenerationPanel task={task} />
         <BlockedPanel task={task} refs={refs} onBlock={(reason) => act("block", { reason })} onUnblock={() => act("unblock")} />
+        {!feature && !ended && (!task.holder || task.stale) && (task.assignees.includes("user") || !!task.blocked || task.stale) && (
+          <PickupPanel task={task} onPickup={() => void pickup()} />
+        )}
 
         <RelatedTasks task={task} related={related} known={known} onOpen={onOpenTask}
           onAddBlocker={(id) => act("link", { add_blockers: [id] }, `Waits on ${id}`)}
@@ -379,6 +398,50 @@ function HolderPanel({ task, now, simple, onRelease, onBack }: {
       )}
       {task.stalling && <span className="basis-full text-xs text-amber-800 dark:text-amber-200">Stalling: no progress for a while. The agent has been told; its claim is released if this goes on.</span>}
       <Button variant="outline" size="xs" className="ml-auto" onClick={onRelease}><UserMinus aria-hidden /> Release</Button>
+    </div>
+  );
+}
+
+/** How far the Task is from your own work, when a Dispatched session made or moved it (ADR 0259). */
+function GenerationPanel({ task }: { task: BoardTask }) {
+  const generation = task.generation ?? 0;
+  if (generation <= 0) return null;
+  if (generation >= 2) {
+    return (
+      <Alert data-testid="task-generation" className="border-amber-500/40 bg-amber-500/10">
+        <AlertTitle>Generation {generation}: waits for you</AlertTitle>
+        <AlertDescription>
+          A Dispatched session working on a follow-up made or moved it, so no Dispatcher takes it. Move or edit it to let
+          them; it is then your own work.
+        </AlertDescription>
+      </Alert>
+    );
+  }
+  return (
+    <p data-testid="task-generation" className="rounded-lg border border-border p-3 text-xs text-muted-foreground">
+      <span className="font-medium text-foreground">Generation {generation}</span>: a follow-up a Dispatched session made or
+      moved while working on your Task. The Dispatcher works it; what its sessions make waits for you.
+    </p>
+  );
+}
+
+/** The person's one step to hand a Task back to agents (ADR 0266), and what it does. */
+function PickupPanel({ task, onPickup }: { task: BoardTask; onPickup: () => void }) {
+  const review = task.status === "review";
+  const missing = !review && task.acceptance.length === 0;
+  const steps = [
+    task.assignees.includes("user") && "takes you off it",
+    task.blocked && "clears the block",
+    task.stale && "releases the stale claim",
+    review ? "leaves it in Review for an agent to review" : "moves it to Ready",
+  ].filter(Boolean).join(", ");
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+      <p className="min-w-0 flex-1">
+        {missing ? "Add acceptance criteria to hand it back to agents: an agent takes only Ready tasks."
+          : <>Ready for pickup {steps}, and marks its comments to you read. The Dispatcher counts its failures and reviews from zero again.</>}
+      </p>
+      <Button variant="outline" size="sm" disabled={missing} onClick={onPickup}><Forward aria-hidden /> Ready for pickup</Button>
     </div>
   );
 }

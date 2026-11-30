@@ -134,6 +134,11 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 			} else if strings.Contains(string(encoded), "UserPromptSubmit") {
 				t.Fatalf("%s got Claude Code's prompt hook", target)
 			}
+			// Claude Code's permission prompts reach the Windows dashboard through the launcher (ADR 0249).
+			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-wsl' hook permission-request") != want ||
+				strings.Contains(string(encoded), "PermissionRequest") != (want == 1) {
+				t.Fatalf("%s permission hook: %s", target, encoded)
+			}
 			if err := removeWSLProfile(p, target, local); err != nil {
 				t.Fatal(err)
 			}
@@ -161,7 +166,7 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 		// Claude Code's conversation, so the Windows server holds claims as it (ADR 0210).
 		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\"",
 		// Claude Code's inbox reaches the Windows server, which relays messages to it (ADR 0245).
-		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN\""} {
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED\""} {
 		if !strings.Contains(script, part) {
 			t.Fatalf("missing %s", part)
 		}
@@ -448,6 +453,10 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 	entry := servers["imprint"].(map[string]any)
 	if entry["command"] != launcher || !slices.Equal(entry["args"].([]any), []any{"mcp"}) || servers["other"] == nil || data["keep"] != true {
 		t.Fatalf("mcp.json = %v", data)
+	}
+	// It forwards the session's workspace pin and run marker as the native entry does (ADR 0264).
+	if env, _ := json.Marshal(entry["env"]); string(env) != `{"IMPRINT_DISPATCH_RUN":"${env:IMPRINT_DISPATCH_RUN}","IMPRINT_WORKSPACE":"${env:IMPRINT_WORKSPACE}"}` {
+		t.Fatalf("mcp.json env = %s", env)
 	}
 	if !strings.HasPrefix(first[2], "#!/bin/sh\n"+wslBridgeMarker+" (imprint-wsl).\n") || !strings.Contains(first[2], shellQuote(wslBridge(project))) {
 		t.Fatalf("launcher = %s", first[2])

@@ -3,9 +3,10 @@ title: ADR 0240 — The person's comments reach a working agent after its next t
 description: One registry of notices, written per conversation and printed by a sourced shell hook after every tool call as well as on every prompt, brings the person's comments to the agent holding the Task mid-turn; claims and Dispatched prompts carry the comments a new holder has not read, and the built-in skills rank them above the agent's plan.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-28
 - Amends: [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) — its "Delivery" and "The prompt hook": a notice also after each tool call, from one registry, refreshed within seconds of a poke
+- Amended by: [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) — its notice registry gains a `msg:` source, and Claude Code's cross-session inbox, which it rejected for comments, carries the person's messages first
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (Dispatched sessions), [ADR 0213](0213-built-in-skills-ship-with-each-release-and-a-fork-replaces-them.md) (built-in skills), [ADR 0236](0236-cursor-gets-imprints-hooks-wherever-it-runs-and-one-hook-answers-each-event.md) (Cursor runs Claude Code's hooks)
 
 ## Context

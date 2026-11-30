@@ -6,7 +6,7 @@ import json
 import re
 import time
 
-from . import sessions
+from . import actors, sessions
 from .actors import _who
 from .store import _events, _reading, _uid, _writing
 from .view import _View, _order, _view
@@ -86,7 +86,147 @@ def dispatching(workspace: str | None = None) -> list[dict]:
     return sorted(found, key=lambda d: d['name'].lower())
 
 
+# A device that keeps to itself: it takes only Tasks made on it, and others leave those alone (ADR 0272).
+KEEP = 'keep:'
+
+
+def set_keep_to_device(on: bool, workspace: str | None = None) -> bool:
+    """Switch this device's keeping to itself on or off for the workspace,
+    as a setting paired devices receive (ADR 0272)."""
+    if not isinstance(on, bool):
+        raise ValueError('on is true or false')
+    with _writing(workspace) as conn:
+        conn.execute('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
+                     'ON CONFLICT (key) DO UPDATE SET value = excluded.value, '
+                     'updated_at = MAX(excluded.updated_at, updated_at + 0.001)',
+                     (f'{KEEP}{actors._device()}', 'on' if on else 'off', time.time()))
+    return on
+
+
+def keeping(workspace: str | None = None) -> set[str]:
+    """The devices, by id, that keep to themselves in the workspace."""
+    with _reading(workspace) as conn:
+        rows = conn.execute("SELECT key FROM settings WHERE key LIKE ? AND value = 'on'",
+                            (f'{KEEP}%',)).fetchall() if conn else []
+    return {row['key'][len(KEEP):] for row in rows}
+
+
+def kept_away(state: dict, kept: set[str], here: str | None = None) -> bool:
+    """Whether this device must leave ``state`` alone unasked (ADR 0272):
+    it keeps to itself and the Task was made on another device, or the
+    device the Task was made on keeps to itself."""
+    here = here or actors._device()
+    origin = (state.get('created_by') or {}).get('device')
+    if here in kept:
+        return origin != here
+    return bool(origin) and origin in kept and origin != here
+
+
+# Where a project's repository can be cloned from, as a device that has it reported (ADR 0253).
+PROJECT_SOURCE = 'project:'
+_BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,199}')
+_HOST = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9.-]{0,252}[A-Za-z0-9])?')
+
+
+def clean_remote(url) -> str | None:
+    """A git remote URL as the Board may carry it, or None (ADR 0253):
+    ``https://`` and ``http://`` without a user name or password, query or
+    fragment; ``ssh://`` and ``user@host:path`` with the user ssh logs in
+    as and no password. A local path, ``file://`` or a URL without a host
+    is never carried, so a record cannot make a device read its own disk."""
+    from urllib.parse import urlsplit, urlunsplit
+    if not isinstance(url, str) or not url.strip() or len(url) > 1000 or any(c.isspace() for c in url.strip()):
+        return None
+    url = url.strip()
+    scheme = url.split('://', 1)[0].lower() if '://' in url else ''
+    if scheme in ('https', 'http', 'ssh'):
+        try:
+            parts = urlsplit(url)
+            host, port = parts.hostname, parts.port
+        except ValueError:
+            return None
+        if not host or not _HOST.fullmatch(host) or not parts.path.strip('/'):
+            return None
+        user = parts.username if scheme == 'ssh' and parts.username and '@' not in parts.username else None
+        netloc = (f'{user}@' if user else '') + host + (f':{port}' if port else '')
+        return urlunsplit((scheme, netloc, parts.path, '', ''))
+    scp = re.fullmatch(r'(?:([A-Za-z0-9._-]+)@)?([^:/\\@]+):(?!//)([^\\]+)', url)
+    if scp and not scheme and len(scp.group(2)) > 1 and _HOST.fullmatch(scp.group(2)) \
+            and not scp.group(3).startswith(('-', ':')):
+        return url
+    return None
+
+
+def clean_branch(branch) -> str | None:
+    """A branch name as the Board may carry it, or None."""
+    if not isinstance(branch, str) or not _BRANCH.fullmatch(branch) or '..' in branch or branch.endswith(('.lock', '/')):
+        return None
+    return branch
+
+
+def _project_base(branch) -> str | None:
+    """A branch a project's new work may start from: never a Task's own
+    (``task/…``), as a paired device on an earlier release may still record
+    (ADR 0268)."""
+    branch = clean_branch(branch)
+    return None if not branch or branch.startswith('task/') else branch
+
+
+def record_project_source(project: str, remote: str, base: str, workspace: str | None = None) -> bool:
+    """Record, for paired devices that lack ``project``, the remote its
+    repository is cloned from and the branch its work starts from (ADR
+    0253); newest wins. False when either cannot be carried or nothing
+    changed."""
+    remote, base = clean_remote(remote), _project_base(base)
+    if not remote or not base or not isinstance(project, str) or not project.strip() or len(project) > 256:
+        return False
+    value = json.dumps({'remote': remote, 'base': base})
+    key = f'{PROJECT_SOURCE}{project}'
+    with _writing(workspace) as conn:
+        held = conn.execute('SELECT value FROM settings WHERE key = ?', (key,)).fetchone()
+        if held and held['value'] == value:
+            return False
+        conn.execute('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
+                     'ON CONFLICT (key) DO UPDATE SET value = excluded.value, '
+                     'updated_at = MAX(excluded.updated_at, updated_at + 0.001)', (key, value, time.time()))
+    return True
+
+
+def project_source(project: str, workspace: str | None = None) -> dict | None:
+    """``{'remote', 'base', 'at'}``: where ``project`` is cloned from, as the
+    last device that had it reported, or None."""
+    with _reading(workspace) as conn:
+        row = conn.execute('SELECT value, updated_at FROM settings WHERE key = ?',
+                           (f'{PROJECT_SOURCE}{project}',)).fetchone() if conn else None
+    if not row:
+        return None
+    try:
+        value = json.loads(row['value'])
+        remote, base = clean_remote(value.get('remote')), _project_base(value.get('base'))
+    except (ValueError, AttributeError):
+        return None
+    return {'remote': remote, 'base': base, 'at': float(row['updated_at'])} if remote and base else None
+
+
 DISPATCH_SESSION = 'dispatch:'
+
+
+def _dispatched_claims(conn) -> dict[str, str]:
+    """Each Dispatched session's Board session, with the Task (by uid) it
+    was started for, its first claim: the Dispatcher's own claims
+    (``dispatch:<run>``) and every claim that took one of them over with
+    its token."""
+    rows = conn.execute("SELECT id, task, session, data FROM events WHERE kind = 'claimed' ORDER BY hlc, id").fetchall() \
+        if conn else []
+    tokens, sessions = {}, {}
+    for row in rows:
+        data = json.loads(row['data'])
+        session = row['session'] or ''
+        replaced = data.get('replaces')
+        if session.startswith(DISPATCH_SESSION) or (replaced in tokens and data.get('token_hash') == tokens[replaced]):
+            tokens[row['id']] = data.get('token_hash')
+            sessions.setdefault(session, row['task'])
+    return sessions
 
 
 def dispatched_sessions(workspace: str | None = None) -> set[str]:
@@ -95,17 +235,7 @@ def dispatched_sessions(workspace: str | None = None) -> set[str]:
     and every claim that took one of them over with its token. A takeover
     of a Stale claim without the token is another agent's, not one."""
     with _reading(workspace) as conn:
-        rows = conn.execute("SELECT id, session, data FROM events WHERE kind = 'claimed' ORDER BY hlc, id").fetchall() \
-            if conn else []
-    tokens, sessions = {}, set()
-    for row in rows:
-        data = json.loads(row['data'])
-        session = row['session'] or ''
-        replaced = data.get('replaces')
-        if session.startswith(DISPATCH_SESSION) or (replaced in tokens and data.get('token_hash') == tokens[replaced]):
-            tokens[row['id']] = data.get('token_hash')
-            sessions.add(session)
-    return sessions
+        return set(_dispatched_claims(conn))
 
 
 def _for_agent(assignees: list[str], client: str | None, device: str | None) -> bool:
@@ -136,23 +266,38 @@ def _standalone(view: _View, state: dict) -> bool:
     return state['uid'] not in view.features and state['feature'] not in view.by_uid
 
 
+def _dispatched_feature(view: _View, state: dict) -> bool:
+    """A Task of a Feature the person lets the Dispatcher work (ADR 0258)."""
+    feature = view.by_uid.get(state['feature']) if state['feature'] else None
+    return bool(feature and feature.get('dispatch') is True and feature['status'] != 'cancelled')
+
+
 def takeable(*, projects=None, client: str | None = None, device: str | None = None,
-             workspace: str | None = None) -> list[dict]:
+             workspace: str | None = None, features: bool = False, check_base: bool = True) -> list[dict]:
     """Every Task an agent of ``client`` on ``device`` may take unasked, in
     the Board's order (highest priority, then position, then oldest):
     standalone, Ready or Stale as the workspace's autonomy allows, open to a
     claim and for that agent. ``projects`` limits it to those projects; the
     Dispatcher looks across every project with a folder on its device
-    (ADR 0220)."""
+    (ADR 0220). ``features``, for the Dispatcher alone, adds the Tasks of
+    the Features the person lets it work (ADR 0258). The Dispatcher can
+    defer the local base check to its fresh fetch at launch (ADR 0254)."""
     mode = autonomy(workspace)
     if mode == 'off':
         return []
     with _reading(workspace) as conn:
         view = _view(conn)
+    kept, here = keeping(workspace), actors._device()
     found = [s for s in view.by_uid.values()
-             if (projects is None or s['project'] in projects) and _standalone(view, s)
-             and _for_agent(s['assignees'], client, device) and _takeable(view, s, ready=mode == 'ready')]
-    return [view.public(s) for s in sorted(found, key=_order)]
+             if (projects is None or s['project'] in projects)
+             and (_standalone(view, s) or (features and _dispatched_feature(view, s)))
+             and _for_agent(s['assignees'], client, device) and _takeable(view, s, ready=mode == 'ready')
+             and not kept_away(s, kept, here)]
+    shown = [view.public(s) for s in sorted(found, key=_order)]
+    if not check_base:
+        return shown
+    from ..dispatch.guards import unlanded_blockers
+    return [s for s in shown if not unlanded_blockers(s, workspace)]
 
 
 def next_task(*, project: str, client: str | None = None, device: str | None = None,
@@ -174,7 +319,9 @@ def frontier(feature: str, workspace: str | None = None) -> list[dict]:
         view = _view(conn)
     found = [s for s in view.by_uid.values()
              if s['feature'] == uid and 'user' not in s['assignees'] and _takeable(view, s, ready=True)]
-    return [view.public(s) for s in sorted(found, key=_order)]
+    from ..dispatch.guards import unlanded_blockers
+    shown = [view.public(s) for s in sorted(found, key=_order)]
+    return [s for s in shown if not unlanded_blockers(s, workspace)]
 
 
 def _conversation(holder: dict | None) -> str | None:

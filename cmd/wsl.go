@@ -16,6 +16,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/hunter/imprint/internal/configfile"
+	"github.com/hunter/imprint/internal/hooks"
 	"github.com/hunter/imprint/internal/instructions"
 	"github.com/hunter/imprint/internal/jsonutil"
 	"github.com/hunter/imprint/internal/output"
@@ -305,8 +306,10 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 		"python=$(wslpath -u " + shellQuote(bp.VenvPython) + ")\n" +
 		"mounts=$(" + wslDriveMounts + ")\n" +
 		// Claude Code's inbox, so the Windows server can relay the person's
-		// messages to the session through this distribution (ADR 0245).
-		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN\"\n" +
+		// messages to the session through this distribution (ADR 0245); and
+		// how the session runs, so print mode keeps its permission prompts to
+		// itself (ADR 0249).
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED\"\n" +
 		"exec \"$python\" " + shellQuote(wslBridge(bp.ProjectDir)) +
 		" --cli " + shellQuote(cli) + " --data-dir " + shellQuote(bp.DataDir) + " --distribution " + shellQuote(p.Distribution) +
 		" --cwd \"$PWD\" --mounts \"$mounts\" --client-session \"${CLAUDE_CODE_SESSION_ID:-}\"" +
@@ -457,7 +460,8 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 			hooks: path.Join(dir, "settings.json"), permission: true, prompt: path.Join(dir, "imprint-prompt"), hookSet: append(lifecycle,
 				wslHook{"PreCompact", "", "pre-compact", 90, false},
 				wslHook{"PostToolUse", "mcp__imprint__search", "post-search", 10, true},
-				wslHook{"PreToolUse", "Read|Grep|Glob", "pre-read", 10, false})}
+				wslHook{"PreToolUse", "Read|Grep|Glob", "pre-read", 10, false},
+				wslHook{"PermissionRequest", "", "permission-request", hooks.PermissionRequestTimeout, false})}
 	case "codex":
 		return wslLayout{registry: path.Join(dir, "config.toml"), rootKey: "mcp_servers", toml: true, spec: stdio,
 			rules: path.Join(dir, "AGENTS.md"), rule: instructions.CodexRule, hooks: path.Join(dir, "hooks.json"), hookSet: lifecycle}
@@ -471,8 +475,11 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 		// Cursor CLI runs inside the distribution and reads the profile's
 		// MCP servers, user rules and hooks; the Windows app's agent is wired
 		// by Imprint's Windows Cursor setup (ADRs 0052, 0235). Its hooks are
-		// the ones Windows Cursor gets, through the launcher (ADR 0236).
-		return wslLayout{registry: path.Join(dir, "mcp.json"), rootKey: "mcpServers", spec: stdio, idle: p.CursorCLI == "",
+		// the ones Windows Cursor gets, through the launcher (ADR 0236). Its
+		// entry forwards the session's IMPRINT_* variables as the native one
+		// does (ADR 0264).
+		cursor := map[string]any{"command": launcher, "args": []any{"mcp"}, "env": cursorSessionEnv()}
+		return wslLayout{registry: path.Join(dir, "mcp.json"), rootKey: "mcpServers", spec: cursor, idle: p.CursorCLI == "",
 			rules: path.Join(dir, "rules", "imprint.mdc"), rule: instructions.CursorRule, ownRules: true,
 			hooks: path.Join(dir, "hooks.json"), cursorHooks: true, hookSet: []wslHook{
 				{"sessionStart", "", "session-start", 0, false},
