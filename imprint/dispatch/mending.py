@@ -23,6 +23,10 @@ from . import clients, folders, guards, store, symptoms
 ROLE = 'mend'
 MEND_MARK = 'Dispatched to mend'
 DEFAULT_DAILY = 6
+# Attempts outlive a symptom's brief absence (a claim clears the pass-over; status
+# polls and later passes must not forget the mending). Facts in the key already
+# change when the cause does; age alone retires the row.
+ATTEMPT_MAX_AGE = 7 * 24 * 3600
 
 # Last-message diagnosis line the skill asks for (device symptoms have no Task).
 _DIAGNOSIS = __import__('re').compile(
@@ -148,18 +152,25 @@ def forget_attempt(symptom: dict | str) -> None:
         conn.execute('DELETE FROM mend_attempts WHERE symptom_id = ?', (key,))
 
 
-def prune_attempts(current: list[dict] | set[str]) -> None:
-    """Forget attempts whose kind+subject+facts are no longer present."""
-    if not current:
-        keys: set[str] = set()
-    else:
-        sample = next(iter(current))
-        keys = {attempt_key(s) for s in current} if isinstance(sample, dict) else set(current)  # type: ignore[arg-type]
+def expire_attempts(workspace: str | None = None, *, now: float | None = None,
+                    max_age: float = ATTEMPT_MAX_AGE) -> int:
+    """Forget attempts older than ``max_age`` (default 7 days).
+
+    Scoped to ``workspace`` when given, so one workspace's pass never deletes
+    another's attempts. Absence of the symptom is not a reason to prune: a
+    mending's own claim clears the pass-over, and status polls call ``due``
+    while facts are briefly gone.
+    """
+    cutoff = (now if now is not None else time.time()) - max_age
     with closing(store._connect()) as conn, conn:
         _ensure_tables(conn)
-        for row in conn.execute('SELECT symptom_id FROM mend_attempts').fetchall():
-            if row['symptom_id'] not in keys:
-                conn.execute('DELETE FROM mend_attempts WHERE symptom_id = ?', (row['symptom_id'],))
+        if workspace is None:
+            cur = conn.execute('DELETE FROM mend_attempts WHERE at < ?', (cutoff,))
+        else:
+            cur = conn.execute(
+                'DELETE FROM mend_attempts WHERE workspace = ? AND at < ?',
+                (workspace, cutoff))
+        return cur.rowcount
 
 
 def add_log(*, workspace: str, symptom: dict | None, diagnosis: str, run_id: str | None = None,
@@ -228,18 +239,25 @@ def project_for(symptom: dict, workspace: str) -> dict | None:
 def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     """Symptoms due for a mending in ``workspace`` now, each with role and client.
 
-    Skips symptoms already mended while their id (facts) is unchanged, and
-    ones whose project has no folder here. Device symptoms stay on this device.
+    Skips symptoms already mended while their facts are unchanged, Tasks that
+    already have an unfinished Dispatched session on this device, and ones
+    whose project has no folder here. Device symptoms stay on this device.
     """
     if ROLE not in store.roles(workspace):
         return []
     found = symptoms.compute(workspace, ci=symptoms.CACHED)
-    prune_attempts(found)
+    expire_attempts(workspace)
+    # Same set as loop._under_way: one session a Task, so a mending is not
+    # refused (and remembered) for a Task a landing/work/review run still holds.
+    busy = {run['task'] for run in store.unfinished() if run['workspace'] == workspace}
     here = current()
     device_id = here.get('id')
     lined = []
     for symptom in found:
         if already_mended(symptom):
+            continue
+        task_id = symptom.get('task')
+        if task_id and task_id in busy:
             continue
         # Device-local symptoms (failures, switch-off) only on this device.
         if symptom.get('device') and symptom['device'] != device_id and not symptom.get('task'):
@@ -248,9 +266,9 @@ def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
         if not folder:
             continue
         state = None
-        if symptom.get('task'):
+        if task_id:
             try:
-                state = tasks.get(symptom['task'], workspace=workspace)
+                state = tasks.get(task_id, workspace=workspace)
             except LookupError:
                 continue
         place = folder.get('distro')

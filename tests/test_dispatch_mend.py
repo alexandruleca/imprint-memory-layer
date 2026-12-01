@@ -1,4 +1,4 @@
-"""Mend role: starts a mending that diagnoses a symptom (Mend 2 / ADR 0302)."""
+"""Mend role: starts a mending that diagnoses a symptom (Mend 2 / ADR 0305)."""
 
 import io
 import json
@@ -277,14 +277,36 @@ class RunTests(LoopCase):
         self.assertNotIn('Not logged in', log[0]['diagnosis'])
 
     def test_attempt_survives_claim_clearing_the_pass_over(self):
+        # Work on so a mid-mending pass rechecks candidates and forgets the pass-over.
+        store.set_roles('default', {'mend', 'work'})
         symptom = self._symptom()
-        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+        other = {
+            'kind': symptoms.PASS_OVER, 'id': 'symptom:pass_over:work2:T-other:1',
+            'facts': 'waiting elsewhere', 'since': time.time() - 40 * 60,
+            'task': 'T-other', 'title': 'Other', 'workspace': 'work2', 'project': 'shop',
+        }
+        mending.remember_attempt(other, 'other-ws')
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), \
+             patch.object(mending.folders, 'resolve', return_value=self.folder), \
              patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
-             patch.object(loop.folders, 'resolve', return_value=self.folder):
+             patch.object(loop.folders, 'resolve', return_value=self.folder), \
+             patch.object(self.dispatcher, '_start', return_value=loop._PASSED):
             run = self.dispatcher.dispatch()
             self.assertIsNotNone(run)
+            self.assertEqual(run['role'], 'mend')
+            # While the mending holds the Task, another pass forgets the pass-over.
+            self.assertIsNone(self.dispatcher.dispatch())
+            self.assertEqual(loop.pass_overs('default'), [])
+            self.dispatcher.sessions[run['id']].stop('was stopped because the test ended')
             self.settle()
-        self.assertEqual(store.get(run['id'])['outcome'], 'mended')
+        # After the mending, a status-like due() / dispatch must not prune the attempt.
+        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder), \
+             patch.object(self.dispatcher, '_start', return_value=loop._PASSED):
+            self.assertIsNone(self.dispatcher.dispatch())
+        self.assertTrue(mending.already_mended(symptom))
+        self.assertTrue(mending.already_mended(other))  # other workspace untouched
         # Work would pass the Task over again with a new since; same facts must not remend.
         self.dispatcher._remember_pass_over(
             'default', {'id': self.task, 'role': 'work', 'project': 'shop'},
@@ -302,6 +324,56 @@ class RunTests(LoopCase):
         self.assertTrue(found)
         self.assertNotEqual(found[0]['id'], symptom['id'])
         self.assertTrue(mending.already_mended(found[0]))
+
+    def test_failed_start_is_remembered_once(self):
+        symptom = self._symptom()
+        with patch.object(dispatched.worktrees, 'scratch',
+                          side_effect=FileExistsError('leftover .refine is not a worktree')), \
+             patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder), \
+             redirect_stderr(io.StringIO()):
+            first = self.dispatcher.dispatch()
+            self.assertIsNone(first)
+            self.assertTrue(mending.already_mended(symptom))
+            failed = [r for r in store.recent(20) if r['role'] == 'mend']
+            self.assertEqual(len(failed), 1)
+            self.assertEqual(failed[0]['outcome'], 'failed')
+            # Same facts: no second claim / failed run on the next pass.
+            self.assertIsNone(self.dispatcher.dispatch())
+            self.assertEqual(len([r for r in store.recent(20) if r['role'] == 'mend']), 1)
+
+    def test_due_skips_a_task_already_under_way(self):
+        store.set_roles('default', {'mend'})
+        self._symptom()
+        store.add({'id': 'land1', 'workspace': 'default', 'task': self.task, 'title': 't',
+                   'project': 'shop', 'client': 'claude-code', 'role': 'landing',
+                   'started_at': time.time(), 'ended_at': None, 'outcome': None, 'pid': 99})
+        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(mending.clients, 'for_task', return_value='claude-code'), \
+             patch.object(mending.clients, 'allowed', return_value=['claude-code']):
+            self.assertEqual(mending.due('default'), [])
+
+    def test_expire_attempts_is_scoped_to_workspace(self):
+        from contextlib import closing
+        mine = {
+            'kind': symptoms.PASS_OVER, 'id': 'a', 'facts': 'here', 'since': 1.0,
+            'task': self.task, 'title': 't', 'workspace': 'default', 'project': 'shop',
+        }
+        theirs = {
+            'kind': symptoms.PASS_OVER, 'id': 'b', 'facts': 'there', 'since': 1.0,
+            'task': 'T-x', 'title': 't', 'workspace': 'work2', 'project': 'shop',
+        }
+        mending.remember_attempt(mine, 'r1')
+        mending.remember_attempt(theirs, 'r2')
+        # Age both past the max; expire only default.
+        aged = time.time() - mending.ATTEMPT_MAX_AGE - 10
+        with closing(store._connect()) as conn, conn:
+            conn.execute('UPDATE mend_attempts SET at = ?', (aged,))
+        self.assertEqual(mending.expire_attempts('default'), 1)
+        self.assertFalse(mending.already_mended(mine))
+        self.assertTrue(mending.already_mended(theirs))
 
     def test_mended_run_does_not_end_the_failure_streak(self):
         store.set_roles('default', {'work', 'mend'})

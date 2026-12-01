@@ -389,7 +389,7 @@ class Dispatcher:
 
     def dispatch(self) -> dict | None:
         """Start one Dispatched session when there is room and work: a due
-        mending first when Mend is on (ADR 0302), then landing (not held by the
+        mending first when Mend is on (ADR 0305), then landing (not held by the
         session concurrency gate, ADR 0239), then Reviews where the Review role
         is on, then Stale and Ready Tasks where Work is on; only when none of
         them started, a Backlog refinement where Refine is on (ADRs 0230, 0237)."""
@@ -405,7 +405,7 @@ class Dispatcher:
         self._retain_workspaces(workspaces)
         room = (len(running_runs()) < max(0, guards.limit('dispatch.concurrency'))
                 and not guards.held())
-        # Mend first among session starts when there is room (Mend 2 / ADR 0302).
+        # Mend first among session starts when there is room (Mend 2 / ADR 0305).
         if room:
             mended = self.mend()
             if mended is not None:
@@ -469,11 +469,15 @@ class Dispatcher:
                   file=sys.stderr, flush=True)
             return None
         except dispatched.StartFailed as failed:
+            # Remember so the same facts are not claimed and failed every 30 s (StartFailed
+            # already recorded a failed run; without this, already_mended stays false).
+            mending.remember_attempt(symptom, (failed.run or {}).get('id') or '')
             print(f"[imprint] dispatcher {failed}", file=sys.stderr, flush=True)
             # Mend failures do not switch roles off (Mend 3); still end the pass on a failed start.
             return None
         except (PermissionError, ValueError) as error:
             # Unclaimable or refused: remember so the symptom is not retried every pass; never a pass-over.
+            # Tasks already under way are skipped in mending.due, so this is rare.
             mending.remember_attempt(symptom, '')
             print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {error}",
                   file=sys.stderr, flush=True)
