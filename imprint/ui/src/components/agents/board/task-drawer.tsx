@@ -153,7 +153,7 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
         <SheetDescription className="text-xs">
           {task.project}{feature ? <> · a Feature of {task.tasks.length ? `${task.tasks.length} ${task.tasks.length === 1 ? "task" : "tasks"}` : "no tasks yet"}</> : null}
         </SheetDescription>
-        {/* A Cursor session Imprint hosts, on this Task (ADR 0296): the drawer closes for its start form and panel. */}
+        {/* A Cursor session Imprint hosts, on this Task (ADR 0297): the drawer closes for its start form and panel. */}
         {canWorkInCursor(task) && (
           <div>
             <Button variant="outline" size="xs" onClick={() => { onClose(); workOnInCursor(task); }}>

@@ -143,7 +143,7 @@ class Session:
                  started_at: float | None = None, title: str | None = None):
         self.id = session_id or uuid.uuid4().hex[:12]
         self.client, self.project, self.workspace, self.model, self.mode = client, project, workspace, model, mode
-        self.task = task                # {'id', 'title'}: started from this Task to work on it (ADR 0296)
+        self.task = task                # {'id', 'title'}: started from this Task to work on it (ADR 0297)
         self.run_id = f'hosted-{self.id}'
         self.state = 'starting'         # starting, ready, stopping, ended
         self.turn = False               # a prompt is out

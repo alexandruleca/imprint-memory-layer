@@ -1,5 +1,5 @@
 ---
-title: ADR 0296 — Work on this in Cursor starts a hosted session that claims the Task itself
+title: ADR 0297 — Work on this in Cursor starts a hosted session that claims the Task itself
 description: A Task card and drawer offer Work on this in Cursor for a Task no live session holds that is neither a Feature nor Done or Cancelled; Imprint checks the same, starts a hosted Cursor session in the Task's project whose first message is the Task's id, title and criteria with how to claim it, holds no claim of its own, and hands a Task assigned to the person over to the session; the simple dashboard's Tasks page offers New Cursor session too.
 ---
 
