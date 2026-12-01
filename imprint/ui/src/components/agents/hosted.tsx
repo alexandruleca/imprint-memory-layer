@@ -16,9 +16,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { useNow } from "@/components/timestamp";
 import {
   getHostedConversation, getHostedModels, getHostedOptions, getHostedSessions, sendHostedMessage, startHosted, stopHosted,
-  type HostedEntry, type HostedList, type HostedModel, type HostedOptions, type HostedSession,
+  type BoardTask, type HostedEntry, type HostedList, type HostedModel, type HostedOptions, type HostedSession,
 } from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
@@ -44,6 +45,54 @@ const STATE_TONE: Record<HostedSession["state"], string> = {
 };
 
 const where = (s: { distro: string | null }) => (s.distro ? `in WSL ${s.distro}` : "on this device");
+/** What a session is called: Cursor's title, else the Task it works on, else its project. */
+const named = (s: HostedSession) => s.title || (s.task ? `${s.task.id}: ${s.task.title}` : s.project);
+
+/** A Task a hosted session can be started on: what the start form shows of it (ADR 0297). */
+export type TaskToWork = { id: string; title: string; project: string; acceptance: string[]; mine: boolean };
+const TASK_EVENT = "imprint:hosted-task";
+/** Criteria the start form lists before "and N more". */
+const CRITERIA_SHOWN = 4;
+
+/** Whether Work on this in Cursor is offered: a Task, not a Feature, neither Done nor Cancelled, and held by no
+ * live session (a Stale claim is taken over). The server checks the same when it starts. */
+export function canWorkInCursor(task: BoardTask): boolean {
+  return task.kind !== "feature" && task.status !== "done" && task.status !== "cancelled" && (!task.holder || task.stale);
+}
+
+/** Open Work on this in Cursor for a Task; the Agents page's {@link HostedTaskLauncher} shows it. */
+export function workOnInCursor(task: BoardTask) {
+  const detail: TaskToWork = { id: task.id, title: task.title, project: task.project, acceptance: task.acceptance,
+    mine: task.assignees.includes("user") };
+  window.dispatchEvent(new CustomEvent<TaskToWork>(TASK_EVENT, { detail }));
+}
+
+/** Work on this in Cursor, wherever a Task card or drawer asks for it on the Agents page: the start form for the
+ * Task, then the new session's panel over the page. */
+export function HostedTaskLauncher() {
+  const now = useNow(15_000);
+  const [task, setTask] = useState<TaskToWork | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  useEffect(() => {
+    const asked = (event: Event) => { setTask((event as CustomEvent<TaskToWork>).detail); setAsking(true); };
+    window.addEventListener(TASK_EVENT, asked);
+    return () => window.removeEventListener(TASK_EVENT, asked);
+  }, []);
+  return (
+    <>
+      {/* The Task stays while the form closes, so its title does not change under the closing animation. */}
+      <NewHostedSession key={task?.id ?? "none"} open={asking} task={task} onOpenChange={setAsking}
+        onStarted={(session) => setOpenId(session.id)} />
+      <Sheet open={!!openId} onOpenChange={(o) => { if (!o) setOpenId(null); }}>
+        <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+          {openId && <HostedPanel key={openId} id={openId} now={now} onChanged={() => {}} />}
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}
+
 
 /** New Cursor session on Live: running hosted sessions are Live cards, ended
  * ones History (ADR 0283). The form starts one; the panel opens for the new id. */
@@ -109,9 +158,11 @@ export function StopHosted({ session, onOpenChange, onStopped }: {
 }
 
 /** The start form: a project this device knows, optionally a model and a
- * mode, and the first message. Says when the cap is reached. */
-function NewHostedSession({ open, onOpenChange, onStarted }: {
-  open: boolean; onOpenChange: (open: boolean) => void; onStarted: (session: HostedSession) => void;
+ * mode, and the first message. Says when the cap is reached. For a Task
+ * (Work on this in Cursor, ADR 0297) the project is the Task's, the Task is
+ * the first message and the person may add a note after it. */
+function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
+  open: boolean; onOpenChange: (open: boolean) => void; onStarted: (session: HostedSession) => void; task?: TaskToWork | null;
 }) {
   const [options, setOptions] = useState<HostedOptions | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -123,43 +174,50 @@ function NewHostedSession({ open, onOpenChange, onStarted }: {
   const [busy, setBusy] = useState(false);
   const textId = useId();
 
+  const taskProject = task?.project ?? null;
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    getHostedOptions()
+    getHostedOptions(taskProject ?? undefined)
       .then((answer) => {
         if (!alive) return;
         const found = { ...answer, projects: answer.projects ?? [], max: answer.max ?? 0, running: answer.running ?? 0,
           notice: answer.notice ?? "No sandbox: commands outside your allowlist ask you" };
         setOptions(found);
         setError(null);
-        setProject((current) => current && found.projects.some((p) => p.project === current && p.available)
-          ? current : found.projects.find((p) => p.available)?.project ?? null);
+        // A Task's session runs in the Task's project, available or not: the form says why not.
+        setProject((current) => taskProject ?? (current && found.projects.some((p) => p.project === current && p.available)
+          ? current : found.projects.find((p) => p.available)?.project ?? null));
       })
       .catch((e) => { if (alive) setError(e instanceof Error ? e.message : String(e)); });
     return () => { alive = false; };
-  }, [open]);
+  }, [open, taskProject]);
 
+  // A project that cannot run here (a Task's, say) has no models to ask Cursor for.
+  const runnable = !!options?.projects.some((p) => p.project === project && p.available);
   useEffect(() => {
-    if (!open || !project) return;
+    if (!open || !project || !runnable) return;
     let alive = true;
     getHostedModels(project)
       .then(({ models: list }) => { if (alive) setModels({ project, list, error: null }); })
       .catch((e) => { if (alive) setModels({ project, list: null, error: e instanceof Error ? e.message : String(e) }); });
     return () => { alive = false; };
-  }, [open, project]);
+  }, [open, project, runnable]);
 
   const chosen = options?.projects.find((p) => p.project === project) ?? null;
   const full = options ? options.running >= options.max : false;
   const modelsHere = models && models.project === project ? models : null;
+  const ready = !!chosen?.available && (!!task || !!text.trim());
   const modelItems = [{ value: DEFAULT_MODEL, label: "Cursor's default" },
     ...(modelsHere?.list ?? []).map((m) => ({ value: m.id, label: m.current ? `${m.name} (your default)` : m.name }))];
 
   async function start() {
-    if (!project || !text.trim() || busy || full) return;
+    if (!project || !ready || busy || full) return;
     setBusy(true);
     try {
-      const { session } = await startHosted({ project, text, model: model === DEFAULT_MODEL ? null : model, mode });
+      const chosenModel = model === DEFAULT_MODEL ? null : model;
+      const { session } = await startHosted(task ? { task: task.id, text, model: chosenModel, mode }
+        : { project, text, model: chosenModel, mode });
       setText("");
       onOpenChange(false);
       onStarted(session);
@@ -174,13 +232,17 @@ function NewHostedSession({ open, onOpenChange, onStarted }: {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>New Cursor session</DialogTitle>
+          <DialogTitle>{task ? "Work on this in Cursor" : "New Cursor session"}</DialogTitle>
           <DialogDescription>
-            Imprint starts Cursor CLI in the project&apos;s folder and you talk to it here. It keeps running while this page is closed, until you
-            stop it. It runs only here: a terminal cannot continue it.
+            {task
+              ? <>Imprint starts Cursor CLI in the Task&apos;s project with the Task as its first message, and Cursor claims it as any agent does.
+                You talk to it here. It keeps running while this page is closed, until you stop it; a terminal cannot continue it.</>
+              : <>Imprint starts Cursor CLI in the project&apos;s folder and you talk to it here. It keeps running while this page is closed,
+                until you stop it. It runs only here: a terminal cannot continue it.</>}
           </DialogDescription>
         </DialogHeader>
-        <form className="grid gap-3.5" aria-label="New Cursor session" onSubmit={(e) => { e.preventDefault(); void start(); }}>
+        <form className="grid gap-3.5" aria-label={task ? "Work on this in Cursor" : "New Cursor session"}
+          onSubmit={(e) => { e.preventDefault(); void start(); }}>
           {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
           {!options && !error && <div className="flex justify-center py-4"><Spinner /></div>}
           {options && full && (
@@ -193,6 +255,7 @@ function NewHostedSession({ open, onOpenChange, onStarted }: {
           )}
           {options && (
             <>
+              {task ? <TaskShown task={task} /> : (
               <div className="grid gap-1.5">
                 <Label>Project</Label>
                 {options.projects.length === 0 ? (
@@ -211,11 +274,21 @@ function NewHostedSession({ open, onOpenChange, onStarted }: {
                   </Select>
                 )}
                 {chosen && (
-                  <p className="truncate text-[11px] text-muted-foreground" title={chosen.reason ?? chosen.cwd}>
+                  <p className="truncate text-[11px] text-muted-foreground" title={chosen.reason ?? chosen.cwd ?? undefined}>
                     {chosen.reason ?? `Runs ${where(chosen)}, in ${chosen.cwd}`}
                   </p>
                 )}
               </div>
+              )}
+              {task && chosen && (
+                <p className={cn("text-[11px] break-words", chosen.available ? "text-muted-foreground" : "text-destructive")}
+                  data-testid="hosted-task-place">
+                  {task.project}: {chosen.reason ?? `runs ${where(chosen)}, in ${chosen.cwd}`}
+                </p>
+              )}
+              {task?.mine && (
+                <p className="text-[11px] text-muted-foreground">It is assigned to you: starting takes you off it, so Cursor can claim it.</p>
+              )}
               <div className="grid gap-3.5 sm:grid-cols-[minmax(0,1fr)_auto]">
                 <div className="grid min-w-0 gap-1.5">
                   <Label>Model</Label>
@@ -223,7 +296,7 @@ function NewHostedSession({ open, onOpenChange, onStarted }: {
                     <SelectTrigger aria-label="Model" className="w-full min-w-0"><SelectValue className="truncate" /></SelectTrigger>
                     <SelectContent>{modelItems.map((m) => <SelectItem key={m.value} value={m.value}>{m.label}</SelectItem>)}</SelectContent>
                   </Select>
-                  {project && !modelsHere && <p className="text-[11px] text-muted-foreground">Asking Cursor for its models…</p>}
+                  {project && runnable && !modelsHere && <p className="text-[11px] text-muted-foreground">Asking Cursor for its models…</p>}
                   {modelsHere?.error && <p className="text-[11px] text-muted-foreground">Its models could not be listed, so it uses its default: {modelsHere.error}</p>}
                 </div>
                 <div className="grid gap-1.5">
@@ -235,9 +308,9 @@ function NewHostedSession({ open, onOpenChange, onStarted }: {
                 </div>
               </div>
               <div className="grid gap-1.5">
-                <Label htmlFor={textId}>First message</Label>
-                <Textarea id={textId} value={text} onChange={(e) => setText(e.target.value)} rows={4} maxLength={20000}
-                  placeholder="What should it do?"
+                <Label htmlFor={textId}>{task ? "Anything to add" : "First message"}</Label>
+                <Textarea id={textId} value={text} onChange={(e) => setText(e.target.value)} rows={task ? 2 : 4}
+                  maxLength={task ? 4000 : 20000} placeholder={task ? "Optional: sent after the Task" : "What should it do?"}
                   onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void start(); } }} />
               </div>
               <NoSandbox text={options.notice} />
@@ -245,13 +318,33 @@ function NewHostedSession({ open, onOpenChange, onStarted }: {
           )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>Cancel</Button>
-            <Button type="submit" disabled={busy || !options || full || !project || !chosen?.available || !text.trim()}>
+            <Button type="submit" disabled={busy || !options || full || !project || !ready}>
               {busy ? <Spinner /> : <Send aria-hidden />} Start
             </Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The Task the session starts on, as its first message carries it: id, title and criteria. */
+function TaskShown({ task }: { task: TaskToWork }) {
+  const more = task.acceptance.length - CRITERIA_SHOWN;
+  return (
+    <div className="grid gap-1.5">
+      <Label>Its first message</Label>
+      <div className="grid gap-1 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm" data-testid="hosted-task">
+        <p className="break-words"><span className="font-mono text-xs text-muted-foreground">{task.id}</span> {task.title}</p>
+        {task.acceptance.length > 0 ? (
+          <ul className="grid list-disc gap-0.5 pl-4 text-xs text-muted-foreground">
+            {task.acceptance.slice(0, CRITERIA_SHOWN).map((c, i) => <li key={i} className="break-words">{c}</li>)}
+            {more > 0 && <li className="list-none">and {more} more</li>}
+          </ul>
+        ) : <p className="text-xs text-muted-foreground">No acceptance criteria yet: Cursor reads its description.</p>}
+        <p className="text-[11px] text-muted-foreground">Then: claim {task.id}, read its description and comments, and move it to Review when done.</p>
+      </div>
+    </div>
   );
 }
 
@@ -317,10 +410,11 @@ export function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onC
       <SheetHeader className="gap-1 border-b border-border pr-12">
         <SheetTitle className="flex min-w-0 items-center gap-2">
           {session && <span className={cn("size-2 shrink-0 rounded-full", STATE_TONE[session.state], session.state === "working" && "animate-pulse")} aria-hidden />}
-          <span className="truncate">{session ? session.title || session.project : "Cursor session"}</span>
+          <span className="truncate">{session ? named(session) : "Cursor session"}</span>
         </SheetTitle>
         <SheetDescription className="text-xs">
-          {session ? `${session.label} · ${session.project} ${where(session)}${session.model ? ` · ${session.model}` : ""} · ${session.mode}. `
+          {session ? `${session.label} · ${session.task && session.title ? `${session.task.id} · ` : ""}${session.project} ${where(session)}${
+            session.model ? ` · ${session.model}` : ""} · ${session.mode}. `
             : ""}Imprint&apos;s own record of this session; thinking is left out and secrets are redacted.
         </SheetDescription>
         {session && (
@@ -336,7 +430,7 @@ export function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onC
         )}
       </SheetHeader>
       <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" role="log"
-        aria-label={`Conversation with ${session?.title || session?.project || "Cursor"}`}
+        aria-label={`Conversation with ${session ? named(session) : "Cursor"}`}
         onScroll={(e) => {
           const box = e.currentTarget;
           pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
