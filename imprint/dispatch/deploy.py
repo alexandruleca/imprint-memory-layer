@@ -101,9 +101,9 @@ def candidates(workspace: str, *, pull_requests: bool = False, probe: bool = Fal
     """The workspace's Tasks waiting to be deployed, oldest first: Done ones a
     Dispatched review passed or the person moved to Done (``via`` review) and,
     with ``pull_requests``, Tasks in Review or Done whose GitHub pull request
-    is approved (``via`` pr), leaving out those whose Blockers have not landed
-    (ADR 0282). ``probe``: the Dispatcher's pass, which may ask a remote
-    whether a held Task's branch or base moved there, or fetch the base a
+    is approved (``via`` pr), leaving out blocked Tasks and those whose
+    Blockers have not landed. ``probe``: the Dispatcher's pass, which may ask
+    a remote whether a held Task's branch or base moved there, or fetch the base a
     waiting Task's Blockers should be in; a Board read never reaches the
     network."""
     return lined_up(workspace, pull_requests=pull_requests, probe=probe)[0]
@@ -111,9 +111,9 @@ def candidates(workspace: str, *, pull_requests: bool = False, probe: bool = Fal
 
 def lined_up(workspace: str, *, pull_requests: bool = False,
              probe: bool = False) -> tuple[list[dict], list[dict]]:
-    """``candidates``, and the Tasks that would be among them but wait for
-    their Blockers to land (ADR 0282), oldest first, each with ``waits_for``
-    (the Blockers' ids) and ``waits`` (what the status shows)."""
+    """``candidates``, and the Tasks held back by a block or by unlanded
+    Blockers, oldest first, each with ``waits_for`` (the Blockers' ids, if
+    any) and ``waits`` (what the status shows)."""
     found, held_back = [], []
     kept = tasks.keeping(workspace)
     pr_only = pull_requests and store.pr_only(workspace)
@@ -123,12 +123,8 @@ def lined_up(workspace: str, *, pull_requests: bool = False,
                   *(tasks.listing(status='review', workspace=workspace) if pull_requests else [])]:
         if state.get('kind') == 'feature':
             continue  # Features have no branch to land (ADR 0295)
-        if state.get('holder') or state.get('blocked') or tasks.kept_away(state, kept):
+        if state.get('holder') or tasks.kept_away(state, kept):
             continue
-        if state['status'] == 'done' and 'user' in state['assignees'] and any(
-                end['role'] == landing_session.ROLE and end['outcome'] == 'failed'
-                for end in guards.run_ends(state['id'], workspace).values()):
-            continue  # made on, or for, a device that keeps to itself (ADR 0272)
         try:
             history = tasks.history(state['id'], workspace=workspace)
         except LookupError:
@@ -141,6 +137,13 @@ def lined_up(workspace: str, *, pull_requests: bool = False,
             via = 'pr'
         else:
             continue
+        if block := state.get('blocked'):
+            held_back.append({**state, 'via': via, 'waits_for': [], 'waits': f"blocked: {block['reason']}"})
+            continue
+        if state['status'] == 'done' and 'user' in state['assignees'] and any(
+                end['role'] == landing_session.ROLE and end['outcome'] == 'failed'
+                for end in guards.run_ends(state['id'], workspace).values()):
+            continue  # Land handed this Task back after a failed landing session.
         blockers = unlanded(state, workspace, probe=probe)
         if blockers:
             held_back.append({**state, 'via': via, 'waits_for': blockers, 'waits': waits_text(blockers)})
@@ -581,16 +584,24 @@ def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, tar
     return landing_session.plan(into, target, work, stacked, own)
 
 
+def _waiting_to_land(task: str, workspace: str, *, at: tuple[str, str, str]) -> bool:
+    current = tasks.get(task, workspace=workspace)
+    return bool(current.get('blocked') or unlanded(current, workspace, at=at))
+
+
 def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=None) -> dict | None:
     """Deploy one Task: its run record, or None when it was left for now
-    (no folder here, nowhere to push, Blockers not in the base yet, a push
-    to retry on the next pass).
+    (no folder here, nowhere to push, blocked, Blockers not in the base yet,
+    a push to retry on the next pass).
     A device migrated from Shepherd alone may land only approved pull
     requests into non-default branches. A Task in Review it merges moves to Done."""
+    task = state['id']
+    if tasks.get(task, workspace=workspace).get('blocked'):
+        return None
     folder = folders.resolve(state['project'], workspace)
     if not folder.get('ok'):
         return None
-    task, path = state['id'], folder['path']
+    path = folder['path']
     handoff = tasks.handoff(task, workspace=workspace)
     branch, commit = handoff.get('branch'), handoff.get('commit')
     try:
@@ -620,6 +631,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         if branch and branch != into:
             guards.fetch_work(task, folder, workspace, handoff)
         work = guards.work_commit(path, commit, branch, remote=remote, fetch=bool(branch))
+        if tasks.get(task, workspace=workspace).get('blocked'):
+            return None
         if not work:
             _say_once(task, workspace, NOT_HERE, f'The Dispatcher on this device {NOT_HERE} ({commit[:12]} on '
                       f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it yourself. '
@@ -708,7 +721,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         # Where the role may not push, a pull request the person merges (ADR 0290), once its
         # Blockers are in the base just fetched (ADR 0282).
         elif can_open_pr:
-            if unlanded(tasks.get(task, workspace=workspace), workspace, at=(path, into, remote)):
+            if _waiting_to_land(task, workspace, at=(path, into, remote)):
                 return None
             return pr_landing.land(folder, state, workspace, history or tasks.history(task, workspace=workspace),
                                    remote=remote, remote_url=remote_url, into=into, target=target, base=base,
@@ -725,9 +738,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             _say_once(task, workspace, marker, f'The Dispatcher on this device {marker} '
                       f'({remote}/{into}). {how}. {_merge_link(folder, remote, into, branch)}')
             return None
-        # Its Blockers, as the Board has them now, must be in the base just fetched (ADR 0282):
-        # a Blocker linked or reopened since the pass listed it holds the Task back, with no run.
-        elif unlanded(tasks.get(task, workspace=workspace), workspace, at=(path, into, remote)):
+        # Use the Board's latest block and Blockers and the base just fetched.
+        elif _waiting_to_land(task, workspace, at=(path, into, remote)):
             return None
         else:
             if pr_work:
@@ -735,6 +747,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 if (not prs.approved(latest) or latest.get('number') != approved['number']
                         or latest.get('baseRefName') != into or latest.get('headRefOid') != pr_work):
                     return None  # the approval, base or head changed since this pass lined it up
+                if _waiting_to_land(task, workspace, at=(path, into, remote)):
+                    return None
             outcome = _merge_and_push(folder, task, pr_head if pr_work else branch or work[:12],
                                       pr_work or (prepared or {}).get('tip') or work, remote, into, target)
             if outcome is None:

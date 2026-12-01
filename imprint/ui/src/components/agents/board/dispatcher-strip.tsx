@@ -360,7 +360,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
       )}
 
       {roles.length > 0 && (data.waiting ?? []).length > 0 && (
-        <ul className="grid gap-1 text-xs text-muted-foreground" aria-label="Tasks waiting for their Blockers to land">
+        <ul className="grid gap-1 text-xs text-muted-foreground" aria-label="Tasks waiting to land">
           {(data.waiting ?? []).map((s) => (
             <li key={s.id} className="flex flex-wrap items-center gap-x-2">
               <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(s.id)}>{s.id}</Button>

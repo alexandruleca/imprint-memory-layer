@@ -108,6 +108,54 @@ class MergeTests(DeployCase):
         self.assertEqual(tasks.get(self.task)['status'], 'done')
         self.assertEqual(_out('--git-dir', str(self.bare), 'merge-base', '--is-ancestor', work['commit'], 'dev'), '')
 
+    def assert_block_holds_approved_pr(self, work, via):
+        approved = {**PR, 'headRefName': work['branch'], 'headRefOid': work['commit']}
+        with patch.object(prs, 'pull_request', return_value=approved) as asked:
+            [candidate] = deploy.candidates('default', pull_requests=True)
+            for reason, kwargs in (
+                ('Hold the release', {}),
+                ('Is the release ready?', {'options': ['Yes', 'No'], 'recommendation': 'Yes', 'category': 'decision'}),
+            ):
+                with self.subTest(reason=reason):
+                    tasks.block(self.task, reason, actor=tasks.USER, **kwargs)
+                    events = tasks.history(self.task)
+                    asked.reset_mock()
+                    self.assertEqual(deploy.candidates('default', pull_requests=True), [])
+                    [waiting] = deploy.lined_up('default', pull_requests=True)[1]
+                    self.assertEqual((waiting['id'], waiting['via'], waiting['waits']),
+                                     (self.task, via, f'blocked: {reason}'))
+                    self.assertIsNone(self.dispatcher.land())
+                    self.assertIsNone(deploy.deploy(candidate, 'default', pr_only=True))
+                    asked.assert_not_called()
+                    self.assertFalse(self.in_remote_dev(work['commit']))
+                    self.assertEqual(tasks.history(self.task), events)
+                    self.assertFalse(any(run['role'] == 'land' for run in store.runs_of(self.task)))
+                    tasks.unblock(self.task, actor=tasks.USER)
+            self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+
+    def test_plain_blocks_and_questions_hold_an_approved_pr_for_a_done_task(self):
+        self.assert_block_holds_approved_pr(self.passed(), 'review')
+
+    def test_plain_blocks_and_questions_hold_an_approved_pr_for_a_review_task(self):
+        self.assert_block_holds_approved_pr(self.worked(), 'pr')
+
+    def test_a_question_opened_while_refreshing_approval_holds_the_merge(self):
+        work = self.worked()
+        approved = {**PR, 'headRefName': work['branch'], 'headRefOid': work['commit']}
+
+        def approval(url, head, *, refresh=False):
+            if refresh:
+                tasks.block(self.task, 'Is the release ready?', options=['Yes', 'No'],
+                            recommendation='Yes', category='decision', actor=tasks.USER)
+            return approved
+
+        with patch.object(prs, 'pull_request', side_effect=approval):
+            self.assertIsNone(self.dispatcher.land())
+        self.assertTrue(tasks.get(self.task)['blocked'])
+        self.assertEqual(tasks.get(self.task)['status'], 'review')
+        self.assertFalse(self.in_remote_dev(work['commit']))
+        self.assertFalse(any(run['role'] == 'land' for run in store.runs_of(self.task)))
+
     def test_an_unapproved_or_draft_pull_request_is_not_merged(self):
         self.worked()
         for pr in ({**PR, 'reviewDecision': 'REVIEW_REQUIRED'}, {**PR, 'isDraft': True}, None):

@@ -54,8 +54,7 @@ def set_role_clients(workspace: str, wanted: dict) -> dict[str, str]:
 
 def _landings(workspace: str) -> tuple[list[dict], list[dict]]:
     """The Tasks Land would take next (ADR 0239), as the strip lists them,
-    and those it leaves until their Blockers land (ADR 0282): a wait, not
-    a failure or a refusal."""
+    and those it leaves while blocked or waiting for their Blockers to land."""
     from . import deploy
     ready, held_back = deploy.lined_up(workspace)
     return ([{**state, 'client': 'imprint', 'role': 'land'} for state in ready],
@@ -149,7 +148,7 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         # With no role on, what Work and Review would take: what switching on would start first.
         'next': next_tasks,
         'skipped': skipped,
-        # Reviewed Tasks Land leaves until their Blockers land (ADR 0282).
+        # Reviewed Tasks held by a block or by unlanded Blockers.
         'waiting': waiting,
         # Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289).
         'paused': (landing.paused(workspace) if 'work' in roles else []),
