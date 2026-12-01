@@ -1,5 +1,5 @@
 ---
-title: ADR 0298 — Mend symptoms are detected and shown, whether or not Mend is on
+title: ADR 0299 — Mend symptoms are detected and shown, whether or not Mend is on
 description: The Dispatcher computes six deterministic symptoms from state it already keeps and shows them on the strip, in status and in Needs you, independent of the Mend role.
 ---
 

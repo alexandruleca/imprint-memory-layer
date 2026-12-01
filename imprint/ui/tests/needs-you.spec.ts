@@ -174,7 +174,7 @@ test('Waiting to land lists a Done Task with its reason and link (ADR 0288)', as
   await expect(page.locator('body')).not.toHaveCSS('overflow-x', 'scroll');
 });
 
-test('the Symptoms group shows facts and age at phone and desktop widths (ADR 0298)', async ({ page }) => {
+test('the Symptoms group shows facts and age at phone and desktop widths (ADR 0299)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockNeedsYou(page, [row({
     kind: 'symptom', id: 'symptom:pass_over:default:T-stuck:1', task: 'T-stuck',
@@ -287,4 +287,17 @@ test('a Question is answered in its entry: an option, or the person\'s own words
   await expect(third.getByText(/Imprint assumed\s*Yes/)).toBeVisible();
   await third.getByRole('button', { name: 'No', exact: true }).click();
   await expect(page.getByText('The work followed a different assumption, so it goes back to Ready.')).toBeVisible();
+});
+
+test('a decision nobody would assume promises no deadline and waits for the person (ADR 0256)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const question = { id: 'q4', text: 'Which tax table applies?', options: ['2025', '2026'], recommendation: 1,
+    category: 'decision', assumed: null, assumed_at: null, until: null };
+  await mockNeedsYou(page, [
+    { ...row({ kind: 'question', id: 'question:T-q4:q4', task: 'T-q4', title: 'Fix the tax table', reason: 'anvil asks: Which tax table applies?' }), question } as Row,
+  ]);
+  await page.goto('/agents/#needs-you');
+  const entry = page.getByRole('list', { name: 'What needs you' }).locator('li[data-entry="T-q4"]');
+  await expect(entry.getByText('No device assumes its recommendation, so it waits for your answer.')).toBeVisible();
+  await expect(entry.getByText(/recommendation is assumed/)).toHaveCount(0);
 });

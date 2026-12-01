@@ -100,7 +100,7 @@ DISPATCH_LIMITS = {
     'dispatch.review_rounds': (1, 20),
     'dispatch.decision_wait_hours': (0, 720),
     'dispatch.unlanded_limit': (0, 100),
-    # Mend symptom thresholds (ADR 0298); 0 turns that check off.
+    # Mend symptom thresholds (ADR 0299); 0 turns that check off.
     'dispatch.mend.pass_over_minutes': (0, 24 * 60),
     'dispatch.mend.failures_in_a_row': (0, 100),
     'dispatch.mend.not_landed_hours': (0, 720),
@@ -520,7 +520,7 @@ SETTINGS: list[Setting] = [
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,
             "Comma-separated branches Land may push to though they are the remote's default (ADR 0239)"),
-    # Mend symptoms (ADR 0298): computed and shown whether or not the Mend role is on.
+    # Mend symptoms (ADR 0299): computed and shown whether or not the Mend role is on.
     Setting("dispatch.mend.pass_over_minutes", "IMPRINT_DISPATCH_MEND_PASS_OVER_MINUTES", 30,
             dispatch_mend_pass_over_minutes,
             "Minutes the same pass-over reason for one Task must last before it is a symptom; 0 off"),

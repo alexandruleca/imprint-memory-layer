@@ -24,7 +24,7 @@ def plan(base: str, target: str, work: str, stacked: list[str], own: list[dict],
 def conflict_files(run: dict) -> list[str]:
     """The files Git stopped on when a landing session began; none for a landing that
     brought stacked work in cleanly, or for another kind of run. Mend counts these
-    (ADR 0298), and each landing's end-of-run note carries them to the paired devices."""
+    (ADR 0299), and each landing's end-of-run note carries them to the paired devices."""
     if run.get('role') != ROLE:
         return []
     try:

@@ -261,6 +261,36 @@ class LateAnswerTests(QuestionsTestCase):
         self.assertIsNone(done['follow_up'])
         self.assertEqual(done['task']['status'], 'review')
 
+    def test_a_claim_on_a_paired_device_whose_clock_runs_behind_still_acted_on_the_assumption(self):
+        # Device A assumes; device B, its clock a minute slow, imports that and
+        # claims. By wall clocks B's claim predates the assumption; by the Board's
+        # order (HLC: B's clock moved past A's events on import) it follows it,
+        # so the person's differing answer sends the work back.
+        task = self.ready()
+        with patch.object(time, 'time', return_value=time.time() - 13 * 3600):
+            self.ask(task)
+        tasks.release(task, actor=WORKER, workspace='default')
+        self.assertEqual(tasks.assume_due('default', hours=12), [task])
+        to_b = tasks.sync_export(list(tasks.sync_manifest('default')), 'default')
+        with patch.object(tasks.actors, '_device', return_value='device-b'):
+            tasks.sync_import(to_b, workspace='work')
+            with patch.object(time, 'time', return_value=time.time() - 60):
+                nxt = tasks.agent('session-n', name='next', client='codex')
+                tasks.claim(task, actor=nxt, workspace='work')
+                tasks.move(task, 'review', actor=nxt, workspace='work')
+            to_a = tasks.sync_export(list(tasks.sync_manifest('work')), 'work')
+        tasks.sync_import(to_a, workspace='default')
+        events = tasks.history(task, workspace='default')
+        assumed = next(e for e in events if e['kind'] == 'answered')
+        claimed = [e for e in events if e['kind'] == 'claimed'][-1]
+        self.assertLess(claimed['recorded_at'], assumed['recorded_at'])  # the skew the wall clocks show
+        self.assertGreater(claimed['hlc'], assumed['hlc'])
+        self.assertEqual(tasks.get(task, workspace='default')['status'], 'review')
+        done = tasks.answer(task, option=1, workspace='default')
+        self.assertTrue(done['reopened'])
+        self.assertEqual(done['task']['status'], 'ready')
+        self.assertIsNone(done['task']['holder'])
+
     def test_an_answer_before_any_session_acted_on_the_assumption_only_replaces_it(self):
         task = self.ready()
         with patch.object(time, 'time', return_value=time.time() - 13 * 3600):

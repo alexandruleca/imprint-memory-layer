@@ -736,7 +736,7 @@ class ConflictTests(DeployCase):
         self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
 
     def test_two_landing_conflicts_in_a_day_are_a_symptom_until_the_task_lands(self):
-        """Mend's deploy-conflict symptom comes from Land's own landing runs (ADRs 0292, 0298)."""
+        """Mend's deploy-conflict symptom comes from Land's own landing runs (ADRs 0292, 0299)."""
         from imprint.dispatch import symptoms
 
         def conflicts():

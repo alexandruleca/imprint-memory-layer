@@ -1,4 +1,4 @@
-"""Dispatcher symptoms: appear and clear (ADR 0298).
+"""Dispatcher symptoms: appear and clear (ADR 0299).
 
 These fixtures avoid a real git init so they run in sandboxes that refuse
 writing Git's hooks directory (Cursor CLI's Seatbelt / Landlock).
@@ -110,7 +110,7 @@ class PassOverTests(BoardCase):
         self.assertEqual(symptoms.compute('default', now=now), [])
 
     def test_pass_over_shows_without_a_live_dispatcher(self):
-        """CLI status runs outside the dashboard process (ADR 0298)."""
+        """CLI status runs outside the dashboard process (ADR 0299)."""
         now = time.time()
         store.remember_pass_over('default', self.task, 'work',
                                  'waiting for T-other to reach dev', now - 40 * 60)
@@ -138,7 +138,7 @@ class PassOverTests(BoardCase):
 
 
 class HeldPassTests(BoardCase):
-    """A held pass starts nothing, yet keeps what it records true (ADR 0298)."""
+    """A held pass starts nothing, yet keeps what it records true (ADR 0299)."""
 
     def setUp(self):
         super().setUp()
@@ -190,7 +190,7 @@ class HeldPassTests(BoardCase):
 
 class SamePassTests(BoardCase):
     def test_a_task_an_assumed_question_frees_starts_in_the_same_pass(self):
-        """assume_due runs before the pass lines up its Tasks, as before ADR 0298."""
+        """assume_due runs before the pass lines up its Tasks, as before ADR 0299."""
         store.set_roles('default', {'work'})
         state = {**tasks.get(self.task), 'client': 'codex', 'role': 'work', 'stale': False}
         assumed = []
@@ -281,7 +281,7 @@ class NotLandedTests(BoardCase):
 
 
 class DeployConflictTests(BoardCase):
-    """Land's landing sessions that met conflicts (ADRs 0292, 0298); Land's
+    """Land's landing sessions that met conflicts (ADRs 0292, 0299); Land's
     own end-to-end case is in test_dispatch_deploy's ConflictTests."""
 
     def setUp(self):

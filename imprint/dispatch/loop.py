@@ -47,7 +47,7 @@ def server_running() -> bool:
     return processes.is_alive(registered.get('pid'))
 
 
-# What gave a pass-over its reason (ADR 0298): a check made before any start (the project's
+# What gave a pass-over its reason (ADR 0299): a check made before any start (the project's
 # folder, the work a review or takeover needs), which a held pass makes again, or a start attempt.
 GUARD_CHECK, START_CHECK = 'guard', 'start'
 
@@ -112,7 +112,7 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
         if landing.work_gated(state, workspace, paused_projects=gated):
             continue
         here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
-        client = clients.for_task(state, here, device, workspace=workspace, place=place)
+        client = clients.for_task(state, here, device, workspace=workspace, place=place, role='work')
         if client and not guards.waits_for_person(state['id'], generations):
             chosen.append({**state, 'client': client, 'role': 'work'})
     return chosen
@@ -193,7 +193,7 @@ def handbacks(workspace: str, *, choices: list[str] | None = None) -> list[dict]
         if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
             continue
         here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
-        client = clients.for_task(state, here, device, workspace=workspace, place=place)
+        client = clients.for_task(state, here, device, workspace=workspace, place=place, role='review')
         if client:
             found.append({**state, 'client': client, 'role': 'review', 'handback': True})
     return sorted(found, key=board_order)
@@ -224,7 +224,7 @@ def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dic
         if guards.refined_since_change(state['id'], workspace):
             continue
         here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
-        client = clients.for_task(state, here, device, workspace=workspace, place=place)
+        client = clients.for_task(state, here, device, workspace=workspace, place=place, role='refine')
         if client:
             found.append({**state, 'client': client, 'role': 'refine'})
     return sorted(found, key=board_order)
@@ -289,7 +289,7 @@ class Dispatcher:
         self.sessions: dict[str, dispatched.Session] = {}
         self.skipped: dict[str, str] = {}  # project -> why it was passed over on the last pass
         # (workspace, task) -> (role, reason, since, check): the same reason kept until it changes,
-        # and what gave it (ADR 0298). Loaded from and written through to dispatch.sqlite3 so CLI
+        # and what gave it (ADR 0299). Loaded from and written through to dispatch.sqlite3 so CLI
         # status shares them.
         self._pass_over_reasons: dict[tuple[str, str], tuple[str, str, float, str]] = {
             (row['workspace'], row['task']): (row['role'], row['reason'], float(row['since']), row['check'])
@@ -407,7 +407,7 @@ class Dispatcher:
         self.skipped = {}
         self._retain_workspaces(workspaces)
         if len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held():
-            # Nothing starts, but what the Dispatcher passed over is looked at again (ADR 0298).
+            # Nothing starts, but what the Dispatcher passed over is looked at again (ADR 0299).
             self._recheck(workspaces)
             return None
         for workspace in workspaces:
@@ -446,7 +446,7 @@ class Dispatcher:
 
     def _recheck(self, workspaces: list[str]) -> None:
         """While concurrency is full or a limit holds the Dispatcher, a pass starts nothing,
-        but what it recorded as passed over stays true (ADR 0298). A Task its role no longer
+        but what it recorded as passed over stays true (ADR 0299). A Task its role no longer
         lists is forgotten. One whose reason came from a check made before any start (its
         project's folder, or the work a review or takeover needs) has that check made again:
         gone when it now passes, kept with its clock while the same reason holds. A reason only
@@ -488,7 +488,7 @@ class Dispatcher:
     def _remember_pass_over(self, workspace: str, state: dict, reason: str, *, handback: bool = False,
                             check: str = START_CHECK) -> None:
         """Keep the first time ``state`` was passed over for ``reason``, and what gave it
-        (ADR 0298); written only when it changes. A landing is left out: Land's waits are
+        (ADR 0299); written only when it changes. A landing is left out: Land's waits are
         the not-landed symptom."""
         if state.get('landing'):
             return
@@ -536,7 +536,7 @@ class Dispatcher:
         """Why ``state`` cannot start on this device before any session is tried, or None,
         with its project's folder: the folder (resolved once a pass for a project), then the
         work a review or a Stale takeover needs (ADRs 0223, 0238). Starts nothing: a held
-        pass makes these checks again (ADR 0298)."""
+        pass makes these checks again (ADR 0299)."""
         if not state.get('landing') and state['project'] in self.skipped:
             return self.skipped[state['project']], None
         folder = folders.resolve(state['project'], workspace)
@@ -641,7 +641,7 @@ def busy() -> bool:
 
 def pass_overs(workspace: str | None = None) -> list[dict]:
     """Tasks this device's Dispatcher has been passing over, each with its
-    reason and when that reason started (ADR 0298).
+    reason and when that reason started (ADR 0299).
 
     Read from ``dispatch.sqlite3`` so ``imprint tasks dispatch status`` and
     Needs you see them outside the dashboard process. A live Dispatcher keeps

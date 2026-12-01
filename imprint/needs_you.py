@@ -83,7 +83,9 @@ def _assigned_at(state: dict, workspace: str) -> float:
 
 
 def _question(asked: dict, hours: float) -> dict:
-    """What the list shows of a Question and offers to answer."""
+    """What the list shows of a Question and offers to answer: ``until``,
+    when its recommendation is assumed, only while a device would assume it
+    (``hours`` is 0 when none would)."""
     answer = asked.get('answer') or {}
     waits = hours > 0 and asked.get('category') == 'decision' and not answer
     return {'id': asked['id'], 'text': asked['text'], 'options': asked['options'],
@@ -93,19 +95,32 @@ def _question(asked: dict, hours: float) -> dict:
             'until': asked['at'] + hours * 3600 if waits else None}
 
 
+def _assumption_hours(workspace: str, asked: dict, memo: dict) -> float:
+    """Hours until a decision's recommendation is assumed, or 0 when no
+    device would assume it: only a device whose Dispatcher has Work on does,
+    or Land for a landing Question (ADR 0256), so without one a decision
+    waits for the person and the list promises no deadline. ``memo`` keeps
+    the answer for each set of roles within one read."""
+    from .tasks import questions
+    roles = frozenset(questions.assumers(asked))
+    if roles not in memo:
+        try:
+            memo[roles] = questions.wait_hours() if questions.assumed_here(workspace, asked) else 0.0
+        except Exception:  # a broken setting must not empty the list
+            memo[roles] = 0.0
+    return memo[roles]
+
+
 def _question_rows(open_states: list[dict], workspace: str) -> list[dict]:
     """A Question waiting on each Task, and one Imprint assumed that the
     person has not answered: each is answered in the list (ADR 0256)."""
-    from .tasks import questions
-    try:
-        hours = questions.wait_hours()
-    except Exception:  # a broken setting must not empty the list
-        hours = 0.0
+    memo: dict = {}
     found = []
     for state in open_states:
         asked = tasks.pending_question(state)
         assumed = None if asked else tasks.assumption(state)
         if asked:
+            hours = _assumption_hours(workspace, asked, memo)
             kind = asked['by'].get('kind')
             who = tasks.label(asked['by']) if kind == 'agent' else 'You' if kind == 'user' else 'Imprint'
             row = _row('question', f"question:{state['id']}:{asked['id']}", state['id'], state['title'],
@@ -116,7 +131,7 @@ def _question_rows(open_states: list[dict], workspace: str) -> list[dict]:
             row = _row('question', f"assumed:{state['id']}:{assumed['id']}", state['id'], state['title'],
                        _short(f"Nobody answered in time, so Imprint assumed \"{assumed['answer']['text']}\" for: "
                               f"{assumed['text']}"), assumed['answer']['at'], workspace, state.get('project'))
-            row['question'] = _question(assumed, hours)
+            row['question'] = _question(assumed, 0.0)
             found.append(row)
     return found
 

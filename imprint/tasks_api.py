@@ -172,8 +172,9 @@ def dispatch_status(refresh: bool = False):
 async def dispatch_switch(request: Request):
     """Switch this device's Dispatcher for the active workspace; the person's
     choice, made on the Board (agents have no tool for it). ``roles`` sets
-    exactly the roles on (ADR 0237); ``on`` and ``refine`` are the older
-    switches, kept as shortcuts."""
+    exactly the roles on (ADR 0237); ``role_clients`` pins a client per
+    session-starting role; ``on`` and ``refine`` are the older switches,
+    kept as shortcuts."""
     from .dispatch import status
     try:
         body = await _body(request)
@@ -183,11 +184,18 @@ async def dispatch_switch(request: Request):
         roles = body.get('roles')
         if roles is not None and (not isinstance(roles, list) or not all(isinstance(r, str) for r in roles)):
             raise ValueError('roles is a list of role names')
-        if not given and roles is None:
-            raise ValueError('give roles, on, refine or keep')
+        role_clients = body.get('role_clients')
+        if role_clients is not None and (not isinstance(role_clients, dict)
+                                         or not all(isinstance(k, str) and isinstance(v, str)
+                                                    for k, v in role_clients.items())):
+            raise ValueError('role_clients is a map of role name to client name or ""')
+        if not given and roles is None and role_clients is None:
+            raise ValueError('give roles, role_clients, on, refine or keep')
         workspace = config.get_active_workspace()
         if roles is not None:
             status.set_roles(workspace, roles)
+        if role_clients is not None:
+            status.set_role_clients(workspace, role_clients)
         if 'on' in body:
             status.switch(workspace, body['on'])
         if 'refine' in body:

@@ -1,4 +1,4 @@
-"""Deterministic Dispatcher symptoms, shown whether or not Mend is on (ADR 0298).
+"""Deterministic Dispatcher symptoms, shown whether or not Mend is on (ADR 0299).
 
 The Dispatcher computes these without an agent from the state it already
 keeps: pass-over reasons, run records, landing answers, and a cached ``gh``
@@ -41,7 +41,7 @@ DEFAULTS = {
 CI_TTL = 300.0  # seconds a finished-base CI answer is kept
 _ci_cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
 # workspace -> (when, [(project, repo, base, latest finished run)]): what the last check that
-# asked found, which Needs you reads without asking GitHub or git itself (ADR 0298).
+# asked found, which Needs you reads without asking GitHub or git itself (ADR 0299).
 _ci_found: dict[str, tuple[float, list[tuple[str | None, str, str, dict]]]] = {}
 _ci_checking: set[str] = set()  # workspaces whose check runs in the background now
 _ci_lock = threading.Lock()
@@ -132,7 +132,7 @@ def _failures(*, now: float, workspace: str) -> list[dict]:
 
 def _switch_off(*, now: float, workspace: str) -> list[dict]:
     """The failure limit switched this workspace's Dispatcher off, and no role is on again: only a
-    switch-off the Dispatcher recorded counts, never the person's own off (ADR 0298)."""
+    switch-off the Dispatcher recorded counts, never the person's own off (ADR 0299)."""
     if not _setting('dispatch.mend.switch_off'):
         return []
     off = store.switch_off(workspace)
@@ -200,7 +200,7 @@ def _conflicts_of(task: str, workspace: str) -> list[tuple[float, list[str]]]:
 
 def _deploy_conflicts(workspace: str, by_id: dict, *, now: float) -> list[dict]:
     """A Done Task, not landed, on which Land met conflicts ``dispatch.mend.deploy_conflicts``
-    times within ``deploy_conflict_hours`` (ADR 0298). Under ADR 0292 a conflict starts a
+    times within ``deploy_conflict_hours`` (ADR 0299). Under ADR 0292 a conflict starts a
     landing session and the Task stays Done, so each landing that began with conflicts is
     one; the symptom ends when the Task lands or the conflicts leave the window."""
     count_needed = int(_setting('dispatch.mend.deploy_conflicts'))
@@ -266,7 +266,7 @@ def _ci_runs(workspace: str, *, ci: str) -> list[tuple[str | None, str, str, dic
     When the last answer is older than ``CI_TTL``: ``ASK`` checks the projects and ``gh``
     now; ``SOON`` starts that check in the background and returns the last answer;
     ``CACHED`` returns the last answer however old. Needs you never waits on the network
-    or git for it, and the strip waits only on the first check (ADR 0298)."""
+    or git for it, and the strip waits only on the first check (ADR 0299)."""
     held = _ci_found.get(workspace)
     if held and time.monotonic() - held[0] < CI_TTL:
         return held[1]
