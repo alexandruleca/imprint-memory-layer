@@ -292,7 +292,7 @@ class RefusalTests(DeployCase):
         [note] = [e for e in tasks.history(self.task) if deploy.FAILED in e['data'].get('text', '')]
         self.assertEqual(note['data']['to'], ['user'])
         self.assertIn('could not deploy it to origin/dev:', note['data']['text'])
-        # Done Tasks wait under Waiting to land (ADR 0287); the refusal note still feeds the row.
+        # Done Tasks wait under Waiting to land (ADR 0288); the refusal note still feeds the row.
         [row] = needs_you._merge_rows('default', tasks.listing(status='done'))
         self.assertEqual(row['task'], self.task)
         self.assertIn('Reviewed and ready to merge, but Imprint could not deploy it to origin/dev', row['reason'])

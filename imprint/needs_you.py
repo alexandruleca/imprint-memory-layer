@@ -13,7 +13,7 @@ change (ADR 0256).
 
 A row stays until its reason ends or the person dismisses it, and nothing
 of a Cancelled Task waits (ADR 0265). A Done Task waits only while its work
-has not landed: Needs you's Waiting to land group (ADR 0287). Dismissing a
+has not landed: Needs you's Waiting to land group (ADR 0288). Dismissing a
 comment marks it read; dismissing any other row records a read mark for the
 version of its reason (since the person was assigned, since it reached
 Review, the Stale claim, the landing reason), so it reaches paired devices
@@ -158,7 +158,7 @@ def _task_rows(workspace: str) -> list[dict]:
                               'Stale, and its last commit is on another device: push it, or take it over there.',
                               state['updated_at'], workspace, state.get('project')))
     found += _blocker_rows(workspace, open_states, {s['id']: s for s in states})
-    # Review-status merge refusals only; Done Tasks wait under Waiting to land (ADR 0287).
+    # Review-status merge refusals only; Done Tasks wait under Waiting to land (ADR 0288).
     found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
     from . import landing
     found += landing.rows(workspace)
@@ -215,7 +215,7 @@ def _merged_somewhere(workspace: str) -> bool:
 def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
     """Reviewed Tasks still in Review that Deploy or the Shepherd may not
     merge, waiting for the person, with the link Imprint wrote (ADR 0270).
-    Done Tasks wait under Waiting to land instead (ADR 0287)."""
+    Done Tasks wait under Waiting to land instead (ADR 0288)."""
     from .dispatch import deploy
     refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE, deploy.BASE_GONE,
                 deploy.FAILED)  # ADR 0274: a failed deploy, a Task's branch as base
@@ -301,7 +301,7 @@ def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live)]
     dismissed = set(_dismissed([r for r in found if r['kind'] != 'comment'], active))
     found = [r for r in found if r['id'] not in dismissed]
-    # Escalated Waiting-to-land first (ADR 0287), then newest.
+    # Escalated Waiting-to-land first (ADR 0288), then newest.
     found.sort(key=lambda r: (0 if r.get('kind') == 'landing' and r.get('escalated') else 1, -(r['since'] or 0)))
     return {'workspace': active, 'rows': found}
 
@@ -310,7 +310,7 @@ def beyond(rows_: list[dict], waiting_ids) -> list[dict]:
     """The rows an agents-waiting count does not already hold: an agent
     waiting for the person's answer is one of the waiting agents too, and
     counts once (ADR 0241). Waiting-to-land rows under a day old stay on the
-    list but do not count on the orb or tray (ADR 0287)."""
+    list but do not count on the orb or tray (ADR 0288)."""
     waiting_ids = set(waiting_ids)
     return [r for r in rows_
             if not (r['kind'] == 'answer' and r['id'].split(':')[1] in waiting_ids)

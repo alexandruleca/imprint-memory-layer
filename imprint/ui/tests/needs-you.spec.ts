@@ -156,7 +156,7 @@ test('a reviewed task waiting to be merged links to where the person merges it (
   await expect(entry.getByRole('button', { name: /Ready for pickup/ })).toHaveCount(0);  // nothing to hand back
 });
 
-test('Waiting to land lists a Done Task with its reason and link (ADR 0287)', async ({ page }) => {
+test('Waiting to land lists a Done Task with its reason and link (ADR 0288)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockNeedsYou(page, [{ ...row({ kind: 'landing', id: 'landing:T-land1:waiting_for_your_merge:1', task: 'T-land1',
     title: 'Ship the checkout', reason: 'Waiting to land: waiting for your merge. Merge it yourself into its base.',

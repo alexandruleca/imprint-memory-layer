@@ -1,4 +1,4 @@
-"""Whether a Done Task's work has landed, and why not (ADR 0287).
+"""Whether a Done Task's work has landed, and why not (ADR 0288).
 
 A computed, per-device cache: never Board events. Each device refreshes the
 projects it has a folder for at most every few minutes; a project only

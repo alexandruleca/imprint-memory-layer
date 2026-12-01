@@ -1,4 +1,4 @@
-"""Landing status for Done Tasks (ADR 0287)."""
+"""Landing status for Done Tasks (ADR 0288)."""
 
 import json
 import shutil

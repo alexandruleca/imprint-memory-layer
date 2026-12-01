@@ -103,7 +103,7 @@ class MergeTests(DeployCase):
             self.assertIsNone(self.dispatcher.deploy())
         self.assertEqual(self.notes('deployed'), [])
         with patch('imprint.agents_live.live', return_value={'agents': []}):
-            # Done Tasks wait under Waiting to land (ADR 0287), fed by the refusal note.
+            # Done Tasks wait under Waiting to land (ADR 0288), fed by the refusal note.
             [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
         self.assertEqual(row['task'], self.task)
         self.assertIn('The Shepherd never merges into it', row['reason'])
@@ -129,7 +129,7 @@ class PassedNoteTests(DeployCase):
         status.set_roles('default', {'review'})
         self.passed()
         with patch('imprint.agents_live.live', return_value={'agents': []}):
-            # Done, not landed: Waiting to land (ADR 0287). No Deploy → waiting for your merge.
+            # Done, not landed: Waiting to land (ADR 0288). No Deploy → waiting for your merge.
             [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
             self.assertIn('waiting for your merge', row['reason'])
             status.set_roles('default', {'review', 'deploy'})  # Deploy will take it: reason becomes waiting for Deploy

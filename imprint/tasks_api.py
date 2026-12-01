@@ -64,7 +64,7 @@ def board(project: str = "", feature: str = "", tag: str = "", status: str = "",
     # A Feature's status follows its Tasks, so it has no column: the Features tab shows it (ADR 0242).
     shown = [state for state in shown if state['kind'] != 'feature']
     from . import landing
-    landing.attach(shown, workspace)  # Done Tasks carry landed / not landed (ADR 0287)
+    landing.attach(shown, workspace)  # Done Tasks carry landed / not landed (ADR 0288)
     columns = {name: [] for name in tasks.STATUSES}
     for state in shown:
         columns[state['status']].append(state)

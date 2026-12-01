@@ -97,7 +97,7 @@ def _held(conn: sqlite3.Connection, uid: str, actor: dict) -> dict:
 
 
 def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str | None = None, files=(),
-               next_step: str | None = None, actor: dict, workspace: str | None = None) -> dict:
+               next_step: str | None = None, check_git: bool = False, actor: dict, workspace: str | None = None) -> dict:
     """Record the holder's progress: what is done, what is next, and where
     the work is (its task branch and last commit, the files touched)."""
     actor = _actor(actor)
@@ -111,9 +111,21 @@ def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str |
         data['commit'] = _text(commit, 'commit', 64)
     if files:
         data['files'] = [_text(f, 'file', 500) for f in list(files)[:200]]
+    uid = None
+    observations = {}
+    if check_git and data.get('branch') and data.get('commit'):
+        from .checkpoint_git import observe
+        # Git may take seconds, so read the claim first and verify it again under
+        # the write lock before appending the observation.
+        with _reading(workspace) as conn:
+            uid = _uid(conn, task)
+            checked = _held(conn, uid, actor)
+        observations = observe(checked, data['branch'], data['commit'], actor, workspace)
     with _writing(workspace) as conn:
-        uid = _uid(conn, task)
+        uid = uid or _uid(conn, task)
         state = _held(conn, uid, actor)
+        if observations and state['project'] == checked['project']:
+            data.update(observations)
         event = _append(conn, uid, 'checkpoint', data, actor)
         _lease(conn, state['holder']['claim'], event['recorded_at'], os.getpid(), actor['device'], event['recorded_at'])
         _project(conn, uid)

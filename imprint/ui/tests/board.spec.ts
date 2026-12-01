@@ -147,7 +147,7 @@ test('a ready-to-go Refinement shows its scheduled move on the Board', async ({ 
   await expect(card.locator('time')).toHaveAttribute('datetime', new Date(deadline * 1000).toISOString());
 });
 
-test('a Done Task shows landed or not landed on the card and in the drawer (ADR 0287)', async ({ page }) => {
+test('a Done Task shows landed or not landed on the card and in the drawer (ADR 0288)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const done = [
     task({ id: 'T-land1', title: 'Merged checkout', status: 'done', acceptance: ['ok'], ended_at: now - 100,

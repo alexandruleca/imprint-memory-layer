@@ -1440,7 +1440,7 @@ export type BoardTask = {
   blocked: { reason: string; by: TaskPerson; at: number; question?: string } | null;
   holder: TaskHolder | null; previous_holder: TaskHolder | null; stalling: boolean; stale: boolean; worked_by: string | null;
   last_checkpoint: TaskCheckpoint | null; checkpoints: number; comments: TaskComment[]; comment_count: number;
-  /** On a Done Task: whether its work is on the project's base (ADR 0287). */
+  /** On a Done Task: whether its work is on the project's base (ADR 0288). */
   landing?: { landed: boolean; reason?: string | null; label: string; action?: string | null;
     links?: { label: string; url: string }[]; since?: number | null; escalated?: boolean; unknown?: boolean };
   created_at: number; created_by: TaskPerson; updated_at: number; ended_at: number | null; status_at: number;
@@ -1501,9 +1501,9 @@ export type NeedsYouRow = {
   question?: TaskQuestion;
   /** Its Task's project; absent from an older API (ADR 0248). */
   project?: string | null;
-  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270), or a Done Task waiting to land (ADR 0287). */
+  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270), or a Done Task waiting to land (ADR 0288). */
   links?: { label: string; url: string }[];
-  /** A Waiting-to-land row older than a day, counted on the orb and tray (ADR 0287). */
+  /** A Waiting-to-land row older than a day, counted on the orb and tray (ADR 0288). */
   escalated?: boolean;
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };

@@ -6,7 +6,7 @@ description: The Needs-you list groups its rows into one entry per Task, shows t
 - Status: Amended
 - Date: 2026-11-29
 - Amends: [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) — where and how the list shows: grouped per Task, a preview on Home and the Board, the whole list on its own tab; the count the orb and tray show, and where it leads
-- Amended by: [ADR 0287](0287-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md) — the list's reasons: Waiting to land is a filterable kind; escalated entries sort ahead of ordinary ones
+- Amended by: [ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md) — the list's reasons: Waiting to land is a filterable kind; escalated entries sort ahead of ordinary ones
 - Related: [ADR 0217](0217-the-simple-dashboard-lists-the-board-as-tasks.md) and [ADR 0233](0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md) (the Agents page's tabs, in both dashboards), [ADR 0232](0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md) (the Agents window), [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) (agents waiting for an answer)
 
 ## Context

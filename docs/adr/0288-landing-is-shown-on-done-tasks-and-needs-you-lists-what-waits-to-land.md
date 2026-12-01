@@ -1,5 +1,5 @@
 ---
-title: ADR 0287 — Landing is shown on Done Tasks, and Needs you lists what waits to land
+title: ADR 0288 — Landing is shown on Done Tasks, and Needs you lists what waits to land
 description: Done keeps meaning review passed; each Done Task shows whether its work has landed on the project's base, with one reason when it has not, and Needs you gets a Waiting to land group that escalates after a day onto the orb and tray.
 ---
 

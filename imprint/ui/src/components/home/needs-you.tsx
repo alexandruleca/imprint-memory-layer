@@ -74,7 +74,7 @@ export function groupNeedsYou(rows: NeedsYouRow[]): NeedsYouEntry[] {
     };
   });
   // An agent waiting for an answer is blocked now; a Task's Question holds its work (ADR 0256).
-  // Waiting-to-land entries older than a day come next (ADR 0287).
+  // Waiting-to-land entries older than a day come next (ADR 0288).
   const blocked = (e: NeedsYouEntry) => (
     e.kinds.includes("answer") ? 0
       : e.kinds.includes("question") ? 1

@@ -12,6 +12,9 @@ import logging
 import os
 import subprocess
 import sys
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from ..wsl_paths import windows_to_linux
 
@@ -34,6 +37,22 @@ def location(path: str) -> tuple[str | None, str]:
 # Fetching and pushing reach the network; nobody is there to answer a prompt for credentials.
 NETWORK_TIMEOUT = 120
 _NO_PROMPTS = {'GIT_TERMINAL_PROMPT': '0'}
+
+
+_local_deadline: ContextVar[float | None] = ContextVar('git_local_deadline', default=None)
+
+
+@contextmanager
+def local_reads(seconds: float):
+    """Give this operation's Git reads one deadline and keep them local.
+    Helpers called inside the scope share it, including WSL Git calls."""
+    deadline = time.monotonic() + seconds
+    previous = _local_deadline.get()
+    token = _local_deadline.set(min(previous, deadline) if previous is not None else deadline)
+    try:
+        yield
+    finally:
+        _local_deadline.reset(token)
 
 
 def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
@@ -60,7 +79,14 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
     for a caller that tells failures apart; GitError only when git is
     missing or slow. ``network``: a fetch or push, which never prompts for
     credentials."""
-    argv, options = command(path, *args, env=_NO_PROMPTS if network else None)
+    env = _NO_PROMPTS if network else None
+    if (deadline := _local_deadline.get()) is not None:
+        timeout = min(timeout, deadline - time.monotonic())
+        if timeout <= 0:
+            raise GitError('Local Git time budget expired')
+        # A partial clone may otherwise fetch missing objects during a read.
+        env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
+    argv, options = command(path, *args, env=env)
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
     except FileNotFoundError:
