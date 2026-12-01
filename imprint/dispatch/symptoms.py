@@ -66,7 +66,9 @@ def reset() -> None:
 
 def _row(*, kind: str, key: str, title: str, facts: str, since: float | None,
          workspace: str, task: str | None = None, project: str | None = None,
-         device: str | None = None, now: float | None = None) -> dict:
+         device: str | None = None, now: float | None = None, **detail: str | None) -> dict:
+    """One symptom. ``detail`` holds fields a kind adds, such as a not-landed Task's
+    ``cause`` and ``action``, by which the strip groups alike symptoms."""
     at = now if now is not None else time.time()
     age = max(0.0, at - since) if since else 0.0
     return {
@@ -74,6 +76,7 @@ def _row(*, kind: str, key: str, title: str, facts: str, since: float | None,
         'reason': facts,  # Needs you reads reason; strip and status prefer facts
         'since': since, 'age': age, 'workspace': workspace, 'project': project,
         'device': device or current().get('id'),
+        **detail,
     }
 
 
@@ -163,13 +166,15 @@ def _not_landed(workspace: str, by_id: dict, *, now: float) -> list[dict]:
         if now - since < threshold:
             continue
         reason = landing.label(answer.get('reason'))
+        action = answer.get('action') or None
         facts = (f"Done but not landed for {hours:g}+ hours: {reason}."
-                 + (f" {answer.get('action')}" if answer.get('action') else ''))
+                 + (f" {action}" if action else ''))
         found.append(_row(kind=NOT_LANDED,
                           key=f'symptom:not_landed:{state["id"]}:{since:.3f}',
                           title=state['title'], facts=facts.strip(), since=since,
                           workspace=workspace, task=state['id'],
-                          project=state.get('project'), now=now))
+                          project=state.get('project'), now=now,
+                          cause=reason, action=action))
     return found
 
 
