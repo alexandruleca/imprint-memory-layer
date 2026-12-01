@@ -64,16 +64,16 @@ type clientStatus struct {
 	Personas      []string `json:"personas,omitempty"`
 	PersonaFormat string   `json:"persona_format,omitempty"`
 	// RequireSkills are always written when the client is connected, beside
-	// the fewest-folders plan (Cursor's own folder; ADR 0298).
+	// the fewest-folders plan (Cursor's own folder; ADR 0299).
 	RequireSkills []string `json:"require_skills,omitempty"`
 	// WSL are the WSL profiles this installation registered the client in,
-	// each with the same folders in that profile's home (ADR 0299).
+	// each with the same folders in that profile's home (ADR 0300).
 	WSL []wslFolders `json:"wsl,omitempty"`
 }
 
 // wslFolders are a client's skill and persona folders in one registered WSL
 // profile, as \\wsl.localhost paths this runtime reads and writes. User is
-// the Linux identity apply must use for those paths (ADR 0299): a UNC share
+// the Linux identity apply must use for those paths (ADR 0300): a UNC share
 // alone runs as the distribution's default user.
 type wslFolders struct {
 	Distribution  string   `json:"distribution"`

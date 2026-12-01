@@ -39,7 +39,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.codex = {'name': 'codex', 'label': 'Codex', 'connected': True, 'skills': [str(self.shared)],
                       'personas': [str(self.codex_agents)], 'persona_format': 'codex'}
         # Cursor's coverage list stays the fewest-folders input; its own folder
-        # is also required wherever it is connected (ADR 0298).
+        # is also required wherever it is connected (ADR 0299).
         self.cursor = {'name': 'cursor', 'label': 'Cursor', 'connected': True,
                        'skills': [str(self.shared), str(self.cursor_skills), str(self.claude_skills),
                                   str(self.home / '.codex' / 'skills')],
@@ -58,7 +58,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertEqual(plan(self.clients), {'skill': [str(self.claude_skills), str(self.shared),
                                                         str(self.cursor_skills)],
                                               'persona': [str(self.claude_agents), str(self.codex_agents)]})
-        # Cursor alone keeps today's ~/.agents/skills and always gets its own (ADR 0298).
+        # Cursor alone keeps today's ~/.agents/skills and always gets its own (ADR 0299).
         self.assertEqual(plan([self.cursor])['skill'], [str(self.shared), str(self.cursor_skills)])
         self.assertEqual(plan([self.cursor, self.claude])['skill'],
                          [str(self.claude_skills), str(self.cursor_skills)])
@@ -243,7 +243,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertTrue((victim / 'keep.txt').exists())
         self.assertEqual(list(self.manifest(self.claude_skills)), ['deploy'])
 
-    # ── Cursor's own folder (ADR 0298) ─────────────────────────────
+    # ── Cursor's own folder (ADR 0299) ─────────────────────────────
 
     def test_cursor_gets_its_own_folder_and_the_users_skills_there_are_left_alone(self):
         theirs = self.cursor_skills / 'git-branch-naming'
@@ -275,7 +275,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertIn('Edited in Cursor', (self.claude_skills / 'deploy' / 'SKILL.md').read_text())
 
     def test_a_cursor_only_upgrade_keeps_todays_folder_and_adds_its_own(self):
-        # Before ADR 0298, Cursor alone wrote ~/.agents/skills. The required
+        # Before ADR 0299, Cursor alone wrote ~/.agents/skills. The required
         # ~/.cursor/skills target must not retire that managed destination.
         legacy = {**self.cursor, 'skills': [str(self.shared)], 'require_skills': []}
         item = registry.create('skill', skill())
@@ -289,7 +289,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertEqual(self.manifest(self.shared)['deploy']['id'], item['id'])
         self.assertEqual(self.manifest(self.cursor_skills)['deploy']['id'], item['id'])
 
-    # ── WSL profiles' homes (ADR 0299) ─────────────────────────────
+    # ── WSL profiles' homes (ADR 0300) ─────────────────────────────
 
     def wsl_clients(self, distribution='Ubuntu'):
         """What `imprint clients --json` reports on a Windows runtime with
@@ -417,7 +417,7 @@ class RegistryFilesTests(unittest.TestCase):
 
         UNC paths run as the distribution's default user, so a private home
         for bob is unreachable that way. Discovery carries bob; apply uses
-        wsl_user_fs as bob (ADR 0299)."""
+        wsl_user_fs as bob (ADR 0300)."""
         from imprint import wsl_user_fs
         fs_root = self.home.parent / 'wsl-fs' / 'Ubuntu'
         bob_skills = fs_root / 'home' / 'bob' / '.cursor' / 'skills'
@@ -461,6 +461,60 @@ class RegistryFilesTests(unittest.TestCase):
         with patch.object(registry_files, '_running', return_value=['Ubuntu']):
             found = {(f['name'], f['folder']) for f in registry_files.found(clients)}
         self.assertEqual(found, {('lint', unc)})
+
+    def test_named_user_wsl_helper_failures_land_in_problems(self):
+        """A wsl.exe / real-_HELPER failure is OSError: that profile's folders
+        land in problems and the rest of apply continues (ADR 0300)."""
+        from imprint import wsl_user_fs
+        fs_root = self.home.parent / 'wsl-fs' / 'Ubuntu'
+        bob_skills = fs_root / 'home' / 'bob' / '.cursor' / 'skills'
+        unc = r'\\wsl.localhost\Ubuntu\home\bob\.cursor\skills'
+        wsl_user_fs.local_roots['Ubuntu'] = fs_root
+        self.addCleanup(wsl_user_fs.local_roots.clear)
+
+        def through_helper(distribution, user, request):
+            # The WSL path: map into local_roots, then the real _HELPER subprocess
+            # (the same nonzero-exit → OSError shape as _run_wsl).
+            if through_helper.fail:
+                raise OSError(f'wsl.exe could not run in {distribution}: python3: not found')
+            root = wsl_user_fs.local_roots[distribution]
+            mapped = root.joinpath(*Path(request['path']).parts[1:])
+            return wsl_user_fs.run_helper({**request, 'path': str(mapped)})
+
+        through_helper.fail = False
+        clients = [self.claude,
+                   {'name': 'cursor', 'label': 'Cursor', 'connected': False, 'skills': [],
+                    'require_skills': [], 'personas': [],
+                    'wsl': [{'distribution': 'Ubuntu', 'user': 'bob',
+                             'label': 'Cursor in WSL Ubuntu (bob)',
+                             'skills': [unc], 'require_skills': [unc], 'personas': []}]}]
+        item = registry.create('skill', skill())
+        with patch.object(wsl_user_fs, 'run', side_effect=through_helper), \
+                patch.object(registry_files, '_running', return_value=['Ubuntu']):
+            through_helper.fail = True
+            report = self.apply(clients)
+            self.assertTrue((self.claude_skills / 'deploy' / 'SKILL.md').is_file(),
+                            'Claude Code\'s Windows folder must still be written')
+            self.assertFalse((bob_skills / 'deploy' / 'SKILL.md').exists())
+            self.assertTrue(any(p['path'] == unc for p in report['problems']))
+            self.assertIn('python3: not found', report['problems'][0]['problem'])
+
+            through_helper.fail = False
+            self.assertEqual(self.apply(clients)['problems'], [])
+            self.assertTrue((bob_skills / 'deploy' / 'SKILL.md').is_file())
+            # Non-UTF-8 through the real helper: body is base64, _text raises ValueError.
+            (bob_skills / 'deploy' / 'SKILL.md').write_bytes(b'\xff\xfe not utf-8')
+            report = self.apply(clients)
+            self.assertTrue(any('not UTF-8 text' in p['problem'] for p in report['problems']))
+            self.assertEqual((bob_skills / 'deploy' / 'SKILL.md').read_bytes(), b'\xff\xfe not utf-8')
+            self.assertEqual(registry.get(item['id'])['hash'], item['hash'])
+            self.assertTrue((self.claude_skills / 'deploy' / 'SKILL.md').is_file())
+            # found() survives the same helper path.
+            self.assertIsInstance(registry_files.found(clients), list)
+
+        with patch.object(wsl_user_fs, '_HELPER', 'raise SystemExit(3)'):
+            with self.assertRaises(OSError):
+                wsl_user_fs.run_helper({'op': 'is_file', 'path': str(self.home)})
 
     def codex_text(self, name='reviewer'):
         return (self.codex_agents / f'{name}.toml').read_text(encoding='utf-8')

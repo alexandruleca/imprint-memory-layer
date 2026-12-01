@@ -53,11 +53,11 @@ type client struct {
 	personas      func() []string
 	personaFormat string
 	// requireSkills are skill folders always written when the client is
-	// connected, beside the fewest-folders plan (Cursor's own; ADR 0298).
+	// connected, beside the fewest-folders plan (Cursor's own; ADR 0299).
 	requireSkills func() []string
 	// wslSkills and wslPersonas are the same folders in a WSL profile
 	// registered for the client, as Linux paths in that profile's homes: the
-	// registry writes into them too while the distribution runs (ADR 0299).
+	// registry writes into them too while the distribution runs (ADR 0300).
 	wslSkills        func(wslProfile) []string
 	wslPersonas      func(wslProfile) []string
 	wslRequireSkills func(wslProfile) []string

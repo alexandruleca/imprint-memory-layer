@@ -1,5 +1,5 @@
 ---
-title: ADR 0299 — Skills and personas reach the homes of registered WSL profiles
+title: ADR 0300 — Skills and personas reach the homes of registered WSL profiles
 description: On a Windows runtime, each WSL profile a client is registered in counts as a connected client of its own, reading the same folders in that profile's home; the registry addresses them as \\wsl.localhost paths and performs reads and writes as that profile's registered Linux user, only while the distribution runs.
 ---
 
@@ -7,7 +7,7 @@ description: On a Windows runtime, each WSL profile a client is registered in co
 - Date: 2026-12-01
 - Scope: the person set the direction on Task T-269bp; checked with tests on Linux, not on a Windows runtime with a real distribution (the Task says no real-device check is needed)
 - Amends: [ADR 0169](0169-skills-and-personas-are-written-into-the-folders-clients-read.md) — the folders written include those of the clients registered in WSL profiles, and a stopped distribution's folders wait until it runs
-- Related: [ADR 0026](0026-windows-installer-wsl-client-bridge.md) (WSL profiles of a Windows runtime; probing starts a distribution), [ADR 0235](0235-cursor-cli-inside-wsl-gets-imprints-mcp-entry-and-rule.md) (Cursor CLI inside WSL), [ADR 0170](0170-skills-and-personas-reach-every-mcp-client-through-imprints-server.md) (the MCP route WSL sessions used until now), [ADR 0171](0171-personas-are-written-for-codex-and-cursor.md) (persona folders and formats), [ADR 0201](0201-upkeep-brings-what-is-stored-up-to-date-in-the-idle-slot.md) (background work asks which distributions run), [ADR 0298](0298-cursors-skills-go-into-its-own-folder.md) (Cursor's own folder), [skills](../skills.md), Task T-269bp
+- Related: [ADR 0026](0026-windows-installer-wsl-client-bridge.md) (WSL profiles of a Windows runtime; probing starts a distribution), [ADR 0235](0235-cursor-cli-inside-wsl-gets-imprints-mcp-entry-and-rule.md) (Cursor CLI inside WSL), [ADR 0170](0170-skills-and-personas-reach-every-mcp-client-through-imprints-server.md) (the MCP route WSL sessions used until now), [ADR 0171](0171-personas-are-written-for-codex-and-cursor.md) (persona folders and formats), [ADR 0201](0201-upkeep-brings-what-is-stored-up-to-date-in-the-idle-slot.md) (background work asks which distributions run), [ADR 0299](0299-cursors-skills-go-into-its-own-folder.md) (Cursor's own folder), [skills](../skills.md), Task T-269bp
 
 ## Context
 

@@ -1,4 +1,4 @@
-"""Filesystem access to a WSL profile as its registered Linux user (ADR 0299).
+"""Filesystem access to a WSL profile as its registered Linux user (ADR 0300).
 
 A Windows UNC path into a distribution runs as that distribution's default
 user. A registration that names another user (``imprint wsl setup --user``)
@@ -10,6 +10,7 @@ that user, the same way ``imprint wsl`` and learn already do.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -21,21 +22,21 @@ from .wsl_paths import valid_distribution, windows_to_linux
 
 # One Python process inside the distribution runs the op the registry needs.
 # Stdin is the request; stdout is the JSON result. Paths in the request are
-# Linux paths under the profile's home.
+# Linux paths under the profile's home. File bodies travel as base64 so a
+# non-UTF-8 file cannot crash the helper; the caller does the text check.
 _HELPER = r"""
-import json, os, shutil, sys
+import base64, json, os, shutil, sys
 from pathlib import Path
 req = json.load(sys.stdin)
 op, path = req['op'], Path(req['path'])
 out = {}
 try:
     if op == 'read_bytes':
-        out['data'] = path.read_bytes().decode('utf-8')
-        out['encoding'] = 'utf-8'
+        out['data'] = base64.b64encode(path.read_bytes()).decode('ascii')
     elif op == 'write_bytes':
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name('.' + path.name + '.imprint-tmp')
-        temporary.write_bytes(req['data'].encode('utf-8'))
+        temporary.write_bytes(base64.b64decode(req['data']))
         os.replace(temporary, path)
     elif op == 'is_file':
         out['value'] = path.is_file()
@@ -64,7 +65,7 @@ try:
             path.rmdir()
     else:
         raise ValueError(f'unknown op {op!r}')
-except OSError as error:
+except (OSError, ValueError) as error:
     out['error'] = str(error)
 print(json.dumps(out), end='')
 """
@@ -108,6 +109,13 @@ def _run_local(distribution: str, user: str, request: dict) -> dict:
     return _apply_helper(local_req)
 
 
+def _helper_failure(distribution: str, user: str, done: subprocess.CompletedProcess) -> OSError:
+    """The OSError apply and found catch when the helper process fails."""
+    detail = (done.stderr or done.stdout).decode('utf-8', 'replace').strip()
+    who = user or 'default'
+    return OSError(detail or f'filesystem op failed in {distribution} as {who}')
+
+
 def _run_wsl(distribution: str, user: str, request: dict) -> dict:
     args = ['wsl.exe', '--distribution', distribution]
     if user:
@@ -118,14 +126,25 @@ def _run_wsl(distribution: str, user: str, request: dict) -> dict:
         done = subprocess.run(args, input=json.dumps(request).encode('utf-8'), capture_output=True,
                               timeout=30, check=False, **options)
     except (OSError, subprocess.SubprocessError) as error:
-        raise RuntimeError(f'wsl.exe could not run in {distribution}: {error}') from None
+        raise OSError(f'wsl.exe could not run in {distribution}: {error}') from None
     if done.returncode:
-        detail = (done.stderr or done.stdout).decode('utf-8', 'replace').strip()
-        raise RuntimeError(detail or f'filesystem op failed in {distribution} as {user or "default"}')
+        raise _helper_failure(distribution, user, done)
     try:
         return json.loads(done.stdout.decode('utf-8'))
     except ValueError as error:
-        raise RuntimeError(f'invalid filesystem reply from {distribution}') from error
+        raise OSError(f'invalid filesystem reply from {distribution}') from error
+
+
+def run_helper(request: dict) -> dict:
+    """Run the real ``_HELPER`` in this process's Python (tests for the WSL path)."""
+    done = subprocess.run([sys.executable, '-c', _HELPER], input=json.dumps(request).encode('utf-8'),
+                          capture_output=True, timeout=30, check=False)
+    if done.returncode:
+        raise _helper_failure('test', '', done)
+    try:
+        return json.loads(done.stdout.decode('utf-8'))
+    except ValueError as error:
+        raise OSError('invalid filesystem reply from helper') from error
 
 
 def _apply_helper(request: dict) -> dict:
@@ -135,12 +154,11 @@ def _apply_helper(request: dict) -> dict:
     out: dict = {}
     try:
         if op == 'read_bytes':
-            out['data'] = path.read_bytes().decode('utf-8')
-            out['encoding'] = 'utf-8'
+            out['data'] = base64.b64encode(path.read_bytes()).decode('ascii')
         elif op == 'write_bytes':
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_name('.' + path.name + '.imprint-tmp')
-            temporary.write_bytes(request['data'].encode('utf-8'))
+            temporary.write_bytes(base64.b64decode(request['data']))
             os.replace(temporary, path)
         elif op == 'is_file':
             out['value'] = path.is_file()
@@ -169,7 +187,7 @@ def _apply_helper(request: dict) -> dict:
                 path.rmdir()
         else:
             raise ValueError(f'unknown op {op!r}')
-    except OSError as error:
+    except (OSError, ValueError) as error:
         out['error'] = str(error)
     return out
 
@@ -208,10 +226,10 @@ class UserFS:
         return _result(run(self.distribution, self.user, {'op': op, 'path': self._linux(path), **extra}))
 
     def read_bytes(self, path: Path | str) -> bytes:
-        return self._call('read_bytes', path)['data'].encode('utf-8')
+        return base64.b64decode(self._call('read_bytes', path)['data'])
 
     def write_bytes(self, path: Path | str, data: bytes) -> None:
-        self._call('write_bytes', path, data=data.decode('utf-8'))
+        self._call('write_bytes', path, data=base64.b64encode(data).decode('ascii'))
 
     def is_file(self, path: Path | str) -> bool:
         return bool(self._call('is_file', path)['value'])

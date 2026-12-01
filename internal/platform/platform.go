@@ -716,7 +716,7 @@ func CodexAgentsDir() string { return filepath.Join(CodexHome(), "agents") }
 // for compatibility ~/.claude/skills and ~/.codex/skills. The fewest-folders
 // plan still uses this list for coverage; ~/.cursor/skills is also a required
 // target wherever Cursor is connected, because not every surface or setting
-// reads the others (ADR 0298).
+// reads the others (ADR 0299).
 func CursorSkillsDirs() []string {
 	home := HomeDir()
 	return []string{AgentsSkillsDir(), filepath.Join(CursorConfigDir(), "skills"),

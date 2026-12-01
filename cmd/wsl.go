@@ -807,7 +807,7 @@ func WSL(args []string) {
 					output.Fail(err.Error())
 				}
 			}
-			// Imprint's skills and personas leave that profile's folders (ADR 0299).
+			// Imprint's skills and personas leave that profile's folders (ADR 0300).
 			applySkills(platform.VenvPython(project), project, platform.DataDir(project))
 			output.Success("Removed the selected WSL bridge; memories and other integrations are preserved")
 			return
@@ -841,7 +841,7 @@ func WSL(args []string) {
 		if err != nil {
 			output.Fail("WSL registration failed: " + err.Error())
 		}
-		// The user's skills and personas reach the profile's folders now (ADR 0299).
+		// The user's skills and personas reach the profile's folders now (ADR 0300).
 		applySkills(bp.VenvPython, project, bp.DataDir)
 		if installed {
 			output.Info(fmt.Sprintf("WSL %s runs this Imprint as %s", p.Distribution, wslCommand(p)))
