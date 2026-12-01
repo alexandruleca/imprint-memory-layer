@@ -694,6 +694,7 @@ test('the Dispatcher strip shows a running session with Stop, and groups alike s
   await mockDispatch(page, {
     roles: ['work'], on: true,
     running: [{ id: 'r1', task: 'T-cccc3', title: 'Upload retries', role: 'work', client: 'cursor', started_at: now - 120, ended_at: null, outcome: null, detail: null }],
+    next: [{ id: 'T-ffff6', title: 'Retry budget', project: 'imprint-memory-layer', client: 'cursor', role: 'work' }],
     symptoms: [
       notLanded('T-aaaa1', 'not pushed', push), notLanded('T-bbbb2', 'conflicts with the base', 'Merge the base into the Task branch.'),
       notLanded('T-dddd4', 'not pushed', push), notLanded('T-eeee5', 'not pushed', push),
@@ -711,6 +712,10 @@ test('the Dispatcher strip shows a running session with Stop, and groups alike s
 
   // Four not landed and one failure streak: the folded strip counts them and opens on them.
   await strip.getByRole('button', { name: '5 need a look' }).click();
+  // Open, Now shows the running session with its Stop and, beside it, what comes next.
+  const nowPart = strip.getByRole('region', { name: 'Now', exact: true });
+  await expect(nowPart.getByRole('button', { name: 'Stop the session on T-cccc3' })).toBeVisible();
+  await expect(nowPart).toContainText('Next: T-ffff6 Retry budget, for Cursor CLI');
   const groups = strip.getByRole('list', { name: 'Dispatcher symptoms' }).locator(':scope > li');
   await expect(groups).toHaveCount(3);
   // The largest group first, its action said once, its Tasks as chips that open them.

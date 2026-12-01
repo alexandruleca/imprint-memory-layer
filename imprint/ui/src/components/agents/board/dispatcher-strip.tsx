@@ -508,7 +508,8 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                   </Button>
                 </div>
               ))}
-              {(data.running.length === 0 || data.held) && (
+              {/* What comes next shows beside running sessions too; only "nothing to take" is left out then. */}
+              {(data.running.length === 0 || roles.length === 0 || data.held || data.next.length > 0) && (
                 <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground"><NextLine data={data} roles={roles} onOpen={onOpen} /></p>
               )}
               {waiting.length > 0 && (
