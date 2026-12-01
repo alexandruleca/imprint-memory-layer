@@ -72,9 +72,12 @@ type clientStatus struct {
 }
 
 // wslFolders are a client's skill and persona folders in one registered WSL
-// profile, as \\wsl.localhost paths this runtime reads and writes.
+// profile, as \\wsl.localhost paths this runtime reads and writes. User is
+// the Linux identity apply must use for those paths (ADR 0299): a UNC share
+// alone runs as the distribution's default user.
 type wslFolders struct {
 	Distribution  string   `json:"distribution"`
+	User          string   `json:"user,omitempty"`
 	Label         string   `json:"label"`
 	Skills        []string `json:"skills,omitempty"`
 	Personas      []string `json:"personas,omitempty"`
@@ -103,7 +106,8 @@ func wslClientFolders(c client, records []wslRegistration) []wslFolders {
 		if r.Target != c.name || !validDistro(r.Profile.Distribution) {
 			continue
 		}
-		f := wslFolders{Distribution: r.Profile.Distribution, Label: c.label + " in WSL " + r.Profile.Distribution}
+		f := wslFolders{Distribution: r.Profile.Distribution, User: r.User,
+			Label: c.label + " in WSL " + r.Profile.Distribution}
 		if r.User != "" {
 			f.Label += " (" + r.User + ")"
 		}
@@ -116,7 +120,7 @@ func wslClientFolders(c client, records []wslRegistration) []wslFolders {
 		if c.wslRequireSkills != nil {
 			f.RequireSkills = unc(f.Distribution, c.wslRequireSkills(r.Profile))
 		}
-		key := strings.Join(append(append([]string{f.Distribution}, f.Skills...), f.Personas...), "\x00")
+		key := strings.Join(append(append([]string{f.Distribution, f.User}, f.Skills...), f.Personas...), "\x00")
 		if (len(f.Skills) == 0 && len(f.Personas) == 0) || seen[key] {
 			continue
 		}

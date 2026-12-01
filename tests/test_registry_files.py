@@ -412,6 +412,56 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertTrue((self.wsl['cursor'] / 'review' / 'SKILL.md').is_file())
         self.assertTrue((self.wsl['shared'] / 'review' / 'SKILL.md').is_file())
 
+    def test_a_private_non_default_wsl_users_home_is_reached_as_that_user(self):
+        """A registration with --user is written as that Linux identity.
+
+        UNC paths run as the distribution's default user, so a private home
+        for bob is unreachable that way. Discovery carries bob; apply uses
+        wsl_user_fs as bob (ADR 0299)."""
+        from imprint import wsl_user_fs
+        fs_root = self.home.parent / 'wsl-fs' / 'Ubuntu'
+        bob_skills = fs_root / 'home' / 'bob' / '.cursor' / 'skills'
+        unc = r'\\wsl.localhost\Ubuntu\home\bob\.cursor\skills'
+        # Ordinary path I/O cannot see bob's private home (no local UNC mount).
+        self.assertFalse(Path(unc).exists())
+        wsl_user_fs.local_roots['Ubuntu'] = fs_root
+        self.addCleanup(wsl_user_fs.local_roots.clear)
+        clients = [{'name': 'cursor', 'label': 'Cursor', 'connected': False, 'skills': [],
+                    'require_skills': [], 'personas': [],
+                    'wsl': [{'distribution': 'Ubuntu', 'user': 'bob',
+                             'label': 'Cursor in WSL Ubuntu (bob)',
+                             'skills': [unc], 'require_skills': [unc], 'personas': []}]}]
+        expanded = registry_files.expand(clients)
+        self.assertEqual([(c.get('distribution'), c.get('user')) for c in expanded if c.get('distribution')],
+                         [('Ubuntu', 'bob')])
+        item = registry.create('skill', skill())
+        with patch.object(registry_files, '_running', return_value=['Ubuntu']):
+            report = self.apply(clients)
+            self.assertTrue((bob_skills / 'deploy' / 'SKILL.md').is_file())
+            self.assertEqual(self.manifest(bob_skills), {'deploy': {'id': item['id'], 'hash': item['hash']}})
+            folders = {f['folder']: f for f in report['folders']}
+            self.assertEqual(folders[unc]['user'], 'bob')
+            self.assertEqual(folders[unc]['distribution'], 'Ubuntu')
+            known = json.loads((self.data / registry_files.KNOWN).read_text())
+            self.assertEqual([(e['wsl'], e.get('user'), e['folder']) for e in known],
+                             [('Ubuntu', 'bob', unc)])
+            # An edit made as bob comes back; the default user's UNC view still sees nothing.
+            edited = bob_skills / 'deploy' / 'SKILL.md'
+            edited.write_text(skill(body='Edited as bob')['SKILL.md'])
+            future = time.time() + 60
+            os.utime(edited, (future, future))
+            report = self.apply(clients)
+        self.assertEqual(report['taken'], [str(Path(unc) / 'deploy')])
+        self.assertIn('Edited as bob', registry.get(item['id'])['files']['SKILL.md'])
+        self.assertFalse(Path(unc).exists())
+        # A skill of bob's that Imprint did not write stays and is listed for adoption.
+        theirs = bob_skills / 'lint'
+        theirs.mkdir()
+        (theirs / 'SKILL.md').write_text(skill(name='lint', body='Bob lint')['SKILL.md'])
+        with patch.object(registry_files, '_running', return_value=['Ubuntu']):
+            found = {(f['name'], f['folder']) for f in registry_files.found(clients)}
+        self.assertEqual(found, {('lint', unc)})
+
     def codex_text(self, name='reviewer'):
         return (self.codex_agents / f'{name}.toml').read_text(encoding='utf-8')
 

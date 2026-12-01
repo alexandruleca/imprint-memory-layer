@@ -32,7 +32,9 @@ On a Windows runtime, a client registered in a WSL profile (``imprint wsl
 setup``) is a client of its own here, reading the same folders in that
 profile's home (``wsl`` in the clients table; ADR 0299). Reading a stopped
 distribution's files starts it, so its folders are left as they are, and
-remembered, until it runs.
+remembered, until it runs. A profile registered for a named Linux user is
+read and written as that user inside the distribution: a UNC path alone
+runs as the default user and cannot reach a private home.
 """
 from __future__ import annotations
 
@@ -46,6 +48,7 @@ from pathlib import Path
 
 from . import config, registry
 from .registry_formats import FORMATS, MARKDOWN, SUFFIX, parsed, rendered
+from .wsl_user_fs import UserFS
 
 MANIFEST = '.imprint-managed.json'
 # The folders this device wrote into, so one no client reads any more is
@@ -131,8 +134,8 @@ def readers(kind: str, folder, clients: list[dict]) -> list[str]:
 
 def expand(clients: list[dict]) -> list[dict]:
     """The clients, and each WSL profile a client is registered in as a
-    connected client of its own, with its ``distribution`` (ADR 0299).
-    Expanding twice changes nothing."""
+    connected client of its own, with its ``distribution`` and ``user``
+    (ADR 0299). Expanding twice changes nothing."""
     expanded = []
     for client in clients:
         expanded.append({key: value for key, value in client.items() if key != 'wsl'})
@@ -140,23 +143,36 @@ def expand(clients: list[dict]) -> list[dict]:
             distribution = profile.get('distribution') if isinstance(profile, dict) else None
             if not distribution:
                 continue
-            expanded.append({'name': client.get('name'), 'connected': True, 'distribution': distribution,
-                             'label': profile.get('label') or f"{client.get('label') or client.get('name')} "
-                                                               f'in WSL {distribution}',
-                             'skills': profile.get('skills') or [], 'personas': profile.get('personas') or [],
-                             'require_skills': profile.get('require_skills') or [],
-                             'persona_format': client.get('persona_format') or ''})
+            entry = {'name': client.get('name'), 'connected': True, 'distribution': distribution,
+                     'label': profile.get('label') or f"{client.get('label') or client.get('name')} "
+                                                       f'in WSL {distribution}',
+                     'skills': profile.get('skills') or [], 'personas': profile.get('personas') or [],
+                     'require_skills': profile.get('require_skills') or [],
+                     'persona_format': client.get('persona_format') or ''}
+            if profile.get('user'):
+                entry['user'] = profile['user']
+            expanded.append(entry)
     return expanded
 
 
 def _places(clients: list[dict]) -> dict[str, str]:
     """The WSL distribution of each folder the clients read in one, by folder key."""
-    found: dict[str, str] = {}
+    return {key: distro for key, (distro, _) in _identities(clients).items()}
+
+
+def _identities(clients: list[dict]) -> dict[str, tuple[str, str]]:
+    """``(distribution, user)`` of each WSL folder the clients read, by folder
+    key. ``user`` is empty when the registration is the distribution's default."""
+    found: dict[str, tuple[str, str]] = {}
     for client in clients:
         if client.get('distribution'):
+            identity = (client['distribution'], client.get('user') or '')
             for kind in registry.KINDS:
                 for folder in _folders(kind, client):
-                    found[_key(folder)] = client['distribution']
+                    found[_key(folder)] = identity
+            for folder in client.get('require_skills') or []:
+                if folder:
+                    found[_key(folder)] = identity
     return found
 
 
@@ -165,6 +181,15 @@ def _distribution(folder, places: dict[str, str]) -> str | None:
     from .wsl_paths import windows_to_linux
     located = windows_to_linux(str(folder))
     return places.get(_key(folder)) or (located[0] if located else None)
+
+
+def _access(folder, identities: dict[str, tuple[str, str]]) -> UserFS | None:
+    """Filesystem access as the folder's registered Linux user, when it has one.
+    The default user's folders keep ordinary path I/O (UNC is that user)."""
+    identity = identities.get(_key(folder))
+    if not identity or not identity[1]:
+        return None
+    return UserFS(identity[0], identity[1], str(folder))
 
 
 def _running() -> list[str] | None:
@@ -192,25 +217,55 @@ def _clients() -> list[dict]:
 
 # ── Reading and writing items on disk ─────────────────────────────
 
-def _text(file: Path) -> str:
-    data = file.read_bytes()
+def _text(data: bytes, name: str) -> str:
     if len(data) > registry.MAX_FILE:
-        raise ValueError(f'{file.name} is {len(data):,} bytes; a file may have at most {registry.MAX_FILE:,}')
+        raise ValueError(f'{name} is {len(data):,} bytes; a file may have at most {registry.MAX_FILE:,}')
     try:
         return data.decode('utf-8')
     except UnicodeDecodeError:
-        raise ValueError(f'{file.name} is not UTF-8 text: Imprint keeps text files only') from None
+        raise ValueError(f'{name} is not UTF-8 text: Imprint keeps text files only') from None
 
 
-def read(kind: str, path) -> dict[str, str] | None:
+def _read_bytes(path: Path, fs: UserFS | None) -> bytes:
+    return fs.read_bytes(path) if fs else path.read_bytes()
+
+
+def _is_file(path: Path, fs: UserFS | None) -> bool:
+    return fs.is_file(path) if fs else path.is_file()
+
+
+def _is_dir(path: Path, fs: UserFS | None) -> bool:
+    return fs.is_dir(path) if fs else path.is_dir()
+
+
+def _mtime(path: Path, fs: UserFS | None) -> float:
+    if fs:
+        value = fs.mtime(path)
+        if value is None:
+            raise FileNotFoundError(path)
+        return value
+    return path.stat().st_mtime
+
+
+def read(kind: str, path, fs: UserFS | None = None) -> dict[str, str] | None:
     """An item's files as the registry keeps them, read from a client's
     folder; None when it is not there. ValueError when it cannot be kept."""
     path = Path(path)
     if kind == 'persona':
-        return {registry.MAIN['persona']: _text(path)} if path.is_file() else None
-    if not path.is_dir():
+        return {registry.MAIN['persona']: _text(_read_bytes(path, fs), path.name)} if _is_file(path, fs) else None
+    if not _is_dir(path, fs):
         return None
     files: dict[str, str] = {}
+    if fs:
+        relatives = fs.walk_files(path)
+        for relative in relatives:
+            name = Path(relative).name
+            if any(part in registry.IGNORED for part in Path(relative).parts) or name.endswith(_TEMPORARY):
+                continue
+            if len(files) >= registry.MAX_FILES:
+                raise ValueError(f'{path.name} holds more than {registry.MAX_FILES} files')
+            files[relative] = _text(_read_bytes(path / relative, fs), name)
+        return files
     for file in sorted(path.rglob('*')):
         relative = file.relative_to(path)
         if (any(part in registry.IGNORED for part in relative.parts) or not file.is_file()
@@ -218,20 +273,40 @@ def read(kind: str, path) -> dict[str, str] | None:
             continue
         if len(files) >= registry.MAX_FILES:
             raise ValueError(f'{path.name} holds more than {registry.MAX_FILES} files')
-        files[relative.as_posix()] = _text(file)
+        files[relative.as_posix()] = _text(file.read_bytes(), file.name)
     return files
 
 
-def _write_file(path: Path, text: str) -> None:
+def _write_file(path: Path, text: str, fs: UserFS | None = None) -> None:
+    if fs:
+        fs.write_bytes(path, text.encode('utf-8'))
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f'.{path.name}{_TEMPORARY}')
     temporary.write_bytes(text.encode('utf-8'))
     os.replace(temporary, path)
 
 
-def _write(kind: str, path: Path, files: dict[str, str]) -> None:
+def _write(kind: str, path: Path, files: dict[str, str], fs: UserFS | None = None) -> None:
     if kind == 'persona':
-        _write_file(path, files[registry.MAIN['persona']])
+        _write_file(path, files[registry.MAIN['persona']], fs)
+        return
+    if fs:
+        fs.mkdir(path)
+        for relative, text in files.items():
+            _write_file(path / relative, text, fs)
+        existing = fs.walk_files(path)
+        removed_dirs: set[str] = set()
+        for relative in existing:
+            parts = Path(relative).parts
+            if any(part in registry.IGNORED for part in parts):
+                continue
+            if relative not in files:
+                fs.unlink(path / relative)
+                for depth in range(len(parts) - 1, 0, -1):
+                    removed_dirs.add(str(Path(*parts[:depth])))
+        for relative in sorted(removed_dirs, key=lambda p: p.count('/'), reverse=True):
+            fs.rmdir_empty(path / relative)
         return
     path.mkdir(parents=True, exist_ok=True)
     for relative, text in files.items():
@@ -247,22 +322,32 @@ def _write(kind: str, path: Path, files: dict[str, str]) -> None:
             file.rmdir()
 
 
-def _remove(kind: str, path: Path) -> None:
+def _remove(kind: str, path: Path, fs: UserFS | None = None) -> None:
+    if fs:
+        if kind == 'persona':
+            fs.unlink(path)
+        elif fs.is_dir(path):
+            fs.rmtree(path)
+        return
     if kind == 'persona':
         path.unlink(missing_ok=True)
     elif path.is_dir():
         shutil.rmtree(path)
 
 
-def _load(kind: str, folder) -> dict:
+def _load(kind: str, folder, fs: UserFS | None = None) -> dict:
     """The folder's manifest; a fresh one when there is none. ValueError
     when it cannot be read or another runtime of Imprint wrote it."""
     path = Path(folder) / MANIFEST
     try:
-        doc = json.loads(path.read_text(encoding='utf-8'))
+        if fs is not None and not fs.is_file(path):
+            return {'imprint': 1, 'kind': kind, 'runtime': _runtime(), 'items': {}}
+        doc = json.loads(_text(_read_bytes(path, fs), MANIFEST))
     except FileNotFoundError:
         return {'imprint': 1, 'kind': kind, 'runtime': _runtime(), 'items': {}}
-    except (OSError, ValueError) as error:
+    except OSError as error:
+        raise ValueError(f'{path} cannot be read ({error})') from None
+    except ValueError as error:
         raise ValueError(f'{path} cannot be read ({error})') from None
     if not isinstance(doc, dict) or not isinstance(doc.get('items'), dict):
         raise ValueError(f'{path} is not an Imprint manifest')
@@ -282,13 +367,16 @@ def _entry(item_id: str, digest: str, builtin: bool) -> dict:
     return {'id': item_id, 'hash': digest, **({'builtin': True} if builtin else {})}
 
 
-def _save(folder, doc: dict) -> None:
+def _save(folder, doc: dict, fs: UserFS | None = None) -> None:
     path = Path(folder) / MANIFEST
     if not doc['items']:
-        path.unlink(missing_ok=True)
+        if fs:
+            fs.unlink(path)
+        else:
+            path.unlink(missing_ok=True)
         return
     _write_file(path, json.dumps({'imprint': 1, 'kind': doc['kind'], 'runtime': doc['runtime'],
-                                  'items': dict(sorted(doc['items'].items()))}, indent=2) + '\n')
+                                  'items': dict(sorted(doc['items'].items()))}, indent=2) + '\n', fs)
 
 
 def _known_entries() -> list[dict]:
@@ -310,13 +398,28 @@ def _known_places() -> dict[str, str]:
     return {_key(e['folder']): e['wsl'] for e in _known_entries() if isinstance(e.get('wsl'), str) and e['wsl']}
 
 
-def _save_known(folders, places: dict[str, str] | None = None) -> None:
+def _known_identities() -> dict[str, tuple[str, str]]:
+    """``(distribution, user)`` of each WSL folder written into, by folder key."""
+    found: dict[str, tuple[str, str]] = {}
+    for entry in _known_entries():
+        if isinstance(entry.get('wsl'), str) and entry['wsl']:
+            found[_key(entry['folder'])] = (entry['wsl'], entry['user'] if isinstance(entry.get('user'), str) else '')
+    return found
+
+
+def _save_known(folders, identities: dict[str, tuple[str, str]] | None = None) -> None:
     path = config.get_data_dir() / KNOWN
-    places = places or {}
+    identities = identities or {}
     if folders:
-        _write_file(path, json.dumps([{'kind': k, 'folder': f, **({'format': fmt} if fmt != MARKDOWN else {}),
-                                       **({'wsl': places[_key(f)]} if places.get(_key(f)) else {})}
-                                      for k, f, fmt in folders], indent=2) + '\n')
+        entries = []
+        for kind, folder, fmt in folders:
+            entry = {'kind': kind, 'folder': folder, **({'format': fmt} if fmt != MARKDOWN else {})}
+            if identity := identities.get(_key(folder)):
+                entry['wsl'] = identity[0]
+                if identity[1]:
+                    entry['user'] = identity[1]
+            entries.append(entry)
+        _write_file(path, json.dumps(entries, indent=2) + '\n')
     else:
         path.unlink(missing_ok=True)
 
@@ -386,10 +489,13 @@ def apply(clients: list[dict] | None = None) -> dict:
             return shapes.get(_key(folder), MARKDOWN) if kind == 'persona' else MARKDOWN
 
         known = _known()
-        places = {**_known_places(), **_places(clients)}
+        identities = {**_known_identities(), **_identities(clients)}
+        places = {key: distro for key, (distro, _) in identities.items()}
         report = {'folders': [{'kind': kind, 'folder': folder, 'clients': readers(kind, folder, clients),
                                **({'format': shape(kind, folder)} if shape(kind, folder) != MARKDOWN else {}),
-                               **({'distribution': d} if (d := _distribution(folder, places)) else {})}
+                               **({'distribution': d} if (d := _distribution(folder, places)) else {}),
+                               **({'user': identities[_key(folder)][1]}
+                                  if identities.get(_key(folder), ('', ''))[1] else {})}
                               for kind in registry.KINDS for folder in targets[kind]],
                   'written': [], 'removed': [], 'taken': [], 'kept': [], 'problems': [], 'waiting': [],
                   'at': time.time()}
@@ -405,11 +511,13 @@ def apply(clients: list[dict] | None = None) -> dict:
             report['waiting'].append({'kind': kind, 'folder': folder, 'distribution': _distribution(folder, places)})
         manifests: dict[tuple[str, str], dict] = {}
         unreadable: list[tuple[str, str, str]] = []
+        access: dict[str, UserFS | None] = {}
         for key, (kind, folder, fmt) in folders.items():
             if key in paused:
                 continue
+            fs = access.setdefault(_key(folder), _access(folder, identities))
             try:
-                manifests[key] = _load(kind, folder)
+                manifests[key] = _load(kind, folder, fs)
             except ValueError as error:
                 report['problems'].append({'path': folder, 'problem': str(error)})
                 if (kind, folder, fmt) in known:
@@ -420,10 +528,11 @@ def apply(clients: list[dict] | None = None) -> dict:
         # what was written in the folder's own format.
         for key, doc in manifests.items():
             kind, folder, fmt = folders[key]
+            fs = access.get(_key(folder))
             for name, entry in list(doc['items'].items()):
                 path = place(kind, folder, name, fmt)
                 try:
-                    files = read(kind, path)
+                    files = read(kind, path, fs)
                     if files is None or registry.MAIN[kind] not in files:
                         continue  # Removed in the client: written again below.
                     digest = registry.content_hash(kind, files)
@@ -433,8 +542,13 @@ def apply(clients: list[dict] | None = None) -> dict:
                     if item is None:
                         raise LookupError(entry['id'])
                     edited = parsed(kind, fmt, files, item['files'])
-                    at = path.stat().st_mtime if kind == 'persona' else max(f.stat().st_mtime
-                                                                            for f in [path, *path.rglob('*')])
+                    if kind == 'persona':
+                        at = _mtime(path, fs)
+                    elif fs:
+                        at = max((_mtime(path / relative, fs) for relative in fs.walk_files(path)),
+                                 default=_mtime(path, fs))
+                    else:
+                        at = max(f.stat().st_mtime for f in [path, *path.rglob('*')])
                     if item['origin'] == registry.BUILTIN:
                         doc['items'][name] = entry = _entry(_fork(kind, name, edited, at, report, path), digest, False)
                     else:
@@ -451,13 +565,14 @@ def apply(clients: list[dict] | None = None) -> dict:
         active = {kind: registry.active(kind) for kind in registry.KINDS}
         for key, doc in manifests.items():
             kind, folder, fmt = folders[key]
-            _settle(kind, folder, fmt, doc, active[kind] if key in wanted else [], held, report)
+            fs = access.get(_key(folder))
+            _settle(kind, folder, fmt, doc, active[kind] if key in wanted else [], held, report, fs)
             try:
-                _save(folder, doc)
+                _save(folder, doc, fs)
             except OSError as error:
                 report['problems'].append({'path': folder, 'problem': f'The manifest could not be written: {error}'})
         _save_known([folders[key] for key, doc in manifests.items() if doc['items']] + unreadable
-                    + [entry for entry in known if (entry[0], _key(entry[1])) in paused], places)
+                    + [entry for entry in known if (entry[0], _key(entry[1])) in paused], identities)
         try:
             _write_file(config.get_data_dir() / REPORT, json.dumps(report, indent=2) + '\n')
         except OSError:
@@ -465,7 +580,8 @@ def apply(clients: list[dict] | None = None) -> dict:
         return report
 
 
-def _settle(kind: str, folder: str, fmt: str, doc: dict, items: list[dict], held: set, report: dict) -> None:
+def _settle(kind: str, folder: str, fmt: str, doc: dict, items: list[dict], held: set, report: dict,
+            fs: UserFS | None = None) -> None:
     managed = doc['items']
     by_name = {item['name']: item for item in items}
     folder_key = _key(folder)
@@ -475,9 +591,9 @@ def _settle(kind: str, folder: str, fmt: str, doc: dict, items: list[dict], held
             continue
         path = place(kind, folder, name, fmt)
         try:
-            files = read(kind, path)
+            files = read(kind, path, fs)
             if files is not None and registry.content_hash(kind, files) == entry['hash']:
-                _remove(kind, path)
+                _remove(kind, path, fs)
                 report['removed'].append(str(path))
         except (OSError, ValueError) as error:
             report['problems'].append({'path': str(path), 'problem': f'Could not be removed: {error}'})
@@ -493,7 +609,7 @@ def _settle(kind: str, folder: str, fmt: str, doc: dict, items: list[dict], held
         try:
             want = rendered(kind, fmt, item['files'])
             want_hash = registry.content_hash(kind, want)
-            files = read(kind, path)
+            files = read(kind, path, fs)
             if files is not None:
                 digest = registry.content_hash(kind, files)
                 if digest == want_hash:
@@ -512,7 +628,7 @@ def _settle(kind: str, folder: str, fmt: str, doc: dict, items: list[dict], held
                     report['problems'].append({'path': str(path), 'problem': f'Imprint did not write this {kind}, so it '
                                                'is left as it is: adopt it, or rename one of the two'})
                     continue
-            _write(kind, path, want)
+            _write(kind, path, want, fs)
         except (OSError, ValueError) as error:
             report['problems'].append({'path': str(path), 'problem': f'Could not be written: {error}'})
             continue
@@ -559,7 +675,8 @@ def found(clients: list[dict] | None = None) -> list[dict]:
     clients = expand(_clients() if clients is None else clients)
     held = {(item['kind'], item['hash']) for item in registry.list_all(with_files=False)}
     shapes = formats(clients)
-    places = _places(clients)
+    identities = _identities(clients)
+    places = {key: distro for key, (distro, _) in identities.items()}
     folders: dict[tuple[str, str], tuple[str, str, str]] = {}
     for client in clients:
         if not client.get('connected'):
@@ -573,28 +690,33 @@ def found(clients: list[dict] | None = None) -> list[dict]:
     for kind, folder, fmt in folders.values():
         if _distribution(folder, places) in stopped:
             continue  # Looking would start the distribution.
+        fs = _access(folder, identities)
         try:
-            managed = _load(kind, folder)['items']
+            managed = _load(kind, folder, fs)['items']
         except ValueError:
             managed = {}
-        base = Path(folder)
         try:
-            children = sorted(base.iterdir()) if base.is_dir() else []
+            if fs:
+                names = fs.listdir(folder) if fs.is_dir(folder) else []
+                children = [Path(folder) / name for name in names]
+            else:
+                base = Path(folder)
+                children = sorted(base.iterdir()) if base.is_dir() else []
         except OSError:
             continue
         for child in children:
             if kind == 'skill':
-                if not (child.is_dir() and (child / registry.MAIN['skill']).is_file()) or child.name in managed:
+                if not (_is_dir(child, fs) and _is_file(child / registry.MAIN['skill'], fs)) or child.name in managed:
                     continue
                 name = child.name
             else:
-                if not (child.is_file() and child.suffix == SUFFIX[fmt]) or child.stem in managed:
+                if not (_is_file(child, fs) and child.suffix == SUFFIX[fmt]) or child.stem in managed:
                     continue
                 name = child.stem
             entry = {'kind': kind, 'name': name, 'path': str(child), 'folder': folder,
                      'clients': readers(kind, folder, clients), 'description': '', 'problem': '', 'format': fmt}
             try:
-                files = parsed(kind, fmt, read(kind, child))
+                files = parsed(kind, fmt, read(kind, child, fs))
                 if (kind, registry.content_hash(kind, files)) in held:
                     continue
                 valid = registry.validate(kind, files)
@@ -615,6 +737,7 @@ def adopt(path: str, kind: str, clients: list[dict] | None = None) -> dict:
         raise KeyError(path)
     if match['problem']:
         raise ValueError(match['problem'])
-    item = registry.create(kind, parsed(kind, match['format'], read(kind, path)), origin='adopted')
+    fs = _access(match['folder'], _identities(clients))
+    item = registry.create(kind, parsed(kind, match['format'], read(kind, path, fs)), origin='adopted')
     apply(clients)
     return item

@@ -329,11 +329,20 @@ func TestClientsListTheirFoldersInRecordedWSLProfiles(t *testing.T) {
 	custom := profile
 	custom.CursorHome = ""
 	got := wslClientFolders(clientNamed(t, "cursor"), []wslRegistration{{Profile: custom, User: "bob", Target: "cursor"}})
-	if len(got) != 1 || got[0].Label != "Cursor in WSL Ubuntu-26.04 (bob)" ||
+	if len(got) != 1 || got[0].User != "bob" || got[0].Label != "Cursor in WSL Ubuntu-26.04 (bob)" ||
 		!slices.Equal(got[0].Skills, []string{unc("/home/alex/.agents/skills"), unc("/home/alex/.claude/skills"),
 			unc("/home/alex/.codex/skills")}) || len(got[0].RequireSkills) != 0 ||
 		!slices.Equal(got[0].Personas, []string{unc("/home/alex/.claude/agents")}) {
 		t.Errorf("custom profile = %+v", got)
+	}
+	// Two users in one distribution are distinct destinations, even when a
+	// probe left them with the same folder list.
+	same := wslClientFolders(clientNamed(t, "codex"), []wslRegistration{
+		{Profile: profile, Target: "codex"},
+		{Profile: profile, User: "bob", Target: "codex"},
+	})
+	if len(same) != 2 || same[0].User != "" || same[1].User != "bob" {
+		t.Errorf("default and bob should both list: %+v", same)
 	}
 	if got := wslClientFolders(clientNamed(t, "codex"), nil); got != nil {
 		t.Errorf("no records gave %v", got)
