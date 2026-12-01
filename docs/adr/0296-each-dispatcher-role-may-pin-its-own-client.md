@@ -55,7 +55,7 @@ Today the only choices are `dispatch.default_client` for unassigned work and Rot
 ## Validation
 
 - `tests/test_dispatch_clients.py` `RoleClientTests`: precedence (assignee → role → default → Rotation), unavailable pin → Rotation with a strip note, Review independence with a strip note, Land/Mend pin storage, a landing start using the Land pin, and status reporting pins.
-- `tests/test_dispatch_roles.py`: `imprint tasks dispatch client` and its refusal inside a Dispatched session.
-- `tests/test_dispatch_api.py`: `PUT /api/tasks/dispatch` with `role_clients`.
-- Dashboard TypeScript types and the strip's selects compile with the project's checks.
+- `tests/test_dispatch_clients.py` `RoleClientCliTests`: `imprint tasks dispatch client`, its refusal inside a Dispatched session, and `PUT /api/tasks/dispatch` with `role_clients`.
+- `imprint/ui/tests/board.spec.ts`: Chromium verifies that the Land switch and the landing client selector work independently.
+- Dashboard TypeScript, lint and the static production build passed on Linux.
 - **Not run:** a day of real runs with Review pinned to Cursor CLI.
