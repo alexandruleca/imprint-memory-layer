@@ -435,8 +435,8 @@ HELP: dict[str, dict[str, str]] = {
         "example": "1: to see the first failure as a symptom at once.",
     },
     "dispatch.mend.switch_off": {
-        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom, until a role is switched on again. Only a switch-off the Dispatcher recorded counts, never roles you switched off yourself. On by default.",
-        "example": "false: when the existing Needs you Dispatcher row is enough and you want no Symptoms entry for it.",
+        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom, until a role is switched on again. Only a switch-off the Dispatcher recorded counts, never roles you switched off yourself. Turning this setting off also hides the switch-off from Needs you. On by default.",
+        "example": "false: hide the switch-off symptom. The comment on the last failed Task still appears.",
     },
     "dispatch.mend.not_landed_hours": {
         "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Waiting to land still lists every not-landed Done Task. 2 hours by default; 0 turns the check off.",
@@ -477,6 +477,10 @@ HELP: dict[str, dict[str, str]] = {
     "dispatch.default_client": {
         "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with imprint tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",
         "example": "codex: to have Codex work every unassigned Task, and the other clients review it.",
+    },
+    "dispatch.ci_wait_minutes": {
+        "help": "Minutes Land waits for an unknown GitHub base CI result before it may push. The wait survives a restart. A known failure always holds that base until its current commit passes CI. The default is 60 minutes.",
+        "example": "90: give CI 90 minutes to report a result before Land may proceed on an unknown verdict.",
     },
     "dispatch.deploy_branches": {
         "help": "Land pushes to the remote’s default branch (usually main) only if it is listed here. The list is empty by default. A device migrated from Shepherd alone lands only approved pull requests into non-default branches, regardless of this list.",

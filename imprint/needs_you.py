@@ -5,9 +5,9 @@ Imprint) addressed to the person, Tasks no paired device will review,
 Tasks assigned to the person, follow-ups of follow-ups that dispatched
 work fed (Generation 2, ADRs 0227, 0259), Stale
 Tasks whose work is on another device, Blockers whose commits have yet to
-reach the base, a Dispatcher that switched itself
-off, agents waiting for the person's answer on the Agents page, and
-Questions agents asked on Tasks, answered right in the list, with those
+reach the base, Symptoms such as a recorded Dispatcher switch-off, agents
+waiting for the person's answer on the Agents page, and Questions agents
+asked on Tasks, answered right in the list, with those
 Imprint answered by their recommendation, which the person may still
 change (ADR 0256).
 
@@ -206,13 +206,6 @@ def _task_rows(workspace: str) -> list[dict]:
             # Needs-you filter `?needs=landing` shows the Waiting to land group.
             row['links'] = [{'label': 'Waiting to land', 'url': '/agents/?needs=landing#needs-you'}]
             found.append(row)
-    limit = guards.limit('dispatch.failure_limit')
-    if limit > 0 and not store.roles(workspace) and guards.failures_in_a_row() >= limit:
-        last = store.recent(1)
-        at = (last[0].get('ended_at') or last[0]['started_at']) if last else None
-        found.append(_row('dispatcher', f'dispatcher:{workspace}:{at or 0:.3f}', None, "This device's Dispatcher",
-                          f'It switched itself off after {limit} Dispatched sessions failed in a row: see why on '
-                          'their Tasks, then tick its roles again on the Board.', at, workspace))
     return found
 
 
