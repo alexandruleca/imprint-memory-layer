@@ -27,6 +27,7 @@ import { Progress } from "@/components/ui/progress";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Pager } from "@/components/review/pager";
 import { Spinner } from "@/components/loaders";
+import { AgentAccessSwitch } from "@/components/agent-access-switch";
 import { getPairedDevices, controlPairedDevice, type PairedDevice, type PairedDeviceAction } from "@/lib/sync-api";
 import { useCached } from "@/lib/use-cached";
 
@@ -203,7 +204,7 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
     return () => clearInterval(timer);
   }, [syncing, refresh]);
 
-  async function change(peer: PairedDevice, action: PairedDeviceAction) {
+  async function change(peer: PairedDevice, action: Exclude<PairedDeviceAction, "lets_peer_answer">) {
     setPending({ id: peer.id, action }); setError("");
     try {
       await controlPairedDevice(peer.id, action, !peer.enabled);
@@ -352,6 +353,7 @@ export function PairedDevices({ onPair }: { onPair?: () => void } = {}) {
                       : peer.enabled ? "Automatic sync enabled" : "Automatic sync paused on this device"}
                     {!removing && syncSummary(peer)}
                   </p>
+                  <AgentAccessSwitch peer={peer} onChanged={refresh} />
                   <SyncProgress peer={peer} />
                   {peer.last_error && <p className="text-xs text-muted-foreground">Last connection: {peer.last_error}</p>}
                   {gone && (

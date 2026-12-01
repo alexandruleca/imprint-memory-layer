@@ -276,7 +276,7 @@ test("Live shows a linked device's agents under its name, counted and filtered w
   await expect(row).toContainText('T-cccc3');
   await expect(row.getByRole('button', { name: 'Message' })).toBeDisabled();
   await expect(row.getByRole('button', { name: 'Stop' })).toBeDisabled();
-  await expect(bedrock.locator('li[data-agent="r2"]')).toContainText('Answer it on bedrock.');
+  await expect(bedrock.locator('li[data-agent="r2"]')).toContainText("bedrock doesn't let this device answer its agents in this workspace");
   await expect(page.getByText('linked devices send what they share over their end-to-end encrypted link')).toBeVisible();
 });
 
@@ -286,11 +286,10 @@ test("a linked device's agent is not messaged, stopped or answered from here, sa
   const answered = await mockAnswers(page);
   await page.goto('/agents/#live');
   const working = page.locator('li[data-agent="r1"]');
-  for (const [name, why] of [['Message', 'message it there'], ['Stop', 'stop it there']]) {
+  for (const name of ['Message', 'Stop']) {
     const button = working.getByRole('button', { name, exact: true });
     await expect(button).toBeDisabled();
-    await button.hover();
-    await expect(page.getByText(`Runs on bedrock: ${why}`)).toBeVisible();
+    await expect(button).toHaveAttribute("title", "bedrock doesn't let this device answer its agents in this workspace");
     await button.click({ force: true });
   }
   await expect(working.getByLabel('Message to anvil')).toHaveCount(0);
@@ -302,8 +301,7 @@ test("a linked device's agent is not messaged, stopped or answered from here, sa
   await expect(asking.getByRole('button', { name: 'Deny' })).toHaveCount(0);
   const answer = asking.getByRole('button', { name: 'Answer' });
   await expect(answer).toBeDisabled();
-  await answer.hover();
-  await expect(page.getByText('Runs on bedrock: answer it there')).toBeVisible();
+  await expect(asking).toContainText("bedrock doesn't let this device answer its agents in this workspace");
   await expect(asking.getByRole('button', { name: 'More for tinker' })).toHaveCount(0);  // no Task, and no History here
   // Its Task opens, since the Board syncs; History is this device's only.
   await working.getByRole('button', { name: 'More for anvil' }).click();
@@ -312,6 +310,88 @@ test("a linked device's agent is not messaged, stopped or answered from here, sa
   await expect(page).toHaveURL(/\?task=T-cccc3#board$/);
   expect(asked.filter(a => a.method === 'POST')).toEqual([]);
   expect(answered).toEqual([]);
+});
+
+test("the viewer can act in the permitted workspace and an open panel follows revocation", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, linked());
+  await page.unroute('**/api/agents/live');
+  let grants = ['default'];
+  await page.route('**/api/agents/live', route => route.fulfill({ json: linked([device({
+    answer_workspaces: grants,
+    agents: [...remoteAgents(), agent({ id: 'outside', workspace: 'private' })],
+  })]) }));
+  await page.route('**/api/agents/remote/bbbbbbbb/*/conversation**', route => route.fulfill({ json: {
+    client: 'claude', entries: [], start: 0, next: 0, size: 0, more_before: false, messages: [], transcript: true,
+  } }));
+  const actions: { path: string; body: unknown }[] = [];
+  await page.route('**/api/agents/remote/bbbbbbbb/*/actions/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    const body = route.request().postDataJSON();
+    actions.push({ path, body });
+    return route.fulfill({ json: path.endsWith('/answer') ? { state: 'delivered' } : path.endsWith('/stop') ? { stopped: true }
+      : { message: { id: 'new', text: body.text, sent_at: now, state: 'waiting' } } });
+  });
+  await page.goto('/agents/#live');
+  const working = page.locator('li[data-agent="r1"]');
+  const asking = page.locator('li[data-agent="r2"]');
+  const outside = page.locator('li[data-agent="outside"]');
+  await expect(outside.getByRole('button', { name: 'Message' })).toBeDisabled();
+  await working.getByRole('button', { name: 'Message' }).click();
+  await working.getByLabel('Message to anvil').fill('Use the backup bucket');
+  await working.getByRole('button', { name: 'Send' }).click();
+  await expect(working.getByLabel('Message to anvil')).toHaveCount(0);
+  await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' }).click();
+  await expect(asking.getByRole('button', { name: 'Allow', exact: true })).toBeEnabled();
+  await asking.getByRole('button', { name: 'Conversation' }).click();
+  const promptPanel = page.getByRole('dialog', { name: 'tinker' });
+  await promptPanel.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(promptPanel.getByTestId('prompt-answered')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await working.getByRole('button', { name: 'Conversation' }).click();
+  const panel = page.getByRole('dialog', { name: 'anvil' });
+  await panel.getByLabel('Message to anvil').fill('Continue on the staging bucket');
+  await panel.getByRole('button', { name: 'Send' }).click();
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Stop' }).click();
+  await expect.poll(() => actions.length).toBe(4);
+  expect(actions).toEqual([
+    { path: '/api/agents/remote/bbbbbbbb/r1/actions/message', body: { text: 'Use the backup bucket' } },
+    { path: '/api/agents/remote/bbbbbbbb/r2/actions/answer', body: { prompt: permission.id, answer: { decision: 'allow' } } },
+    { path: '/api/agents/remote/bbbbbbbb/r1/actions/message', body: { text: 'Continue on the staging bucket' } },
+    { path: '/api/agents/remote/bbbbbbbb/r1/actions/stop', body: { run: 'run7' } },
+  ]);
+  grants = [];
+  await expect(panel.getByLabel('Message to anvil')).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Stop' })).toBeDisabled();
+});
+
+test("Devices and Agents edit the same local grant", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, linked());
+  const peer = {
+    id: 'pair1', peer: { hostname: 'bedrock', fingerprint: 'bbbbbbbb', os: 'linux', user: 'user' },
+    workspace: 'default', remote_workspace: 'default', relay: 'wss://relay.example', direction: 'both',
+    enabled: true, state: 'active', created_at: now, last_seen: now, last_sync: null, last_error: '',
+    lets_peer_answer: false,
+  };
+  await page.route('**/api/sync/peers', route => route.fulfill({ json: { peers: [peer] } }));
+  await page.route('**/api/sync/peers/pair1', route => {
+    const body = route.request().postDataJSON();
+    expect(body.action).toBe('lets_peer_answer');
+    peer.lets_peer_answer = body.enabled;
+    return route.fulfill({ json: { peers: [peer] } });
+  });
+  await page.goto('/sync/');
+  const grant = page.getByRole('switch', { name: 'Let bedrock answer my agents' });
+  await expect(grant).not.toBeChecked();
+  await grant.click();
+  await expect(grant).toBeChecked();
+  await page.goto('/agents/#live');
+  await expect(grant).toBeChecked();
+  await grant.click();
+  await expect(grant).not.toBeChecked();
+  expect(peer.lets_peer_answer).toBe(false);
 });
 
 // A remote agent's conversation (ADR 0251, T-z5222): same panel, trail from its device over the link;
@@ -364,14 +444,14 @@ test("a linked device's Conversation opens its trail over the link, keeps it whe
     .toBeVisible();
   await expect(panel.getByLabel('Message to anvil')).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
-  await expect(panel.getByText(/Messaging from here comes with Task 4/)).toBeVisible();
+  await expect(panel.getByText("bedrock doesn't let this device answer its agents in this workspace")).toBeVisible();
   // bedrock goes offline for Live too: the panel stays, says so and keeps what was loaded, past Live's next polls.
   data = linked([device({ online: false, report_at: null, agents: [] })]);
   await expect(page.locator('li[data-agent="r1"]')).toHaveCount(0);
-  await expect(panel.getByText('bedrock is offline')).toBeVisible();
+  await expect(panel.getByText('bedrock is offline. What was already loaded stays.', { exact: true })).toBeVisible();
   await page.waitForTimeout(3500);
   await expect(panel).toBeVisible();
-  await expect(panel.getByText('bedrock is offline')).toBeVisible();
+  await expect(panel.getByText('bedrock is offline. What was already loaded stays.', { exact: true })).toBeVisible();
   await expect(trail.getByText('Checking the queue first.')).toBeVisible();
   await expect(trail.getByText('Queue is clear.')).toBeVisible();
   // Closing the panel stops further polls.
@@ -436,7 +516,7 @@ test("a linked device's hosted Cursor Conversation opens the peer trail, not thi
   // Offline keeps the panel and what it loaded; the local hosted endpoint stays unused.
   data = linked([device({ online: false, report_at: null, agents: [] })]);
   await expect(page.locator('li[data-agent="h9"]')).toHaveCount(0);
-  await expect(panel.getByText('bedrock is offline')).toBeVisible();
+  await expect(panel.getByText('bedrock is offline. What was already loaded stays.', { exact: true })).toBeVisible();
   await page.waitForTimeout(3500);
   await expect(panel).toBeVisible();
   await expect(trail.getByText('Reading the record on bedrock.')).toBeVisible();
@@ -456,7 +536,7 @@ test("a linked device's agents fit a phone, and one that goes offline leaves for
   await expect(bedrock.locator('li[data-agent="r1"]').getByRole('button', { name: 'Message' })).toBeDisabled();
   for (const layout of ['Cards', 'List']) {
     await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: layout }).click();
-    await expect(bedrock.locator('li[data-agent="r2"]')).toContainText('Answer it on bedrock.');
+    await expect(bedrock.locator('li[data-agent="r2"]')).toContainText("bedrock doesn't let this device answer its agents in this workspace");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, layout).toBeLessThanOrEqual(1);
   }

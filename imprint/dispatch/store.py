@@ -24,6 +24,7 @@ SWITCH_ROLES = ('work', 'review')
 # Roles that start agent sessions and may pin a client of their own (amends ADR 0261).
 # Land and Mend join the strip when those roles exist; Deploy never does (no agent).
 CLIENT_ROLES = ('work', 'review', 'refine', 'land', 'mend')
+REMOTE_STOP_PREFIX = 'was stopped by the person from '
 
 COLUMNS = ('id', 'workspace', 'task', 'title', 'project', 'client', 'role', 'session', 'conversation', 'claim',
            'pid', 'worktree', 'branch', 'base', 'started_at', 'ended_at', 'exit_code', 'outcome', 'detail',
@@ -386,6 +387,18 @@ def runs_of(task: str) -> list[dict]:
     """Every run this device started on ``task``, newest first."""
     with closing(_connect()) as conn:
         return [dict(row) for row in conn.execute('SELECT * FROM runs WHERE task = ? ORDER BY started_at DESC', (task,))]
+
+
+def remote_stops(session: str) -> list[dict]:
+    """The stop requests from a paired device for this agent's conversation."""
+    if not _db_path().exists():
+        return []
+    conversation = session.removeprefix('conversation:') if session.startswith('conversation:') else None
+    with closing(_connect()) as conn:
+        return [dict(row) for row in conn.execute(
+            'SELECT id, ended_at, stop_reason FROM runs WHERE (session = ? OR conversation = ?)'
+            ' AND stop_reason LIKE ? ORDER BY started_at DESC LIMIT 10',
+            (session, conversation, REMOTE_STOP_PREFIX + '%'))]
 
 
 def unfinished() -> list[dict]:

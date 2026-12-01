@@ -79,7 +79,24 @@ def _held_task(board_session: str, workspace: str | None) -> dict | None:
     return None
 
 
-def send(board_session: str, text: str) -> dict:
+def copy_to_task(board_session: str, workspace: str | None, text: str) -> str | None:
+    """Keep the message on the held Task without delivering it a second time."""
+    held = _held_task(board_session, workspace)
+    if held is None:
+        return None
+    try:
+        state = tasks.comment(held['id'], text, to=['holder'], workspace=workspace)
+        told = [c for c in state.get('comments', []) if c.get('text') == text and c['by'].get('kind') == 'user']
+        if told:
+            tasks.take_unseen(board_session, [f"notified:{told[-1]['id']}"], workspace=workspace)
+        return held['id']
+    except (LookupError, ValueError, PermissionError) as error:
+        print(f'[imprint] the message was not copied to {held["id"]}: {error}', file=sys.stderr, flush=True)
+        return None
+
+
+def send(board_session: str, text: str, *, remote_device: str | None = None,
+         expected_workspace: str | None = None) -> dict:
     """Store the person's message to a running session and have its server
     tell it within seconds; a copy goes on the Task it holds. Refused, with
     the reason, when the text is empty or the session no longer runs here."""
@@ -92,20 +109,13 @@ def send(board_session: str, text: str) -> dict:
     if session is None:
         raise LookupError("That agent's session has ended on this device, so it can no longer be told anything")
     workspace = session.get('workspace') or None
+    if expected_workspace is not None and workspace != expected_workspace:
+        raise LookupError('That agent is not shared with this device')
+    if remote_device:
+        text = f'From {remote_device}: {text}'
     message = {'id': uuid.uuid4().hex, 'board_session': board_session, 'text': text, 'sent_at': time.time(),
                'state': 'waiting', 'via': None, 'delivered_at': None, 'seen_at': None, 'note': None,
-               'task': None, 'workspace': workspace}
-    held = _held_task(board_session, workspace)
-    if held is not None:
-        try:
-            state = tasks.comment(held['id'], text, to=['holder'], workspace=workspace)
-            told = [c for c in state.get('comments', []) if c.get('text') == text and c['by'].get('kind') == 'user']
-            if told:
-                # The agent hears the message once, as a message, not again as a comment (Q3).
-                tasks.take_unseen(board_session, [f"notified:{told[-1]['id']}"], workspace=workspace)
-            message['task'] = held['id']
-        except (LookupError, ValueError, PermissionError) as error:
-            print(f'[imprint] the message was not copied to {held["id"]}: {error}', file=sys.stderr, flush=True)
+               'task': copy_to_task(board_session, workspace, text), 'workspace': workspace}
     with agent_activity.connection() as conn:
         conn.execute('INSERT INTO agent_messages (id, board_session, text, sent_at, state, task, workspace) '
                      'VALUES (?, ?, ?, ?, ?, ?, ?)',
