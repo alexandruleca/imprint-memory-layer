@@ -4,7 +4,8 @@ description: What each page of the local dashboard shows and does, in a browser 
 ---
 
 The dashboard is Imprint's local web interface.
-It shows what your AI tools remember and where it came from, adds new sources, and runs the same commands as the CLI through the [queue](queue.md). `imprint ui open` opens it in a browser; the desktop app shows the same pages in its own window.
+It shows what your AI tools remember and where it came from, adds new sources, and runs the same commands as the CLI through the [queue](queue.md).
+`imprint ui open` opens it in a browser; the desktop app shows the same pages in its own window.
 Every action goes through the [HTTP API](api.md), and every job runs in the active [workspace](workspaces.md).
 
 ## Layout
@@ -57,7 +58,8 @@ Nothing is turned off in either, and every address works in both.
   - *Chat:* a memory lookup is a line saying what was looked up, not a row that expands to the raw result.
   - *Reminders:* scheduled jobs.
   - *Library:* **Project associations…**, **Graph**, **Copy to workspace…**, chunk counts and chunks, and a source's menu, which becomes **Read** and **Move**; the overview shows the project's profile, what it holds and its topics.
-  - *About you:* the session budget and the Recorded and Retired tabs; the others are **To settle**, **Known about you** and **Suggested**. `#recorded` and `#retired` still open their tab.
+  - *About you:* the session budget and the Recorded and Retired tabs; the others are **To settle**, **Known about you** and **Suggested**.
+    `#recorded` and `#retired` still open their tab.
   - *Devices:* the relay field and **Snapshots** (`#snapshots` still opens them); Live sync is **Connect a device**, with **Show a code** and **Enter a code**.
   - *Echo:* nothing.
     *Recordings* and *Skills:* nothing.
@@ -161,7 +163,8 @@ Each page is described as the advanced dashboard shows it; [Simple and advanced]
 - **Read** opens the source whole with the topic's passages marked; clicking an excerpt opens it at that passage.
   A source's menu moves it to another project, copies or moves it to another workspace, or shows it in the graph.
 - Checkboxes select sources across pages: **Move to project…** moves those of one project together ([ADR 0036](adr/0036-move-memories-between-projects.md)), and **Copy to workspace…** copies or moves any of them.
-- **Graph** shows the topic in the graph; **Copy to workspace…** copies or moves its memories to another workspace. `?topic=NAME` links to a topic.
+- **Graph** shows the topic in the graph; **Copy to workspace…** copies or moves its memories to another workspace.
+  `?topic=NAME` links to a topic.
 
 ### Core memories
 
@@ -188,7 +191,8 @@ Both layers sync to paired devices.
   A record a guideline already covers says so, and one with an open conflict is marked.
 - **Retired** lists retired and rejected guidelines and records, labelled by layer; restore any.
 - The lists work like Organize's: search, filters, 20 rows a page, select several for bulk actions, and **Undo** in the toast or `z`.
-  Undoing an approval or a rejection returns the guideline to the proposals ([ADR 0136](adr/0136-review-pages-use-paged-tabs-and-decisions-reopen.md)); undoing a settlement reopens the conflict and restores what it retired. `/core/#conflicts`, `#guidelines`, `#proposed`, `#recorded` and `#retired` link to a tab; `1`–`5` switch.
+  Undoing an approval or a rejection returns the guideline to the proposals ([ADR 0136](adr/0136-review-pages-use-paged-tabs-and-decisions-reopen.md)); undoing a settlement reopens the conflict and restores what it retired.
+  `/core/#conflicts`, `#guidelines`, `#proposed`, `#recorded` and `#retired` link to a tab; `1`–`5` switch.
 
 ### Organize
 
@@ -211,7 +215,8 @@ The page reviews in four tabs ([ADR 0136](adr/0136-review-pages-use-paged-tabs-a
   A move is a placement rule, so it holds through refreshes.
 - **Moved automatically** lists the sources Organize moved by itself because the evidence was strong: the source names exactly one project's folder, or one distinctive project name at least twice and no other, early in what it says ([ADR 0133](adr/0133-strong-placements-apply-by-themselves.md)).
   **New since you last looked** shows those after the last **Mark all as seen** in this browser.
-  **Move back** moves one back and keeps it there; **Move back all** a project's group, after a confirmation. `organize.auto_move` off sends these to review instead.
+  **Move back** moves one back and keeps it there; **Move back all** a project's group, after a confirmation.
+  `organize.auto_move` off sends these to review instead.
 - **Decided** lists your moves and keeps, and moves back, newest first; **Reopen** returns one to review, moving it back first if it was moved.
 - **Profiles** shows what Organize thinks each project is, with links to the sources waiting to move there and those moved there by themselves; search and chat find the profiles too.
 - Every list has a search, filters, 20 rows a page (10 or 50 are remembered in this browser) and checkboxes for deciding many rows at once.
@@ -225,7 +230,8 @@ The page reviews in four tabs ([ADR 0136](adr/0136-review-pages-use-paged-tabs-a
 Projects and Sources work like Organize: tabs linked from the address, paged lists with a search, filters and checkboxes, and the same keys ([ADR 0139](adr/0139-projects-and-sources-browse-in-paged-tabs.md)).
 
 - A rail lists the projects by memory count (a select in a narrow window), with a filter.
-  The open project is in the address (`/projects/?project=NAME`); without one, the last project opened in this browser opens, else the largest. `J` and `K` step through them.
+  The open project is in the address (`/projects/?project=NAME`); without one, the last project opened in this browser opens, else the largest.
+  `J` and `K` step through them.
 - The project's line gives its memories and sources, **Graph**, **Move or merge…**, which moves or merges the whole project into another after a review of what moves ([ADR 0036](adr/0036-move-memories-between-projects.md)), and **Copy to workspace…**, which copies or moves it to another workspace.
 - **Overview** (`#overview`) shows what Organize's profile says the project is, its sources by kind (each opens them on the Sources tab), and its topics (each opens in Topics), kinds of memory, domains and languages as proportional bars.
 - **Sources** (`#sources`) lists the project's sources as the Sources page does, with **Move N to…** for the selected ones.
@@ -355,7 +361,8 @@ Records a call or meeting: your microphone and, if you choose, what this compute
 - **Start recording** needs a title and project (default `meetings`) and your confirmation that everyone on the call knows it is being recorded.
   The desktop app records what the computer plays directly, without a picker and without capturing the screen.
   A browser asks which tab or screen to share, with its audio; shared without audio, only the microphone is recorded, and the page says so.
-- On macOS 14.2 and later, the desktop app needs the System Audio Recording permission. macOS asks the first time.
+- On macOS 14.2 and later, the desktop app needs the System Audio Recording permission.
+  macOS asks the first time.
   If it was refused, starting says so: allow Imprint under System Settings → Privacy & Security → Screen & System Audio Recording, in System Audio Recording Only, or record the microphone only.
   The macOS app is signed ad hoc, so macOS may keep showing an older version as allowed after an update while refusing the new one: remove Imprint from that list with −, or run `tccutil reset AudioCapture com.alexandruleca.imprint` (the app the installer puts in Applications; `com.alexandruleca.imprint.desktop` for the standalone app), then start a recording and allow it when macOS asks.
   On Linux the computer's audio depends on PulseAudio or PipeWire's PulseAudio service, and is not yet confirmed.
@@ -466,14 +473,16 @@ The floating button also acts as a drag handle.
 ## Design and tests
 
 **Caching reads.** Pages read through `useCached(key, fetcher, options)` in `imprint/ui/src/lib/use-cached.ts`: the last answer for a key shows at once (memory, then `sessionStorage` after a reload), scoped to the active workspace and never shown before the tab knows which workspace is active;
-it is fetched again on mount, focus, a job starting or ending, and optionally on an interval, on `/api/stream` updates or while the server marks the answer `stale`. `loading` means nothing to show yet, `refreshing` that a newer answer is on its way ([ADR 0152](adr/0152-dashboard-summaries-are-served-stale-while-they-refresh.md)).
+it is fetched again on mount, focus, a job starting or ending, and optionally on an interval, on `/api/stream` updates or while the server marks the answer `stale`.
+`loading` means nothing to show yet, `refreshing` that a newer answer is on its way ([ADR 0152](adr/0152-dashboard-summaries-are-served-stale-while-they-refresh.md)).
 Projects, Sources, Topics, Agents, Queue history, Settings, Commands, Recordings, Chat's list and paired devices read this way, so returning to a page shows what it last showed; the project pickers on every page share one cached list (`useProjectNames`, `GET /api/projects`, every project rather than the 20 largest).
 A page shows **Updating…** beside its title while it shows an earlier answer and asks for a newer one; pages that poll every few seconds (Agents, Queue) do not.
 Lists a reader works through (Sources, a project's sources) are fetched again only when opened or on **Refresh**, and a data change offers **Refresh** instead of moving rows.
 Answers that hold settings or conversation titles stay in memory only.
 Core memories and Organize keep reading directly: they reload after every decision they send.
 
-**Themes.** Colours are tokens in `imprint/ui/src/app/globals.css`, with dark values under `.dark` on `<html>`; Tailwind's `dark:` variant keys on that class. `src/lib/theme.ts` keeps the choice (`imprint.theme` in `localStorage`) and an inline script in `src/app/layout.tsx` applies it before first paint and again when another window changes it.
+**Themes.** Colours are tokens in `imprint/ui/src/app/globals.css`, with dark values under `.dark` on `<html>`; Tailwind's `dark:` variant keys on that class.
+`src/lib/theme.ts` keeps the choice (`imprint.theme` in `localStorage`) and an inline script in `src/app/layout.tsx` applies it before first paint and again when another window changes it.
 Use tokens rather than fixed colours so both themes work: besides shadcn's, `success` and `warning` colour status text and icons (and their 10% tints), and `mark`, `mark-strong` and `mark-edge` mark passages in a source; each keeps text at WCAG AA (4.5:1) in both themes.
 The desktop app is told the choice through `window.electronAPI.setTheme` ([ADR 0154](adr/0154-the-dashboard-and-desktop-app-follow-a-light-dark-or-system-theme.md)).
 
