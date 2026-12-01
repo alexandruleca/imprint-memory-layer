@@ -599,8 +599,8 @@ function AgentRow({ agent, now, remote, onChanged, onConversation }: {
       {/* Its client's prompt, answered under the row when this device may answer it. */}
       {agent.state === "needs_answer" && agent.activity.prompt && (
         <div className="md:col-span-5">
-          {refusal ? <AnswerElsewhere reason={refusal} /> : <PromptAnswer key={agent.activity.prompt.id} prompt={agent.activity.prompt}
-            remote={remote && { fingerprint: remote.fingerprint, agent: agent.id }} onAnswered={onChanged} />}
+          {refusal && !agent.activity.prompt.hosted ? <AnswerElsewhere reason={refusal} />
+            : <NeedsAnswer agent={agent} remote={remote} onAnswered={onChanged} />}
         </div>
       )}
       {messaging && !refusal && (
@@ -617,8 +617,8 @@ function AgentRow({ agent, now, remote, onChanged, onConversation }: {
  * its client shows is answered right here (ADR 0249), on this device's agents. */
 function NeedsAnswer({ agent, remote, onAnswered }: { agent: LiveAgent; remote?: RemoteDevice; onAnswered: () => void }) {
   const { activity } = agent;
-  if (activity.prompt && !remote?.refusal) {
-    return <PromptAnswer key={activity.prompt.id} prompt={activity.prompt} onAnswered={onAnswered} className="mt-1"
+  if (activity.prompt && (!remote?.refusal || activity.prompt.hosted)) {
+    return <PromptAnswer key={activity.prompt.id} prompt={activity.prompt} onAnswered={onAnswered} className="mt-1" refusal={remote?.refusal}
       remote={remote && { fingerprint: remote.fingerprint, agent: agent.id }} />;
   }
   return (

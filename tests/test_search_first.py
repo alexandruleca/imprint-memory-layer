@@ -36,14 +36,14 @@ class SearchFirstCase(unittest.TestCase):
 
     def session(self, client, at, tools=('search',)):
         """A session of ``client`` whose calls start at ``at``, in order."""
-        conn = aa._connect()
         sid = uuid.uuid4().hex
-        conn.execute('INSERT INTO agent_sessions (id, pid, client, started_at, last_seen) VALUES (?, 1, ?, ?, ?)',
-                     (sid, client, at - 5, at + len(tools)))
-        for offset, tool in enumerate(tools):
-            conn.execute('INSERT INTO agent_calls (session_id, tool, started_at, duration_ms, ok) VALUES (?, ?, ?, 1, 1)',
-                         (sid, tool, at + offset))
-        conn.commit()
+        with aa.connection() as conn:
+            conn.execute('INSERT INTO agent_sessions (id, pid, client, started_at, last_seen) VALUES (?, 1, ?, ?, ?)',
+                         (sid, client, at - 5, at + len(tools)))
+            for offset, tool in enumerate(tools):
+                conn.execute('INSERT INTO agent_calls (session_id, tool, started_at, duration_ms, ok) VALUES (?, ?, ?, 1, 1)',
+                             (sid, tool, at + offset))
+            conn.commit()
         return sid
 
     def sessions(self, client, start, count, searching):
@@ -63,9 +63,8 @@ class ShareTests(SearchFirstCase):
     def test_the_share_counts_sessions_that_called_imprint_by_their_first_call(self):
         self.session('codex-mcp-client', SINCE + 10)                                 # Searched first.
         self.session('codex-mcp-client', SINCE + 20, ('get_memory', 'search'))       # Read first.
-        aa._connect().execute('INSERT INTO agent_sessions (id, pid, client, started_at, last_seen) '
-                              'VALUES (?, 1, ?, ?, ?)', ('silent', 'codex-mcp-client', SINCE + 30, SINCE + 40))
-        aa._connect().commit()                                                       # Never called Imprint.
+        aa._write('INSERT INTO agent_sessions (id, pid, client, started_at, last_seen) '
+                  'VALUES (?, 1, ?, ?, ?)', ('silent', 'codex-mcp-client', SINCE + 30, SINCE + 40))  # Never called Imprint.
         self.session('codex-mcp-client', SINCE - 10, ('get_memory', 'search'))       # Began before the window.
         self.session('claude-code', SINCE + 50)                                      # Another client.
         self.assertEqual(search_first.tally('codex', SINCE, SINCE + DAY), {'sessions': 2, 'search_first': 1})
@@ -143,8 +142,7 @@ class DecisionTests(SearchFirstCase):
         self.state({'codex': {'short_since': SINCE}})
         self.sessions('codex', SINCE - 13 * DAY, 10, 9)
         self.run_step(SINCE + 60)
-        aa._connect().execute('DELETE FROM agent_sessions')    # 30 days later the Agents page forgets them.
-        aa._connect().commit()
+        aa._write('DELETE FROM agent_sessions', ())    # 30 days later the Agents page forgets them.
         self.sessions('codex', SINCE + DAY, 10, 9)
         self.run_step(SINCE + 14 * DAY)
         self.assertEqual(self.entry()['decision']['outcome'], 'kept')

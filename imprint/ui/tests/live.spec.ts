@@ -523,6 +523,58 @@ test("a linked device's hosted Cursor Conversation opens the peer trail, not thi
   expect(localHosted).toEqual([]);
 });
 
+test("paired Live shows hosted prompt details before the host grants permission to answer", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const approval = { ...permission, id: 'hosted-approval', hosted: 'h9', client: 'cursor', expires_at: null,
+    preview: 'Read fixture.txt', options: [{ kind: 'allow_once', name: 'Allow once' }] };
+  const question = { ...approval, id: 'hosted-question', kind: 'question', description: 'Setup',
+    questions: [{ question: 'Which colour?', multi: false, options: [{ label: 'Green' }, { label: 'Blue' }] }] };
+  const hosted = agent({
+    id: 'h9', name: 'forge', client: 'cursor-hosted', hosted: true, workspace: 'default', state: 'needs_answer',
+    prompts: [approval, question],
+    activity: { kind: 'thinking', label: 'Asks your permission', detail: '', since: now - 20, long: false,
+      question: 'Read fixture.txt', prompt: approval },
+  });
+  let grants: string[] = [];
+  await mockLive(page);
+  await page.unroute('**/api/agents/live');
+  await page.route('**/api/agents/live', route => route.fulfill({ json: linked([device({
+    answer_workspaces: grants, agents: [hosted],
+  })]) }));
+  await page.route('**/api/agents/remote/bbbbbbbb/h9/conversation**', route => route.fulfill({ json: {
+    client: 'cursor', entries: [], start: 0, next: 0, size: 0, more_before: false, messages: [], transcript: true,
+  } }));
+  const answers: unknown[] = [];
+  await page.route('**/api/agents/remote/bbbbbbbb/h9/actions/answer', route => {
+    answers.push(route.request().postDataJSON());
+    return route.fulfill({ json: { state: 'delivered' } });
+  });
+
+  await page.goto('/agents/#live');
+  const card = page.locator('li[data-agent="h9"]');
+  await expect(card.getByTestId('prompt-answer').getByText('Read fixture.txt', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Allow once' })).toBeDisabled();
+  await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' }).click();
+  await expect(card.getByRole('button', { name: 'Allow once' })).toBeDisabled();
+  await card.getByRole('button', { name: 'Conversation' }).click();
+  const panel = page.getByRole('dialog', { name: 'forge' });
+  await expect(panel).toContainText("Imprint's session record on bedrock");
+  await expect(panel.getByText('Which colour?', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Green' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Skip' })).toBeDisabled();
+  expect(answers).toEqual([]);
+
+  grants = ['default'];
+  await panel.getByRole('button', { name: 'Allow once' }).click();
+  await panel.getByRole('button', { name: 'Green' }).click();
+  await panel.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect(panel.getByTestId('prompt-answered')).toHaveCount(2);
+  expect(answers).toEqual([
+    { prompt: approval.id, answer: { decision: 'allow' } },
+    { prompt: question.id, answer: { decision: 'answer', answers: [{ options: [0] }] } },
+  ]);
+});
+
 test("a linked device's agents fit a phone, and one that goes offline leaves for the Board's line", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await base(page, { mode: 'simple', tutorials: false });
