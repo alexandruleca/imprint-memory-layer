@@ -24,6 +24,9 @@ The dashboard is Imprint's local web interface. It shows what your AI tools reme
 
 ## Simple and advanced
 
+[`ui_mode.py`](../imprint/ui_mode.py) settles the initial mode once per installation.
+[`pages.ts`](../imprint/ui/src/lib/pages.ts) defines the simple navigation, and [`config_simple.py`](../imprint/config_simple.py) serves its settings through `GET` and `PUT /api/settings/simple`.
+
 The dashboard comes in two forms over the same pages, memory and settings ([ADR 0182](adr/0182-the-dashboard-has-a-simple-and-an-advanced-form.md)). **Advanced** is every page and every setting, as the rest of this document describes. **Simple** is for people who use Imprint without setting it up in detail: fewer pages, plainer words, and a short list of settings. Nothing is turned off in either, and every address works in both.
 
 - **Which one shows** is the `ui.mode` setting of this device, so the browser, the desktop app and Echo's window agree. The first start of a version that has it chooses once: Advanced for an installation that had already run a job or served an agent session, Simple for a new one. The top-bar menu, the welcome and Settings switch it at any time; another open window follows at once.
@@ -94,6 +97,9 @@ Each page is described as the advanced dashboard shows it; [Simple and advanced]
 
 ### Core memories
 
+[`core_memories.py`](../imprint/core_memories.py) stores records and guidelines in `data/core-memories.sqlite3`, outside the workspaces.
+Sync carries them as a separate dataset to peers that support both tiers.
+
 Statements about you, in two layers ([ADR 0129](adr/0129-core-memories-are-user-approved-and-start-every-session.md), [ADR 0143](adr/0143-agents-receive-generalised-guidelines-core-memories-are-kept-as-records.md)). **Recorded** core memories are the specific ones agents (a stored `preference`) and Organize find; they are kept for reference and need no approval, and no session receives them. **Guidelines** generalise them: Organize drafts them from groups of alike records and you approve them, or you write one. Every agent session receives the active guidelines, through the MCP server's handshake instructions, the dashboard's chat and Echo. Both layers sync to paired devices.
 
 - The strip under the title shows how many of a session's 3,000 estimated tokens the guidelines for every project take, and says when some no longer fit. Records never count.
@@ -106,6 +112,9 @@ Statements about you, in two layers ([ADR 0129](adr/0129-core-memories-are-user-
 - The lists work like Organize's: search, filters, 20 rows a page, select several for bulk actions, and **Undo** in the toast or `z`. Undoing an approval or a rejection returns the guideline to the proposals ([ADR 0136](adr/0136-review-pages-use-paged-tabs-and-decisions-reopen.md)); undoing a settlement reopens the conflict and restores what it retired. `/core/#conflicts`, `#guidelines`, `#proposed`, `#recorded` and `#retired` link to a tab; `1`–`5` switch.
 
 ### Organize
+
+[`organize.py`](../imprint/organize.py) writes each profile as `profile/<project>`, and background Organize runs on the device that tags for its pair.
+[`placement_sync.py`](../imprint/placement_sync.py) applies newer rules to the receiving device's own copies.
 
 **Run Organize** queues a job that writes a short profile of each project, finds a project for memories sitting in catch-alls (no project, Desktop, Code, unassigned, URLs, desktop conversations), records core memories and drafts guidelines from them, noting newer ones that contradict older ones ([ADR 0130](adr/0130-reorganization-is-proposed-by-a-background-job-and-reviewed.md), [ADR 0143](adr/0143-agents-receive-generalised-guidelines-core-memories-are-kept-as-records.md), [ADR 0144](adr/0144-newer-core-memories-that-contradict-older-ones-wait-for-the-user.md)); its menu runs it **without the local helper**, which keeps to the folder-path and project-name evidence. With `organize.background` on, Organize also runs by itself when the queue is idle, after background tagging, and looks only at what changed ([ADR 0132](adr/0132-organize-runs-in-the-idle-slot-after-background-tagging.md)).
 
@@ -160,6 +169,21 @@ Imprint runs one job at a time ([ADR 0064](adr/0064-single-slot-command-queue-an
 - **History** lists finished jobs 25 a page, newest first, grouped as Today, Yesterday, This week, Last week, This month, Last month and Older in your time zone, each group with its count; **Newer** and **Older** page through it and **Failed** shows only failures. A failed job shows why and has **Retry**, which queues the same command, arguments and workspace again; when an identical job already waits or runs, the row says so instead ([ADR 0068](adr/0068-merge-identical-waiting-jobs.md)). Any job opens a panel with **Retry** or **Run again**, its error, parameters, workspace, times, process, command and output, which can be copied.
 
 ### Agents
+
+[`agents_live.py`](../imprint/agents_live.py) serves `/api/agents/live`.
+[`live_transcripts.py`](../imprint/live_transcripts.py) tails new bytes on demand and labels actions by rule.
+[`agent_conversation.py`](../imprint/agent_conversation.py) reads the conversation panel, and [`agent_messages.py`](../imprint/agent_messages.py) keeps messages redacted in `agent_activity.sqlite3`.
+For paired devices the panel uses the [live link](sync.md#live-link-between-paired-devices).
+[`claude_inbox.py`](../imprint/claude_inbox.py) handles Claude Code delivery and [`permission_prompts.py`](../imprint/permission_prompts.py) records pending prompts in `data/prompts/`.
+History reads a finished session's model and token counts once and saves them in the session ledger.
+
+[`hosted_api.py`](../imprint/hosted_api.py) serves `/api/agents/hosted` for the [ACP client](../imprint/hosted/__init__.py).
+The hosted process receives `IMPRINT_WORKSPACE` and `IMPRINT_HOSTED_SESSION`.
+[`from_task.py`](../imprint/hosted/from_task.py) starts the session from a Board Task.
+The conversation panel checks the version of its redacted `data/hosted/<id>.jsonl` record every second during a turn.
+**Stop and send now** uses `session/cancel`, and **Reopen** uses `session/load` in a new process.
+The server stores `session/request_permission` and `cursor/ask_question` in the shared prompt store with a `hosted` marker and no expiry.
+The next dashboard server start ends processes left by a crash.
 
 The page has five tabs, **Live** (the first), **Needs you**, **Board**, **Features** and **History**; the address keeps the open one (`/agents/#live`, `#needs-you`, `#board`, `#features`, `#history`). Older `#sessions` addresses open History, a `?task=T-…` link without a tab opens the Task on the Board, and a `?needs=<reason>` link opens Needs you filtered to that reason.
 
@@ -265,6 +289,11 @@ Each setting has a one-line description and, under **What is this for?**, what i
 
 ### Recordings
 
+[`recordings.py`](../imprint/recordings.py) keeps each recording in `data/recordings/<id>/` and transcribes the microphone on the left and computer audio on the right through the [local audio pipeline](audio-ingestion.md).
+[`diarize.py`](../imprint/diarize.py) tells speakers apart within each channel using a port of pyannote's diarization pipeline.
+`recordings.index_audio` builds the seek index when recording stops, at API startup and when audio arrives through sync.
+The hidden desktop dashboard receives the orb's start and stop actions through [`recording-relay.js`](../ui-electron/recording-relay.js).
+
 Records a call or meeting: your microphone and, if you choose, what this computer plays ([ADR 0131](adr/0131-meetings-are-recorded-by-channel-and-transcribed-locally.md)).
 
 - **Start recording** needs a title and project (default `meetings`) and your confirmation that everyone on the call knows it is being recorded. The desktop app records what the computer plays directly, without a picker and without capturing the screen. A browser asks which tab or screen to share, with its audio; shared without audio, only the microphone is recorded, and the page says so.
@@ -277,6 +306,10 @@ Records a call or meeting: your microphone and, if you choose, what this compute
 - The browser records the audio as a live stream, without its length or an index to seek by. When a recording stops, Imprint copies the audio into a file that has both, without encoding it again, so **Listen** shows the length and seeks and the download plays in other players. Recordings made before this get it when the dashboard starts ([ADR 0184](adr/0184-a-recordings-audio-states-its-length-and-can-be-sought.md)).
 
 ### Reminders
+
+[`schedule.py`](../imprint/schedule.py) runs the scheduler thread in the dashboard API and records each occurrence once across restarts.
+The `personal` tools are available to Chat and Echo and supply the only writes that read-only voice can make.
+The current local time follows the question in each chat request, keeping the instructions as a reusable prefix that the local model can restore from its in-memory checkpoint.
 
 Reminders, timers, scheduled jobs and questions for Imprint ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)). They can also be set in Chat or by voice with Echo: "remind me at 10 to call Dan", "set a timer for 10 minutes", "every weekday at 9 re-index my code folder", "tomorrow at 8 summarize what I worked on yesterday".
 
@@ -298,6 +331,10 @@ Echo, the voice companion ([live voice](live-voice.md)).
 
 ## Shared behavior
 
+Chat replies in [`chat_replies.py`](../imprint/chat_replies.py) and Echo conversations in [`voice_api.py`](../imprint/voice_api.py) belong to the dashboard API.
+Disconnecting leaves a reply running and a returning window can pick it up.
+A clarification pauses the reply's research timer while it waits for an answer.
+
 **Approving a root.** Ingest and refresh only read inside a workspace's approved roots. When a job from any page asks for a folder outside them, the dashboard asks "Approve `<folder>` as a root of workspace `<name>`?" and names any other workspace that already has it, so approving confirms that sharing. Approving adds the root and submits the job again; cancelling queues nothing ([ADR 0015](adr/0015-workspace-roots-and-source-purge.md)).
 
 **Reading a whole source.** Topics, Projects, Sources, Graph and a memory's **Read in context** open a conversation or file whole from its stored snapshot. A conversation shows its messages in order, with tool calls and their output, thinking and injected context folded between them; opened for a topic, its passages are marked and stepped through ([ADR 0094](adr/0094-the-dashboard-reads-whole-sources-from-their-snapshots.md)).
@@ -309,6 +346,9 @@ Echo, the voice companion ([live voice](live-voice.md)).
 **Copying or moving between workspaces.** **Copy to workspace…** on Topics and Projects and for selected sources, **Copy or move to a workspace…** in a source's menu, and **Copy or move memories…** in Workspaces open one dialog: what (any number of projects, topics or sources, searched, from the workspace the dashboard shows), where to (another workspace or a new one, created by the run) and how (copy, the default, or move). A preview counts the memories and sources it takes, how many the target already holds (updated in place, not duplicated) and what a move removes, before anything runs. Each selection then runs as a queued `migrate` job with its own progress and result; after a move, **Move back…** previews the reverse ([ADR 0150](adr/0150-topics-page-on-the-server-and-workspace-copies-are-previewed.md)).
 
 ## Desktop app
+
+The floating button also acts as a drag handle.
+[`companion.js`](../ui-electron/companion.js) positions its transparent action window and folds Echo into the orb by hiding Echo's window.
 
 - The window opens a splash while the local service starts, with the startup log and **Try again** when it fails ([ADR 0025](adr/0025-desktop-owned-background-service.md)).
 - Closing hides the window to the tray and leaves Imprint running; minimizing leaves it in the taskbar. **Settings → Desktop app → Floating orb** (off by default) adds a small floating button while the dashboard is hidden, and then minimizing hides to the tray as well; the button also appears during a recording, whatever the setting, and goes when it ends ([ADR 0174](adr/0174-the-floating-orb-is-off-unless-the-user-turns-it-on.md)). Hidden, the dashboard leaves the taskbar, and on macOS the Dock; the floating button and Echo never show there. **Quit Imprint** (sidebar, tray, or the floating button's menu) stops the app and its background service.

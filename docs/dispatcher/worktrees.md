@@ -3,6 +3,7 @@ title: Dispatcher branches, base merges and worktrees
 ---
 
 A new Task branch starts from its base's remote tip.
+The usual worktree is `~/.imprint/worktrees/<project>/<task>` and the branch is `task/<id>-<slug>`.
 When the base tracks a remote, Imprint fetches it and makes the branch from `refs/remotes/<remote>/<base>`, even when the project's folder has that base checked out at an older commit: your checkout's `dev` lags `origin/dev` until you pull, and Land pushes from worktrees of its own.
 Your checkout is only read, never moved, pulled or reset.
 Only a base that tracks no remote (a local-only repository), or a fetch that fails, starts from the folder's commit, and a folder on a detached HEAD starts from that commit as before.

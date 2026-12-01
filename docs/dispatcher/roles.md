@@ -19,6 +19,8 @@ A review sending a Task back, or a refinement leaving it in Backlog, changes not
 
 ## Review hand-backs
 
+A hand-back review uses the verdict `REVIEW: hand back` to return a Task to agents.
+
 Review can also start a read-only agent for each Ready Task the review-round limit gave you that asks you no unanswered Question, which decides whether it needs new input from you; when it does not, Imprint marks it Ready for pickup and the rounds count from zero, at most twice per Task, and when it does, you get a comment saying what ([ADR 0271](../adr/0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md)).
 
 ## Role controls
