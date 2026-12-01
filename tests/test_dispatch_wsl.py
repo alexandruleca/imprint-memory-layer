@@ -243,6 +243,7 @@ class WslStartTests(DispatchCase):
                               **{**options, 'cwd': None})
 
         with patch.object(folders, 'resolve', return_value=FOLDER), \
+             patch.object(worktrees.git, 'run', return_value='') as git_run, \
              patch.object(worktrees, 'prepare', return_value=worktree), \
              patch.object(clients, 'allowed', return_value=['claude-code']), \
              patch.object(clients, 'detected', return_value=[{'client': 'claude-code', 'available': True}]), \
@@ -257,6 +258,7 @@ class WslStartTests(DispatchCase):
             session.stop('was stopped by the person')
             ended = session.step()
 
+        git_run.assert_called_once_with(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')
         self.assertEqual(started['argv'][:7], ['wsl.exe', '-d', DISTRO, '--cd', worktree['cwd'], '--exec', 'setsid'])
         self.assertIn('/home/me/bin/claude', started['argv'])
         self.assertIn('--session-id', started['argv'])
@@ -291,6 +293,7 @@ class WslStartTests(DispatchCase):
                               **{**options, 'cwd': None})
 
         with patch.object(folders, 'resolve', return_value=FOLDER), \
+             patch.object(worktrees.git, 'run', return_value='') as git_run, \
              patch.object(worktrees, 'prepare', return_value=worktree), \
              patch.object(clients, 'detected', return_value=[{'client': 'cursor', 'available': True}]), \
              patch.object(clients, 'binary', return_value='/home/me/.local/bin/agent'), \
@@ -307,6 +310,7 @@ class WslStartTests(DispatchCase):
             session.stop('was stopped by the person')
             session.step()
 
+        git_run.assert_called_once_with(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')
         self.assertEqual(started['argv'][-7:], ['/home/me/.local/bin/agent', '-p', '--output-format', 'stream-json',
                                                 '--sandbox', 'enabled', '--trust'])
         self.assertEqual(started['env']['CURSOR_CONFIG_DIR'], '/mnt/c/data/dispatch/r.client')

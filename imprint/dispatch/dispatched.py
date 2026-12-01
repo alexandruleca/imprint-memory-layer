@@ -702,6 +702,17 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             guards.fetch_work(state['id'], folder, workspace, prior)
             if git.has_commit(folder['path'], prior['commit']):
                 prior_branch, prior_tip = prior['branch'], prior['commit']
+    if role not in READ_ONLY_ROLES:
+        occupied = worktrees.occupied(folder, state['id'], state['title'], prior_branch=prior_branch, prune=True)
+        if occupied:
+            marker = 'The Dispatcher passed over this Task because its branch is checked out in another worktree.'
+            if not any(event['kind'] == 'comment' and event['actor'] == 'system'
+                       and event['data'].get('text', '').startswith(marker)
+                       for event in tasks.history(state['id'], workspace=workspace)):
+                tasks.comment(state['id'], f"{marker} {occupied['reason']}. "
+                              "It can try again once the branch is free.",
+                              to=['user'], actor=SYSTEM, workspace=workspace)
+            raise LookupError(occupied['reason'])
     run_id = uuid.uuid4().hex[:12]
     conversation = str(uuid.uuid4())
     last_message = str(last_message_path(run_id))

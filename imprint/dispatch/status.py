@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from .. import tasks
 from ..device import current
-from . import clients, folders, guards, loop, setup, store
+from . import clients, folders, git, guards, loop, setup, store, worktrees
 
 
 def set_roles(workspace: str, roles) -> set[str]:
@@ -58,6 +58,30 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
     roles = store.roles(workspace)
     shown = roles or set(store.SWITCH_ROLES)
     deploys, waiting = _deploys(workspace) if roles & {'deploy', 'shepherd'} else ([], [])
+    next_tasks, skipped = [], []
+    projects_here = {}
+    for state in [*(loop.reviews(workspace) if 'review' in shown else []),
+                  *(loop.candidates(workspace) if 'work' in shown else []),
+                  *(loop.handbacks(workspace) if 'shepherd' in roles else []),
+                  *(loop.refinements(workspace) if 'refine' in shown else []),
+                  *(deploys if 'deploy' in roles else [])]:
+        candidate = {key: state[key] for key in ('id', 'title', 'project', 'client', 'role')}
+        occupied = None
+        if state['role'] in ('work', 'review'):
+            project = state['project']
+            try:
+                if project not in projects_here:
+                    folder = folders.resolve(project, workspace)
+                    projects_here[project] = (folder, worktrees.listing(folder) if folder['ok'] else None)
+                folder, listed = projects_here[project]
+                if listed is not None:
+                    occupied = worktrees.occupied(folder, state['id'], state['title'], listed=listed)
+            except (git.GitError, OSError):
+                pass  # Status is advisory; the actual start checks again.
+        if occupied:
+            skipped.append({**candidate, **occupied})
+        elif len(next_tasks) < 5:
+            next_tasks.append(candidate)
     found = {
         'workspace': workspace, 'on': bool(roles), 'roles': [r for r in store.ROLES if r in roles],
         'refine': 'refine' in roles,
@@ -79,12 +103,8 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         # The person's exclusions as set, including clients this device cannot start right now.
         'excluded': sorted(clients.excluded()),
         # With no role on, what Work and Review would take: what switching on would start first.
-        'next': [{'id': s['id'], 'title': s['title'], 'project': s['project'], 'client': s['client'], 'role': s['role']}
-                 for s in [*(loop.reviews(workspace) if 'review' in shown else []),
-                           *(loop.candidates(workspace) if 'work' in shown else []),
-                           *(loop.handbacks(workspace) if 'shepherd' in roles else []),
-                           *(loop.refinements(workspace) if 'refine' in shown else []),
-                           *(deploys if 'deploy' in roles else [])]][:5],
+        'next': next_tasks,
+        'skipped': skipped,
         # Reviewed Tasks Deploy or the Shepherd leaves until their Blockers land (ADR 0282).
         'waiting': waiting,
         'devices': [{**d, 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)

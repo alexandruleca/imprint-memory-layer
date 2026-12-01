@@ -1,4 +1,4 @@
-"""Whether a Task's work is in a base without ancestry (ADR 0285)."""
+"""Whether a Task's work is in a base without ancestry (ADR 0286)."""
 
 import shutil
 import subprocess
@@ -153,7 +153,7 @@ class LandedCase(unittest.TestCase):
 
     def test_a_negative_answer_against_a_ref_rechecks_when_the_tip_moves(self):
         """Caching None against a symbolic ref must not stick after a squash
-        advances that ref's tip (Deploy passes refs/remotes/…; ADR 0285)."""
+        advances that ref's tip (Deploy passes refs/remotes/…; ADR 0286)."""
         work = self.branch_work()
         base_ref = 'refs/heads/dev'
         self.assertIsNone(guards.landing(self.path(), self.task, work, base_ref, branch='task/abc12-work'))

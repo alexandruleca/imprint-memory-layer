@@ -21,7 +21,7 @@ that Task again only when one of them moves, the Task gets a checkpoint or
 moves, or the person acts on it; never because time passed. A Task whose
 base is another Task's branch is never deployed into it, and waits for the
 person (ADR 0274), unless its work is already in the project's main base
-through a squash, cherry-pick or pull-request merge (ADR 0285). A lasting
+through a squash, cherry-pick or pull-request merge (ADR 0286). A lasting
 refusal (Task branch as base, no upstream remote, or a default branch not
 allowed) is not tried again until the Task changes or
 ``dispatch.deploy_branches`` lists the base for Deploy (ADR 0280); a
@@ -187,7 +187,7 @@ def unlanded(state: dict, workspace: str, *, probe: bool = False,
         return waits
     path, base, remote = target
     # Deploy / probe may fetch a vanished checkpoint's Task-branch tip so
-    # evidence+noop can clear a squash-landed Blocker (ADR 0285); Board
+    # evidence+noop can clear a squash-landed Blocker (ADR 0286); Board
     # reads leave fetch off.
     fetch = bool(probe or at)
     missing = _missing(path, f'refs/remotes/{remote}/{base}', commits,
@@ -312,7 +312,7 @@ def _lasting_hold(state: dict, workspace: str, history: list[dict], *, probe: bo
     not allowed. ``dispatch.deploy_branches`` listing the base again lets
     Deploy retry; the Shepherd alone never clears that hold. A Dispatcher
     pass (``probe``) re-checks a Task-branch base for work already in the
-    project's main base (ADR 0285)."""
+    project's main base (ADR 0286)."""
     for event in reversed(history):
         if event['kind'] != 'comment' or event['actor'] != 'system':
             continue
@@ -337,7 +337,7 @@ def _lasting_hold(state: dict, workspace: str, history: list[dict], *, probe: bo
 def _already_in_project_base(state: dict, workspace: str) -> bool:
     """Whether the Task's work is already in the project's main base, so a
     Task-branch recorded base can still get Deploy's already-in note
-    (ADR 0285)."""
+    (ADR 0286)."""
     folder = folders.resolve(state['project'], workspace)
     if not folder.get('ok'):
         return False
@@ -526,7 +526,7 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
         return None
     # A Task branch as recorded base is never merged into (ADR 0268/0274); when
     # the work is already in the project's main base, note it as already in
-    # (ADR 0285). Otherwise tell the person once and wait.
+    # (ADR 0286). Otherwise tell the person once and wait.
     into = base
     if guards.is_task_branch(base):
         try:
@@ -554,7 +554,7 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
         code, url, _ = git.result(path, 'remote', 'get-url', remote)
         remote_url = url.strip() if code == 0 else ''
         # Already-in (including squash/cherry-pick) is recorded even when this
-        # device may not push to the base: it is not a merge (ADR 0285).
+        # device may not push to the base: it is not a merge (ADR 0286).
         found = guards.landing(path, state, work, target, branch=branch, remote_url=remote_url or None)
         if found:
             kind, through = found

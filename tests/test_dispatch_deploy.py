@@ -204,7 +204,7 @@ class DeployTests(DeployCase):
 
     def test_a_squash_after_a_not_landed_probe_still_clears_already_in(self):
         """A negative landing answer must not stick when a later squash advances
-        the same refs/remotes tip Deploy keys through (ADR 0285)."""
+        the same refs/remotes tip Deploy keys through (ADR 0286)."""
         handoff = self.passed()
         # First pass: Task-branch base → lasting TASK_BASE hold, and landing()
         # caches None against the then tip of refs/remotes/origin/dev.
@@ -569,7 +569,7 @@ class BlockerTests(DeployCase):
     def test_a_squash_landed_blocker_with_a_vanished_checkpoint_clears_on_probe(self):
         """A Done Blocker's checkpoint OID may be gone while its branch tip is
         only on the remote (T-byg45-as-Blocker). Deploy's probe must fetch that
-        tip so evidence+noop can clear the hold (ADR 0285)."""
+        tip so evidence+noop can clear the hold (ADR 0286)."""
         handoff = self.passed()
         blocker = self.blocker()
         vanished = self.unlanded_work(blocker)
