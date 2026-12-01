@@ -104,7 +104,7 @@ def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None =
 
 def _poke_replaced(session: str) -> None:
     """Have the session whose Stale claim was taken over hear it within
-    seconds rather than at its server's next renewal (ADR 0311)."""
+    seconds rather than at its server's next renewal (ADR 0312)."""
     try:
         from .. import notices
         notices.poke([session])
@@ -225,7 +225,7 @@ def lost_claims(session: str, workspace: str | None = None) -> list[dict]:
 
 
 def taken_over(session: str, workspace: str | None = None) -> list[dict]:
-    """The Stale claims ``session`` held that another session took over (ADR 0311)."""
+    """The Stale claims ``session`` held that another session took over (ADR 0312)."""
     with _reading(workspace) as conn:
         states = _states(conn)
     return [{'task': s['id'], 'title': s['title'], 'by': taken['by'], 'at': taken['at'], 'why': taken.get('why'),

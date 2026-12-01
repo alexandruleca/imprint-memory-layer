@@ -9,6 +9,7 @@ description: One registry of notices, written per conversation and printed by a 
 - Amended by:
   - [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) — its notice registry gains a `msg:` source, and Claude Code's cross-session inbox, which it rejected for comments, carries the person's messages first
   - [ADR 0275](0275-codex-delivers-conversation-notices-after-tool-calls.md) — adds Codex notice hooks and identifies their conversation through MCP metadata
+  - [ADR 0312](0312-a-session-hears-that-its-stale-claim-was-taken-over.md) — its notice registry: the Board's section also tells a session that its Stale claim was taken over, and a takeover pokes that session as a comment does
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (Dispatched sessions), [ADR 0213](0213-built-in-skills-ship-with-each-release-and-a-fork-replaces-them.md) (built-in skills), [ADR 0236](0236-cursor-gets-imprints-hooks-wherever-it-runs-and-one-hook-answers-each-event.md) (Cursor runs Claude Code's hooks)
 
 ## Context
