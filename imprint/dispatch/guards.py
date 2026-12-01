@@ -652,12 +652,26 @@ def worker_client(state: dict, workspace: str) -> str | None:
 
 
 def reviewer(state: dict, choices: list[str], workspace: str, place: str | None = None) -> str | None:
-    """The client that reviews ``state`` (ADR 0221): the next allowed one in
-    the Rotation of ``workspace`` at ``place`` other than the client that
-    did the work (ADR 0261), else that client in a fresh session."""
+    """The client that reviews ``state`` (ADR 0221): a Review pin when it is
+    allowed and did not do the work; else the next allowed one in the
+    Rotation of ``workspace`` at ``place`` other than the worker (ADR 0261,
+    amended for per-role clients); else that client in a fresh session. An
+    unavailable Review pin falls back to the Rotation with the same skip."""
     from . import clients
     did = worker_client(state, workspace)
-    if any(client != did for client in choices):
+    others = any(client != did for client in choices)
+    pinned = clients.role_pin(workspace, 'review')
+    if pinned:
+        if pinned in choices and pinned != did:
+            return pinned
+        if pinned == did and others:
+            return clients.default(choices, workspace=workspace, place=place, skip={did}, rotate_only=True)
+        if pinned not in choices:
+            if others:
+                return clients.default(choices, workspace=workspace, place=place, skip={did}, rotate_only=True)
+            return did if did in choices else None
+        return pinned if pinned in choices else None
+    if others:
         return clients.default(choices, workspace=workspace, place=place, skip={did})
     return did if did in choices else None
 

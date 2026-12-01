@@ -3,11 +3,12 @@ title: ADR 0261 — The Dispatcher hands new work to its clients in turn
 description: Each device's Dispatcher rotates new work and reviews through the clients allowed where the project lives, skipping unavailable or busy ones, while a Task assigned to a client keeps going to it, and dispatch.default_client becomes the opt-out that sends every unassigned Task to one client.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-29
 - Amends:
   - [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) — its default client: unassigned Tasks go to the allowed clients in turn, and `dispatch.default_client` becomes the opt-out
   - [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) — its reviewer: the next client in the Rotation that did not do the work
+- Amended by: [ADR 0298](0298-each-dispatcher-role-may-pin-its-own-client.md) — an optional client pin per session-starting role sits between a Task's assignee and `dispatch.default_client` / the Rotation
 - Related: [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) (Cursor CLI as a third client)
 
 ## Context

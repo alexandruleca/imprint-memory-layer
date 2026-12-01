@@ -613,12 +613,14 @@ test('the drawer hands a Task waiting for the person back to agents (ADR 0266)',
   await expect(drawer.getByRole('button', { name: 'Ready for pickup' })).toHaveCount(0);
 });
 
-test('the Dispatcher strip offers the Land role and Keep to this device, off by default (ADRs 0272 and 0291)', async ({ page }) => {
+test('the Dispatcher strip can switch Land on and pin its landing client independently', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
   const changes: unknown[] = [];
   const dispatch = { workspace: 'default', on: false, server: true, autonomy: 'ready', running: [], recent: [], roles: [] as string[],
-    refine: false, held: null, next: [], clients: [], devices: [], keep: false };
+    refine: false, held: null, next: [], devices: [], keep: false, role_clients: {},
+    clients: [{ client: 'cursor', label: 'Cursor CLI', available: true, allowed: true,
+      version: '1.0', reason: null, default: false, where: null }] };
   await page.route('**/api/tasks/dispatch**', route => {
     if (route.request().method() === 'PUT') {
       const body = JSON.parse(route.request().postData() ?? '{}');
@@ -626,6 +628,7 @@ test('the Dispatcher strip offers the Land role and Keep to this device, off by 
       dispatch.roles = body.roles ?? dispatch.roles;
       dispatch.on = dispatch.roles.length > 0;
       dispatch.keep = body.keep ?? dispatch.keep;
+      dispatch.role_clients = { ...dispatch.role_clients, ...body.role_clients };
     }
     return route.fulfill({ json: dispatch });
   });
@@ -649,6 +652,14 @@ test('the Dispatcher strip offers the Land role and Keep to this device, off by 
   await expect.poll(() => changes.length).toBe(2);
   expect(changes[1]).toEqual({ keep: true });
   await expect(keep).toBeChecked();
+  const landClient = page.getByRole('combobox', { name: 'Client for Land' });
+  await expect(landClient).toHaveText('Any (Rotation)');
+  await landClient.click();
+  await page.getByRole('option', { name: 'Cursor CLI' }).click();
+  await expect.poll(() => changes.length).toBe(3);
+  expect(changes[2]).toEqual({ role_clients: { land: 'cursor' } });
+  await expect(landClient).toHaveText('Cursor CLI');
+  await expect(land).toBeChecked();
 });
 
 test('the Features tab is in the simple dashboard too and fits a phone', async ({ page }) => {
