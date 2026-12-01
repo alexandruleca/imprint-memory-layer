@@ -5,8 +5,10 @@ links exist, and two device processes, each with its own data directory
 and pair, over one relay this test runs."""
 import asyncio
 import contextlib
+import importlib
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -519,6 +521,78 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             records[0] = [] if changed is None else [{**records[0][0], **changed}]  # None: removed
             live_link.recheck()  # what sync_pairs.cancel_peer does after a pause, forget or remove
             self.assertTrue(await until(lambda: not live_link.peers(), 2), changed)
+
+    async def test_live_shows_a_linked_devices_agents_and_has_it_push_only_while_polled(self):
+        """/api/agents/live (T-gcx0k): each request asks the linked devices to
+        push for WATCH_LEASE seconds; their agents show under ``devices``, and
+        the pushes stop once the requests do."""
+        from imprint import agents_live
+        # Slow imports, off the loop the links run on.
+        api_module, client_module = await asyncio.to_thread(
+            lambda: tuple(map(importlib.import_module, ('imprint.api', 'fastapi.testclient'))))
+        app, TestClient = api_module.app, client_module.TestClient
+        relay = DroppingRelay()
+        server = await serve(relay.handler, '127.0.0.1', 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        endpoint = f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        here = {'now': time.time(), 'device': A, 'agents': [], 'prompts': [], 'today': [],
+                'others': [{'name': 'agent-b1', 'client': 'claude-code', 'device': B, 'task': 'T-b1', 'title': 'Shown'},
+                           {'name': 'quill', 'client': 'codex', 'device': B, 'task': 'T-quill', 'title': 'Not shared'}],
+                'counts': {'needs_answer': 0, 'waiting': 0, 'working': 0, 'idle': 0, 'others': 2}}
+        task = {'id': 'T-b1', 'title': 'Shown', 'status': 'in_progress', 'role': 'working', 'stalling': False, 'next': None,
+                'checkpoint_at': None}
+        theirs = report(B, [{**agent('b1', 'default'), 'task': task, 'started_at': 1.0}, agent('b2', 'private', 'waiting')])
+        for item in (patch.dict(os.environ, {'IMPRINT_DATA_DIR': temp.name}),
+                     patch.object(sync_pairs, 'pairs', return_value=[{**pair('p1', B), 'relay': endpoint}]),
+                     patch.object(live_link.sync_ws, 'get_device_identity', return_value=identity(A)),
+                     patch.object(live_link, 'PUSH_EVERY', 0.2), patch.object(live_link, 'BACKOFF', (0.1,)),
+                     patch.object(live_link, 'WATCH_LEASE', 1.0), patch.object(live_link, '_wanted_until', 0.0),
+                     patch.object(agents_live, 'live', return_value=here)):
+            item.start()
+            self.addCleanup(item.stop)
+        worker = asyncio.create_task(live_link.manage(tick=0.05))
+        self.addAsyncCleanup(self._stop, worker)
+        other = Link(plans([{**pair('p1', A), 'relay': endpoint}], B)[A][0], ONE, identity(B), report=lambda: theirs)
+        running = asyncio.create_task(other.run())
+        self.addAsyncCleanup(self._end, running)
+        self.assertTrue(await until(lambda: other.online and live_link.peers() and live_link.peers()[0]['online']),
+                        live_link.peers())
+        await asyncio.sleep(0.3)
+        self.assertFalse(other.watched)  # no page polls: nothing is pushed
+        api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+
+        async def poll():
+            answer = await asyncio.to_thread(api.get, '/api/agents/live')
+            self.assertEqual(answer.status_code, 200, answer.text)
+            return answer.json()
+
+        first = await poll()
+        # Named as the other device names itself in its live hello.
+        self.assertEqual([(d['fingerprint'], d['name'], d['online']) for d in first['devices']],
+                         [(B, socket.gethostname(), True)])
+        seen = first
+        deadline = time.monotonic() + slack(10)
+        while not seen['devices'][0]['agents'] and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+            seen = await poll()
+        self.assertTrue(other.watched)
+        [device] = seen['devices']
+        self.assertEqual([a['id'] for a in device['agents']], ['b1'])  # only what the pair shares
+        self.assertEqual(device['agents'][0]['task']['id'], 'T-b1')
+        self.assertEqual([o['task'] for o in seen['others']], ['T-quill'])  # shown as an agent, not as a holder
+        self.assertEqual(seen['counts']['others'], 2)
+        # The page closes: within the lease the other device stops pushing, and its agents leave.
+        self.assertTrue(await until(lambda: not other.watched, 5))
+        self.assertTrue(await until(lambda: live_link.peers()[0]['report'] is None))  # once the stop is answered
+        self.assertTrue(live_link.peers()[0]['online'])  # the link itself stays
+
+    @staticmethod
+    async def _end(task):
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
     async def _stop(self, worker):
         worker.cancel()
