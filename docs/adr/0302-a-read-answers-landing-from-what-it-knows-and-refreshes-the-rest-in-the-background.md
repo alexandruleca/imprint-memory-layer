@@ -3,10 +3,12 @@ title: ADR 0302 — A read answers landing from what it knows and refreshes the 
 description: A landed answer stays for the same work without asking git; a read computes only the answers it has none for, within one second, serves the rest as they stand, and leaves every answer not landed to one background refresh; Needs you's Blocker rows take these answers; so Needs you, Board reads and Dispatcher passes no longer wait for git on every Done Task.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-01
 - Amends:
   - [ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md) — how the cached answers are kept and refreshed: a read no longer recomputes every Done Task when the cache is a few minutes old
+- Amended by:
+  - [ADR 0303](0303-a-read-asks-git-one-question-about-a-done-tasks-work-and-the-blocker-check-shares-only-answers-about-its-own-ref.md) — a read asks git one question about a Done Task's work and leaves the rest to the background; the Blocker check takes only landing answers about the ref it reads
 - Related: [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you), [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) (the `landed` check), [ADR 0289](0289-work-starts-no-new-task-in-a-project-while-its-reviewed-tasks-wait-to-land.md) (Dispatcher passes read the same counts)
 
 ## Context

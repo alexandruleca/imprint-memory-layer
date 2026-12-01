@@ -179,10 +179,19 @@ def _task_rows(workspace: str) -> list[dict]:
     # branch listing) is resolved once per Needs-you read, never twice.
     git_memo: dict = {}
     from . import landing
+    candidates = _blocker_candidates(workspace, open_states, {s['id']: s for s in states})
+    # The Blocker checks below ask about these commits: landing asks git one question about
+    # each, at a base commit they compare it with, which they share, and leaves the rest of
+    # its answer to the background (ADR 0303).
+    blocked_by: dict[str, list[dict]] = {}
+    for state, asked, _ in candidates:
+        for commit in asked.values():
+            blocked_by.setdefault(commit, []).append(state)
+    git_memo[landing.BLOCKER_COMMITS] = blocked_by
     # Done Blockers' landing answers, kept and refreshed in the background (ADR 0302):
     # a Blocker check takes them instead of asking git on every read.
     settled = landing.settled(landing.refresh(workspace, memo=git_memo))
-    found += _blocker_rows(workspace, open_states, {s['id']: s for s in states}, memo=git_memo, settled=settled)
+    found += _blocker_rows(workspace, candidates, memo=git_memo, settled=settled)
     # Review-status merge refusals only; Done Tasks wait under Waiting to land (ADR 0288).
     found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
     found += landing.rows(workspace, memo=git_memo)
@@ -207,13 +216,11 @@ def _task_rows(workspace: str) -> list[dict]:
     return found
 
 
-def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict],
-                  *, memo: dict | None = None, settled: dict[str, bool] | None = None) -> list[dict]:
-    """Done Blockers whose work has not reached their Task's base (ADR
-    0254). git runs on the device's projects: once per folder, base and
-    commit for the whole list, never over the network, and not for a row
-    the person dismissed, which stays hidden until its reason starts again
-    (ADR 0265). ``memo`` is shared with Waiting-to-land in the same read."""
+def _blocker_candidates(workspace: str, open_states: list[dict],
+                        known: dict[str, dict]) -> list[tuple[dict, dict[str, str], dict[str, str]]]:
+    """Open Tasks with Done Blockers to check: each with the commits of the
+    Blockers whose row the person has not dismissed, which stays hidden until
+    its reason starts again (ADR 0265), and each Blocker's row key."""
     from .dispatch import guards
     candidates = []
     for state in open_states:
@@ -224,10 +231,20 @@ def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict
             candidates.append((state, commits, {blocker: _versioned(f'blocker:{blocker}', state) for blocker in commits}))
     keys = [f'{DISMISSED}{key}' for _, _, keyed in candidates for key in keyed.values()]
     shown = set(tasks.unseen('user', keys, workspace=workspace)) if keys else set()
+    return [(state, {blocker: commit for blocker, commit in commits.items() if f'{DISMISSED}{keyed[blocker]}' in shown},
+             keyed) for state, commits, keyed in candidates]
+
+
+def _blocker_rows(workspace: str, candidates: list[tuple[dict, dict[str, str], dict[str, str]]],
+                  *, memo: dict | None = None, settled: dict[str, bool] | None = None) -> list[dict]:
+    """Done Blockers whose work has not reached their Task's base (ADR
+    0254), of ``_blocker_candidates``. git runs on the device's projects: once
+    per folder, base and commit for the whole list, and never over the
+    network. ``memo`` is shared with Waiting-to-land in the same read."""
+    from .dispatch import guards
     shared = {} if memo is None else memo
     found = []
-    for state, commits, keyed in candidates:
-        asked = {blocker: commit for blocker, commit in commits.items() if f'{DISMISSED}{keyed[blocker]}' in shown}
+    for state, asked, keyed in candidates:
         for blocker in guards.unlanded_blockers(state, workspace, memo=shared, commits=asked, settled=settled):
             found.append(_row('blocker', keyed[blocker], state['id'], state['title'],
                               f"Waiting for {blocker}'s work to reach this Task's base.",
