@@ -85,13 +85,14 @@ def resolve(project: str, workspace: str | None = None) -> dict:
     """Where ``project`` lives on this device.
 
     Available: ``{'project', 'ok': True, 'path', 'source', 'distro',
-    'repository', 'subfolder', 'branch', 'commit'}``. ``path`` is the folder
+    'repository', 'subfolder', 'branch', 'commit', 'git_dir'}``. ``path`` is the folder
     as this runtime opens it; ``source`` is ``mapping`` or ``session``;
     ``distro`` names the WSL distribution it lives in, if any, and
     ``repository`` is the repository's top folder as git there reports it;
     ``subfolder`` is the folder's place inside the repository (``''`` at
     its top); ``branch`` is the checked-out branch (``None`` on a detached
-    HEAD) and ``commit`` the checked-out commit. Otherwise ``{'project',
+    HEAD), ``commit`` the checked-out commit and ``git_dir`` the repository's
+    git directory as git there names it. Otherwise ``{'project',
     'ok': False, 'reason', …}``."""
     path, source = workspace_policy.project_root(project, workspace), 'mapping'
     if path is None:
@@ -115,7 +116,7 @@ def resolve(project: str, workspace: str | None = None) -> dict:
     distro, _ = git.location(path)
     found = {'project': project, 'ok': True, 'path': path, 'source': source, 'distro': distro,
              'repository': top, 'subfolder': inside.rstrip('/'),
-             'branch': None if branch == 'HEAD' else branch, 'commit': commit}
+             'branch': None if branch == 'HEAD' else branch, 'commit': commit, 'git_dir': common_dir}
     if _same_path(git_dir, common_dir, distro):
         return found
     return _main_checkout(found, common_dir) or found

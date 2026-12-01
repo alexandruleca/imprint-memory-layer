@@ -288,7 +288,8 @@ class WslLinkedWorktreeTests(unittest.TestCase):
 
         self.assertEqual(found, {'project': 'gdpr-web-compliance', 'ok': True, 'path': self.MAIN, 'source': 'session',
                                  'distro': 'Ubuntu-26.04', 'repository': '/home/alexa/code/gdpr-web-compliance',
-                                 'subfolder': '', 'branch': 'main', 'commit': 'b' * 40})
+                                 'subfolder': '', 'branch': 'main', 'commit': 'b' * 40,
+                                 'git_dir': '/home/alexa/code/gdpr-web-compliance/.git'})
         # git.run runs both inside the distribution: see GitWhereTheFolderLivesTests.
         self.assertEqual(calls, [(self.WORKTREE, 'rev-parse'), (self.WORKTREE, 'worktree')])
 

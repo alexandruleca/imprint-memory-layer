@@ -11,6 +11,7 @@ description: Done keeps meaning review passed; each Done Task shows whether its 
 - Amended by:
   - [ADR 0289](0289-work-starts-no-new-task-in-a-project-while-its-reviewed-tasks-wait-to-land.md) — not-landed Done counts also gate Work starting new Ready Tasks in that project
   - [ADR 0302](0302-a-read-answers-landing-from-what-it-knows-and-refreshes-the-rest-in-the-background.md) — how answers are kept: a landed answer stays for the same work, a read spends at most a second of git, and the rest refreshes in the background
+  - [ADR 0306](0306-landing-judges-a-tasks-own-changes-and-only-a-fresh-copy-says-what-waits.md) — nothing to land without a commit; unknown here without the work or a copy of the base fetched within a day; which device's synced answer stands
 - Related: [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md) and [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) (a Done Task can wait for the person to merge), [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) (`landed` check), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy)
 
 ## Context
