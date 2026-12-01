@@ -667,6 +667,28 @@ class CommentTests(TasksTestCase):
         self.assertEqual((comment['text'], comment['task']), ('Which API key should I use?', task))
         self.assertEqual(tasks.user_inbox(workspace='default'), [])
 
+    def test_an_at_sign_in_code_or_a_package_scope_addresses_nobody(self):
+        task = make()['id']
+        text = ('Ask @codex and @codex@studio: run `npm install -g @github/copilot`, then add\n'
+                '@types/node and ``@quill`s`` too. A lone ` backtick\n\n'
+                'does not reach into this paragraph, @scribe, nor into `@types` here.\n\n'
+                '```python\n@dataclass\nclass Row: ...\n```\n\n'
+                '~~~\n@grimforge in a tilde fence\n~~~\n'
+                '```js``` on one line is a code span, so @lumen counts.')
+        [comment] = tasks.comment(task, text, to=['user'], workspace='default')['comments']
+        self.assertEqual(comment['to'], ['user', 'codex', 'codex@studio', 'scribe', 'lumen'])
+
+    def test_an_unclosed_fence_hides_the_rest_of_the_comment(self):
+        task = make()['id']
+        [comment] = tasks.comment(task, '@codex see:\n```\n@dataclass\n', workspace='default')['comments']
+        self.assertEqual(comment['to'], ['codex'])
+
+    def test_windows_line_breaks_keep_paragraphs_and_fences_apart(self):
+        task = make()['id']
+        text = 'Run `foo\r\n\r\n@quill, see `this`:\r\n```\r\n@dataclass\r\n```\r\n@codex'
+        [comment] = tasks.comment(task, text, workspace='default')['comments']
+        self.assertEqual(comment['to'], ['quill', 'codex'])
+
     def test_names_that_are_clients_or_addresses_are_refused(self):
         for reserved in ('codex', 'Claude-Code', 'user', 'holder'):
             with self.subTest(name=reserved), self.assertRaisesRegex(ValueError, 'reserved'):

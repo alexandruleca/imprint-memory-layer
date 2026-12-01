@@ -94,6 +94,17 @@ export default defineConfig({
           items: [
             { label: 'Installation', slug: 'installation' },
             { label: 'Dashboard', slug: 'dashboard' },
+            {
+              label: 'Agents',
+              items: [
+                { label: 'Live', slug: 'agents/live' },
+                { label: 'Needs you', slug: 'agents/needs-you' },
+                { label: 'Board', slug: 'agents/board' },
+                { label: 'Features', slug: 'agents/features' },
+                { label: 'History', slug: 'agents/history' },
+                { label: 'Hosted Cursor sessions', slug: 'agents/hosted-cursor' },
+              ],
+            },
             { label: 'Audio ingestion', slug: 'audio-ingestion' },
             { label: 'Echo voice companion', slug: 'live-voice' },
             { label: 'Browser extension (preview)', slug: 'browser-extension' },

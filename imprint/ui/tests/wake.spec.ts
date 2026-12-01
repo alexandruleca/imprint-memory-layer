@@ -123,7 +123,9 @@ test('in a browser the switch says it needs the desktop app', async ({ page }) =
   await voiceApi(page);
   await page.goto('/voice/');
   await page.getByRole('button', { name: 'Companion settings' }).click();
-  await expect(page.getByRole('switch', { name: 'Listen for “Hey Echo”' })).toBeDisabled();
+  const wake = page.getByRole('switch', { name: 'Listen for “Hey Echo”', exact: true });
+  await expect(wake).toHaveAccessibleName('Listen for “Hey Echo”');
+  await expect(wake).toBeDisabled();
   await expect(page.getByText('“Hey Echo” needs the Imprint desktop app.')).toBeVisible();
 });
 
@@ -140,12 +142,16 @@ test('turning it on explains first, asks the OS, downloads the model with its pr
   await page.goto('/voice/');
   await page.getByRole('button', { name: 'Companion settings' }).click();
   await expect(page.getByText('Off. Turn it on to wake Echo by voice.')).toBeVisible();
-  await page.getByRole('switch', { name: 'Listen for “Hey Echo”' }).click();
+  const wake = page.getByRole('switch', { name: 'Listen for “Hey Echo”', exact: true });
+  await expect(wake).toHaveAccessibleName('Listen for “Hey Echo”');
+  await wake.click();
   const sheet = page.getByRole('dialog', { name: 'Listen for “Hey Echo”?' });
   await expect(sheet).toContainText('first two seconds are checked on this computer');
   await expect(sheet).toContainText('78 MB');
   expect((await calls(page)).filter(call => call[0] !== 'microphone')).toEqual([]);
-  await sheet.getByRole('checkbox', { name: 'Pause while on battery' }).click();
+  const battery = sheet.getByRole('checkbox', { name: 'Pause while on battery', exact: true });
+  await expect(battery).toHaveAccessibleName('Pause while on battery');
+  await battery.click();
   await sheet.getByRole('button', { name: 'Turn on' }).click();
   await expect(sheet).toBeHidden();
   const made = await calls(page);
@@ -154,7 +160,7 @@ test('turning it on explains first, asks the OS, downloads the model with its pr
   expect(posted).toBe(true);
   await page.evaluate(state => (window as unknown as { emit: (name: string, value: unknown) => void }).emit('wake', state), LISTENING);
   await page.getByRole('button', { name: 'Companion settings' }).click();
-  await expect(page.getByRole('switch', { name: 'Listen for “Hey Echo”' })).toBeChecked();
+  await expect(page.getByRole('switch', { name: 'Listen for “Hey Echo”', exact: true })).toBeChecked();
   await expect(page.locator('.voice-wake-status')).toHaveText('Listening for “Hey Echo”');
   await page.getByRole('button', { name: 'Pause for 1 hour' }).click();
   expect(await calls(page)).toContainEqual(['control', 'pause']);
