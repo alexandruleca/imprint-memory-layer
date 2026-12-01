@@ -1286,19 +1286,20 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
                       and ((not reason and state['status'] == 'review') or moved_to_review_in_run(run)))
     # Prefer the session's own Done/Ready move over current status: a person
     # move off Done must not turn a pass into a return (ADR 0302).
-    decided_review = (None if reason or stopped or state is None or run['role'] != 'review'
-                      or state.get('kind') == 'feature' else
-                      (review_decision_in_run(run) or (
-                          'passed' if state['status'] == 'done' else
-                          'returned' if state['status'] == 'ready' else None)))
+    review_can_finish = (state is not None and not reason and not stopped and run['role'] == 'review'
+                         and not is_handback(run) and state.get('kind') != 'feature')
+    own_review_decision = review_decision_in_run(run) if review_can_finish else None
     # A session that lost its claim and exited before the periodic check still ends as lost (ADR 0296),
     # unless this run already decided the review (ADR 0302): another claim after a return is left alone.
-    if state is not None and not reached_review and not decided_review:
+    if state is not None and not reached_review and not own_review_decision:
         verdict, who = claimcheck.standing(task, workspace, session_of(run_id))
         if verdict == claimcheck.LOST:
             detail = _lost(run, who, True)
             store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome='lost', detail=detail)
             return store.get(run_id)
+    decided_review = own_review_decision
+    if decided_review is None and review_can_finish:
+        decided_review = {'done': 'passed', 'ready': 'returned'}.get(state['status'])
     if state is None:
         # Nothing to release or comment on; cleanup removes its worktree, keeping the branch.
         outcome, detail = 'stopped', reason or f'ended: {GONE}'

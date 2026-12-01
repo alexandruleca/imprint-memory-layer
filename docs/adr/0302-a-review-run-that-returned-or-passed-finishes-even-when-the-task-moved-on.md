@@ -25,9 +25,9 @@ The same hole exists if the person moves a passed Task off Done before the run i
 
 A Dispatched review run counts as decided when its own session moved the Task to Done (`passed`) or Ready (`returned`) during the run, whatever status the Task has when the run is recorded. `finish` reads the Task's history for that session's move (the same pattern as [ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md) and [ADR 0284](0284-a-dispatched-session-that-links-a-missing-blocker-and-stops-is-not-a-failure.md)). The last such move by the run's sessions wins, so a person move off Done after a pass cannot turn the run into a return.
 
-On that outcome Imprint writes the same notes as today (ready to merge, or sent back to Ready with the structured tag every device counts). It releases only a claim that is still this run's; a claim another session has taken is left alone. Such a run counts toward neither `dispatch.failure_limit` nor the per-Task failure count, and does not assign the Task to the person by itself. A review that never moved the Task is classified as before: failed when it ends without a recognised stop.
+On that outcome Imprint writes the same notes as today (ready to merge, or sent back to Ready with the structured tag every device counts). It releases only a claim that is still this run's; a claim another session has taken is left alone. Such a run counts toward neither `dispatch.failure_limit` nor the per-Task failure count, and does not assign the Task to the person by itself.
 
-A decided review is recognised before the mid-run claim-loss check, so another session's claim after a return cannot turn the run into `lost`.
+Only the review run's own decision in history takes precedence over the mid-run claim-loss check. A review without its own decision still checks for claim loss before falling back to the Task's current status. Hand-back runs use their separate verdict path and still check for claim loss.
 
 ## Rejected alternatives
 
@@ -39,7 +39,8 @@ A decided review is recognised before the mid-run claim-loss check, so another s
 
 - A fast claim after a returned review no longer burns failure budgets, skips the round note, or assigns the Task to the person while another session holds it.
 - A person move off Done after a pass no longer turns a passed review into a failure or a false return.
-- `finish` reads history on review ends that are not already "still Done or Ready", as it already does for work runs that left Review.
+- `finish` reads history for ordinary reviews eligible to finish with a decision, including when the Task is already Done or Ready.
+- An undecided review whose claim was taken by another session remains `lost` even if that session moved the Task to Done or Ready. It adds neither a review note nor a counted failure.
 - Review-round and failure guards keep using the same notes and tags; only when they are written changes.
 
 ## Invalidation conditions
@@ -53,6 +54,7 @@ T-86z9f, 2026-12-01, `tests/test_dispatch_reviews.py` `DecidedReviewThenMovedTes
 
 - a fake reviewer that returns and hangs, then another session claims after the process ends, ends as `returned` with the "sent this Task back" note, `failures_in_a_row` stays 0, the other claim is held, and the person is not assigned;
 - a fake reviewer that passes and hangs, then the person moves the Task to Ready, ends as `passed` with the ready-to-merge note and no failure count;
-- a reviewer that never moves the Task is still `failed` with a failure count of 1.
+- a reviewer that never moves the Task is still `failed` with a failure count of 1 when the Task stays in Review;
+- a reviewer that never moves the Task and whose Stale claim is taken by another session ends as `lost` after that session moves it to Ready or Done, with no review note or counted failure.
 
 **Not run:** a real Dispatched client on another OS; a claim that arrives only by sync from another device (covered by the same history check and claim-left-alone path in `finish`).

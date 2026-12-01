@@ -14,7 +14,7 @@ from imprint import config, tasks
 from imprint.dispatch import dispatched, guards, loop, status, store
 
 from test_dispatch_clients import ClientsCase
-from test_dispatch_loop import LoopCase
+from test_dispatch_loop import LoopCase, _until
 from test_dispatch_run import _git, end, gone
 
 
@@ -192,6 +192,37 @@ class DecidedReviewThenMovedTests(LoopCase):
         self.assertIn('without deciding the review', ended['detail'])
         self.assertEqual(tasks.get(self.task)['status'], 'review')
         self.assertEqual(guards.failures_in_a_row(), 1)
+
+    def _undecided_review_after_claim_loss(self, status):
+        dispatched.run(self.task)
+        marker = Path(str(self.record) + '.decided')
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'nothing-then-hang'}):
+            run, proc = dispatched.start(self.task, role='review')
+            self.addCleanup(end, proc.pid)
+            self.assertTrue(_until(marker.exists))
+            self.assertEqual(tasks.get(self.task)['status'], 'review')
+            end(proc.pid)
+            proc.wait(timeout=5)
+
+        other = tasks.agent('conversation:other', client='codex', name='other')
+        tasks.claim(self.task, actor=other)
+        tasks.move(self.task, status, actor=other)
+        # Record the exit before any periodic claim check.
+        ended = dispatched.finish(run['id'], 0)
+        self.assertEqual(ended['outcome'], 'lost', ended)
+        self.assertIn('lost its claim to other', ended['detail'])
+        state = tasks.get(self.task)
+        self.assertEqual(state['status'], status)
+        self.assertFalse(any('sent this Task back' in c['text'] or 'ready to merge' in c['text']
+                             for c in state['comments']))
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertNotIn('user', state['assignees'])
+
+    def test_an_undecided_review_is_lost_when_another_session_moves_to_ready(self):
+        self._undecided_review_after_claim_loss('ready')
+
+    def test_an_undecided_review_is_lost_when_another_session_moves_to_done(self):
+        self._undecided_review_after_claim_loss('done')
 
 
 class ReviewBaseTests(LoopCase):
