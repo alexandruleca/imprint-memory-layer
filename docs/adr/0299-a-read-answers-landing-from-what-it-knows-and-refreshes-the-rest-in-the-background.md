@@ -1,6 +1,6 @@
 ---
 title: ADR 0299 — A read answers landing from what it knows and refreshes the rest in the background
-description: A landed answer stays for the same work without asking git; a read computes only the answers it has none for, within one second, serves the rest as they stand, and leaves every answer not landed to one background refresh, so Needs you, Board reads and Dispatcher passes no longer wait for git on every Done Task.
+description: A landed answer stays for the same work without asking git; a read computes only the answers it has none for, within one second, serves the rest as they stand, and leaves every answer not landed to one background refresh; Needs you's Blocker rows take these answers; so Needs you, Board reads and Dispatcher passes no longer wait for git on every Done Task.
 ---
 
 - Status: Accepted
@@ -30,6 +30,8 @@ Board reads (`attach`) and every Dispatcher pass with Work on (`paused`) call th
 
 **One background refresh computes the rest.** What a read left goes to one thread per workspace, which computes every answer not landed without a budget and replaces the cache when it finishes. A read that ran meanwhile keeps the background's newer answers. `force` still computes every answer at once.
 
+**Needs you's Blocker rows take these answers.** A landing answer records whether it is about the project's own base. A Blocker check of a Task on that base takes a Done Blocker's answer, landed or not, without git; a Task on another Task's branch takes only a landed answer (its base may hold a Blocker's work already); a Task on any other base asks git as before. A Blocker whose work reached a base is not asked about again for that base. The Dispatcher's and Land's own Blocker checks still ask git every time.
+
 **Unchanged answers are not written again.** A setting is written only when its answer or inputs changed, so 187 Done Tasks do not rewrite and sync 187 settings every few minutes.
 
 ## Rejected alternatives
@@ -44,6 +46,7 @@ Board reads (`attach`) and every Dispatcher pass with Work on (`paused`) call th
 - Needs you, Board reads and Dispatcher passes pay at most one second for landing; on Northrend they no longer wait minutes.
 - After a restart, or after Deploy is switched, some not-landed answers can show their last stored answer, or unknown here, until the background refresh finishes.
 - A base whose history is rewritten so that landed work leaves it keeps showing that work as landed until the Task's checkpoint or recorded landing changes.
+- A Blocker row on Needs you ("Waiting for … to reach this Task's base") can outlast the Blocker's landing by the age of its landing answer, a few minutes at most, until the background refresh. The Dispatcher does not wait for that: it asks git itself.
 
 ## Invalidation conditions
 

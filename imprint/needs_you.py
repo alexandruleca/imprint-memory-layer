@@ -178,10 +178,13 @@ def _task_rows(workspace: str) -> list[dict]:
     # One memo for Blockers and Waiting-to-land: each project folder (and its
     # branch listing) is resolved once per Needs-you read, never twice.
     git_memo: dict = {}
-    found += _blocker_rows(workspace, open_states, {s['id']: s for s in states}, memo=git_memo)
+    from . import landing
+    # Done Blockers' landing answers, kept and refreshed in the background (ADR 0299):
+    # a Blocker check takes them instead of asking git on every read.
+    settled = landing.settled(landing.refresh(workspace, memo=git_memo))
+    found += _blocker_rows(workspace, open_states, {s['id']: s for s in states}, memo=git_memo, settled=settled)
     # Review-status merge refusals only; Done Tasks wait under Waiting to land (ADR 0288).
     found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
-    from . import landing
     found += landing.rows(workspace, memo=git_memo)
     # Work paused while reviewed Tasks wait to land (ADR 0289): one row per gated
     # project, linking the person to Waiting to land; gone once the count drops.
@@ -205,7 +208,7 @@ def _task_rows(workspace: str) -> list[dict]:
 
 
 def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict],
-                  *, memo: dict | None = None) -> list[dict]:
+                  *, memo: dict | None = None, settled: dict[str, bool] | None = None) -> list[dict]:
     """Done Blockers whose work has not reached their Task's base (ADR
     0254). git runs on the device's projects: once per folder, base and
     commit for the whole list, never over the network, and not for a row
@@ -225,7 +228,7 @@ def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict
     found = []
     for state, commits, keyed in candidates:
         asked = {blocker: commit for blocker, commit in commits.items() if f'{DISMISSED}{keyed[blocker]}' in shown}
-        for blocker in guards.unlanded_blockers(state, workspace, memo=shared, commits=asked):
+        for blocker in guards.unlanded_blockers(state, workspace, memo=shared, commits=asked, settled=settled):
             found.append(_row('blocker', keyed[blocker], state['id'], state['title'],
                               f"Waiting for {blocker}'s work to reach this Task's base.",
                               state['updated_at'], workspace, state.get('project')))

@@ -380,3 +380,44 @@ class LandingRefreshCost(NeedsYouCase):
             landing.reset()
             landing.refresh('default')
         self.assertEqual([c.args[0] for c in write.call_args_list], [task])
+
+
+class BlockersTakeLandingAnswers(unittest.TestCase):
+    """A Blocker check takes a Done Task's landing answer about the project's
+    own base instead of asking git (T-9chy8, ADR 0299), only where it is the
+    same question: a Task on the project's base takes both answers, a Task
+    on another Task's branch only the landed ones, and a Task on any other
+    base asks git."""
+
+    commits = {'T-a': 'a' * 40, 'T-b': 'b' * 40, 'T-c': 'c' * 40}
+    settled = {'T-a': True, 'T-b': False}  # T-c: no answer here
+
+    def check(self, recorded):
+        state = {'id': 'T-dep', 'project': 'shop'}
+        with patch.object(guards, 'recorded_base', return_value=recorded), \
+                patch.object(guards, '_unlanded_by_git', side_effect=lambda s, w, m, asked: sorted(asked)) as by_git:
+            missing = guards.unlanded_blockers(state, 'default', commits=dict(self.commits), settled=self.settled)
+        asked = by_git.call_args.args[3] if by_git.called else {}
+        return sorted(missing), sorted(asked)
+
+    def test_a_task_on_the_project_base_takes_both_answers(self):
+        self.assertEqual(self.check(None), (['T-b', 'T-c'], ['T-c']))
+
+    def test_a_task_on_another_tasks_branch_takes_only_landed(self):
+        # The branch may already hold a not-landed Blocker's work: git answers that.
+        self.assertEqual(self.check('task/x1y2z-work'), (['T-b', 'T-c'], ['T-b', 'T-c']))
+
+    def test_a_task_on_another_base_asks_git(self):
+        self.assertEqual(self.check('release'), (['T-a', 'T-b', 'T-c'], ['T-a', 'T-b', 'T-c']))
+
+    def test_settled_keeps_this_devices_answers_about_the_project_base(self):
+        here = landing.actors._device() or tasks.device_name()
+        by_id = {
+            'T-a': {**landing._answer(landed=True, device=here), 'into_project': True},
+            'T-b': {**landing._answer(landed=False, reason=landing.NOT_PUSHED, device=here), 'into_project': True},
+            'T-c': {**landing._answer(landed=True, device='another'), 'into_project': True},
+            'T-d': {**landing._answer(landed=True, device=here), 'into_project': False},
+            'T-e': {**landing._answer(landed=False, reason=landing.UNKNOWN, device=here, unknown=True),
+                    'into_project': True},
+        }
+        self.assertEqual(landing.settled(by_id), {'T-a': True, 'T-b': False})

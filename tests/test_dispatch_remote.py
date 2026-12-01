@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import tasks, workspace_policy
+from imprint import landing, tasks, workspace_policy
 from imprint.dispatch import dispatched, git, guards, loop
 
 from test_dispatch_loop import LoopCase
@@ -533,6 +533,14 @@ class BlockerBaseTests(RemoteCase):
         _git(self.other, 'fetch', '-q', str(self.repo), 'prerequisite')
         _git(self.other, 'push', '-q', 'origin', 'FETCH_HEAD:dev')
         _git(self.repo, 'fetch', '-q', 'origin')  # the base moves here, and the commit is in it
+        # The rows take the Blocker's landing answer (ADR 0299): it stays until landing refreshes
+        # it, which a read starts in the background once the answer is old; then the rows end.
+        self.assertEqual(len(self.blocker_rows()), 2)
+        landing._cache['default']['at'] = 0.0
+        self.blocker_rows()
+        end_by = time.time() + 10
+        while landing._refreshing and time.time() < end_by:
+            time.sleep(0.01)
         self.assertEqual(self.blocker_rows(), [])
         # Its work reached the base, and stays there: later reads ask git nothing about it,
         # even once the base moves on (T-9chy8, ADR 0299).

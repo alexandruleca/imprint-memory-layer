@@ -157,6 +157,8 @@ def _write_setting(task_id: str, answer: dict, workspace: str, *, inputs: str | 
     }
     if inputs is not None:
         payload['inputs'] = inputs
+    if answer.get('into_project'):
+        payload['into_project'] = True
     value = json.dumps(payload, separators=(',', ':'))
     at = float(answer.get('computed_at') or time.time())
     with _writing(workspace) as conn:
@@ -293,7 +295,16 @@ def _since(state: dict) -> float:
 
 
 def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
-    """Compute landing for one Done Task. ``memo`` shares folder/base lookups."""
+    """Compute landing for one Done Task. ``memo`` shares folder/base lookups.
+    ``into_project``: whether the answer is about the project's own base (the
+    Task recorded no base, or another Task's branch), so a Blocker check of a
+    Task on that base can take it as its own (ADR 0299)."""
+    where: dict = {}
+    answer = _landing_of(state, workspace, memo, where)
+    return {**answer, 'into_project': bool(where.get('into_project'))}
+
+
+def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     since = _since(state)
     if state.get('kind') == 'feature':
         return _answer(landed=True, since=since)  # a Feature follows its Tasks; no branch of its own
@@ -321,15 +332,17 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     path = folder['path']
     try:
         listing = guards._listing(memo, path)  # noqa: SLF001
-        base = guards.recorded_base(state['id'], workspace) or guards.project_base(
-            folder, workspace, network=False, listing=listing)
+        recorded = guards.recorded_base(state['id'], workspace)
+        base = recorded or guards.project_base(folder, workspace, network=False, listing=listing)
     except (ValueError, git.GitError):
         return _answer(landed=False, reason=NO_FOLDER, since=since)
 
     into = base
+    where['into_project'] = recorded is None
     if guards.is_task_branch(base):
         try:
             into = guards.project_base(folder, workspace, network=False, listing=listing)
+            where['into_project'] = True
         except (ValueError, git.GitError):
             into = base
     remote = guards.remote_of(folder, into)
@@ -433,11 +446,19 @@ def _stored(workspace: str) -> dict[str, dict]:
     return found
 
 
-def _compute_safely(state: dict, workspace: str, memo: dict) -> dict:
+def _into_project(task_id: str, workspace: str) -> bool:
+    """Whether a Task's work goes into the project's own base: it recorded
+    no base, or another Task's branch (a Board read, no git)."""
+    recorded = guards.recorded_base(task_id, workspace)
+    return recorded is None or guards.is_task_branch(recorded)
+
+
+def _compute_safely(state: dict, workspace: str, memo: dict, deadline: float | None = None) -> dict:
     try:
         return _compute_one(state, workspace, memo=memo)
     except Exception as error:  # a broken repo must not empty the Board
-        print(f'[imprint] landing could not check {state["id"]}: {error}', flush=True)
+        if deadline is None or time.monotonic() < deadline:  # the read's time running out is no failure
+            print(f'[imprint] landing could not check {state["id"]}: {error}', flush=True)
         return _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
 
 
@@ -450,7 +471,7 @@ def _compute_within(state: dict, workspace: str, memo: dict, deadline: float | N
     if left <= 0:
         return None
     with git.local_reads(left):
-        answer = _compute_safely(state, workspace, memo)
+        answer = _compute_safely(state, workspace, memo, deadline)
     return answer if time.monotonic() < deadline else None
 
 
@@ -505,8 +526,9 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
             by_id[task_id], inputs[task_id] = known, key  # landed stays landed for the same work
             continue
         if reuse and kept and kept.get('landed') is True and kept.get('inputs') == key:
-            by_id[task_id] = known if known and known.get('landed') else _answer(
-                landed=True, since=kept.get('since') or _since(state), device=kept.get('device'))
+            by_id[task_id] = known if known and known.get('landed') else {**_answer(
+                landed=True, since=kept.get('since') or _since(state), device=kept.get('device')),
+                'into_project': kept['into_project'] if 'into_project' in kept else _into_project(task_id, active)}
             inputs[task_id] = key
             continue
         if budget is not None and known is not None and old_only:
@@ -547,7 +569,7 @@ def _changed(kept: dict | None, answer: dict, inputs: str) -> bool:
         return True
     shown = ('landed', 'reason', 'action', 'since', 'unknown')
     return (any(kept.get(k) != answer.get(k) for k in shown) or (kept.get('links') or []) != (answer.get('links') or [])
-            or kept.get('inputs') != inputs)
+            or kept.get('inputs') != inputs or bool(kept.get('into_project')) != bool(answer.get('into_project')))
 
 
 def _refresh_later(active: str) -> None:
@@ -568,6 +590,15 @@ def _refresh_later(active: str) -> None:
                 _refreshing.discard(active)
 
     threading.Thread(target=run, name=f'landing-{active}', daemon=True).start()
+
+
+def settled(by_id: dict[str, dict]) -> dict[str, bool]:
+    """Done Tasks this device answered about the project's own base, by id,
+    with whether their work landed there: what a Blocker check of a Task on
+    that base takes without asking git (ADR 0299)."""
+    here = actors._device() or tasks.device_name()  # noqa: SLF001
+    return {task_id: bool(answer.get('landed')) for task_id, answer in by_id.items()
+            if answer.get('into_project') and not answer.get('unknown') and answer.get('device') == here}
 
 
 def _served(answer: dict) -> dict:
