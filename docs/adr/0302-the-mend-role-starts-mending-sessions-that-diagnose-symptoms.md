@@ -1,0 +1,46 @@
+---
+title: ADR 0302 — The Mend role starts mending sessions that diagnose symptoms
+description: With Mend on, a due symptom starts a read-only Dispatched mending first in the pass, with limits, a diagnosis and a Mend log entry; repairs come later.
+---
+
+- Status: Accepted
+- Date: 2026-12-01
+- Amends: [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) — Mend's sessions now start from due symptoms; the rest of that record (symptoms, display, rejected alternatives) stays
+- Related: [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md), [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md), [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md), [ADR 0298](0298-each-dispatcher-role-may-pin-its-own-client.md), [the Board](../tasks.md)
+
+## Context
+
+[ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) recorded the Mend design and shipped symptoms that show whether or not Mend is on. Its Consequences left sessions, repairs, switch-off exemption and the digest to later Tasks. Mend 2 (T-9fsmn) makes the Role itself work: with Mend on, a due symptom starts a diagnosing session.
+
+## Decision
+
+**Mend** is a fifth Dispatcher Role in `store.ROLES`, off by default, switched per device and workspace like the others. It appears on the Board's Dispatcher strip, in Settings (limits and copy), and in `imprint tasks dispatch roles`. It may pin a client ([ADR 0298](0298-each-dispatcher-role-may-pin-its-own-client.md)).
+
+With Mend on, a **due symptom** starts a **mending**: a Dispatched session on a throwaway read-only copy of the project (as Refine, [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md)), **first among session starts** in the pass, using the normal client choice. Land still runs before the session concurrency and daily-limit gate ([ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)): it starts no ordinary session, and `_start_landing` checks those limits itself. Limits:
+
+- one mending at a time on this device;
+- one mending per kind + Task (or device) + facts until those facts change (not per symptom id's embedded `since`, which moves when a pass-over is re-recorded);
+- `dispatch.mend.daily_limit` (default 6).
+
+Mendings count toward `dispatch.concurrency` and `dispatch.daily_limit`. The prompt carries the symptom and its facts. The session diagnoses and writes it down; Imprint records a **Mend log** entry on this device. A diagnosis comes only from the session's own comment or its `MEND: diagnosis` line; a nonzero client exit is `failed`. Systemic causes and lessons for agents become **Backlog** Tasks with evidence. The session never edits the repository. On a Task a live interactive session holds, or one that cannot be claimed for mending (Done, Cancelled, or assigned to the person — including `not_landed` / `deploy_conflicts`), it does not claim: it diagnoses and comments only. Device symptoms (no Board Task) use a scratch copy of an available project and leave `MEND: diagnosis — …` for the log. Every end releases a claim this run held. A mending neither counts nor ends `failures_in_a_row` (as Land runs do, [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md)), so diagnosing does not reset the failure switch-off streak.
+
+The built-in `imprint-dispatch` skill gains a **Mending** section. Repairs, switch-off exemption, cross-device races, on-demand mend, the Agents log page and the daily digest remain later Tasks; this record does not change those parts of ADR 0299's design commitment.
+
+## Rejected alternatives
+
+- **Starting mendings after Review/Work.** The grill put health first in the pass; a stuck flow is diagnosed before new work starts.
+- **Claiming a Task a live interactive session holds.** That would displace the person or agent who is mid-work; comment-only matches the design.
+- **Claiming a Done or person-assigned Task for mending.** Claim refuses those without a landing flag; comment-only avoids a refused run every pass.
+- **Ready for Tasks Mend files.** Already rejected in ADR 0299; an unattended Mend must not feed itself.
+
+## Consequences
+
+Devices that never switch Mend on still see symptoms (ADR 0299). Devices that switch it on get diagnosing sessions with the same concurrency and daily budget as other Dispatched work, plus Mend's own daily cap. The Mend log is device-local in `dispatch.sqlite3` for the Agents page later. Switch-off exemption for the Mend role itself remains a later Task; skipping mend runs in the failure streak keeps the existing switch-off working while Mend is on.
+
+## Invalidation conditions
+
+If a mending regularly displaces live interactive work or claims a Task it should only comment on, tighten the live-holder path before treating Mend as safe. If `dispatch.mend.daily_limit` and `dispatch.daily_limit` together starve Work on a busy night, revisit whether Mend should share the daily budget. If Alex chooses that mendings run after the flow roles, amend this record.
+
+## Validation
+
+Python tests cover the role off by default and on the strip/status; due symptoms when Mend is on; one mending per kind+facts until facts change (including after release and a new pass-over with a new `since`); start first among session starts with the symptom in the prompt; Land still called while concurrency is full; diagnosis and Mend log entry; failed client exit; Done/`not_landed` comment-only; claim release on stop; mend runs skipped in `failures_in_a_row`; the live-holder comment-only path; Mend's daily limit and sharing of concurrency/daily limit; the built-in Mending section. `docs/tasks.md` describes mending.

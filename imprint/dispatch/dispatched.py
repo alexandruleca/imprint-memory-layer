@@ -709,7 +709,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         if task:
             state = tasks.get(task, workspace=workspace)
             live_holder = live_holder if live_holder is not None else mending.live_holder(state)
-            skip_claim = bool(live_holder)
+            # Done / Cancelled / assigned to the person cannot be claimed for mending (not_landed
+            # and deploy_conflicts sit on Done); diagnose comment-only like a live holder.
+            skip_claim = bool(
+                live_holder
+                or state['status'] in ('done', 'cancelled')
+                or 'user' in (state.get('assignees') or []))
         else:
             state = {'id': '', 'title': symptom.get('title') or symptom['kind'],
                      'project': (folder or {}).get('project') or symptom.get('project'),
@@ -998,6 +1003,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             kill(proc.pid, proc)  # it started, but what had to follow did not
         ended = finish(run_id, None, reason=f'could not start: {error}')
         raise StartFailed(f"{state['id']} could not start: {error}", ended) from error
+    if role == 'mend' and symptom:
+        mending.remember_attempt(symptom, run_id)
     return {**run, 'pid': proc.pid, 'pid_started': identity, 'started_at': began}, proc
 
 
@@ -1335,7 +1342,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         error = None
     if run['role'] == 'mend' and not lost:
         from . import mending
-        # Before claim-lost checks: a live-holder or device mending never claimed.
+        # Before claim-lost checks: a live-holder, Done, or device mending never claimed.
         if stopped or reason:
             outcome, detail = 'stopped' if stopped else 'failed', reason or 'ended without a diagnosis'
             mending.add_log(workspace=workspace, symptom=mending.symptom_of(run) or {
@@ -1343,8 +1350,9 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
                 'workspace': workspace, 'device': None, 'id': None,
             }, diagnosis=detail, run_id=run_id, live_holder=bool(mending._refs(run).get('live_holder')),
                             outcome=outcome, detail=detail)
+            mending.release_if_held(run, state)
         else:
-            outcome, detail = mending.finish_mending(run, state, label)
+            outcome, detail = mending.finish_mending(run, state, label, exit_code=exit_code)
         store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
         if started and read_only(run):
             _remove_scratch(run)

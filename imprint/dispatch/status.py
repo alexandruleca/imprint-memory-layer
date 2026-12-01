@@ -91,10 +91,16 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
     listed = clients.listing(refresh=refresh, workspace=workspace, places=places)
     landings, waiting = _landings(workspace) if 'land' in roles else ([], [])
     from . import mending
-    mendings = ([{**{k: s[k] for k in ('id', 'title', 'project', 'client', 'role') if k in s},
-                  'id': s.get('id') or s['symptom']['id'], 'title': s.get('title') or s['symptom']['kind'],
-                  'project': s.get('project'), 'client': s['client'], 'role': 'mend'}
-                 for s in mending.due(workspace)] if 'mend' in roles else [])
+    mendings = []
+    if 'mend' in roles:
+        for s in mending.due(workspace):
+            task_id = s.get('id') or (s.get('symptom') or {}).get('task') or ''
+            mendings.append({
+                'id': task_id,  # empty for a device symptom: the strip must not link a fake Task
+                'title': s.get('title') or (s.get('symptom') or {}).get('kind') or 'mend',
+                'project': s.get('project'), 'client': s['client'], 'role': 'mend',
+                'symptom_id': (s.get('symptom') or {}).get('id'),
+            })
     next_states = [*mendings,
                    *(loop.reviews(workspace) if 'review' in shown and store.review_branches(workspace) else []),
                    *(loop.candidates(workspace) if 'work' in shown else []),

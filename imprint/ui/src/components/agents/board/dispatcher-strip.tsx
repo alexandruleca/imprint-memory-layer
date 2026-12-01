@@ -357,7 +357,11 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
       {roles.length > 0 && !data.held && data.running.length === 0 && (
         <p className="text-xs text-muted-foreground">
           {data.next.length > 0
-            ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "land" ? "to land" : <>{data.next[0].role === "refine" ? "to refine with" : data.next[0].handback ? "to judge with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
+            ? <>Next: {data.next[0].id
+                ? <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button>
+                : <span className="font-medium text-foreground">{data.next[0].title}</span>}
+              {data.next[0].id ? <> {data.next[0].title},</> : ","}{" "}
+              {data.next[0].role === "land" ? "to land" : data.next[0].role === "mend" ? <>to mend with {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</> : <>{data.next[0].role === "refine" ? "to refine with" : data.next[0].handback ? "to judge with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
             : "Nothing to take for its roles right now."}
         </p>
       )}

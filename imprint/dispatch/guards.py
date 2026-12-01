@@ -70,12 +70,15 @@ def failures_in_a_row() -> int:
     """Failed runs since the last success, counting only runs started after
     the Dispatcher was last switched on; stopped and refused runs do not
     count. A failed start counts once per Task in that row. A deploy
-    neither counts nor ends the row (ADR 0274)."""
+    neither counts nor ends the row (ADR 0274). A mending neither counts
+    nor ends the row either (ADR 0302): diagnosing must not reset the
+    failure switch-off streak."""
     since = store.last_switched_on()
     count = 0
     failed_starts = set()
     for run in store.recent(100):
-        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused') or run['role'] in store.LAND_ROLES:
+        if (run['ended_at'] is None or run['outcome'] in ('stopped', 'refused')
+                or run['role'] in store.LAND_ROLES or run['role'] == 'mend'):
             continue
         if run['started_at'] < since or run['outcome'] != 'failed':
             break

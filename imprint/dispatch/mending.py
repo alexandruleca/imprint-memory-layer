@@ -1,10 +1,10 @@
-"""Dispatched mendings: diagnose a symptom on a throwaway copy (ADR 0299 / Mend 2).
+"""Dispatched mendings: diagnose a symptom on a throwaway copy (ADR 0302 / Mend 2).
 
 With the Mend role on, a due symptom starts a read-only Dispatched session
 first in a pass. The session diagnoses and writes it down; repairs come later
-(Mend 4). Limits: one mending at a time on this device, one per symptom id
-until its facts change, and ``dispatch.mend.daily_limit``. Each mending counts
-toward ``dispatch.concurrency`` and ``dispatch.daily_limit``.
+(Mend 4). Limits: one mending at a time on this device, one per kind+Task (or
+device)+facts until those facts change, and ``dispatch.mend.daily_limit``.
+Each mending counts toward ``dispatch.concurrency`` and ``dispatch.daily_limit``.
 """
 
 from __future__ import annotations
@@ -108,11 +108,23 @@ def _ensure_tables(conn) -> None:
     conn.execute('CREATE INDEX IF NOT EXISTS idx_mend_log_at ON mend_log(at DESC)')
 
 
-def already_mended(symptom_id: str) -> bool:
-    """Whether this device already ran a mending for ``symptom_id`` (facts unchanged)."""
+def attempt_key(symptom: dict) -> str:
+    """Stable identity until the symptom's facts change: kind + Task (or device) + facts.
+
+    Symptom ids embed ``since``, which moves when a pass-over is re-recorded after a
+    mending's own claim cleared it. Keying by facts keeps one mending per cause.
+    """
+    subject = symptom.get('task') or f"device:{symptom.get('device') or ''}"
+    facts = (symptom.get('facts') or symptom.get('reason') or '').strip()
+    return f"{symptom['kind']}:{subject}:{facts}"
+
+
+def already_mended(symptom: dict | str) -> bool:
+    """Whether this device already ran a mending for ``symptom`` (facts unchanged)."""
+    key = attempt_key(symptom) if isinstance(symptom, dict) else symptom
     with closing(store._connect()) as conn:
         _ensure_tables(conn)
-        row = conn.execute('SELECT 1 FROM mend_attempts WHERE symptom_id = ?', (symptom_id,)).fetchone()
+        row = conn.execute('SELECT 1 FROM mend_attempts WHERE symptom_id = ?', (key,)).fetchone()
     return row is not None
 
 
@@ -123,24 +135,30 @@ def remember_attempt(symptom: dict, run_id: str) -> None:
         conn.execute(
             'INSERT OR REPLACE INTO mend_attempts '
             '(symptom_id, workspace, kind, task, device, facts, run_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            (symptom['id'], symptom['workspace'], symptom['kind'], symptom.get('task'),
+            (attempt_key(symptom), symptom['workspace'], symptom['kind'], symptom.get('task'),
              symptom.get('device'), symptom.get('facts') or symptom.get('reason') or '',
              run_id, time.time()))
 
 
-def forget_attempt(symptom_id: str) -> None:
+def forget_attempt(symptom: dict | str) -> None:
     """Drop a recorded attempt (tests)."""
+    key = attempt_key(symptom) if isinstance(symptom, dict) else symptom
     with closing(store._connect()) as conn, conn:
         _ensure_tables(conn)
-        conn.execute('DELETE FROM mend_attempts WHERE symptom_id = ?', (symptom_id,))
+        conn.execute('DELETE FROM mend_attempts WHERE symptom_id = ?', (key,))
 
 
-def prune_attempts(current_ids: set[str]) -> None:
-    """Forget attempts whose symptom id is no longer present (facts cleared or changed)."""
+def prune_attempts(current: list[dict] | set[str]) -> None:
+    """Forget attempts whose kind+subject+facts are no longer present."""
+    if not current:
+        keys: set[str] = set()
+    else:
+        sample = next(iter(current))
+        keys = {attempt_key(s) for s in current} if isinstance(sample, dict) else set(current)  # type: ignore[arg-type]
     with closing(store._connect()) as conn, conn:
         _ensure_tables(conn)
         for row in conn.execute('SELECT symptom_id FROM mend_attempts').fetchall():
-            if row['symptom_id'] not in current_ids:
+            if row['symptom_id'] not in keys:
                 conn.execute('DELETE FROM mend_attempts WHERE symptom_id = ?', (row['symptom_id'],))
 
 
@@ -216,12 +234,12 @@ def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     if ROLE not in store.roles(workspace):
         return []
     found = symptoms.compute(workspace, ci=symptoms.CACHED)
-    prune_attempts({s['id'] for s in found})
+    prune_attempts(found)
     here = current()
     device_id = here.get('id')
     lined = []
     for symptom in found:
-        if already_mended(symptom['id']):
+        if already_mended(symptom):
             continue
         # Device-local symptoms (failures, switch-off) only on this device.
         if symptom.get('device') and symptom['device'] != device_id and not symptom.get('task'):
@@ -273,7 +291,7 @@ def symptom_of(run: dict) -> dict | None:
 
 
 def diagnosis_from(run: dict, state: dict | None) -> str:
-    """Diagnosis text from the session's Task comments or its last log lines."""
+    """Diagnosis from the session's own Task comment or its ``MEND: diagnosis`` line only."""
     from . import dispatched
     workspace = run['workspace']
     task = run.get('task')
@@ -297,10 +315,6 @@ def diagnosis_from(run: dict, state: dict | None) -> str:
     found = list(_DIAGNOSIS.finditer(tail or ''))
     if found:
         return found[-1].group(1).strip()[:2000]
-    for line in reversed((tail or '').splitlines()):
-        line = line.strip()
-        if line and not line.startswith('{') and 'FAKE_' not in line:
-            return line[:2000]
     return ''
 
 
@@ -315,31 +329,54 @@ def _refs(run: dict) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def finish_mending(run: dict, state: dict | None, label: str, *,
-                   outcome_hint: str | None = None) -> tuple[str, str]:
-    """Record the Mend log and release a claimed mending. Returns (outcome, detail)."""
+def release_if_held(run: dict, state: dict | None) -> None:
+    """Release the claim this mending holds, when it claimed one."""
     from . import dispatched
+    refs = _refs(run)
+    task = run.get('task')
+    if not task or state is None or refs.get('skip_claim'):
+        return
+    holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
+    ours = dispatched._our_sessions(task, run['id'], run['workspace'])
+    if holder and holder['session'] in ours:
+        try:
+            tasks.release(task, actor=SYSTEM, workspace=run['workspace'])
+        except (PermissionError, ValueError):
+            pass
+
+
+def finish_mending(run: dict, state: dict | None, label: str, *,
+                   outcome_hint: str | None = None,
+                   exit_code: int | None = None) -> tuple[str, str]:
+    """Record the Mend log and release a claimed mending. Returns (outcome, detail).
+
+    A nonzero exit, or no diagnosis from the session, is ``failed`` — never treat a
+    client sign-in error as a diagnosis.
+    """
     refs = _refs(run)
     symptom = refs.get('symptom') or symptom_of(run) or {}
     live = bool(refs.get('live_holder'))
     diagnosis = diagnosis_from(run, state)
-    detail = 'diagnosed the symptom' if diagnosis else 'ended without a diagnosis'
-    outcome = outcome_hint or ('mended' if diagnosis else 'failed')
+    if outcome_hint:
+        outcome = outcome_hint
+    elif exit_code not in (0, None) or not diagnosis:
+        outcome = 'failed'
+    else:
+        outcome = 'mended'
+    if outcome == 'mended':
+        detail = 'diagnosed the symptom'
+    elif exit_code not in (0, None):
+        detail = 'client exited with an error'
+    else:
+        detail = 'ended without a diagnosis'
     add_log(workspace=run['workspace'], symptom=symptom or {
         'kind': run.get('title') or 'mend', 'id': None, 'task': run.get('task'),
         'device': current().get('id'), 'project': run.get('project'), 'workspace': run['workspace'],
     }, diagnosis=diagnosis or detail, run_id=run['id'], live_holder=live,
             outcome=outcome, detail=detail)
+    release_if_held(run, state)
     task = run.get('task')
-    if task and state is not None and not live:
-        holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
-        ours = dispatched._our_sessions(task, run['id'], run['workspace'])
-        if holder and holder['session'] in ours:
-            try:
-                tasks.release(task, actor=SYSTEM, workspace=run['workspace'])
-            except (PermissionError, ValueError):
-                pass
-        if not diagnosis:
-            tasks.comment(task, f'The Dispatched mending ({label}) {detail}.',
-                          actor=SYSTEM, workspace=run['workspace'])
+    if task and state is not None and not live and not diagnosis:
+        tasks.comment(task, f'The Dispatched mending ({label}) {detail}.',
+                      actor=SYSTEM, workspace=run['workspace'])
     return outcome, detail

@@ -80,7 +80,9 @@ FAKE_CLAUDE = textwrap.dedent('''\
             tasks.claim(task, actor=me, token=token, pid=gone.pid)
         open(os.environ['FAKE_RECORD'] + '.took', 'w').write('1')
         time.sleep(600)
-    tasks.claim(task, actor=me, token=token)
+    # Mend comment-only sessions (live holder, Done, device symptom) have no token; do not claim.
+    if token or '- Your role: mend' not in prompt:
+        tasks.claim(task, actor=me, token=token)
     if '- Your role: landing.' in prompt and mode != 'ask':
         import subprocess
         files = subprocess.check_output(['git', 'diff', '--name-only', '--diff-filter=U'], text=True).splitlines()

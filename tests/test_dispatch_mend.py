@@ -1,4 +1,4 @@
-"""Mend role: starts a mending that diagnoses a symptom (Mend 2 / ADR 0299)."""
+"""Mend role: starts a mending that diagnoses a symptom (Mend 2 / ADR 0302)."""
 
 import io
 import json
@@ -6,13 +6,12 @@ import os
 import time
 import unittest
 from contextlib import redirect_stderr
-from pathlib import Path
 from unittest.mock import patch
 
-from imprint import tasks
-from imprint.dispatch import dispatched, loop, mending, status, store, symptoms
+from imprint import landing, tasks
+from imprint.dispatch import dispatched, guards, loop, mending, status, store, symptoms
 
-from test_dispatch_loop import LoopCase
+from test_dispatch_loop import LoopCase, _until
 from test_dispatch_symptoms import BoardCase
 
 
@@ -64,10 +63,21 @@ class DueTests(BoardCase):
              patch.object(mending.clients, 'for_task', return_value='claude-code'), \
              patch.object(mending.clients, 'allowed', return_value=['claude-code']):
             self.assertEqual(mending.due('default'), [])
-        # Facts change (new since / id): due again.
-        mending.forget_attempt(symptom['id'])
+        # Same facts with a new since (new symptom id): still not due.
         self.dispatcher._clear_pass_over(('default', self.task))
         later = time.time()
+        self._seed_pass_over(self.task, 'waiting for T-other to reach dev', since=later - 40 * 60)
+        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(mending.clients, 'for_task', return_value='claude-code'), \
+             patch.object(mending.clients, 'allowed', return_value=['claude-code']):
+            self.assertEqual(mending.due('default'), [])
+            same_id_gone = symptoms.compute('default', now=later)
+        self.assertTrue(same_id_gone)
+        self.assertNotEqual(same_id_gone[0]['id'], symptom['id'])
+        # Facts change (different reason): due again.
+        mending.forget_attempt(symptom)
+        self.dispatcher._clear_pass_over(('default', self.task))
         self._seed_pass_over(self.task, 'a different reason', since=later - 40 * 60)
         with patch.object(mending.folders, 'resolve', return_value=self.folder), \
              patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
@@ -199,6 +209,118 @@ class RunTests(LoopCase):
         self.assertIn('## Mending', text)
         self.assertIn('Never edit the repository', text)
         self.assertIn('MEND: diagnosis', text)
+
+    def test_dispatch_lands_while_concurrency_is_full(self):
+        store.set_roles('default', {'mend', 'land'})
+        with patch.object(loop, 'running_runs', return_value=[{}] * max(1, guards.limit('dispatch.concurrency'))), \
+             patch.object(self.dispatcher, 'mend') as mend, \
+             patch.object(self.dispatcher, 'land', return_value=None) as land, \
+             redirect_stderr(io.StringIO()):
+            self.assertIsNone(self.dispatcher.dispatch())
+        mend.assert_not_called()
+        land.assert_called_once()
+
+    def test_not_landed_done_task_is_diagnosed_without_a_claim(self):
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        tasks.claim(self.task, actor=agent)
+        tasks.checkpoint(self.task, 'worked', branch='task/x-work', commit='a' * 40, actor=agent)
+        tasks.move(self.task, 'review', actor=agent)
+        tasks.move(self.task, 'done')
+        since = time.time() - 3 * 3600
+        answer = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since)
+        symptom = {
+            'kind': symptoms.NOT_LANDED, 'id': f'symptom:not_landed:{self.task}:{since:.3f}',
+            'facts': 'Done but not landed for 2+ hours: waiting for a merge.',
+            'since': since, 'task': self.task, 'title': 'Add a done file',
+            'workspace': 'default', 'project': 'shop',
+        }
+        with patch.object(landing, 'refresh', return_value={self.task: answer}), \
+             patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder):
+            run = dispatched.run(self.task, role='mend', symptom=symptom, folder=self.folder)
+        self.assertEqual(run['outcome'], 'mended')
+        self.assertTrue(mending._refs(store.get(run['id'])).get('skip_claim'))
+        self.assertIsNone(tasks.get(self.task).get('holder'))
+        self.assertEqual(tasks.get(self.task)['status'], 'done')
+        self.assertTrue(mending.already_mended(symptom))
+
+    def test_stopped_mending_releases_its_claim(self):
+        symptom = self._symptom()
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), \
+             patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder):
+            run = self.dispatcher.dispatch()
+            self.assertIsNotNone(run)
+            self.assertTrue(_until(lambda: tasks.get(self.task).get('holder')))
+            self.dispatcher.sessions[run['id']].stop('was stopped because the test ended')
+            self.settle()
+        ended = store.get(run['id'])
+        self.assertEqual(ended['outcome'], 'stopped')
+        self.assertIsNone(tasks.get(self.task).get('holder'))
+        self.assertEqual(tasks.get(self.task)['status'], 'ready')
+
+    def test_signed_out_client_is_failed_not_mended(self):
+        symptom = self._symptom()
+        with patch.dict(os.environ, {'FAKE_MODE': 'signed-out'}), \
+             patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder):
+            run = self.dispatcher.dispatch()
+            self.assertIsNotNone(run)
+            self.settle()
+        ended = store.get(run['id'])
+        self.assertEqual(ended['outcome'], 'failed')
+        log = mending.list_log(workspace='default')
+        self.assertTrue(log)
+        self.assertNotIn('Not logged in', log[0]['diagnosis'])
+
+    def test_attempt_survives_claim_clearing_the_pass_over(self):
+        symptom = self._symptom()
+        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder):
+            run = self.dispatcher.dispatch()
+            self.assertIsNotNone(run)
+            self.settle()
+        self.assertEqual(store.get(run['id'])['outcome'], 'mended')
+        # Work would pass the Task over again with a new since; same facts must not remend.
+        self.dispatcher._remember_pass_over(
+            'default', {'id': self.task, 'role': 'work', 'project': 'shop'},
+            'waiting for T-other to reach dev')
+        key = ('default', self.task)
+        role, reason, _, check = self.dispatcher._pass_over_reasons[key]
+        since = time.time() - 40 * 60
+        self.dispatcher._pass_over_reasons[key] = (role, reason, since, check)
+        store.remember_pass_over('default', self.task, role, reason, since, check=check)
+        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder):
+            self.assertIsNone(self.dispatcher.mend())
+        found = symptoms.compute('default')
+        self.assertTrue(found)
+        self.assertNotEqual(found[0]['id'], symptom['id'])
+        self.assertTrue(mending.already_mended(found[0]))
+
+    def test_mended_run_does_not_end_the_failure_streak(self):
+        store.set_roles('default', {'work', 'mend'})
+        now = time.time() + 1
+        store.add({'id': 'f1', 'workspace': 'default', 'task': 'T-a', 'title': 't',
+                   'project': 'shop', 'client': 'claude-code', 'role': 'work',
+                   'started_at': now, 'ended_at': now + 1, 'outcome': 'failed', 'pid': 1})
+        store.add({'id': 'f2', 'workspace': 'default', 'task': 'T-b', 'title': 't',
+                   'project': 'shop', 'client': 'claude-code', 'role': 'work',
+                   'started_at': now + 2, 'ended_at': now + 3, 'outcome': 'failed', 'pid': 2})
+        self.assertEqual(guards.failures_in_a_row(), 2)
+        store.add({'id': 'm1', 'workspace': 'default', 'task': self.task, 'title': 't',
+                   'project': 'shop', 'client': 'claude-code', 'role': 'mend',
+                   'started_at': now + 4, 'ended_at': now + 5, 'outcome': 'mended', 'pid': 3})
+        self.assertEqual(guards.failures_in_a_row(), 2)
+        store.add({'id': 'f3', 'workspace': 'default', 'task': 'T-c', 'title': 't',
+                   'project': 'shop', 'client': 'claude-code', 'role': 'work',
+                   'started_at': now + 6, 'ended_at': now + 7, 'outcome': 'failed', 'pid': 4})
+        self.assertEqual(guards.failures_in_a_row(), 3)
 
 
 class PromptTests(LoopCase):

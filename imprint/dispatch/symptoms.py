@@ -88,6 +88,9 @@ def _pass_overs(workspace: str, *, now: float) -> list[dict]:
         if now - since < threshold:
             continue
         task = entry['task']
+        # A refused mending must never become a pass_over symptom (mend:… is not a Task id).
+        if isinstance(task, str) and task.startswith('mend:'):
+            continue
         try:
             state = tasks.get(task, workspace=workspace)
             title = state['title']

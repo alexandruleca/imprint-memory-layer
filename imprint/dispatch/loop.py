@@ -389,10 +389,10 @@ class Dispatcher:
 
     def dispatch(self) -> dict | None:
         """Start one Dispatched session when there is room and work: a due
-        mending first when Mend is on (ADR 0299), then landing, then Reviews
-        where the Review role is on, then Stale and Ready Tasks where Work is
-        on; only when none of them started, a Backlog refinement where Refine
-        is on (ADRs 0230, 0237)."""
+        mending first when Mend is on (ADR 0302), then landing (not held by the
+        session concurrency gate, ADR 0239), then Reviews where the Review role
+        is on, then Stale and Ready Tasks where Work is on; only when none of
+        them started, a Backlog refinement where Refine is on (ADRs 0230, 0237)."""
         workspaces = store.switched_on_workspaces()
         for workspace in workspaces:
             if store.roles(workspace) & {'work', 'refine'}:
@@ -403,17 +403,21 @@ class Dispatcher:
                           file=sys.stderr, flush=True)
         self.skipped = {}
         self._retain_workspaces(workspaces)
-        if len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held():
-            # Nothing starts, but what the Dispatcher passed over is looked at again (ADR 0299).
-            self._recheck(workspaces)
-            return None
-        # Mend first in the pass: diagnose a due symptom before other roles (Mend 2).
-        mended = self.mend()
-        if mended is not None:
-            return mended
+        room = (len(running_runs()) < max(0, guards.limit('dispatch.concurrency'))
+                and not guards.held())
+        # Mend first among session starts when there is room (Mend 2 / ADR 0302).
+        if room:
+            mended = self.mend()
+            if mended is not None:
+                return mended
+        # Land is not held by the session concurrency/daily gate (ADR 0239); it checks its own.
         landing = self.land()
         if landing and landing['role'] == landing_session.ROLE:
             return landing
+        if not room:
+            # Nothing else starts, but what the Dispatcher passed over is looked at again (ADR 0299).
+            self._recheck(workspaces)
+            return None
         for workspace in workspaces:
             roles = store.roles(workspace)
             if roles & {'work', 'land'}:
@@ -465,13 +469,19 @@ class Dispatcher:
                   file=sys.stderr, flush=True)
             return None
         except dispatched.StartFailed as failed:
-            self._clear_pass_over(key)
             print(f"[imprint] dispatcher {failed}", file=sys.stderr, flush=True)
             # Mend failures do not switch roles off (Mend 3); still end the pass on a failed start.
             return None
-        except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
-            self._remember_pass_over(workspace, {'id': key[1], 'role': mending.ROLE, 'project': state.get('project')},
-                                     str(error))
+        except (PermissionError, ValueError) as error:
+            # Unclaimable or refused: remember so the symptom is not retried every pass; never a pass-over.
+            mending.remember_attempt(symptom, '')
+            print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {error}",
+                  file=sys.stderr, flush=True)
+            return _PASSED
+        except (LookupError, OSError, RuntimeError) as error:
+            # No folder / runtime: try again next pass; never record mend:… as a pass-over (not a Task id).
+            print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {error}",
+                  file=sys.stderr, flush=True)
             return _PASSED
         mending.remember_attempt(symptom, run['id'])
         self.sessions[run['id']] = dispatched.Session({**run, 'watcher': os.getpid()}, proc)
