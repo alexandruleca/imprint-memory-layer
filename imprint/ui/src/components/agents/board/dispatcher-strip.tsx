@@ -264,6 +264,17 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         <p className="text-xs text-amber-700 dark:text-amber-300">Starting nothing now: {data.held}.</p>
       )}
 
+      {roles.includes("work") && (data.paused ?? []).length > 0 && (
+        <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Work paused while reviewed Tasks wait to land">
+          {(data.paused ?? []).map((p) => (
+            <li key={p.project}>
+              {p.message}.{" "}
+              <Link href="/agents/?needs=landing#needs-you" className="underline underline-offset-2">Waiting to land</Link>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {roles.length > 0 && !data.held && data.running.length === 0 && (
         <p className="text-xs text-muted-foreground">
           {data.next.length > 0

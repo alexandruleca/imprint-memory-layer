@@ -3,11 +3,13 @@ title: ADR 0288 — Landing is shown on Done Tasks, and Needs you lists what wai
 description: Done keeps meaning review passed; each Done Task shows whether its work has landed on the project's base, with one reason when it has not, and Needs you gets a Waiting to land group that escalates after a day onto the orb and tray.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-01
 - Amends:
   - [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) — what waits: a Done Task whose work has not landed is a reason of its own (Waiting to land), with age and escalation onto the orb and tray after a day
   - [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) — the list's reasons: Waiting to land is a filterable kind; escalated entries sort ahead of ordinary ones
+- Amended by:
+  - [ADR 0289](0289-work-starts-no-new-task-in-a-project-while-its-reviewed-tasks-wait-to-land.md) — not-landed Done counts also gate Work starting new Ready Tasks in that project
 - Related: [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md) and [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) (a Done Task can wait for the person to merge), [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) (`landed` check), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy)
 
 ## Context

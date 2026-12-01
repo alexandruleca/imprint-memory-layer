@@ -76,7 +76,13 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     of a Feature the person lets it work (ADR 0258), open to one of the
     clients allowed where its project lives
     (``choices`` instead, when given), as the workspace's autonomy allows,
-    and not a follow-up of a follow-up waiting for the person (ADR 0259)."""
+    and not a follow-up of a follow-up waiting for the person (ADR 0259).
+
+    When a project has ``dispatch.unlanded_limit`` or more Done Tasks that
+    have not landed, Work skips new Ready Tasks there (ADR 0289); Stale
+    takeovers and landing rework (a Task that was Done and came back) still
+    run, as do Reviews, Deploy, Shepherd and other projects."""
+    from .. import landing
     device = tasks.device_name()
     known: dict = {}
     found, seen = [], set()
@@ -93,9 +99,12 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     found.sort(key=lambda state: (not state['stale'], board_order(state)))
     generations = tasks.generations(workspace)
     busy = _under_way(workspace)
+    gated = {entry['project']: entry for entry in landing.paused(workspace)}
     chosen = []
     for state in found:
         if state['id'] in busy:
+            continue
+        if landing.work_gated(state, workspace, paused_projects=gated):
             continue
         here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
         client = clients.for_task(state, here, device, workspace=workspace, place=place)

@@ -7,7 +7,7 @@ agents get no tool for it.
 
 from __future__ import annotations
 
-from .. import tasks
+from .. import landing, tasks
 from ..device import current
 from . import clients, folders, git, guards, loop, setup, store, worktrees
 
@@ -107,6 +107,8 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         'skipped': skipped,
         # Reviewed Tasks Deploy or the Shepherd leaves until their Blockers land (ADR 0282).
         'waiting': waiting,
+        # Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289).
+        'paused': (landing.paused(workspace) if 'work' in roles else []),
         'devices': [{**d, 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)
                     if d['on'] and d['device'] != here],
         # Whether this device keeps to itself, and the paired devices that do (ADR 0272).
