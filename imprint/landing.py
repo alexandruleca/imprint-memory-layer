@@ -1,0 +1,597 @@
+"""Whether a Done Task's work has landed, and why not (ADR 0288).
+
+A computed, per-device cache: never Board events. Each device refreshes the
+projects it has a folder for at most every few minutes; a project only
+another device has shows that device's last synced answer, or "unknown here".
+Needs you lists every not-landed Done Task under Waiting to land; entries
+older than a day escalate onto the orb and tray count.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+
+from . import config, tasks
+from .dispatch import deploy, folders, guards, git, pr_landing, store
+from .tasks import actors
+from .tasks.store import _reading, _writing
+
+# How long a fresh answer is kept before git is asked again.
+TTL_SEC = 180
+# After this age a not-landed Done Task counts on the orb and tray.
+ESCALATE_AFTER = 24 * 3600
+
+LANDED = 'landed'
+WAITING_DEPLOY = 'waiting_for_deploy'
+WAITING_MERGE = 'waiting_for_your_merge'
+CONFLICTS = 'conflicts_with_the_base'
+STACKED = 'stacked'
+NOT_PUSHED = 'not_pushed'
+BASE_CI_RED = 'base_ci_red'
+NO_FOLDER = 'no_folder_or_remote'
+UNKNOWN = 'unknown_here'
+
+REASON_LABELS = {
+    WAITING_DEPLOY: 'waiting for Land',
+    WAITING_MERGE: 'waiting for your merge',
+    CONFLICTS: 'conflicts with the base',
+    STACKED: 'stacked on another Task\'s branch',
+    NOT_PUSHED: 'not pushed',
+    BASE_CI_RED: 'base CI red',
+    NO_FOLDER: 'no folder or remote',
+    UNKNOWN: 'unknown here',
+}
+
+ACTIONS = {
+    WAITING_DEPLOY: 'Deploy will merge it when it next runs.',
+    WAITING_MERGE: 'Merge it yourself into its base.',
+    CONFLICTS: 'Merge the base into the Task branch, resolve the conflicts, and move it to Review again.',
+    STACKED: 'Rebase the Task branch onto its base so it carries only this Task\'s commits.',
+    NOT_PUSHED: 'Push the Task branch so others and Deploy can see it.',
+    BASE_CI_RED: 'Wait for the base\'s CI to go green, then Deploy can merge.',
+    NO_FOLDER: 'Open the project on a device that has its folder, or give the base an upstream.',
+    UNKNOWN: 'Another device that has this project\'s folder will say whether it has landed.',
+}
+
+SETTING = 'landing:'
+_LINK = re.compile(r'https?://[^\s)>\]]+')
+_cache: dict[str, dict] = {}  # workspace -> {'at': float, 'by_id': {task_id: answer}}
+
+
+def reset() -> None:
+    """Forget cached answers (tests)."""
+    _cache.clear()
+
+
+def label(reason: str | None) -> str:
+    """Human form of a reason, or 'landed'."""
+    if not reason:
+        return LANDED
+    return REASON_LABELS.get(reason, reason.replace('_', ' '))
+
+
+def shown(answer: dict | None) -> str:
+    """Board / get text: ``landed`` or ``not landed: <reason>``."""
+    if not answer:
+        return ''
+    if answer.get('landed'):
+        return LANDED
+    return f"not landed: {label(answer.get('reason'))}"
+
+
+def _answer(*, landed: bool, reason: str | None = None, action: str | None = None,
+            links: list | None = None, since: float | None = None, device: str | None = None,
+            computed_at: float | None = None, unknown: bool = False) -> dict:
+    now = computed_at if computed_at is not None else time.time()
+    age = max(0.0, now - since) if since else 0.0
+    return {
+        'landed': bool(landed),
+        'reason': None if landed else reason,
+        'action': None if landed else (action or (ACTIONS.get(reason or '') if reason else None)),
+        'links': list(links or []) if not landed else [],
+        'since': since,
+        'age': age,
+        'escalated': (not landed) and age >= ESCALATE_AFTER,
+        'unknown': bool(unknown),
+        'device': device or actors._device() or tasks.device_name(),  # noqa: SLF001
+        'computed_at': now,
+        'label': shown({'landed': landed, 'reason': reason}),
+    }
+
+
+def _setting_key(task_id: str) -> str:
+    return f'{SETTING}{task_id}'
+
+
+def _read_setting(task_id: str, workspace: str) -> dict | None:
+    """A peer's (or this device's) last synced answer for ``task_id``."""
+    with _reading(workspace) as conn:
+        if conn is None:
+            return None
+        row = conn.execute('SELECT value, updated_at FROM settings WHERE key = ?',
+                           (_setting_key(task_id),)).fetchone()
+    if not row:
+        return None
+    try:
+        value = json.loads(row['value'])
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(value, dict):
+        return None
+    return _answer(
+        landed=bool(value.get('landed')),
+        reason=value.get('reason'),
+        action=value.get('action'),
+        links=value.get('links') or [],
+        since=value.get('since'),
+        device=value.get('device'),
+        computed_at=float(row['updated_at']),
+        unknown=bool(value.get('unknown')),
+    )
+
+
+def _write_setting(task_id: str, answer: dict, workspace: str) -> None:
+    """Persist so paired devices without the folder can show the answer."""
+    payload = {
+        'landed': answer['landed'],
+        'reason': answer.get('reason'),
+        'action': answer.get('action'),
+        'links': answer.get('links') or [],
+        'since': answer.get('since'),
+        'device': answer.get('device'),
+        'unknown': answer.get('unknown'),
+    }
+    value = json.dumps(payload, separators=(',', ':'))
+    at = float(answer.get('computed_at') or time.time())
+    with _writing(workspace) as conn:
+        conn.execute(
+            'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
+            'ON CONFLICT (key) DO UPDATE SET value = excluded.value, '
+            'updated_at = MAX(excluded.updated_at, updated_at + 0.001)',
+            (_setting_key(task_id), value, at),
+        )
+
+
+def setting_ok(key: str, value) -> bool:
+    """Whether a synced setting is a landing answer this device takes."""
+    if not key.startswith(SETTING) or len(key) > len(SETTING) + 32:
+        return False
+    if not isinstance(value, str) or len(value) > 4096:
+        return False
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return False
+    return isinstance(parsed, dict) and isinstance(parsed.get('landed'), bool)
+
+
+def _links_from_text(text: str) -> list[dict]:
+    found = []
+    for url in dict.fromkeys(_LINK.findall(text or '')):
+        found.append({'label': 'Pull request' if '/pull/' in url else 'Compare and merge', 'url': url})
+        if len(found) >= 3:
+            break
+    return found
+
+
+def _merge_links(folder: dict, remote: str | None, base: str, branch: str | None) -> list[dict]:
+    from .dispatch import prs
+    url = ''
+    if remote:
+        code, out, _ = git.result(folder['path'], 'remote', 'get-url', remote)
+        url = out.strip() if code == 0 else ''
+    pr = prs.pull_request(url, branch) if url and branch else None
+    link = (pr or {}).get('url') or (prs.compare_url(url, base, branch) if url and branch else None)
+    if not link:
+        return []
+    return [{'label': 'Pull request' if '/pull/' in link else 'Compare and merge', 'url': link}]
+
+
+def _refusal_note(state: dict) -> dict | None:
+    """The latest Deploy / Shepherd refusal note on a Done Task, or Deploy's
+    note about the Task's pull request (ADR 0290), if any, with no later
+    Deployed note (ADR 0270 / 0274)."""
+    refusals = (deploy.DEFAULT_REFUSED, deploy.PR_ONLY_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE,
+                deploy.BASE_GONE, deploy.FAILED, *pr_landing.MARKERS)
+    note = None
+    for comment in state.get('comments') or []:
+        if (comment.get('by') or {}).get('kind') != 'system':
+            continue
+        text = comment.get('text') or ''
+        if any(marker in text for marker in refusals):
+            note = comment
+        elif text.startswith('Deployed '):
+            note = None
+    return note
+
+
+def _pull_request_answer(note: dict, since: float) -> dict:
+    """A Done Task waiting on the pull request Deploy opened for it, closed
+    unmerged, or that Deploy could not open for its stacked commits (ADR
+    0290). The note says it all, with the pull request's link."""
+    text = note['text']
+    if pr_landing.CONFLICTS in text:
+        reason = CONFLICTS
+    elif pr_landing.UNNAMED in text:
+        reason = STACKED
+    else:  # it waits for the person's merge on GitHub, or was closed without merging
+        reason = WAITING_MERGE
+    return _answer(landed=False, reason=reason, since=note.get('at') or since, action=text,
+                   links=_links_from_text(text))
+
+
+def _deploy_may_push(folder: dict, base: str, workspace: str) -> bool:
+    """Whether this device's Deploy role is on and may push to ``base``."""
+    if 'land' not in store.roles(workspace) or store.pr_only(workspace):
+        return False
+    remote = guards.remote_of(folder, base)
+    if not remote:
+        return False
+    default = git.default_branch(folder['path'], remote, network=False)
+    return deploy._allowed(base, default)  # noqa: SLF001 — same rule Deploy uses
+
+
+def _conflicts(path: str, base: str, work: str) -> bool:
+    """Whether merging ``work`` into ``base`` without favouring either side conflicts."""
+    code, out, err = git.result(path, 'merge-tree', '--write-tree', base, work)
+    if code == 0:
+        return False
+    text = f'{out}\n{err}'
+    return 'CONFLICT' in text or code != 0
+
+
+def _not_pushed(path: str, commit: str | None, branch: str | None, last: dict) -> bool:
+    if last.get('pushed') is False:
+        return True
+    if last.get('pushed') is True:
+        return False
+    if not commit or not branch:
+        return False
+    # Any remote-tracking tip of this branch that holds the commit counts as pushed.
+    code, out, _ = git.result(path, 'for-each-ref', '--format=%(objectname)',
+                              f'refs/remotes/*/{branch}')
+    if code != 0 or not out:
+        # No remote-tracking ref for the branch: treat as not pushed when remotes exist.
+        remotes = git.result(path, 'remote')[1]
+        return bool(remotes.strip())
+    tips = out.splitlines()
+    return not any(git.is_ancestor(path, commit, tip) for tip in tips if tip)
+
+
+def _stacked(state: dict, workspace: str, last: dict) -> list[str]:
+    """Tasks this branch still carries: Landing 4's checkpoint flags, else a
+    recorded base that is itself a Task branch (ADR 0268)."""
+    stacked = [t for t in (last.get('stacked_on') or []) if isinstance(t, str)]
+    if stacked:
+        return stacked
+    recorded = guards.recorded_base(state['id'], workspace)
+    if guards.is_task_branch(recorded):
+        short = recorded[len(guards.TASK_BRANCH):].split('-', 1)[0]
+        return [f'T-{short}' if short and not short.startswith('T-') else recorded]
+    return []
+
+
+def _since(state: dict) -> float:
+    """When the Task reached Done (or last moved), for age and escalation."""
+    return float(state.get('status_at') or state.get('ended_at') or state.get('updated_at') or state.get('created_at') or 0)
+
+
+def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
+    """Compute landing for one Done Task. ``memo`` shares folder/base lookups."""
+    since = _since(state)
+    if state.get('kind') == 'feature':
+        return _answer(landed=True, since=since)  # a Feature follows its Tasks; no branch of its own
+    last = state.get('last_checkpoint') or {}
+    handoff = memo.setdefault('handoffs', {}).get(state['id'])
+    if handoff is None:
+        handoff = tasks.handoff(state['id'], workspace=workspace)
+        memo.setdefault('handoffs', {})[state['id']] = handoff
+    branch = handoff.get('branch') or last.get('branch')
+    commit = handoff.get('commit') or last.get('commit')
+    project = state.get('project') or ''
+    # Same key as guards.unlanded_blockers so a Needs-you read that also
+    # checks Blockers resolves each project folder once (ADR 0288 / T-9chy8).
+    folder = guards._once(memo, ('folder', project, workspace),  # noqa: SLF001
+                          lambda: folders.resolve(project, workspace))
+    if not folder.get('ok'):
+        peer = _read_setting(state['id'], workspace)
+        here = actors._device() or tasks.device_name()  # noqa: SLF001
+        if peer and peer.get('device') and peer.get('device') != here and not peer.get('unknown'):
+            return {**peer, 'label': shown(peer)}
+        if peer and not peer.get('unknown'):
+            return peer
+        return _answer(landed=False, reason=UNKNOWN, since=since, unknown=True)
+
+    path = folder['path']
+    try:
+        listing = guards._listing(memo, path)  # noqa: SLF001
+        base = guards.recorded_base(state['id'], workspace) or guards.project_base(
+            folder, workspace, network=False, listing=listing)
+    except (ValueError, git.GitError):
+        return _answer(landed=False, reason=NO_FOLDER, since=since)
+
+    into = base
+    if guards.is_task_branch(base):
+        try:
+            into = guards.project_base(folder, workspace, network=False, listing=listing)
+        except (ValueError, git.GitError):
+            into = base
+    remote = guards.remote_of(folder, into)
+    if not remote and not guards.is_task_branch(into):
+        # No upstream to land into on this device.
+        return _answer(landed=False, reason=NO_FOLDER, since=since)
+
+    work = guards.work_commit(path, commit, branch, remote=remote, fetch=False)
+    if not work and not state.get('landing_commit'):
+        # Missing tip: treat as not pushed when a branch was named, else no folder/remote.
+        if branch or commit:
+            return _answer(landed=False, reason=NOT_PUSHED, since=since,
+                           action=ACTIONS[NOT_PUSHED])
+        return _answer(landed=False, reason=NO_FOLDER, since=since)
+
+    tip_key = (path, into, remote)
+    tip = memo.setdefault('tips', {}).get(tip_key)
+    if tip is None:
+        target = f'refs/remotes/{remote}/{into}' if remote else f'refs/heads/{into}'
+        tip = git.tip_of(path, target) or git.tip_of(path, f'refs/heads/{into}') or into
+        memo['tips'][tip_key] = tip
+
+    url = ''
+    if remote:
+        code, out, _ = git.result(path, 'remote', 'get-url', remote)
+        url = out.strip() if code == 0 else ''
+
+    if guards.recorded_landing(path, state, commit, tip) or (
+            work and guards.landed(path, state, work, tip, branch=branch, remote_url=url or None)):
+        return _answer(landed=True, since=since)
+
+    note = _refusal_note(state)
+    if note and any(marker in note['text'] for marker in pr_landing.MARKERS):
+        # Its pull request's own branch settles what the checks below ask of the Task branch (ADR 0290).
+        return _pull_request_answer(note, since)
+
+    # Not landed: exactly one reason, most blocking first.
+    if not work or _not_pushed(path, work, branch, last):
+        return _answer(landed=False, reason=NOT_PUSHED, since=since)
+
+    stacked_on = _stacked(state, workspace, last)
+    if stacked_on:
+        named = ', '.join(stacked_on)
+        return _answer(landed=False, reason=STACKED, since=since,
+                       action=f"Stacked on {named}: rebase onto the base so only this Task's commits land.")
+
+    try:
+        if _conflicts(path, tip, work):
+            return _answer(landed=False, reason=CONFLICTS, since=since)
+    except git.GitError:
+        pass
+
+    # base CI red: reserved until T-8qh61 lands a check.
+    links = _merge_links(folder, remote, into, branch)
+    if note:
+        text = note['text']
+        links = _links_from_text(text) or links
+        if deploy.FAILED in text or 'conflicts with' in text:
+            action = 'Reviewed and ready to merge, but Imprint ' + text.replace(
+                'The Dispatcher on this device ', '', 1)
+            return _answer(landed=False, reason=CONFLICTS if 'conflicts with' in text else WAITING_MERGE,
+                           since=note.get('at') or since, action=action, links=links)
+        action = 'Reviewed and ready to merge, but Imprint ' + text.replace(
+            'The Dispatcher on this device ', '', 1)
+        return _answer(landed=False, reason=WAITING_MERGE, since=note.get('at') or since,
+                       action=action, links=links)
+
+    if _deploy_may_push(folder, into, workspace) and not guards.is_task_branch(base):
+        return _answer(landed=False, reason=WAITING_DEPLOY, since=since, links=links)
+
+    action = ACTIONS[WAITING_MERGE]
+    if links:
+        action = f"{action} {links[0]['label']}: {links[0]['url']}"
+    return _answer(landed=False, reason=WAITING_MERGE, since=since, action=action, links=links)
+
+
+def refresh(workspace: str | None = None, *, force: bool = False,
+            memo: dict | None = None) -> dict[str, dict]:
+    """Recompute landing for every Done Task of ``workspace`` when the cache
+    is stale (or ``force``). Returns the by-id map.
+
+    ``memo``: optional shared answers for this read (folder, branch listing),
+    so a Needs-you pass that also checks Blockers asks git each question once.
+    """
+    active = workspace or config.get_active_workspace()
+    done = [s for s in tasks.listing(status='done', workspace=active) if s.get('kind') != 'feature']
+    done_ids = {s['id'] for s in done}
+    deploy_on = 'land' in store.roles(active) and not store.pr_only(active)
+    held = _cache.get(active)
+    now = time.time()
+    # Warm cache only when it still covers every current Done Task and Deploy
+    # has not flipped (a new review pass or role change must not wait for TTL).
+    if (held and not force and now - held['at'] < TTL_SEC
+            and held.get('deploy_on') == deploy_on
+            and done_ids <= set(held['by_id'])):
+        return {task_id: held['by_id'][task_id] for task_id in done_ids}
+    shared = {} if memo is None else memo
+    by_id: dict[str, dict] = {}
+    for state in done:
+        try:
+            answer = _compute_one(state, active, memo=shared)
+        except Exception as error:  # a broken repo must not empty the Board
+            print(f'[imprint] landing could not check {state["id"]}: {error}', flush=True)
+            answer = _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
+        by_id[state['id']] = answer
+        try:
+            _write_setting(state['id'], answer, active)
+        except Exception:
+            pass
+    _cache[active] = {'at': now, 'by_id': by_id, 'deploy_on': deploy_on}
+    return by_id
+
+
+def _served(answer: dict) -> dict:
+    """Age and escalated at serve time so the 24h boundary does not wait for TTL."""
+    out = dict(answer)
+    since = out.get('since')
+    age = max(0.0, time.time() - since) if since else 0.0
+    out['age'] = age
+    out['escalated'] = (not out.get('landed')) and age >= ESCALATE_AFTER
+    return out
+
+
+def of(state: dict, workspace: str | None = None, *, refresh_cache: bool = False) -> dict | None:
+    """Landing for one Task: None when it is not Done. Uses the cache; pass
+    ``refresh_cache`` to recompute first."""
+    if state.get('status') != 'done' or state.get('kind') == 'feature':
+        return None
+    active = workspace or config.get_active_workspace()
+    by_id = refresh(active, force=refresh_cache)
+    found = by_id.get(state['id'])
+    if found is not None:
+        return _served(found)
+    # Done after the last refresh, or a peer-only answer.
+    peer = _read_setting(state['id'], active)
+    if peer:
+        return _served(peer)
+    return _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
+
+
+def attach(states: list[dict], workspace: str | None = None) -> list[dict]:
+    """Add a ``landing`` field to Done Tasks from the cache (no git on a warm
+    cache), so the Board stays fast.
+
+    Goes through ``refresh`` so Done-set growth and Deploy-role flips invalidate
+    immediately; a warm cache that still covers every Done Task early-returns.
+    """
+    active = workspace or config.get_active_workspace()
+    by_id = refresh(active)
+    for state in states:
+        if state.get('status') == 'done' and state.get('kind') != 'feature':
+            answer = by_id.get(state['id']) or _read_setting(state['id'], active)
+            if answer:
+                answer = _served(answer)
+                state['landing'] = {
+                    'landed': answer['landed'],
+                    'reason': answer.get('reason'),
+                    'label': answer.get('label') or shown(answer),
+                    'action': answer.get('action'),
+                    'links': answer.get('links') or [],
+                    'since': answer.get('since'),
+                    'escalated': answer.get('escalated'),
+                    'unknown': answer.get('unknown'),
+                }
+    return states
+
+
+def _short_reason(text: str, limit: int = 240) -> str:
+    text = ' '.join((text or '').split())
+    return text if len(text) <= limit else text[:limit - 1] + '…'
+
+
+def rows(workspace: str, *, memo: dict | None = None) -> list[dict]:
+    """Needs-you rows for not-landed Done Tasks (kind ``landing``). Escalated
+    ones (>24 h) sort first; the orb counts only those.
+
+    ``memo``: optional shared git answers with the rest of the Needs-you read.
+    """
+    by_id = refresh(workspace, memo=memo)
+    found = []
+    for state in tasks.listing(status='done', workspace=workspace):
+        if state.get('kind') == 'feature':
+            continue
+        answer = by_id.get(state['id'])
+        if not answer or answer.get('landed'):
+            continue
+        answer = _served(answer)
+        reason = answer.get('reason') or UNKNOWN
+        text = f"Waiting to land: {label(reason)}. {answer.get('action') or ACTIONS.get(reason, '')}".strip()
+        since = answer.get('since') or _since(state)
+        # Version by reason so a dismissal returns when the reason changes.
+        key = f"landing:{state['id']}:{reason}:{since:.3f}"
+        row = {
+            'kind': 'landing', 'id': key, 'task': state['id'], 'title': state['title'],
+            'reason': _short_reason(text), 'since': since, 'workspace': workspace,
+            'project': state.get('project'), 'links': list(answer.get('links') or []),
+            'escalated': bool(answer.get('escalated')), 'landing': answer,
+        }
+        found.append(row)
+    # Escalated first, then newest among each group.
+    found.sort(key=lambda r: (0 if r.get('escalated') else 1, -(r['since'] or 0)))
+    return found
+
+
+def unlanded_limit() -> int:
+    """``dispatch.unlanded_limit``: how many not-landed Done Tasks per project
+    pause new Work, or 0 when the gate is off (ADR 0289)."""
+    from .dispatch import guards
+    return max(0, guards.limit('dispatch.unlanded_limit'))
+
+
+def unlanded_counts(workspace: str | None = None) -> dict[str, dict]:
+    """Per-project count of Done Tasks that have not landed, with the oldest
+    wait. Values are ``{count, since}`` keyed by project name."""
+    active = workspace or config.get_active_workspace()
+    by_id = refresh(active)
+    found: dict[str, dict] = {}
+    for state in tasks.listing(status='done', workspace=active):
+        if state.get('kind') == 'feature':
+            continue
+        answer = by_id.get(state['id'])
+        if not answer or answer.get('landed'):
+            continue
+        answer = _served(answer)
+        project = state.get('project') or ''
+        since = answer.get('since') or _since(state) or 0.0
+        held = found.get(project)
+        if held is None:
+            found[project] = {'count': 1, 'since': since}
+        else:
+            held['count'] += 1
+            if since and (not held['since'] or since < held['since']):
+                held['since'] = since
+    return found
+
+
+def paused(workspace: str | None = None) -> list[dict]:
+    """Projects where Work starts no new Ready Task because too many reviewed
+    Tasks wait to land: ``[{project, count, since, message}]`` (ADR 0289)."""
+    limit = unlanded_limit()
+    if limit <= 0:
+        return []
+    found = []
+    for project, held in sorted(unlanded_counts(workspace).items()):
+        count = held['count']
+        if count < limit:
+            continue
+        found.append({
+            'project': project,
+            'count': count,
+            'since': held.get('since'),
+            'message': f'Work paused in {project}: {count} reviewed Tasks wait to land',
+        })
+    return found
+
+
+def is_landing_rework(task: str | dict, workspace: str | None = None) -> bool:
+    """Whether a Ready Task was previously Done (sent back for conflicts or
+    other landing fixes), so Work may still start it while its project is
+    gated (ADR 0289)."""
+    task_id = task if isinstance(task, str) else task['id']
+    active = workspace or config.get_active_workspace()
+    return any(event['kind'] == 'moved' and event['data'].get('status') == 'done'
+               for event in tasks.history(task_id, workspace=active))
+
+
+def work_gated(state: dict, workspace: str | None = None,
+               paused_projects: dict[str, dict] | None = None) -> bool:
+    """Whether Work must not start this Ready Task because its project is
+    over ``dispatch.unlanded_limit``. Stale takeovers and landing rework are
+    never gated; Reviews, Deploy, Shepherd and Refine never call this."""
+    if state.get('stale') or state.get('status') != 'ready':
+        return False
+    held = paused_projects if paused_projects is not None else {
+        entry['project']: entry for entry in paused(workspace)
+    }
+    if state.get('project') not in held:
+        return False
+    return not is_landing_rework(state, workspace)

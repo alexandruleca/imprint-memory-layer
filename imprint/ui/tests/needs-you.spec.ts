@@ -144,6 +144,36 @@ test('Ready for pickup hands an entry\'s Task back to agents, and only where it 
   await expect(list.locator('li[data-entry="T-else1"]').getByRole('button', { name: /Ready for pickup/ })).toHaveCount(0);
 });
 
+test('a reviewed task waiting to be merged links to where the person merges it (ADR 0270)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockNeedsYou(page, [{ ...row({ kind: 'merge', id: 'merge:T-mrg01:abc', task: 'T-mrg01', title: 'Billing page',
+    reason: "Reviewed and ready to merge, but Imprint will not deploy it: its base is the remote's default branch." }),
+    links: [{ label: 'Pull request', url: 'https://github.com/alex/shop/pull/7' }] } as Row]);
+  await page.goto('/agents/#needs-you');
+  const entry = page.getByRole('list', { name: 'What needs you' }).locator('li[data-entry="T-mrg01"]');
+  await expect(entry.getByRole('link', { name: 'Pull request' })).toHaveAttribute('href', 'https://github.com/alex/shop/pull/7');
+  await expect(entry).toContainText('Reviewed and ready to merge');
+  await expect(entry.getByRole('button', { name: /Ready for pickup/ })).toHaveCount(0);  // nothing to hand back
+});
+
+test('Waiting to land lists a Done Task with its reason and link (ADR 0288)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockNeedsYou(page, [{ ...row({ kind: 'landing', id: 'landing:T-land1:waiting_for_your_merge:1', task: 'T-land1',
+    title: 'Ship the checkout', reason: 'Waiting to land: waiting for your merge. Merge it yourself into its base.',
+    since: now - 90_000 }),
+    links: [{ label: 'Pull request', url: 'https://github.com/alex/shop/pull/84' }], escalated: true } as Row]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/agents/#needs-you');
+  const entry = page.getByRole('list', { name: 'What needs you' }).locator('li[data-entry="T-land1"]');
+  await expect(entry).toContainText('Waiting to land');
+  await expect(entry.getByRole('link', { name: 'Pull request' })).toHaveAttribute('href', 'https://github.com/alex/shop/pull/84');
+  await expect(page.getByRole('group', { name: 'Reason' }).getByRole('button', { name: /Waiting to land/ })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(entry).toBeVisible();
+  await expect(page.locator('body')).not.toHaveCSS('overflow-x', 'scroll');
+});
+
 test('a refused pickup keeps the entry and says why', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockNeedsYou(page);
@@ -173,10 +203,69 @@ test('the Board shows five one-line entries and its See all opens the tab', asyn
   await expect(page.locator('[data-tour="home-needs-you"]').getByRole('list', { name: 'What needs you' })).toHaveCount(0);
 });
 
+test('a list that cannot be read says why on Home and the tab, and Retry reads it again', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockNeedsYou(page);
+  let failing = true;
+  await page.route('**/api/tasks/needs-you', route => failing
+    ? route.fulfill({ status: 500, json: { error: 'The Board could not be read' } })
+    : route.fulfill({ json: { workspace: 'default', rows: rows() } }));
+  await page.goto('/');
+  const card = page.locator('[data-tour="home-needs-you"]');
+  await expect(card.getByRole('alert')).toContainText('Needs you could not be loaded. The Board could not be read');
+  await page.goto('/agents/#needs-you');
+  const alert = page.getByRole('alert').filter({ hasText: 'Needs you could not be loaded.' });
+  await expect(alert).toContainText('The Board could not be read');
+  failing = false;
+  await alert.getByRole('button', { name: 'Retry' }).click();
+  await expect(page.getByRole('list', { name: 'What needs you' }).locator(':scope > li')).toHaveCount(10);
+  await expect(alert).toHaveCount(0);
+});
+
 test('the simple dashboard lists the Needs-you tab too', async ({ page }) => {
   await base(page, { mode: 'simple', tutorials: false });
   await mockNeedsYou(page, []);
   await page.goto('/agents/#needs-you');
   await expect(page.getByRole('tab', { name: /Needs you/ })).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('Nothing waits for you.')).toBeVisible();
+});
+
+test('a Question is answered in its entry: an option, or the person\'s own words (ADR 0256)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const question = { id: 'q1', text: 'Which tax table applies?', options: ['2025', '2026'], recommendation: 1,
+    category: 'decision', assumed: null, assumed_at: null, until: now + 11 * 3600 };
+  const security = { ...question, id: 'q2', text: 'May I rotate the API key?', options: ['Rotate it', 'Leave it'],
+    recommendation: 0, category: 'security', until: null };
+  const assumed = { ...question, id: 'q3', text: 'Round to cents?', options: ['Yes', 'No'], recommendation: 0,
+    assumed: 'Yes', assumed_at: now - 600, until: null };
+  await mockNeedsYou(page, [
+    { ...row({ kind: 'question', id: 'question:T-q1:q1', task: 'T-q1', title: 'Fix the tax table', reason: 'anvil (codex) asks: Which tax table applies?' }), question } as Row,
+    { ...row({ kind: 'question', id: 'question:T-q2:q2', task: 'T-q2', title: 'Rotate keys', reason: 'anvil asks: May I rotate the API key?' }), question: security } as Row,
+    { ...row({ kind: 'question', id: 'assumed:T-q3:q3', task: 'T-q3', title: 'Round totals', reason: 'Imprint assumed "Yes"' }), question: assumed } as Row,
+  ]);
+  const answers: { task: string; body: Record<string, unknown> }[] = [];
+  await page.route('**/api/tasks/*/answer', route => {
+    const task = new URL(route.request().url()).pathname.split('/')[3];
+    answers.push({ task, body: JSON.parse(route.request().postData() ?? '{}') });
+    return route.fulfill({ json: { task: { id: task, status: 'ready' }, reopened: task === 'T-q3', follow_up: null } });
+  });
+  await page.goto('/agents/#needs-you');
+  const list = page.getByRole('list', { name: 'What needs you' });
+  const first = list.locator('li[data-entry="T-q1"]');
+  await expect(first.getByText('Without your answer, the recommendation is assumed in 10 h')).toBeVisible();
+  await first.getByRole('button', { name: '2026 (recommended)' }).click();
+  await expect(first.getByTestId('question-answered')).toBeVisible();
+  expect(answers[0]).toEqual({ task: 'T-q1', body: { option: 2, question: 'q1', workspace: 'default' } });
+
+  const second = list.locator('li[data-entry="T-q2"]');
+  await expect(second.getByText('Security: it waits for your answer.')).toBeVisible();
+  await second.getByRole('textbox', { name: 'Your own answer to: May I rotate the API key?' }).fill('Ask me tomorrow');
+  await second.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect(second.getByTestId('question-answered')).toBeVisible();
+  expect(answers[1].body).toEqual({ text: 'Ask me tomorrow', question: 'q2', workspace: 'default' });
+
+  const third = list.locator('li[data-entry="T-q3"]');
+  await expect(third.getByText(/Imprint assumed\s*Yes/)).toBeVisible();
+  await third.getByRole('button', { name: 'No', exact: true }).click();
+  await expect(page.getByText('The work followed a different assumption, so it goes back to Ready.')).toBeVisible();
 });

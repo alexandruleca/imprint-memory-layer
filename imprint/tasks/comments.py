@@ -35,8 +35,8 @@ def _addresses(values, text: str) -> list[str]:
     return found[:ASSIGNEES]
 
 
-DISPATCH_OUTCOMES = ('passed', 'returned', 'failed', 'stopped', 'deployed', 'conflict')
-DISPATCH_ROLES = ('work', 'review', 'refine', 'deploy')
+DISPATCH_OUTCOMES = ('passed', 'returned', 'failed', 'stopped', 'deployed', 'conflict', 'handed-back', 'kept', 'prepared')
+DISPATCH_ROLES = ('work', 'review', 'refine', 'land', 'deploy', 'shepherd', 'landing')
 
 
 def comment(task: str, text: str, *, to=(), actor: dict | None = None, workspace: str | None = None,
@@ -45,7 +45,8 @@ def comment(task: str, text: str, *, to=(), actor: dict | None = None, workspace
     addresses too. ``dispatch`` tags Imprint's own note at the end of a
     Dispatched run: ``{'run', 'role', 'outcome', 'started'}``, and
     ``'counted': False`` for a failure outside the Task (ADR 0255), which
-    every paired device counts (ADR 0234); only Imprint itself may tag a note."""
+    every paired device counts (ADR 0234). A Land deployment can carry its
+    reviewed and landed commit IDs (ADR 0292). Only Imprint may tag a note."""
     text = _redacted([_text(text, 'comment', TEXT_CHARS, required=True)])[0]
     data = {'text': text, 'to': _addresses(to, text)}
     if dispatch is not None:
@@ -84,12 +85,20 @@ def _dispatch_tag(tag: dict, actor: dict | None) -> dict:
     if not isinstance(tag, dict) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', str(tag.get('run') or '')) \
             or tag.get('role') not in DISPATCH_ROLES or tag.get('outcome') not in DISPATCH_OUTCOMES \
             or not isinstance(tag.get('started'), bool):
-        raise ValueError('a dispatch tag is {"run", "role", "outcome", "started"}, and "counted": false at most')
+        raise ValueError('a dispatch tag requires run, role, outcome and started, with counted false when supplied')
     if 'counted' in tag and tag['counted'] is not False:
-        raise ValueError('a dispatch tag is {"run", "role", "outcome", "started"}, and "counted": false at most')
+        raise ValueError('a dispatch tag requires run, role, outcome and started, with counted false when supplied')
     kept = {key: tag[key] for key in ('run', 'role', 'outcome', 'started')}
     if tag.get('counted') is False:
         kept['counted'] = False
+    if 'landing' in tag:
+        evidence = tag['landing']
+        if (tag['role'] != 'land' or tag['outcome'] != 'deployed' or not isinstance(evidence, dict)
+                or set(evidence) != {'reviewed', 'commit'} or any(
+                    not isinstance(oid, str) or not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', oid)
+                    for oid in evidence.values())):
+            raise ValueError('landing evidence requires reviewed and landed Git object IDs on a Land deployment')
+        kept['landing'] = evidence
     return kept
 
 

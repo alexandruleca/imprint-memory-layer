@@ -51,6 +51,9 @@ def main(argv=None):
     parser.add_argument('--mounts', default='')
     # Claude Code's conversation id, when the client sets one (ADR 0210).
     parser.add_argument('--client-session', default='')
+    # The launcher's own process in the distribution, whose ancestors hold
+    # the client's command line (Cursor's flags, ADR 0277).
+    parser.add_argument('--client-pid', default='')
     parser.add_argument('action', choices=['mcp', 'hook', 'cli', 'probe'])
     parser.add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
@@ -66,6 +69,12 @@ def main(argv=None):
                       IMPRINT_WSL_MOUNTS=args.mounts)
     if re.fullmatch(r'[A-Za-z0-9._-]{1,128}', args.client_session):
         os.environ['IMPRINT_CLIENT_SESSION'] = args.client_session
+    if re.fullmatch(r'[0-9]{1,10}', args.client_pid):
+        try:  # the distribution's /proc, read from Windows
+            os.environ['IMPRINT_CLIENT_PROC'] = linux_to_windows('/proc', args.distribution, args.mounts)
+            os.environ['IMPRINT_CLIENT_PID'] = args.client_pid
+        except ValueError:
+            pass
     os.chdir(cwd)
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
@@ -90,7 +99,7 @@ def main(argv=None):
         translated = cli_arguments(args.args, args.distribution, args.mounts)
         return subprocess.call([args.cli, *translated])
     allowed = {'session-start', 'copilot-session-start', 'stop', 'pre-compact', 'post-search', 'pre-read',
-               'cursor-post-read', 'permission-request'}
+               'cursor-post-read', 'permission-request', 'cursor-approval'}
     if len(args.args) != 1 or args.args[0] not in allowed:
         parser.error('Unknown bridge hook')
     from imprint.hook_entry import read_payload

@@ -297,6 +297,70 @@ for (const [mode, width] of [['advanced', 1280], ['simple', 390]] as const) {
   });
 }
 
+// A Cursor CLI session's trail (ADR 0276): the person's query, replies, tool
+// rows that say Cursor records no results, and turn ends; only prompts and
+// lines read while open have a time, and no message is marked seen.
+async function mockCursorConversation(page: Page) {
+  let polls = 0;
+  const entries = [
+    { kind: 'prompt', id: '0:p', at: now - 600, text: 'Fix the coupon field' },
+    { kind: 'reply', id: '200:0', at: null, text: 'Reading the **form** first.' },
+    { kind: 'tool', id: '200:1', at: null, call: null, tool: 'Read', label: 'Reading code', detail: 'coupon.tsx',
+      input: '{"path": "coupon.tsx"}', no_result: true },
+    { kind: 'reply', id: '400:0', at: null, text: 'Fixed it. Push?' },
+    { kind: 'turn', id: '500:t', at: null, status: 'success', error: false },
+    { kind: 'prompt', id: '600:p', at: now - 120, text: 'Yes, push it' },
+    { kind: 'turn', id: '700:t', at: null, status: 'error', error: true },
+  ];
+  const messages = [{ id: 'm2', text: 'Keep the old field too', sent_at: now - 300, state: 'delivered', via: 'reply', delivered_at: now - 290,
+    note: null, task: null, seen_at: null }];
+  await page.route(/\/api\/agents\/k1\/conversation/, route => {
+    const after = new URL(route.request().url()).searchParams.get('after');
+    if (after === null) {
+      return route.fulfill({ json: { client: 'cursor', entries, start: 0, next: 800, size: 800, more_before: false, messages, transcript: true } });
+    }
+    polls += 1;
+    const fresh = polls === 1 ? [{ kind: 'reply', id: '800:0', at: now - 5, text: 'Trying the push again.' }] : [];
+    return route.fulfill({ json: { client: 'cursor', entries: fresh, start: Number(after), next: 900, size: 900, more_before: false,
+      messages, transcript: true } });
+  });
+}
+
+for (const [mode, width] of [['advanced', 1280], ['simple', 390]] as const) {
+  test(`${mode} at ${width}px: a Cursor CLI session's conversation shows its trail without tool results (ADR 0276)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await base(page, { mode, tutorials: false });
+    await mockLive(page, report([agent({ id: 'k1', name: 'tinker', client: 'cursor', client_version: '2026.11.22', model: null,
+      board_session: 'process:k1', tokens: null, activity: { kind: 'thinking', label: 'Thinking', detail: '', since: now - 100, long: false } })]));
+    await mockCursorConversation(page);
+    await page.goto('/agents/#live');
+    await page.locator('li[data-agent="k1"]').getByRole('button', { name: 'Conversation' }).click();
+    const panel = page.getByRole('dialog', { name: 'tinker' });
+    await expect(panel).toContainText('Cursor');
+    const trail = panel.getByRole('log', { name: 'Conversation with tinker' });
+    await expect(trail.getByText('Its transcript is not found yet')).toHaveCount(0);
+    await expect(trail.getByRole('article', { name: 'Prompt' }).first()).toContainText('Fix the coupon field');
+    await expect(trail.getByRole('article', { name: 'Reply' }).first()).toContainText('Reading the form first.');
+    // A tool row is never "running" and says why it has no result.
+    const tool = trail.getByRole('button', { name: /Reading code\s*coupon\.tsx/ });
+    await expect(tool).not.toContainText('running');
+    await tool.click();
+    await expect(trail.getByText('Cursor records no tool results.')).toBeVisible();
+    await expect(trail.getByRole('separator', { name: 'Turn ended', exact: true })).toBeVisible();
+    await expect(trail.getByRole('separator', { name: 'Turn ended: error' })).toBeVisible();
+    // The message sits where it was sent, after the first turn's work, told but never marked seen.
+    const message = trail.getByRole('article', { name: 'Your message' });
+    await expect(message.getByTestId('message-state')).toHaveText('Told on its next Imprint reply');
+    const order = await trail.locator('article, [role="separator"]').evaluateAll(nodes =>
+      nodes.map(n => n.getAttribute('aria-label') + ':' + (n.textContent ?? '').slice(0, 40)));
+    expect(order.findIndex(o => o.startsWith('Your message'))).toBeGreaterThan(order.findIndex(o => o.includes('Fixed it. Push?')));
+    expect(order.findIndex(o => o.startsWith('Your message'))).toBeLessThan(order.findIndex(o => o.includes('Yes, push it')));
+    await expect(trail.getByText('Trying the push again.')).toBeVisible();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+}
+
 // Claude Code's permission prompts and questions, answered on the card (ADR 0249).
 const permission = { id: 'aaaa000011112222', tool: 'Bash', kind: 'permission', description: 'Run the tests', preview: 'npm test',
   questions: [], suggestions: ["Allow Bash(npm test:*) in this project's local settings"], created_at: now - 20, expires_at: now + 3600 };
@@ -354,6 +418,34 @@ test('Live answers a permission prompt and a question on the card', async ({ pag
   await answer.click();
   await expect(choosing.getByTestId('prompt-answered')).toBeVisible();
   expect(answered[1]).toEqual({ id: question.id, body: { decision: 'answer', answers: [{ options: [1] }, { options: [0, 1], text: 'Lint' }] } });
+});
+
+// A Cursor CLI call about to be asked in its terminal: Deny here, Allow there (ADR 0277).
+const cursorCall = { id: 'cccc000011112222', tool: 'Shell', kind: 'permission', description: null, preview: 'touch notes.txt',
+  questions: [], suggestions: [], created_at: now - 2, expires_at: now + 8, client: 'cursor', terminal_allow: true };
+
+test('a Cursor CLI call on the card is denied here or sent to its terminal, never allowed here', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const cursorAgent = (id: string, call: typeof cursorCall) => agent({
+    id, name: id, client: 'cursor', state: 'needs_answer', prompts: [call],
+    activity: { kind: 'running', label: 'Asks your permission', detail: '', since: call.created_at, long: false, rule: 'permission',
+      question: 'Shell: touch notes.txt', options: [], hint: 'Deny it here, or allow it in its terminal', prompt: call } });
+  await mockLive(page, report([cursorAgent('c1', cursorCall), cursorAgent('c2', { ...cursorCall, id: 'dddd000011112222' })]));
+  const answered = await mockAnswers(page);
+  await page.goto('/agents/#live');
+  const asking = page.locator('li[data-agent="c1"]');
+  await expect(asking).toContainText('touch notes.txt');
+  await expect(asking).toContainText('Allow it in its terminal');
+  await expect(asking.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
+  await asking.getByRole('button', { name: 'Deny' }).click();
+  await asking.getByLabel('Why (optional)').fill('Not in this folder');
+  await asking.getByRole('button', { name: 'Deny' }).click();
+  await expect(asking.getByTestId('prompt-answered')).toContainText('waiting for Cursor');
+  expect(answered[0]).toEqual({ id: cursorCall.id, body: { decision: 'deny', message: 'Not in this folder' } });
+  const other = page.locator('li[data-agent="c2"]');
+  await other.getByRole('button', { name: 'Ask in the terminal now' }).click();
+  await expect(other.getByTestId('prompt-answered')).toBeVisible();
+  expect(answered[1]).toEqual({ id: 'dddd000011112222', body: { decision: 'terminal' } });
 });
 
 test('Allow always applies Claude Code\'s suggestion, and a failed answer says why', async ({ page }) => {

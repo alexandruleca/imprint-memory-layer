@@ -6,7 +6,7 @@ import json
 import re
 import time
 
-from . import sessions
+from . import actors, sessions
 from .actors import _who
 from .store import _events, _reading, _uid, _writing
 from .view import _View, _order, _view
@@ -48,7 +48,7 @@ _ROLE = re.compile(r'[a-z]{1,16}')
 
 
 def announce_dispatching(device: str, name: str, on: bool, workspace: str | None = None,
-                         roles=None) -> None:
+                         roles=None, *, review_branches: bool = True) -> None:
     """Tell paired devices whether this device's Dispatcher is switched on
     for this workspace (ADR 0220), and with which roles (ADR 0237). The
     switches stay on the device; this copy travels with the Board only so
@@ -56,6 +56,8 @@ def announce_dispatching(device: str, name: str, on: bool, workspace: str | None
     value = {'on': bool(on), 'name': str(name)[:64]}
     if roles is not None:
         value['roles'] = sorted({str(role) for role in roles if _ROLE.fullmatch(str(role))})
+    if not review_branches:
+        value['review_branches'] = False
     value = json.dumps(value)
     with _writing(workspace) as conn:
         conn.execute('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
@@ -80,10 +82,47 @@ def dispatching(workspace: str | None = None) -> list[dict]:
             roles = sorted({r for r in roles if isinstance(r, str) and _ROLE.fullmatch(r)}) \
                 if isinstance(roles, list) else (list(_SWITCH_ROLES) if on else [])
             found.append({'device': row['key'][len(DISPATCHING):], 'name': str(value['name']), 'on': on,
-                          'roles': roles, 'at': float(row['updated_at'])})
+                          'roles': roles, 'at': float(row['updated_at']),
+                          'review_branches': value.get('review_branches') is not False})
         except (ValueError, KeyError, TypeError):
             continue
     return sorted(found, key=lambda d: d['name'].lower())
+
+
+# A device that keeps to itself: it takes only Tasks made on it, and others leave those alone (ADR 0272).
+KEEP = 'keep:'
+
+
+def set_keep_to_device(on: bool, workspace: str | None = None) -> bool:
+    """Switch this device's keeping to itself on or off for the workspace,
+    as a setting paired devices receive (ADR 0272)."""
+    if not isinstance(on, bool):
+        raise ValueError('on is true or false')
+    with _writing(workspace) as conn:
+        conn.execute('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
+                     'ON CONFLICT (key) DO UPDATE SET value = excluded.value, '
+                     'updated_at = MAX(excluded.updated_at, updated_at + 0.001)',
+                     (f'{KEEP}{actors._device()}', 'on' if on else 'off', time.time()))
+    return on
+
+
+def keeping(workspace: str | None = None) -> set[str]:
+    """The devices, by id, that keep to themselves in the workspace."""
+    with _reading(workspace) as conn:
+        rows = conn.execute("SELECT key FROM settings WHERE key LIKE ? AND value = 'on'",
+                            (f'{KEEP}%',)).fetchall() if conn else []
+    return {row['key'][len(KEEP):] for row in rows}
+
+
+def kept_away(state: dict, kept: set[str], here: str | None = None) -> bool:
+    """Whether this device must leave ``state`` alone unasked (ADR 0272):
+    it keeps to itself and the Task was made on another device, or the
+    device the Task was made on keeps to itself."""
+    here = here or actors._device()
+    origin = (state.get('created_by') or {}).get('device')
+    if here in kept:
+        return origin != here
+    return bool(origin) and origin in kept and origin != here
 
 
 # Where a project's repository can be cloned from, as a device that has it reported (ADR 0253).
@@ -251,15 +290,18 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
         return []
     with _reading(workspace) as conn:
         view = _view(conn)
+    kept, here = keeping(workspace), actors._device()
     found = [s for s in view.by_uid.values()
              if (projects is None or s['project'] in projects)
              and (_standalone(view, s) or (features and _dispatched_feature(view, s)))
-             and _for_agent(s['assignees'], client, device) and _takeable(view, s, ready=mode == 'ready')]
+             and _for_agent(s['assignees'], client, device) and _takeable(view, s, ready=mode == 'ready')
+             and not kept_away(s, kept, here)]
     shown = [view.public(s) for s in sorted(found, key=_order)]
     if not check_base:
         return shown
     from ..dispatch.guards import unlanded_blockers
-    return [s for s in shown if not unlanded_blockers(s, workspace)]
+    memo: dict = {}  # one read asks git each question once
+    return [s for s in shown if not unlanded_blockers(s, workspace, memo=memo)]
 
 
 def next_task(*, project: str, client: str | None = None, device: str | None = None,
@@ -283,7 +325,8 @@ def frontier(feature: str, workspace: str | None = None) -> list[dict]:
              if s['feature'] == uid and 'user' not in s['assignees'] and _takeable(view, s, ready=True)]
     from ..dispatch.guards import unlanded_blockers
     shown = [view.public(s) for s in sorted(found, key=_order)]
-    return [s for s in shown if not unlanded_blockers(s, workspace)]
+    memo: dict = {}  # one read asks git each question once
+    return [s for s in shown if not unlanded_blockers(s, workspace, memo=memo)]
 
 
 def _conversation(holder: dict | None) -> str | None:
@@ -306,7 +349,7 @@ def handoff(task: str, workspace: str | None = None) -> dict:
         events = _events(conn, uid)
     shown = view.public(view.by_uid[uid])
     checkpoints = [{**e['data'], 'by': _who(e), 'at': e['recorded_at']} for e in events if e['kind'] == 'checkpoint']
-    last = checkpoints[-1] if checkpoints else None
+    last = next((checkpoint for checkpoint in reversed(checkpoints) if not checkpoint.get('landing')), None)
     files = []
     for checkpoint in reversed(checkpoints):
         files.extend(f for f in checkpoint.get('files', []) if f not in files)

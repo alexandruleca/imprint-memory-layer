@@ -87,6 +87,12 @@ class Runner:
         WSL distribution the client runs in, or None. Nothing by default."""
         return {}
 
+    def unsupported(self, where: str | None = None) -> str | None:
+        """Why this client never runs Dispatched sessions on this system, or
+        in the WSL distribution ``where``, whether or not it is installed
+        there; None when it may. Checked before the client is looked for."""
+        return None
+
     def problem(self, binary: str, call, where: str | None = None) -> str | None:
         """Why this client cannot run Dispatched sessions where it was found,
         although it is new enough (its sandbox cannot run there, for one), or
@@ -274,13 +280,14 @@ class Codex(Runner):
 # --preflight-only exits 0 where it can confine a command, 2 where it cannot
 # (on Linux, a kernel without Landlock). 3: no helper there.
 # Cursor's own sandbox helper, beside its binary, tried on a harmless command:
-# 0 it runs; 2 it cannot (no Landlock, Seatbelt refused); 3 no helper; on
-# macOS, 4 no helper but Seatbelt is there, which Cursor uses itself and
-# refuses to start without (ADR 0269).
+# 0 it runs; 2 it cannot (no Landlock, Seatbelt refused); 3 no helper; with
+# "macos" as its second argument, 4 no helper but Seatbelt is there, which
+# Cursor uses itself and refuses to start without (ADR 0269). The caller says
+# which system it is, so the probe and its reading of the answer agree.
 CURSOR_PROBE = ('helper="$(dirname "$(readlink -f "$0")")/cursorsandbox"; '
                 'command=/usr/bin/true; [ -x "$command" ] || command=/bin/true; '
                 'if [ ! -x "$helper" ]; then '
-                '[ "$(uname -s)" = Darwin ] && [ -x /usr/bin/sandbox-exec ] && exit 4; exit 3; fi; '
+                '[ "$2" = macos ] && [ -x /usr/bin/sandbox-exec ] && exit 4; exit 3; fi; '
                 'printf %s "$1" | "$helper" --policy /dev/stdin --preflight-only -- "$command"')
 CURSOR_POLICY = '{"sandbox":{"type":"workspace_readwrite","cwd":"/tmp"}}'
 # Imprint's tools, which print mode refuses unless the allow-list names them (ADR 0247).
@@ -347,14 +354,20 @@ class Cursor(Runner):
                                                 encoding='utf-8')
         return {'CURSOR_CONFIG_DIR': context['client_dir']}
 
-    def problem(self, binary: str, call, where: str | None = None) -> str | None:
+    def unsupported(self, where: str | None = None) -> str | None:
         # Its sandbox runs on Linux (Landlock) and macOS (Seatbelt); native
         # Windows has none, and a WSL distribution is Linux (ADRs 0247, 0269).
-        mac = not where and sys.platform == 'darwin'
-        if not where and not _linux() and not mac:
+        if not where and not _linux() and sys.platform != 'darwin':
             return 'its sandbox does not run on native Windows: for projects inside WSL the Dispatcher starts it there'
+        return None
+
+    def problem(self, binary: str, call, where: str | None = None) -> str | None:
+        mac = not where and not _linux() and sys.platform == 'darwin'
+        unsupported = self.unsupported(where)
+        if unsupported:
+            return unsupported
         try:
-            code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY])
+            code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY, 'macos' if mac else 'linux'])
         except (OSError, RuntimeError, ValueError) as error:
             return f'its sandbox could not be checked: {error}'
         detail = ' '.join(str(output).split())[:200]
@@ -401,13 +414,24 @@ def get(client: str) -> Runner:
         raise LookupError(f'No Dispatcher runner for {client}: available are {", ".join(sorted(RUNNERS))}') from None
 
 
-def find(runner: Runner) -> str | None:
-    """The client's binary on this system: the runner's setting when set,
-    else PATH, else the binary a VS Code extension bundles."""
+def configured(runner: Runner, where: str | None = None) -> str:
+    """The binary the runner's setting names for this system, or for the WSL
+    distribution ``where``; empty when it names none for that place. In a
+    distribution only a Linux path counts; on Windows a Linux path names the
+    binary in WSL, not here."""
     from ..config_schema import resolve
-    configured = str(resolve(runner.setting)[0] or '').strip()
-    if configured:
-        return configured if os.path.isfile(configured) else shutil.which(configured)
+    value = str(resolve(runner.setting)[0] or '').strip()
+    if where:
+        return value if value.startswith('/') else ''
+    return '' if sys.platform == 'win32' and value.startswith('/') else value
+
+
+def find(runner: Runner) -> str | None:
+    """The client's binary on this system: the runner's setting when it names
+    one for this system, else PATH, else the binary a VS Code extension bundles."""
+    named = configured(runner)
+    if named:
+        return named if os.path.isfile(named) else shutil.which(named)
     found = next((path for name in runner.names if (path := shutil.which(name))), None)
     if found:
         return found

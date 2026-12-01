@@ -1,7 +1,11 @@
 name: CI
 
+# The full matrix runs for dev, main and pull requests into them. Any other
+# branch, such as a Task's (ADR 0238), gets the quick test in branch-tests.yml
+# (ADR 0273).
 on:
   push:
+    branches: [main, dev]
   pull_request:
     branches: [main, dev]
   workflow_dispatch:
@@ -9,9 +13,13 @@ on:
 permissions:
   contents: read
 
+# A started CI run on dev or main finishes (ADR 0294). GitHub still keeps
+# one running and one pending run per group; a newer push replaces the
+# pending one, so the queue never grows and a waiting SHA may never run.
+# A pull request's newer push still cancels its older run.
 concurrency:
   group: ci-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
 
 jobs:
   dashboard:

@@ -14,9 +14,8 @@ import (
 )
 
 // SetupCodex registers the shared Codex MCP profile, a managed AGENTS block,
-// and SessionStart/Stop hooks. Hosts must trust hooks before they run.
-// The adapter covers this subset; newer host events/transcript revisions
-// require client-version fixtures. See docs/integrations.md.
+// and lifecycle and notice hooks. Hosts must trust hooks before they run.
+// See docs/integrations.md.
 func SetupCodex(backend func() backendPaths) {
 	codexPath := platform.CodexConfigPath()
 	codexDir := filepath.Dir(codexPath)
@@ -69,31 +68,12 @@ func SetupCodex(backend func() backendPaths) {
 		}
 	}
 
-	// Step 4: hooks.json. Only SessionStart + Stop apply cleanly to Codex.
-	// PreToolUse/PostToolUse fire on Bash only, so our Read|Grep gate and
-	// MCP-search sentinel can't be wired here — rely on AGENTS.md text rule.
+	// Step 4: hooks.json: SessionStart and Stop, and the notice hooks after
+	// each tool call and on each prompt (ADR 0275). The Read|Grep gate and
+	// the search sentinel are Claude Code's; Codex relies on the AGENTS.md rule.
 	hooksPath := platform.CodexHooksPath()
 	hp := hooks.Paths{ProjectDir: bp.ProjectDir, VenvPython: bp.VenvPython, DataDir: bp.DataDir}
-	type codexHook struct {
-		event, matcher, command string
-		timeout                 int
-		async                   bool
-	}
-	codexHooks := []codexHook{
-		{"SessionStart", "startup|resume", hooks.SessionStartCommand(hp), 10, false},
-		{"Stop", "", hooks.StopCommand(hp), 120, true},
-	}
-	for _, h := range codexHooks {
-		if err := jsonutil.SetOwnedHookWithMatcher(hooksPath, h.event, h.matcher, h.command, h.timeout, h.async); err != nil {
-			output.Fail("Could not set " + h.event + " hook: " + err.Error())
-		} else {
-			label := h.event
-			if h.matcher != "" {
-				label += "(" + h.matcher + ")"
-			}
-			output.Success("Configured " + label + " hook")
-		}
-	}
+	writeCodexHooks(hooksPath, hp)
 
 	output.Header("═══ Imprint → Codex setup complete ═══")
 	venvPythonVer, _ := runner.RunCapture(bp.VenvPython, "--version")
@@ -104,9 +84,45 @@ func SetupCodex(backend func() backendPaths) {
 	output.Info("MCP config: " + codexPath)
 	output.Info("Rule:       " + agentsPath)
 	output.Info("Hooks:      " + hooksPath)
-	output.Info("Review and trust the installed hooks in the client. This adapter installs SessionStart and Stop; other capabilities depend on the client version.")
+	output.Info("Review and trust the installed hooks in the client. This adapter installs SessionStart and Stop, and outside Windows the notice hooks (PostToolUse, UserPromptSubmit); other capabilities depend on the client version.")
 	output.Info("Next steps:")
 	output.Info("  1. Restart any running codex session to pick up the new MCP server + hooks")
 	output.Info("  2. In codex, verify the 'imprint' MCP server is listed")
 	output.Info("  3. Use 'imprint ingest <dir>' to index your project directories")
+}
+
+// codexHooks are the hooks Imprint registers with Codex: SessionStart and
+// Stop, and, where a shell runs them, the notice hooks after each tool call
+// and on each prompt (ADR 0275). Codex sends the session id its hooks receive
+// in each MCP call's _meta, so the session's Imprint server names its notice
+// file after it.
+func codexHooks(hp hooks.Paths) []hookSpec {
+	specs := []hookSpec{
+		{"SessionStart", "startup|resume", hooks.SessionStartCommand(hp), 10, false},
+		{"Stop", "", hooks.StopCommand(hp), 120, true},
+	}
+	if notices := hooks.CodexNoticesCommand(hp, "PostToolUse"); notices != "" {
+		specs = append(specs, hookSpec{"PostToolUse", "", notices, 5, false},
+			hookSpec{"UserPromptSubmit", "", hooks.CodexNoticesCommand(hp, "UserPromptSubmit"), 5, false})
+	}
+	return specs
+}
+
+func writeCodexHooks(hooksPath string, hp hooks.Paths) {
+	for _, h := range codexHooks(hp) {
+		if err := jsonutil.SetOwnedHookWithMatcher(hooksPath, h.event, h.matcher, h.command, h.timeout, h.async); err != nil {
+			output.Fail("Could not set " + h.event + " hook: " + err.Error())
+		} else {
+			label := h.event
+			if h.matcher != "" {
+				label += "(" + h.matcher + ")"
+			}
+			output.Success("Configured " + label + " hook")
+		}
+	}
+	if hooks.CodexNoticesCommand(hp, "PostToolUse") == "" { // none here: withdraw any an earlier setup wrote
+		if _, err := jsonutil.RemoveHooksMatching(hooksPath, []string{promptNoticesMarker}); err != nil && !os.IsNotExist(err) {
+			output.Fail("Could not remove the notice hooks: " + err.Error())
+		}
+	}
 }

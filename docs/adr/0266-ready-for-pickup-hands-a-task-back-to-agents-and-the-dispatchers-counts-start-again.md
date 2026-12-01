@@ -3,9 +3,10 @@ title: ADR 0266 — Ready for pickup hands a Task back to agents, and the Dispat
 description: One step of the person's, on the dashboard or `imprint tasks pickup`, takes them off a Task, reads its comments to them, clears its block, releases a Stale claim and moves it to Ready (a Task in Review stays there), and the Dispatcher counts failed sessions, returned reviews and deploy conflicts only from the person's last hand-back.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-30
 - Amends: [ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md) — what counts toward handing a Task to the person: only runs that ended after the person last took themselves off it
+- Amended by: [ADR 0271](0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md) — who marks a Task ready for pickup: also Imprint, on a Shepherd session's verdict, and its unassignment restarts the counts too
 - Related: [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md) (what waits for the person), [ADR 0227](0227-dispatched-work-never-feeds-the-dispatcher-until-the-person-moves-it.md) (work dispatched sessions fed waits for the person's move), [ADR 0234](0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md) (counted across paired devices), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (two deploy conflicts hand a Task over), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you)
 
 ## Context

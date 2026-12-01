@@ -23,7 +23,7 @@ from .store import _reading, _uid
 from .work import _dispatched_claims
 
 LAST_GENERATION = 2
-_KINDS = ('created', 'claimed', 'released', 'moved', 'edited', 'appended')
+_KINDS = ('created', 'claimed', 'released', 'moved', 'edited', 'appended', 'refinement_promoted')
 # The person's changes that make a Task theirs again.
 _PERSONS = ('moved', 'released', 'edited', 'appended')
 # Statuses the Dispatcher takes no work from: a Dispatched session's move out of one feeds work.
@@ -60,6 +60,9 @@ def _compute(conn) -> tuple[dict[str, int], dict[str, str]]:
             place['holder'] = session
             if place['status'] in ('backlog', 'ready'):
                 place['status'] = 'in_progress'
+        elif kind == 'refinement_promoted' and place['status'] == 'backlog':
+            # The Dispatcher applies the wait after releasing the refinement's claim.
+            place['status'] = 'ready'
         elif kind in ('moved', 'released'):
             status = data.get('status') or place['status']
             # Imprint's own release of a Dispatched session's claim counts as that session's (ADR 0227).

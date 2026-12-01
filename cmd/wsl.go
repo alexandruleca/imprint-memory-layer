@@ -308,20 +308,23 @@ func wslLauncher(p wslProfile, bp backendPaths, name string, action ...string) s
 		// Claude Code's inbox, so the Windows server can relay the person's
 		// messages to the session through this distribution (ADR 0245); and
 		// how the session runs, so print mode keeps its permission prompts to
-		// itself (ADR 0249).
-		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED\"\n" +
+		// itself (ADR 0249); a Dispatched run's marker, so its hooks leave
+		// its calls alone, and this process, whose ancestors hold Cursor's
+		// command line (ADR 0277).
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN\"\n" +
 		"exec \"$python\" " + shellQuote(wslBridge(bp.ProjectDir)) +
 		" --cli " + shellQuote(cli) + " --data-dir " + shellQuote(bp.DataDir) + " --distribution " + shellQuote(p.Distribution) +
-		" --cwd \"$PWD\" --mounts \"$mounts\" --client-session \"${CLAUDE_CODE_SESSION_ID:-}\"" +
+		" --cwd \"$PWD\" --mounts \"$mounts\" --client-session \"${CLAUDE_CODE_SESSION_ID:-}\" --client-pid \"$$\"" +
 		" --home " + shellQuote(p.Home) + " " + strings.Join(append(action, `"$@"`), " ") + "\n"
 }
 
 func wslBridge(project string) string { return filepath.Join(project, "imprint", "wsl_bridge.py") }
 
-// wslPromptScript is Claude Code's notice hook in a WSL profile (ADRs 0212,
-// 0240): the Windows installation's shell script over the Windows data
-// folder, where the conversation's Windows Imprint server writes, without
-// Python. Its first argument is the hook event, UserPromptSubmit by default.
+// wslPromptScript is Claude Code's and Codex's notice hook in a WSL profile
+// (ADRs 0212, 0240, 0275): the Windows installation's shell script over the
+// Windows data folder, where the conversation's Windows Imprint server
+// writes, without Python. Its first argument is the hook event,
+// UserPromptSubmit by default.
 func wslPromptScript(bp backendPaths) string {
 	return "#!/bin/sh\n" + wslBridgeMarker + " (imprint-prompt).\n" +
 		"exec sh \"$(wslpath -u " + shellQuote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + ")\"" +
@@ -444,7 +447,7 @@ type wslLayout struct {
 	hookSet           []wslHook
 	ownedHooks        string // Copilot's hooks file, which Imprint owns whole
 	permission        bool   // Claude Code's permission for Imprint's tools
-	prompt            string // Claude Code's prompt hook script; "" for other clients
+	prompt            string // the notice hooks' script (Claude Code, Codex); "" for other clients
 }
 
 func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
@@ -463,8 +466,10 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 				wslHook{"PreToolUse", "Read|Grep|Glob", "pre-read", 10, false},
 				wslHook{"PermissionRequest", "", "permission-request", hooks.PermissionRequestTimeout, false})}
 	case "codex":
+		// Codex's notice hooks run the same script as Claude Code's (ADR 0275).
 		return wslLayout{registry: path.Join(dir, "config.toml"), rootKey: "mcp_servers", toml: true, spec: stdio,
-			rules: path.Join(dir, "AGENTS.md"), rule: instructions.CodexRule, hooks: path.Join(dir, "hooks.json"), hookSet: lifecycle}
+			rules: path.Join(dir, "AGENTS.md"), rule: instructions.CodexRule, hooks: path.Join(dir, "hooks.json"),
+			prompt: path.Join(dir, "imprint-prompt"), hookSet: lifecycle}
 	case "copilot":
 		// The Copilot home's MCP servers, instructions and hooks (ADR 0057).
 		return wslLayout{registry: path.Join(dir, "mcp-config.json"), rootKey: "mcpServers",
@@ -487,7 +492,10 @@ func wslLayoutOf(p wslProfile, target, dir string) wslLayout {
 				{"postToolUse", "MCP:search", "post-search", 0, false},
 				{"postToolUse", "Read|Grep", "cursor-post-read", 0, false},
 				{"stop", "", "stop", 0, false},
-				{"sessionEnd", "", "stop", 0, false}}}
+				{"sessionEnd", "", "stop", 0, false},
+				// A call Cursor will ask about waits briefly for the dashboard's Deny (ADR 0277).
+				{"beforeShellExecution", "", "cursor-approval", hooks.CursorApprovalTimeout, false},
+				{"beforeMCPExecution", "", "cursor-approval", hooks.CursorApprovalTimeout, false}}}
 	case "cline":
 		// Cline's data and rules under its directory; its hooks receive no
 		// transcript, so it gets none (ADR 0056).
@@ -559,7 +567,9 @@ func applyWSLProfile(p wslProfile, bp backendPaths, target string, local func(st
 			return jsonutil.SetOwnedHookWithMatcher(local(layout.hooks), h.event, h.matcher, command, h.timeout, h.async)
 		}
 		if layout.cursorHooks {
-			set = func() error { return jsonutil.SetOwnedCursorHook(local(layout.hooks), h.event, h.matcher, command) }
+			set = func() error {
+				return jsonutil.SetOwnedCursorHook(local(layout.hooks), h.event, h.matcher, command, h.timeout)
+			}
 		}
 		if err := set(); err != nil {
 			return err

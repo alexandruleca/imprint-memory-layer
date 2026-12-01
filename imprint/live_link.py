@@ -1,0 +1,728 @@
+"""A live link between paired devices (ADR 0251).
+
+The dashboard server keeps one encrypted relay room open with each paired
+device it both sends to and receives from. Over it a device pushes its Live
+report every 3 seconds while the other one watches, and answers requests.
+Nothing is stored: links, reports and their state live in this process.
+
+The room and the key come from the pair: the room id is an HMAC of the
+pair's room keyed by its secret, and the sync handshake (``sync_ws._accept``
+and ``_join``) runs on the secret as its PIN, the lower fingerprint
+providing. After it, sealed JSON frames::
+
+    provider → {"live": V, "min": M, "name": …, "pairs": P, "device": {fingerprint, …}}
+    consumer → {"live": V, "min": M, "name": …, "pairs": P}
+               or  {"refused": "version", "live": V, "min": M}
+    either   → {"id": …, "op": …, "body": {…}}                  a request
+             → {"id": …, "ok": true, "body": …}                 its answer
+             → {"id": …, "ok": false, "error": "…"}             its refusal
+             → {"push": "live", "body": report, "at": t}        while watched
+             → {"pairs": P}                                     its pairs changed
+             → {"refused": "…"}                                 a frame it would not read
+
+``P`` is ``{"sends": [pair id, …], "receives": [pair id, …]}``: the active,
+enabled pairs with the other device that send from this one and that bring
+to it. A device shows the agents of a workspace only through a pair it
+sends by that the other one receives by, and keeps only those of a
+workspace it receives by a pair the other one sends by, so a pause on
+either device hides that pair's workspace on both (ADR 0251).
+
+A frame over ``FRAME_LIMIT`` is opened (each direction counts its frames)
+and refused; the link stays. One over ``SOCKET_LIMIT`` closes it. A frame
+this device cannot read is refused too and the link stays: not a JSON
+object, a request or answer without an id of 1 to 64 characters, an answer
+whose ``ok`` is not a boolean, malformed pairs, an unknown kind. A frame
+that fails to open (altered, dropped or replayed) ends the link.
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hashlib
+import hmac
+import json
+import random
+import secrets
+import socket
+import sqlite3
+import time
+from dataclasses import dataclass
+from typing import Awaitable, Callable
+
+import websockets
+from websockets.asyncio.client import connect as ws_connect
+
+from . import sync_ws
+from .sync_crypto import FrameError
+
+VERSION = 1              # the live protocol this release speaks
+MIN_VERSION = 1          # the oldest one it still speaks
+PUSH_EVERY = 3.0         # seconds between Live reports while the other device watches
+FRAME_LIMIT = 4 << 20    # what one frame may carry; a larger one is refused and the link stays
+SOCKET_LIMIT = 2 * FRAME_LIMIT + 4096  # past this the WebSocket closes the link
+REQUEST_TIMEOUT = 10.0
+HELLO_WAIT = 30.0        # for the other device's live hello, once the key exchange is done
+AT_ONCE = 8              # requests from one device handled at the same time
+BACKOFF = (1, 2, 5, 10, 30, 60)
+OUTDATED_WAIT = 600.0    # before trying a device that speaks no common version again
+TICK = 2.0               # how often the pairs are read again
+PAIRS_LIMIT = 256        # pair ids one side may name in a hello or a pairs frame
+WATCH_LEASE = 15.0       # how long one want() keeps the other devices watched
+_STATES = ('needs_answer', 'waiting', 'working', 'idle')
+
+
+class LinkError(Exception):
+    """A request that got no answer, or the other device's refusal, in words."""
+
+
+class Outdated(sync_ws.HandshakeError):
+    """The two devices speak no common live protocol version."""
+
+
+class FrameTooLarge(LinkError):
+    pass
+
+
+# ── Which devices get a link ─────────────────────────────────────
+
+@dataclass(frozen=True)
+class Plan:
+    """Where and how to meet one paired device. A change restarts its link."""
+
+    fingerprint: str
+    room: str
+    secret: str
+    relay: str
+    provider: bool
+    hostname: str
+
+
+@dataclass(frozen=True)
+class Scope:
+    """This device's active, enabled pairs with one device: by pair id, the
+    workspace each sends from here and the one each brings from there. A
+    change is told to the other device; the link stays."""
+
+    sends: tuple[tuple[str, str], ...] = ()     # (pair id, this device's workspace)
+    receives: tuple[tuple[str, str], ...] = ()  # (pair id, the other device's workspace)
+
+    def told(self) -> dict:
+        """What the other device hears of it: the ids only."""
+        return {'sends': sorted(pair for pair, _ in self.sends), 'receives': sorted(pair for pair, _ in self.receives)}
+
+
+def _their_pairs(value) -> dict | None:
+    """The other device's ``P``, or None when it is malformed."""
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    for key in ('sends', 'receives'):
+        ids = value.get(key)
+        if (not isinstance(ids, list) or len(ids) > PAIRS_LIMIT
+                or not all(isinstance(pair, str) and 0 < len(pair) <= 64 for pair in ids)):
+            return None
+        out[key] = frozenset(ids)
+    return out
+
+
+def room_for(pair: dict) -> str:
+    """The live room of a pair: unrelated to its sync room for the relay."""
+    digest = hmac.new(pair['secret'].encode(), b'imprint-live/1 ' + pair['room'].encode(), hashlib.sha256)
+    return 'live_' + digest.hexdigest()[:32]
+
+
+def plans(records: list[dict], me: str) -> dict[str, tuple[Plan, Scope]]:
+    """The links this device keeps, by the peer's fingerprint, each with its
+    active, enabled pairs with that device.
+
+    The room is the lowest-id active pair's with that device, so both devices
+    pick the same one whatever either paused. A link needs this device to
+    send to that device and receive from it through active, enabled pairs:
+    the other device then wants one too. A device paired only one way, paused
+    or forgotten gets none. What crosses it is narrowed further to the pairs
+    the other device has on as well (``Link.workspaces``).
+    """
+    by_peer: dict[str, list[dict]] = {}
+    for record in records:
+        by_peer.setdefault(record['peer']['fingerprint'], []).append(record)
+    found = {}
+    for fingerprint, records_ in by_peer.items():
+        if fingerprint == me:
+            continue
+        active = sorted((r for r in records_ if r.get('state') == 'active'), key=lambda r: r['id'])
+        enabled = [(r, sync_ws.SyncPolicy.parse(r['direction'])) for r in active if r.get('enabled') is True]
+        scope = Scope(tuple((r['id'], r['workspace']) for r, policy in enabled if policy.send),
+                      tuple((r['id'], r['remote_workspace']) for r, policy in enabled if policy.receive))
+        if not scope.sends or not scope.receives:
+            continue
+        first = active[0]
+        found[fingerprint] = (Plan(fingerprint, room_for(first), first['secret'], first['relay'], me < fingerprint,
+                                   sync_ws._printable(first['peer'].get('hostname') or fingerprint, 128)), scope)
+    return found
+
+
+def shared(report: dict, workspaces: frozenset) -> dict:
+    """What this device's Live report shows a paired device: the agents in
+    the workspaces it shares with it, counted again. Never the Board holders
+    of other devices, prompts of sessions Live does not show, or today's
+    totals, which count every workspace."""
+    agents = _within(report.get('agents'), workspaces)
+    out = {'now': report.get('now'), 'device': report.get('device'), 'agents': agents, 'counts': _counts(agents)}
+    # Hundreds of agents may outgrow a frame: show the first ones and say how many more.
+    if len(_compact(out)) > FRAME_LIMIT - 1024:
+        room = FRAME_LIMIT - 1024 - len(_compact({**out, 'agents': [], 'truncated': len(agents)}))
+        kept = []
+        for one in agents:
+            room -= len(_compact(one)) + 1
+            if room < 0:
+                break
+            kept.append(one)
+        out['agents'], out['truncated'] = kept, len(agents) - len(kept)
+    return out
+
+
+def _within(agents, workspaces: frozenset) -> list:
+    return [a for a in agents or [] if isinstance(a, dict) and isinstance(a.get('workspace'), str)
+            and a['workspace'] in workspaces]
+
+
+def _an_id(value) -> bool:
+    """A request's or an answer's id as the other device may send it."""
+    return isinstance(value, str) and 0 < len(value) <= 64
+
+
+def _counts(agents: list) -> dict:
+    return {state: sum(1 for a in agents if a.get('state') == state) for state in _STATES}
+
+
+def _compact(value) -> str:
+    return json.dumps(value, separators=(',', ':'))
+
+
+def _report() -> dict:
+    from . import agents_live
+    return agents_live.live()
+
+
+# ── Requests ─────────────────────────────────────────────────────
+
+Handler = Callable[['Link', dict], Awaitable[object]]
+HANDLERS: dict[str, Handler] = {}
+
+
+def handler(op: str):
+    """Register what this device answers to ``op`` from a linked device."""
+    def register(fn: Handler) -> Handler:
+        HANDLERS[op] = fn
+        return fn
+    return register
+
+
+@handler('watch')
+async def _watch(link: 'Link', body: dict):
+    """``{on}``: push this device's report every PUSH_EVERY seconds, or stop."""
+    link.watched_on(body.get('on') is True)
+    return {'watching': link.watched, 'every': PUSH_EVERY}
+
+
+@handler('live')
+async def _live(link: 'Link', body: dict):
+    """This device's report now, as a push would carry it."""
+    return await link._read_report()
+
+
+# ── One link ─────────────────────────────────────────────────────
+
+class Link:
+    """The live link with one paired device: connects, reconnects with
+    backoff and keeps what the other device last reported."""
+
+    speaks = (VERSION, MIN_VERSION)  # tests stand in for an older release
+
+    def __init__(self, plan: Plan, scope: Scope, identity: dict, *, report: Callable[[], dict] = _report):
+        self.plan, self.scope, self.identity, self._report = plan, scope, identity, report
+        self.theirs: dict | None = None  # the other device's pairs, from its hello and later frames
+        self.name = plan.hostname
+        self.online = False
+        self.since = self.seen_at = self.report_at = None
+        self.report: dict | None = None
+        self.version: int | None = None
+        self.error = ''
+        self.refusals = 0        # frames the other device would not read
+        self.watched = False     # the other device watches this one
+        self.watching: bool | None = False  # acknowledged watch; None after an ambiguous failure
+        self._want = False
+        self._channel: sync_ws._Channel | None = None
+        self._send_lock = asyncio.Lock()
+        self._pending: dict[str, asyncio.Future] = {}
+        self._tasks: set[asyncio.Task] = set()
+        self._handlers: set[asyncio.Task] = set()
+        self._pusher: asyncio.Task | None = None
+        self._watch_change: asyncio.Task | None = None
+        self._told: dict | None = None   # the pairs the other device last heard of
+        self._telling: asyncio.Task | None = None
+
+    def state(self) -> dict:
+        return {'fingerprint': self.plan.fingerprint, 'name': self.name, 'online': self.online,
+                'since': self.since, 'seen_at': self.seen_at, 'report': self.report, 'report_at': self.report_at,
+                'watched': self.watched, 'version': self.version, 'error': self.error}
+
+    @property
+    def workspaces(self) -> frozenset:
+        """What this device shows the other one: the workspaces of its pairs
+        that send there and that the other device receives by; none while
+        the link is down."""
+        theirs = self.theirs['receives'] if self.theirs else frozenset()
+        return frozenset(workspace for pair, workspace in self.scope.sends if pair in theirs)
+
+    @property
+    def received(self) -> frozenset:
+        """The other device's workspaces this device takes: those of its pairs
+        that receive and that the other device sends by."""
+        theirs = self.theirs['sends'] if self.theirs else frozenset()
+        return frozenset(workspace for pair, workspace in self.scope.receives if pair in theirs)
+
+    def shares(self, agent: dict) -> bool:
+        """Whether this device shows ``agent`` (a Live agent) to the other one."""
+        return isinstance(agent, dict) and agent.get('workspace') in self.workspaces
+
+    async def _read_report(self) -> dict:
+        """Read locally; the wire path scopes it when the frame is sent."""
+        return await asyncio.to_thread(self._report)
+
+    def set_scope(self, scope: Scope) -> None:
+        """This device's pairs with the other one changed (a pause, a resume):
+        drop what it no longer takes and tell the other device."""
+        if scope != self.scope:
+            self.scope = scope
+            self._narrow()
+            self._announce()
+
+    def _taken(self, report: dict) -> dict:
+        """What this device keeps of the other one's report: its agents in
+        the workspaces this device receives from it now, counted again. A
+        pause on either device hides them here at once, whatever the other
+        device sent before it heard of the pause."""
+        agents = _within(report.get('agents'), self.received)
+        return {**report, 'agents': agents, 'counts': _counts(agents)}
+
+    def _narrow(self) -> None:
+        if self.report is not None:
+            self.report = self._taken(self.report)
+
+    # The connection ────────────────────────────────────────────
+
+    async def run(self) -> None:
+        """Until cancelled: meet the other device, keep the link, meet again."""
+        failures = 0
+        while True:
+            wait = None
+            try:
+                await self._session()
+                self.error = ''
+            except asyncio.CancelledError:
+                raise
+            except Outdated as error:
+                self.error, wait = str(error), OUTDATED_WAIT
+            except Exception as error:
+                self.error = _describe(error)
+            finally:
+                self._down()
+            failures = 0 if self.version is not None and wait is None else failures + 1
+            self.version = None
+            delay = wait or BACKOFF[min(failures, len(BACKOFF) - 1)] * random.uniform(0.8, 1.2)
+            await asyncio.sleep(delay)
+
+    async def _session(self) -> None:
+        plan = self.plan
+        relay = sync_ws.parse_relay(plan.relay)
+        role = 'provider' if plan.provider else 'consumer'
+        async with ws_connect(relay.url(plan.room, role), max_size=SOCKET_LIMIT, max_queue=4, close_timeout=2) as ws:
+            told = self.scope.told()
+            hello = {'live': self.speaks[0], 'min': self.speaks[1], 'name': socket.gethostname(), 'pairs': told}
+            if plan.provider:
+                channel, peer = await sync_ws._accept(ws, plan.room, plan.secret)
+                self._check_identity(peer)
+                await channel.send({**hello, 'device': self.identity})
+                theirs = await self._hello(channel)
+                if theirs.get('refused') == 'version':
+                    raise self._outdated(theirs)
+            else:
+                channel = await sync_ws._join(ws, plan.room, plan.secret, self.identity, wait=None)
+                theirs = await self._hello(channel)
+                self._check_identity(sync_ws._peer_info(theirs.get('device')))
+            try:
+                version = self._agree(theirs)
+            except Outdated:
+                await channel.send({'refused': 'version', 'live': self.speaks[0], 'min': self.speaks[1]})
+                raise
+            pairs = _their_pairs(theirs.get('pairs'))
+            if pairs is None:
+                raise sync_ws.HandshakeError('The other device sent a malformed live hello')
+            if not plan.provider:
+                await channel.send(hello)
+            self._channel, self.version, self.theirs, self._told = channel, version, pairs, told
+            self.name = sync_ws._printable(theirs.get('name') or self.name, 128)
+            self.online, self.since, self.seen_at, self.error = True, time.time(), time.time(), ''
+            self._sync_watch()
+            self._announce()  # the pairs may have changed since the hello
+            await self._read(ws, channel)
+
+    @staticmethod
+    async def _hello(channel) -> dict:
+        try:
+            return await channel.recv(timeout=HELLO_WAIT)
+        except TimeoutError:
+            raise sync_ws.HandshakeError('The other device did not finish the live hello') from None
+
+    def _check_identity(self, peer: dict) -> None:
+        if peer['fingerprint'] != self.plan.fingerprint:
+            raise sync_ws.HandshakeError('Another device answered in the live room; pair again explicitly')
+
+    def _agree(self, theirs: dict) -> int:
+        version, oldest = theirs.get('live'), theirs.get('min', theirs.get('live'))
+        if type(version) is not int or type(oldest) is not int:
+            raise sync_ws.HandshakeError('The other device sent a malformed live hello')
+        agreed = min(self.speaks[0], version)
+        if agreed < max(self.speaks[1], oldest):
+            raise self._outdated(theirs)
+        return agreed
+
+    def _outdated(self, theirs: dict) -> Outdated:
+        version = theirs.get('live')
+        if type(version) is int and version < self.speaks[1]:
+            return Outdated(f'{self.name} runs an older Imprint; update it to see its agents')
+        return Outdated(f'{self.name} runs a newer Imprint; update this device to see its agents')
+
+    async def _read(self, ws, channel) -> None:
+        while True:
+            frame = await ws.recv()  # the client's pings notice a relay that went away
+            self.seen_at = time.time()
+            if isinstance(frame, str):
+                raise sync_ws.PeerNotice(sync_ws._notice(frame))
+            plain = channel.cipher.open(frame)  # FrameError: altered, dropped or replayed; the link ends
+            if len(plain) > FRAME_LIMIT:
+                await self._refuse('frame too large')
+                continue
+            try:
+                message = json.loads(plain)
+            except (ValueError, RecursionError):  # not JSON, or nested past what Python reads
+                message = None
+            if not isinstance(message, dict):
+                await self._refuse('malformed frame')
+                continue
+            await self._dispatch(message)
+
+    async def _dispatch(self, message: dict) -> None:
+        if 'op' in message:
+            ask = message.get('id')
+            if not _an_id(ask):
+                await self._refuse('malformed request')
+                return
+            op, body = message.get('op'), message.get('body', {})
+            fn = HANDLERS.get(op) if isinstance(op, str) else None
+            if fn is None:
+                await self._send({'id': ask, 'ok': False, 'error': f'unknown op {sync_ws._printable(op, 40)!r}'})
+            elif not isinstance(body, dict):
+                await self._send({'id': ask, 'ok': False, 'error': 'malformed request body'})
+            elif len(self._handlers) >= AT_ONCE:
+                await self._send({'id': ask, 'ok': False, 'error': 'busy'})
+            else:
+                task = self._spawn(self._handle(ask, op, fn, body))
+                self._handlers.add(task)
+                task.add_done_callback(self._handlers.discard)
+        elif 'ok' in message:
+            ask = message.get('id')
+            if not _an_id(ask) or not isinstance(message.get('ok'), bool):
+                await self._refuse('malformed answer')
+                return
+            waiting = self._pending.get(ask)  # none when the request ended at its timeout
+            if waiting is not None and not waiting.done():
+                waiting.set_result(message)
+        elif message.get('push') == 'live':
+            report = message.get('body')
+            if isinstance(report, dict) and isinstance(report.get('agents'), list) and self._want:
+                self.report, self.report_at = self._taken(report), time.time()
+        elif 'pairs' in message:  # frames come in order: what follows is sent knowing of it
+            pairs = _their_pairs(message.get('pairs'))
+            if pairs is None:
+                await self._refuse('malformed pairs')
+            else:
+                self.theirs = pairs
+                self._narrow()
+        elif 'refused' in message:
+            self.refusals += 1
+        else:
+            await self._refuse('unknown frame')
+
+    async def _handle(self, ask: str, op: str, fn: Handler, body: dict) -> None:
+        try:
+            reply = {'id': ask, 'ok': True, 'body': await fn(self, body)}
+        except LinkError as error:
+            reply = {'id': ask, 'ok': False, 'error': str(error)}
+        except Exception as error:  # the other device gets a reason, this link keeps going
+            reply = {'id': ask, 'ok': False, 'error': f'{type(error).__name__}: {error}'[:240]}
+        with contextlib.suppress(LinkError):  # a link that closed meanwhile answers nobody
+            try:
+                if op == 'live' and reply['ok']:
+                    await self._send_report(reply)
+                else:
+                    await self._send(reply)
+            except FrameTooLarge:
+                await self._send({'id': ask, 'ok': False, 'error': 'the answer is too large for a frame'})
+
+    async def _refuse(self, reason: str) -> None:
+        await self._send({'refused': reason})
+
+    async def _send(self, message: dict) -> None:
+        await self._send_bytes(_compact(message).encode())
+
+    async def _send_report(self, message: dict) -> None:
+        async with self._send_lock:
+            # A pair may be paused while this report waits behind another frame.
+            # Scope, serialize and seal without yielding before the socket write.
+            report = shared(message['body'], self.workspaces)
+            await self._write_bytes(_compact({**message, 'body': report}).encode())
+
+    async def _send_bytes(self, data: bytes, *, checked: bool = True) -> None:
+        async with self._send_lock:  # sealing counts frames: seal and send in one order
+            await self._write_bytes(data, checked=checked)
+
+    async def _write_bytes(self, data: bytes, *, checked: bool = True) -> None:
+        """Write a frame while the caller holds the send lock."""
+        if checked and len(data) > FRAME_LIMIT:
+            raise FrameTooLarge(f'a frame of {len(data)} bytes is over the limit of {FRAME_LIMIT}')
+        channel = self._channel
+        if channel is None:
+            raise LinkError(f'{self.name} is offline')
+        try:
+            await channel.ws.send(channel.cipher.seal(data))
+        except websockets.exceptions.ConnectionClosed:
+            raise LinkError(f'The link with {self.name} closed') from None
+
+    def _spawn(self, coroutine) -> asyncio.Task:
+        task = asyncio.create_task(coroutine)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    def _down(self) -> None:
+        self._channel, self.online, self.report, self.report_at = None, False, None, None
+        self.watched = self.watching = False
+        self.theirs = self._told = None
+        for task in list(self._tasks):
+            task.cancel()
+        self._pusher = self._watch_change = self._telling = None
+        for waiting in self._pending.values():
+            if not waiting.done():
+                waiting.set_exception(LinkError(f'The link with {self.name} closed'))
+
+    # Requests and watching ─────────────────────────────────────
+
+    async def request(self, op: str, body: dict | None = None, timeout: float = REQUEST_TIMEOUT):
+        if not self.online:
+            raise LinkError(f'{self.name} is offline')
+        ask = secrets.token_hex(8)
+        waiting = asyncio.get_running_loop().create_future()
+        self._pending[ask] = waiting
+        try:
+            # One deadline for sending and the answer: a send may wait behind
+            # other frames or for room in the socket. Cancelling it keeps the
+            # frames in order: websockets writes a frame whole as send() starts
+            # and only then waits, and the send lock is left in order.
+            async with asyncio.timeout(timeout):
+                await self._send({'id': ask, 'op': op, 'body': body or {}})
+                reply = await waiting
+        except TimeoutError:
+            raise LinkError(f'{self.name} did not answer in time') from None
+        finally:
+            self._pending.pop(ask, None)
+        if reply.get('ok') is not True:
+            raise LinkError(sync_ws._printable(reply.get('error') or 'refused', 240))
+        answer = reply.get('body')
+        if op == 'live' and isinstance(answer, dict) and isinstance(answer.get('agents'), list):
+            answer = self._taken(answer)  # as a push is kept
+        return answer
+
+    def want_watch(self, on: bool) -> None:
+        """Whether this device wants the other one's reports; asked over the link."""
+        self._want = on
+        self._sync_watch()
+
+    def _sync_watch(self) -> None:
+        if self.online and self._want != self.watching and (self._watch_change is None or self._watch_change.done()):
+            self._watch_change = self._spawn(self._ask_watch(self._want))
+
+    async def _ask_watch(self, on: bool) -> None:
+        try:
+            await self.request('watch', {'on': on})
+        except LinkError as error:
+            self.error = str(error)
+            # The peer may have applied the request before its answer was lost.
+            # Reconcile even if the wish went back to the last acknowledged state.
+            self.watching = None
+            await asyncio.sleep(TICK)
+        else:
+            self.watching = on
+            if not on:
+                self.report = self.report_at = None
+        self._watch_change = None
+        self._sync_watch()  # the wish may have changed meanwhile
+
+    def _announce(self) -> None:
+        if (self.online and self._told != self.scope.told()
+                and (self._telling is None or self._telling.done())):
+            self._telling = self._spawn(self._tell())
+
+    async def _tell(self) -> None:
+        while self.online and self._told != (told := self.scope.told()):
+            try:
+                await self._send({'pairs': told})
+            except LinkError:
+                return
+            self._told = told
+
+    def watched_on(self, on: bool) -> None:
+        self.watched = on
+        if on and (self._pusher is None or self._pusher.done()):
+            self._pusher = self._spawn(self._push())
+        elif not on and self._pusher is not None:
+            self._pusher.cancel()
+            self._pusher = None
+
+    async def _push(self) -> None:
+        loop = asyncio.get_running_loop()
+        while self.watched and self.online:
+            began = loop.time()
+            try:
+                report = await self._read_report()
+                await self._send_report({'push': 'live', 'body': report, 'at': time.time()})
+            except LinkError:
+                return
+            except Exception as error:  # one report that failed to read; the next one may not
+                self.error = _describe(error)
+            await asyncio.sleep(max(0.0, PUSH_EVERY - (loop.time() - began)))
+
+
+def _describe(error: Exception) -> str:
+    if isinstance(error, websockets.exceptions.ConnectionClosed):
+        return 'The link closed'
+    if isinstance(error, FrameError):
+        return 'A frame failed authentication; the link closed'
+    if isinstance(error, (sync_ws.HandshakeError, sync_ws.PeerNotice, LinkError)):
+        return str(error)
+    if isinstance(error, OSError):  # TimeoutError too: the relay did not open the connection in time
+        return f'Cannot reach the relay: {error or type(error).__name__}'[:240]
+    return f'{type(error).__name__}: {error}'[:240]
+
+
+# ── Every link of this process ───────────────────────────────────
+
+_links: dict[str, Link] = {}
+_loop: asyncio.AbstractEventLoop | None = None
+_wake: asyncio.Event | None = None
+_wanted_until = 0.0
+
+
+def _poke() -> None:
+    loop, wake = _loop, _wake
+    if loop is not None and wake is not None:
+        with contextlib.suppress(RuntimeError):  # the loop closed meanwhile
+            loop.call_soon_threadsafe(wake.set)
+
+
+def recheck() -> None:
+    """Read the pairs again now (a pause, forget or remove), from any thread."""
+    _poke()
+
+
+def want(seconds: float = WATCH_LEASE) -> None:
+    """Ask every linked device to push its report for the next ``seconds``,
+    from any thread; the dashboard calls it while its Agents page polls."""
+    global _wanted_until
+    _wanted_until = max(_wanted_until, time.monotonic() + seconds)
+    _poke()
+
+
+def peers() -> list[dict]:
+    """Each linked device: online, name, last report and when, from any thread."""
+    return [link.state() for link in list(_links.values())]
+
+
+async def request(fingerprint: str, op: str, body: dict | None = None, timeout: float = REQUEST_TIMEOUT):
+    """Ask a linked device; raises LinkError when it is offline, refuses or
+    does not answer within ``timeout``. Any event loop may await it."""
+    loop = _loop
+    if loop is None:
+        raise LinkError('No live links run in this process')
+    if asyncio.get_running_loop() is not loop:
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(
+            request(fingerprint, op, body, timeout), loop))
+    link = _links.get(fingerprint)
+    if link is None:
+        raise LinkError('That device has no live link with this one')
+    return await link.request(op, body, timeout)
+
+
+def call(fingerprint: str, op: str, body: dict | None = None, timeout: float = REQUEST_TIMEOUT):
+    """``request`` for code outside the event loop (a worker thread)."""
+    loop = _loop
+    if loop is None:
+        raise LinkError('No live links run in this process')
+    return asyncio.run_coroutine_threadsafe(request(fingerprint, op, body, timeout), loop).result(timeout + 5)
+
+
+async def manage(*, tick: float = TICK, report: Callable[[], dict] = _report) -> None:
+    """Keep a link with each device ``plans`` names while this process owns
+    the links of its data directory; read the pairs every ``tick``."""
+    global _loop, _wake
+    from . import sync_pairs
+    from .sync_pair_lock import owner
+    with owner('sync-live.lock') as acquired:
+        if not acquired:
+            return
+        _loop, _wake = asyncio.get_running_loop(), asyncio.Event()
+        tasks: dict[str, asyncio.Task] = {}
+        stopping: set[asyncio.Task] = set()
+        try:
+            while True:
+                try:
+                    identity = sync_ws.get_device_identity()
+                    wanted = plans(await asyncio.to_thread(sync_pairs.pairs), identity['fingerprint'])
+                except (OSError, ValueError, sqlite3.Error):  # a busy database: keep the links, read again
+                    _wake.clear()
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(_wake.wait(), tick)
+                    continue
+                for fingerprint in list(_links):
+                    if fingerprint not in wanted or wanted[fingerprint][0] != _links[fingerprint].plan:
+                        _links.pop(fingerprint)
+                        task = tasks.pop(fingerprint)
+                        task.cancel()
+                        stopping.add(task)
+                watch = time.monotonic() < _wanted_until
+                for fingerprint, (plan, scope) in wanted.items():
+                    link = _links.get(fingerprint)
+                    if link is None:
+                        link = _links[fingerprint] = Link(plan, scope, identity, report=report)
+                        tasks[fingerprint] = asyncio.create_task(link.run())
+                    link.set_scope(scope)
+                    link.want_watch(watch)
+                stopping = {task for task in stopping if not task.done()}
+                _wake.clear()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(_wake.wait(), tick)
+        finally:
+            running = [*tasks.values(), *stopping]
+            for task in running:
+                task.cancel()
+            await asyncio.gather(*running, return_exceptions=True)
+            _links.clear()
+            _loop = _wake = None
+
+
+async def run(*, report: Callable[[], dict] = _report) -> None:
+    """Take the links over when another owner of this data directory exits."""
+    while True:
+        await manage(report=report)
+        await asyncio.sleep(2)

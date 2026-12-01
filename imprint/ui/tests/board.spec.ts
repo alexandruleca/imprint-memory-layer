@@ -136,6 +136,43 @@ test('the Board tab opens from its address and lays Tasks out by status', async 
   await expect(page.getByRole('tab', { name: 'History' })).toHaveAttribute('aria-selected', 'true');
 });
 
+test('a ready-to-go Refinement shows its scheduled move on the Board', async ({ page }) => {
+  await base(page);
+  const deadline = now + 3600;
+  await mockBoard(page, [task({ id: 'T-ref01', title: 'Refined export', acceptance: ['Exports CSV'], ready_at: deadline })]);
+  await page.goto('/agents/#board');
+
+  const card = page.locator('[data-task="T-ref01"]');
+  await expect(card).toContainText('Ready to go');
+  await expect(card.locator('time')).toHaveAttribute('datetime', new Date(deadline * 1000).toISOString());
+});
+
+test('a Done Task shows landed or not landed on the card and in the drawer (ADR 0288)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const done = [
+    task({ id: 'T-land1', title: 'Merged checkout', status: 'done', acceptance: ['ok'], ended_at: now - 100,
+      landing: { landed: true, label: 'landed' } }),
+    task({ id: 'T-land2', title: 'Waiting checkout', status: 'done', acceptance: ['ok'], ended_at: now - 100,
+      landing: { landed: false, reason: 'waiting_for_your_merge', label: 'not landed: waiting for your merge',
+        action: 'Merge it yourself into its base.', escalated: true,
+        links: [{ label: 'Pull request', url: 'https://github.com/alex/shop/pull/84' }] } }),
+  ];
+  await mockBoard(page, done);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/agents/#board');
+  await page.getByRole('button', { name: /Show Done/ }).click();
+  await expect(page.locator('li[data-task="T-land1"]')).toContainText('Landed');
+  await expect(page.locator('li[data-task="T-land2"]')).toContainText('not landed: waiting for your merge');
+
+  await page.locator('li[data-task="T-land2"]').getByRole('button', { name: /Open/ }).click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer.getByTestId('landing-status')).toContainText('not landed: waiting for your merge');
+  await expect(drawer.getByRole('link', { name: 'Pull request' })).toHaveAttribute('href', 'https://github.com/alex/shop/pull/84');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('li[data-task="T-land2"]')).toBeVisible();
+});
+
 test('a new Task is created from the dialog and opens', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const asked = await mockBoard(page, board());
@@ -574,6 +611,40 @@ test('the drawer hands a Task waiting for the person back to agents (ADR 0266)',
   expect(asked.some(a => a.method === 'POST' && a.path === '/api/tasks/T-mine1/pickup')).toBe(true);
   await expect(page.getByText('T-mine1 is ready for pickup')).toBeVisible();
   await expect(drawer.getByRole('button', { name: 'Ready for pickup' })).toHaveCount(0);
+});
+
+test('the Dispatcher strip offers the Land role and Keep to this device, off by default (ADRs 0272 and 0291)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const changes: unknown[] = [];
+  const dispatch = { workspace: 'default', on: false, server: true, autonomy: 'ready', running: [], recent: [], roles: [] as string[],
+    refine: false, held: null, next: [], clients: [], devices: [], keep: false };
+  await page.route('**/api/tasks/dispatch**', route => {
+    if (route.request().method() === 'PUT') {
+      const body = JSON.parse(route.request().postData() ?? '{}');
+      changes.push(body);
+      dispatch.roles = body.roles ?? dispatch.roles;
+      dispatch.on = dispatch.roles.length > 0;
+      dispatch.keep = body.keep ?? dispatch.keep;
+    }
+    return route.fulfill({ json: dispatch });
+  });
+  await page.goto('/agents/#board');
+  for (const role of ['Refine Backlog', 'Work', 'Review', 'Land']) {
+    await expect(page.getByRole('checkbox', { name: role, exact: true })).not.toBeChecked();
+  }
+  const land = page.getByRole('checkbox', { name: 'Land', exact: true });
+  await expect(land).not.toBeChecked();
+  await land.click();
+  await expect.poll(() => changes.length).toBe(1);
+  expect(changes[0]).toMatchObject({ roles: ['land'] });
+  // Keep to this device (ADR 0272): its own switch beside the roles.
+  const keep = page.getByRole('checkbox', { name: 'Keep to this device' });
+  await expect(keep).not.toBeChecked();
+  await keep.click();
+  await expect.poll(() => changes.length).toBe(2);
+  expect(changes[1]).toEqual({ keep: true });
+  await expect(keep).toBeChecked();
 });
 
 test('the Features tab is in the simple dashboard too and fits a phone', async ({ page }) => {

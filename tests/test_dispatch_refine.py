@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import time
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
@@ -11,6 +12,8 @@ from unittest.mock import patch
 
 from imprint import tasks
 from imprint.dispatch import dispatched, loop, store
+from imprint.tasks import refinement
+from imprint.tasks_tool import detail
 
 from test_dispatch_loop import LoopCase
 
@@ -118,6 +121,89 @@ class RunTests(RefineCase):
                        'ended_at': __import__('time').time(), 'outcome': 'review', 'pid': 4242})
         with redirect_stderr(io.StringIO()):
             self.assertIsNone(self.dispatcher.dispatch())
+
+
+class ReadyToGoTests(RefineCase):
+    def mark(self):
+        with patch.dict(os.environ, {'FAKE_REFINE': 'ready-to-go', 'IMPRINT_DISPATCH_DECISION_WAIT_HOURS': '2'}):
+            before = time.time()
+            run = dispatched.run(self.task, role='refine')
+        state = tasks.get(self.task)
+        self.assertEqual(run['detail'], 'marked the Task ready to go')
+        self.assertEqual((state['status'], state['holder']), ('backlog', None))
+        self.assertGreaterEqual(state['ready_at'], before + 7200)
+        self.assertLessEqual(state['ready_at'], time.time() + 7200)
+        self.assertIn('Ready to go: moves to Ready at', detail(state))
+        return state['ready_at']
+
+    def test_dispatch_pass_moves_it_at_the_deadline_even_with_only_refine_on(self):
+        at = self.mark()
+        tasks.comment(self.task, 'Another agent added context', actor=tasks.agent('another'))
+        self.assertEqual(refinement.promote_due('default', now=at - 1), [])
+        self.assertEqual(tasks.get(self.task)['status'], 'backlog')
+
+        with patch('imprint.tasks.refinement.time.time', return_value=at):
+            self.assertIsNone(self.dispatcher.dispatch())
+            self.assertEqual(refinement.promote_due('default'), [])
+        state = tasks.get(self.task)
+        self.assertEqual(state['status'], 'ready')
+        self.assertNotIn('ready_at', state)
+        self.assertEqual(tasks.generation(self.task), 0)
+
+    def assert_wait_cancelled(self, at):
+        self.assertNotIn('ready_at', tasks.get(self.task))
+        with patch('imprint.tasks.refinement.time.time', return_value=at + 1):
+            self.assertEqual(refinement.promote_due('default'), [])
+        self.assertEqual(tasks.get(self.task)['status'], 'backlog')
+
+    def test_persons_comment_cancels_the_move(self):
+        at = self.mark()
+        tasks.comment(self.task, 'Hold this one')
+        self.assert_wait_cancelled(at)
+
+    def test_persons_edit_cancels_the_move(self):
+        at = self.mark()
+        tasks.edit(self.task, title='Needs more investigation')
+        self.assert_wait_cancelled(at)
+
+    def test_persons_move_cancels_the_move(self):
+        at = self.mark()
+        tasks.move(self.task, 'backlog', position=1)
+        self.assert_wait_cancelled(at)
+
+    def test_a_question_without_criteria_is_a_successful_refinement(self):
+        with patch.dict(os.environ, {'FAKE_REFINE': 'question'}):
+            run = dispatched.run(self.task, role='refine')
+        self.assertEqual(run['outcome'], 'refined')
+        state = tasks.get(self.task)
+        self.assertEqual((state['status'], state['holder']), ('backlog', None))
+        self.assertEqual(tasks.pending_question(state)['text'], 'Which export?')
+        self.assertNotIn('ready_at', state)
+        tasks.comment(self.task, 'I will decide later')
+        self.assertEqual(loop.refinements('default'), [])
+
+    def test_a_question_overrides_a_ready_to_go_verdict(self):
+        with patch.dict(os.environ, {'FAKE_REFINE': 'question-ready-to-go'}):
+            run = dispatched.run(self.task, role='refine')
+        self.assertEqual(run['outcome'], 'refined')
+        state = tasks.get(self.task)
+        self.assertEqual(state['status'], 'backlog')
+        self.assertTrue(state['acceptance'])
+        self.assertIsNotNone(tasks.pending_question(state))
+        self.assertNotIn('ready_at', state)
+
+    def test_a_verdict_without_criteria_cannot_schedule_a_move(self):
+        with patch.dict(os.environ, {'FAKE_REFINE': 'no-criteria-ready-to-go'}):
+            run = dispatched.run(self.task, role='refine')
+        self.assertEqual(run['outcome'], 'failed')
+        self.assertNotIn('ready_at', tasks.get(self.task))
+
+    def test_zero_wait_disables_automatic_readiness(self):
+        with patch.dict(os.environ, {'FAKE_REFINE': 'ready-to-go', 'IMPRINT_DISPATCH_DECISION_WAIT_HOURS': '0'}):
+            dispatched.run(self.task, role='refine')
+        state = tasks.get(self.task)
+        self.assertNotIn('ready_at', state)
+        self.assertEqual(state['status'], 'backlog')
 
 
 if __name__ == '__main__':

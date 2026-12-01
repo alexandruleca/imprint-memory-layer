@@ -181,6 +181,20 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
               ? <>{FEATURE_HINTS[task.status]}. A Feature is Done once every task of it that was not cancelled is Done.</>
               : <>{STATUS_LABELS[task.status]}: {STATUS_HINTS[task.status].toLowerCase()}.</>}
           </p>
+          {!feature && task.status === "done" && task.landing && (
+            <p className="-mt-1 text-xs sm:col-span-2" data-testid="landing-status">
+              <span className={task.landing.landed ? "text-muted-foreground" : task.landing.escalated ? "text-destructive" : "text-amber-700 dark:text-amber-300"}>
+                {task.landing.label}
+              </span>
+              {!task.landing.landed && task.landing.action && (
+                <span className="text-muted-foreground"> · {task.landing.action}</span>
+              )}
+              {task.landing.links?.map((link) => (
+                <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer"
+                  className="ml-2 text-primary underline-offset-2 hover:underline">{link.label}</a>
+              ))}
+            </p>
+          )}
         </div>
 
         {feature && task.tasks.length > 0 && <FeatureProgress task={task} />}

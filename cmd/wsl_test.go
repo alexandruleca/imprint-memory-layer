@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hunter/imprint/internal/hooks"
 	"github.com/hunter/imprint/internal/instructions"
 	"github.com/hunter/imprint/internal/jsonutil"
 )
@@ -119,20 +120,17 @@ func TestWSLProfilesPreserveSettingsAndRemainIdempotent(t *testing.T) {
 			if strings.Count(string(encoded), "imprint-wsl' hook stop") != 1 {
 				t.Fatalf("duplicate stop hook: %s", encoded)
 			}
-			// Claude Code's notice hooks, on each prompt and after each tool call,
-			// are one script beside the launcher (ADRs 0212, 0240).
-			prompt := path.Join(p.ClaudeHome, "imprint-prompt")
-			if target == "claude-code" {
-				if strings.Count(string(encoded), "imprint-prompt'\"") != 1 || strings.Count(string(encoded), "imprint-prompt' PostToolUse") != 1 ||
-					!strings.Contains(string(encoded), "UserPromptSubmit") {
-					t.Fatalf("notice hooks: %s", encoded)
-				}
-				script, err := os.ReadFile(local(prompt))
-				if err != nil || !strings.Contains(string(script), wslBridgeMarker) || !strings.Contains(string(script), filepath.Join(`D:\Relocated Imprint`, "imprint", "prompt_notices.sh")) {
-					t.Fatalf("prompt script: %s %v", script, err)
-				}
-			} else if strings.Contains(string(encoded), "UserPromptSubmit") {
-				t.Fatalf("%s got Claude Code's prompt hook", target)
+			// Claude Code's and Codex's notice hooks, on each prompt and after
+			// each tool call, are one script beside the launcher (ADRs 0212,
+			// 0240, 0275).
+			prompt := path.Join(path.Dir(hooksFile), "imprint-prompt")
+			if strings.Count(string(encoded), "imprint-prompt'\"") != 1 || strings.Count(string(encoded), "imprint-prompt' PostToolUse") != 1 ||
+				!strings.Contains(string(encoded), "UserPromptSubmit") {
+				t.Fatalf("%s notice hooks: %s", target, encoded)
+			}
+			script, err := os.ReadFile(local(prompt))
+			if err != nil || !strings.Contains(string(script), wslBridgeMarker) || !strings.Contains(string(script), filepath.Join(`D:\Relocated Imprint`, "imprint", "prompt_notices.sh")) {
+				t.Fatalf("prompt script: %s %v", script, err)
 			}
 			// Claude Code's permission prompts reach the Windows dashboard through the launcher (ADR 0249).
 			if want := map[string]int{"claude-code": 1, "codex": 0}[target]; strings.Count(string(encoded), "imprint-wsl' hook permission-request") != want ||
@@ -166,7 +164,10 @@ func TestWSLLauncherShellSyntaxAndDataIsolation(t *testing.T) {
 		// Claude Code's conversation, so the Windows server holds claims as it (ADR 0210).
 		"--client-session \"${CLAUDE_CODE_SESSION_ID:-}\"",
 		// Claude Code's inbox reaches the Windows server, which relays messages to it (ADR 0245).
-		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED\""} {
+		// and a Dispatched run's marker, so its hooks leave its calls alone (ADR 0277).
+		"export WSLENV=\"${WSLENV:+$WSLENV:}CLAUDE_CODE_MESSAGING_SOCKET:CLAUDE_CODE_MESSAGING_TOKEN:CLAUDE_CODE_ENTRYPOINT:CLAUDE_CODE_SESSION_ATTENDED:IMPRINT_DISPATCH_RUN\"",
+		// The launcher's process, whose ancestors hold Cursor's command line (ADR 0277).
+		"--client-pid \"$$\""} {
 		if !strings.Contains(script, part) {
 			t.Fatalf("missing %s", part)
 		}
@@ -480,6 +481,9 @@ func TestWSLCursorCLIRegistrationWritesItsMCPEntryRuleAndHooks(t *testing.T) {
 		"postToolUse":  {{"command": command("post-search"), "matcher": "MCP:search"}, {"command": command("cursor-post-read"), "matcher": "Read|Grep"}},
 		"stop":         {{"command": "./mine.sh"}, {"command": command("stop")}},
 		"sessionEnd":   {{"command": command("stop")}},
+		// Cursor's prompt waits for these, bounded by their timeout (ADR 0277).
+		"beforeShellExecution": {{"command": command("cursor-approval"), "timeout": hooks.CursorApprovalTimeout}},
+		"beforeMCPExecution":   {{"command": command("cursor-approval"), "timeout": hooks.CursorApprovalTimeout}},
 	}
 	gotHooks, _ := json.Marshal(hooksData["hooks"])
 	wantHooks, _ := json.Marshal(want)

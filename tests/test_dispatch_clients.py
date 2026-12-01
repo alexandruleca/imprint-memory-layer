@@ -527,6 +527,8 @@ FAKE_CURSOR = textwrap.dedent('''\
         sys.exit(0)
     print(json.dumps({{'type': 'assistant', 'message': {{'role': 'assistant',
                        'content': [{{'type': 'text', 'text': 'The sandbox refused the test run'}}]}}}}))
+    print(json.dumps({{'type': 'result', 'subtype': 'success', 'is_error': False,
+                       'result': 'Working on itThe sandbox refused the test run'}}))
     sys.exit(1)
 ''')
 CURSOR_HELP = ('-p, --print  Print responses to console --output-format <format> text | json | stream-json '
@@ -617,8 +619,25 @@ class CursorDetectionTests(CursorCase):
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/home/me/.local/bin/agent')
         self.assertEqual(asked, ['cursor-agent', 'agent'])
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/opt/cursor/cursor-agent'}), \
-             patch.object(wsl, 'is_file', return_value=True):
+             patch.object(wsl, 'is_program', return_value=True):
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/opt/cursor/cursor-agent')
+
+    def test_a_setting_that_names_no_program_is_named_in_the_reason(self):
+        from imprint.dispatch import wsl
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'gone')}):
+            missing = self.cursor_found()
+        self.assertIn(f'dispatch.cursor.command names {self.root / "gone"}, which is not a program on this system',
+                      missing['reason'])
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}), \
+             patch.object(wsl, 'is_program', return_value=False):
+            missing = self.cursor_found('Ubuntu-26.04')
+        self.assertIn('dispatch.cursor.command names /home/me/.local/bin/agent, which is not a program in Ubuntu-26.04',
+                      missing['reason'])
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': 'C:\\cursor\\agent.exe'}), \
+             patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]):
+            missing = self.cursor_found('Ubuntu-26.04')
+        self.assertIn('no cursor-agent or agent on PATH, and dispatch.cursor.command', missing['reason'])
+        self.assertIn('is no Linux path', missing['reason'])
 
     def test_imprint_is_connected_to_cursor_cli_by_its_user_mcp_json_here_and_in_wsl(self):
         from imprint.dispatch import wsl
@@ -640,6 +659,18 @@ class CursorDetectionTests(CursorCase):
         self.assertFalse(found['available'])
         self.assertIn('Imprint is not connected to Cursor CLI: run `imprint connect cursor`', found['reason'])
         self.assertNotIn('cursor', clients.allowed())
+
+    def test_in_a_distribution_it_says_to_enroll_the_distribution(self):
+        from imprint.dispatch import wsl
+        with patch.object(wsl, 'which', side_effect=lambda d, n: '/home/me/.local/bin/agent' if n == 'agent' else None), \
+             patch.object(wsl, 'run', side_effect=lambda d, argv, timeout=30: '2026.11.22' if argv[-1] == '--version'
+                          else CURSOR_HELP), \
+             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'read', return_value=None), \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': ''}):
+            found = self.cursor_found('Ubuntu-26.04')
+        self.assertFalse(found['available'])
+        self.assertIn('Imprint is not connected to Cursor CLI in Ubuntu-26.04: run '
+                      '`imprint wsl setup --distribution Ubuntu-26.04 --target cursor`', found['reason'])
 
     def test_an_older_cursor_cli_without_the_flags_it_needs_is_refused(self):
         self.write_cursor('-p, --print --output-format <format> stream-json --sandbox <mode>')
@@ -677,6 +708,34 @@ class CursorDetectionTests(CursorCase):
         self.assertIn('does not run on native Windows', reason)
         self.assertEqual(probed, [])  # nothing is tried there
 
+    def test_on_native_windows_cursor_cli_says_its_sandbox_does_not_run_there_installed_or_not(self):
+        # Only Cursor's own check: other clients' lookups would ask Windows' APIs.
+        with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'win32'):
+            installed = clients.detect(runners.CURSOR)
+            with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '', 'PATH': str(self.root / 'empty')}):
+                missing = clients.detect(runners.CURSOR)
+        for found in (installed, missing):
+            self.assertFalse(found['available'])
+            self.assertIn('its sandbox does not run on native Windows', found['reason'])
+        self.assertEqual(self.probes, [])  # nothing is tried there
+
+    def test_on_windows_a_linux_path_setting_names_the_binary_in_wsl_not_here(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}):
+            with patch.object(runners.sys, 'platform', 'win32'):
+                self.assertEqual(runners.configured(runners.CURSOR), '')
+                self.assertEqual(runners.configured(runners.CURSOR, 'Ubuntu-26.04'), '/home/me/.local/bin/agent')
+            with patch.object(runners.sys, 'platform', 'linux'):
+                self.assertEqual(runners.configured(runners.CURSOR), '/home/me/.local/bin/agent')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': 'cursor-agent'}):
+            self.assertEqual(runners.configured(runners.CURSOR, 'Ubuntu-26.04'), '')  # in WSL only a Linux path
+
+    def test_a_set_path_that_is_not_a_program_here_is_named(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'gone' / 'agent'),
+                                     'PATH': str(self.root / 'empty')}):
+            found = self.cursor_found()
+        self.assertEqual(found['reason'], f"dispatch.cursor.command names {self.root / 'gone' / 'agent'}, "
+                                          'which is not a program on this system')
+
     def test_on_macos_cursor_cli_runs_where_its_sandbox_does(self):
         """Seatbelt, which Cursor's sandbox uses there and refuses to start without (ADR 0269)."""
         with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'darwin'):
@@ -698,14 +757,14 @@ class CursorDetectionTests(CursorCase):
         with patch.object(wsl, 'which', side_effect=lambda d, n: '/home/me/.local/bin/agent' if n == 'agent' else None), \
              patch.object(wsl, 'run', side_effect=lambda d, argv, timeout=30: '2026.11.22' if argv[-1] == '--version'
                           else CURSOR_HELP), \
-             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'is_file', return_value=False), \
+             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'is_program', return_value=False), \
              patch.object(wsl, 'read', return_value='{"mcpServers": {"imprint": {}}}'), \
              patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': ''}):
             found = self.cursor_found('Ubuntu-26.04')
         self.assertTrue(found['available'], found)
         [(argv, where)] = self.probes
         self.assertEqual(where, 'Ubuntu-26.04')
-        self.assertEqual(argv[3:], ['/home/me/.local/bin/agent', runners.CURSOR_POLICY])
+        self.assertEqual(argv[3:], ['/home/me/.local/bin/agent', runners.CURSOR_POLICY, 'linux'])
 
 
 @unittest.skipIf(sys.platform == 'win32', 'the probe is a POSIX shell script')
@@ -797,8 +856,26 @@ class CursorRunTests(CursorCase):
         self.assertEqual(run['outcome'], 'failed')
         comment = [e for e in tasks.history(self.task) if e['kind'] == 'comment'][-1]
         self.assertIn('The Dispatched session (Cursor CLI) ended (exit code 1)', comment['data']['text'])
-        self.assertIn('The sandbox refused the test run', comment['data']['text'])
+        self.assertEqual(comment['data']['text'].split('The end of its log:\n\n', 1)[1],
+                         'The sandbox refused the test run')
         self.assertFalse(dispatched.client_dir_path(run['id']).exists())
+
+
+    def test_cursor_log_tail_falls_back_when_the_final_event_has_no_text(self):
+        path = store.log_path('cursor-test')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        events = [
+            {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Earlier message'}]}},
+            {'type': 'assistant', 'message': {'content': [{'type': 'tool_use'}]}},
+            {'type': 'result', 'result': 'Fallback result'},
+        ]
+        path.write_text('\n'.join(json.dumps(event) for event in events), encoding='utf-8')
+        self.assertEqual(dispatched.log_tail(path, client='cursor'), 'Fallback result')
+
+        events[1]['message']['content'].append({'type': 'text', 'text': 'Final message'})
+        path.write_text('\n'.join(json.dumps(event) for event in events), encoding='utf-8')
+        path.with_suffix('.last').write_text('Sidecar message', encoding='utf-8')
+        self.assertEqual(dispatched.log_tail(path, client='cursor'), 'Sidecar message')
 
 
 class StripClientsTests(ClientsCase):

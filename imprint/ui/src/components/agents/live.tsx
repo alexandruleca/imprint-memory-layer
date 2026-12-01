@@ -28,6 +28,7 @@ import { useStoredString } from "@/lib/use-stored";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { ConversationPanel } from "./conversation";
+import { HostedPanel, HostedSessions } from "./hosted";
 import { PromptAnswer } from "./prompt-answer";
 import { clientName, folderName, messageState } from "./format";
 import { ago } from "./board/format";
@@ -163,6 +164,8 @@ export function LiveView() {
   return (
     <div className="space-y-5 px-4 pb-10 sm:px-8">
       <Summary data={data} simple={simple} filter={shownFilter} onFilter={setFilter} layout={layout} onLayout={setLayout} />
+      {/* Cursor sessions Imprint hosts: started, talked to and stopped here (ADR 0278); the simple dashboard's come with T-pnh71. */}
+      {!simple && <HostedSessions now={now} />}
       {data.agents.length === 0 ? (
         <Empty className="border border-border bg-card">
           <EmptyHeader>
@@ -208,7 +211,9 @@ export function LiveView() {
       {data.others.length > 0 && (!shownFilter || shownFilter === "others") && <Others data={data} now={now} />}
       <Sheet open={!!open} onOpenChange={(o) => { if (!o) setTalking(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
-          {open && <ConversationPanel key={open.id} agent={open} now={now} />}
+          {open && (open.hosted || open.client === "cursor-hosted"
+            ? <HostedPanel key={open.id} id={open.id} now={now} onChanged={() => void live.refresh()} />
+            : <ConversationPanel key={open.id} agent={open} now={now} />)}
         </SheetContent>
       </Sheet>
       <p className="text-xs text-muted-foreground">
