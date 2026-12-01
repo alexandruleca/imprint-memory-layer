@@ -1078,7 +1078,8 @@ class DevicesTests(unittest.TestCase):
     def test_what_another_release_sends_malformed_is_left_out_or_emptied(self):
         agents = [
             'not an agent', {'id': ''}, remote_agent('x1', state='sleeping'), remote_agent('x2', activity={'label': 'No since'}),
-            remote_agent('ok', name={'a': 1}, client=None, project=7, started_at='then', task={'id': 'T-1', 'role': 'flying'},
+            remote_agent('ok', name={'a': 1}, client=None, project=7, started_at='then',
+                         task={'id': 'T-1', 'title': 'Remote Task', 'role': ['working']},
                          activity={'kind': 3, 'label': ['x'], 'since': 1500.0, 'options': ['Yes', 2], 'question': {'q': 1}},
                          actions=[{'label': 'Editing', 'at': 'now'}, 'nope'], tokens={'context': 'lots'},
                          messages=[{'id': 'm1', 'text': 'hi', 'sent_at': 1.0}, {'id': 'm2', 'text': {'t': 1}, 'sent_at': 2.0}],

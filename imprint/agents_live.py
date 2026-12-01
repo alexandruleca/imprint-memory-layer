@@ -771,7 +771,7 @@ def _remote_agent(agent) -> dict | None:
         doing.pop('prompt', None)
     task = agent.get('task')
     if not (isinstance(task, dict) and isinstance(task.get('id'), str) and isinstance(task.get('title'), str)
-            and task.get('role') in _ROLE_NAMES):
+            and isinstance(task.get('role'), str) and task['role'] in _ROLE_NAMES):
         task = None
     else:
         task = {**task, 'next': _short(task.get('next')), 'stalling': task.get('stalling') is True}
