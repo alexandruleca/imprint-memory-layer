@@ -30,7 +30,7 @@ three rules hold:
 
 On a Windows runtime, a client registered in a WSL profile (``imprint wsl
 setup``) is a client of its own here, reading the same folders in that
-profile's home (``wsl`` in the clients table; ADR 0300). Reading a stopped
+profile's home (``wsl`` in the clients table; ADR 0301). Reading a stopped
 distribution's files starts it, so its folders are left as they are, and
 remembered, until it runs. A profile registered for a named Linux user is
 read and written as that user inside the distribution: a UNC path alone
@@ -105,7 +105,7 @@ def plan(clients: list[dict]) -> dict[str, list[str]]:
 
     Clients that read the fewest folders choose first; a client that reads a
     folder already chosen adds none, and otherwise its preferred one. Folders
-    in ``require_skills`` are always added too (Cursor's own; ADR 0299)."""
+    in ``require_skills`` are always added too (Cursor's own; ADR 0300)."""
     connected = [c for c in clients if c.get('connected')]
     targets: dict[str, list[str]] = {}
     for kind in registry.KINDS:
@@ -135,7 +135,7 @@ def readers(kind: str, folder, clients: list[dict]) -> list[str]:
 def expand(clients: list[dict]) -> list[dict]:
     """The clients, and each WSL profile a client is registered in as a
     connected client of its own, with its ``distribution`` and ``user``
-    (ADR 0300). Expanding twice changes nothing."""
+    (ADR 0301). Expanding twice changes nothing."""
     expanded = []
     for client in clients:
         expanded.append({key: value for key, value in client.items() if key != 'wsl'})

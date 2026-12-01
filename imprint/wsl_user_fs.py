@@ -1,4 +1,4 @@
-"""Filesystem access to a WSL profile as its registered Linux user (ADR 0300).
+"""Filesystem access to a WSL profile as its registered Linux user (ADR 0301).
 
 A Windows UNC path into a distribution runs as that distribution's default
 user. A registration that names another user (``imprint wsl setup --user``)

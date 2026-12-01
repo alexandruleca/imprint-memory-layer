@@ -1551,24 +1551,42 @@ def api_agent_conversation(session_id: str, after: int | None = None, before: in
     person's messages to it and their states. A Cursor transcript records
     no tool results, where its messages would show, so none is marked seen
     (ADR 0276)."""
-    from . import agent_conversation, agent_messages, agents_live
-    found = agents_live.transcript_for(session_id)
-    board_session = agent_messages.board_session_of(session_id, running=False)
-    sent = agent_messages.messages(board_session) if board_session else []
-    if found is None:
-        return {"client": None, "entries": [], "start": 0, "next": 0, "size": 0, "more_before": False,
-                "messages": sent, "transcript": False}
-    path, client = found
+    from . import agents_live
     try:
-        part = agent_conversation.read(path, client, after=after, before=before)
+        return agents_live.conversation(session_id, after=after, before=before)
     except OSError as error:
         return JSONResponse({"error": f"Its transcript could not be read: {error}"}, status_code=409)
-    raw = part.pop("raw")
-    shown = agent_conversation.seen(raw, sent) if client != "cursor" else []
-    if shown:
-        agent_messages.mark_seen(shown)
-        sent = agent_messages.messages(board_session)
-    return {**part, "client": client, "messages": sent, "transcript": True}
+
+
+@app.get("/api/agents/remote/{fingerprint}/{session_id}/conversation")
+def api_remote_agent_conversation(fingerprint: str, session_id: str,
+                                  after: int | None = None, before: int | None = None):
+    """A linked device's agent's conversation through the live link (ADR 0251):
+    the agent's own device reads and redacts it as its own panel does. The panel
+    polls while open; an offline device is 503 with ``offline: true`` so what
+    was already loaded stays. An agent that device does not share, or an
+    unknown one, is refused."""
+    from . import live_link
+    peer = next((p for p in live_link.peers() if p.get("fingerprint") == fingerprint), None)
+    if peer is None or not peer.get("online"):
+        name = (peer or {}).get("name") or "That device"
+        return JSONResponse({"error": f"{name} is offline", "offline": True}, status_code=503)
+    body: dict = {"agent": session_id}
+    if after is not None:
+        body["after"] = after
+    if before is not None:
+        body["before"] = before
+    try:
+        return live_link.call(fingerprint, "trail", body)
+    except live_link.Refused as error:  # that device answered: its reason, never "offline"
+        text = str(error)
+        return JSONResponse({"error": text}, status_code=404 if "not shared" in text.lower() else 502)
+    except live_link.LinkError as error:
+        text = str(error)
+        lowered = text.lower()
+        if "offline" in lowered or "closed" in lowered or "no live link" in lowered:
+            return JSONResponse({"error": text, "offline": True}, status_code=503)
+        return JSONResponse({"error": text}, status_code=502)
 
 
 @app.get("/api/agents/prompts")

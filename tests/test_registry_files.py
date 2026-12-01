@@ -39,7 +39,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.codex = {'name': 'codex', 'label': 'Codex', 'connected': True, 'skills': [str(self.shared)],
                       'personas': [str(self.codex_agents)], 'persona_format': 'codex'}
         # Cursor's coverage list stays the fewest-folders input; its own folder
-        # is also required wherever it is connected (ADR 0299).
+        # is also required wherever it is connected (ADR 0300).
         self.cursor = {'name': 'cursor', 'label': 'Cursor', 'connected': True,
                        'skills': [str(self.shared), str(self.cursor_skills), str(self.claude_skills),
                                   str(self.home / '.codex' / 'skills')],
@@ -58,7 +58,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertEqual(plan(self.clients), {'skill': [str(self.claude_skills), str(self.shared),
                                                         str(self.cursor_skills)],
                                               'persona': [str(self.claude_agents), str(self.codex_agents)]})
-        # Cursor alone keeps today's ~/.agents/skills and always gets its own (ADR 0299).
+        # Cursor alone keeps today's ~/.agents/skills and always gets its own (ADR 0300).
         self.assertEqual(plan([self.cursor])['skill'], [str(self.shared), str(self.cursor_skills)])
         self.assertEqual(plan([self.cursor, self.claude])['skill'],
                          [str(self.claude_skills), str(self.cursor_skills)])
@@ -243,7 +243,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertTrue((victim / 'keep.txt').exists())
         self.assertEqual(list(self.manifest(self.claude_skills)), ['deploy'])
 
-    # ── Cursor's own folder (ADR 0299) ─────────────────────────────
+    # ── Cursor's own folder (ADR 0300) ─────────────────────────────
 
     def test_cursor_gets_its_own_folder_and_the_users_skills_there_are_left_alone(self):
         theirs = self.cursor_skills / 'git-branch-naming'
@@ -275,7 +275,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertIn('Edited in Cursor', (self.claude_skills / 'deploy' / 'SKILL.md').read_text())
 
     def test_a_cursor_only_upgrade_keeps_todays_folder_and_adds_its_own(self):
-        # Before ADR 0299, Cursor alone wrote ~/.agents/skills. The required
+        # Before ADR 0300, Cursor alone wrote ~/.agents/skills. The required
         # ~/.cursor/skills target must not retire that managed destination.
         legacy = {**self.cursor, 'skills': [str(self.shared)], 'require_skills': []}
         item = registry.create('skill', skill())
@@ -289,7 +289,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertEqual(self.manifest(self.shared)['deploy']['id'], item['id'])
         self.assertEqual(self.manifest(self.cursor_skills)['deploy']['id'], item['id'])
 
-    # ── WSL profiles' homes (ADR 0300) ─────────────────────────────
+    # ── WSL profiles' homes (ADR 0301) ─────────────────────────────
 
     def wsl_clients(self, distribution='Ubuntu'):
         """What `imprint clients --json` reports on a Windows runtime with
@@ -417,7 +417,7 @@ class RegistryFilesTests(unittest.TestCase):
 
         UNC paths run as the distribution's default user, so a private home
         for bob is unreachable that way. Discovery carries bob; apply uses
-        wsl_user_fs as bob (ADR 0300)."""
+        wsl_user_fs as bob (ADR 0301)."""
         from imprint import wsl_user_fs
         fs_root = self.home.parent / 'wsl-fs' / 'Ubuntu'
         bob_skills = fs_root / 'home' / 'bob' / '.cursor' / 'skills'
@@ -464,7 +464,7 @@ class RegistryFilesTests(unittest.TestCase):
 
     def test_named_user_wsl_helper_failures_land_in_problems(self):
         """A wsl.exe / real-_HELPER failure is OSError: that profile's folders
-        land in problems and the rest of apply continues (ADR 0300)."""
+        land in problems and the rest of apply continues (ADR 0301)."""
         from imprint import wsl_user_fs
         fs_root = self.home.parent / 'wsl-fs' / 'Ubuntu'
         bob_skills = fs_root / 'home' / 'bob' / '.cursor' / 'skills'
@@ -519,7 +519,7 @@ class RegistryFilesTests(unittest.TestCase):
     def test_discovery_keeps_what_it_found_when_a_wsl_probe_fails_after_listing(self):
         """A named-user WSL folder lists, then its helper fails probing one
         candidate (a timeout): discovery skips that candidate and still lists
-        the native folders' skills and the WSL folder's other ones (ADR 0300)."""
+        the native folders' skills and the WSL folder's other ones (ADR 0301)."""
         from imprint import wsl_user_fs
         fs_root = self.home.parent / 'wsl-fs' / 'Ubuntu'
         bob_skills = fs_root / 'home' / 'bob' / '.cursor' / 'skills'

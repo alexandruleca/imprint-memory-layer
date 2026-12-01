@@ -99,6 +99,14 @@ def _dispatch_tag(tag: dict, actor: dict | None) -> dict:
                     for oid in evidence.values())):
             raise ValueError('landing evidence requires reviewed and landed Git object IDs on a Land deployment')
         kept['landing'] = evidence
+    if 'conflicts' in tag:
+        # The files Git stopped on when a landing session began, which Mend counts on
+        # every device (ADR 0299).
+        files = tag['conflicts']
+        if (tag['role'] != 'landing' or not isinstance(files, list) or not 0 < len(files) <= 20
+                or any(not isinstance(name, str) or not 0 < len(name) <= 300 for name in files)):
+            raise ValueError('conflicts requires 1 to 20 file names on a landing session')
+        kept['conflicts'] = list(files)
     return kept
 
 

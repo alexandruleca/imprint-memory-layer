@@ -1,5 +1,5 @@
 ---
-title: ADR 0299 — Cursor's skills go into its own folder
+title: ADR 0300 — Cursor's skills go into its own folder
 description: Wherever Cursor is connected, every active skill is also written into ~/.cursor/skills as a required target, while the fewest-folders plan still uses Cursor's full coverage list so today's destinations stay written.
 ---
 
@@ -7,7 +7,7 @@ description: Wherever Cursor is connected, every active skill is also written in
 - Date: 2026-12-01
 - Scope: the person set the direction on Task T-269bp; no Cursor surface was checked after the change (the Task says none is needed)
 - Amends: [ADR 0169](0169-skills-and-personas-are-written-into-the-folders-clients-read.md) — Cursor keeps its coverage skill folders for the fewest-folders plan, and `~/.cursor/skills` is always written where Cursor is connected as a required target
-- Related: [ADR 0171](0171-personas-are-written-for-codex-and-cursor.md) (Cursor's personas, unchanged), [ADR 0300](0300-skills-and-personas-reach-the-homes-of-registered-wsl-profiles.md) (the same folder inside WSL profiles), [skills](../skills.md), Task T-269bp
+- Related: [ADR 0171](0171-personas-are-written-for-codex-and-cursor.md) (Cursor's personas, unchanged), [ADR 0301](0301-skills-and-personas-reach-the-homes-of-registered-wsl-profiles.md) (the same folder inside WSL profiles), [skills](../skills.md), Task T-269bp
 
 ## Context
 

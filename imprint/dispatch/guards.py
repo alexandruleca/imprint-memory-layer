@@ -214,8 +214,11 @@ def switch_off_after_failures(run: dict) -> bool:
     if limit <= 0 or failures_in_a_row() < limit:
         return False
     from . import status
+    failures = failures_in_a_row()
     for workspace in store.switched_on_workspaces():
         status.set_roles(workspace, set())
+        # What tells this switch-off from the person's own (ADR 0299).
+        store.record_switch_off(workspace, failure_limit=limit, failures=failures, task=run.get('task'))
     tasks.comment(run['task'], f'The Dispatcher on this device switched itself off, every role, after {limit} '
                   'Dispatched sessions failed in a row; the comments on their Tasks say why. Switch its roles on '
                   'again from the Board when that is fixed.', to=['user'], actor=SYSTEM, workspace=run['workspace'])

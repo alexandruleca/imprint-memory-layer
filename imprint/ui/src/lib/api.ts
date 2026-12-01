@@ -454,7 +454,7 @@ export interface SkillVersion {
 }
 export interface SkillFolder { kind: SkillKind; folder: string; clients: string[]; distribution?: string }
 export interface SkillProblem { path: string; problem: string }
-/** A folder in a WSL distribution that is not running: written once it runs (ADR 0300). */
+/** A folder in a WSL distribution that is not running: written once it runs (ADR 0301). */
 export interface SkillWaiting { kind: SkillKind; folder: string; distribution: string }
 /** What the last write into the clients' folders did. */
 export interface SkillReport {
@@ -1315,11 +1315,15 @@ export type ConversationEntry = {
   kind: "prompt" | "reply" | "tool" | "result" | "context" | "turn" | "permission" | "notice"; id: string; at: number | null;
   text?: string; call?: string | null; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
   no_result?: boolean; status?: string | null; open?: boolean;
+  /** A hosted record's order and version (ADR 0278); a transcript's entries have neither. */
+  n?: number; v?: number;
   decision?: "allowed" | "rejected" | "unanswered" | "answered" | "skipped";
 };
 export type ConversationPart = {
   client: "claude" | "codex" | "cursor" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
   messages: AgentMessage[]; transcript: boolean;
+  /** Over the live link: how many of the oldest messages were left out to fit a frame (ADR 0251). */
+  messages_left_out?: number;
 };
 /** A running session's conversation: its end, an earlier part (`before`), or what was written since `after`. */
 export function getConversation(sessionId: string, at: { after?: number; before?: number } = {}) {
@@ -1327,6 +1331,14 @@ export function getConversation(sessionId: string, at: { after?: number; before?
   if (at.after !== undefined) qs.set("after", String(at.after));
   if (at.before !== undefined) qs.set("before", String(at.before));
   return fetchAPI<ConversationPart>(`/api/agents/${encodeURIComponent(sessionId)}/conversation${qs.size ? `?${qs}` : ""}`);
+}
+/** A linked device's agent's conversation through the live link (ADR 0251): read and redacted on that device. */
+export function getRemoteConversation(fingerprint: string, sessionId: string, at: { after?: number; before?: number } = {}) {
+  const qs = new URLSearchParams();
+  if (at.after !== undefined) qs.set("after", String(at.after));
+  if (at.before !== undefined) qs.set("before", String(at.before));
+  return fetchAPI<ConversationPart>(
+    `/api/agents/remote/${encodeURIComponent(fingerprint)}/${encodeURIComponent(sessionId)}/conversation${qs.size ? `?${qs}` : ""}`);
 }
 export type LiveOther = { name: string | null; client: string | null; device: string | null; task: string; title: string;
   project: string; status: TaskStatus; next: string | null; progress_at: number | null; stalling: boolean };
@@ -1517,7 +1529,7 @@ export type TaskQuestion = {
   assumed: string | null; assumed_at: number | null; until: number | null;
 };
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
@@ -1651,6 +1663,11 @@ export type DispatchStatus = {
   keep?: boolean;
   /** Paired devices, by id, that keep to themselves. */
   keeping?: string[];
+  /** Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299). */
+  symptoms?: {
+    kind: string; id: string; task?: string | null; title: string; facts: string; reason?: string;
+    since?: number | null; age?: number; workspace: string; project?: string | null; device?: string | null;
+  }[];
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */
 export function getDispatch(refresh = false) {
