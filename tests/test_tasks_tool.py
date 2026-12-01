@@ -247,6 +247,7 @@ class TasksToolTests(unittest.TestCase):
         git('commit', '-qm', 'Shared work', '--allow-empty')
         shared = git('rev-parse', 'HEAD')
         tasks.checkpoint(upstream, 'Other work saved', branch=parent, commit=shared, actor=owner, workspace='default')
+        git('remote', 'add', 'origin', '.')
         git('update-ref', f'refs/remotes/origin/{parent}', shared)
         git('switch', '-qc', branch)
         git('branch', '-D', parent)
@@ -283,6 +284,65 @@ class TasksToolTests(unittest.TestCase):
         self.assertGreater(run.call_args.kwargs['timeout'], 0)
         self.assertLessEqual(run.call_args.kwargs['timeout'], 3)
         self.assertEqual(run.call_args.kwargs['env']['GIT_ALLOW_PROTOCOL'], '')
+
+    def test_checkpoint_without_a_remote_leaves_pushed_unknown(self):
+        git = self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        git('switch', '-qc', branch)
+        git('commit', '-qm', 'Local only', '--allow-empty')
+        reply, saved = self._git_checkpoint(task, branch, git('rev-parse', 'HEAD'))
+        self.assertNotIn('not pushed', reply)
+        self.assertNotIn('pushed', saved)
+        self.assertEqual(saved['stacked_on'], [])
+
+    def test_checkpoint_stacking_git_calls_stay_bounded_with_many_task_branches(self):
+        git = self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        upstream = tasks.create('Other work', project='imprint', workspace='default')['id']
+        parent = f'task/{upstream[2:]}-other'
+        git('switch', '-qc', parent)
+        git('commit', '-qm', 'Shared work', '--allow-empty')
+        git('branch', branch)
+        for index in range(80):
+            git('branch', f'task/zzzz{index:02d}-noise')
+        git('switch', '-q', branch)
+        git('commit', '-qm', 'This Task', '--allow-empty')
+        commit = git('rev-parse', 'HEAD')
+        from imprint.dispatch import git as dispatch_git
+
+        real = dispatch_git.result
+        calls = []
+
+        def counted(path, *args, **kwargs):
+            calls.append(args)
+            return real(path, *args, **kwargs)
+
+        with patch.object(dispatch_git, 'result', side_effect=counted):
+            reply, saved = self._git_checkpoint(task, branch, commit)
+        self.assertIn(f'Warning: stacked on {upstream}', reply)
+        self.assertEqual(saved['stacked_on'], [upstream])
+        self.assertLessEqual(len(calls), 12, calls)
+        self.assertEqual(sum(1 for args in calls if args and args[0] == 'for-each-ref'), 3)
+
+    def test_checkpoint_keeps_pushed_when_stacking_hits_the_budget(self):
+        git = self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        git('switch', '-qc', branch)
+        git('commit', '-qm', 'Saved work', '--allow-empty')
+        commit = git('rev-parse', 'HEAD')
+        git('remote', 'add', 'origin', '.')
+        from imprint.dispatch import git as dispatch_git
+        from imprint.tasks import checkpoint_git
+
+        def push_then_raise(state, named_branch, named_commit, actor, workspace, outcome):
+            outcome['pushed'] = False
+            raise dispatch_git.GitError('Local Git time budget expired')
+
+        with patch.object(checkpoint_git, '_observe', side_effect=push_then_raise):
+            reply, saved = self._git_checkpoint(task, branch, commit)
+        self.assertIn('Warning: not pushed.', reply)
+        self.assertIs(saved['pushed'], False)
+        self.assertNotIn('stacked_on', saved)
 
     def test_an_agent_claims_checkpoints_and_releases_through_the_tools(self):
         task = tasks.create('Parser', project='imprint', acceptance=['Parses'], status='ready',
