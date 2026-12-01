@@ -287,6 +287,9 @@ function Overview({ report, empty, found, now, onCreate }: {
                   <span className="w-20 shrink-0 text-muted-foreground">{f.kind === "skill" ? "Skills" : "Personas"}</span>
                   <code className="min-w-0 break-all font-mono text-xs">{f.folder}</code>
                   <span className="text-xs text-muted-foreground">{f.clients.join(", ")}</span>
+                  {report.waiting?.some((w) => w.kind === f.kind && w.folder === f.folder) ? (
+                    <span className="text-xs text-muted-foreground">· written once WSL {f.distribution} runs</span>
+                  ) : null}
                 </li>
               ))}
             </ul>

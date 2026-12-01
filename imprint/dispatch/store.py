@@ -127,6 +127,21 @@ def _connect() -> sqlite3.Connection:
     # The projects this device's Dispatcher cloned because it had no folder for them (ADR 0253).
     conn.execute('CREATE TABLE IF NOT EXISTS clones (workspace TEXT NOT NULL, project TEXT NOT NULL, path TEXT NOT NULL,'
                  ' distro TEXT, remote TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (workspace, project))')
+    # Pass-over reasons the Dispatcher has been holding, with when each reason started (ADR 0299).
+    # Device-local like the rest of this store, so CLI status and a restarted dashboard share them.
+    # ``check``: 'guard' when a check before any start gave the reason (its project's folder, a
+    # takeover's missing work), which a held pass checks again; 'start' when a start attempt did.
+    conn.execute('CREATE TABLE IF NOT EXISTS pass_overs (workspace TEXT NOT NULL, task TEXT NOT NULL,'
+                 " role TEXT NOT NULL, reason TEXT NOT NULL, since REAL NOT NULL, \"check\" TEXT NOT NULL DEFAULT 'start',"
+                 ' PRIMARY KEY (workspace, task))')
+    # A failure-limit switch-off, recorded when the Dispatcher switched a workspace off itself and
+    # forgotten when a role is switched on there again, so a person's own off is never taken for it.
+    conn.execute('CREATE TABLE IF NOT EXISTS switch_offs (workspace TEXT PRIMARY KEY, at REAL NOT NULL,'
+                 ' failure_limit INTEGER NOT NULL, failures INTEGER NOT NULL, task TEXT)')
+    if 'check' not in {row[1] for row in conn.execute('PRAGMA table_info(pass_overs)')}:
+        with _write_locked(conn):  # a table made by this Task's first version (ADR 0299)
+            if 'check' not in {row[1] for row in conn.execute('PRAGMA table_info(pass_overs)')}:
+                conn.execute("ALTER TABLE pass_overs ADD COLUMN \"check\" TEXT NOT NULL DEFAULT 'start'")
     return conn
 
 
@@ -217,6 +232,8 @@ def set_roles(workspace: str, wanted, *, legacy: set[str] | None = None, review_
                          'ON CONFLICT (workspace, role) DO UPDATE SET enabled = excluded.enabled, '
                          'changed_at = CASE WHEN enabled = excluded.enabled THEN changed_at ELSE excluded.changed_at END',
                          (workspace, role, int(role in wanted), now))
+        if wanted:  # switched on again: a switch-off the failure limit made is over (ADR 0299)
+            conn.execute('DELETE FROM switch_offs WHERE workspace = ?', (workspace,))
         # Kept for a release that reads only these, should the device go back to one (ADR 0237).
         for table, on in (('switches', any(role in wanted for role in SWITCH_ROLES)),
                           ('refine_switches', 'refine' in wanted)):
@@ -417,3 +434,47 @@ def mark_cleaned(workspace: str, task: str) -> None:
 def recent(limit: int = 20) -> list[dict]:
     with closing(_connect()) as conn:
         return [dict(row) for row in conn.execute('SELECT * FROM runs ORDER BY started_at DESC LIMIT ?', (limit,))]
+
+
+def remember_pass_over(workspace: str, task: str, role: str, reason: str, since: float, *,
+                       check: str = 'start') -> None:
+    """Record that ``task`` in ``workspace`` is being passed over for ``reason`` since ``since``;
+    ``check`` says what gave the reason: 'guard' (checked again on a held pass) or 'start'."""
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            'INSERT INTO pass_overs (workspace, task, role, reason, since, "check") VALUES (?, ?, ?, ?, ?, ?) '
+            'ON CONFLICT(workspace, task) DO UPDATE SET role = excluded.role, reason = excluded.reason, '
+            'since = excluded.since, "check" = excluded."check"',
+            (workspace, task, role, reason, since, check))
+
+
+def forget_pass_over(workspace: str, task: str) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute('DELETE FROM pass_overs WHERE workspace = ? AND task = ?', (workspace, task))
+
+
+def list_pass_overs(workspace: str | None = None) -> list[dict]:
+    """Pass-overs this device's Dispatcher has recorded, optionally for one workspace."""
+    with closing(_connect()) as conn:
+        if workspace is None:
+            rows = conn.execute(
+                'SELECT workspace, task, role, reason, since, "check" FROM pass_overs ORDER BY since').fetchall()
+        else:
+            rows = conn.execute(
+                'SELECT workspace, task, role, reason, since, "check" FROM pass_overs WHERE workspace = ? ORDER BY since',
+                (workspace,)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def record_switch_off(workspace: str, *, failure_limit: int, failures: int, task: str | None) -> None:
+    """Record that the failure limit switched ``workspace``'s Dispatcher off on this device (ADR 0299)."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT OR REPLACE INTO switch_offs (workspace, at, failure_limit, failures, task)'
+                     ' VALUES (?, ?, ?, ?, ?)', (workspace, time.time(), failure_limit, failures, task))
+
+
+def switch_off(workspace: str) -> dict | None:
+    """The failure-limit switch-off still in effect for ``workspace``: none once a role is on again."""
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT * FROM switch_offs WHERE workspace = ?', (workspace,)).fetchone()
+    return dict(row) if row else None

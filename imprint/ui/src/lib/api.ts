@@ -452,8 +452,10 @@ export interface SkillVersion {
   replaced_at: number;
   paths: string[];
 }
-export interface SkillFolder { kind: SkillKind; folder: string; clients: string[] }
+export interface SkillFolder { kind: SkillKind; folder: string; clients: string[]; distribution?: string }
 export interface SkillProblem { path: string; problem: string }
+/** A folder in a WSL distribution that is not running: written once it runs (ADR 0301). */
+export interface SkillWaiting { kind: SkillKind; folder: string; distribution: string }
 /** What the last write into the clients' folders did. */
 export interface SkillReport {
   folders: SkillFolder[];
@@ -462,6 +464,8 @@ export interface SkillReport {
   taken: string[];
   kept: string[];
   problems: SkillProblem[];
+  /** An older API omits it. */
+  waiting?: SkillWaiting[];
   at: number;
   error?: string;
 }
@@ -1539,7 +1543,7 @@ export type TaskQuestion = {
   assumed: string | null; assumed_at: number | null; until: number | null;
 };
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
@@ -1673,6 +1677,11 @@ export type DispatchStatus = {
   keep?: boolean;
   /** Paired devices, by id, that keep to themselves. */
   keeping?: string[];
+  /** Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299). */
+  symptoms?: {
+    kind: string; id: string; task?: string | null; title: string; facts: string; reason?: string;
+    since?: number | null; age?: number; workspace: string; project?: string | null; device?: string | null;
+  }[];
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */
 export function getDispatch(refresh = false) {
