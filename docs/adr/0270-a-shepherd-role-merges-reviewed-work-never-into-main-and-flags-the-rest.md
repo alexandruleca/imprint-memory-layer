@@ -12,6 +12,7 @@ description: A fifth Dispatcher role, Shepherd, off by default, merges Tasks who
 - Amended by:
   - [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) — pull-request lookups once per project per pass; settled PRs until the Task changes
   - [ADR 0282](0282-deploy-waits-for-a-tasks-blockers-to-land.md) — its merge: a Task whose pull request is approved waits for its Blockers to land
+  - [ADR 0287](0287-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) — its "What it flags": a reviewed Task whose base is the remote's default branch also gets one GitHub pull request for the person to merge
 - Related: [ADR 0271](0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md) (the Shepherd's other pass), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches travel through the base's remote), [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) (Task bases are mainlines)
 
 ## Context
