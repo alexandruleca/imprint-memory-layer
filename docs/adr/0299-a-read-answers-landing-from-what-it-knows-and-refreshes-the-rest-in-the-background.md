@@ -56,4 +56,15 @@ Board reads (`attach`) and every Dispatcher pass with Work on (`paused`) call th
 
 ## Validation
 
-Pending.
+T-9chy8, 2026-12-01, natively on Northrend (Windows 11, the installed runtime's Python 3.13 venv, projects in WSL Ubuntu-26.04) against a read-only SQLite backup of the live data, with the live transcripts and project repositories. `GET /api/tasks/needs-you` went through FastAPI's test client, and every git subprocess on the read's thread was counted:
+
+| Read | dev before this record | this record |
+|---|---|---|
+| First read in a process | 630 s, 2,509 git calls | 18.4 s, 116 git calls; the rest in the background (62 s) |
+| Warm (three reads) | every read recomputes, about 630 s | 0.63-0.80 s, no git |
+| Cache older than its TTL | about 630 s | 0.95 s, no git; refreshed in the background (44 s) |
+| After a restart (stored answers) | about 630 s | 4.2 s, 22 git calls; then 0.75 s, no git |
+
+- The installed release (v0.68.0-dev.1, before landing) answered the live endpoint over HTTP in 1.5-2.5 s warm.
+- The warm reads listed the same 53 rows each time. Rows with Needs you's Blocker check taking landing answers and rows with it asking git were identical in one process. The one row that differed from the first read was an agent waiting for an answer, which comes from live sessions.
+- Python: `tests/test_landing.py` covers a landed answer kept from memory and from the stored setting after a reset, an old answer served while the background refreshes it, a read that runs out of its budget, unchanged answers not written again, `settled`, and the Blocker rules for a Task on the project's base, on another Task's branch and on another base. `tests/test_dispatch_remote.py` covers Needs you's Blocker rows ending once landing refreshes after the base moves, and no git about a landed Blocker once the base moves on. All of these fail on the code before this record. 259 tests across landing, Needs you, the Dispatcher's remote, landed, unlanded, pull-request, shepherd, loop and deploy modules, and `tasks_tool`, pass.
