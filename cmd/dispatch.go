@@ -53,7 +53,7 @@ type client struct {
 	personaFormat string
 	// wslSkills and wslPersonas are the same folders in a WSL profile
 	// registered for the client, as Linux paths in that profile's homes: the
-	// registry writes into them too while the distribution runs (ADR 0291).
+	// registry writes into them too while the distribution runs (ADR 0299).
 	wslSkills   func(wslProfile) []string
 	wslPersonas func(wslProfile) []string
 }

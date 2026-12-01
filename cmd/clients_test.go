@@ -229,7 +229,7 @@ func TestStaleRegistrationIsNotConnectedButIsCleaned(t *testing.T) {
 }
 
 // The clients table says where each client reads skills and personas
-// (ADRs 0169, 0171): Claude Code and Cursor their own folders (ADR 0290), the
+// (ADRs 0169, 0171): Claude Code and Cursor their own folders (ADR 0298), the
 // others ~/.agents/skills first.
 func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 	home := t.TempDir()
@@ -284,7 +284,7 @@ func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 
 // A client registered in a WSL profile reads the same folders in that
 // profile's home, which imprint clients --json reports as \\wsl.localhost
-// paths for the registry to write into (ADR 0291).
+// paths for the registry to write into (ADR 0299).
 func TestClientsListTheirFoldersInRecordedWSLProfiles(t *testing.T) {
 	profile := wslProfile{Distribution: "Ubuntu-26.04", Home: "/home/alex", ClaudeHome: "/home/alex/.claude",
 		CodexHome: "/home/alex/.codex", CursorHome: "/home/alex/.cursor", CopilotHome: "/home/alex/.copilot"}

@@ -38,7 +38,7 @@ class RegistryFilesTests(unittest.TestCase):
                        'skills': [str(self.claude_skills)], 'personas': [str(self.claude_agents)]}
         self.codex = {'name': 'codex', 'label': 'Codex', 'connected': True, 'skills': [str(self.shared)],
                       'personas': [str(self.codex_agents)], 'persona_format': 'codex'}
-        # Imprint counts only on Cursor's own skills folder (ADR 0290).
+        # Imprint counts only on Cursor's own skills folder (ADR 0298).
         self.cursor = {'name': 'cursor', 'label': 'Cursor', 'connected': True,
                        'skills': [str(self.cursor_skills)],
                        'personas': [str(self.cursor_agents), str(self.claude_agents)]}
@@ -55,7 +55,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertEqual(plan(self.clients), {'skill': [str(self.claude_skills), str(self.shared),
                                                         str(self.cursor_skills)],
                                               'persona': [str(self.claude_agents), str(self.codex_agents)]})
-        # Cursor's skills go into its own folder, alone or beside the others (ADR 0290).
+        # Cursor's skills go into its own folder, alone or beside the others (ADR 0298).
         self.assertEqual(plan([self.cursor])['skill'], [str(self.cursor_skills)])
         self.assertEqual(plan([self.cursor, self.claude])['skill'], [str(self.cursor_skills), str(self.claude_skills)])
         # Personas the same way: Cursor reads Claude Code's agents, not Codex's TOML.
@@ -231,7 +231,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertTrue((victim / 'keep.txt').exists())
         self.assertEqual(list(self.manifest(self.claude_skills)), ['deploy'])
 
-    # ── Cursor's own folder (ADR 0290) ─────────────────────────────
+    # ── Cursor's own folder (ADR 0298) ─────────────────────────────
 
     def test_cursor_gets_its_own_folder_and_the_users_skills_there_are_left_alone(self):
         theirs = self.cursor_skills / 'git-branch-naming'
@@ -261,7 +261,7 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertIn('Edited in Cursor', registry.get(item['id'])['files']['SKILL.md'])
         self.assertIn('Edited in Cursor', (self.claude_skills / 'deploy' / 'SKILL.md').read_text())
 
-    # ── WSL profiles' homes (ADR 0291) ─────────────────────────────
+    # ── WSL profiles' homes (ADR 0299) ─────────────────────────────
 
     def wsl_clients(self, distribution='Ubuntu'):
         """What `imprint clients --json` reports on a Windows runtime with

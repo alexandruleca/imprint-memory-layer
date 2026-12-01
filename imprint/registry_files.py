@@ -28,7 +28,7 @@ three rules hold:
 
 On a Windows runtime, a client registered in a WSL profile (``imprint wsl
 setup``) is a client of its own here, reading the same folders in that
-profile's home (``wsl`` in the clients table; ADR 0291). Reading a stopped
+profile's home (``wsl`` in the clients table; ADR 0299). Reading a stopped
 distribution's files starts it, so its folders are left as they are, and
 remembered, until it runs.
 """
@@ -121,7 +121,7 @@ def readers(kind: str, folder, clients: list[dict]) -> list[str]:
 
 def expand(clients: list[dict]) -> list[dict]:
     """The clients, and each WSL profile a client is registered in as a
-    connected client of its own, with its ``distribution`` (ADR 0291).
+    connected client of its own, with its ``distribution`` (ADR 0299).
     Expanding twice changes nothing."""
     expanded = []
     for client in clients:

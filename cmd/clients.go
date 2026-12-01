@@ -64,7 +64,7 @@ type clientStatus struct {
 	Personas      []string `json:"personas,omitempty"`
 	PersonaFormat string   `json:"persona_format,omitempty"`
 	// WSL are the WSL profiles this installation registered the client in,
-	// each with the same folders in that profile's home (ADR 0291).
+	// each with the same folders in that profile's home (ADR 0299).
 	WSL []wslFolders `json:"wsl,omitempty"`
 }
 

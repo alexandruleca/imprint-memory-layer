@@ -716,7 +716,7 @@ func CodexAgentsDir() string { return filepath.Join(CodexHome(), "agents") }
 // ~/.agents/skills and, as third-party folders, ~/.claude/skills and
 // ~/.codex/skills, but not on every surface and setting; it lists a name
 // found in several once, preferring its own folder's copy. So Imprint
-// counts only on Cursor's own folder (ADR 0290).
+// counts only on Cursor's own folder (ADR 0298).
 func CursorSkillsDirs() []string {
 	return []string{filepath.Join(CursorConfigDir(), "skills")}
 }
