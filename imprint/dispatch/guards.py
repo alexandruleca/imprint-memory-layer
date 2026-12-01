@@ -289,7 +289,7 @@ def recorded_base(task: str, workspace: str | None) -> str | None:
 def made_from(task: str, workspace: str | None) -> str | None:
     """The commit the Dispatcher made the Task's branch from: where the
     Task's own changes start, even when that was another Task's branch
-    (ADR 0305); None when it did not make it."""
+    (ADR 0306); None when it did not make it."""
     made = _made(task, workspace)
     return made[1] if made else None
 
@@ -691,7 +691,7 @@ def _merge_evidence(path: str, task_id: str, base: str, *, branch: str | None,
 def _own_starts(path: str, work: str, tip: str, made: str | None) -> list[str]:
     """Where the Task's own changes start: the commit its branch was made
     from, when that is in the work's history (another Task's branch it was
-    stacked on included), then the work's merge base with ``tip`` (ADR 0305)."""
+    stacked on included), then the work's merge base with ``tip`` (ADR 0306)."""
     from . import git
     starts = []
     if made and git.has_commit(path, made) and in_history(path, made, work):
@@ -706,7 +706,7 @@ def _already_in(path: str, task_id: str, work: str, tip: str, *, branch: str | N
                 remote_url: str | None, made: str | None, light: bool = False) -> tuple[str, str] | None:
     """How a Task's work that is not in ``tip``'s history is in it all the
     same, judged by the Task's own changes, not everything since the full
-    merge base, which carries a stacked parent's commits (ADR 0305):
+    merge base, which carries a stacked parent's commits (ADR 0306):
     ``evidence``, a commit naming the Task (or its merged pull request),
     back to the newest revert, at or after which the own changes keep its
     tree; ``content``, the own changes leave ``tip``'s tree as it is;
@@ -754,7 +754,7 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
             branch: str | None = None, created_at: float | None = None,
             remote_url: str | None = None, once: bool = False,
             made: str | None = None, light: bool = False) -> tuple[str, str] | None:
-    """How ``work`` of ``task`` is already in ``base``, or None (ADRs 0286, 0305).
+    """How ``work`` of ``task`` is already in ``base``, or None (ADRs 0286, 0306).
 
     Returns ``(kind, through)``: ``kind`` is ``ancestor`` when ``work`` (or a
     recorded landing commit) is in ``base``'s history; otherwise, judged by
@@ -809,7 +809,7 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
 def landed(path: str, task: str | dict, work: str, base: str, *,
            branch: str | None = None, created_at: float | None = None,
            remote_url: str | None = None, made: str | None = None) -> bool:
-    """Whether a Task's work is in ``base``, as ``landing`` judges it (ADRs 0286, 0305)."""
+    """Whether a Task's work is in ``base``, as ``landing`` judges it (ADRs 0286, 0306)."""
     return landing(path, task, work, base, branch=branch, created_at=created_at,
                    remote_url=remote_url, made=made) is not None
 

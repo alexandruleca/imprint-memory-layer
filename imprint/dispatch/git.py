@@ -168,7 +168,7 @@ def merged_tree(path: str, ours: str, theirs: str, *, merge_base: str | None = N
     """The tree of merging ``theirs`` into ``ours``, or None when the merge
     conflicts or git cannot produce one. ``merge_base``: the commit the
     merge takes as their common start instead of git's own merge base, so
-    only the changes ``theirs`` made since it are brought in (ADR 0305).
+    only the changes ``theirs`` made since it are brought in (ADR 0306).
     ``ours_wins`` (``-Xours``): a conflicting hunk keeps ``ours``."""
     code, out, _ = result(path, 'merge-tree', '--write-tree', *(['-Xours'] if ours_wins else []),
                           *([f'--merge-base={merge_base}'] if merge_base else []), ours, theirs)
@@ -197,7 +197,7 @@ EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
 def holds_changes(path: str, at: str, work: str, *, since: str, ours_wins: bool = False) -> bool:
     """Whether ``at`` already holds the changes ``work`` made since the
     commit ``since``: bringing only those in leaves ``at``'s tree as it is
-    (ADR 0305). ``ours_wins``, for work a commit in ``at`` names: a hunk that
+    (ADR 0306). ``ours_wins``, for work a commit in ``at`` names: a hunk that
     a later change there conflicts with keeps ``at``'s side, and a file the
     work adds that ``at`` holds, byte for byte, under another path counts as
     there, as a migration renumbered when it landed is."""
@@ -229,7 +229,7 @@ def rebased_into(path: str, tip: str, work: str, *, since: float | None) -> str 
     """A commit of ``tip`` standing for the work's own commits when every
     commit of ``tip..work`` (merges aside) has its subject among the commits
     ``tip`` gained after ``since``, as a rebase or cherry-pick keeps them;
-    the newest such commit, else None (ADR 0305)."""
+    the newest such commit, else None (ADR 0306)."""
     import datetime
     code, out, _ = result(path, 'log', '--no-merges', '--format=%s', f'{tip}..{work}')
     subjects = [line.strip() for line in out.splitlines() if line.strip()] if code == 0 else []

@@ -381,7 +381,7 @@ def _pr_retry(state: dict, workspace: str, history: list[dict], remotes: dict[st
     return True
 
 
-# How work outside the base's history is in it all the same, as the already-in note says (ADR 0305).
+# How work outside the base's history is in it all the same, as the already-in note says (ADR 0306).
 _ALREADY_IN = {'evidence': 'squash/cherry-pick', 'content': 'with the same changes', 'rebased': 'rebased'}
 
 

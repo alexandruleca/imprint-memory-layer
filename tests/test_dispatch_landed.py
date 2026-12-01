@@ -166,7 +166,7 @@ class LandedCase(unittest.TestCase):
 
 
 class OwnChangesCase(LandedCase):
-    """Judged by the Task's own changes since its branch was made (ADR 0305)."""
+    """Judged by the Task's own changes since its branch was made (ADR 0306)."""
 
     def squash(self, branch: str, message: str, *, rename: dict | None = None) -> str:
         """Squash ``branch`` onto dev as one commit, files moved as ``rename`` says."""

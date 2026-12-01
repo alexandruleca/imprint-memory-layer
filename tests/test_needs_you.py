@@ -143,7 +143,7 @@ class ReasonTests(NeedsYouCase):
         tasks.move(self.task, 'done')
         tasks.move(other, 'cancelled')
         # Comments and assignments of Done/Cancelled do not wait (ADR 0265), and a Done
-        # Task with no commit of its own has nothing to land either (ADR 0305).
+        # Task with no commit of its own has nothing to land either (ADR 0306).
         self.assertEqual(self.rows(), [])
         self.assertEqual(tasks.user_inbox(mark=False), [])
         self.assertEqual(self.api.get('/api/tasks/inbox').json()['comments'], [])  # the toasts and the drawer
