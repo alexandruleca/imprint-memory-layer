@@ -68,7 +68,13 @@ def _make_parent(folder: dict, path: str) -> None:
 
 
 def listing(folder: dict) -> dict[str, dict[str, str]]:
-    """Git's worktree records keyed by path, with unquoted paths and reasons."""
+    """Git's worktree records keyed by path, with unquoted paths and reasons;
+    within ``folders.reuse``, a listing young enough stands."""
+    from . import folders
+    return folders.kept(('worktrees', folder['path']), lambda: _listing(folder))
+
+
+def _listing(folder: dict) -> dict[str, dict[str, str]]:
     found = {}
     output = git.run(folder['path'], 'worktree', 'list', '--porcelain', '-z')
     for record in output.split('\0\0'):

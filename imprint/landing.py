@@ -13,6 +13,7 @@ import json
 import re
 import threading
 import time
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 from . import config, tasks
@@ -69,6 +70,19 @@ _refreshing: set[str] = set()  # workspaces a background refresh is computing
 # WSL each git call takes about a quarter of a second, and one Task takes about
 # a dozen; whatever a read leaves goes on in the background.
 READ_BUDGET = 1.0
+# Set by a read that shows landing but must not wait on git for it (the Dispatcher's status,
+# T-r2w21): it serves the answers it has and leaves the rest to the background refresh.
+_cached_only: ContextVar[bool] = ContextVar('landing_cached_only', default=False)
+
+
+@contextmanager
+def cached_only():
+    """Within this block, landing asks git nothing on the reading thread."""
+    token = _cached_only.set(True)
+    try:
+        yield
+    finally:
+        _cached_only.reset(token)
 
 
 def reset() -> None:
@@ -639,7 +653,7 @@ def refresh(workspace: str | None = None, *, force: bool = False,
     """
     active = workspace or config.get_active_workspace()
     return _refresh(active, memo=memo, fresh_ok=not force, reuse=not force,
-                    budget=None if force else READ_BUDGET)
+                    budget=None if force else (0.0 if _cached_only.get() else READ_BUDGET))
 
 
 def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
