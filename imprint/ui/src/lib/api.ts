@@ -1324,6 +1324,14 @@ export function getConversation(sessionId: string, at: { after?: number; before?
   if (at.before !== undefined) qs.set("before", String(at.before));
   return fetchAPI<ConversationPart>(`/api/agents/${encodeURIComponent(sessionId)}/conversation${qs.size ? `?${qs}` : ""}`);
 }
+/** A linked device's agent's conversation through the live link (ADR 0251): read and redacted on that device. */
+export function getRemoteConversation(fingerprint: string, sessionId: string, at: { after?: number; before?: number } = {}) {
+  const qs = new URLSearchParams();
+  if (at.after !== undefined) qs.set("after", String(at.after));
+  if (at.before !== undefined) qs.set("before", String(at.before));
+  return fetchAPI<ConversationPart>(
+    `/api/agents/remote/${encodeURIComponent(fingerprint)}/${encodeURIComponent(sessionId)}/conversation${qs.size ? `?${qs}` : ""}`);
+}
 export type LiveOther = { name: string | null; client: string | null; device: string | null; task: string; title: string;
   project: string; status: TaskStatus; next: string | null; progress_at: number | null; stalling: boolean };
 /** A device this one keeps a live link with (ADR 0251): online or not, and its agents in Live's own shape as its

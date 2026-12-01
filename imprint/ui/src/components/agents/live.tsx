@@ -58,8 +58,10 @@ const ROLE_LABELS: Record<NonNullable<LiveAgent["task"]>["role"], string> = {
 const ACTIONS_SHOWN = 3;
 /** What the summary's chips narrow Live to. */
 type LiveFilter = LiveAgent["state"] | "others";
-/** The device a remote agent runs on, by name; none for this device's own (ADR 0251). */
-type Remote = string | undefined;
+/** The linked device a remote agent runs on; none for this device's own (ADR 0251). */
+type Remote = { fingerprint: string; name: string };
+/** Which conversation panel is open: this device's agent, or a linked device's. */
+type Talking = { id: string; remote?: Remote };
 type LiveLayout = "cards" | "list";
 const LAYOUT_KEY = "imprint.live.layout";
 
@@ -138,8 +140,9 @@ export function LiveView() {
   const { simple } = useUiMode();
   const now = useNow(1000);
   const live = useCached<LiveReport>("agents-live", getLive, { refreshInterval: POLL_MS, persist: false });
-  // The session whose conversation is open in the side panel (ADR 0244).
-  const [talking, setTalking] = useState<string | null>(null);
+  // The session whose conversation is open in the side panel (ADR 0244); a remote
+  // one carries its device so the panel asks over the live link (ADR 0251).
+  const [talking, setTalking] = useState<Talking | null>(null);
   const [filter, setFilter] = useState<LiveFilter | null>(null);
   const [layout, setLayout] = useLayout();
   if (!live.data) {
@@ -164,10 +167,10 @@ export function LiveView() {
   // not heard from yet keeps its Board holders in `others`, which the server leaves there.
   const devices = live.data.devices ?? [];
   const reporting = devices.filter((d) => d.online && d.report_at !== null);
-  const remote = reporting.flatMap((d) => d.agents);
-  const everyone = [...data.agents, ...remote];
+  const remoteAgents = reporting.flatMap((d) => d.agents);
+  const everyone = [...data.agents, ...remoteAgents];
   const counts: Record<LiveFilter, number> = {
-    needs_answer: 0, waiting: 0, working: 0, idle: 0, others: remote.length + data.others.length,
+    needs_answer: 0, waiting: 0, working: 0, idle: 0, others: remoteAgents.length + data.others.length,
   };
   for (const agent of everyone) counts[agent.state] += 1;
   // A chip's filter whose count went to nothing lets go, so the page never shows an empty filter it cannot explain.
@@ -175,8 +178,13 @@ export function LiveView() {
   const pick = (agents: LiveAgent[], elsewhere: boolean) => shownFilter === "others" ? (elsewhere ? agents : [])
     : shownFilter ? agents.filter((a) => a.state === shownFilter) : agents;
   const agentsShown = pick(data.agents, false);
-  const open = talking ? data.agents.find((a) => a.id === talking) ?? null : null;
-  const groups = { now, simple, layout, onChanged: () => void live.refresh(), onConversation: setTalking };
+  const open = talking
+    ? (talking.remote
+      ? reporting.find((d) => d.fingerprint === talking.remote!.fingerprint)?.agents.find((a) => a.id === talking.id)
+      : data.agents.find((a) => a.id === talking.id)) ?? null
+    : null;
+  const groups = { now, simple, layout, onChanged: () => void live.refresh(),
+    onConversation: (id: string, remote?: Remote) => setTalking({ id, remote }) };
   return (
     <div className="space-y-5 px-4 pb-10 sm:px-8">
       <Summary data={data} counts={counts} shown={everyone} simple={simple} filter={shownFilter} onFilter={setFilter} layout={layout}
@@ -206,7 +214,8 @@ export function LiveView() {
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
           {open && (open.hosted || open.client === "cursor-hosted"
             ? <HostedPanel key={open.id} id={open.id} now={now} onChanged={() => void live.refresh()} />
-            : <ConversationPanel key={open.id} agent={open} now={now} />)}
+            : <ConversationPanel key={`${talking?.remote?.fingerprint ?? "local"}:${open.id}`}
+              agent={open} now={now} remote={talking?.remote} />)}
         </SheetContent>
       </Sheet>
       <p className="text-xs text-muted-foreground">
@@ -222,7 +231,10 @@ export function LiveView() {
   );
 }
 
-type GroupProps = { now: Date; simple: boolean; layout: LiveLayout; onChanged: () => void; onConversation: (id: string) => void };
+type GroupProps = {
+  now: Date; simple: boolean; layout: LiveLayout; onChanged: () => void;
+  onConversation: (id: string, remote?: Remote) => void;
+};
 
 function agentCount(n: number): string {
   return `${n} ${n === 1 ? "agent" : "agents"}`;
@@ -239,15 +251,16 @@ function AgentGroups({ agents, remote, now, simple, layout, onChanged, onConvers
     const quiet = mine.filter((a) => quietFor(a, now));
     const active = mine.filter((a) => !quietFor(a, now));
     const card = (agent: LiveAgent) => layout === "list"
-      ? <AgentRow key={agent.id} agent={agent} now={now} remote={remote} onChanged={onChanged} onConversation={() => onConversation(agent.id)} />
+      ? <AgentRow key={agent.id} agent={agent} now={now} remote={remote} onChanged={onChanged}
+        onConversation={() => onConversation(agent.id, remote)} />
       : <AgentCard key={agent.id} agent={agent} now={now} simple={simple} remote={remote} onChanged={onChanged}
-        onConversation={() => onConversation(agent.id)} />;
+        onConversation={() => onConversation(agent.id, remote)} />;
     const listClass = layout === "list"
       ? "divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
       : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
     const name = project || "No project";
     return (
-      <section key={project || "none"} aria-label={`${name}${remote ? ` on ${remote}` : ""}, ${agentCount(mine.length)}`} className="space-y-2">
+      <section key={project || "none"} aria-label={`${name}${remote ? ` on ${remote.name}` : ""}, ${agentCount(mine.length)}`} className="space-y-2">
         <Heading className={cn("flex items-baseline gap-2 font-semibold", remote ? "text-xs text-muted-foreground" : "text-sm")}>
           {name}
           <span className="text-xs font-normal text-muted-foreground tabular-nums">{mine.length}</span>
@@ -278,7 +291,7 @@ function DeviceAgents({ device, agents, ...props }: GroupProps & { device: LiveD
       </h2>
       {agents.length === 0
         ? <p className="text-xs text-muted-foreground">No agents are running on {device.name}.</p>
-        : <AgentGroups agents={agents} remote={device.name} {...props} />}
+        : <AgentGroups agents={agents} remote={{ fingerprint: device.fingerprint, name: device.name }} {...props} />}
       {device.truncated > 0 && (
         <p className="text-xs text-muted-foreground">{agentCount(device.truncated)} more did not fit in {device.name}&apos;s report.</p>
       )}
@@ -443,15 +456,13 @@ function AgentCard({ agent, now, simple, remote, onChanged, onConversation }: {
       {/* One row: talking to it first, the rest in its menu, Stop apart. Another device's agent: only what this one can do. */}
       {remote ? (
         <div className="mt-auto flex items-center gap-1 border-t border-border pt-2">
-          <Hint label={`Runs on ${remote}: message it there`}>
+          <Hint label={`Runs on ${remote.name}: message it there`}>
             <Button variant="ghost" size="xs" disabled focusableWhenDisabled className={ELSEWHERE}><MessageSquare aria-hidden /> Message</Button>
           </Hint>
-          <Hint label={`Runs on ${remote}: its conversation shows there`}>
-            <Button variant="ghost" size="xs" disabled focusableWhenDisabled className={ELSEWHERE}><MessagesSquare aria-hidden /> Conversation</Button>
-          </Hint>
+          <Button variant="ghost" size="xs" onClick={onConversation}><MessagesSquare aria-hidden /> Conversation</Button>
           <MoreActions agent={agent} remote={remote} />
           {agent.dispatched && (
-            <Hint label={`Runs on ${remote}: stop it there`}>
+            <Hint label={`Runs on ${remote.name}: stop it there`}>
               <Button variant="ghost" size="xs" disabled focusableWhenDisabled className={cn("ml-auto text-destructive", ELSEWHERE)}>
                 <Square aria-hidden /> Stop
               </Button>
@@ -559,17 +570,15 @@ function AgentRow({ agent, now, remote, onChanged, onConversation }: {
       </div>
       {remote ? (
         <div className="flex items-center gap-0.5 md:justify-end">
-          <Hint label={`Runs on ${remote}: message it there`}>
+          <Hint label={`Runs on ${remote.name}: message it there`}>
             <Button variant="ghost" size="icon-xs" aria-label="Message" disabled focusableWhenDisabled className={ELSEWHERE}><MessageSquare aria-hidden /></Button>
           </Hint>
-          <Hint label={`Runs on ${remote}: its conversation shows there`}>
-            <Button variant="ghost" size="icon-xs" aria-label="Conversation" disabled focusableWhenDisabled className={ELSEWHERE}>
-              <MessagesSquare aria-hidden />
-            </Button>
-          </Hint>
+          <Button variant="ghost" size="icon-xs" aria-label="Conversation" title="Conversation" onClick={onConversation}>
+            <MessagesSquare aria-hidden />
+          </Button>
           <MoreActions agent={agent} remote={remote} />
           {agent.dispatched && (
-            <Hint label={`Runs on ${remote}: stop it there`}>
+            <Hint label={`Runs on ${remote.name}: stop it there`}>
               <Button variant="ghost" size="icon-xs" aria-label="Stop" disabled focusableWhenDisabled className={cn("text-destructive", ELSEWHERE)}>
                 <Square aria-hidden />
               </Button>
@@ -664,13 +673,13 @@ function NeedsAnswer({ activity, remote, onAnswered }: { activity: LiveAgent["ac
 }
 
 /** Answering another device's agent waits for that device (ADR 0252): the control is shown, disabled, with why. */
-function AnswerElsewhere({ remote, className }: { remote: string; className?: string }) {
+function AnswerElsewhere({ remote, className }: { remote: Remote; className?: string }) {
   return (
     <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
-      <Hint label={`Runs on ${remote}: answer it there`}>
+      <Hint label={`Runs on ${remote.name}: answer it there`}>
         <Button size="xs" variant="outline" disabled focusableWhenDisabled className={ELSEWHERE}><Check aria-hidden /> Answer</Button>
       </Hint>
-      <span className="text-xs text-muted-foreground">Answer it on {remote}.</span>
+      <span className="text-xs text-muted-foreground">Answer it on {remote.name}.</span>
     </div>
   );
 }

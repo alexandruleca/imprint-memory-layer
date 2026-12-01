@@ -360,6 +360,28 @@ def transcript_for(session_id: str) -> tuple[str, str] | None:
     return path, _reader(_client(session.get('client')))
 
 
+def conversation(session_id: str, *, after: int | None = None, before: int | None = None) -> dict:
+    """What the conversation panel shows for a session on this device (ADR 0244):
+    redacted transcript pages and the person's messages. Raises ``OSError`` when
+    the transcript file cannot be read. The live link's ``trail`` op answers with
+    the same shape (ADR 0251)."""
+    from . import agent_conversation, agent_messages
+    found = transcript_for(session_id)
+    board_session = agent_messages.board_session_of(session_id, running=False)
+    sent = agent_messages.messages(board_session) if board_session else []
+    if found is None:
+        return {'client': None, 'entries': [], 'start': 0, 'next': 0, 'size': 0, 'more_before': False,
+                'messages': sent, 'transcript': False}
+    path, client = found
+    part = agent_conversation.read(path, client, after=after, before=before)
+    raw = part.pop('raw')
+    shown = agent_conversation.seen(raw, sent) if client != 'cursor' else []
+    if shown:
+        agent_messages.mark_seen(shown)
+        sent = agent_messages.messages(board_session)
+    return {**part, 'client': client, 'messages': sent, 'transcript': True}
+
+
 # ── What a session is doing ───────────────────────────────────────────
 
 def _imprint_activity(tool: str | None) -> dict:

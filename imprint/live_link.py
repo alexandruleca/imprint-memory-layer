@@ -2,8 +2,9 @@
 
 The dashboard server keeps one encrypted relay room open with each paired
 device it both sends to and receives from. Over it a device pushes its Live
-report every 3 seconds while the other one watches, and answers requests.
-Nothing is stored: links, reports and their state live in this process.
+report every 3 seconds while the other one watches, and answers requests
+(``live``, ``watch``, ``trail`` for an agent's conversation). Nothing is
+stored: links, reports and their state live in this process.
 
 The room and the key come from the pair: the room id is an HMAC of the
 pair's room keyed by its secret, and the sync handshake (``sync_ws._accept``
@@ -229,6 +230,36 @@ async def _watch(link: 'Link', body: dict):
 async def _live(link: 'Link', body: dict):
     """This device's report now, as a push would carry it."""
     return await link._read_report()
+
+
+def _trail_page(value) -> int | None:
+    """A conversation page offset from a trail request, or None when absent."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise LinkError('malformed trail request')
+    return value
+
+
+@handler('trail')
+async def _trail(link: 'Link', body: dict):
+    """``{agent, after?, before?}``: one page of an agent's conversation on this
+    device, as its own panel reads it (ADR 0244), only when the agent is shared
+    with the other device (ADR 0251)."""
+    from . import agents_live
+    agent_id = body.get('agent')
+    if not isinstance(agent_id, str) or not agent_id or len(agent_id) > 200:
+        raise LinkError('malformed trail request')
+    after, before = _trail_page(body.get('after')), _trail_page(body.get('before'))
+    report = await link._read_report()
+    agents = report.get('agents') if isinstance(report, dict) else None
+    agent = next((a for a in agents or [] if isinstance(a, dict) and a.get('id') == agent_id), None)
+    if agent is None or not link.shares(agent):
+        raise LinkError('That agent is not shared with this device')
+    try:
+        return await asyncio.to_thread(agents_live.conversation, agent_id, after=after, before=before)
+    except OSError as error:
+        raise LinkError(f'Its transcript could not be read: {error}') from error
 
 
 # ── One link ─────────────────────────────────────────────────────

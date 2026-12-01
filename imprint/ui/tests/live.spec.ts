@@ -286,7 +286,7 @@ test("a linked device's agent is not messaged, stopped or answered from here, sa
   const answered = await mockAnswers(page);
   await page.goto('/agents/#live');
   const working = page.locator('li[data-agent="r1"]');
-  for (const [name, why] of [['Message', 'message it there'], ['Conversation', 'its conversation shows there'], ['Stop', 'stop it there']]) {
+  for (const [name, why] of [['Message', 'message it there'], ['Stop', 'stop it there']]) {
     const button = working.getByRole('button', { name, exact: true });
     await expect(button).toBeDisabled();
     await button.hover();
@@ -295,7 +295,6 @@ test("a linked device's agent is not messaged, stopped or answered from here, sa
   }
   await expect(working.getByLabel('Message to anvil')).toHaveCount(0);
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(page.getByRole('dialog')).toHaveCount(0);  // no conversation panel
   // Its prompt shows what it asks and where to answer, with no way to answer here.
   const asking = page.locator('li[data-agent="r2"]');
   await expect(asking).toContainText('Bash: Run the tests');
@@ -313,6 +312,58 @@ test("a linked device's agent is not messaged, stopped or answered from here, sa
   await expect(page).toHaveURL(/\?task=T-cccc3#board$/);
   expect(asked.filter(a => a.method === 'POST')).toEqual([]);
   expect(answered).toEqual([]);
+});
+
+// A remote agent's conversation (ADR 0251, T-z5222): same panel, trail from its device over the link;
+// polls while open, keeps what was loaded when the device goes offline, message box disabled until Task 4.
+async function mockRemoteConversation(page: Page) {
+  const polls: string[] = [];
+  const entries = [
+    { kind: 'prompt', id: '0:p', at: now - 300, text: 'Retry the upload' },
+    { kind: 'reply', id: '100:0', at: now - 290, text: 'Checking the **queue** first.' },
+  ];
+  await page.route(/\/api\/agents\/remote\/bbbbbbbb\/r1\/conversation/, route => {
+    const url = new URL(route.request().url());
+    polls.push(url.searchParams.get('after') ?? 'first');
+    if (polls.length >= 3) {
+      return route.fulfill({ status: 503, json: { error: 'bedrock is offline', offline: true } });
+    }
+    const after = url.searchParams.get('after');
+    if (after === null) {
+      return route.fulfill({ json: { client: 'codex', entries, start: 0, next: 200, size: 200, more_before: false,
+        messages: [], transcript: true } });
+    }
+    const fresh = polls.filter((p) => p !== 'first').length === 1
+      ? [{ kind: 'reply', id: '200:0', at: now - 5, text: 'Queue is clear.' }] : [];
+    return route.fulfill({ json: { client: 'codex', entries: fresh, start: Number(after), next: 300, size: 300,
+      more_before: false, messages: [], transcript: true } });
+  });
+  return polls;
+}
+
+test("a linked device's Conversation opens its trail over the link, keeps it when offline, and leaves messaging disabled (ADR 0251)", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, linked());
+  const polls = await mockRemoteConversation(page);
+  await page.goto('/agents/#live');
+  await page.locator('li[data-agent="r1"]').getByRole('button', { name: 'Conversation' }).click();
+  const panel = page.getByRole('dialog', { name: 'anvil' });
+  const trail = panel.getByRole('log', { name: 'Conversation with anvil' });
+  await expect(trail.getByRole('article', { name: 'Prompt' })).toContainText('Retry the upload');
+  await expect(trail.getByRole('article', { name: 'Reply' }).first()).toContainText('Checking the queue first.');
+  await expect(panel.getByText(/Read from its transcript on bedrock/)).toBeVisible();
+  await expect(trail.getByText('Queue is clear.')).toBeVisible();
+  await expect(panel.getByLabel('Message to anvil')).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await expect(panel.getByText(/Messaging from here comes with Task 4/)).toBeVisible();
+  await expect(panel.getByText('bedrock is offline')).toBeVisible();
+  await expect(trail.getByText('Checking the queue first.')).toBeVisible();  // kept what was loaded
+  // Closing the panel stops further polls.
+  const beforeClose = polls.length;
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await page.waitForTimeout(3000);
+  expect(polls.length).toBe(beforeClose);
 });
 
 test("a linked device's agents fit a phone, and one that goes offline leaves for the Board's line", async ({ page }) => {

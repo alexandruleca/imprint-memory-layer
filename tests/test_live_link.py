@@ -212,6 +212,27 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(a.report)
         self.assertIsNone(b.report)
 
+    async def test_trail_returns_a_shared_agents_conversation_and_refuses_the_rest(self):
+        """Link op ``trail`` (T-z5222): the agent's own device answers as its panel
+        would, only for agents the pair shares; unknown and unshared are refused."""
+        a, b = await self.linked()
+        part = {'client': 'claude', 'entries': [{'kind': 'prompt', 'id': '0:p', 'at': 1.0, 'text': 'hi'}],
+                'start': 0, 'next': 10, 'size': 10, 'more_before': False, 'messages': [], 'transcript': True}
+        with patch('imprint.agents_live.conversation', return_value=part) as read:
+            self.assertEqual(await a.request('trail', {'agent': 'b1'}), part)
+            read.assert_called_with('b1', after=None, before=None)
+            self.assertEqual(await a.request('trail', {'agent': 'b1', 'after': 10, 'before': None}), part)
+            read.assert_called_with('b1', after=10, before=None)
+        with self.assertRaisesRegex(LinkError, 'not shared'):
+            await a.request('trail', {'agent': 'b2'})  # private workspace, not in this pair
+        with self.assertRaisesRegex(LinkError, 'not shared'):
+            await a.request('trail', {'agent': 'nobody'})
+        with self.assertRaisesRegex(LinkError, 'malformed trail request'):
+            await a.request('trail', {'agent': 3})
+        with self.assertRaisesRegex(LinkError, 'malformed trail request'):
+            await a.request('trail', {'agent': 'b1', 'after': -1})
+        self.assertTrue(a.online and b.online)
+
     async def test_a_hello_from_another_device_closes_the_link_on_either_side(self):
         # The joining side answers as another device than its pair names.
         a, impostor = self.link(A, B), self.link('bbbbbbbc', A)
@@ -589,6 +610,59 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await until(lambda: live_link.peers()[0]['report'] is None))  # once the stop is answered
         self.assertTrue(live_link.peers()[0]['online'])  # the link itself stays
 
+    async def test_remote_conversation_forwards_trail_and_says_when_offline(self):
+        """/api/agents/remote/.../conversation (T-z5222): forwards ``trail`` through
+        the link, refuses an agent the peer does not share, and 503 when offline."""
+        from imprint import agents_live
+        api_module, client_module = await asyncio.to_thread(
+            lambda: tuple(map(importlib.import_module, ('imprint.api', 'fastapi.testclient'))))
+        app, TestClient = api_module.app, client_module.TestClient
+        relay = DroppingRelay()
+        server = await serve(relay.handler, '127.0.0.1', 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        endpoint = f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        part = {'client': 'claude', 'entries': [{'kind': 'prompt', 'id': '0:p', 'at': 1.0, 'text': 'hi'}],
+                'start': 0, 'next': 10, 'size': 10, 'more_before': False, 'messages': [], 'transcript': True}
+        theirs = report(B, [agent('b1', 'default'), agent('b2', 'private')])
+        for item in (patch.dict(os.environ, {'IMPRINT_DATA_DIR': temp.name}),
+                     patch.object(sync_pairs, 'pairs', return_value=[{**pair('p1', B), 'relay': endpoint}]),
+                     patch.object(live_link.sync_ws, 'get_device_identity', return_value=identity(A)),
+                     patch.object(live_link, 'PUSH_EVERY', 0.2), patch.object(live_link, 'BACKOFF', (0.1,)),
+                     patch.object(live_link, '_wanted_until', 0.0),
+                     patch.object(agents_live, 'conversation', return_value=part)):
+            item.start()
+            self.addCleanup(item.stop)
+        worker = asyncio.create_task(live_link.manage(tick=0.05))
+        self.addAsyncCleanup(self._stop, worker)
+        other = Link(plans([{**pair('p1', A), 'relay': endpoint}], B)[A][0], ONE, identity(B), report=lambda: theirs)
+        running = asyncio.create_task(other.run())
+        self.addAsyncCleanup(self._end, running)
+        self.assertTrue(await until(lambda: other.online and live_link.peers() and live_link.peers()[0]['online']),
+                        live_link.peers())
+        api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+
+        def get(path):
+            return api.get(path)
+
+        ok = await asyncio.to_thread(get, f'/api/agents/remote/{B}/b1/conversation')
+        self.assertEqual(ok.status_code, 200, ok.text)
+        self.assertEqual(ok.json()['entries'][0]['text'], 'hi')
+        refused = await asyncio.to_thread(get, f'/api/agents/remote/{B}/b2/conversation')
+        self.assertEqual(refused.status_code, 404, refused.text)
+        self.assertIn('not shared', refused.json()['error'])
+        unknown = await asyncio.to_thread(get, f'/api/agents/remote/{B}/nobody/conversation')
+        self.assertEqual(unknown.status_code, 404, unknown.text)
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+        self.assertTrue(await until(lambda: live_link.peers() and not live_link.peers()[0]['online']))
+        offline = await asyncio.to_thread(get, f'/api/agents/remote/{B}/b1/conversation')
+        self.assertEqual(offline.status_code, 503, offline.text)
+        self.assertTrue(offline.json().get('offline'))
+        self.assertIn('offline', offline.json()['error'].lower())
+
     @staticmethod
     async def _end(task):
         task.cancel()
@@ -655,6 +729,12 @@ async def main():
         await live_link.request(peer, 'nope')
     except live_link.LinkError as error:
         say(event='refused', error=str(error))
+    # trail (T-z5222): a shared agent's conversation page, and a refuse for an unknown one.
+    say(event='trail', body=await live_link.request(peer, 'trail', {'agent': 'b1'}))
+    try:
+        await live_link.request(peer, 'trail', {'agent': 'nobody'})
+    except live_link.LinkError as error:
+        say(event='trail_refused', error=str(error))
     say(event='ready')
     await asyncio.to_thread(sys.stdin.readline)  # the test paused one pair on this device
     link = live_link._links[peer]
@@ -738,7 +818,8 @@ class TwoDeviceTests(unittest.TestCase):
         watcher = self._start(B, 'watch', A, REPORT_A)
         events = self._events(watcher, 'ready')
         self.assertEqual([e['event'] for e in events],
-                         ['online', 'report', 'report', 'report', 'answer', 'refused', 'ready'], events)
+                         ['online', 'report', 'report', 'report', 'answer', 'refused',
+                          'trail', 'trail_refused', 'ready'], events)
         reports = [e for e in events if e['event'] == 'report']
         for earlier, later in zip(reports, reports[1:]):
             self.assertGreater(later['at'] - earlier['at'], live_link.PUSH_EVERY - 0.5)
@@ -747,6 +828,11 @@ class TwoDeviceTests(unittest.TestCase):
             self.assertEqual([x['id'] for x in shown['agents']], ['b1', 'b2'])  # its no-workspace agent stays
             self.assertNotIn('others', shown)
         self.assertIn("unknown op 'nope'", events[5]['error'])
+        trail = events[6]['body']
+        self.assertEqual(trail['client'], None)  # no real transcript in this process
+        self.assertEqual(trail['entries'], [])
+        self.assertFalse(trail['transcript'])
+        self.assertIn('not shared', events[7]['error'])
         # Pausing one pair on the watching device only: the other device, told over the link, sends
         # neither reports nor answers with that pair's workspace, and the link stays.
         with self._as(B):
