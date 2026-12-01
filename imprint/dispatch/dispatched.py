@@ -9,7 +9,10 @@ claim is released, with a comment holding the end of its log. A worker
 that moved it to Review during the run still finishes as ``review`` and
 has its branch pushed, even when the Task has left Review by the time
 the run is recorded; a claim lost mid-run is ``lost`` even when the
-periodic check never saw it (ADR 0296).
+periodic check never saw it (ADR 0296). A review that moved the Task to
+Done or Ready during the run still finishes as ``passed`` or
+``returned`` even when another session has claimed or moved the Task
+before the run is recorded (ADR 0302).
 """
 
 from __future__ import annotations
@@ -306,6 +309,33 @@ def moved_to_review_in_run(run: dict) -> bool:
     return any(event['kind'] == 'moved' and event['data'].get('status') == 'review'
                and event.get('session') in ours and event['recorded_at'] >= run['started_at']
                for event in history)
+
+
+def review_decision_in_run(run: dict) -> str | None:
+    """The review outcome this run's session already decided during the run
+    (``passed`` or ``returned``), or None (ADR 0302). Another session may
+    have claimed or moved the Task before finish records the run, so
+    current status alone is not enough. The last Done or Ready move by
+    this run's sessions wins."""
+    if run.get('role') != 'review':
+        return None
+    try:
+        history = tasks.history(run['task'], workspace=run['workspace'])
+    except LookupError:
+        return None
+    ours = _our_sessions(run['task'], run['id'], run['workspace'])
+    decided = None
+    for event in history:
+        if event['recorded_at'] < run['started_at']:
+            continue
+        if event['kind'] != 'moved' or event.get('session') not in ours:
+            continue
+        status = event['data'].get('status')
+        if status == 'done':
+            decided = 'passed'
+        elif status == 'ready':
+            decided = 'returned'
+    return decided
 
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
@@ -1219,11 +1249,14 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
            lost: str | None = None, started: bool = True) -> dict:
     """Record how the run ended. A worker whose session moved the Task to
     Review during the run succeeded (ADR 0296), even when the Task has left
-    Review by the time this is recorded; any other end releases the claim
-    this run holds, with a comment. A session stopped by the person or the
-    server's shutdown is ``stopped``, one whose claim another device won is
-    ``lost`` (ADR 0224), including when the session exited before the
-    periodic check saw it (ADR 0296), any other end ``failed`` (ADR 0220)."""
+    Review by the time this is recorded; a review whose session moved the
+    Task to Done or Ready during the run is ``passed`` or ``returned``
+    (ADR 0302), even when another session has claimed or moved the Task
+    first. Any other end releases the claim this run holds, with a comment.
+    A session stopped by the person or the server's shutdown is ``stopped``,
+    one whose claim another device won is ``lost`` (ADR 0224), including
+    when the session exited before the periodic check saw it (ADR 0296),
+    any other end ``failed`` (ADR 0220)."""
     from . import claimcheck
     run = store.get(run_id)
     if run['ended_at'] is not None:
@@ -1251,8 +1284,16 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         error = None
     reached_review = (state is not None and run['role'] == 'work' and state.get('kind') != 'feature'
                       and ((not reason and state['status'] == 'review') or moved_to_review_in_run(run)))
-    # A session that lost its claim and exited before the periodic check still ends as lost (ADR 0296).
-    if state is not None and not reached_review:
+    # Prefer the session's own Done/Ready move over current status: a person
+    # move off Done must not turn a pass into a return (ADR 0302).
+    decided_review = (None if reason or stopped or state is None or run['role'] != 'review'
+                      or state.get('kind') == 'feature' else
+                      (review_decision_in_run(run) or (
+                          'passed' if state['status'] == 'done' else
+                          'returned' if state['status'] == 'ready' else None)))
+    # A session that lost its claim and exited before the periodic check still ends as lost (ADR 0296),
+    # unless this run already decided the review (ADR 0302): another claim after a return is left alone.
+    if state is not None and not reached_review and not decided_review:
         verdict, who = claimcheck.standing(task, workspace, session_of(run_id))
         if verdict == claimcheck.LOST:
             detail = _lost(run, who, True)
@@ -1270,10 +1311,10 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             detail = f'{detail}; {pushed}'
     elif not reason and is_handback(run):
         outcome, detail = _shepherd_ended(run, state, label)
-    elif not reason and run['role'] == 'review' and state['status'] in ('done', 'ready'):
+    elif decided_review:
         # A review may have taken in a new base or finished its merge.
         _, pushed = _push(run) if run['detail'] == BASE_UPDATED else (None, '')
-        if state['status'] == 'done':
+        if decided_review == 'passed':
             outcome, detail = 'passed', 'passed the review and moved the Task to Done'
             tasks.comment(task, f"A Dispatched review ({label}) passed this Task: {run['branch']} is ready to merge.",
                           to=['user'], actor=SYSTEM, workspace=workspace, dispatch=_tag(run, outcome))
@@ -1282,6 +1323,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             # Every paired device counts the rounds from this note (ADR 0234).
             tasks.comment(task, f'A Dispatched review ({label}) sent this Task back to Ready.', actor=SYSTEM,
                           workspace=workspace, dispatch=_tag(run, outcome))
+            # Release only a claim that is still this run's: never someone else's (ADR 0302).
             holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
             if holder and holder['session'] in _our_sessions(task, run_id, workspace):
                 tasks.release(task, actor=SYSTEM, workspace=workspace)

@@ -1,0 +1,58 @@
+---
+title: ADR 0302 — A review run that returned or passed finishes even when the Task moved on
+description: A Dispatched review whose session moved the Task to Ready or Done during the run is recorded as returned or passed and writes the matching end-of-run note, even when another session has claimed or moved the Task before the run is recorded, so a fast claim after a return cannot turn a decided review into a failure or skip the round count.
+---
+
+- Status: Accepted
+- Date: 2026-12-01
+- Amends:
+  - [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) — its Pass and Fail: success is the review session's own move to Done or Ready during the run, not only the Task still being Done or Ready when the run is recorded
+  - [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) — its "another session's claim: lost" when that claim follows this review run's own move to Ready or Done: the run is still finished as returned or passed, and the other claim is left alone
+  - [ADR 0234](0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md) — its "A returned review" note: written when the session moved the Task to Ready during the run, even if status has changed by record time
+- Related: [ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md) (the same history pattern for work runs), [ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md) (what counts toward the Task's limits)
+
+## Context
+
+On Northrend on 2026-12-01, a Codex review of T-9chy8 (run `4a91f4b0874f`) moved the Task to Ready with findings at 12:40. At 12:41, before the run's end was recorded, the interactive session grimforge-z5222 claimed it again. [`dispatched.finish`](../../imprint/dispatch/dispatched.py) treated only "the Task is Done or Ready now" as a decided review:
+
+- it recorded the run as `failed`, "ended (exit code 0) without deciding the review", which counted toward `dispatch.failure_limit` and the per-Task hand-off ([ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md));
+- it never wrote the "sent this Task back to Ready" note, so the review-round count across paired devices ([ADR 0234](0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md)) missed the round;
+- that third failure assigned the Task to the person while grimforge-z5222 was still holding it.
+
+The same hole exists if the person moves a passed Task off Done before the run is recorded. Work runs already read history for the session's own move to Review ([ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md)); review runs still used current status alone. After [ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md), a claim taken after a return can also hit the mid-run `lost` path before the review outcome is considered.
+
+## Decision
+
+A Dispatched review run counts as decided when its own session moved the Task to Done (`passed`) or Ready (`returned`) during the run, whatever status the Task has when the run is recorded. `finish` reads the Task's history for that session's move (the same pattern as [ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md) and [ADR 0284](0284-a-dispatched-session-that-links-a-missing-blocker-and-stops-is-not-a-failure.md)). The last such move by the run's sessions wins, so a person move off Done after a pass cannot turn the run into a return.
+
+On that outcome Imprint writes the same notes as today (ready to merge, or sent back to Ready with the structured tag every device counts). It releases only a claim that is still this run's; a claim another session has taken is left alone. Such a run counts toward neither `dispatch.failure_limit` nor the per-Task failure count, and does not assign the Task to the person by itself. A review that never moved the Task is classified as before: failed when it ends without a recognised stop.
+
+A decided review is recognised before the mid-run claim-loss check, so another session's claim after a return cannot turn the run into `lost`.
+
+## Rejected alternatives
+
+- **Leaving success as "status is Done or Ready when the run ends".** That is today's behaviour and the bug: a claim or person move within seconds of the decision turns a finished review into a failure and skips the round note.
+- **Treating any Ready or Done status after the run started as a decision.** A person Ready without this session's return must not count as a returned review; a hang that never moved the Task must stay a failure.
+- **Recording `lost` when another session claimed after a return, then counting the round separately.** A decided review is not a lost claim; the other holder must keep working without Imprint releasing their claim or burning failure budgets.
+
+## Consequences
+
+- A fast claim after a returned review no longer burns failure budgets, skips the round note, or assigns the Task to the person while another session holds it.
+- A person move off Done after a pass no longer turns a passed review into a failure or a false return.
+- `finish` reads history on review ends that are not already "still Done or Ready", as it already does for work runs that left Review.
+- Review-round and failure guards keep using the same notes and tags; only when they are written changes.
+
+## Invalidation conditions
+
+- If a review session's move to Ready or Done is attributed to another Board session after a token takeover in a way this history check misses, broaden how "this run's sessions" are recognised, and amend this record.
+- If a review that both returned and later passed in one run needs a different last-move rule, record that rule and amend this record.
+
+## Validation
+
+T-86z9f, 2026-12-01, `tests/test_dispatch_reviews.py` `DecidedReviewThenMovedTests` (Linux):
+
+- a fake reviewer that returns and hangs, then another session claims after the process ends, ends as `returned` with the "sent this Task back" note, `failures_in_a_row` stays 0, the other claim is held, and the person is not assigned;
+- a fake reviewer that passes and hangs, then the person moves the Task to Ready, ends as `passed` with the ready-to-merge note and no failure count;
+- a reviewer that never moves the Task is still `failed` with a failure count of 1.
+
+**Not run:** a real Dispatched client on another OS; a claim that arrives only by sync from another device (covered by the same history check and claim-left-alone path in `finish`).

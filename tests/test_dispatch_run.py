@@ -142,6 +142,9 @@ FAKE_CLAUDE = textwrap.dedent('''\
         sys.exit(0)
     if '- Your role: review' in prompt:
         verdict = os.environ.get('FAKE_REVIEW', 'pass')
+        hang = verdict.endswith('-then-hang')
+        if hang:
+            verdict = verdict[:-len('-then-hang')]
         if verdict == 'resolve':
             import subprocess
             open('done.txt', 'w').write('resolved by review')
@@ -162,6 +165,10 @@ FAKE_CLAUDE = textwrap.dedent('''\
         elif verdict == 'return':
             tasks.comment(task, 'done.txt is empty: write the word done in it', to=['holder'], actor=me)
             tasks.move(task, 'ready', actor=me)
+        if hang:
+            # Stays up so another session or the person can move the Task on before the run is recorded (ADR 0302).
+            open(os.environ['FAKE_RECORD'] + '.decided', 'w').write(verdict)
+            time.sleep(600)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Reviewed: ' + verdict}}))
         sys.exit(0)
     if '- Your role: refine' in prompt:

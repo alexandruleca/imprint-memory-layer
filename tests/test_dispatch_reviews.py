@@ -5,16 +5,17 @@ import json
 import os
 import re
 import subprocess
+import time
 from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
 from imprint import config, tasks
-from imprint.dispatch import dispatched, loop, status, store
+from imprint.dispatch import dispatched, guards, loop, status, store
 
 from test_dispatch_clients import ClientsCase
 from test_dispatch_loop import LoopCase
-from test_dispatch_run import _git
+from test_dispatch_run import _git, end, gone
 
 
 def _settle(dispatcher, case):
@@ -105,6 +106,92 @@ class ReviewOutcomeTests(LoopCase):
         with self.assertRaises(ValueError):
             dispatched.run(self.task, role='review')
 
+
+class DecidedReviewThenMovedTests(LoopCase):
+    """A review that decided during the run still finishes as returned or
+    passed when the Task has moved on before the run is recorded (ADR 0302)."""
+
+    def _after_decision(self, verdict: str, then) -> dict:
+        dispatched.run(self.task)
+        marker = Path(str(self.record) + '.decided')
+        with patch.dict(os.environ, {'FAKE_REVIEW': f'{verdict}-then-hang'}), \
+                patch.object(dispatched, 'LOST_CHECK', 0.1):
+            run, proc = dispatched.start(self.task, role='review')
+            session = dispatched.Session(run, proc)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and not marker.exists():
+                self.assertIsNone(session.step())
+                time.sleep(0.05)
+            self.assertTrue(marker.exists(), 'the session never decided the review')
+            then()
+            end(proc.pid)
+            ended = None
+            while ended is None and time.monotonic() < deadline + 30:
+                ended = session.step()
+                time.sleep(0.1)
+        self.assertIsNotNone(ended, 'the run never ended')
+        return ended
+
+    def test_returned_then_claimed_by_another_session_is_returned(self):
+        # Matches Northrend: the reviewer's process has ended (claim Stale) so another
+        # session can take it before finish records the run.
+        other = tasks.agent('conversation:other', client='codex', name='other')
+        dispatched.run(self.task)
+        marker = Path(str(self.record) + '.decided')
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'return-then-hang'}), \
+                patch.object(dispatched, 'LOST_CHECK', 0.1):
+            run, proc = dispatched.start(self.task, role='review')
+            session = dispatched.Session(run, proc)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and not marker.exists():
+                self.assertIsNone(session.step())
+                time.sleep(0.05)
+            self.assertTrue(marker.exists(), 'the session never decided the review')
+            self.assertEqual(tasks.get(self.task)['status'], 'ready')
+            end(proc.pid)
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+            self.assertTrue(gone(proc.pid))
+            tasks.claim(self.task, actor=other)
+            ended = None
+            while ended is None and time.monotonic() < deadline + 30:
+                ended = session.step()
+                time.sleep(0.1)
+        self.assertIsNotNone(ended, 'the run never ended')
+        self.assertEqual(ended['outcome'], 'returned', ended)
+        self.assertIn('sent the Task back to Ready', ended['detail'])
+        state = tasks.get(self.task)
+        self.assertEqual(state['status'], 'in_progress')
+        self.assertEqual(state['holder']['session'], other['session'])
+        self.assertTrue(any('sent this Task back to Ready' in (c.get('text') or '')
+                            for c in tasks.get(self.task)['comments']))
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertNotIn('user', state['assignees'])
+
+    def test_passed_then_moved_by_the_person_is_passed(self):
+        def person_moves():
+            self.assertEqual(tasks.get(self.task)['status'], 'done')
+            tasks.move(self.task, 'ready', actor=tasks.USER)
+
+        ended = self._after_decision('pass', person_moves)
+        self.assertEqual(ended['outcome'], 'passed', ended)
+        self.assertIn('passed the review', ended['detail'])
+        self.assertEqual(tasks.get(self.task)['status'], 'ready')
+        self.assertTrue(any('ready to merge' in (c.get('text') or '')
+                            for c in tasks.get(self.task)['comments']))
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertNotIn('user', tasks.get(self.task)['assignees'])
+
+    def test_a_review_that_never_moved_the_task_is_still_failed(self):
+        dispatched.run(self.task)
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'nothing'}):
+            ended = dispatched.run(self.task, role='review')
+        self.assertEqual(ended['outcome'], 'failed', ended)
+        self.assertIn('without deciding the review', ended['detail'])
+        self.assertEqual(tasks.get(self.task)['status'], 'review')
+        self.assertEqual(guards.failures_in_a_row(), 1)
 
 
 class ReviewBaseTests(LoopCase):
