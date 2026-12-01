@@ -1,9 +1,8 @@
-"""Deploying the Tasks a Dispatched review passed (ADR 0239).
+"""Land reviewed Tasks on their recorded base (ADRs 0239 and 0291).
 
-On a device whose Deploy role is on, Imprint's own git code merges the
-branch of each such Task into the branch its work started from and pushes
-it to that branch's remote. No client session is started, so a deploy
-counts toward neither ``dispatch.concurrency`` nor ``dispatch.daily_limit``.
+Land uses Git to merge and push approved work. A pass starts no client
+session and counts toward neither the Dispatcher concurrency nor daily
+limit.
 
 The merge happens in a throwaway detached worktree on ``<remote>/<base>``:
 a fast-forward when the base has not moved, otherwise a merge commit made
@@ -24,26 +23,21 @@ person (ADR 0274), unless its work is already in the project's main base
 through a squash, cherry-pick or pull-request merge (ADR 0286). A lasting
 refusal (Task branch as base, no upstream remote, or a default branch not
 allowed) is not tried again until the Task changes or
-``dispatch.deploy_branches`` lists the base for Deploy (ADR 0280); a
+``dispatch.deploy_branches`` lists the base for Land (ADR 0280); a
 Dispatcher pass re-checks a Task-branch base for that already-in landing.
 
-The Shepherd role (ADR 0270) merges the same way: Tasks a Dispatched review
-passed, and Tasks in Review or Done whose GitHub pull request is approved,
-but never into the remote's default branch, whatever
-``dispatch.deploy_branches`` says. What either role may not merge waits
-for the person with a link to merge it, which Needs you shows. Pull-request
-lookups resolve each project's remote once per pass, and a merged, closed
+Land can also take a GitHub pull request approved for the exact base and
+head being merged. The remote's default branch requires explicit listing
+in ``dispatch.deploy_branches``. A device migrated from Shepherd alone
+lands only approved pull requests into non-default branches. A pass
+resolves each project's remote once for PR lookup, and a merged, closed
 or missing PR is not asked again until the Task changes (ADR 0280).
 
-Where the role may not push the base (the remote's default branch), a Task
-a Dispatched review passed gets one GitHub pull request into it instead,
-which the person merges: from the Task's branch, or from a
-``land/<task-id>-<slug>`` branch of only its own commits when its branch is
-stacked on another Task's work ([`pr_landing.py`](pr_landing.py), ADR
-0290). Without ``gh``, or on another host, the person gets the comment with
-a link as before.
+Where Land cannot push directly, a Task a Dispatched review passed gets
+one pull request (ADR 0290). Without ``gh`` or on a non-GitHub host it waits
+for the person with a link under Needs you.
 
-Neither merges a Task before its Blockers land (ADR 0282): a Blocker not
+Land waits for a Task's Blockers to land (ADR 0282): a Blocker not
 Done, or Done in the same project with its last checkpoint commit not yet
 in ``<remote>/<base>``, the branch the merge goes into (ADR 0254's rule).
 Such a Task waits, with no run, no comment and no failure, and the
@@ -67,6 +61,7 @@ from . import folders, git, guards, pr_landing, prs, store, worktrees
 
 CONFLICTS_TO_PERSON = 2
 NO_REMOTE = 'cannot deploy it: its base branch tracks no remote here'
+PR_ONLY_REFUSED = 'will not land it without an approved pull request'
 DEFAULT_REFUSED = "will not deploy it: its base is the remote's default branch"
 NOT_HERE = 'cannot deploy it: its last commit is not in this copy of the repository'
 TASK_BASE = "will not deploy it: its base is another Task's branch"
@@ -78,7 +73,7 @@ _probed: dict[str, float] = {}  # by failed deploy run: when the remote was last
 _base_fetched: dict[tuple[str, str, str], float] = {}  # by (folder, remote, base): when a waiting Task last fetched it
 _REJECTED = ('[rejected]', 'non-fast-forward', 'fetch first', 'failed to update ref', 'cannot lock ref')
 # Lasting refusals: skip the Task in candidates until it, or deploy_branches, changes (ADRs 0280, 0290).
-_LASTING = (TASK_BASE, NO_REMOTE, DEFAULT_REFUSED, *pr_landing.LASTING)
+_LASTING = (TASK_BASE, NO_REMOTE, DEFAULT_REFUSED, PR_ONLY_REFUSED, *pr_landing.LASTING)
 # Settled pull requests (merged, closed, or none) remembered until the Task changes (ADR 0280).
 _settled_prs: dict[str, tuple[float, str | None, dict | None]] = {}
 # By Task id: its change stamp when a refusal said before pull requests were possible was let through once (ADR 0290).
@@ -99,7 +94,7 @@ def waiting(history: list[dict]) -> bool:
         return False
     since = [_tag(e) for e in history[done[-1]:]]
     passed = any(t and t.get('role') == 'review' and t.get('outcome') == 'passed' for t in since)
-    deployed = any(t and t.get('role') == 'deploy' and t.get('outcome') == 'deployed' for t in since)
+    deployed = any(t and t.get('role') in store.LAND_ROLES and t.get('outcome') == 'deployed' for t in since)
     return passed and not deployed
 
 
@@ -122,6 +117,7 @@ def lined_up(workspace: str, *, pull_requests: bool = False,
     (the Blockers' ids) and ``waits`` (what the status shows)."""
     found, held_back = [], []
     kept = tasks.keeping(workspace)
+    pr_only = pull_requests and store.pr_only(workspace)
     # One folder resolve and remote URL per project for this pass (ADR 0280).
     remotes: dict[str, str | None] = {}
     for state in [*tasks.listing(status='done', workspace=workspace),
@@ -145,12 +141,19 @@ def lined_up(workspace: str, *, pull_requests: bool = False,
         if _held(state, workspace, history, probe=probe) or \
                 _lasting_hold(state, workspace, history, probe=probe, via=via, remotes=remotes):
             continue  # failed or lasting refusal, and nothing relevant changed (ADRs 0274, 0280)
-        if via == 'review' and pr_landing.noted_head(history) and \
-                pr_landing.held(state, history, _remote_url(state['project'], workspace, remotes), _task_stamp(history)):
-            continue  # its pull request waits for the person, and the Task did not change (ADR 0290)
-        if via == 'pr' and not prs.approved(_pull_request(state, workspace, history, remotes)):
+        noted = pr_landing.noted_head(history) if via == 'review' else None
+        held_pr = noted and pr_landing.held(
+            state, history, _remote_url(state['project'], workspace, remotes), _task_stamp(history))
+        pr = None
+        if pull_requests and (via == 'pr' or held_pr or (via == 'review' and not noted and pr_only)):
+            answer = (prs.pull_request(_remote_url(state['project'], workspace, remotes), noted[1]) if held_pr
+                      else _pull_request(state, workspace, history, remotes))
+            if prs.approved(answer):
+                pr = answer
+        if (via == 'pr' or held_pr) and not pr:
             continue
-        found.append({**state, 'via': via})
+        found.append({**state, 'via': via, **({'approved_pr': pr, 'held_pr': bool(held_pr),
+                         'pr_remote': _remote_url(state['project'], workspace, remotes) or ''} if pr else {})})
     return sorted(found, key=lambda s: s['status_at']), sorted(held_back, key=lambda s: s['status_at'])
 
 
@@ -250,7 +253,7 @@ def _held(state: dict, workspace: str, history: list[dict], *, probe: bool = Fal
     not be asked when the deploy failed and answers now counts as moved. A
     failure recorded before its refs were is tried once more."""
     last = next((run for run in store.runs_of(state['id'])
-                 if run['role'] == 'deploy' and run['workspace'] == workspace and run['ended_at'] is not None), None)
+                 if run['role'] in store.LAND_ROLES and run['workspace'] == workspace and run['ended_at'] is not None), None)
     if last is None or last['outcome'] != 'failed':
         return False
     if _changed_since(history, last['ended_at']):
@@ -342,11 +345,13 @@ def _lasting_hold(state: dict, workspace: str, history: list[dict], *, probe: bo
             # "(remote/base)" follows the marker in the comment deploy wrote.
             after = text.split(DEFAULT_REFUSED, 1)[-1]
             base = after[after.find('/') + 1:after.find(')')].strip() if '/' in after and ')' in after else ''
-            if base and base in _listed_branches() and 'deploy' in store.roles(workspace):
+            if base and base in _listed_branches() and 'land' in store.roles(workspace) and not store.pr_only(workspace):
                 return False
         if marker == TASK_BASE and probe and _already_in_project_base(state, workspace):
             return False
-        if marker in (DEFAULT_REFUSED, TASK_BASE) and via == 'review' and \
+        if marker == PR_ONLY_REFUSED and not store.pr_only(workspace):
+            return False
+        if marker in (DEFAULT_REFUSED, PR_ONLY_REFUSED, TASK_BASE) and via == 'review' and \
                 _pr_retry(state, workspace, history, remotes if remotes is not None else {}):
             return False
         return True
@@ -406,7 +411,7 @@ def _already_in_project_base(state: dict, workspace: str) -> bool:
 
 def _deployed_since_moved(history: list[dict]) -> bool:
     moved = [i for i, e in enumerate(history) if e['kind'] == 'moved']
-    return any((t := _tag(e)) and t.get('role') == 'deploy' and t.get('outcome') == 'deployed'
+    return any((t := _tag(e)) and t.get('role') in store.LAND_ROLES and t.get('outcome') == 'deployed'
                for e in history[moved[-1] if moved else 0:])
 
 
@@ -491,7 +496,7 @@ def _allowed(base: str, default: str | None, *, never_default: bool = False) -> 
         return True
     if default is not None:
         return base != default
-    return base not in ('main', 'master')  # the default is unknown: the usual defaults wait for the list
+    return False  # an unknown default must never implicitly authorize a push
 
 
 def _said(task: str, workspace: str, marker: str, *, since_moved: bool = False) -> bool:
@@ -512,7 +517,7 @@ def _say_once(task: str, workspace: str, marker: str, text) -> None:
 
 def _note(task: str, workspace: str, run_id: str, outcome: str, text: str, *, to=()) -> None:
     tasks.comment(task, text, to=list(to), actor=SYSTEM, workspace=workspace,
-                  dispatch={'run': run_id, 'role': 'deploy', 'outcome': outcome, 'started': False})
+                  dispatch={'run': run_id, 'role': 'land', 'outcome': outcome, 'started': False})
 
 
 def _record(run_id: str, state: dict, workspace: str, started: float, outcome: str, detail: str,
@@ -522,7 +527,7 @@ def _record(run_id: str, state: dict, workspace: str, started: float, outcome: s
     ``dispatch.failure_limit``; a failed one keeps where its branch and base
     stood (``refs``, ADR 0274)."""
     return store.add({'id': run_id, 'workspace': workspace, 'task': state['id'], 'title': state['title'],
-                      'project': state['project'], 'client': 'imprint', 'role': 'deploy', 'session': None,
+                      'project': state['project'], 'client': 'imprint', 'role': 'land', 'session': None,
                       'started_at': started, 'ended_at': time.time(), 'outcome': outcome, 'detail': detail,
                       'pid': None, 'branch': branch, 'base': base, 'refs': refs})
 
@@ -544,12 +549,12 @@ def _remove(folder: dict, path: str) -> None:
             pass
 
 
-def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict | None:
+def deploy(state: dict, workspace: str, *, pr_only: bool = False) -> dict | None:
     """Deploy one Task: its run record, or None when it was left for now
     (no folder here, nowhere to push, Blockers not in the base yet, a push
     to retry on the next pass).
-    ``never_default``: the Shepherd's merge, never into the remote's default
-    branch (ADR 0270). A Task in Review it merges moves to Done."""
+    A device migrated from Shepherd alone may land only approved pull
+    requests into non-default branches. A Task in Review it merges moves to Done."""
     folder = folders.resolve(state['project'], workspace)
     if not folder.get('ok'):
         return None
@@ -594,7 +599,22 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
         # Already-in (including squash/cherry-pick) is recorded even when this
         # device may not push to the base: it is not a merge (ADR 0286).
         found = guards.landing(path, state, work, target, branch=branch, remote_url=remote_url or None)
-        allowed = found or _allowed(into, git.default_branch(path, remote), never_default=never_default)
+        default = git.default_branch(path, remote, refresh=True) if not found else None
+        can_push = _allowed(into, default, never_default=pr_only)
+        approved = state.get('approved_pr')
+        pr_head = approved.get('headRefName') if approved else None
+        pr_work = None
+        if (pr_head and can_push and approved.get('baseRefName') == into
+                and state.get('pr_remote') == remote_url and not guards.is_task_branch(base)):
+            expected = approved.get('headRefOid')
+            if pr_head == branch and expected == work:
+                pr_work = work
+            elif (state.get('held_pr') and expected
+                  and pr_head == pr_landing.land_branch(task, branch, state['title'])):
+                tip = pr_landing._remote_tip(path, remote, pr_head)
+                if tip == expected:
+                    pr_work = tip
+        direct = can_push and not pr_only and state.get('via') != 'pr' and not state.get('held_pr')
         if found:
             kind, through = found
             how = f'it was already in {remote}/{into}'
@@ -607,9 +627,11 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
                 how = f"pull request #{pr['number']} merged as {pr['merge'][:12]}" + \
                     (f" ({pr['url']})" if pr.get('url') else '')
                 pushed = pr['merge']
+        elif state.get('held_pr') and not pr_work:
+            return None  # an unchanged PR still waits for the person
         # Where the role may not push, a pull request the person merges (ADR 0290), once its
         # Blockers are in the base just fetched (ADR 0282).
-        elif not allowed and pr_landing.possible(state, remote_url):
+        elif not (direct or pr_work) and pr_landing.possible(state, remote_url):
             if unlanded(tasks.get(task, workspace=workspace), workspace, at=(path, into, remote)):
                 return None
             return pr_landing.land(folder, state, workspace, tasks.history(task, workspace=workspace),
@@ -618,10 +640,13 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
         elif guards.is_task_branch(base):
             _say_once(task, workspace, TASK_BASE, lambda: _task_base_note(folder, workspace, base, branch))
             return None
-        elif not allowed:
-            how = ('The Shepherd never merges into it' if never_default else
-                   'List it in dispatch.deploy_branches to let deploy push there, or merge it yourself')
-            _say_once(task, workspace, DEFAULT_REFUSED, f'The Dispatcher on this device {DEFAULT_REFUSED} '
+        elif not (direct or pr_work):
+            if state.get('via') == 'pr':
+                return None  # approval does not authorize a different base or checkpoint
+            how = ('This device lands only approved pull requests into non-default branches' if pr_only else
+                   'List it in dispatch.deploy_branches to let Land push there, or merge it yourself')
+            marker = PR_ONLY_REFUSED if pr_only and into != default else DEFAULT_REFUSED
+            _say_once(task, workspace, marker, f'The Dispatcher on this device {marker} '
                       f'({remote}/{into}). {how}. {_merge_link(folder, remote, into, branch)}')
             return None
         # Its Blockers, as the Board has them now, must be in the base just fetched (ADR 0282):
@@ -629,12 +654,20 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
         elif unlanded(tasks.get(task, workspace=workspace), workspace, at=(path, into, remote)):
             return None
         else:
-            outcome = _merge_and_push(folder, task, branch or work[:12], work, remote, into, target)
+            if pr_work:
+                latest = prs.pull_request(remote_url, pr_head, refresh=True)
+                if (not prs.approved(latest) or latest.get('number') != approved['number']
+                        or latest.get('baseRefName') != into or latest.get('headRefOid') != pr_work):
+                    return None  # the approval, base or head changed since this pass lined it up
+            outcome = _merge_and_push(folder, task, pr_head if pr_work else branch or work[:12],
+                                      pr_work or work, remote, into, target)
             if outcome is None:
                 return None  # the base moved meanwhile: the next pass tries again
             if outcome[0] == 'conflict':
                 return _conflict(state, workspace, run_id, started, branch, into, remote, outcome[1])
             how, pushed = outcome[1], outcome[2]
+            if pr_work:
+                how = f"pull request #{approved['number']} ({approved.get('url') or pr_head}); {how}"
     except (git.GitError, prs.GitHubError) as error:
         detail = f'could not deploy to {remote}/{into}: {error}'
         run = _record(run_id, state, workspace, started, 'failed', detail, branch, into,
@@ -730,7 +763,7 @@ def _conflict(state: dict, workspace: str, run_id: str, started: float, branch: 
     run = _record(run_id, state, workspace, started, 'conflict', f'conflicts with {remote}/{base} in {shown}',
                   branch, base)
     conflicts = sum(1 for end in guards.run_ends(task, workspace).values()
-                    if end['role'] == 'deploy' and end['outcome'] == 'conflict')
+                    if end['role'] in store.LAND_ROLES and end['outcome'] == 'conflict')
     if conflicts >= CONFLICTS_TO_PERSON and 'user' not in tasks.get(task, workspace=workspace)['assignees']:
         tasks.assign(task, add=['user'], actor=SYSTEM, workspace=workspace)
         tasks.comment(task, f'Deploying this Task met conflicts {conflicts} times, so the Dispatcher leaves it to you. '

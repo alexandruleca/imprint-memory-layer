@@ -112,9 +112,9 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.release(task, actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Released it, as the person asked'}}))
         sys.exit(0)
-    if '- Your role: shepherd' in prompt:
+    if '- Your role: review (hand-back)' in prompt:
         verdict = os.environ.get('FAKE_SHEPHERD', 'hand back - the findings were fixed and nothing is asked of the person')
-        said = 'Read the Task, its reviews and the commits since.' + ('\\n\\nSHEPHERD: ' + verdict if verdict else '')
+        said = 'Read the Task, its reviews and the commits since.' + ('\\n\\nREVIEW: ' + verdict if verdict else '')
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': said}}))
         sys.exit(0)
     if '- Your role: review' in prompt:
@@ -509,7 +509,7 @@ class PromptTests(unittest.TestCase):
         text = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
                                  worktree=unclean, token='t', role='review', base='abc1234', handoff=handoff)
         self.assertIn('- Your role: review', text)
-        self.assertIn('- Landability: not pushed — push task/abc12-fix-it so others and Deploy can see it.', text)
+        self.assertIn('- Landability: not pushed — push task/abc12-fix-it so others and Land can see it.', text)
         self.assertIn('- Landability: stacked on T-other — the branch carries another Task\'s commits '
                       'that are not on the base.', text)
         self.assertIn('- Landability: base merge unclean — Imprint could not take the base in cleanly', text)

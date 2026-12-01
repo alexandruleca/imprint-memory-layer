@@ -1,11 +1,8 @@
-"""One pull request per reviewed Task where Deploy may not push (ADR 0290).
+"""One pull request per reviewed Task where Land cannot push directly (ADR 0290).
 
-When the branch a Task a Dispatched review passed would be merged into is
-one the merging role may not push to (the remote's default branch that
-``dispatch.deploy_branches`` does not list for Deploy, or any default
-branch for the Shepherd), the device has ``gh``, and the remote is on
-GitHub, Imprint opens one pull request for the Task into that branch, and
-the person merges it on GitHub. Nothing is merged or forced.
+If the device has ``gh`` and the remote is on GitHub, Imprint opens one pull
+request for the Task into its base. The person can merge it on GitHub. Land
+can also merge an approved pull request where its permissions allow.
 
 Its head is the Task's own branch, unless that branch is stacked: made from
 another Task's branch, or carrying another Task's last checkpoint commit
@@ -329,7 +326,7 @@ def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remo
         if said is None:
             _comment(task, workspace, f"Imprint's pull request #{pr.get('number')} for this Task into {remote}/{into} "
                      f"{CLOSED}, so the Task is back with you: reopen and merge it on GitHub, merge {head} yourself, "
-                     'or act on the Task (a comment, a move or Ready for pickup) and Deploy opens a new one. '
+                     'or act on the Task (a comment, a move or Ready for pickup) and Land opens a new one. '
                      f"{pr.get('url') or ''}".rstrip())
             return None
         if not deploy._changed_since(history, said['recorded_at']):
@@ -368,7 +365,7 @@ def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remo
                          f"what it brings {CONFLICTS}, {remote}/{into}, in {shown} (cherry-picking "
                          f"{tip_or_sha[:12]} from {branch or 'its branch'}, which is stacked on "
                          f"{', '.join(stacked)}). Bring its commits onto {into} yourself, or act on the Task to "
-                         'have Deploy try again.')
+                         'have Land try again.')
                 return None
             new_tip = tip_or_sha
         else:
@@ -393,7 +390,7 @@ def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remo
         pr = prs.create(remote_url, base=into, head=head, title=f"{task}: {state['title']}", body=text)
         why = f" It brings only the Task's own commits: {branch} is stacked on {', '.join(stacked)}." if stacked else ''
         _comment(task, workspace, f"Imprint opened pull request #{pr.get('number')} for this Task into {remote}/{into} "
-                 f"(head {head}), since Deploy may not push there.{why} It {WAITS}: {pr.get('url') or ''}".rstrip())
+                 f"(head {head}), since Land must use a pull request there.{why} It {WAITS}: {pr.get('url') or ''}".rstrip())
         detail = f"opened pull request #{pr.get('number')} into {remote}/{into}"
     _checked[task] = deploy._task_stamp(tasks.history(task, workspace=workspace))
     return deploy._record(run_id, state, workspace, started, 'pull-request', detail, branch, into)

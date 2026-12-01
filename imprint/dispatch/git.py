@@ -272,7 +272,8 @@ def listed_tip(listing: dict, base: str) -> str | None:
 _defaults: dict[tuple[str, str], str | None] = {}
 
 
-def default_branch(path: str, remote: str, *, network: bool = True, listing: dict | None = None) -> str | None:
+def default_branch(path: str, remote: str, *, network: bool = True, listing: dict | None = None,
+                   refresh: bool = False) -> str | None:
     """The branch ``remote``'s HEAD names (its default, often ``main``): from
     the local ``refs/remotes/<remote>/HEAD`` when it is set (read from
     ``listing`` when given, a ``branches`` listing), else asked of the
@@ -283,7 +284,7 @@ def default_branch(path: str, remote: str, *, network: bool = True, listing: dic
         code, out = (0, named[len('refs/remotes/'):]) if named.startswith('refs/remotes/') else (1, '')
     else:
         code, out, _ = result(path, 'symbolic-ref', '--quiet', '--short', f'refs/remotes/{remote}/HEAD')
-    if code == 0 and out.startswith(f'{remote}/'):
+    if not refresh and code == 0 and out.startswith(f'{remote}/'):
         return out[len(remote) + 1:]
     if not network:
         return _defaults.get((path, remote))

@@ -146,11 +146,33 @@ class PullRequestCase(DeployCase):
 
 
 class OpenTests(PullRequestCase):
+    def test_the_current_remote_default_is_protected_even_with_a_stale_local_head(self):
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _git(self.repo, 'remote', 'set-head', 'origin', 'main')
+        _git(self.repo, '--git-dir', str(self.bare), 'symbolic-ref', 'HEAD', 'refs/heads/dev')
+        handoff = self.passed()
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        self.assertEqual(self.github.prs[0]['baseRefName'], 'dev')
+        self.assertFalse(self.in_remote_dev(handoff['commit']))
+
+    def test_a_pr_only_device_opens_then_lands_an_approved_pr_for_dev(self):
+        _git(self.repo, 'checkout', '-q', 'dev')
+        status.set_roles('default', {'land', 'review'}, legacy={'shepherd'})
+        handoff = self.passed()
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        [pr] = self.github.prs
+        self.assertEqual(pr['baseRefName'], 'dev')
+        self.assertFalse(self.in_remote_dev(handoff['commit']))
+        pr.update(reviewDecision='APPROVED', headRefOid=handoff['commit'])
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+        self.assertEqual(self.github.created(), 1)
+
     def test_a_reviewed_task_gets_one_pull_request_from_its_branch_into_main(self):
         handoff = self.passed()
         before = self.remote('refs/heads/main')
-        run = self.dispatcher.deploy()
-        self.assertEqual((run['role'], run['outcome']), ('deploy', 'pull-request'))
+        run = self.dispatcher.land()
+        self.assertEqual((run['role'], run['outcome']), ('land', 'pull-request'))
         self.assertEqual(self.remote('refs/heads/main'), before)  # nothing merged or pushed to main
         [pr] = self.github.prs
         self.assertEqual((pr['headRefName'], pr['baseRefName'], pr['state']), (handoff['branch'], 'main', 'OPEN'))
@@ -171,21 +193,21 @@ class OpenTests(PullRequestCase):
 
     def test_a_second_pass_finds_the_pull_request_and_opens_no_other(self):
         self.passed()
-        self.dispatcher.deploy()
+        self.dispatcher.land()
         self.assertEqual(self.ids(), [])  # held while its pull request is open and the Task unchanged
-        self.assertIsNone(self.dispatcher.deploy())
+        self.assertIsNone(self.dispatcher.land())
         tasks.comment(self.task, 'Any news?', actor=tasks.USER)  # a change: Deploy looks again
         self.assertEqual(self.ids(), [self.task])
-        self.assertIsNone(self.dispatcher.deploy())  # found open and up to date
+        self.assertIsNone(self.dispatcher.land())  # found open and up to date
         self.assertEqual(self.ids(), [])  # and held again
         self.assertEqual((self.github.created(), self.github.edited(), len(self.github.prs)), (1, 0, 1))
         self.assertEqual(len(self.notes(pr_landing.WAITS)), 1)
 
     def test_a_new_checkpoint_after_another_review_updates_the_pull_request(self):
         self.passed()
-        self.dispatcher.deploy()
+        self.dispatcher.land()
         commit = self.round_again()
-        run = self.dispatcher.deploy()
+        run = self.dispatcher.land()
         self.assertEqual(run['outcome'], 'pull-request')
         self.assertIn('updated pull request #1', run['detail'])
         [pr] = self.github.prs
@@ -196,10 +218,10 @@ class OpenTests(PullRequestCase):
         self.assertEqual(self.ids(), [])
 
     def test_with_the_shepherd_alone_main_gets_a_pull_request_and_is_never_merged(self):
-        status.set_roles('default', {'shepherd'})
+        status.set_roles('default', {'land', 'review'}, legacy={'shepherd'})
         self.passed()
         before = self.remote('refs/heads/main')
-        self.assertEqual(self.dispatcher.deploy()['outcome'], 'pull-request')
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
         self.assertEqual(self.remote('refs/heads/main'), before)
         self.assertEqual(self.github.prs[0]['baseRefName'], 'main')
 
@@ -207,7 +229,7 @@ class OpenTests(PullRequestCase):
         _git(self.repo, 'checkout', '-q', 'dev')
         self.task = tasks.create('Work from dev', project='shop', status='ready', acceptance=['ok'])['id']
         handoff = self.passed()
-        self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
         self.assertEqual(self.remote('refs/heads/dev'), handoff['commit'])
         self.assertEqual(self.github.created(), 0)
 
@@ -215,9 +237,9 @@ class OpenTests(PullRequestCase):
 class LifecycleTests(PullRequestCase):
     def test_a_merged_pull_request_lands_the_task_with_a_deployed_note_naming_it(self):
         handoff = self.passed()
-        self.dispatcher.deploy()
+        self.dispatcher.land()
         merge = self.merge_on_github(1)
-        run = self.dispatcher.deploy()
+        run = self.dispatcher.land()
         self.assertEqual(run['outcome'], 'deployed')
         [note] = self.notes('Deployed ')
         self.assertIn(f"Deployed {handoff['commit'][:12]} to origin/main: pull request #1 merged as {merge[:12]}", note)
@@ -228,9 +250,9 @@ class LifecycleTests(PullRequestCase):
 
     def test_a_pull_request_closed_unmerged_goes_back_to_the_person_until_they_act(self):
         self.passed()
-        self.dispatcher.deploy()
+        self.dispatcher.land()
         self.github.prs[0]['state'] = 'CLOSED'
-        self.assertIsNone(self.dispatcher.deploy())
+        self.assertIsNone(self.dispatcher.land())
         [note] = self.notes(pr_landing.CLOSED)
         self.assertIn("Imprint's pull request #1", note)
         [row] = self.waiting_rows()
@@ -238,17 +260,17 @@ class LifecycleTests(PullRequestCase):
         self.assertEqual(row['landing']['reason'], landing.WAITING_MERGE)
         self.assertEqual(row['links'], [{'label': 'Pull request', 'url': 'https://github.com/alex/shop/pull/1'}])
         self.assertEqual(self.ids(), [])  # held: said once, until the Task changes
-        self.assertIsNone(self.dispatcher.deploy())
+        self.assertIsNone(self.dispatcher.land())
         self.assertEqual(len(self.notes(pr_landing.CLOSED)), 1)
         tasks.comment(self.task, 'Open it again please', actor=tasks.USER)
-        self.assertEqual(self.dispatcher.deploy()['outcome'], 'pull-request')
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
         self.assertEqual([pr['state'] for pr in self.github.prs], ['CLOSED', 'OPEN'])
 
     def test_without_gh_deploy_comments_with_the_compare_link_as_before(self):
         handoff = self.passed()
         with patch.object(prs, 'available', return_value=False):
-            self.assertIsNone(self.dispatcher.deploy())
-            self.assertIsNone(self.dispatcher.deploy())
+            self.assertIsNone(self.dispatcher.land())
+            self.assertIsNone(self.dispatcher.land())
         [note] = self.notes(deploy.DEFAULT_REFUSED)
         self.assertIn(f"https://github.com/alex/shop/compare/main...{handoff['branch']}", note)
         self.assertEqual(self.github.calls, [])
@@ -256,16 +278,16 @@ class LifecycleTests(PullRequestCase):
     def test_a_task_refused_before_gh_was_there_gets_one_pull_request_once_it_is(self):
         self.passed()
         with patch.object(prs, 'available', return_value=False):
-            self.assertIsNone(self.dispatcher.deploy())
+            self.assertIsNone(self.dispatcher.land())
         self.assertEqual(len(self.notes(deploy.DEFAULT_REFUSED)), 1)
-        self.assertEqual(self.dispatcher.deploy()['outcome'], 'pull-request')  # let through once, unasked
-        self.assertIsNone(self.dispatcher.deploy())
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')  # let through once, unasked
+        self.assertIsNone(self.dispatcher.land())
         self.assertEqual(self.github.created(), 1)
 
     def test_on_a_remote_not_on_github_deploy_comments_as_before(self):
         handoff = self.passed()
         with patch.object(prs, 'github_repo', return_value=None):
-            self.assertIsNone(self.dispatcher.deploy())
+            self.assertIsNone(self.dispatcher.land())
         [note] = self.notes(deploy.DEFAULT_REFUSED)
         self.assertIn(f"Merge {handoff['branch']} into main.", note)
         self.assertEqual(self.github.calls, [])
@@ -274,7 +296,7 @@ class LifecycleTests(PullRequestCase):
 class GitHubFailureTests(PullRequestCase):
     def test_gh_failing_holds_an_open_pull_request_and_a_failed_open_is_told_once(self):
         self.passed()
-        self.dispatcher.deploy()
+        self.dispatcher.land()
         prs.reset()
         with patch.object(prs, 'TTL', 300.0), \
                 patch.object(prs, '_gh', side_effect=prs.GitHubError('gh: HTTP 502')) as asked:
@@ -284,10 +306,10 @@ class GitHubFailureTests(PullRequestCase):
         self.github.prs.clear()
         prs.reset()
         with patch.object(prs, '_gh', side_effect=prs.GitHubError('gh: not logged in')):
-            run = self.dispatcher.deploy()
+            run = self.dispatcher.land()
             self.assertEqual(run['outcome'], 'failed')
             self.assertIn('gh: not logged in', run['detail'])
-            self.assertIsNone(self.dispatcher.deploy())  # held until the branch, the base or the Task moves
+            self.assertIsNone(self.dispatcher.land())  # held until the branch, the base or the Task moves
         [note] = self.notes(deploy.FAILED)
         self.assertIn('could not deploy it to origin/main: gh: not logged in', note)
 
@@ -301,7 +323,7 @@ class GitHubFailureTests(PullRequestCase):
             return answer(*args, body=body)
 
         with patch.object(prs, '_gh', side_effect=list_fails_after_create):
-            self.assertEqual(self.dispatcher.deploy()['outcome'], 'pull-request')
+            self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
         [note] = self.notes(pr_landing.WAITS)
         self.assertIn('pull request #1', note)
         self.assertIn('https://github.com/alex/shop/pull/1', note)
@@ -312,7 +334,7 @@ class GitHubFailureTests(PullRequestCase):
 class StackedTests(PullRequestCase):
     def test_a_stacked_branch_brings_only_the_commits_naming_the_task(self):
         work = self.stacked()
-        run = self.dispatcher.deploy()
+        run = self.dispatcher.land()
         self.assertEqual(run['outcome'], 'pull-request')
         [pr] = self.github.prs
         self.assertEqual((pr['headRefName'], pr['baseRefName']), (work['land'], 'main'))
@@ -329,7 +351,7 @@ class StackedTests(PullRequestCase):
         self.assertIn(f"stacked on {work['earlier']}", self.notes(pr_landing.WAITS)[0])
         # Merged on GitHub: the Task is landed though its own branch is not in main.
         merge = self.merge_on_github(1)
-        self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
         [note] = self.notes('Deployed ')
         self.assertIn(f'pull request #1 merged as {merge[:12]}', note)
         self.assertNotIn(work['land'], _out('--git-dir', str(self.bare), 'branch', '--list'))
@@ -337,13 +359,13 @@ class StackedTests(PullRequestCase):
     def test_a_task_made_from_another_tasks_branch_gets_a_pull_request_of_its_own_commits(self):
         work = self.stacked()
         with patch('imprint.dispatch.guards.recorded_base', return_value=work['under']):
-            self.assertEqual(self.dispatcher.deploy()['outcome'], 'pull-request')
+            self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
         self.assertEqual(self.github.prs[0]['headRefName'], work['land'])
         self.assertEqual(self.notes(deploy.TASK_BASE), [])
 
     def test_stacked_commits_that_conflict_with_the_base_open_nothing_and_wait_for_the_person(self):
         self.stacked(touches='a.txt')  # changes the file the stack beneath made, which main lacks
-        self.assertIsNone(self.dispatcher.deploy())
+        self.assertIsNone(self.dispatcher.land())
         self.assertEqual(self.github.created(), 0)
         [note] = self.notes(pr_landing.CONFLICTS)
         self.assertIn('origin/main, in a.txt', note)
@@ -352,7 +374,7 @@ class StackedTests(PullRequestCase):
         self.assertIn('a.txt', row['reason'])
         self.assertEqual(row['landing']['reason'], landing.CONFLICTS)
         self.assertEqual(self.ids(), [])  # held until the Task changes
-        self.assertIsNone(self.dispatcher.deploy())
+        self.assertIsNone(self.dispatcher.land())
         self.assertEqual(len(self.notes(pr_landing.CONFLICTS)), 1)
 
     def test_a_stacked_task_whose_own_commits_are_on_main_already_is_noted_landed(self):
@@ -361,7 +383,7 @@ class StackedTests(PullRequestCase):
         _git(self.other, 'checkout', '-q', '-B', 'main', 'origin/main')
         _git(self.other, 'cherry-pick', work['b'])
         _git(self.other, 'push', '-q', 'origin', 'main')
-        self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
         [note] = self.notes('Deployed ')
         self.assertIn('its own commits (1) were already in origin/main', note)
         self.assertEqual(self.github.created(), 0)
