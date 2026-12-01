@@ -24,7 +24,7 @@ import time
 from .. import config, processes, tasks
 from ..tasks import refinement
 from ..tasks.view import _order as board_order
-from . import clients, dispatched, folders, guards, runners, store, worktrees
+from . import clients, dispatched, folders, guards, landing_session, runners, store, worktrees
 
 PASS_SECONDS = 30.0
 CLEANUP_SECONDS = 600.0
@@ -81,7 +81,7 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     When a project has ``dispatch.unlanded_limit`` or more Done Tasks that
     have not landed, Work skips new Ready Tasks there (ADR 0289); Stale
     takeovers and landing rework (a Task that was Done and came back) still
-    run, as do Reviews, Deploy, Shepherd and other projects."""
+    run, as do Review, Land and other projects."""
     from .. import landing
     device = tasks.device_name()
     known: dict = {}
@@ -113,12 +113,12 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     return chosen
 
 
-def assume_due(workspace: str) -> list[str]:
+def assume_due(workspace: str, *, landing_only: bool = False) -> list[str]:
     """Answer the decision Questions nobody answered within
     ``dispatch.decision_wait_hours`` by their recommendation, so this pass
     offers their Tasks again (ADR 0256). Never raises: a pass goes on."""
     try:
-        assumed = tasks.assume_due(workspace)
+        assumed = tasks.assume_due(workspace, landing_only=landing_only)
     except Exception as error:
         print(f'[imprint] dispatcher could not assume overdue Questions in {workspace}: {error}',
               file=sys.stderr, flush=True)
@@ -190,7 +190,7 @@ def handbacks(workspace: str, *, choices: list[str] | None = None) -> list[dict]
         here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
         client = clients.for_task(state, here, device, workspace=workspace, place=place)
         if client:
-            found.append({**state, 'client': client, 'role': 'shepherd'})
+            found.append({**state, 'client': client, 'role': 'review', 'handback': True})
     return sorted(found, key=board_order)
 
 
@@ -243,7 +243,16 @@ def cleanup() -> int:
             print(f"[imprint] dispatcher cleaned run {run['id']} of {run['task']} in deleted workspace "
                   f"{run['workspace']}: {result}", file=sys.stderr, flush=True)
             continue
-        if run['role'] in dispatched.READ_ONLY_ROLES:  # its throwaway copy goes whatever the Task's status (ADR 0230)
+        if run['role'] == landing_session.ROLE:
+            state = dispatched._state_or_none(run['task'], run['workspace'])
+            if run['outcome'] == 'prepared' or state is None or state['status'] == 'cancelled':
+                if worktrees.remove_recorded(run['worktree'], run['distro']):
+                    removed += 1
+                    store.mark_run_cleaned(run['id'])
+                elif not os.path.exists(worktrees.wsl_native(run, run['worktree'])):
+                    store.mark_run_cleaned(run['id'])
+            continue
+        if dispatched.read_only(run):  # its throwaway copy goes whatever the Task's status (ADR 0230)
             try:
                 folder = folders.resolve(run['project'], run['workspace'])
                 if folder['ok']:
@@ -373,7 +382,9 @@ class Dispatcher:
         and Ready Tasks where the Work role is on; only when none of them
         started, a Backlog refinement where the Refine role is on (ADRs 0230,
         0237)."""
-        self.deploy()  # starts no session, so neither limit holds it (ADR 0239)
+        landing = self.land()
+        if landing and landing['role'] == landing_session.ROLE:
+            return landing
         workspaces = store.switched_on_workspaces()
         for workspace in workspaces:
             if store.roles(workspace) & {'work', 'refine'}:
@@ -390,10 +401,10 @@ class Dispatcher:
         }
         for workspace in workspaces:
             roles = store.roles(workspace)
-            if 'work' in roles:
-                assume_due(workspace)
+            if roles & {'work', 'land'}:
+                assume_due(workspace, landing_only='work' not in roles)
             # Reviews first (ADR 0221). Build both lists before attempting a start.
-            review_tasks = reviews(workspace) if 'review' in roles else []
+            review_tasks = reviews(workspace) if 'review' in roles and store.review_branches(workspace) else []
             work_tasks = candidates(workspace) if 'work' in roles else []
             self._forget_departed(workspace, 'review', review_tasks)
             self._forget_departed(workspace, 'work', work_tasks)
@@ -401,12 +412,12 @@ class Dispatcher:
                 started = self._start(state, workspace)
                 if started is not _PASSED:
                     return started
-        # Shepherding precedes refinement (ADR 0271).
-        for role, find in (('shepherd', handbacks), ('refine', refinements)):
-            enabled = set(store.workspaces_with(role))
+        # Hand-back reviews follow ordinary reviews and work, before refinement (ADR 0271).
+        for role, find in (('review', handbacks), ('refine', refinements)):
             for workspace in workspaces:
-                states = find(workspace) if workspace in enabled else []
-                self._forget_departed(workspace, role, states)
+                enabled = role in store.roles(workspace) and (role != 'review' or store.review_handbacks(workspace))
+                states = find(workspace) if enabled else []
+                self._forget_departed(workspace, 'handback' if role == 'review' else role, states)
                 for state in states:
                     started = self._start(state, workspace)
                     if started is not _PASSED:
@@ -420,21 +431,19 @@ class Dispatcher:
             if key[0] == workspace and last_role == role and key[1] not in candidates:
                 del self._pass_over_reasons[key]
 
-    def deploy(self) -> dict | None:
-        """Deploy one Task a Dispatched review passed, in the workspaces whose
-        Deploy role is on (ADR 0239), or whose Shepherd role is on, which
-        also merges approved pull requests and never into the remote's
-        default branch (ADR 0270): its run record, or None."""
+    def land(self) -> dict | None:
+        """Land one Task in a workspace with Land on, returning its run record."""
         from . import deploy
-        for workspace in sorted(set(store.workspaces_with('deploy')) | set(store.workspaces_with('shepherd'))):
-            roles = store.roles(workspace)
-            for state in deploy.candidates(workspace, pull_requests='shepherd' in roles, probe=True):
+        for workspace in store.workspaces_with('land'):
+            pr_only = store.pr_only(workspace)
+            for state in deploy.candidates(workspace, pull_requests=True, probe=True):
                 if self._stopping.is_set():
                     return None
-                # Deploy's own Tasks follow its list; whatever only the Shepherd takes never goes to main.
-                never = state.get('via') == 'pr' or 'deploy' not in roles
+                if state['id'] in _under_way(workspace):
+                    continue
                 try:
-                    run = deploy.deploy(state, workspace, never_default=never)
+                    run = deploy.deploy(state, workspace, pr_only=pr_only,
+                                        start_landing=lambda plan: self._start_landing(state, workspace, plan))
                 except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
                     print(f"[imprint] dispatcher did not deploy {state['id']}: {error}", file=sys.stderr, flush=True)
                     continue
@@ -442,25 +451,34 @@ class Dispatcher:
                     return run
         return None
 
+    def _start_landing(self, state: dict, workspace: str, plan: dict) -> dict | None:
+        if ('user' in state['assignees'] or state['id'] in _under_way(workspace)
+                or len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held()):
+            return None
+        started = self._start({**state, 'role': landing_session.ROLE, 'client': None, 'landing': plan}, workspace)
+        return None if started is _PASSED else started
+
     def _start(self, state: dict, workspace: str):
         """Start a session for ``state``: its run; None when the pass must
         end (a failed start, ADR 0228); ``_PASSED`` when it was passed over."""
-        if state['project'] in self.skipped:
+        if not state.get('landing') and state['project'] in self.skipped:
             return _PASSED
         folder = folders.resolve(state['project'], workspace)
         if not folder['ok']:
             self.skipped[state['project']] = folder['reason']
             return _PASSED
-        if state['role'] == 'review' and not guards.takeover(state, folder, workspace, doing='review this Task')[0]:
+        if state['role'] == 'review' and not state.get('handback') and not guards.takeover(state, folder, workspace, doing='review this Task')[0]:
             return _PASSED
         if state.get('stale') and not guards.takeover(state, folder, workspace)[0]:
             return _PASSED
         key = workspace, state['id']
+        handback = state.get('handback', False)
         try:
             run, proc = dispatched.start(state['id'], workspace=workspace, client=state['client'],
-                                         role=state['role'],
+                                         role=state['role'], **({'handback': True} if handback else {}),
+                                         **({'landing': state['landing']} if state.get('landing') else {}),
                                          on_wait=self.watch,  # its sessions are watched while the claim travels
-                                         cancelled=lambda: self._called_off(workspace, state['role']))
+                                         cancelled=lambda: self._called_off(workspace, state['role'], handback=handback))
         except dispatched.Cancelled as called_off:
             self._pass_over_reasons.pop(key, None)
             print(f"[imprint] dispatcher did not start {state['id']}: {called_off}", file=sys.stderr, flush=True)
@@ -471,13 +489,13 @@ class Dispatcher:
             self._pass_over_reasons.pop(key, None)
             print(f"[imprint] dispatcher {failed}", file=sys.stderr, flush=True)
             guards.switch_off_after_failures(failed.run)
-            return None
+            return failed.run if state['role'] == landing_session.ROLE else None
         except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
             reason = str(error)
             previous = self._pass_over_reasons.get(key)
             if previous is None or reason != previous[1]:
                 print(f"[imprint] dispatcher passed over {state['id']}: {reason}", file=sys.stderr, flush=True)
-            self._pass_over_reasons[key] = state['role'], reason
+            self._pass_over_reasons[key] = ('handback' if handback else state['role']), reason
             return _PASSED
         self.sessions[run['id']] = dispatched.Session({**run, 'watcher': os.getpid()}, proc)
         if self._pass_over_reasons.pop(key, None) is not None:
@@ -485,19 +503,20 @@ class Dispatcher:
         return run
 
 
-    def _called_off(self, workspace: str, role: str) -> str | None:
+    def _called_off(self, workspace: str, role: str, *, handback: bool = False) -> str | None:
         """Why a run waiting for its claim to travel must not start after all (T-2tsmh)."""
         if self._stopping.is_set():
             return 'the dashboard server is stopping'
         roles = store.roles(workspace)
-        if role in roles:
+        if ('land' if role == landing_session.ROLE else role) in roles and (
+                role != 'review' or (store.review_handbacks(workspace) if handback else store.review_branches(workspace))):
             return None
         if role == 'refine':
             return 'Backlog refinement was switched off'
-        if role == 'shepherd':
-            return 'the Shepherd was switched off'
         if not roles:
             return 'the Dispatcher was switched off'
+        if handback:
+            return 'review hand-backs were switched off'
         return {'review': 'reviews were switched off',
                 'work': 'work on Tasks was switched off'}.get(role, f'its role ({role}) was switched off')
 
