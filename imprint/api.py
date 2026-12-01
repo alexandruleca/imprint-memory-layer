@@ -1503,9 +1503,14 @@ def api_agents(limit: int = 50, before: str | None = None, client: str | None = 
 def api_agents_live():
     """This device's running agents and what each is doing, paired devices'
     Board holders, counts and today's tokens (ADR 0233). Read from session
-    records, the Board, the Dispatcher and the clients' transcripts; no model."""
-    from . import agents_live
-    return agents_live.live()
+    records, the Board, the Dispatcher and the clients' transcripts; no model.
+    ``devices``: each linked device's agents as its last push carried them
+    (ADR 0251). Only the Agents page asks for this, so each request asks the
+    linked devices to push for the next WATCH_LEASE seconds: they stop within
+    seconds of the page closing."""
+    from . import agents_live, live_link
+    live_link.want(live_link.WATCH_LEASE)
+    return agents_live.with_devices(agents_live.live())
 
 
 @app.post("/api/agents/{session_id}/messages")

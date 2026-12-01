@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .. import config
@@ -41,6 +41,30 @@ def log_path(run_id: str) -> Path:
     return config.get_data_dir() / 'dispatch' / f'{run_id}.log'
 
 
+@contextmanager
+def _write_locked(conn: sqlite3.Connection):
+    """Hold the database's write lock from a check of the schema to the change
+    it decides, so two first connections (the Dispatcher's thread and the
+    project setup thread, say) never both migrate: the second waits, then sees
+    the change made."""
+    conn.execute('BEGIN IMMEDIATE')
+    try:
+        yield
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
+
+
+def _missing_columns(conn: sqlite3.Connection) -> list[str]:
+    have = {row[1] for row in conn.execute('PRAGMA table_info(runs)')}
+    return [column for column in _ADDED if column not in have]
+
+
+def _has_roles(conn: sqlite3.Connection) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'roles'").fetchone() is not None
+
+
 def _connect() -> sqlite3.Connection:
     config.get_data_dir().mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(_db_path()), timeout=5)
@@ -52,22 +76,23 @@ def _connect() -> sqlite3.Connection:
         ' branch TEXT, base TEXT, started_at REAL NOT NULL, ended_at REAL, exit_code INTEGER, outcome TEXT,'
         ' detail TEXT)')
     conn.execute('CREATE INDEX IF NOT EXISTS idx_runs_started ON runs(started_at DESC)')
-    have = {row[1] for row in conn.execute('PRAGMA table_info(runs)')}
-    for column, kind in _ADDED.items():
-        if column not in have:
-            conn.execute(f'ALTER TABLE runs ADD COLUMN {column} {kind}')
+    if _missing_columns(conn):
+        with _write_locked(conn):
+            for column in _missing_columns(conn):
+                conn.execute(f'ALTER TABLE runs ADD COLUMN {column} {_ADDED[column]}')
     conn.execute('CREATE TABLE IF NOT EXISTS switches (workspace TEXT PRIMARY KEY, enabled INTEGER NOT NULL,'
                  ' changed_at REAL NOT NULL)')
     conn.execute('CREATE TABLE IF NOT EXISTS refine_switches (workspace TEXT PRIMARY KEY, enabled INTEGER NOT NULL,'
                  ' changed_at REAL NOT NULL)')
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'roles'").fetchone():
-        with conn:
-            conn.execute('CREATE TABLE roles (workspace TEXT NOT NULL, role TEXT NOT NULL, enabled INTEGER NOT NULL,'
-                         ' changed_at REAL NOT NULL, PRIMARY KEY (workspace, role))')
-            # The switches of earlier releases, once: on is Work and Review, refinement is Refine (ADR 0237).
-            for role in SWITCH_ROLES:
-                conn.execute('INSERT INTO roles SELECT workspace, ?, enabled, changed_at FROM switches', (role,))
-            conn.execute("INSERT INTO roles SELECT workspace, 'refine', enabled, changed_at FROM refine_switches")
+    if not _has_roles(conn):
+        with _write_locked(conn):
+            if not _has_roles(conn):  # another connection may have made it while this one waited
+                conn.execute('CREATE TABLE roles (workspace TEXT NOT NULL, role TEXT NOT NULL,'
+                             ' enabled INTEGER NOT NULL, changed_at REAL NOT NULL, PRIMARY KEY (workspace, role))')
+                # The switches of earlier releases, once: on is Work and Review, refinement is Refine (ADR 0237).
+                for role in SWITCH_ROLES:
+                    conn.execute('INSERT INTO roles SELECT workspace, ?, enabled, changed_at FROM switches', (role,))
+                conn.execute("INSERT INTO roles SELECT workspace, 'refine', enabled, changed_at FROM refine_switches")
     conn.execute('CREATE TABLE IF NOT EXISTS land_policy (workspace TEXT PRIMARY KEY,'
                  ' pr_only INTEGER NOT NULL, handbacks INTEGER NOT NULL, handback_only INTEGER NOT NULL)')
     with conn:

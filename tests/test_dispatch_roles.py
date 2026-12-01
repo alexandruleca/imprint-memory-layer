@@ -4,6 +4,7 @@ import io
 import json
 import os
 import sqlite3
+import threading
 import time
 from contextlib import closing, redirect_stdout
 from unittest.mock import patch
@@ -58,6 +59,43 @@ class StoreTests(LoopCase):
         # Once: a later change is not undone by migrating again.
         store.set_roles('default', {'review'})
         self.assertEqual(store.roles('default'), {'review'})
+
+    def test_two_first_connections_at_once_migrate_once(self):
+        """The Dispatcher's thread and the project setup thread may open the
+        store at the same moment: neither fails, and the migration runs once."""
+        path = config.get_data_dir() / 'dispatch.sqlite3'
+        path.unlink(missing_ok=True)
+        with closing(sqlite3.connect(str(path))) as conn:
+            conn.execute('PRAGMA journal_mode=WAL')  # as every release's store is
+            with conn:
+                conn.execute('CREATE TABLE switches (workspace TEXT PRIMARY KEY, enabled INTEGER NOT NULL,'
+                             ' changed_at REAL NOT NULL)')
+                conn.execute('CREATE TABLE refine_switches (workspace TEXT PRIMARY KEY, enabled INTEGER NOT NULL,'
+                             ' changed_at REAL NOT NULL)')
+                conn.execute('INSERT INTO switches VALUES (?, ?, ?)', ('default', 1, 10.0))
+        both_checked, has_roles, checked = threading.Barrier(2, timeout=10), store._has_roles, threading.local()
+
+        def check(conn):
+            seen = has_roles(conn)
+            if not getattr(checked, 'once', False):  # both pass the unlocked check before either migrates
+                checked.once = True
+                both_checked.wait()
+            return seen
+        errors = []
+
+        def first_connection():
+            try:
+                store._connect().close()
+            except Exception as error:
+                errors.append(error)
+        with patch.object(store, '_has_roles', side_effect=check):
+            threads = [threading.Thread(target=first_connection) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        self.assertEqual(errors, [])
+        self.assertEqual(store.roles('default'), {'work', 'review'})
 
     def test_legacy_landing_modes_are_migrated_per_workspace_and_survive_downgrade(self):
         with closing(store._connect()) as conn, conn:
