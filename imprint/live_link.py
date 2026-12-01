@@ -627,8 +627,11 @@ def want(seconds: float = WATCH_LEASE) -> None:
     """Ask every linked device to push its report for the next ``seconds``,
     from any thread; the dashboard calls it while its Agents page polls."""
     global _wanted_until
-    _wanted_until = max(_wanted_until, time.monotonic() + seconds)
-    _poke()
+    now = time.monotonic()
+    starting = now >= _wanted_until
+    _wanted_until = max(_wanted_until, now + seconds)
+    if starting:  # a lease that runs on needs no wake-up: the next tick reads it
+        _poke()
 
 
 def peers() -> list[dict]:

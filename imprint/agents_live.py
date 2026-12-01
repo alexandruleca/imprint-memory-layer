@@ -681,6 +681,127 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
             'today': [{'client': client, **totals} for client, totals in sorted(day_tokens.items())]}
 
 
+# ── Paired devices' agents (ADR 0251) ─────────────────────────────
+
+_ROLE_NAMES = frozenset(_ROLES.values())
+
+
+REPORT_FRESH = 30.0  # seconds a linked device's last push shows its agents; it pushes every 3 while watched
+
+
+def with_devices(report: dict, peers: list[dict] | None = None, now: float | None = None) -> dict:
+    """Live's report with ``devices``: each device this one keeps a live link
+    with (ADR 0251), online or not, with its name, when it was last heard and
+    the agents of its last pushed report, in Live's own shape. A device whose
+    report has not come yet or is older than REPORT_FRESH, or that is
+    offline, has none.
+
+    A Board holder the device's report shows as an agent leaves ``others``,
+    where the rest stay: those of offline, unlinked or not yet reported
+    devices, and those in workspaces the link does not share.
+    ``counts.others`` counts both, as the "on other devices" chip does."""
+    if peers is None:
+        from . import live_link
+        peers = live_link.peers()
+    now = time.time() if now is None else now
+    devices = []
+    for peer in peers:
+        fingerprint = peer.get('fingerprint')
+        if not isinstance(fingerprint, str) or not fingerprint:
+            continue
+        pushed, at = peer.get('report') if peer.get('online') else None, _number(peer.get('report_at'))
+        pushed = pushed if isinstance(pushed, dict) and at is not None and now - at < REPORT_FRESH else None
+        agents = [a for a in (_remote_agent(one) for one in (pushed or {}).get('agents') or []) if a is not None]
+        devices.append({
+            'fingerprint': fingerprint, 'name': _short(peer.get('name'), 128) or fingerprint,
+            'online': bool(peer.get('online')), 'since': _number(peer.get('since')), 'seen_at': _number(peer.get('seen_at')),
+            'report_at': at if pushed is not None else None,
+            'agents': agents, 'counts': {state: sum(1 for a in agents if a['state'] == state) for state in _STATE_ORDER},
+            'truncated': pushed.get('truncated') if pushed is not None and _count(pushed.get('truncated')) else 0,
+            'error': _short(peer.get('error'), 240) or None,
+        })
+    devices.sort(key=lambda d: (d['name'].lower(), d['fingerprint']))
+    shown = {(d['fingerprint'], a['task']['id']) for d in devices for a in d['agents'] if a['task']}
+    others = [o for o in report.get('others') or [] if (o.get('device'), o.get('task')) not in shown]
+    remote = sum(len(d['agents']) for d in devices)
+    return {**report, 'others': others, 'devices': devices,
+            'counts': {**report.get('counts', {}), 'others': len(others) + remote}}
+
+
+_STATE_ORDER = ('needs_answer', 'waiting', 'working', 'idle')
+
+
+def _number(value) -> float | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _count(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _short(value, limit: int = 2000) -> str | None:
+    return value[:limit] if isinstance(value, str) else None
+
+
+def _texts(value, limit: int = 40) -> list[str]:
+    return [v[:300] for v in value[:limit] if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def _records(value, limit: int = 50) -> list[dict]:
+    return [v for v in value[:limit] if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def _remote_agent(agent) -> dict | None:
+    """One agent of a linked device's report, as far as Live can show it.
+    Another release may send fields this one does not know or lacks some:
+    an agent without an id, a known state or an activity is left out, and a
+    field of another type is emptied, so another device never breaks the page."""
+    if not isinstance(agent, dict) or not isinstance(agent.get('id'), str) or not 0 < len(agent['id']) <= 200:
+        return None
+    activity = agent.get('activity')
+    if agent.get('state') not in _STATE_ORDER or not isinstance(activity, dict) or _number(activity.get('since')) is None:
+        return None
+    since = activity['since']
+    doing = {**activity, 'kind': _short(activity.get('kind'), 40) or 'other',
+             'label': _short(activity.get('label'), 300) or 'Working', 'detail': _short(activity.get('detail'), 2000) or '',
+             'long': activity.get('long') is True}
+    if 'options' in activity:
+        doing['options'] = _texts(activity['options'])
+    for key in ('question', 'hint', 'rule'):
+        if key in activity:
+            doing[key] = _short(activity[key], 2000)
+    if not isinstance(doing.get('prompt'), dict):
+        doing.pop('prompt', None)
+    task = agent.get('task')
+    if not (isinstance(task, dict) and isinstance(task.get('id'), str) and isinstance(task.get('title'), str)
+            and task.get('role') in _ROLE_NAMES):
+        task = None
+    else:
+        task = {**task, 'next': _short(task.get('next')), 'stalling': task.get('stalling') is True}
+    actions = [{**a, 'kind': _short(a.get('kind'), 40) or 'other', 'label': _short(a.get('label'), 300) or '',
+                'detail': _short(a.get('detail')) or '', 'at': _number(a.get('at')), 'running': a.get('running') is True}
+               for a in _records(agent.get('actions'), 10)]
+    tokens = agent.get('tokens')
+    if isinstance(tokens, dict) and all(_number(tokens.get(k)) is not None
+                                        for k in ('context', 'new_input', 'cached_input', 'output', 'thinking')):
+        tokens = {**tokens, 'window': _number(tokens.get('window')) or None, 'cache_share': _number(tokens.get('cache_share')),
+                  'partial': tokens.get('partial') is True, 'rate_limit': None}  # the rate limit is the other account's
+    else:
+        tokens = None
+    messages = [m for m in _records(agent.get('messages'))
+                if isinstance(m.get('id'), str) and isinstance(m.get('text'), str) and _number(m.get('sent_at')) is not None]
+    dispatched = agent.get('dispatched')
+    started = _number(agent.get('started_at'))
+    return {**agent,
+            'name': _short(agent.get('name'), 64), 'client': _short(agent.get('client'), 40) or 'unknown',
+            'model': _short(agent.get('model'), 120), 'directory': _short(agent.get('directory'), 1000),
+            'project': _short(agent.get('project'), 200) or '', 'started_at': since if started is None else started,
+            'activity': doing, 'question': _short(agent.get('question')), 'task': task,
+            'dispatched': dispatched if isinstance(dispatched, dict) else None, 'actions': actions, 'tokens': tokens,
+            'transcript': agent.get('transcript') is not False, 'messages': messages,
+            'prompts': _records(agent.get('prompts'))}
+
+
 def waiting(now: float | None = None, *, report: dict | None = None) -> dict:
     """The agents waiting for you, by Live's rules: ``{count, agents}``,
     each with its name, client, project, Task and since when (ADR 0232);
