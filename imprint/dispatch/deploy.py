@@ -1,16 +1,13 @@
 """Land reviewed Tasks on their recorded base (ADRs 0239 and 0291).
 
-Land uses Git to merge and push approved work. A pass starts no client
-session and counts toward neither the Dispatcher concurrency nor daily
-limit.
+Land uses Git to merge and push approved work. It requests a Dispatched
+landing session when reviewed work is stacked or conflicts with its base.
 
 The merge happens in a throwaway detached worktree on ``<remote>/<base>``:
 a fast-forward when the base has not moved, otherwise a merge commit made
 with the repository's own git identity. The push is never forced, and the
-person's checkout and local branches are never touched. A conflict sends
-the Task back to Ready for a worker to resolve; a second one hands it to
-the person. A push the remote rejects because the base moved meanwhile is
-tried again on the next pass.
+person's checkout and local branches are never touched. A push the remote
+rejects because the base moved meanwhile is tried again on the next pass.
 
 A deploy that fails (the remote unreachable, the base gone from it) tells
 the person once, with git's reason, on Needs you, and counts toward no
@@ -57,9 +54,8 @@ import uuid
 
 from .. import tasks
 from ..tasks.actors import SYSTEM
-from . import folders, git, guards, pr_landing, prs, store, worktrees
+from . import folders, git, guards, landing_session, pr_landing, prs, store, worktrees
 
-CONFLICTS_TO_PERSON = 2
 NO_REMOTE = 'cannot deploy it: its base branch tracks no remote here'
 PR_ONLY_REFUSED = 'will not land it without an approved pull request'
 DEFAULT_REFUSED = "will not deploy it: its base is the remote's default branch"
@@ -122,7 +118,11 @@ def lined_up(workspace: str, *, pull_requests: bool = False,
     remotes: dict[str, str | None] = {}
     for state in [*tasks.listing(status='done', workspace=workspace),
                   *(tasks.listing(status='review', workspace=workspace) if pull_requests else [])]:
-        if tasks.kept_away(state, kept):
+        if state.get('holder') or state.get('blocked') or tasks.kept_away(state, kept):
+            continue
+        if state['status'] == 'done' and 'user' in state['assignees'] and any(
+                end['role'] == landing_session.ROLE and end['outcome'] == 'failed'
+                for end in guards.run_ends(state['id'], workspace).values()):
             continue  # made on, or for, a device that keeps to itself (ADR 0272)
         try:
             history = tasks.history(state['id'], workspace=workspace)
@@ -418,14 +418,15 @@ def _deployed_since_moved(history: list[dict]) -> bool:
 def _branch_of(history: list[dict]) -> str | None:
     """The Task's branch from its latest checkpoint, without another history read."""
     for event in reversed(history):
-        if event['kind'] == 'checkpoint' and event['data'].get('branch'):
+        if event['kind'] == 'checkpoint' and not event['data'].get('landing') and event['data'].get('branch'):
             return event['data']['branch']
     return None
 
 def _task_stamp(history: list[dict]) -> float:
     """When the Task last changed in a way that should reopen a settled PR lookup."""
     return max((event['recorded_at'] for event in history
-                if event['actor'] == 'user' or event['kind'] in ('checkpoint', 'moved')), default=0.0)
+                if not event['data'].get('landing') and
+                (event['actor'] == 'user' or event['kind'] in ('checkpoint', 'moved'))), default=0.0)
 
 def _remote_url(project: str, workspace: str, remotes: dict[str, str | None]) -> str | None:
     """The project's upstream remote URL, resolved once per pass into ``remotes``."""
@@ -515,9 +516,12 @@ def _say_once(task: str, workspace: str, marker: str, text) -> None:
         tasks.comment(task, text() if callable(text) else text, to=['user'], actor=SYSTEM, workspace=workspace)
 
 
-def _note(task: str, workspace: str, run_id: str, outcome: str, text: str, *, to=()) -> None:
-    tasks.comment(task, text, to=list(to), actor=SYSTEM, workspace=workspace,
-                  dispatch={'run': run_id, 'role': 'land', 'outcome': outcome, 'started': False})
+def _note(task: str, workspace: str, run_id: str, outcome: str, text: str, *, to=(),
+          reviewed: str | None = None, landed: str | None = None) -> None:
+    dispatch = {'run': run_id, 'role': 'land', 'outcome': outcome, 'started': False}
+    if reviewed and landed:
+        dispatch['landing'] = {'reviewed': reviewed, 'commit': landed}
+    tasks.comment(task, text, to=list(to), actor=SYSTEM, workspace=workspace, dispatch=dispatch)
 
 
 def _record(run_id: str, state: dict, workspace: str, started: float, outcome: str, detail: str,
@@ -549,7 +553,28 @@ def _remove(folder: dict, path: str) -> None:
             pass
 
 
-def deploy(state: dict, workspace: str, *, pr_only: bool = False) -> dict | None:
+def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, target: str, work: str,
+                  stacked: list[str], own: list[dict], branch: str | None,
+                  pr_remote: tuple[str, str] | None = None) -> dict:
+    """Retain an existing PR's head when its commits are an exact prefix of this plan."""
+    if pr_remote and (noted := pr_landing.noted_head(history)):
+        remote, url = pr_remote
+        head = noted[1]
+        pr = prs.find(url, head)
+        if pr and pr['state'] == 'OPEN' and pr.get('baseRefName') == into and not pr.get('isCrossRepository'):
+            tip = pr_landing._remote_tip(path, remote, head)
+            if tip and tip == pr.get('headRefOid'):
+                if not stacked and head == branch and tip == work:
+                    return landing_session.plan(into, target, work, stacked, own, pr_head=head, pr_tip=tip)
+                if stacked and head == pr_landing.land_branch(state['id'], branch, state['title']):
+                    sources = landing_session.picked_sources(path, target, tip)
+                    if sources and sources == [commit['sha'] for commit in own[:len(sources)]]:
+                        return landing_session.plan(into, target, work, stacked, own, pr_head=head, pr_tip=tip,
+                                                    prefix=len(sources))
+    return landing_session.plan(into, target, work, stacked, own)
+
+
+def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=None) -> dict | None:
     """Deploy one Task: its run record, or None when it was left for now
     (no folder here, nowhere to push, Blockers not in the base yet, a push
     to retry on the next pass).
@@ -593,7 +618,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False) -> dict | None
                       f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it yourself. '
                       f'{_merge_link(folder, remote, into, branch)}')
             return None
-        target = f'refs/remotes/{remote}/{into}'
+        target = git.run(path, 'rev-parse', '--verify', f'refs/remotes/{remote}/{into}^{{commit}}')
+        work = git.run(path, 'rev-parse', '--verify', f'{work}^{{commit}}')
         code, url, _ = git.result(path, 'remote', 'get-url', remote)
         remote_url = url.strip() if code == 0 else ''
         # Already-in (including squash/cherry-pick) is recorded even when this
@@ -609,12 +635,55 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False) -> dict | None
             expected = approved.get('headRefOid')
             if pr_head == branch and expected == work:
                 pr_work = work
-            elif (state.get('held_pr') and expected
-                  and pr_head == pr_landing.land_branch(task, branch, state['title'])):
+            elif state.get('held_pr') and expected and (
+                    pr_head == pr_landing.land_branch(task, branch, state['title']) or
+                    expected == pr_landing.prepared_head(
+                        pr_landing.noted_head(tasks.history(task, workspace=workspace)), pr_head)):
                 tip = pr_landing._remote_tip(path, remote, pr_head)
                 if tip == expected:
                     pr_work = tip
         direct = can_push and not pr_only and state.get('via') != 'pr' and not state.get('held_pr')
+        history = None
+        prepared = None
+        can_open_pr = not (direct or pr_work) and pr_landing.possible(state, remote_url)
+        if not found and state['status'] == 'done' and (
+                pr_work or (not state.get('held_pr') and (direct or can_open_pr))):
+            current = tasks.get(task, workspace=workspace)
+            if (current['status'] != 'done' or current.get('holder') or current.get('blocked')
+                    or unlanded(current, workspace, at=(path, into, remote))):
+                return None
+            history = tasks.history(task, workspace=workspace)
+            prepared = landing_session.prepared(state, workspace, path, history, into, target, work)
+            if pr_work and pr_landing.conflicts(path, target, pr_work):
+                if approved.get('isCrossRepository'):
+                    return None  # Land cannot update a branch in somebody else's fork
+                if prepared and prepared.get('pr_head') == pr_head and prepared.get('pr_tip') == pr_work:
+                    can_open_pr, pr_work = True, None
+                elif start_landing:
+                    return start_landing(landing_session.plan(into, target, work, [], [],
+                                                               merge=pr_work, pr_head=pr_head, pr_tip=pr_work))
+                else:
+                    return None
+            elif prepared and not can_open_pr and git.is_ancestor(path, prepared['tip'], target):
+                found = 'evidence', prepared['tip']
+            elif not prepared and not pr_work:
+                stacked = pr_landing.stacked_on(path, state, workspace, base, work, target)
+                if stacked or pr_landing.conflicts(path, target, work):
+                    own, _ = pr_landing.naming(pr_landing.commits(path, target, work), task, branch) if stacked else ([], [])
+                    if stacked and not own:
+                        if guards.is_task_branch(base):
+                            _say_once(task, workspace, TASK_BASE,
+                                      lambda: _task_base_note(folder, workspace, base, branch))
+                            return None
+                        _say_once(task, workspace, pr_landing.UNNAMED,
+                                  f'{pr_landing.UNNAMED} {task} in its stacked branch {branch}. '
+                                  f'Identify its own commits before Land can bring them onto {into}.')
+                        return None
+                    if start_landing:
+                        return start_landing(_landing_plan(
+                            path, state, history, into=into, target=target, work=work, stacked=stacked,
+                            own=own, branch=branch, pr_remote=(remote, remote_url) if can_open_pr else None))
+                    return None
         if found:
             kind, through = found
             how = f'it was already in {remote}/{into}'
@@ -627,17 +696,17 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False) -> dict | None
                 how = f"pull request #{pr['number']} merged as {pr['merge'][:12]}" + \
                     (f" ({pr['url']})" if pr.get('url') else '')
                 pushed = pr['merge']
-        elif state.get('held_pr') and not pr_work:
+        elif state.get('held_pr') and not (pr_work or can_open_pr):
             return None  # an unchanged PR still waits for the person
         # Where the role may not push, a pull request the person merges (ADR 0290), once its
         # Blockers are in the base just fetched (ADR 0282).
-        elif not (direct or pr_work) and pr_landing.possible(state, remote_url):
+        elif can_open_pr:
             if unlanded(tasks.get(task, workspace=workspace), workspace, at=(path, into, remote)):
                 return None
-            return pr_landing.land(folder, state, workspace, tasks.history(task, workspace=workspace),
+            return pr_landing.land(folder, state, workspace, history or tasks.history(task, workspace=workspace),
                                    remote=remote, remote_url=remote_url, into=into, target=target, base=base,
-                                   branch=branch, work=work)
-        elif guards.is_task_branch(base):
+                                   branch=branch, work=work, prepared=prepared)
+        elif guards.is_task_branch(base) and not prepared:
             _say_once(task, workspace, TASK_BASE, lambda: _task_base_note(folder, workspace, base, branch))
             return None
         elif not (direct or pr_work):
@@ -660,11 +729,15 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False) -> dict | None
                         or latest.get('baseRefName') != into or latest.get('headRefOid') != pr_work):
                     return None  # the approval, base or head changed since this pass lined it up
             outcome = _merge_and_push(folder, task, pr_head if pr_work else branch or work[:12],
-                                      pr_work or work, remote, into, target)
+                                      pr_work or (prepared or {}).get('tip') or work, remote, into, target)
             if outcome is None:
                 return None  # the base moved meanwhile: the next pass tries again
             if outcome[0] == 'conflict':
-                return _conflict(state, workspace, run_id, started, branch, into, remote, outcome[1])
+                if pr_work:
+                    _say_once(task, workspace, pr_landing.CONFLICTS,
+                              f'The approved pull request {pr_landing.CONFLICTS}, {remote}/{into}. '
+                              'Its head needs a resolution and a new approval.')
+                return None
             how, pushed = outcome[1], outcome[2]
             if pr_work:
                 how = f"pull request #{approved['number']} ({approved.get('url') or pr_head}); {how}"
@@ -681,7 +754,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False) -> dict | None
         tasks.move(task, 'done', actor=SYSTEM, workspace=workspace)
     shown = commit if commit and git.has_commit(path, commit) else work
     _note(task, workspace, run_id, 'deployed',
-          f'Deployed {shown[:12]} to {remote}/{into}: {how}' + (f' ({pushed[:12]}).' if pushed != shown else '.'))
+          f'Deployed {shown[:12]} to {remote}/{into}: {how}' + (f' ({pushed[:12]}).' if pushed != shown else '.'),
+          reviewed=work, landed=pushed)
     return _record(run_id, state, workspace, started, 'deployed', f'{how}; {remote}/{into} at {pushed[:12]}',
                    branch, into)
 
@@ -748,25 +822,3 @@ def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: s
         return ('pushed', how, pushed)
     finally:
         _remove(folder, worktree)
-
-
-def _conflict(state: dict, workspace: str, run_id: str, started: float, branch: str | None, base: str,
-              remote: str, files: list[str]) -> dict:
-    """A conflict sends the Task back to Ready for a worker to resolve; the
-    second, counted on every paired device, hands it to the person."""
-    task = state['id']
-    shown = ', '.join(files[:8]) + (f' and {len(files) - 8} more' if len(files) > 8 else '')
-    tasks.move(task, 'ready', actor=SYSTEM, workspace=workspace)
-    _note(task, workspace, run_id, 'conflict',
-          f'Imprint could not deploy this Task: {branch or "its branch"} conflicts with {remote}/{base} in {shown}. '
-          f'Merge {remote}/{base} into {branch or "the branch"}, resolve the conflicts, and move it to Review again.')
-    run = _record(run_id, state, workspace, started, 'conflict', f'conflicts with {remote}/{base} in {shown}',
-                  branch, base)
-    conflicts = sum(1 for end in guards.run_ends(task, workspace).values()
-                    if end['role'] in store.LAND_ROLES and end['outcome'] == 'conflict')
-    if conflicts >= CONFLICTS_TO_PERSON and 'user' not in tasks.get(task, workspace=workspace)['assignees']:
-        tasks.assign(task, add=['user'], actor=SYSTEM, workspace=workspace)
-        tasks.comment(task, f'Deploying this Task met conflicts {conflicts} times, so the Dispatcher leaves it to you. '
-                      'Mark it ready for pickup, or unassign yourself, to let agents take it again.', to=['user'],
-                      actor=SYSTEM, workspace=workspace)
-    return run

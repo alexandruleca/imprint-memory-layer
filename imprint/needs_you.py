@@ -125,7 +125,9 @@ def _task_rows(workspace: str) -> list[dict]:
     from .dispatch import guards, store
     states = tasks.listing(workspace=workspace)
     open_states = [s for s in states if s['status'] not in ('done', 'cancelled')]
-    found = _question_rows(open_states, workspace)
+    landing_questions = [s for s in states if s['status'] == 'done'
+                         and (tasks.pending_question(s) or tasks.assumption(s) or {}).get('landing')]
+    found = _question_rows(open_states + landing_questions, workspace)
     for state in open_states:
         if 'user' in state['assignees']:
             since = _assigned_at(state, workspace)

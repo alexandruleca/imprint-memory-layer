@@ -602,23 +602,79 @@ class BlockerTests(DeployCase):
 
 
 class ConflictTests(DeployCase):
-    def test_a_conflict_sends_the_task_back_and_a_second_hands_it_to_the_person(self):
+    def test_a_conflict_starts_a_landing_session_and_lands_its_resolution(self):
         handoff = self.passed()
-        self.move_base('done.txt', 'someone else\n')  # the worker wrote done.txt too
+        base = self.move_base('done.txt', 'someone else\n')
         run = self.dispatcher.land()
-        self.assertEqual(run['outcome'], 'conflict')
-        state = tasks.get(self.task)
-        self.assertEqual(state['status'], 'ready')
-        self.assertNotIn('user', state['assignees'])
-        [note] = self.notes('conflict')
-        self.assertIn(f"{handoff['branch']} conflicts with origin/dev in done.txt", note)
-        self.assertIn('Merge origin/dev into', note)
-        self.assertEqual(self.remote('refs/heads/dev'), _out('-C', str(self.other), 'rev-parse', 'HEAD'))  # nothing pushed
+        self.assertEqual(run['role'], 'landing')
+        self.assertEqual(tasks.get(self.task)['status'], 'done')
+        self.assertEqual(self.remote('refs/heads/dev'), base)
+        self.settle()
+        result = store.get(run['id'])
+        self.assertEqual(result['outcome'], 'prepared', result['detail'])
+        self.assertEqual(tasks.handoff(self.task)['commit'], handoff['commit'])
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+        self.assertEqual(_out('--git-dir', str(self.bare), 'show', 'dev:done.txt'), 'resolved base and task')
 
-        tasks.move(self.task, 'review', actor=tasks.USER)
-        with patch.dict(os.environ, {'FAKE_REVIEW': 'resolve'}):
-            self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
-        self.move_base('done.txt', 'the base changed again after review\n')
-        self.assertEqual(self.dispatcher.land()['outcome'], 'conflict')
-        self.assertIn('user', tasks.get(self.task)['assignees'])
-        self.assertEqual(guards.failures_in_a_row(), 0)  # conflicts are not failures
+    def test_landing_question_stops_the_session_and_leaves_the_task_done(self):
+        self.passed()
+        base = self.move_base('done.txt', 'someone else\n')
+        with patch.dict(os.environ, {'FAKE_MODE': 'ask'}):
+            run = self.dispatcher.land()
+            self.settle()
+        self.assertEqual(store.get(run['id'])['outcome'], 'stopped')
+        state = tasks.get(self.task)
+        self.assertEqual(state['status'], 'done')
+        self.assertTrue(tasks.pending_question(state)['landing'])
+        after_archive = state['ended_at'] + 15 * 86400
+        with patch('imprint.tasks.view.time.time', return_value=after_archive):
+            self.assertIn(self.task, [s['id'] for s in tasks.listing(status='done')])
+        self.assertIsNone(self.dispatcher.land())
+        self.assertEqual(self.remote('refs/heads/dev'), base)
+        tasks.answer(self.task, option=1, actor=tasks.USER)
+        with patch('imprint.tasks.view.time.time', return_value=after_archive):
+            self.assertIn(self.task, self.ids())
+        run = self.dispatcher.land()
+        self.settle()
+        self.assertEqual(store.get(run['id'])['outcome'], 'prepared')
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        with patch('imprint.tasks.view.time.time', return_value=after_archive):
+            self.assertNotIn(self.task, [s['id'] for s in tasks.listing(status='done')])
+
+    def test_a_landing_session_waits_at_the_concurrency_and_daily_limits(self):
+        self.passed()
+        self.move_base('done.txt', 'someone else\n')
+        with patch('imprint.dispatch.loop.running_runs', return_value=[{}] * guards.limit('dispatch.concurrency')):
+            self.assertIsNone(self.dispatcher.land())
+        config_schema.set_value('dispatch.daily_limit', str(guards.started_today()))
+        self.assertIsNone(self.dispatcher.land())
+        self.assertEqual(tasks.get(self.task)['status'], 'done')
+
+
+    def test_a_result_with_extra_commits_is_failed_and_never_landed(self):
+        self.passed()
+        base = self.move_base('done.txt', 'someone else\n')
+        with patch.dict(os.environ, {'FAKE_MODE': 'landing-extra-commit'}):
+            run = self.dispatcher.land()
+            self.settle()
+        result = store.get(run['id'])
+        self.assertEqual(result['outcome'], 'failed')
+        self.assertIn('planned base and reviewed parents', result['detail'])
+        self.assertEqual(guards.failures_in_a_row(), 1)
+        self.assertEqual(tasks.get(self.task)['status'], 'done')
+        self.assertEqual(self.remote('refs/heads/dev'), base)
+
+    def test_a_fresh_base_requires_a_fresh_preparation(self):
+        self.passed()
+        self.move_base('done.txt', 'first base\n')
+        first = self.dispatcher.land()
+        self.settle()
+        self.assertEqual(store.get(first['id'])['outcome'], 'prepared')
+        base = self.move_base('done.txt', 'second base\n')
+        second = self.dispatcher.land()
+        self.assertEqual(second['role'], 'landing')
+        self.assertEqual(self.remote('refs/heads/dev'), base)
+        self.settle()
+        self.assertEqual(store.get(second['id'])['outcome'], 'prepared')
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')

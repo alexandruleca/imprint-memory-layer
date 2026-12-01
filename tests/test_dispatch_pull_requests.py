@@ -10,8 +10,8 @@ import json
 import os
 from unittest.mock import patch
 
-from imprint import landing, needs_you, tasks
-from imprint.dispatch import deploy, dispatched, pr_landing, prs, status
+from imprint import config_schema, landing, needs_you, tasks
+from imprint.dispatch import deploy, dispatched, guards, pr_landing, prs, status, store
 
 from test_dispatch_deploy import DeployCase, _out
 from test_dispatch_run import _git
@@ -167,6 +167,32 @@ class OpenTests(PullRequestCase):
         self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
         self.assertTrue(self.in_remote_dev(handoff['commit']))
         self.assertEqual(self.github.created(), 1)
+
+    def test_an_approved_pr_that_now_conflicts_is_updated_with_the_landing_resolution(self):
+        _git(self.repo, 'checkout', '-q', 'dev')
+        status.set_roles('default', {'land', 'review'}, legacy={'shepherd'})
+        handoff = self.passed()
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        [pr] = self.github.prs
+        base = self.move_base('done.txt', 'new base\n')
+        pr.update(reviewDecision='APPROVED', headRefOid=handoff['commit'])
+
+        run = self.dispatcher.land()
+        self.assertEqual(run['role'], 'landing')
+        self.settle()
+        result = store.get(run['id'])
+        self.assertEqual(result['outcome'], 'prepared', result['detail'])
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        self.assertEqual(self.github.created(), 1)
+        self.assertEqual(self.remote('refs/heads/dev'), base)
+        self.assertIn('Resolved the integrated changes', pr['body'])
+
+        tip = self.remote(f"refs/heads/{handoff['branch']}")
+        pr.update(reviewDecision='REVIEW_REQUIRED', headRefOid=tip)
+        self.assertIsNone(self.dispatcher.land())
+        pr.update(reviewDecision='APPROVED')
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        self.assertEqual(self.remote('refs/heads/dev'), tip)
 
     def test_a_reviewed_task_gets_one_pull_request_from_its_branch_into_main(self):
         handoff = self.passed()
@@ -332,8 +358,17 @@ class GitHubFailureTests(PullRequestCase):
 
 
 class StackedTests(PullRequestCase):
+    def prepare_landing(self):
+        run = self.dispatcher.land()
+        self.assertEqual(run['role'], 'landing')
+        self.assertEqual(self.github.created(), 0)
+        self.settle()
+        result = store.get(run['id'])
+        self.assertEqual(result['outcome'], 'prepared', result['detail'])
+
     def test_a_stacked_branch_brings_only_the_commits_naming_the_task(self):
         work = self.stacked()
+        self.prepare_landing()
         run = self.dispatcher.land()
         self.assertEqual(run['outcome'], 'pull-request')
         [pr] = self.github.prs
@@ -356,26 +391,60 @@ class StackedTests(PullRequestCase):
         self.assertIn(f'pull request #1 merged as {merge[:12]}', note)
         self.assertNotIn(work['land'], _out('--git-dir', str(self.bare), 'branch', '--list'))
 
+    def test_direct_landing_isolates_the_stack_and_satisfies_a_later_blocker(self):
+        work = self.stacked()
+        config_schema.set_value('dispatch.deploy_branches', 'main')
+        self.prepare_landing()
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+
+        tip = self.remote('refs/heads/main')
+        self.assertEqual(_out('--git-dir', str(self.bare), 'ls-tree', '--name-only', tip), 'README.md\nb.txt')
+        state = tasks.get(self.task)
+        self.assertEqual(state['landing_commit'], {'reviewed': work['b'], 'commit': tip})
+        self.assertEqual(guards.missing_from_base(str(self.repo), 'origin/main', {self.task: work['b']},
+                                                  workspace='default'), [])
+        self.assertEqual(self.waiting_rows(), [])
+
+    def test_a_new_review_extends_the_existing_stacked_pr(self):
+        work = self.stacked()
+        self.prepare_landing()
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        old_tip = self.remote(f"refs/heads/{work['land']}")
+        self.github.prs[0]['headRefOid'] = old_tip
+        with patch.object(guards, '_fetched', {}):
+            added = self.round_again()
+
+        run = self.dispatcher.land()
+        self.assertEqual(run['role'], 'landing')
+        self.settle()
+        result = store.get(run['id'])
+        self.assertEqual(result['outcome'], 'prepared', result['detail'])
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        self.assertEqual(self.github.created(), 1)
+        tip = self.remote(f"refs/heads/{work['land']}")
+        self.assertEqual(_out('--git-dir', str(self.bare), 'rev-parse', f'{tip}^'), old_tip)
+        self.assertIn(f"(cherry picked from commit {added})",
+                      _out('--git-dir', str(self.bare), 'log', '-1', '--format=%B', tip))
+
     def test_a_task_made_from_another_tasks_branch_gets_a_pull_request_of_its_own_commits(self):
         work = self.stacked()
         with patch('imprint.dispatch.guards.recorded_base', return_value=work['under']):
+            self.prepare_landing()
             self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
         self.assertEqual(self.github.prs[0]['headRefName'], work['land'])
         self.assertEqual(self.notes(deploy.TASK_BASE), [])
 
-    def test_stacked_commits_that_conflict_with_the_base_open_nothing_and_wait_for_the_person(self):
-        self.stacked(touches='a.txt')  # changes the file the stack beneath made, which main lacks
-        self.assertIsNone(self.dispatcher.land())
-        self.assertEqual(self.github.created(), 0)
-        [note] = self.notes(pr_landing.CONFLICTS)
-        self.assertIn('origin/main, in a.txt', note)
-        [row] = self.waiting_rows()
-        self.assertIn(pr_landing.CONFLICTS, row['reason'])
-        self.assertIn('a.txt', row['reason'])
-        self.assertEqual(row['landing']['reason'], landing.CONFLICTS)
-        self.assertEqual(self.ids(), [])  # held until the Task changes
-        self.assertIsNone(self.dispatcher.land())
-        self.assertEqual(len(self.notes(pr_landing.CONFLICTS)), 1)
+    def test_stacked_commits_that_conflict_are_resolved_and_described_in_the_pr(self):
+        work = self.stacked(touches='a.txt')
+        self.prepare_landing()
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        [pr] = self.github.prs
+        self.assertIn('## Landing resolutions and checks', pr['body'])
+        self.assertIn('Resolved the integrated changes', pr['body'])
+        land = self.remote(f"refs/heads/{work['land']}")
+        self.assertEqual(_out('--git-dir', str(self.bare), 'show', f'{land}:a.txt'), 'resolved base and task')
+        self.assertIn(f"(cherry picked from commit {work['b']})",
+                      _out('--git-dir', str(self.bare), 'log', '-1', '--format=%B', land))
 
     def test_a_stacked_task_whose_own_commits_are_on_main_already_is_noted_landed(self):
         work = self.stacked()
@@ -383,6 +452,7 @@ class StackedTests(PullRequestCase):
         _git(self.other, 'checkout', '-q', '-B', 'main', 'origin/main')
         _git(self.other, 'cherry-pick', work['b'])
         _git(self.other, 'push', '-q', 'origin', 'main')
+        self.prepare_landing()
         self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
         [note] = self.notes('Deployed ')
         self.assertIn('its own commits (1) were already in origin/main', note)

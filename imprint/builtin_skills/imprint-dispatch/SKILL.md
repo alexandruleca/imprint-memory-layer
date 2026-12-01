@@ -86,3 +86,11 @@ When your prompt says you are to **review a hand-back**, the Task is Ready and a
 5. **Finish** with your verdict as the last line of your last message, exactly one of:
    - `REVIEW: hand back — <one sentence: why nothing needs the person>`
    - `REVIEW: needs you — <one sentence: what the person must give or decide>`
+
+## Landing
+
+When Imprint starts you to land reviewed work, take over its claim and read the Task and Handoff. The Task stays Done. Work in the fresh worktree on the landing branch named in the prompt.
+
+1. Imprint starts the merge or cherry-pick sequence in the worktree. If Git stopped, finish that operation using your client's usual approvals. For stacked work, continue the supplied sequence. Preserve each `(cherry picked from commit …)` source line from `-x`. When Git omits the line on a conflicting pick, add it to the commit message.
+2. Resolve conflicts by preserving the intent of the base and the reviewed change. Checkpoint each resolution with the files and rationale. If intent depends on a product decision, ask a [Question](#rules) and end the run. Follow any answer or assumed recommendation in the prompt. Limit changes to the integration.
+3. Run the project's checks. When they pass, checkpoint the results and record the landing branch and full HEAD commit. Set `next_step="Ready for Land"` on the final checkpoint and end the run. Imprint verifies the result and handles the merge or pull request.

@@ -24,7 +24,7 @@ import time
 from .. import config, processes, tasks
 from ..tasks import refinement
 from ..tasks.view import _order as board_order
-from . import clients, dispatched, folders, guards, runners, store, worktrees
+from . import clients, dispatched, folders, guards, landing_session, runners, store, worktrees
 
 PASS_SECONDS = 30.0
 CLEANUP_SECONDS = 600.0
@@ -113,12 +113,12 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
     return chosen
 
 
-def assume_due(workspace: str) -> list[str]:
+def assume_due(workspace: str, *, landing_only: bool = False) -> list[str]:
     """Answer the decision Questions nobody answered within
     ``dispatch.decision_wait_hours`` by their recommendation, so this pass
     offers their Tasks again (ADR 0256). Never raises: a pass goes on."""
     try:
-        assumed = tasks.assume_due(workspace)
+        assumed = tasks.assume_due(workspace, landing_only=landing_only)
     except Exception as error:
         print(f'[imprint] dispatcher could not assume overdue Questions in {workspace}: {error}',
               file=sys.stderr, flush=True)
@@ -242,6 +242,15 @@ def cleanup() -> int:
             result = 'removed its worktree' if deleted else 'skipped its worktree'
             print(f"[imprint] dispatcher cleaned run {run['id']} of {run['task']} in deleted workspace "
                   f"{run['workspace']}: {result}", file=sys.stderr, flush=True)
+            continue
+        if run['role'] == landing_session.ROLE:
+            state = dispatched._state_or_none(run['task'], run['workspace'])
+            if run['outcome'] == 'prepared' or state is None or state['status'] == 'cancelled':
+                if worktrees.remove_recorded(run['worktree'], run['distro']):
+                    removed += 1
+                    store.mark_run_cleaned(run['id'])
+                elif not os.path.exists(worktrees.wsl_native(run, run['worktree'])):
+                    store.mark_run_cleaned(run['id'])
             continue
         if dispatched.read_only(run):  # its throwaway copy goes whatever the Task's status (ADR 0230)
             try:
@@ -373,7 +382,9 @@ class Dispatcher:
         and Ready Tasks where the Work role is on; only when none of them
         started, a Backlog refinement where the Refine role is on (ADRs 0230,
         0237)."""
-        self.land()  # starts no session, so neither limit holds it (ADR 0239)
+        landing = self.land()
+        if landing and landing['role'] == landing_session.ROLE:
+            return landing
         workspaces = store.switched_on_workspaces()
         for workspace in workspaces:
             if store.roles(workspace) & {'work', 'refine'}:
@@ -390,8 +401,8 @@ class Dispatcher:
         }
         for workspace in workspaces:
             roles = store.roles(workspace)
-            if 'work' in roles:
-                assume_due(workspace)
+            if roles & {'work', 'land'}:
+                assume_due(workspace, landing_only='work' not in roles)
             # Reviews first (ADR 0221). Build both lists before attempting a start.
             review_tasks = reviews(workspace) if 'review' in roles and store.review_branches(workspace) else []
             work_tasks = candidates(workspace) if 'work' in roles else []
@@ -428,8 +439,11 @@ class Dispatcher:
             for state in deploy.candidates(workspace, pull_requests=True, probe=True):
                 if self._stopping.is_set():
                     return None
+                if state['id'] in _under_way(workspace):
+                    continue
                 try:
-                    run = deploy.deploy(state, workspace, pr_only=pr_only)
+                    run = deploy.deploy(state, workspace, pr_only=pr_only,
+                                        start_landing=lambda plan: self._start_landing(state, workspace, plan))
                 except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
                     print(f"[imprint] dispatcher did not deploy {state['id']}: {error}", file=sys.stderr, flush=True)
                     continue
@@ -437,10 +451,17 @@ class Dispatcher:
                     return run
         return None
 
+    def _start_landing(self, state: dict, workspace: str, plan: dict) -> dict | None:
+        if ('user' in state['assignees'] or state['id'] in _under_way(workspace)
+                or len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held()):
+            return None
+        started = self._start({**state, 'role': landing_session.ROLE, 'client': None, 'landing': plan}, workspace)
+        return None if started is _PASSED else started
+
     def _start(self, state: dict, workspace: str):
         """Start a session for ``state``: its run; None when the pass must
         end (a failed start, ADR 0228); ``_PASSED`` when it was passed over."""
-        if state['project'] in self.skipped:
+        if not state.get('landing') and state['project'] in self.skipped:
             return _PASSED
         folder = folders.resolve(state['project'], workspace)
         if not folder['ok']:
@@ -455,6 +476,7 @@ class Dispatcher:
         try:
             run, proc = dispatched.start(state['id'], workspace=workspace, client=state['client'],
                                          role=state['role'], **({'handback': True} if handback else {}),
+                                         **({'landing': state['landing']} if state.get('landing') else {}),
                                          on_wait=self.watch,  # its sessions are watched while the claim travels
                                          cancelled=lambda: self._called_off(workspace, state['role'], handback=handback))
         except dispatched.Cancelled as called_off:
@@ -467,7 +489,7 @@ class Dispatcher:
             self._pass_over_reasons.pop(key, None)
             print(f"[imprint] dispatcher {failed}", file=sys.stderr, flush=True)
             guards.switch_off_after_failures(failed.run)
-            return None
+            return failed.run if state['role'] == landing_session.ROLE else None
         except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
             reason = str(error)
             previous = self._pass_over_reasons.get(key)
@@ -486,7 +508,7 @@ class Dispatcher:
         if self._stopping.is_set():
             return 'the dashboard server is stopping'
         roles = store.roles(workspace)
-        if role in roles and (
+        if ('land' if role == landing_session.ROLE else role) in roles and (
                 role != 'review' or (store.review_handbacks(workspace) if handback else store.review_branches(workspace))):
             return None
         if role == 'refine':

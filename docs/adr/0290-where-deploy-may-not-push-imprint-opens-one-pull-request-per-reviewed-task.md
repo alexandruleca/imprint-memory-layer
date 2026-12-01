@@ -3,11 +3,12 @@ title: ADR 0290 — Where Deploy may not push, Imprint opens one pull request pe
 description: For a Task a Dispatched review passed whose base is the remote's default branch that Deploy may not push to (or any default branch for the Shepherd), Imprint opens one GitHub pull request into that base with the device's gh, from the Task's branch or, when that branch is stacked, from a land branch of only the Task's own commits, and treats the person's merge on GitHub as the Task landing.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-01
 - Amends:
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — its "When it cannot": a base that is the remote's default branch gets a pull request for the person to merge, not only a comment
   - [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — its "What it flags": a reviewed Task whose base is the remote's default branch gets a pull request as well as its Needs-you entry; the Shepherd still never merges there
+- Amended by: [ADR 0292](0292-land-prepares-stacked-and-conflicting-work-in-a-dispatched-session.md) — Dispatched landing sessions
 - Related: [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) (new Task branches start from the project's main branch), [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md) (a failed deploy waits), [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) (lasting refusals and PR lookups), [ADR 0282](0282-deploy-waits-for-a-tasks-blockers-to-land.md) (Blockers land first), [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) (what counts as landed), [ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md) (Needs you's Waiting to land)
 
 ## Context

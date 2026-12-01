@@ -349,7 +349,7 @@ def handoff(task: str, workspace: str | None = None) -> dict:
         events = _events(conn, uid)
     shown = view.public(view.by_uid[uid])
     checkpoints = [{**e['data'], 'by': _who(e), 'at': e['recorded_at']} for e in events if e['kind'] == 'checkpoint']
-    last = checkpoints[-1] if checkpoints else None
+    last = next((checkpoint for checkpoint in reversed(checkpoints) if not checkpoint.get('landing')), None)
     files = []
     for checkpoint in reversed(checkpoints):
         files.extend(f for f in checkpoint.get('files', []) if f not in files)

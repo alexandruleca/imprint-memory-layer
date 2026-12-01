@@ -58,7 +58,7 @@ def _display_roles(device: dict) -> list[str]:
 
 
 def _display_run(run: dict) -> dict:
-    role = {'deploy': 'land', 'shepherd': 'review'}.get(run['role'], run['role'])
+    role = {'deploy': 'land', 'landing': 'land', 'shepherd': 'review'}.get(run['role'], run['role'])
     return {**run, 'role': role}
 
 
