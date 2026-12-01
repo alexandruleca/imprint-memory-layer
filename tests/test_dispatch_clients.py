@@ -515,9 +515,9 @@ class RoleClientCliTests(RoleClientCase):
             self.assertIn('refused inside a Dispatched session', err.getvalue())
 
     def test_the_board_sets_role_clients(self):
-        from fastapi.testclient import TestClient
         from imprint.api import app
-        api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        from dashboard_client import dashboard_client
+        api = dashboard_client(app)
         with patch.object(loop, 'poke'), \
              patch.object(clients, 'listing', return_value=[]), \
              patch.object(loop, 'reviews', return_value=[]), \

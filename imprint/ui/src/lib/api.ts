@@ -51,11 +51,43 @@ export function decideProjectAssociation(body: { workspace: string; source: stri
   return fetchAPI<AssociationReview>("/api/projects/associations", { method: "POST", body: JSON.stringify(body) });
 }
 
+/** Per-launch secret for routes that act for the person (ADR 0305). ``undefined``
+ * until ``/api/ui`` has answered; ``null`` when that response carried none. */
+let dashboardSecret: string | null | undefined;
+let dashboardSecretLoad: Promise<void> | null = null;
+
+function rememberDashboardSecret(value: unknown) {
+  if (typeof value === "string" && value) dashboardSecret = value;
+  else if (dashboardSecret === undefined) dashboardSecret = null;
+}
+
+async function ensureDashboardSecret() {
+  if (dashboardSecret !== undefined) return;
+  dashboardSecretLoad ??= (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/ui`, {
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!res.ok) {
+        dashboardSecret = null;
+        return;
+      }
+      rememberDashboardSecret((await res.json() as { dashboard?: unknown }).dashboard);
+    } catch {
+      dashboardSecret = null;
+    }
+  })();
+  await dashboardSecretLoad;
+}
+
 async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
+  await ensureDashboardSecret();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(dashboardSecret ? { "X-Imprint-Dashboard": dashboardSecret } : {}),
       ...init?.headers,
     },
   });
@@ -857,9 +889,12 @@ async function readChatEvents(res: Response, onEvent: (ev: ChatEvent) => void) {
 
 // ── Config ──────────────────────────────────────────────────────
 
-/** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183). */
+/** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
+ * A local Origin also receives ``dashboard``, the per-launch person-acting secret. */
 export async function getUiState() {
-  return fetchAPI<{ mode?: string; tutorials?: boolean }>("/api/ui");
+  const state = await fetchAPI<{ mode?: string; tutorials?: boolean; dashboard?: string }>("/api/ui");
+  rememberDashboardSecret(state?.dashboard);
+  return state;
 }
 
 /** The simple dashboard's settings (ADR 0182): plain choices over the same keys. */
