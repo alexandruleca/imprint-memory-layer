@@ -90,6 +90,7 @@ class StripTests(DispatchApiCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(store.switched_on('default'))
 
+
     def test_running_sessions_show_and_stop_from_the_board(self):
         with patch.dict(os.environ, {'FAKE_MODE': 'hang'}):
             from imprint.dispatch import dispatched

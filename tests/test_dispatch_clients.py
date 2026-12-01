@@ -364,6 +364,136 @@ class RotationTests(ClientsCase):
         self.assertTrue({c['client']: c for c in shown['clients'] if not c['where']}['codex']['next'])
 
 
+class RoleClientCase(unittest.TestCase):
+    """Selection and storage without a project git repo (amends ADR 0261)."""
+
+    def setUp(self):
+        import tempfile
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(Path(temp.name) / 'data'),
+                                      'IMPRINT_WORKSPACE': 'default'})
+        env.start()
+        self.addCleanup(env.stop)
+        # These tests are not a Dispatched session: the CLI would refuse them (ADR 0229).
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        clients._cache.clear()
+        self.addCleanup(clients._cache.clear)
+
+
+class RoleClientTests(RoleClientCase):
+    """Each session-starting role may pin a client (amends ADR 0261)."""
+    THREE = ['claude-code', 'codex', 'cursor']
+
+    def test_precedence_is_assignee_then_role_then_default_then_rotation(self):
+        store.rotated('default', '', 'claude-code')
+        store.set_role_client('default', 'work', 'cursor')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            # Task assignee wins over the role pin.
+            self.assertEqual(clients.for_task({'assignees': ['claude-code']}, self.THREE, 'here',
+                                              workspace='default', role='work'), 'claude-code')
+            # Role pin wins over default_client.
+            self.assertEqual(clients.for_task({'assignees': []}, self.THREE, 'here',
+                                              workspace='default', role='work'), 'cursor')
+            store.set_role_client('default', 'work', 'any')
+            # With Any, default_client wins over Rotation.
+            self.assertEqual(clients.for_task({'assignees': []}, self.THREE, 'here',
+                                              workspace='default', role='work'), 'codex')
+        store.set_role_client('default', 'work', '')
+        # With neither pin nor default_client: Rotation after the last start.
+        self.assertEqual(clients.for_task({'assignees': []}, self.THREE, 'here',
+                                          workspace='default', role='work'), 'codex')
+
+    def test_an_unavailable_role_pin_falls_back_to_rotation(self):
+        store.rotated('default', '', 'claude-code')
+        store.set_role_client('default', 'work', 'cursor')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            # cursor is not in the choices: Rotation, not default_client.
+            self.assertEqual(clients.for_task({'assignees': []}, ['claude-code', 'codex'], 'here',
+                                              workspace='default', role='work'), 'codex')
+        notes = clients.role_notes('default', {None: ['claude-code', 'codex']})
+        self.assertEqual([n['kind'] for n in notes], ['unavailable'])
+        self.assertIn('Work is pinned to Cursor', notes[0]['text'])
+
+    def test_review_pin_yields_when_it_did_the_work(self):
+        from imprint.dispatch import guards
+        store.set_role_client('default', 'review', 'codex')
+        with patch.object(guards, 'worker_client', return_value='codex'):
+            # Pinned to the worker: the next other client reviews.
+            self.assertEqual(guards.reviewer({}, self.THREE, 'default'), 'claude-code')
+            # Only that client: a fresh session of the same one.
+            self.assertEqual(guards.reviewer({}, ['codex'], 'default'), 'codex')
+        with patch.object(guards, 'worker_client', return_value='claude-code'):
+            self.assertEqual(guards.reviewer({}, self.THREE, 'default'), 'codex')  # pin used
+        with patch.object(guards, 'worker_client', return_value='codex'):
+            notes = clients.role_notes('default', {None: self.THREE},
+                                       next_reviews=[{'id': 'T-rev01', 'role': 'review', 'client': 'claude-code'}])
+        self.assertEqual([n['kind'] for n in notes], ['independence'])
+        self.assertIn('T-rev01', notes[0]['text'])
+
+    def test_land_and_mend_accept_a_pin_before_their_roles_exist(self):
+        store.set_role_client('default', 'land', 'cursor')
+        store.set_role_client('default', 'mend', 'codex')
+        pins = store.role_clients('default')
+        self.assertEqual(pins['land'], 'cursor')
+        self.assertEqual(pins['mend'], 'codex')
+        self.assertEqual(clients.for_task({'assignees': []}, self.THREE, 'here',
+                                          workspace='default', role='land'), 'cursor')
+
+    def test_status_reports_pins(self):
+        store.set_role_client('default', 'review', 'cursor')
+        with patch.object(clients, 'listing', return_value=[]), \
+             patch.object(loop, 'reviews', return_value=[]), \
+             patch.object(loop, 'candidates', return_value=[]), \
+             patch.object(loop, 'refinements', return_value=[]), \
+             patch('imprint.dispatch.folders.distributions', return_value=()), \
+             patch('imprint.dispatch.setup.status', return_value=[]):
+            shown = status.status('default', projects=False)
+        self.assertEqual(shown['role_clients']['review'], 'cursor')
+        self.assertEqual(shown['client_roles'], list(store.CLIENT_ROLES))
+
+
+class RoleClientCliTests(RoleClientCase):
+    """CLI and Board API for role pins without a project folder."""
+
+    def test_client_command_pins_and_clears(self):
+        import io
+        from contextlib import redirect_stdout
+        from imprint import cli_tasks
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli_tasks.main(['dispatch', 'client', 'review', 'cursor'])
+        self.assertEqual(code, 0)
+        self.assertEqual(store.role_client('default', 'review'), 'cursor')
+        self.assertIn('review for default on this device: cursor.', out.getvalue())
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_tasks.main(['dispatch', 'client', 'review', 'any']), 0)
+        self.assertEqual(store.role_client('default', 'review'), '')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'r1'}):
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), patch('sys.stderr', err):
+                self.assertEqual(cli_tasks.main(['dispatch', 'client', 'work', 'codex']), 1)
+            self.assertIn('refused inside a Dispatched session', err.getvalue())
+
+    def test_the_board_sets_role_clients(self):
+        from fastapi.testclient import TestClient
+        from imprint.api import app
+        api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        with patch.object(loop, 'poke'), \
+             patch.object(clients, 'listing', return_value=[]), \
+             patch.object(loop, 'reviews', return_value=[]), \
+             patch.object(loop, 'candidates', return_value=[]), \
+             patch.object(loop, 'refinements', return_value=[]), \
+             patch('imprint.dispatch.folders.distributions', return_value=()), \
+             patch('imprint.dispatch.setup.status', return_value=[]):
+            shown = api.put('/api/tasks/dispatch', json={'role_clients': {'review': 'cursor'}}).json()
+            self.assertEqual(shown['role_clients']['review'], 'cursor')
+            cleared = api.put('/api/tasks/dispatch', json={'role_clients': {'review': ''}}).json()
+        self.assertEqual(cleared['role_clients']['review'], '')
+        self.assertEqual(store.role_client('default', 'review'), '')
+        self.assertEqual(api.put('/api/tasks/dispatch', json={'role_clients': 'cursor'}).status_code, 400)
+
+
 FAKE_CURSOR = textwrap.dedent('''\
     #!{python}
     import json, os, re, sys, uuid

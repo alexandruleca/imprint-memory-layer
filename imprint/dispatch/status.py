@@ -1,6 +1,6 @@
 """Switching the Dispatcher and saying what it does, for the CLI and the dashboard (ADR 0220).
 
-Only the person switches it: ``imprint tasks dispatch roles|on|off|refine``
+Only the person switches it: ``imprint tasks dispatch roles|on|off|refine|client``
 and the role checkboxes on the Board's strip call ``set_roles`` (ADR 0237);
 agents get no tool for it.
 """
@@ -36,6 +36,21 @@ def switch_refining(workspace: str, on: bool) -> bool:
     return on
 
 
+def set_role_client(workspace: str, role: str, client: str) -> dict[str, str]:
+    """Pin ``client`` for a session-starting ``role`` in ``workspace``, or
+    clear it with any / ''. Returns every role's pin."""
+    store.set_role_client(workspace, role, client)
+    loop.poke()
+    return store.role_clients(workspace)
+
+
+def set_role_clients(workspace: str, wanted: dict) -> dict[str, str]:
+    """Set several role pins at once (the Board's strip)."""
+    now = store.set_role_clients(workspace, wanted)
+    loop.poke()
+    return now
+
+
 def _deploys(workspace: str) -> list[dict]:
     """The Tasks deploy would take next (ADR 0239), as the strip lists them."""
     from . import deploy
@@ -51,6 +66,17 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
     here = current()['id']
     roles = store.roles(workspace)
     shown = roles or set(store.SWITCH_ROLES)
+    places = folders.distributions(workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)
+    listed = clients.listing(refresh=refresh, workspace=workspace, places=places)
+    next_states = [*(loop.reviews(workspace) if 'review' in shown else []),
+                   *(loop.candidates(workspace) if 'work' in shown else []),
+                   *(loop.refinements(workspace) if 'refine' in shown else []),
+                   *(_deploys(workspace) if 'deploy' in roles else [])]
+    choices_by_place: dict[str | None, list[str]] = {}
+    for row in listed:
+        choices_by_place.setdefault(row.get('where'), [])
+        if row.get('allowed'):
+            choices_by_place[row.get('where')].append(row['client'])
     found = {
         'workspace': workspace, 'on': bool(roles), 'roles': [r for r in store.ROLES if r in roles],
         'refine': 'refine' in roles,
@@ -63,20 +89,21 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         # Today's starts against the limits the person set in Settings (T-pngn6).
         'limits': {'today': guards.started_today(), 'daily': guards.limit('dispatch.daily_limit'),
                    'concurrency': guards.limit('dispatch.concurrency')},
-        'clients': clients.listing(refresh=refresh, workspace=workspace, places=folders.distributions(
-            workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)),
+        'clients': listed,
         # Projects this device is setting up, failed to set up, or set up (ADR 0253).
         'setup': setup.status(workspace),
         # The client every unassigned Task goes to, or '' when they go to the clients in turn (ADR 0261).
         'default_client': clients._setting('dispatch.default_client'),
+        # Optional client per session-starting role; '' is Any (Rotation). Deploy has none.
+        'role_clients': store.role_clients(workspace),
+        'client_roles': list(store.CLIENT_ROLES),
+        # Unavailable pins and Review independence: the strip says each once while it holds.
+        'role_client_notes': clients.role_notes(workspace, choices_by_place, next_reviews=next_states),
         # The person's exclusions as set, including clients this device cannot start right now.
         'excluded': sorted(clients.excluded()),
         # With no role on, what Work and Review would take: what switching on would start first.
         'next': [{'id': s['id'], 'title': s['title'], 'project': s['project'], 'client': s['client'], 'role': s['role']}
-                 for s in [*(loop.reviews(workspace) if 'review' in shown else []),
-                           *(loop.candidates(workspace) if 'work' in shown else []),
-                           *(loop.refinements(workspace) if 'refine' in shown else []),
-                           *(_deploys(workspace) if 'deploy' in roles else [])]][:5],
+                 for s in next_states][:5],
         'devices': [d for d in tasks.dispatching(workspace) if d['on'] and d['device'] != here],
     }
     if projects:

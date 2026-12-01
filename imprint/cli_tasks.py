@@ -25,6 +25,7 @@ Usage:
     python -m imprint.cli_tasks pickup TASK
     python -m imprint.cli_tasks delete TASK --yes
     python -m imprint.cli_tasks dispatch on|off|status
+    python -m imprint.cli_tasks dispatch client ROLE client|any
     python -m imprint.cli_tasks dispatch feature TASK on|off
     python -m imprint.cli_tasks dispatch run TASK [--client claude-code] [--minutes N] [--review]
     python -m imprint.cli_tasks dispatch stop RUN
@@ -154,6 +155,11 @@ def _parser() -> argparse.ArgumentParser:
     refine = actions.add_parser('refine', parents=[common],
                                 help="Switch the Refine role, Backlog refinement, on or off for the workspace (ADR 0230)")
     refine.add_argument('state', choices=('on', 'off'))
+    client = actions.add_parser('client', parents=[common],
+                                help="Pin a client for a session-starting role, or any for Rotation "
+                                     "(work, review, refine, land, mend)")
+    client.add_argument('role', help='The role: work, review, refine, land or mend')
+    client.add_argument('client', help='A client (claude-code, codex, cursor) or any')
     feature = actions.add_parser('feature', parents=[common],
                                  help="Let every device's Dispatcher work a Feature's Tasks, or stop it (ADR 0258)")
     feature.add_argument('task', help='The Feature, e.g. T-gx3ck')
@@ -181,6 +187,12 @@ def _dispatch_status_text(status: dict) -> str:
     lines.append('Clients:')
     lines += [f"  {c['label']}: {'default' if c['default'] else 'allowed' if c['allowed'] else 'unticked' if c['available'] else c['reason']}"
               f"{' (' + c['version'] + ')' if c['version'] else ''}" for c in status['clients']]
+    pins = status.get('role_clients') or {}
+    if any(pins.values()):
+        lines.append('Role clients: ' + ', '.join(f"{role}={client or 'any'}" for role, client in pins.items()
+                                                  if client or role in (status.get('roles') or [])))
+    for note in status.get('role_client_notes') or ():
+        lines.append(note['text'])
     lines.append('Running:' if status['running'] else 'Running: none')
     lines += [f"  {r['id']}  {r['task']} {r['title']} ({r['client']}, since "
               f"{time.strftime('%H:%M', time.localtime(r['started_at']))})" for r in status['running']]
@@ -208,9 +220,17 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     from .dispatch import dispatched, guards, loop, status as dispatch_status
     from .workspace_policy import workspace_name
     action, name = args.dispatch_command, workspace_name(workspace)
-    if action in ('on', 'run') or (action in ('refine', 'feature') and args.state == 'on'):
-        _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on'}
+    if action in ('on', 'run', 'client') or (action in ('refine', 'feature') and args.state == 'on'):
+        _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on',
+                                   'client': f'client {getattr(args, "role", "")}'}
                                   .get(action, action))
+    if action == 'client':
+        role = args.role.strip().lower()
+        pins = dispatch_status.set_role_client(name, role, args.client.strip())
+        pinned = pins.get(role, '')
+        _print({'workspace': name, 'role': role, 'client': pinned or 'any', 'role_clients': pins}, as_json,
+               f"{role} for {name} on this device: {pinned or 'any (Rotation)'}.")
+        return
     if action == 'feature':
         state = tasks.dispatch_feature(args.task, args.state == 'on', workspace=name)
         _print({'task': state['id'], 'dispatch': state.get('dispatch') is True}, as_json,

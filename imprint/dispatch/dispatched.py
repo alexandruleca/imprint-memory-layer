@@ -527,7 +527,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if client is None:
         choices = clients.allowed(where=distro)
         client = (guards.reviewer(state, choices, workspace, distro) if role == 'review'
-                  else clients.for_task(state, choices, tasks.device_name(), workspace=workspace, place=distro))
+                  else clients.for_task(state, choices, tasks.device_name(), workspace=workspace, place=distro,
+                                       role=role if role in store.CLIENT_ROLES else None))
         if client is None:
             raise LookupError(f"No client this device may start for {state['id']}{where}: "
                               '`imprint tasks dispatch status` says which are available')

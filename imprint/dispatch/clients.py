@@ -7,9 +7,10 @@ CLI's sandbox, ADR 0247), and Imprint is connected to it, so the session
 can take its claim over. Every available client is allowed until the person
 unticks it (``dispatch.excluded_clients``). A Task assigned to no client
 goes to the next allowed client in this device's Rotation for the
-workspace and place, in the runners' order, unless ``dispatch.default_client``
-names one (ADR 0261). The check runs when the dashboard server starts,
-every hour, and when the Board's strip asks for it.
+workspace and place, in the runners' order, unless a role pins a client or
+``dispatch.default_client`` names one (ADR 0261, amended for per-role
+clients). The check runs when the dashboard server starts, every hour, and
+when the Board's strip asks for it.
 """
 
 from __future__ import annotations
@@ -250,16 +251,18 @@ def busy(place: str | None = None) -> set[str]:
 
 
 def default(choices: list[str] | None = None, *, workspace: str | None = None, place: str | None = None,
-            skip=()) -> str | None:
+            skip=(), rotate_only: bool = False) -> str | None:
     """The client for a Task assigned to none (ADR 0261): the one
     ``dispatch.default_client`` names, when allowed; else the next in this
     device's Rotation for ``workspace`` at ``place``, preferring one with no
     session running there. ``skip``: clients not to choose (a reviewer's
-    worker)."""
+    worker). ``rotate_only``: skip ``dispatch.default_client`` and go straight
+    to the Rotation (an unavailable role pin)."""
     choices = allowed(where=place) if choices is None else choices
-    chosen = _setting('dispatch.default_client')
-    if chosen in choices and chosen not in skip:
-        return chosen
+    if not rotate_only:
+        chosen = _setting('dispatch.default_client')
+        if chosen in choices and chosen not in skip:
+            return chosen
     from . import store
     order = [c for c in rotation(choices, store.rotation_last(workspace or '', place or '')) if c not in skip]
     running = busy(place)
@@ -283,11 +286,13 @@ def listing(*, refresh: bool = False, places=(), workspace: str | None = None) -
 
 
 def for_task(state: dict, choices: list[str], device: str, *, workspace: str | None = None,
-             place: str | None = None) -> str | None:
+             place: str | None = None, role: str | None = None) -> str | None:
     """Which client works ``state``: a client it is assigned to (alone, or
-    on this device) when allowed, else the next in the Rotation of
-    ``workspace`` at ``place`` (``default``); None when it is assigned only
-    to clients that are not allowed here."""
+    on this device) when allowed; else the role's pinned client when that
+    role has one and it is allowed here; else ``dispatch.default_client``
+    then the Rotation of ``workspace`` at ``place``. An unavailable role pin
+    falls back to the Rotation alone. None when it is assigned only to
+    clients that are not allowed here."""
     named = []
     for assignee in state.get('assignees') or []:
         client, _, on = assignee.partition('@')
@@ -297,4 +302,56 @@ def for_task(state: dict, choices: list[str], device: str, *, workspace: str | N
             named.append(client)  # a client no runner starts: never the default instead
     if named:
         return next((client for client in named if client in choices), None)
+    pinned = role_pin(workspace, role) if role else ''
+    if pinned:
+        if pinned in choices:
+            return pinned
+        return default(choices, workspace=workspace, place=place, rotate_only=True)
     return default(choices, workspace=workspace, place=place)
+
+
+def role_pin(workspace: str | None, role: str | None) -> str:
+    """The client pinned for ``role`` in ``workspace``, or '' for Any."""
+    if not workspace or not role:
+        return ''
+    from . import store
+    if role not in store.CLIENT_ROLES:
+        return ''
+    return store.role_client(workspace, role)
+
+
+def role_notes(workspace: str, choices_by_place: dict[str | None, list[str]], *,
+               next_reviews: list[dict] | None = None) -> list[dict]:
+    """What the Board's strip says about role pins: an unavailable pin falls
+    back to Rotation, and a Review pin that matches the worker yields to the
+    next client. Each note once while the condition holds."""
+    from . import runners, store
+    notes = []
+    pins = store.role_clients(workspace)
+    # Availability is per place; a pin is unavailable when it is missing from
+    # every place's allowed list (or from this system's when there is only one).
+    allowed_anywhere = {client for choices in choices_by_place.values() for client in choices}
+    for role, pinned in pins.items():
+        if not pinned:
+            continue
+        label = runners.RUNNERS[pinned].label if pinned in runners.RUNNERS else pinned
+        if pinned not in allowed_anywhere:
+            notes.append({'role': role, 'kind': 'unavailable',
+                          'text': f"{role.capitalize()} is pinned to {label}, which cannot run here; "
+                                  'clients take those tasks in turn.'})
+    for state in next_reviews or ():
+        if state.get('role') != 'review':
+            continue
+        pinned = pins.get('review') or ''
+        if not pinned:
+            continue
+        from . import guards
+        did = guards.worker_client(state, workspace)
+        if pinned == did and state.get('client') and state['client'] != pinned:
+            label = runners.RUNNERS[pinned].label if pinned in runners.RUNNERS else pinned
+            other = runners.RUNNERS[state['client']].label if state['client'] in runners.RUNNERS else state['client']
+            notes.append({'role': 'review', 'kind': 'independence', 'task': state['id'],
+                          'text': f"Review is pinned to {label}, which did {state['id']}'s work; "
+                                  f"{other} reviews it."})
+            break  # one note: the strip says so once
+    return notes
