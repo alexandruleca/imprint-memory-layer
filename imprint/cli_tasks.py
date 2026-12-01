@@ -238,6 +238,7 @@ def _dispatch_status_text(status: dict) -> str:
     if status.get('waiting'):
         lines.append('Waiting to land:')
         lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
+    lines.extend(status.get('base_ci_notes') or ())
     if status.get('symptoms'):
         lines.append('Symptoms:')
         for s in status['symptoms']:

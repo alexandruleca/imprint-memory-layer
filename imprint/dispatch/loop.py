@@ -507,8 +507,12 @@ class Dispatcher:
 
     def land(self) -> dict | None:
         """Land one Task in a workspace with Land on, returning its run record."""
-        from . import deploy
-        for workspace in store.workspaces_with('land'):
+        from . import base_ci, deploy
+        ci_deferred: set[tuple[str, str, str]] = set()
+        workspaces = list(store.workspaces_with('land'))
+        for workspace in workspaces:
+            base_ci.refresh(workspace)
+        for workspace in workspaces:
             pr_only = store.pr_only(workspace)
             for state in deploy.candidates(workspace, pull_requests=True, probe=True):
                 if self._stopping.is_set():
@@ -516,7 +520,7 @@ class Dispatcher:
                 if state['id'] in _under_way(workspace):
                     continue
                 try:
-                    run = deploy.deploy(state, workspace, pr_only=pr_only,
+                    run = deploy.deploy(state, workspace, pr_only=pr_only, ci_deferred=ci_deferred,
                                         start_landing=lambda plan: self._start_landing(state, workspace, plan))
                 except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
                     print(f"[imprint] dispatcher did not deploy {state['id']}: {error}", file=sys.stderr, flush=True)

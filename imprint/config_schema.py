@@ -101,6 +101,7 @@ DISPATCH_LIMITS = {
     'dispatch.decision_wait_hours': (0, 720),
     'dispatch.unlanded_limit': (0, 100),
     # Mend symptom thresholds (ADR 0299); 0 turns that check off.
+    'dispatch.ci_wait_minutes': (1, 1440),
     'dispatch.mend.pass_over_minutes': (0, 24 * 60),
     'dispatch.mend.failures_in_a_row': (0, 100),
     'dispatch.mend.not_landed_hours': (0, 720),
@@ -135,6 +136,10 @@ def dispatch_decision_wait_hours(raw: Any) -> int:
 
 def dispatch_unlanded_limit(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.unlanded_limit'])
+
+
+def dispatch_ci_wait_minutes(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.ci_wait_minutes'])
 
 
 def dispatch_mend_pass_over_minutes(raw: Any) -> int:
@@ -520,6 +525,8 @@ SETTINGS: list[Setting] = [
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,
             "Comma-separated branches Land may push to though they are the remote's default (ADR 0239)"),
+    Setting("dispatch.ci_wait_minutes", "IMPRINT_DISPATCH_CI_WAIT_MINUTES", 60, dispatch_ci_wait_minutes,
+            "Minutes Land waits for an unknown base CI verdict; a known failure always holds"),
     # Mend symptoms (ADR 0299): computed and shown whether or not the Mend role is on.
     Setting("dispatch.mend.pass_over_minutes", "IMPRINT_DISPATCH_MEND_PASS_OVER_MINUTES", 30,
             dispatch_mend_pass_over_minutes,
