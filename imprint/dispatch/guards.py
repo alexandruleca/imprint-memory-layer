@@ -69,7 +69,7 @@ def held() -> str | None:
 def outside_failure_row(run: dict) -> bool:
     """Whether ``run`` neither counts toward nor ends a row of failures: it
     has not ended, was stopped or refused, is a deploy (ADR 0274) or is a
-    mending (ADR 0305), whose diagnosis must not reset the row or change the
+    mending (ADR 0308), whose diagnosis must not reset the row or change the
     facts of the ``failures`` symptom it diagnoses."""
     return (run['ended_at'] is None or run['outcome'] in ('stopped', 'refused')
             or run['role'] in store.LAND_ROLES or run['role'] == 'mend')
@@ -268,18 +268,38 @@ MISSING_WORK = "is not in this device's copy of the repository"
 FETCH_EVERY = 60.0
 _fetched: dict[tuple[str, str], float] = {}
 NO_UPSTREAM = 'no upstream'
-_BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at [0-9a-f]{7,64}\.$')
+_BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
+
+
+def _made(task: str, workspace: str | None) -> tuple[str, str] | None:
+    """(branch, commit) the Dispatcher's first checkpoint of the Task names
+    as where its branch started (ADR 0223); None when it did not make it,
+    or the Task is gone."""
+    try:
+        history = tasks.history(task, workspace=workspace)
+    except LookupError:
+        return None
+    for event in history:
+        if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
+            made = _BASE_BRANCH.search(event['data'].get('text') or '')
+            if made:
+                return made.group(1), made.group(2)
+    return None
 
 
 def recorded_base(task: str, workspace: str | None) -> str | None:
     """The branch the Dispatcher made the Task's branch from, as its first
     checkpoint says (ADR 0223); None when it did not make it."""
-    for event in tasks.history(task, workspace=workspace):
-        if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
-            made = _BASE_BRANCH.search(event['data'].get('text') or '')
-            if made:
-                return made.group(1)
-    return None
+    made = _made(task, workspace)
+    return made[0] if made else None
+
+
+def made_from(task: str, workspace: str | None) -> str | None:
+    """The commit the Dispatcher made the Task's branch from: where the
+    Task's own changes start, even when that was another Task's branch
+    (ADR 0306); None when it did not make it."""
+    made = _made(task, workspace)
+    return made[1] if made else None
 
 
 # The branches a project's work goes into, whatever the repository calls its
@@ -383,7 +403,7 @@ def _blocker_landed(path: str, blocker: str, commit: str, target: str, *,
         # No work here (its commit and branch missing): only a recorded landing can say, as
         # landing() would after asking git again whether the commit is here.
         if recorded_landing(path, state, commit, tip) or (work is not None and landing(
-                path, state, work, tip, branch=branch, remote_url=None) is not None):
+                path, state, work, tip, branch=branch, remote_url=None, light=memo is not None) is not None):
             return True
     return False
 
@@ -640,23 +660,84 @@ def _evidence_needles(task_id: str, branch: str | None) -> list[str]:
     return needles
 
 
+def _reverts(message: str) -> bool:
+    """Whether a commit's message says it reverts: ``Revert "…"``, a
+    ``revert(…)`` subject, or git's ``This reverts commit``."""
+    subject = (message.strip().splitlines() or [''])[0].lower()
+    return subject.startswith('revert') or 'this reverts commit' in message.lower()
+
+
+# How many commits naming a Task landing compares its work with, newest first.
+EVIDENCE_KEPT = 3
+
+
 def _merge_evidence(path: str, task_id: str, base: str, *, branch: str | None,
-                    created_at: float | None, remote_url: str | None) -> str | None:
-    """A commit in ``base`` that names the Task or is a merged GitHub PR's
-    merge commit for its branch; None when there is no such evidence."""
+                    created_at: float | None, remote_url: str | None) -> list[str]:
+    """Commits in ``base`` that name the Task, newest first, back to the
+    newest one that reverts (what came before a revert is no longer in);
+    else a merged GitHub PR's merge commit for its branch; empty when there
+    is no such evidence."""
     from . import git, prs
-    named = git.commits_naming(path, base, _evidence_needles(task_id, branch), since=created_at)
+    named = []
+    for sha, message in git.naming_log(path, base, _evidence_needles(task_id, branch), since=created_at):
+        if _reverts(message):
+            return named[:EVIDENCE_KEPT]
+        named.append(sha)
     if named:
-        return named[0]
+        return named[:EVIDENCE_KEPT]
     if not remote_url or not branch or not prs.available():
-        return None
+        return []
     pr = prs.pull_request(remote_url, branch)
     if not pr or pr.get('state') != 'MERGED':
-        return None
+        return []
     oid = (pr.get('mergeCommit') or {}).get('oid') if isinstance(pr.get('mergeCommit'), dict) else None
     if oid and git.has_commit(path, oid) and git.is_ancestor(path, oid, base):
-        return oid
-    return None
+        return [oid]
+    return []
+
+
+def _own_starts(path: str, work: str, tip: str, made: str | None) -> list[str]:
+    """Where the Task's own changes start: the commit its branch was made
+    from, when that is in the work's history (another Task's branch it was
+    stacked on included), then the work's merge base with ``tip`` (ADR 0306)."""
+    from . import git
+    starts = []
+    if made and git.has_commit(path, made) and in_history(path, made, work):
+        starts.append(git.run(path, 'rev-parse', '--verify', f'{made}^{{commit}}'))
+    code, out, _ = git.result(path, 'merge-base', tip, work)
+    if code == 0 and is_oid(out) and out not in starts:
+        starts.append(out)
+    return starts
+
+
+def _already_in(path: str, task_id: str, work: str, tip: str, *, branch: str | None, created_at: float | None,
+                remote_url: str | None, made: str | None, light: bool = False) -> tuple[str, str] | None:
+    """How a Task's work that is not in ``tip``'s history is in it all the
+    same, judged by the Task's own changes, not everything since the full
+    merge base, which carries a stacked parent's commits (ADR 0306):
+    ``evidence``, a commit naming the Task (or its merged pull request),
+    back to the newest revert, at or after which the own changes keep its
+    tree; ``content``, the own changes leave ``tip``'s tree as it is;
+    ``rebased``, every own commit's subject is among ``tip``'s since the Task
+    was made. None when none holds. ``light`` (a Blocker check on a Board
+    read): without a naming commit, ask nothing more about the work; the
+    background's landing answer settles the rest (ADR 0303)."""
+    from . import git
+    evidence = _merge_evidence(path, task_id, tip, branch=branch, created_at=created_at, remote_url=remote_url)
+    if light and not evidence:
+        return None
+    starts = _own_starts(path, work, tip, made)
+    if not starts:
+        return None
+    for at in dict.fromkeys([tip, *evidence]):
+        # At the tip, the evidence lets later changes to the same lines win; at a naming commit, it
+        # finds the work as it landed before a later change moved its code elsewhere.
+        if evidence and any(git.holds_changes(path, at, work, since=start, ours_wins=True) for start in starts):
+            return 'evidence', evidence[0] if at == tip else at
+    if any(git.holds_changes(path, tip, work, since=start) for start in starts):
+        return 'content', tip
+    rebased = git.rebased_into(path, tip, work, since=created_at)
+    return ('rebased', rebased) if rebased else None
 
 
 def recorded_landing(path: str, task: dict, reviewed: str | None, target: str) -> str | None:
@@ -679,16 +760,22 @@ def recorded_landing(path: str, task: dict, reviewed: str | None, target: str) -
 
 def landing(path: str, task: str | dict, work: str, base: str, *,
             branch: str | None = None, created_at: float | None = None,
-            remote_url: str | None = None, once: bool = False) -> tuple[str, str] | None:
-    """How ``work`` of ``task`` is already in ``base``, or None (ADR 0286).
+            remote_url: str | None = None, once: bool = False,
+            made: str | None = None, light: bool = False) -> tuple[str, str] | None:
+    """How ``work`` of ``task`` is already in ``base``, or None (ADRs 0286, 0306).
 
     Returns ``(kind, through)``: ``kind`` is ``ancestor`` when ``work`` (or a
-    recorded landing commit) is in ``base``'s history, or ``evidence`` when a
-    commit naming the Task (or its merged PR) is in ``base`` and
-    ``merge-tree -Xours`` leaves ``base``'s tree unchanged. ``through`` is the
-    commit the note can cite. ``once`` (a Board read): ask git one question
-    about ``work``, its ancestry, and raise ``Deferred`` rather than a second
-    (ADR 0303).
+    recorded landing commit) is in ``base``'s history; otherwise, judged by
+    the Task's own changes since ``made`` (the commit its branch was made
+    from) or its merge base, ``evidence`` when a commit naming the Task (or
+    its merged PR) is in ``base`` and bringing them in with ``-Xours``
+    changes nothing there or at that commit, ``content`` when bringing them
+    in changes nothing in ``base``, and ``rebased`` when ``base`` holds a
+    commit with each one's subject. ``through`` is the commit the note can
+    cite. ``once`` (a Board read): ask git one question about ``work``, its
+    ancestry, and raise ``Deferred`` rather than a second (ADR 0303).
+    ``light``: judge work outside the history only through a commit naming
+    the Task, and keep no "not landed" found that way.
     """
     from . import git
     task_id = task if isinstance(task, str) else task.get('id') or ''
@@ -715,12 +802,12 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
     if here:
         found = ('ancestor', work)
     else:
-        evidence = _merge_evidence(path, task_id, tip, branch=branch, created_at=created_at,
-                                   remote_url=remote_url)
-        if evidence and once:
-            raise Deferred(f'{task_id}: whether its squashed work is in {tip[:12]}')
-        if evidence and git.content_noop(path, tip, work):
-            found = ('evidence', evidence)
+        if once:
+            raise Deferred(f'{task_id}: whether its own changes are in {tip[:12]}')
+        found = _already_in(path, task_id, work, tip, branch=branch, created_at=created_at,
+                            remote_url=remote_url, made=made, light=light)
+        if light and found is None:
+            return None  # not kept: the full check may still find it
     if len(_landing_cache) >= LANDING_KEPT:
         _landing_cache.clear()
     _landing_cache[key] = found
@@ -729,11 +816,10 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
 
 def landed(path: str, task: str | dict, work: str, base: str, *,
            branch: str | None = None, created_at: float | None = None,
-           remote_url: str | None = None) -> bool:
-    """Whether a Task's work is in ``base``: ancestry, a recorded landing
-    commit, or merge evidence plus a no-op ``merge-tree -Xours`` (ADR 0286)."""
+           remote_url: str | None = None, made: str | None = None) -> bool:
+    """Whether a Task's work is in ``base``, as ``landing`` judges it (ADRs 0286, 0306)."""
     return landing(path, task, work, base, branch=branch, created_at=created_at,
-                   remote_url=remote_url) is not None
+                   remote_url=remote_url, made=made) is not None
 
 
 def remote_of(folder: dict, base: str | None = None) -> str | None:

@@ -73,10 +73,50 @@ def _has_roles(conn: sqlite3.Connection) -> bool:
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'roles'").fetchone() is not None
 
 
+# The store files this process made and brought up to date, by path and file identity: a later
+# connection to the same file skips the dozen statements that check it (T-r2w21; on Windows they
+# cost about 7 ms a connection, and the Dispatcher's status opens dozens).
+_ready: set[tuple[str, int, int]] = set()
+
+
+def _identity(path: Path) -> tuple[str, int, int] | None:
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return str(path), found.st_ino, found.st_ctime_ns
+
+
 def _connect() -> sqlite3.Connection:
+    path = _db_path()
+    known = _identity(path)
+    if known is not None and known in _ready:
+        conn = sqlite3.connect(str(path), timeout=_TIMEOUT)
+        conn.row_factory = sqlite3.Row
+        try:
+            _take_legacy(conn)
+        except BaseException:
+            conn.close()
+            raise
+        return conn
     config.get_data_dir().mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(_db_path()), timeout=_TIMEOUT)
+    conn = sqlite3.connect(str(path), timeout=_TIMEOUT)
     conn.row_factory = sqlite3.Row
+    try:
+        _prepare(conn)
+        _take_legacy(conn)
+    except BaseException:
+        conn.close()
+        raise
+    if (made := _identity(path)) is not None:
+        if len(_ready) >= 64:
+            _ready.clear()
+        _ready.add(made)
+    return conn
+
+
+def _prepare(conn: sqlite3.Connection) -> None:
+    """Put the store in WAL mode and bring its tables up to this release."""
     enable_wal(conn, _TIMEOUT)  # a first connection may find another creating the file
     conn.execute(
         'CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, workspace TEXT, task TEXT, title TEXT, project TEXT,'
@@ -103,25 +143,6 @@ def _connect() -> sqlite3.Connection:
                 conn.execute("INSERT INTO roles SELECT workspace, 'refine', enabled, changed_at FROM refine_switches")
     conn.execute('CREATE TABLE IF NOT EXISTS land_policy (workspace TEXT PRIMARY KEY,'
                  ' pr_only INTEGER NOT NULL, handbacks INTEGER NOT NULL, handback_only INTEGER NOT NULL)')
-    with conn:
-        # A Land row, even a disabled one, marks a workspace already handled by this release.
-        legacy = conn.execute("SELECT workspace, MAX(role = 'deploy') AS deploy,"
-                              " MAX(role = 'shepherd') AS shepherd, MAX(changed_at) AS changed_at"
-                              " FROM roles old WHERE enabled = 1 AND role IN ('deploy', 'shepherd')"
-                              " AND NOT EXISTS (SELECT 1 FROM roles WHERE workspace = old.workspace AND role = 'land')"
-                              " GROUP BY workspace").fetchall()
-        for row in legacy:
-            workspace = row['workspace']
-            inserted = conn.execute("INSERT OR IGNORE INTO roles VALUES (?, 'land', 1, ?)",
-                                    (workspace, row['changed_at']))
-            if inserted.rowcount:
-                # Shepherd's judgment becomes Review. Keep the old Review switch
-                # intact on disk when the migration enabled only that judgment.
-                review = conn.execute("SELECT enabled FROM roles WHERE workspace = ? AND role = 'review'",
-                                      (workspace,)).fetchone()
-                conn.execute('INSERT INTO land_policy VALUES (?, ?, ?, ?)',
-                             (workspace, not row['deploy'], row['shepherd'],
-                              row['shepherd'] and not (review and review['enabled'])))
     conn.execute('CREATE TABLE IF NOT EXISTS rotation (workspace TEXT NOT NULL, place TEXT NOT NULL, last TEXT NOT NULL,'
                  ' changed_at REAL NOT NULL, PRIMARY KEY (workspace, place))')
     # Optional client per session-starting role, per workspace on this device (amends ADR 0261).
@@ -146,7 +167,30 @@ def _connect() -> sqlite3.Connection:
         with _write_locked(conn):  # a table made by this Task's first version (ADR 0299)
             if 'check' not in {row[1] for row in conn.execute('PRAGMA table_info(pass_overs)')}:
                 conn.execute("ALTER TABLE pass_overs ADD COLUMN \"check\" TEXT NOT NULL DEFAULT 'start'")
-    return conn
+
+
+def _take_legacy(conn: sqlite3.Connection) -> None:
+    """Turn the Deploy and Shepherd roles of earlier releases into Land, once per workspace.
+    Asked on every connection: an earlier release may still switch them in this store."""
+    with conn:
+        # A Land row, even a disabled one, marks a workspace already handled by this release.
+        legacy = conn.execute("SELECT workspace, MAX(role = 'deploy') AS deploy,"
+                              " MAX(role = 'shepherd') AS shepherd, MAX(changed_at) AS changed_at"
+                              " FROM roles old WHERE enabled = 1 AND role IN ('deploy', 'shepherd')"
+                              " AND NOT EXISTS (SELECT 1 FROM roles WHERE workspace = old.workspace AND role = 'land')"
+                              " GROUP BY workspace").fetchall()
+        for row in legacy:
+            workspace = row['workspace']
+            inserted = conn.execute("INSERT OR IGNORE INTO roles VALUES (?, 'land', 1, ?)",
+                                    (workspace, row['changed_at']))
+            if inserted.rowcount:
+                # Shepherd's judgment becomes Review. Keep the old Review switch
+                # intact on disk when the migration enabled only that judgment.
+                review = conn.execute("SELECT enabled FROM roles WHERE workspace = ? AND role = 'review'",
+                                      (workspace,)).fetchone()
+                conn.execute('INSERT INTO land_policy VALUES (?, ?, ?, ?)',
+                             (workspace, not row['deploy'], row['shepherd'],
+                              row['shepherd'] and not (review and review['enabled'])))
 
 
 def rotation_last(workspace: str, place: str) -> str | None:

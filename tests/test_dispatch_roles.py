@@ -140,6 +140,17 @@ class StoreTests(LoopCase):
                 self.assertEqual(errors, [], f'round {attempt}')
                 self.assertEqual(store.roles('default'), set())
 
+    def test_a_store_this_process_prepared_is_opened_without_checking_it_again(self):
+        store._connect().close()
+        with patch.object(store, '_prepare') as prepared:
+            store._connect().close()
+        prepared.assert_not_called()
+        path = config.get_data_dir() / 'dispatch.sqlite3'
+        for name in (path.name, f'{path.name}-wal', f'{path.name}-shm'):
+            (path.parent / name).unlink(missing_ok=True)
+        store.set_roles('default', {'review'})  # a new file is prepared again
+        self.assertEqual(store.roles('default'), {'review'})
+
     def test_legacy_landing_modes_are_migrated_per_workspace_and_survive_downgrade(self):
         with closing(store._connect()) as conn, conn:
             conn.executemany("INSERT INTO roles VALUES (?, ?, ?, 1.0)", [

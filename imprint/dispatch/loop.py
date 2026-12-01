@@ -390,7 +390,7 @@ class Dispatcher:
 
     def dispatch(self) -> dict | None:
         """Start one Dispatched session when there is room and work: a due
-        mending first when Mend is on (ADR 0305), then landing (not held by the
+        mending first when Mend is on (ADR 0308), then landing (not held by the
         session concurrency gate, ADR 0239), then Reviews where the Review role
         is on, then Stale and Ready Tasks where Work is on; only when none of
         them started, a Backlog refinement where Refine is on (ADRs 0230, 0237)."""
@@ -406,7 +406,7 @@ class Dispatcher:
         self._retain_workspaces(workspaces)
         room = (len(running_runs()) < max(0, guards.limit('dispatch.concurrency'))
                 and not guards.held())
-        # Mend first among session starts when there is room (Mend 2 / ADR 0305).
+        # Mend first among session starts when there is room (Mend 2 / ADR 0308).
         if room:
             mended = self.mend()
             if mended is not None:
