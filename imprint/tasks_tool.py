@@ -787,7 +787,14 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
         return told + detail(state)
     if action == 'checkpoint':
         state = tasks.checkpoint(task, text, branch=branch or None, commit=commit or None, files=files or (),
-                                 next_step=next_step or None, **where)
+                                 next_step=next_step or None, check_git=True, **where)
+        checkpoint = state['last_checkpoint']
+        warnings = []
+        if checkpoint.get('pushed') is False:
+            warnings.append(f"Warning: not pushed. Push {checkpoint['branch']} so others and Deploy can see it.")
+        if stacked_on := checkpoint.get('stacked_on'):
+            warnings.append(f"Warning: stacked on {', '.join(stacked_on)}. Land that work in the base first.")
+        return '\n'.join([*warnings, detail(state)])
     elif action == 'release':
         state = tasks.release(task, status=tasks.status_ref(status) if status else None, **where)
     elif action == 'edit':
