@@ -184,7 +184,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.move(task, 'review', actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Moved it to Review'}}))
         sys.exit(0)
-    if mode == 'commit':
+    if mode in ('commit', 'commit-then-hang'):
         # As a real worker does: commits its work on the task branch and names the commit (ADR 0238's tests).
         import subprocess
         open('done.txt', 'w').write('done')
@@ -196,6 +196,10 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.checkpoint(task, 'All criteria hold: done.txt committed', branch=git('branch', '--show-current'),
                          commit=git('rev-parse', 'HEAD'), actor=me)
         tasks.move(task, 'review', actor=me)
+        if mode == 'commit-then-hang':
+            # Stays up so the person can move the Task on before the run is recorded (ADR 0296).
+            open(os.environ['FAKE_RECORD'] + '.reviewed', 'w').write('1')
+            time.sleep(600)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Moved it to Review'}}))
         sys.exit(0)
     print(json.dumps({{'type': 'result', 'subtype': 'error', 'result': 'The test suite would not start'}}))
