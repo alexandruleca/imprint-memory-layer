@@ -1,5 +1,5 @@
 ---
-title: ADR 0289 — Where Deploy may not push, Imprint opens one pull request per reviewed Task
+title: ADR 0290 — Where Deploy may not push, Imprint opens one pull request per reviewed Task
 description: For a Task a Dispatched review passed whose base is the remote's default branch that Deploy may not push to (or any default branch for the Shepherd), Imprint opens one GitHub pull request into that base with the device's gh, from the Task's branch or, when that branch is stacked, from a land branch of only the Task's own commits, and treats the person's merge on GitHub as the Task landing.
 ---
 

@@ -1,5 +1,5 @@
 """GitHub pull requests of Task branches, for the Shepherd (ADR 0270) and
-Deploy's pull request per reviewed Task (ADR 0289).
+Deploy's pull request per reviewed Task (ADR 0290).
 
 The device's own ``gh``, signed in by the person, finds the pull request of
 a Task's branch by the repository its remote names, and opens or edits the

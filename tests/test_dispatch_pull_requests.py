@@ -1,4 +1,4 @@
-"""One pull request per reviewed Task where Deploy may not push (ADR 0289).
+"""One pull request per reviewed Task where Deploy may not push (ADR 0290).
 
 A stub ``gh`` stands in at ``prs._gh``: it keeps one repository's pull
 requests in memory, answers ``gh pr list``/``create``/``edit`` as gh does,

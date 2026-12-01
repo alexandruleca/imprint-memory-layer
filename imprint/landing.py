@@ -191,7 +191,7 @@ def _merge_links(folder: dict, remote: str | None, base: str, branch: str | None
 
 def _refusal_note(state: dict) -> dict | None:
     """The latest Deploy / Shepherd refusal note on a Done Task, or Deploy's
-    note about the Task's pull request (ADR 0289), if any, with no later
+    note about the Task's pull request (ADR 0290), if any, with no later
     Deployed note (ADR 0270 / 0274)."""
     refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE,
                 deploy.BASE_GONE, deploy.FAILED, *pr_landing.MARKERS)
@@ -210,7 +210,7 @@ def _refusal_note(state: dict) -> dict | None:
 def _pull_request_answer(note: dict, since: float) -> dict:
     """A Done Task waiting on the pull request Deploy opened for it, closed
     unmerged, or that Deploy could not open for its stacked commits (ADR
-    0289). The note says it all, with the pull request's link."""
+    0290). The note says it all, with the pull request's link."""
     text = note['text']
     if pr_landing.CONFLICTS in text:
         reason = CONFLICTS
@@ -351,7 +351,7 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
 
     note = _refusal_note(state)
     if note and any(marker in note['text'] for marker in pr_landing.MARKERS):
-        # Its pull request's own branch settles what the checks below ask of the Task branch (ADR 0289).
+        # Its pull request's own branch settles what the checks below ask of the Task branch (ADR 0290).
         return _pull_request_answer(note, since)
 
     # Not landed: exactly one reason, most blocking first.
