@@ -63,6 +63,8 @@ def board(project: str = "", feature: str = "", tag: str = "", status: str = "",
         return _refused(error)
     # A Feature's status follows its Tasks, so it has no column: the Features tab shows it (ADR 0242).
     shown = [state for state in shown if state['kind'] != 'feature']
+    from . import landing
+    landing.attach(shown, workspace)  # Done Tasks carry landed / not landed (ADR 0287)
     columns = {name: [] for name in tasks.STATUSES}
     for state in shown:
         columns[state['status']].append(state)
@@ -227,7 +229,10 @@ async def create(request: Request):
 def details(task_id: str):
     """One Task with its Generation (ADR 0259), its history, its handoff and the Tasks it links to."""
     try:
-        return {'task': {**tasks.get(task_id), 'generation': tasks.generation(task_id)}, 'history': tasks.history(task_id),
+        state = {**tasks.get(task_id), 'generation': tasks.generation(task_id)}
+        from . import landing
+        landing.attach([state])
+        return {'task': state, 'history': tasks.history(task_id),
                 'handoff': tasks.handoff(task_id), 'related': tasks.related(task_id)}
     except (ValueError, LookupError) as error:
         return _refused(error)

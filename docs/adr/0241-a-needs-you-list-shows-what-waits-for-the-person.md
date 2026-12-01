@@ -9,6 +9,7 @@ description: Home and the Board show one list of what waits for the person, each
 - Amended by:
   - [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) — where and how the list shows: grouped per Task, a preview on Home and the Board, the whole list on its own tab; the count the orb and tray show, and where it leads
   - [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md) — what waits (nothing of an ended Task; every unread comment, not the newest twenty) and when a dismissed row returns (when its reason starts again, not when its Task changes); dismissals reach paired devices
+  - [ADR 0287](0287-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md) — what waits: a Done Task whose work has not landed (Waiting to land), with age and escalation onto the orb and tray after a day
 - Related: [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (toasts for comments and Reviews), [ADR 0182](0182-the-dashboard-has-a-simple-and-an-advanced-form.md) (Home's review inbox in the simple dashboard), [ADR 0232](0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md) (the count of agents waiting for you), [ADR 0227](0227-dispatched-work-never-feeds-the-dispatcher-until-the-person-moves-it.md) (Tasks waiting for the person's move), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) (roles)
 
 ## Context

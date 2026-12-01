@@ -1440,6 +1440,9 @@ export type BoardTask = {
   blocked: { reason: string; by: TaskPerson; at: number; question?: string } | null;
   holder: TaskHolder | null; previous_holder: TaskHolder | null; stalling: boolean; stale: boolean; worked_by: string | null;
   last_checkpoint: TaskCheckpoint | null; checkpoints: number; comments: TaskComment[]; comment_count: number;
+  /** On a Done Task: whether its work is on the project's base (ADR 0287). */
+  landing?: { landed: boolean; reason?: string | null; label: string; action?: string | null;
+    links?: { label: string; url: string }[]; since?: number | null; escalated?: boolean; unknown?: boolean };
   created_at: number; created_by: TaskPerson; updated_at: number; ended_at: number | null; status_at: number;
   /** Ids it had before another device's Task with the same id made it take a new one. */
   former_ids?: string[];
@@ -1490,7 +1493,7 @@ export type TaskQuestion = {
   assumed: string | null; assumed_at: number | null; until: number | null;
 };
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
@@ -1498,8 +1501,10 @@ export type NeedsYouRow = {
   question?: TaskQuestion;
   /** Its Task's project; absent from an older API (ADR 0248). */
   project?: string | null;
-  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270). */
+  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270), or a Done Task waiting to land (ADR 0287). */
   links?: { label: string; url: string }[];
+  /** A Waiting-to-land row older than a day, counted on the orb and tray (ADR 0287). */
+  escalated?: boolean;
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 /** How long the Needs-you list may take before the dashboard says so and offers a retry. */
