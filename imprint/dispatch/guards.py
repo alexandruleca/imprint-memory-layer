@@ -360,7 +360,8 @@ def missing_from_base(path: str, target: str, commits: dict[str, str], *,
 
 def _blocker_landed(path: str, blocker: str, commit: str, target: str, *,
                     workspace: str | None, known: dict[str, dict] | None,
-                    remote: str | None, fetch: bool, project_target: str | None) -> bool:
+                    remote: str | None, fetch: bool, project_target: str | None,
+                    memo: dict | None = None) -> bool:
     try:
         state = (known or {}).get(blocker) or tasks.get(blocker, workspace=workspace)
     except LookupError:
@@ -369,10 +370,12 @@ def _blocker_landed(path: str, blocker: str, commit: str, target: str, *,
     # A Board read passes the base's commit: the ancestry probe landing() asks
     # then also says whether the commit is here (ADR 0303).
     work = work_commit(path, commit, branch, remote=remote, fetch=fetch,
-                       tip=target if is_oid(target) else None) or commit
+                       tip=target if is_oid(target) else None, memo=memo)
     for tip in dict.fromkeys(t for t in (target, project_target) if t):
-        if recorded_landing(path, state, commit, tip) or landing(
-                path, state, work, tip, branch=branch, remote_url=None) is not None:
+        # No work here (its commit and branch missing): only a recorded landing can say, as
+        # landing() would after asking git again whether the commit is here.
+        if recorded_landing(path, state, commit, tip) or (work is not None and landing(
+                path, state, work, tip, branch=branch, remote_url=None) is not None):
             return True
     return False
 
@@ -427,29 +430,19 @@ def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None =
 
 
 def _unlanded_by_git(state: dict, workspace: str | None, memo: dict | None, commits: dict[str, str]) -> list[str]:
-    from . import folders, git
+    from . import git
     memo = {} if memo is None else memo
-    folder = _once(memo, ('folder', state['project'], workspace), lambda: folders.resolve(state['project'], workspace))
-    if not folder['ok']:
-        return list(commits)
-    path = folder['path']
     try:
-        base = recorded_base(state['id'], workspace) or _once(
-            memo, ('base', path, folder['project'], workspace),
-            lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
-        main = None
-        if is_task_branch(base):
-            try:
-                main = _once(memo, ('project_base', path, folder['project'], workspace),
-                             lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
-            except (git.GitError, ValueError):
-                main = None
+        found = _check_bases(state, workspace, memo)
+        if found is None:
+            return list(commits)
+        folder, base, main = found
+        path = folder['path']
         commits = {blocker: commit for blocker, commit in commits.items()
                    if (path, blocker, commit, base, main) not in _blockers_landed}
         if not commits:
             return []  # each one's work reached this base once, and stays there (ADR 0302)
-        target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
-        project_target = _once(memo, ('tip', path, main), lambda: _tip(memo, path, main)) if main else None
+        target, project_target = _check_tips(memo, path, base, main)
         into = None if is_task_branch(base) else base
         remote = _once(memo, ('remote', path, into), lambda: remote_of(folder, into))
         missing = []
@@ -457,7 +450,7 @@ def _unlanded_by_git(state: dict, workspace: str | None, memo: dict | None, comm
             key = ('landed', path, blocker, commit, target, project_target)
             if _once(memo, key, lambda b=blocker, c=commit: _blocker_landed(
                     path, b, c, target, workspace=workspace, known=None,
-                    remote=remote, fetch=False, project_target=project_target)):
+                    remote=remote, fetch=False, project_target=project_target, memo=memo)):
                 if len(_blockers_landed) >= LANDING_KEPT:
                     _blockers_landed.clear()
                 _blockers_landed.add((path, blocker, commit, base, main))
@@ -466,6 +459,55 @@ def _unlanded_by_git(state: dict, workspace: str | None, memo: dict | None, comm
         return missing
     except git.GitError:
         return list(commits)
+
+
+def _check_bases(state: dict, workspace: str | None, memo: dict) -> tuple[dict, str, str | None] | None:
+    """The folder and base ``_unlanded_by_git`` checks ``state``'s Blockers
+    in, and the project's base when that base is another Task's branch; None
+    when the project has no folder here. Raises GitError (once per read)."""
+    from . import folders, git
+    folder = _once(memo, ('folder', state['project'], workspace), lambda: folders.resolve(state['project'], workspace))
+    if not folder['ok']:
+        return None
+    path = folder['path']
+    base = recorded_base(state['id'], workspace) or _once(
+        memo, ('base', path, folder['project'], workspace),
+        lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
+    main = None
+    if is_task_branch(base):
+        try:
+            main = _once(memo, ('project_base', path, folder['project'], workspace),
+                         lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
+        except (git.GitError, ValueError):
+            main = None
+    return folder, base, main
+
+
+def _check_tips(memo: dict, path: str, base: str, main: str | None) -> tuple[str, str | None]:
+    """The commits of ``base`` and ``main`` (``_check_bases``) the Blocker
+    check compares the work with, read once per read."""
+    target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
+    project_target = _once(memo, ('tip', path, main), lambda: _tip(memo, path, main)) if main else None
+    return target, project_target
+
+
+def blocker_tips(state: dict, workspace: str | None, memo: dict) -> tuple[str, set[str]] | None:
+    """The folder and the base commits ``unlanded_blockers`` compares
+    ``state``'s Blockers' work with in a read sharing ``memo``, resolved as it
+    resolves them (the same ``memo`` keys, so no git question twice); None
+    when it asks git nothing about their work (no folder here, or git cannot
+    say where the base is). Landing on a Needs-you read asks about a Blocker's
+    commit only at one of these (ADR 0303)."""
+    from . import git
+    try:
+        found = _check_bases(state, workspace, memo)
+        if found is None:
+            return None
+        folder, base, main = found
+        tips = _check_tips(memo, folder['path'], base, main)
+    except (git.GitError, ValueError):
+        return None
+    return folder['path'], {tip for tip in tips if tip}
 
 
 # Blockers whose work reached a Task's base, by (folder, Blocker, its commit,
@@ -523,17 +565,23 @@ def known_history(path: str, commit: str, tip: str) -> bool | None:
     return _ancestry.get((path, commit, tip))
 
 
-def in_history(path: str, commit: str, tip: str) -> bool | None:
+def in_history(path: str, commit: str, tip: str, *, memo: dict | None = None) -> bool | None:
     """Whether ``commit`` is in ``tip``'s history (``tip`` a commit id), in one
     git call that also says whether ``commit`` is here at all: None when it is
-    not, which is not kept, so a fetch that brings it is seen next time
-    (ADR 0303)."""
+    not, which is not kept for the process, so a fetch that brings it is seen
+    next time; ``memo`` (one read's) keeps it for the read, so landing and the
+    Blocker check ask it once (ADR 0303)."""
     from . import git
     key = (path, commit, tip)
     if key in _ancestry:
         return _ancestry[key]
+    absent = ('absent', path, commit)
+    if memo is not None and absent in memo:
+        return None
     code, _, err = git.result(path, 'merge-base', '--is-ancestor', commit, tip)
     if code == 128:
+        if memo is not None:
+            memo[absent] = True
         return None  # not a commit here: the tip is one, so it is ``commit`` that is missing
     if code not in (0, 1):
         raise git.GitError((err or f'git exited with {code}').splitlines()[-1])
@@ -544,15 +592,17 @@ def in_history(path: str, commit: str, tip: str) -> bool | None:
 
 
 def work_commit(path: str, commit: str | None, branch: str | None, *,
-                remote: str | None = None, fetch: bool = False, tip: str | None = None) -> str | None:
+                remote: str | None = None, fetch: bool = False, tip: str | None = None,
+                memo: dict | None = None) -> str | None:
     """The commit to treat as the Task's work: ``commit`` when it is in this
     repository, else the tip of ``branch`` (fetched from ``remote`` when
     ``fetch``) so a rewritten or squash-merged history still has a tip to
     compare (ADR 0286). ``tip``: the base's commit the caller compares the
     work with next; whether ``commit`` is in its history then also says
-    whether it is here, in the one git call ``landing`` would ask (ADR 0303)."""
+    whether it is here, in the one git call ``landing`` would ask (ADR 0303).
+    ``memo``: one read's, which keeps a missing ``commit`` for the read."""
     from . import git
-    if commit and (in_history(path, commit, tip) is not None if tip else git.has_commit(path, commit)):
+    if commit and (in_history(path, commit, tip, memo=memo) is not None if tip else git.has_commit(path, commit)):
         return commit
     if not branch:
         return None

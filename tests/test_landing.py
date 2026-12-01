@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import landing, needs_you, tasks
-from imprint.dispatch import folders, guards, status, store
+from imprint.dispatch import folders, git, guards, status, store
 
 from test_needs_you import NeedsYouCase
 
@@ -500,6 +500,17 @@ class LandingFollowsItsBase(NeedsYouCase):
     def blocker_rows(self) -> list[dict]:
         return [r for r in needs_you._task_rows('default') if r['kind'] == 'blocker']
 
+    def naming(self, read, commit: str) -> tuple:
+        """``read()``'s answer and the git commands on its thread that name ``commit``."""
+        calls, real, reading = [], git.result, threading.current_thread()
+
+        def counted(path, *args, **options):
+            if threading.current_thread() is reading and any(commit in arg for arg in args):
+                calls.append(args)
+            return real(path, *args, **options)
+        with patch.object(git, 'result', side_effect=counted):
+            return read(), calls
+
     def test_a_landed_answer_and_a_landed_blocker_stop_counting_when_the_base_changes(self):
         self.upstream()
         blocker, waiting = self.landed_blocker(push=True)
@@ -533,9 +544,19 @@ class LandingFollowsItsBase(NeedsYouCase):
         blocker, waiting = self.landed_blocker(push=False)
         _git(self.repo, 'push', '-q', 'origin', 'dev:integration')
         _git(self.repo, 'branch', '-q', '--set-upstream-to=origin/integration', 'dev')
+        work = tasks.get(blocker)['last_checkpoint']['commit']
+        integration = _git(self.repo, 'rev-parse', 'origin/integration')
         with patch.object(folders, 'resolve', side_effect=self.folder):
-            self.assertEqual(guards.unlanded_blockers(tasks.get(waiting), 'default'), [])  # the guard alone
-            self.assertEqual(self.blocker_rows(), [])  # Needs you agrees with it
+            # Cold, before anything asked git: one question names the Blocker's commit, the
+            # Blocker check's at dev's upstream; landing's, at origin/dev, waits for the
+            # background (landing-blocker-review on T-2s6s3, ADR 0303).
+            rows, calls = self.naming(self.blocker_rows, work)
+            self.assertEqual(rows, [])
+            self.assertEqual(calls, [('merge-base', '--is-ancestor', work, integration)])
+            self.settled()
+            guards._blockers_landed.clear()
+            self.assertEqual(guards.unlanded_blockers(tasks.get(waiting), 'default'), [])  # the guard alone agrees
+            self.assertEqual(self.blocker_rows(), [])
             answer = landing.refresh('default')[blocker]
             self.assertFalse(answer['landed'])  # not in origin/dev, where Deploy would push it
             self.assertFalse(answer.get('as_guard'))

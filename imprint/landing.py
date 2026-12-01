@@ -340,10 +340,19 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
 # Set while a read computes answers within its budget (ADR 0302).
 _one_question: ContextVar[bool] = ContextVar('landing_one_question', default=False)
 # A read's ``memo`` key: the commits of Done Blockers the same read checks
-# (Needs you). Landing asks git one question about each, whether it is in the
-# base, which the Blocker check shares, and leaves an answer that needs another
-# to the background (ADR 0303).
+# (Needs you), each with the open Tasks whose Blocker check asks about it.
+# Landing asks git one question about each, whether it is in a base commit the
+# Blocker check compares it with, which the check shares, and leaves an answer
+# that needs another, or another base commit, to the background (ADR 0303).
 BLOCKER_COMMITS = 'blocker_commits'
+
+
+def _checked_elsewhere(blocked: list[dict], workspace: str, memo: dict, path: str, tip: str) -> bool:
+    """Whether the read's Blocker checks of ``blocked`` ask git about a
+    commit only at base commits other than ``tip``: landing asking at ``tip``
+    too would name the commit twice (ADR 0303)."""
+    asked = [found for state in blocked if (found := guards.blocker_tips(state, workspace, memo)) is not None]
+    return bool(asked) and not any(where == path and tip in tips for where, tips in asked)
 
 
 def _compared_ref(listing: dict | None, into: str, remote: str | None) -> str | None:
@@ -420,10 +429,16 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         tip = git.tip_of(path, target) or git.tip_of(path, f'refs/heads/{into}') or into
         memo['tips'][tip_key] = tip
 
+    # A Blocker the read also checks: its check asks git about the commit, at the
+    # base commits it compares with. Landing asks at one of them or not at all,
+    # and its answer then waits for the background (ADR 0303).
+    blocked = memo.get(BLOCKER_COMMITS, {}).get(commit) if commit and _one_question.get() else None
+    if blocked and _checked_elsewhere(blocked, workspace, memo, path, tip):
+        raise guards.Deferred(f'{state["id"]}: its Blocker check asks about {commit[:12]} at another base commit')
     # Whether the work commit is in the base also says whether it is here: one
     # git call names it, shared with the Blocker check of the same read (ADR 0303).
     work = guards.work_commit(path, commit, branch, remote=remote, fetch=False,
-                              tip=tip if guards.is_oid(tip) else None)
+                              tip=tip if guards.is_oid(tip) else None, memo=memo)
     if not work and not state.get('landing_commit'):
         # Missing tip: treat as not pushed when a branch was named, else no folder/remote.
         if branch or commit:
@@ -436,7 +451,7 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         code, out, _ = git.result(path, 'remote', 'get-url', remote)
         url = out.strip() if code == 0 else ''
 
-    once = _one_question.get() and bool(commit) and work == commit and commit in memo.get(BLOCKER_COMMITS, ())
+    once = blocked is not None and work == commit
     if guards.recorded_landing(path, state, commit, tip) or (
             work and guards.landing(path, state, work, tip, branch=branch, remote_url=url or None,
                                     once=once) is not None):
