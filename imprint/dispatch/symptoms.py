@@ -208,15 +208,11 @@ def _deploy_conflicts(workspace: str, by_id: dict, *, now: float) -> list[dict]:
     if count_needed <= 0 or window_hours <= 0:
         return []
     window = window_hours * 3600.0
-    # Land on this device met the conflicts; a paired device's notes add theirs to the count.
-    candidates = {run['task'] for run in store.recent(200)
-                  if run.get('workspace') == workspace and now - run['started_at'] <= window
-                  and landing_session.conflict_files(run)}
     found = []
-    for task_id in sorted(candidates):
-        answer = by_id.get(task_id)
-        if not answer or answer.get('landed'):
-            continue  # landed, or no longer Done: what the conflicts held up has moved on
+    # The landing map contains current Done Tasks, including ones only a peer tried to land.
+    for task_id, answer in sorted(by_id.items()):
+        if answer.get('landed'):
+            continue
         met = [(at, files) for at, files in _conflicts_of(task_id, workspace) if now - at <= window]
         if len(met) < count_needed:
             continue

@@ -338,6 +338,19 @@ class DeployConflictTests(BoardCase):
         self.landing_run('old1', now - 25 * 3600, ['a.py'])
         self.assertEqual(self.conflicts(now), [])
 
+    def test_paired_conflicts_alone_are_a_symptom_until_landed(self):
+        for run, filename in [('peer0', 'a.py'), ('peer1', 'b.py')]:
+            tasks.comment(self.task, 'The Dispatched landing session failed.', actor=SYSTEM,
+                          dispatch={'run': run, 'role': store.LANDING_ROLE, 'outcome': 'failed',
+                                    'started': True, 'conflicts': [filename]})
+        now = time.time()
+        [found] = self.conflicts(now)
+        self.assertEqual(found['task'], self.task)
+        self.assertIn('2 times', found['facts'])
+        self.assertIn('b.py', found['facts'])
+        with patch.object(landing, 'refresh', return_value={self.task: landing._answer(landed=True, since=now)}):
+            self.assertEqual(self.conflicts(now), [])
+
     def test_a_landed_task_clears_the_symptom(self):
         now = time.time()
         self.landing_run('cfl0', now - 3600, ['a.py'])
