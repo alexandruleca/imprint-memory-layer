@@ -1,5 +1,5 @@
 ---
-title: ADR 0306 — The Dispatcher's status answers from what the device knows
+title: ADR 0307 — The Dispatcher's status answers from what the device knows
 description: The Board's strip and `imprint tasks dispatch status` ask git nothing about Done Tasks, serving the landing answers the device has and leaving the rest to the background refresh, take a project's folder resolution and worktree listing up to 30 seconds old, and reuse a session folder's project for ten minutes; the dispatch store skips its schema checks for a file this process already prepared.
 ---
 
