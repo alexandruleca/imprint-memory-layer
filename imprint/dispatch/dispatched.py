@@ -672,7 +672,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
           role: str = 'work', handback: bool = False, landing: dict | None = None, on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
     """Claim ``task`` and start a Dispatched session of ``client`` on it
     (by default, choose by assignment, role pin, device default and
-    Rotation, ADRs 0261 and 0297): (the run's record, the client's process).
+    Rotation, ADRs 0261 and 0298): (the run's record, the client's process).
     ``cancelled`` says why the run must not start after all, or None; it
     is asked while the claim travels and once more before the client
     starts, and an answer raises ``Cancelled``."""

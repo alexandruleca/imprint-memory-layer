@@ -12,7 +12,7 @@ description: The Dispatcher's single switch per device and workspace becomes fou
 - Amended by:
   - [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — its roles: a fifth, Shepherd
   - [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md) — its "Switching off": only Dispatched sessions count toward `dispatch.failure_limit`, not deploys
-  - [ADR 0297](0297-each-dispatcher-role-may-pin-its-own-client.md) — an optional client pin per session-starting role, stored beside the role switches
+  - [ADR 0298](0298-each-dispatcher-role-may-pin-its-own-client.md) — an optional client pin per session-starting role, stored beside the role switches
 - Related: [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (only the person switches), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (the Deploy role), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Review Tasks no device will review)
 
 ## Context
