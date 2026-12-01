@@ -69,7 +69,7 @@ def held() -> str | None:
 def outside_failure_row(run: dict) -> bool:
     """Whether ``run`` neither counts toward nor ends a row of failures: it
     has not ended, was stopped or refused, is a deploy (ADR 0274) or is a
-    mending (ADR 0310), whose diagnosis must not reset the row or change the
+    mending (ADR 0311), whose diagnosis must not reset the row or change the
     facts of the ``failures`` symptom it diagnoses."""
     return (run['ended_at'] is None or run['outcome'] in ('stopped', 'refused')
             or run['role'] in store.LAND_ROLES or run['role'] == 'mend')

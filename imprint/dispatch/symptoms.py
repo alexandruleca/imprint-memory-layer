@@ -119,7 +119,7 @@ def _failures(*, now: float, workspace: str) -> list[dict]:
     recent = [run for run in runs if run['outcome'] == 'failed']
     since = recent[0]['ended_at'] if recent else now
     # The streak's oldest failure among the consecutive ones, read as failures_in_a_row
-    # reads them: a mending of this symptom must not change its facts (ADR 0310).
+    # reads them: a mending of this symptom must not change its facts (ADR 0311).
     streak = []
     switched_on = store.last_switched_on()
     for run in runs:

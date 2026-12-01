@@ -1,4 +1,4 @@
-"""Dispatched mendings: diagnose a symptom on a throwaway copy (ADR 0310 / Mend 2).
+"""Dispatched mendings: diagnose a symptom on a throwaway copy (ADR 0311 / Mend 2).
 
 With the Mend role on, a due symptom starts a read-only Dispatched session
 first in a pass. The session diagnoses and writes it down; repairs come later
@@ -218,16 +218,39 @@ def list_log(*, workspace: str | None = None, limit: int = 50, offset: int = 0) 
     return [dict(row) for row in rows]
 
 
-def project_for(symptom: dict, workspace: str) -> dict | None:
-    """Where a mending for ``symptom`` reads its throwaway copy, or None when no folder is here."""
-    project = symptom.get('project')
+def project_for(symptom: dict, workspace: str, state: dict | None = None) -> dict | None:
+    """Where a mending for ``symptom`` reads its throwaway copy, or None when no folder is here.
+
+    A Task symptom reads its own Task's project and nothing else: a copy of an
+    unrelated checkout would diagnose the wrong code. Only a device symptom,
+    which has no project of its own, falls back to the first open project.
+    """
+    project = symptom.get('project') or (state or {}).get('project')
     if project:
         folder = folders.resolve(project, workspace)
         if folder.get('ok'):
             return folder
+    if symptom.get('task'):
+        return None
     for folder in folders.open_projects(workspace):
         if folder.get('ok'):
             return folder
+    return None
+
+
+def left_elsewhere(state: dict, workspace: str) -> str | None:
+    """Why this device leaves a Task symptom to another device, or None.
+
+    The guards every other Dispatcher role applies: Keep to this device
+    (ADR 0272) and a Task assigned to another device.
+    """
+    if tasks.kept_away(state, tasks.keeping(workspace)):
+        return (f"{state['id']} is left to the device it was made on, or this device keeps to itself "
+                '(Keep to this device, ADR 0272)')
+    device = tasks.device_name()
+    devices = [a for a in state.get('assignees') or [] if '@' in a]
+    if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
+        return f"{state['id']} is assigned to another device"
     return None
 
 
@@ -235,8 +258,9 @@ def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     """Symptoms due for a mending in ``workspace`` now, each with role and client.
 
     Skips symptoms already mended while their facts are unchanged, Tasks that
-    already have an unfinished Dispatched session on this device, and ones
-    whose project has no folder here. Device symptoms stay on this device.
+    already have an unfinished Dispatched session on this device, Tasks left
+    to another device (``left_elsewhere``), and Tasks whose own project has no
+    folder here. Device symptoms stay on this device.
     """
     if ROLE not in store.roles(workspace):
         return []
@@ -257,15 +281,17 @@ def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
         # Device-local symptoms (failures, switch-off) only on this device.
         if symptom.get('device') and symptom['device'] != device_id and not symptom.get('task'):
             continue
-        folder = project_for(symptom, workspace)
-        if not folder:
-            continue
         state = None
         if task_id:
             try:
                 state = tasks.get(task_id, workspace=workspace)
             except LookupError:
                 continue
+            if left_elsewhere(state, workspace):
+                continue
+        folder = project_for(symptom, workspace, state)
+        if not folder:
+            continue
         place = folder.get('distro')
         client = clients.for_task(
             state or {'id': symptom.get('task') or symptom['id'], 'assignees': [], 'project': folder.get('project')
@@ -354,19 +380,23 @@ def _refs(run: dict) -> dict:
 
 
 def release_if_held(run: dict, state: dict | None) -> None:
-    """Release the claim this mending holds, when it claimed one."""
+    """Release the claim this mending holds, when it claimed one: never a claim
+    another session took since. The Task is read again, and the release names
+    the holder it saw (``expected_session``), so a claim taken between that
+    read and the write is left alone, as a Dispatched review's is (ADR 0304)."""
     from . import dispatched
     refs = _refs(run)
     task = run.get('task')
     if not task or state is None or refs.get('skip_claim'):
         return
-    holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
-    ours = dispatched._our_sessions(task, run['id'], run['workspace'])
-    if holder and holder['session'] in ours:
+    workspace = run['workspace']
+    current = dispatched._state_or_none(task, workspace) or state
+    holder = current.get('holder') or (current.get('previous_holder') if current.get('stale') else None)
+    if holder and holder['session'] in dispatched._our_sessions(task, run['id'], workspace):
         try:
-            tasks.release(task, actor=SYSTEM, workspace=run['workspace'])
+            tasks.release(task, actor=SYSTEM, workspace=workspace, expected_session=holder['session'])
         except (PermissionError, ValueError):
-            pass
+            pass  # the claim changed or already ended between the read and the write
 
 
 def finish_mending(run: dict, state: dict | None, label: str, *,

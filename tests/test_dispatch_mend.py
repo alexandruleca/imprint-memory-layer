@@ -1,4 +1,4 @@
-"""Mend role: starts a mending that diagnoses a symptom (Mend 2 / ADR 0310)."""
+"""Mend role: starts a mending that diagnoses a symptom (Mend 2 / ADR 0311)."""
 
 import io
 import json
@@ -13,6 +13,8 @@ from imprint.dispatch import dispatched, guards, loop, mending, status, store, s
 
 from test_dispatch_loop import LoopCase, _until
 from test_dispatch_symptoms import BoardCase
+
+ELSEWHERE = 'device-b-123456'
 
 
 class RoleTests(BoardCase):
@@ -86,6 +88,113 @@ class DueTests(BoardCase):
             again = mending.due('default')
         self.assertEqual(len(again), 1)
         self.assertNotEqual(again[0]['symptom']['id'], symptom['id'])
+
+    def _made_elsewhere(self, **fields) -> str:
+        """A Task made on a paired device, as sync brings it, passed over long enough to be a symptom."""
+        with patch('imprint.tasks.actors._device', return_value=ELSEWHERE):
+            task = tasks.create('Made on the other device', project='shop', status='ready',
+                                acceptance=['ok'], **fields)['id']
+        self._seed_pass_over(task, 'waiting for T-other to reach dev', since=time.time() - 40 * 60)
+        return task
+
+    def _lined(self) -> list[str]:
+        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(mending.clients, 'for_task', return_value='claude-code'), \
+             patch.object(mending.clients, 'allowed', return_value=['claude-code']):
+            return [state['id'] for state in mending.due('default')]
+
+    def test_a_task_kept_to_its_own_device_is_left_alone(self):
+        theirs = self._made_elsewhere()
+        self.assertEqual(self._lined(), [theirs])
+        # The device it was made on keeps to itself (ADR 0272): paired devices leave it alone.
+        tasks.sync_import([{'type': 'setting', 'key': f'keep:{ELSEWHERE}', 'value': 'on',
+                            'updated_at': time.time()}])
+        self.assertEqual(self._lined(), [])
+
+    def test_a_device_that_keeps_to_itself_mends_only_its_own_tasks(self):
+        self._made_elsewhere()
+        self._seed_pass_over(self.task, 'waiting for T-other to reach dev', since=time.time() - 40 * 60)
+        tasks.set_keep_to_device(True)
+        self.assertEqual(self._lined(), [self.task])
+
+    def test_a_task_assigned_to_another_device_is_left_to_it(self):
+        self._made_elsewhere(assignees=['codex@otherbox'])
+        self.assertEqual(self._lined(), [])
+
+    def test_keep_arriving_before_the_start_starts_nothing(self):
+        theirs = self._made_elsewhere()
+        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(mending.clients, 'for_task', return_value='claude-code'), \
+             patch.object(mending.clients, 'allowed', return_value=['claude-code']):
+            lined = mending.due('default')
+        self.assertEqual([state['id'] for state in lined], [theirs])
+        # Sync brings the other device's Keep while the mending is lined up.
+        tasks.sync_import([{'type': 'setting', 'key': f'keep:{ELSEWHERE}', 'value': 'on',
+                            'updated_at': time.time()}])
+        said = io.StringIO()
+        with redirect_stderr(said):
+            self.assertIs(self.dispatcher._start_mend(lined[0], 'default'), loop._PASSED)
+        self.assertIn('Keep to this device', said.getvalue())  # refused for Keep, before a client is chosen
+        self.assertIsNone(tasks.get(theirs).get('holder'))
+        self.assertEqual([run for run in store.recent(10) if run['role'] == 'mend'], [])
+        # Not remembered: should the Keep end, the same facts are mended then.
+        self.assertFalse(mending.already_mended(lined[0]['symptom']))
+
+    def test_a_task_symptom_reads_only_its_own_project(self):
+        self._seed_pass_over(self.task, 'waiting for T-other to reach dev', since=time.time() - 40 * 60)
+        other = {**self.folder, 'project': 'unrelated', 'path': str(self.root / 'code' / 'unrelated')}
+        with patch.object(mending.folders, 'resolve', return_value={'ok': False, 'reason': 'no folder'}), \
+             patch.object(mending.folders, 'open_projects', return_value=[other]), \
+             patch.object(mending.clients, 'for_task', return_value='claude-code'), \
+             patch.object(mending.clients, 'allowed', return_value=['claude-code']):
+            self.assertEqual(mending.due('default'), [])
+            symptom = symptoms.compute('default')[0]
+            self.assertIsNone(mending.project_for(symptom, 'default', tasks.get(self.task)))
+            # A device symptom has no project of its own: it reads the first open one.
+            device = {'kind': symptoms.FAILURES, 'id': 'symptom:failures', 'task': None, 'project': None}
+            self.assertEqual(mending.project_for(device, 'default'), other)
+
+    def test_a_task_symptom_without_a_project_reads_its_tasks(self):
+        symptom = {'kind': symptoms.PASS_OVER, 'id': 'x', 'task': self.task, 'project': None}
+        with patch.object(mending.folders, 'resolve', return_value=self.folder) as resolve, \
+             patch.object(mending.folders, 'open_projects', return_value=[]):
+            self.assertEqual(mending.project_for(symptom, 'default', tasks.get(self.task)), self.folder)
+        resolve.assert_called_once_with('shop', 'default')
+
+
+class ReleaseTests(BoardCase):
+    def _claimed_mending(self) -> dict:
+        """A mending run that claimed the Task, as ``dispatched.start`` leaves it."""
+        run_id = 'mrel1'
+        store.add({'id': run_id, 'workspace': 'default', 'task': self.task, 'title': 't',
+                   'project': 'shop', 'client': 'claude-code', 'role': 'mend',
+                   'session': dispatched.session_of(run_id), 'started_at': time.time(), 'pid': 5,
+                   'refs': json.dumps({'symptom': {'kind': symptoms.PASS_OVER}, 'skip_claim': False})})
+        tasks.claim(self.task, actor=tasks.agent(dispatched.session_of(run_id), client='claude-code'),
+                    pid=os.getpid())
+        return store.get(run_id)
+
+    def test_a_mending_releases_its_own_claim(self):
+        run = self._claimed_mending()
+        mending.release_if_held(run, tasks.get(self.task))
+        self.assertIsNone(tasks.get(self.task).get('holder'))
+        self.assertEqual(tasks.get(self.task)['status'], 'ready')
+
+    def test_a_claim_taken_since_the_mendings_read_is_left_alone(self):
+        run = self._claimed_mending()
+        seen = tasks.get(self.task)  # the mending's claim, as the run's end read it
+        tasks.release(self.task)
+        interactive = tasks.agent('conversation:interactive-2', client='codex')
+        tasks.claim(self.task, actor=interactive, pid=os.getpid())
+        # The claim arrives after the end's read too: only the release's own check protects it.
+        with patch.object(dispatched, '_state_or_none', return_value=seen):
+            mending.release_if_held(run, seen)
+        mending.release_if_held(run, seen)  # and when the read already shows it
+        state = tasks.get(self.task)
+        self.assertEqual(state['holder']['session'], 'conversation:interactive-2')
+        self.assertEqual(state['status'], 'in_progress')
 
 
 class LiveHolderTests(BoardCase):

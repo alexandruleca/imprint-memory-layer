@@ -123,9 +123,11 @@ A Feature's Tasks are taken only when you ask for that Feature: the agent works 
 ### Mending
 
 With **Mend** on, a due symptom starts a **mending** on a throwaway read-only copy of the project before other Dispatched session starts in that pass.
-Mend is off by default and can be switched on from the Board strip, Settings or `imprint tasks dispatch roles`.
+Mend is off by default; the Board strip and `imprint tasks dispatch roles` switch it on, and Settings sets its daily cap.
 The Dispatcher uses the usual client choice (role pin, then default, then Rotation).
 Each device runs one mending at a time and makes one attempt per symptom and Task (or device) until the symptom's facts change.
+A Task symptom is mended only from a copy of the Task's own project, and only on a device that may take the Task: Keep to this device and a Task assigned to another device apply as for the other roles.
+A device symptom reads the first project with a folder on the device.
 `dispatch.mend.daily_limit` defaults to 6, and mendings also count toward `dispatch.concurrency` and `dispatch.daily_limit`.
 
 The prompt carries the symptom and its facts.
@@ -133,6 +135,7 @@ The session leaves a diagnosis comment on the Task and ends its final message wi
 Imprint records the result in the device's Mend log.
 Systemic causes and lessons for agents become **Backlog** Tasks with evidence.
 On a Task held by a live interactive session, Mend only diagnoses and comments to that holder.
+A mending that claimed its Task releases the claim when it ends, never a claim another session took meanwhile.
 See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md).
 
 ## Progress

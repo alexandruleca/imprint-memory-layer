@@ -655,8 +655,9 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
 
   // Open: a switch per role, with its client, and Keep to this device (ADR 0272).
   await strip.getByRole('button', { name: 'More' }).click();
-  await expect(strip.getByRole('switch')).toHaveCount(5);
-  for (const name of ['Mend', 'Review', 'Work', 'Refine Backlog', 'Land', 'Keep to this device']) {
+  const switches = ['Mend', 'Review', 'Work', 'Refine Backlog', 'Land', 'Keep to this device'];
+  await expect(strip.getByRole('switch')).toHaveCount(switches.length);
+  for (const name of switches) {
     await expect(strip.getByRole('switch', { name, exact: true })).toHaveAccessibleName(name);
   }
   await expect(strip.getByRole('switch', { name: 'Land', exact: true })).toBeChecked();

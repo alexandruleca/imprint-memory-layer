@@ -390,7 +390,7 @@ class Dispatcher:
 
     def dispatch(self) -> dict | None:
         """Start one Dispatched session when there is room and work: a due
-        mending first when Mend is on (ADR 0310), then landing (not held by the
+        mending first when Mend is on (ADR 0311), then landing (not held by the
         session concurrency gate, ADR 0239), then Reviews where the Review role
         is on, then Stale and Ready Tasks where Work is on; only when none of
         them started, a Backlog refinement where Refine is on (ADRs 0230, 0237)."""
@@ -406,7 +406,7 @@ class Dispatcher:
         self._retain_workspaces(workspaces)
         room = (len(running_runs()) < max(0, guards.limit('dispatch.concurrency'))
                 and not guards.held())
-        # Mend first among session starts when there is room (Mend 2 / ADR 0310).
+        # Mend first among session starts when there is room (Mend 2 / ADR 0311).
         if room:
             mended = self.mend()
             if mended is not None:
@@ -484,7 +484,8 @@ class Dispatcher:
                   file=sys.stderr, flush=True)
             return _PASSED
         except (LookupError, OSError, RuntimeError) as error:
-            # No folder / runtime: try again next pass; never record mend:… as a pass-over (not a Task id).
+            # No folder / runtime, or the Task is now left to another device (mending.due skips it from
+            # the next pass): nothing to remember; never record mend:… as a pass-over (not a Task id).
             print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {error}",
                   file=sys.stderr, flush=True)
             return _PASSED

@@ -783,6 +783,9 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             raise ValueError('a mending needs its symptom')
         if task:
             state = tasks.get(task, workspace=workspace)
+            # Read again since Mend lined it up: Keep or an assignment may have arrived by sync.
+            if elsewhere := mending.left_elsewhere(state, workspace):
+                raise LookupError(elsewhere)
             live_holder = live_holder if live_holder is not None else mending.live_holder(state)
             # Done / Cancelled / assigned to the person cannot be claimed for mending (not_landed
             # and deploy_conflicts sit on Done); diagnose comment-only like a live holder.
