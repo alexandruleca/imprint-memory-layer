@@ -111,10 +111,12 @@ class Scope:
 
     sends: tuple[tuple[str, str], ...] = ()     # (pair id, this device's workspace)
     receives: tuple[tuple[str, str], ...] = ()  # (pair id, the other device's workspace)
+    answers: frozenset[str] = frozenset()      # local grants on sending pairs
 
     def told(self) -> dict:
         """What the other device hears of it: the ids only."""
-        return {'sends': sorted(pair for pair, _ in self.sends), 'receives': sorted(pair for pair, _ in self.receives)}
+        return {'sends': sorted(pair for pair, _ in self.sends), 'receives': sorted(pair for pair, _ in self.receives),
+                'answers': sorted(self.answers)}
 
 
 def _their_pairs(value) -> dict | None:
@@ -122,8 +124,8 @@ def _their_pairs(value) -> dict | None:
     if not isinstance(value, dict):
         return None
     out = {}
-    for key in ('sends', 'receives'):
-        ids = value.get(key)
+    for key in ('sends', 'receives', 'answers'):
+        ids = value.get(key, [] if key == 'answers' else None)
         if (not isinstance(ids, list) or len(ids) > PAIRS_LIMIT
                 or not all(isinstance(pair, str) and 0 < len(pair) <= 64 for pair in ids)):
             return None
@@ -158,7 +160,8 @@ def plans(records: list[dict], me: str) -> dict[str, tuple[Plan, Scope]]:
         active = sorted((r for r in records_ if r.get('state') == 'active'), key=lambda r: r['id'])
         enabled = [(r, sync_ws.SyncPolicy.parse(r['direction'])) for r in active if r.get('enabled') is True]
         scope = Scope(tuple((r['id'], r['workspace']) for r, policy in enabled if policy.send),
-                      tuple((r['id'], r['remote_workspace']) for r, policy in enabled if policy.receive))
+                      tuple((r['id'], r['remote_workspace']) for r, policy in enabled if policy.receive),
+                      frozenset(r['id'] for r, policy in enabled if policy.send and r.get('lets_peer_answer') is True))
         if not scope.sends or not scope.receives:
             continue
         first = active[0]
@@ -278,6 +281,87 @@ async def _trail(link: 'Link', body: dict):
     except LookupError as error:
         raise LinkError('That agent is not shared with this device') from error
     return {_TRAIL_WORKSPACE: agent.get('workspace'), **page}
+
+
+def _act(link: 'Link', channel, agent: dict, op: str, body: dict) -> dict:
+    from . import agent_messages, config, permission_prompts, sync_pairs
+
+    # Scope is advertised asynchronously. Re-read the local records at the
+    # point of use so an in-flight request cannot rely on stale local consent.
+    current = plans(sync_pairs.pairs(), link.identity['fingerprint']).get(link.plan.fingerprint)
+    theirs = link.theirs
+    if not link.online or link._channel is not channel or theirs is None or current is None or current[0] != link.plan:
+        raise LinkError('That pairing is no longer active')
+    scope = current[1]
+    workspace = agent['workspace']
+    if not any(pair in theirs['receives'] and pair in scope.answers and here == workspace for pair, here in scope.sends):
+        raise LinkError(f"{socket.gethostname()} doesn't let {link.plan.hostname} answer its agents in this workspace")
+
+    source = link.plan.hostname
+    agent_id = agent['id']
+    if op == 'answer':
+        prompt = body.get('prompt')
+        if not isinstance(prompt, str) or not any(p['id'] == prompt for p in agent.get('prompts', [])):
+            raise LinkError('That prompt is no longer pending for this shared agent')
+        return permission_prompts.answer(config.get_data_dir(), prompt, body.get('answer'),
+                                         remote_device=source, remote_agent=agent_id)
+    if op == 'message':
+        text = body.get('text')
+        if not isinstance(text, str):
+            raise LinkError('Write a message first')
+        if agent.get('hosted'):
+            from . import hosted
+            session = hosted.get(agent_id)
+            if session.workspace != workspace:
+                raise LinkError('That agent is not shared with this device')
+            message = session.send(text, remote_device=source)
+            task = agent_messages.copy_to_task(agent['board_session'], workspace, message['text'])
+            return {'message': {**message, 'state': 'waiting' if message['state'] == 'waiting' else 'delivered',
+                                'via': None, 'delivered_at': None, 'note': None, 'task': task}}
+        board_session = agent_messages.board_session_of(agent_id)
+        if board_session is None:
+            raise LinkError("That agent's session has ended on this device")
+        return {'message': agent_messages.send(board_session, text, remote_device=source, expected_workspace=workspace)}
+
+    from .dispatch import dispatched, store
+    run_id = (agent.get('dispatched') or {}).get('run')
+    if not run_id or body.get('run') != run_id:
+        raise LinkError('That Dispatched run does not belong to this shared agent')
+    run = store.get(run_id)
+    if run is None or run['workspace'] != workspace:
+        raise LinkError('That Dispatched run is not shared with this device')
+    dispatched.request_stop(run_id, reason=store.REMOTE_STOP_PREFIX + source)
+    return {'stopped': True}
+
+
+@handler('answer')
+async def _answer(link: 'Link', body: dict):
+    return await _remote_action(link, 'answer', body)
+
+
+@handler('message')
+async def _message(link: 'Link', body: dict):
+    return await _remote_action(link, 'message', body)
+
+
+@handler('stop')
+async def _stop(link: 'Link', body: dict):
+    return await _remote_action(link, 'stop', body)
+
+
+async def _remote_action(link: 'Link', op: str, body: dict):
+    channel = link._channel
+    agent_id = body.get('agent')
+    if not isinstance(agent_id, str) or not agent_id or len(agent_id) > 200:
+        raise LinkError('Malformed agent action')
+    report = await link._read_report()
+    agent = next((a for a in report.get('agents') or [] if a.get('id') == agent_id), None)
+    if agent is None or not link.shares(agent):
+        raise LinkError('That agent is not shared with this device')
+    try:
+        return await asyncio.to_thread(_act, link, channel, agent, op, body)
+    except (LookupError, ValueError) as error:
+        raise LinkError(str(error)) from error
 
 
 def _hosted_trail(agent_id: str, after: int | None, before: int | None) -> dict:
@@ -452,7 +536,16 @@ class Link:
     def state(self) -> dict:
         return {'fingerprint': self.plan.fingerprint, 'name': self.name, 'online': self.online,
                 'since': self.since, 'seen_at': self.seen_at, 'report': self.report, 'report_at': self.report_at,
-                'watched': self.watched, 'version': self.version, 'error': self.error}
+                'watched': self.watched, 'version': self.version, 'error': self.error,
+                'answer_workspaces': sorted(self.answer_workspaces)}
+
+    @property
+    def answer_workspaces(self) -> frozenset:
+        theirs = self.theirs
+        if not self.online or not theirs:
+            return frozenset()
+        allowed = theirs['answers'] & theirs['sends']
+        return frozenset(workspace for pair, workspace in self.scope.receives if pair in allowed)
 
     @property
     def workspaces(self) -> frozenset:

@@ -375,13 +375,20 @@ def conversation(session_id: str, *, after: int | None = None, before: int | Non
     redacted transcript pages and the person's messages. Raises ``OSError`` when
     the transcript file cannot be read. The live link's ``trail`` op answers with
     the same shape (ADR 0251)."""
-    from . import agent_conversation, agent_messages
+    from . import agent_conversation, agent_messages, config, permission_prompts
+    from .dispatch import store
     found = transcript_for(session_id)
     board_session = agent_messages.board_session_of(session_id, running=False)
     sent = agent_messages.messages(board_session) if board_session else []
+    remote_actions = permission_prompts.remote_answers(config.get_data_dir(), session_id)
+    if board_session:
+        remote_actions.extend({'id': f"stop:{run['id']}", 'kind': 'notice', 'at': run['ended_at'],
+                               'text': f"Stop requested from {run['stop_reason'].removeprefix(store.REMOTE_STOP_PREFIX)}"}
+                              for run in store.remote_stops(board_session))
+    audit = {'remote_actions': remote_actions} if remote_actions else {}
     if found is None:
         return {'client': None, 'entries': [], 'start': 0, 'next': 0, 'size': 0, 'more_before': False,
-                'messages': sent, 'transcript': False}
+                'messages': sent, 'transcript': False, **audit}
     path, client = found
     part = agent_conversation.read(path, client, after=after, before=before)
     raw = part.pop('raw')
@@ -389,7 +396,7 @@ def conversation(session_id: str, *, after: int | None = None, before: int | Non
     if shown:
         agent_messages.mark_seen(shown)
         sent = agent_messages.messages(board_session)
-    return {**part, 'client': client, 'messages': sent, 'transcript': True}
+    return {**part, 'client': client, 'messages': sent, 'transcript': True, **audit}
 
 
 # ── What a session is doing ───────────────────────────────────────────
@@ -402,7 +409,7 @@ def _imprint_activity(tool: str | None) -> dict:
 ANSWER_HINTS = {'choice': 'Answer it in its terminal', 'permission': 'May be waiting for your permission in its terminal',
                 'question': 'Asked you something'}
 PROMPT_FIELDS = ('id', 'tool', 'kind', 'description', 'preview', 'questions', 'suggestions', 'created_at', 'expires_at',
-                 'answered', 'client', 'terminal_allow', 'hosted', 'project', 'allowlist', 'options')
+                 'answered', 'answered_from', 'client', 'terminal_allow', 'hosted', 'project', 'allowlist', 'options')
 
 
 def prompts() -> list[dict]:
@@ -555,9 +562,9 @@ def _calls(session_ids: list[str]) -> dict[str, float]:
     if not session_ids:
         return {}
     try:
-        conn = agent_activity._connect()
-        rows = conn.execute(f"SELECT session_id, MAX(started_at) AS at FROM agent_calls WHERE session_id IN "
-                            f"({','.join('?' * len(session_ids))}) GROUP BY session_id", session_ids).fetchall()
+        with agent_activity.connection() as conn:
+            rows = conn.execute(f"SELECT session_id, MAX(started_at) AS at FROM agent_calls WHERE session_id IN "
+                                f"({','.join('?' * len(session_ids))}) GROUP BY session_id", session_ids).fetchall()
     except Exception:  # noqa: BLE001
         return {}
     return {row['session_id']: row['at'] for row in rows}
@@ -776,6 +783,7 @@ def with_devices(report: dict, peers: list[dict] | None = None, now: float | Non
         devices.append({
             'fingerprint': fingerprint, 'name': _short(peer.get('name'), 128) or fingerprint,
             'online': bool(peer.get('online')), 'since': _number(peer.get('since')), 'seen_at': _number(peer.get('seen_at')),
+            'answer_workspaces': peer.get('answer_workspaces', []) if peer.get('online') else [],
             'report_at': at if pushed is not None else None,
             'agents': agents, 'counts': {state: sum(1 for a in agents if a['state'] == state) for state in _STATE_ORDER},
             'truncated': pushed.get('truncated') if pushed is not None and _count(pushed.get('truncated')) else 0,

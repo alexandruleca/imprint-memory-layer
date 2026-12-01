@@ -61,6 +61,12 @@ class HostedCase(unittest.TestCase):
 
     def _stop_everything(self):
         sessions.stop_all('the test ended')
+        # Sessions a test took out of the registry are not stopped there: wait for
+        # every session's threads, or one still writing History when agent_activity
+        # closes its shared connection crashes the interpreter.
+        for thread in threading.enumerate():
+            if thread.name.startswith(('hosted-', 'acp-reader')) and thread.name != 'hosted-idle':
+                thread.join(10)
         for pid in self.helper_pids():
             try:
                 os.kill(pid, 9)
@@ -90,6 +96,8 @@ class HostedCase(unittest.TestCase):
         return session.record.since(0)[0]
 
     def wait_state(self, session, state, timeout=15.0):
+        if state == 'ended':  # the state says ended before its end is recorded
+            return wait_until(session.finished.is_set, timeout, 'its end to be recorded')
         return wait_until(lambda: session.view()['state'] == state, timeout, f'state {state}')
 
 
@@ -142,6 +150,32 @@ class StartTests(HostedCase):
                                       'bad line\n--force - Nope\n')
         self.assertEqual(listed, [{'id': 'auto', 'name': 'Auto', 'current': True},
                                   {'id': 'gpt-5.2', 'name': 'GPT-5.2', 'current': False}])
+
+
+class SharedConnectionTests(HostedCase):
+    ROUNDS = 12
+
+    def test_closing_agent_activity_as_its_reader_thread_ends_a_session_neither_crashes_nor_loses_its_end(self):
+        # A start that fails is ended by the session's own thread, which writes
+        # History's rows through agent_activity's shared connection after the
+        # state reads ended. Closing the connection then once crashed the
+        # interpreter (T-shabc): close() now waits for the call under way, and
+        # the next write opens the connection again.
+        ended = []
+        with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}):
+            for _ in range(self.ROUNDS):
+                session = self.start()
+                wait_until(lambda: session.view()['state'] == 'ended', 15, 'the failed start to end')
+                agent_activity.close()   # at once, while its thread may still be writing History
+                ended.append(session.id)
+        for thread in threading.enumerate():
+            if thread.name.startswith(('hosted-', 'acp-reader')) and thread.name != 'hosted-idle':
+                thread.join(slack(10))
+        with agent_activity.connection() as conn:
+            rows = dict(conn.execute(f"SELECT id, ended_at FROM agent_sessions WHERE id IN ({','.join('?' * len(ended))})",
+                                     ended).fetchall())
+        self.assertEqual(set(rows), set(ended), 'a session has no History row')
+        self.assertEqual([sid for sid in ended if rows[sid] is None], [], 'a session was not marked ended in History')
 
 
 class TurnTests(HostedCase):
@@ -511,7 +545,8 @@ class LiveHistoryIdleTests(HostedCase):
                 sessions._idle_started = False
             sessions._ensure_idle_watcher()
             session.active_at = time.time() - 1
-            wait_until(lambda: session.outcome == 'idle', 5, 'the idle watcher to close the session')
+            wait_until(lambda: session.outcome == 'idle' and session.finished.is_set(), 5,
+                       'the idle watcher to close the session')
         wait_until(lambda: not any(processes.is_alive(pid) for pid in pids), 5, 'every process of the session to end')
         self.assertEqual(session.view()['state'], 'ended')
         # Reopen: a new process, session/load with Cursor's ACP id; prior entries stay in the panel;
@@ -552,7 +587,7 @@ class LiveHistoryIdleTests(HostedCase):
         with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}):
             hosted.reopen(sid)
             failed = hosted.get(sid)
-            wait_until(lambda: failed.state == 'ended', 5, 'the failed reopen to end')
+            wait_until(failed.finished.is_set, 5, 'the failed reopen to end')
         meta = json.loads((self.data / 'hosted' / f'{sid}.json').read_text(encoding='utf-8'))
         self.assertEqual(meta.get('acp_session'), acp_id)
         sessions._sessions.pop(sid, None)

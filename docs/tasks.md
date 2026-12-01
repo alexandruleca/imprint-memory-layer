@@ -143,7 +143,7 @@ The category decides what happens when you do not answer:
 | `security`, `data-loss`, `spending` | Waits for you, however long: credentials and permissions, deleting or overwriting data, money and paid quotas are never decided by default. |
 | `access` | Waits for you: something only you have, such as a device, a sign-in, an install or a grant. |
 
-An Assumption stays on Needs you while its Task is open, so you can still answer it. A session acted on it when it claimed the Task after the Assumption in the Board's order of events, however far the devices' clocks differ. An answer that differs from an Assumption a session already acted on ends any claim on the open Task so the old run cannot submit on the superseded assumption, and sends it back to Ready while it is In progress or in Review, and once it is Done creates a Ready Task, "Change <assumption> to <answer>", in the same project and Feature, linked to the Done one. Every device applies an assumption only to a `decision` Question, whatever an agent or a paired device wrote.
+An Assumption stays on Needs you while its Task is open, so you can still answer it. A session acted on it when it claimed the Task after the Assumption in the Board's order of events, however far the devices' clocks differ. An answer that differs from an Assumption a session already acted on ends any claim on the open Task so the old run cannot submit on the superseded assumption, and sends it back to Ready while it is In progress or in Review, and once it is Done creates a Ready Task, "Change `<assumption>` to `<answer>`", in the same project and Feature, linked to the Done one. Every device applies an assumption only to a `decision` Question, whatever an agent or a paired device wrote.
 
 ## From the terminal
 

@@ -17,12 +17,13 @@ import {
 import { cn } from "@/lib/utils";
 import { clientName, messageState } from "./format";
 import { PromptAnswer } from "./prompt-answer";
+import { StopDialog } from "./stop-dialog";
 
 /** How often an open panel asks for what was written since. */
 const POLL_MS = 2500;
 
 /** A linked device whose agent's trail this panel reads over the live link (ADR 0251). */
-export type RemoteDevice = { fingerprint: string; name: string };
+export type RemoteDevice = { fingerprint: string; name: string; refusal?: string };
 
 export type Row =
   | { type: "entry"; at: number; entry: ConversationEntry; result?: ConversationEntry }
@@ -33,7 +34,7 @@ export type Row =
  * entry without a time (most of Cursor's, ADR 0276) takes the one before it,
  * and no entry sorts before an earlier one: Cursor's prompt times are only
  * to the minute. */
-export function rows(entries: ConversationEntry[], messages: AgentMessage[]): Row[] {
+export function rows(entries: ConversationEntry[], messages: AgentMessage[], answers: ConversationEntry[] = []): Row[] {
   const results = new Map(entries.filter((e) => e.kind === "result" && e.call).map((e) => [e.call!, e]));
   const shown: Row[] = [];
   let last = 0;
@@ -43,6 +44,7 @@ export function rows(entries: ConversationEntry[], messages: AgentMessage[]): Ro
     shown.push({ type: "entry", at: last, entry, result: entry.kind === "tool" && entry.call ? results.get(entry.call) : undefined });
   }
   for (const message of messages) shown.push({ type: "message", at: message.sent_at, message });
+  for (const entry of answers) shown.push({ type: "entry", at: entry.at ?? 0, entry });
   // Stable: entries keep their order; a message goes after what was written before it was sent.
   return shown.map((row, i) => ({ row, i })).sort((a, b) => a.row.at - b.row.at || a.i - b.i).map(({ row }) => row);
 }
@@ -71,13 +73,14 @@ export function merged(current: ConversationEntry[], found: ConversationEntry[])
 
 /** One agent's whole conversation, read from its transcript while this panel
  * is open, with the person's messages and how far each got (ADR 0244). A remote
- * agent's trail is read on its own device over the live link (ADR 0251); the
- * message box stays disabled until Task 4. */
-export function ConversationPanel({ agent, now, remote }: {
-  agent: LiveAgent; now: Date; remote?: RemoteDevice;
+ * agent's trail is read on its own device over the live link (ADR 0251). */
+export function ConversationPanel({ agent, now, remote, onChanged }: {
+  agent: LiveAgent; now: Date; remote?: RemoteDevice; onChanged?: () => void;
 }) {
   const [entries, setEntries] = useState<ConversationEntry[]>([]);
   const [messages, setMessages] = useState<AgentMessage[]>(agent.messages ?? []);
+  const [answers, setAnswers] = useState<ConversationEntry[]>([]);
+  const [stopping, setStopping] = useState(false);
   const [messagesLeftOut, setMessagesLeftOut] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [transcript, setTranscript] = useState(true);
@@ -88,6 +91,8 @@ export function ConversationPanel({ agent, now, remote }: {
   const next = useRef<number | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const fingerprint = remote?.fingerprint;
+  const refusal = remote && (offline ? `${remote.name} is offline` : remote.refusal);
   const name = agent.name || clientName(agent.client);
 
   useEffect(() => {
@@ -97,14 +102,15 @@ export function ConversationPanel({ agent, now, remote }: {
     async function poll() {
       try {
         const at = next.current === null ? {} : { after: next.current };
-        const part = remote
-          ? await getRemoteConversation(remote.fingerprint, agent.id, at)
+        const part = fingerprint
+          ? await getRemoteConversation(fingerprint, agent.id, at)
           : await getConversation(agent.id, at);
         if (!alive) return;
         if (next.current === null) setEarlier({ start: part.start, more: part.more_before });
         next.current = part.next;
         setTranscript(part.transcript);
         setMessages(part.messages);
+        setAnswers((current) => merged(current, part.remote_actions ?? []));
         setMessagesLeftOut(part.messages_left_out ?? 0);
         add(part.entries);
         setLoaded(true);
@@ -123,7 +129,7 @@ export function ConversationPanel({ agent, now, remote }: {
     }
     void poll();
     return () => { alive = false; if (timer) clearTimeout(timer); };
-  }, [agent.id, remote]);
+  }, [agent.id, fingerprint]);
 
   // Stay at the bottom while the reader is there; leave them where they scrolled to otherwise.
   useEffect(() => {
@@ -161,9 +167,13 @@ export function ConversationPanel({ agent, now, remote }: {
         <SheetDescription className="text-xs">
           {clientName(agent.client)}{agent.task ? ` · ${agent.task.id} ${agent.task.title}` : ""}.
           {remote
-            ? ` Read from its transcript on ${remote.name} while this is open; thinking is left out and secrets are redacted there.`
+            ? ` Read from ${agent.hosted || agent.client === "cursor-hosted" ? "Imprint's session record" : "its transcript"} on ${remote.name} while this is open; thinking is left out and secrets are redacted there.`
             : " Read from its transcript on this device while this is open; thinking is left out and secrets are redacted."}
         </SheetDescription>
+        {remote && agent.dispatched && (
+          <Button size="xs" variant="outline" className="self-start" disabled={!!refusal}
+            focusableWhenDisabled title={refusal} onClick={() => setStopping(true)}>Stop</Button>
+        )}
       </SheetHeader>
       <div ref={scroller} className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4" aria-label={`Conversation with ${name}`}
         role="log" onScroll={(e) => {
@@ -189,20 +199,25 @@ export function ConversationPanel({ agent, now, remote }: {
             shown: too much to send over the live link. {remote.name} shows them all.
           </p>
         )}
-        {rows(entries, messages).map((row) => row.type === "message"
+        {rows(entries, messages, answers).map((row) => row.type === "message"
           ? <MessageRow key={`m-${row.message.id}`} message={row.message} now={now} />
           : <EntryRow key={row.entry.id} entry={row.entry} result={row.result} client={clientName(agent.client)} now={now} />)}
       </div>
-      {agent.prompts && agent.prompts.length > 0 && !remote && (
+      {agent.prompts && agent.prompts.length > 0 && (
         <section className="grid gap-2 border-t border-rose-500/40 bg-rose-500/5 p-3" aria-label="It asks you">
           <p className="text-xs font-medium text-rose-800 dark:text-rose-200">
             {agent.prompts[0].kind === "question" ? "It asks you to choose" : "It asks your permission"}
           </p>
-          {agent.prompts.map((p) => <PromptAnswer key={p.id} prompt={p} />)}
+          {refusal && !agent.prompts.some((p) => p.hosted)
+            ? <Button size="xs" variant="outline" disabled focusableWhenDisabled title={refusal}>Answer</Button>
+            : agent.prompts.map((p) => <PromptAnswer key={p.id} prompt={p} onAnswered={onChanged} refusal={refusal}
+              remote={fingerprint ? { fingerprint, agent: agent.id } : undefined} />)}
         </section>
       )}
-      <Composer agent={agent} name={name} remote={remote}
-        onSent={(message) => { pinned.current = true; setMessages((m) => [...m, message]); }} />
+      <Composer agent={agent} name={name} fingerprint={fingerprint} refusal={refusal}
+        onSent={(message) => { pinned.current = true; setMessages((m) => [...m, message]); onChanged?.(); }} />
+      {remote && agent.dispatched && !refusal && <StopDialog agent={agent} remote={remote} name={name}
+        open={stopping} onOpenChange={setStopping} onChanged={() => onChanged?.()} />}
     </>
   );
 }
@@ -323,17 +338,17 @@ function MessageRow({ message, now }: { message: AgentMessage; now: Date }) {
   );
 }
 
-function Composer({ agent, name, remote, onSent }: {
-  agent: LiveAgent; name: string; remote?: RemoteDevice; onSent: (message: AgentMessage) => void;
+function Composer({ agent, name, fingerprint, refusal, onSent }: {
+  agent: LiveAgent; name: string; fingerprint?: string; refusal?: string; onSent: (message: AgentMessage) => void;
 }) {
   const id = useId();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   async function send() {
-    if (remote || !text.trim() || busy) return;
+    if (refusal || !text.trim() || busy) return;
     setBusy(true);
     try {
-      const { message } = await sendAgentMessage(agent.id, text);
+      const { message } = await sendAgentMessage(agent.id, text, fingerprint);
       onSent(message);
       setText("");
     } catch (e) {
@@ -346,13 +361,14 @@ function Composer({ agent, name, remote, onSent }: {
     <form className="grid gap-2 border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <label htmlFor={id} className="sr-only">Message to {name}</label>
       <Textarea id={id} value={text} onChange={(e) => setText(e.target.value)} rows={2} maxLength={4000}
-        placeholder={remote ? `Message it on ${remote.name}` : `Message ${name}`} disabled={!!remote}
+        placeholder={`Message ${name}`} disabled={!!refusal}
         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }} />
       <div className="flex items-center gap-2">
         <p className="text-[11px] text-muted-foreground">
-          {remote ? `Messaging from here comes with Task 4; send it on ${remote.name} for now.` : "It hears it on its next Imprint call. Ctrl+Enter sends."}
+          {refusal ?? (agent.hosted ? "It receives the message after its current turn. Ctrl+Enter sends."
+            : "It hears it on its next Imprint call. Ctrl+Enter sends.")}
         </p>
-        <Button type="submit" size="sm" className="ml-auto" disabled={!!remote || busy || !text.trim()}>
+        <Button type="submit" size="sm" className="ml-auto" disabled={!!refusal || busy || !text.trim()}>
           <Send aria-hidden /> Send
         </Button>
       </div>

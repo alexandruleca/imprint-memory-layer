@@ -142,7 +142,7 @@ The same catalog names queued jobs: `commands.describe` gives each job in `/api/
 ## Verification
 
 1. **Queue gate (UI):** start `ingest` via UI → start `refresh` while the first runs. The second enters the queued list and begins after the first finishes.
-2. **Queue gate (CLI):** while a UI job is running, run `imprint ingest <path>` from a terminal. Expect it to name the running job, print `Queued as <id>` and exit 0, with the job in `/queue`. With `IMPRINT_QUEUE_NO_WAIT=1`, expect exit code `1` and an error printing the holder's command, PID and start time and "Cancel it from the UI (/queue) or: kill <pid>".
+2. **Queue gate (CLI):** while a UI job is running, run `imprint ingest <path>` from a terminal. Expect it to name the running job, print `Queued as <id>` and exit 0, with the job in `/queue`. With `IMPRINT_QUEUE_NO_WAIT=1`, expect exit code `1` and an error printing the holder's command, PID and start time and "Cancel it from the UI (/queue) or: kill `<pid>`".
 3. **Cancel running (cascade kill):** start ingest with `IMPRINT_LLM_TAGS=1` + anthropic provider; hit cancel in UI mid-LLM-call. Within ~3 s `ps -ef` should show no python/httpx processes from that job. The row ends as `cancelled`, the lock file is released, the next queued job starts.
 4. **Cancel queued:** enqueue A, B, C. Cancel B while A runs. B's status flips to `cancelled` immediately without ever starting; C runs after A.
 5. **Restart recovery:** start a job; `pkill -f imprint.api`; restart. `/api/queue` shows the old running row as `failed` with `error='api_restart'`, the lock file is gone, new jobs enqueue normally.
