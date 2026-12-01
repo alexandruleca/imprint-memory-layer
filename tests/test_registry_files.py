@@ -423,9 +423,15 @@ class RegistryFilesTests(unittest.TestCase):
         bob_skills = fs_root / 'home' / 'bob' / '.cursor' / 'skills'
         unc = r'\\wsl.localhost\Ubuntu\home\bob\.cursor\skills'
         # Ordinary path I/O cannot see bob's private home (no local UNC mount).
-        self.assertFalse(Path(unc).exists())
+        # os.path.exists: on Windows a stat of a UNC path that has no such user can raise
+        # (WinError 1326) instead of answering False.
+        self.assertFalse(os.path.exists(unc))
         wsl_user_fs.local_roots['Ubuntu'] = fs_root
         self.addCleanup(wsl_user_fs.local_roots.clear)
+        # run() calls wsl.exe on Windows; here the distribution is the local tree on every OS.
+        local = patch.object(wsl_user_fs, 'run', side_effect=wsl_user_fs._run_local)
+        local.start()
+        self.addCleanup(local.stop)
         clients = [{'name': 'cursor', 'label': 'Cursor', 'connected': False, 'skills': [],
                     'require_skills': [], 'personas': [],
                     'wsl': [{'distribution': 'Ubuntu', 'user': 'bob',
@@ -453,7 +459,7 @@ class RegistryFilesTests(unittest.TestCase):
             report = self.apply(clients)
         self.assertEqual(report['taken'], [str(Path(unc) / 'deploy')])
         self.assertIn('Edited as bob', registry.get(item['id'])['files']['SKILL.md'])
-        self.assertFalse(Path(unc).exists())
+        self.assertFalse(os.path.exists(unc))
         # A skill of bob's that Imprint did not write stays and is listed for adoption.
         theirs = bob_skills / 'lint'
         theirs.mkdir()

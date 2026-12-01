@@ -1573,9 +1573,11 @@ export async function getNeedsYou() {
 export function dismissNeedsYou(row: Pick<NeedsYouRow, "id" | "workspace">) {
   return fetchAPI<{ dismissed: boolean }>("/api/tasks/needs-you/dismiss", { method: "POST", body: JSON.stringify({ id: row.id, workspace: row.workspace }) });
 }
-/** Dismiss several rows of one workspace in one call; answers how many were shown (ADR 0248). */
-export function dismissNeedsYouRows(ids: string[], workspace: string) {
-  return fetchAPI<{ dismissed: number }>("/api/tasks/needs-you/dismiss", { method: "POST", body: JSON.stringify({ ids, workspace }) });
+/** Dismiss any rows, of any workspaces, in one call; answers how many were shown (ADR 0248). */
+export function dismissNeedsYouRows(rows: Pick<NeedsYouRow, "id" | "workspace">[]) {
+  return fetchAPI<{ dismissed: number }>("/api/tasks/needs-you/dismiss", {
+    method: "POST", body: JSON.stringify({ rows: rows.map(({ id, workspace }) => ({ id, workspace })) }),
+  });
 }
 
 /** The workspace's Board by status, filtered, with what every filter offers. */

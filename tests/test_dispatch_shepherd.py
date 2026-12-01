@@ -123,7 +123,7 @@ class MergeTests(DeployCase):
         with base_main, listed, patch.object(prs, 'pull_request', return_value=PR):
             self.assertIsNone(self.dispatcher.land())
         self.assertEqual(self.notes('deployed'), [])
-        with patch('imprint.agents_live.live', return_value={'agents': []}):
+        with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
             # Done Tasks wait under Waiting to land (ADR 0288), fed by the refusal note.
             [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
         self.assertEqual(row['task'], self.task)
@@ -133,7 +133,7 @@ class MergeTests(DeployCase):
         needs_you.dismiss(row['id'])
         with base_main, listed, patch.object(prs, 'pull_request', return_value=PR):
             self.dispatcher.land()
-        with patch('imprint.agents_live.live', return_value={'agents': []}):
+        with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
             self.assertEqual([r for r in needs_you.rows()['rows'] if r['kind'] == 'landing'], [])
 
     def test_with_deploy_on_too_its_own_list_still_lets_it_reach_main(self):
@@ -149,7 +149,7 @@ class PassedNoteTests(DeployCase):
     def test_a_passed_review_waits_to_be_merged_when_no_device_merges(self):
         status.set_roles('default', {'review'})
         self.passed()
-        with patch('imprint.agents_live.live', return_value={'agents': []}):
+        with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
             # Done, not landed: Waiting to land (ADR 0288). No Deploy → waiting for your merge.
             [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
             self.assertIn('waiting for your merge', row['reason'])

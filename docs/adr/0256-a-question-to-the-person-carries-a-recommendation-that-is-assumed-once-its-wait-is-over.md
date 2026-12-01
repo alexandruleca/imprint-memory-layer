@@ -34,7 +34,7 @@ It is the Blocked mark's text with the options, the recommendation and the categ
 **A later answer.** An Assumption stays on Needs you while its Task is open, so the person can still answer it. It was acted on once a session claimed the Task after it was made; an answer before that only replaces it. When the person's answer differs from an Assumption already acted on:
 
 - while the Task is not Done, its claim ends, whatever its status, so the session that was working the assumption cannot submit that work, and In progress or in Review it goes back to Ready with the answer; a Task the person already moved to Ready or Backlog stays there (a Dispatched run stops when the person releases its claim, [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md));
-- once it is Done, Imprint creates a Ready follow-up Task linked to it, "Change <assumption> to <answer>": in the same project and Feature, blocked by the Done Task, tagged `assumption`, with a criterion that the work follows the answer.
+- once it is Done, Imprint creates a Ready follow-up Task linked to it, "Change `<assumption>` to `<answer>`": in the same project and Feature, blocked by the Done Task, tagged `assumption`, with a criterion that the work follows the answer.
 
 ## Rejected alternatives
 
@@ -63,4 +63,5 @@ Implemented for T-y91sm and run on macOS (arm64):
 - `tests/test_tasks_tool.py`: `task_edit` asks a Question and says when it is assumed or that it waits; `tasks(action="get")` lists the options with the recommendation; the CLI asks and answers one.
 - `tests/test_needs_you.py`: a Question is a row with its options and deadline (none for categories that wait); tapping an option or writing an answer through the API ends it; an assumed Question stays a row until the person answers it.
 - `imprint/ui/tests/needs-you.spec.ts`: an entry answers its Question by option or own words, shows a security Question waiting and an assumed one, and says when an answer sends work back. The dashboard's TypeScript checks and ESLint pass.
-- **Not run:** Linux and Windows (the change adds no platform-specific code); a real Dispatched run that asks a Question and a later one that acts on the Assumption.
+- **Seen on real devices, 2026-12-01** (T-r86rp, T-g4kmb): Northrend's Dispatcher (Windows runtime, projects in WSL) took the recommendation of two `decision` Questions nobody answered within 12 hours: T-k3rex at 11:21 UTC ("Merge path owns ADR landing") and T-r92wy at 11:33 UTC. Each recorded an `answered` event with `assumed: true` and a comment saying so.
+- **Not run:** a later different answer from the person reopening work after an Assumption.

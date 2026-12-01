@@ -13,7 +13,7 @@ from test_dispatch_api import DispatchApiCase
 class NeedsYouCase(DispatchApiCase):
     def setUp(self):
         super().setUp()
-        patcher = patch('imprint.agents_live.live', return_value={'agents': []})
+        patcher = patch('imprint.agents_live.answer_report', return_value={'agents': []})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -129,7 +129,7 @@ class ReasonTests(NeedsYouCase):
         agent = {'id': 'sess-1', 'name': 'grimforge', 'client': 'claude-code', 'state': 'needs_answer',
                  'question': 'Ship it to main too?', 'since': 1795800000.0, 'workspace': 'default',
                  'task': {'id': self.task, 'title': 'Add a done file'}, 'activity': {}}
-        with patch('imprint.agents_live.live', return_value={'agents': [agent, {**agent, 'id': 'b', 'state': 'working'}]}):
+        with patch('imprint.agents_live.answer_report', return_value={'agents': [agent, {**agent, 'id': 'b', 'state': 'working'}]}):
             [row] = self.rows('answer')
         self.assertEqual(row['task'], self.task)
         self.assertIn('grimforge asks: Ship it to main too?', row['reason'])
@@ -211,6 +211,34 @@ class ReasonTests(NeedsYouCase):
         self.assertEqual(len(self.rows()), 1)  # nothing was dismissed
         self.assertIn('error', self.api.post('/api/tasks/needs-you/dismiss', json={'ids': 'not a list'}).json())
 
+    def test_dismiss_all_takes_rows_of_several_workspaces_in_one_call(self):
+        from imprint import config
+        config.register_workspace('research')
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        tasks.comment(self.task, 'Which tax table applies?', to=['user'], actor=agent)
+        tasks.assign(self.task, add=['user'], actor=SYSTEM)
+        elsewhere = tasks.create('Read the paper', project='lab', workspace='research')['id']
+        tasks.comment(elsewhere, 'Which section?', to=['user'], actor=agent, workspace='research')
+        found = self.rows()
+        self.assertEqual(sorted(r['workspace'] for r in found), ['default', 'default', 'research'])
+        answer = self.api.post('/api/tasks/needs-you/dismiss',
+                               json={'rows': [{'id': r['id'], 'workspace': r['workspace']} for r in found]})
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {'dismissed': 3})
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(tasks.user_inbox(mark=False, workspace='research'), [])  # read in its own workspace
+
+    def test_a_dismissal_across_workspaces_checks_every_row_first(self):
+        tasks.assign(self.task, add=['user'], actor=SYSTEM)
+        [row] = self.rows()
+        mine = {'id': row['id'], 'workspace': row['workspace']}
+        for refused in ([mine, {'id': 'c1', 'workspace': 'nowhere'}], [mine, {'id': 'x' * 300, 'workspace': 'default'}],
+                        [mine, 'c1'], [mine, {'id': 'c1', 'workspace': ['default']}], 'not a list'):
+            answer = self.api.post('/api/tasks/needs-you/dismiss', json={'rows': refused})
+            self.assertEqual(answer.status_code, 400, refused)
+            self.assertIn('error', answer.json())
+        self.assertEqual(len(self.rows()), 1)  # nothing was dismissed
+
     def test_a_row_id_must_be_short_text(self):
         self.assertEqual(self.api.post('/api/tasks/needs-you/dismiss', json={'id': ''}).status_code, 400)
         self.assertEqual(self.api.post('/api/tasks/needs-you/dismiss', json={'id': 'x' * 300}).status_code, 400)
@@ -240,11 +268,14 @@ class CountTests(NeedsYouCase):
         self.assertEqual((found['count'], found['needs_you'], found['needs_you_listed']), (1, 0, 1))
 
     def test_the_orb_reads_live_once_for_both_counts_without_todays_tokens(self):
-        with patch('imprint.agents_live.live', return_value={'agents': []}) as read:
+        report = {'agents': []}
+        with patch('imprint.agents_live.live', return_value=report) as live, \
+                patch('imprint.agents_live.answer_report', return_value=report) as answers:
             self.api.get('/api/agents/waiting')
+            live.assert_called_once_with(tokens=False)
+            answers.assert_not_called()
             self.rows()
-        self.assertEqual(read.call_count, 2)  # once for the orb, once for the list on its own
-        self.assertTrue(all(call.kwargs == {'tokens': False} for call in read.call_args_list))
+            answers.assert_called_once_with()
 
     def test_nothing_listed_on_a_quiet_board(self):
         found = self.api.get('/api/agents/waiting').json()

@@ -13,6 +13,9 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from .. import config
+from ..sqlite_wal import enable_wal
+
+_TIMEOUT = 5  # seconds a connection waits for another's write lock
 
 # What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0291).
 # Mend diagnoses flow-health symptoms on a throwaway copy (ADR 0299 / Mend 2).
@@ -72,9 +75,9 @@ def _has_roles(conn: sqlite3.Connection) -> bool:
 
 def _connect() -> sqlite3.Connection:
     config.get_data_dir().mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(_db_path()), timeout=5)
+    conn = sqlite3.connect(str(_db_path()), timeout=_TIMEOUT)
     conn.row_factory = sqlite3.Row
-    conn.execute('PRAGMA journal_mode=WAL')
+    enable_wal(conn, _TIMEOUT)  # a first connection may find another creating the file
     conn.execute(
         'CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, workspace TEXT, task TEXT, title TEXT, project TEXT,'
         ' client TEXT, role TEXT, session TEXT, conversation TEXT, claim TEXT, pid INTEGER, worktree TEXT,'

@@ -1,4 +1,4 @@
-"""Dispatched mendings: diagnose a symptom on a throwaway copy (ADR 0302 / Mend 2).
+"""Dispatched mendings: diagnose a symptom on a throwaway copy (ADR 0305 / Mend 2).
 
 With the Mend role on, a due symptom starts a read-only Dispatched session
 first in a pass. The session diagnoses and writes it down; repairs come later

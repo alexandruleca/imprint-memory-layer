@@ -1,5 +1,5 @@
 ---
-title: ADR 0302 — The Mend role starts mending sessions that diagnose symptoms
+title: ADR 0305 — The Mend role starts mending sessions that diagnose symptoms
 description: With Mend on, a due symptom starts a read-only Dispatched mending first in the pass, with limits, a diagnosis and a Mend log entry; repairs come later.
 ---
 
