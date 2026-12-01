@@ -97,12 +97,12 @@ platform-specific package pins remain required. See
 
 ## Release workflow
 
-`release.yml` runs on pushes to `main` and `dev`. It selects a version and calls `build-release.yml`, the same build for both branches. Conventional commits retain the existing bump rules: `feat` minor, `fix`/`perf` patch, breaking changes major; documentation-only changes do not release. A manual run can force a bump.
+`release.yml` runs on every push to `main`. For `dev` it runs only by hand, on the dev branch, once CI has passed on that commit: `gh workflow run release.yml --ref dev`, or Actions → Release → Run workflow on `dev` ([ADR 0293](adr/0293-dev-prereleases-are-published-on-demand.md)). It selects a version and calls `build-release.yml`, the same build for both branches. Conventional commits retain the existing bump rules: `feat` minor, `fix`/`perf` patch, breaking changes major; documentation-only changes do not release. A manual run can force a bump.
 
 - **main** publishes the stable release `vX.Y.Z`.
-- **dev** publishes the prerelease `vX.Y.Z-dev.N`: the version main would release from the same commits, numbered from 1 for each new `vX.Y.Z`. A dev head that main already holds is not built again. That covers the fast-forward after a main release and main pushed first. A newer dev push cancels a dev build in progress; a stable release always finishes. See [ADR 0066](adr/0066-dev-prereleases-from-the-dev-branch.md), which amends [ADR 0014](adr/0014-main-only-release-packaging.md).
+- **dev** publishes the prerelease `vX.Y.Z-dev.N`: the version main would release from the same commits, numbered from 1 for each new `vX.Y.Z`. A dev head that main already holds is not built again. That covers the fast-forward after a main release and main pushed first. A newer manual dev run cancels a dev build in progress; a stable release always finishes. See [ADR 0066](adr/0066-dev-prereleases-from-the-dev-branch.md), which amends [ADR 0014](adr/0014-main-only-release-packaging.md).
 
-Pushing one commit to `dev` and then straight away to `main` builds it twice. Push `main` once the dev prerelease has been tried.
+Building a dev prerelease and then pushing the same commit to `main` builds it twice. Push `main` once the dev prerelease has been tried.
 
 Analysis reads every commit since the last stable tag with Git's NUL record delimiter. A later fix or documentation commit cannot hide an earlier feature/breaking change. `scripts/test-release-versioning.py` exercises the actual workflow script against disposable Git histories: precedence, a forced bump, the first release, dev prerelease numbering, the dev skip rules, and the branch policy that admits only `main` and `dev` to packaging.
 

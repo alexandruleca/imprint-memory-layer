@@ -207,12 +207,12 @@ imprint learn --desktop --path ~/Archive   # extra folder(s) in addition to Down
 
 ## Install a specific version or channel
 
-The default installer resolves `/releases/latest`, which GitHub maps to the most recent **stable** (non-prerelease) build. Two release channels are published ([ADR 0066](adr/0066-dev-prereleases-from-the-dev-branch.md)):
+The default installer resolves `/releases/latest`, which GitHub maps to the most recent **stable** (non-prerelease) build. Two release channels are published ([ADR 0066](adr/0066-dev-prereleases-from-the-dev-branch.md), [ADR 0293](adr/0293-dev-prereleases-are-published-on-demand.md)):
 
 | Channel | Tag pattern | Produced by |
 |---|---|---|
 | **stable** | `vX.Y.Z` | conventional-commit release on every merge to `main` |
-| **dev** | `vX.Y.Z-dev.N` | prerelease of the next stable version on each push to `dev` that has a `feat`, `fix`, `perf` or breaking change; `N` counts the builds of that version |
+| **dev** | `vX.Y.Z-dev.N` | prerelease of the next stable version, built on demand by a manual Release run on `dev` when the commits since the last stable release hold a `feat`, `fix`, `perf` or breaking change; `N` counts the builds of that version |
 
 Dev builds go through the same packaging and native checks as stable releases. A dev build ranks below the stable release it leads to: `v0.25.0-dev.3` comes after `v0.24.1` and before `v0.25.0`. The dev channel installs the highest version published, prerelease or stable. Once `dev` has been released as stable, that stable release is also the dev channel's latest build, because no prerelease is built for a commit that `main` holds.
 
