@@ -3,7 +3,7 @@ title: ADR 0252 — A device lets a paired device answer its agents only when th
 description: Answering an agent's permission prompt or question, messaging it and stopping its Dispatched run from another device go over the live link only when the person, on the agent's own device, has ticked that paired device; off by default, never granted from the asking side, and every remote action says which device sent it.
 ---
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-11-29
 - Related: [ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md) (the live link), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md) (answering a prompt from this device's dashboard), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md) (messages to an agent), [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) (Dispatched runs and their stop)
 
@@ -34,6 +34,8 @@ In the question round, the owner chose "opt-in per device" over three other opti
 - **Every remote action names its device.** The answer or message carries the asking device's name. The agent's conversation shows "from <device>", and a Board comment written for a message says the device too. The agent's own dashboard shows the prompt as answered from that device.
 - **Viewing is not covered by the switch.** A device shares the Live reports and conversations of its agents in the workspaces it sends to a paired device, through pairs both devices have on, over the link with it ([ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md), which opens one only between devices that send to each other), as it already shares learned conversations through sync.
 
+The grant is attached to the local pairing record for one workspace. If two devices share more than one workspace, a pair's grant covers only the agents shared through that pair. The link advertises grants with its pair ids. Before acting, the receiving device reads its current pair records and verifies the target against its own Live agents. The authenticated pair supplies the source name. A terminal session's taken remote prompt answers are shown in its trail for up to 24 hours. Hosted sessions keep this attribution in their own conversation record. The Dispatcher's existing stop reason includes the source and appears in the trail and the Task's end-of-run note.
+
 ## Rejected alternatives
 
 The owner weighed these on 2026-11-29:
@@ -57,4 +59,6 @@ The owner weighed these on 2026-11-29:
 
 ## Validation
 
-None yet: this records the design the owner chose. The `remote-agents` Tasks implement and validate it. The checks include a refused answer while the switch is off, an allowed answer reaching a real Claude Code prompt from the other device, and the device named in the trail.
+- A two-process relay test with separate pair stores exercises default refusal with no effects, an allowed answer delivered to the hook, a message copied to the Task, and a Dispatched stop. It checks workspace isolation, revocation and the authenticated source in the trail.
+- Playwright covers both local settings surfaces and remote controls in cards, List rows and the conversation panel, including revocation with the panel open.
+- On Linux (WSL), an isolated Claude Code 2.1.332 pty used a loopback model fixture to request a harmless Bash command. The first remote answer was refused. After the owning device granted access, the real PermissionRequest hook delivered the answer, the command wrote its test marker and the prompt record named the viewer. This pty check was run on Linux.

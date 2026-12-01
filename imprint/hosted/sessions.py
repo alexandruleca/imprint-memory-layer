@@ -280,10 +280,12 @@ class Session:
             self._save()
             self._next()
 
-    def send(self, text, *, now: bool = False) -> dict:
+    def send(self, text, *, now: bool = False, remote_device: str | None = None) -> dict:
         """The person's message: sent at once when no turn runs, else kept for
         the turn's end; ``now`` cancels the running turn and sends it next."""
         text = _message(text)
+        if remote_device:
+            text = f'From {remote_device}: {text}'
         with self._lock:
             if self.state in ('stopping', 'ended'):
                 raise LookupError('This session has ended: start a new one')
@@ -392,7 +394,7 @@ class Session:
                         del self.prompts[prompt['record']['id']]
                         # Off the dashboard first, leaving word for a later answer that this one won.
                         try:
-                            permission_prompts.release(data, prompt['record'], answered=True)
+                            permission_prompts.release(data, prompt['record'], answered=True, answer=kept)
                         except OSError:  # the next start removes what is left; the agent still gets its answer
                             pass
                         self._answered(prompt, kept)
@@ -401,6 +403,7 @@ class Session:
     def _answered(self, prompt: dict, kept: dict) -> None:
         """Give the agent the person's answer and record it (held: the lock)."""
         record = prompt['record']
+        source = f" from {kept['remote_device']}" if kept.get('remote_device') else ''
         if record['kind'] == 'question':
             if kept['decision'] == 'skip':
                 result, said, decision = {'outcome': {'outcome': 'skipped'}}, 'You skipped its questions', 'skipped'
@@ -415,7 +418,7 @@ class Session:
                 result = {'outcome': {'outcome': 'answered', 'answers': answers}}
                 said, decision = f"You answered: {'; '.join(labels)}", 'answered'
             # Recorded first: the agent's next update may follow its answer at once.
-            self.record.decided(prompt['call'], prompt['title'], said, True, decision=decision)
+            self.record.decided(prompt['call'], prompt['title'], said + source, True, decision=decision)
             self.conn.respond(prompt['request'], result)
             return
         option = next(o for o in prompt['options'] if o.get('kind') in permission_prompts.CURSOR_CHOICES[kept['decision']])
@@ -424,7 +427,7 @@ class Session:
             said = f"You chose Always allow {entries}, added to Cursor's allowlist" if entries else "You chose Always allow"
         else:
             said = f"You chose {option.get('name') or option['optionId']}"
-        self.record.decided(prompt['call'], prompt['title'], said, kept['decision'] != 'deny')
+        self.record.decided(prompt['call'], prompt['title'], said + source, kept['decision'] != 'deny')
         self.conn.respond(prompt['request'], {'outcome': {'outcome': 'selected', 'optionId': option['optionId']}})
 
     def _unanswered(self, why: str) -> None:

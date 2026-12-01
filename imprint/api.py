@@ -1589,6 +1589,26 @@ def api_remote_agent_conversation(fingerprint: str, session_id: str,
         return JSONResponse({"error": text}, status_code=502)
 
 
+@app.post("/api/agents/remote/{fingerprint}/{session_id}/actions/{action}")
+async def api_remote_agent_action(fingerprint: str, session_id: str, action: str, request: Request):
+    """Forward an action. Only the agent's device can authorize it (ADR 0252)."""
+    from . import live_link
+    if action not in {"answer", "message", "stop"}:
+        return JSONResponse({"error": "Unknown agent action"}, status_code=404)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "JSON object body required"}, status_code=400)
+    try:
+        return await live_link.request(fingerprint, action, {**body, "agent": session_id})
+    except live_link.Refused as error:
+        return JSONResponse({"error": str(error)}, status_code=409)
+    except live_link.LinkError as error:
+        return JSONResponse({"error": str(error)}, status_code=503)
+
+
 @app.get("/api/agents/prompts")
 def api_agent_prompts():
     """Claude Code's permission prompts and questions waiting on this
@@ -2231,7 +2251,7 @@ async def api_sync_peers():
 
 @app.post('/api/sync/peers/{pair_id}')
 async def api_sync_peer_control(pair_id: str, request: Request):
-    from .sync_pairs import forget, remove, set_enabled, pairs
+    from .sync_pairs import forget, remove, set_enabled, set_lets_peer_answer, pairs
     try:
         body = await request.json()
         if not isinstance(body, dict):
@@ -2242,8 +2262,10 @@ async def api_sync_peer_control(pair_id: str, request: Request):
             remove(pair_id, confirmed=body.get('confirm') is True)
         elif body.get('action') == 'enabled':
             set_enabled(pair_id, body.get('enabled'))
+        elif body.get('action') == 'lets_peer_answer':
+            set_lets_peer_answer(pair_id, body.get('enabled'))
         else:
-            raise ValueError('action must be enabled, forget or remove')
+            raise ValueError('action must be enabled, lets_peer_answer, forget or remove')
         return {'peers': pairs(public=True)}
     except ValueError as exc:
         return JSONResponse({'error': str(exc)}, status_code=400)

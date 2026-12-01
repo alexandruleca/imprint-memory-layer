@@ -1242,7 +1242,7 @@ export type AgentPrompt = {
   expires_at: number | null; answered?: boolean;
   session?: string; cwd?: string | null;
   /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`). */
-  client?: "cursor" | null; terminal_allow?: boolean | null;
+  client?: "cursor" | null; terminal_allow?: boolean | null; answered_from?: string | null;
   /** The hosted session it belongs to (ADR 0281): answered with its client's own choices, a question with Skip. */
   hosted?: string | null; project?: string | null;
   /** The entries Cursor adds to its allowlist when Allow always is chosen, as it names them (`Shell(echo)`). */
@@ -1261,7 +1261,8 @@ export type PromptAnswer =
 /** Claude Code's prompts, Cursor's calls about to be asked and hosted sessions' requests, waiting on this device. */
 export const getAgentPrompts = () => fetchAPI<{ prompts: AgentPrompt[] }>("/api/agents/prompts");
 /** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). 409 when another answer already won or the terminal answered first. */
-export function answerAgentPrompt(id: string, answer: PromptAnswer) {
+export function answerAgentPrompt(id: string, answer: PromptAnswer, remote?: { fingerprint: string; agent: string }) {
+  if (remote) return remoteAgentAction<{ state: "delivered" | "sent" }>(remote.fingerprint, remote.agent, "answer", { prompt: id, answer });
   return fetchAPI<{ state: "delivered" | "sent" }>(`/api/agents/prompts/${encodeURIComponent(id)}/answer`, {
     method: "POST", body: JSON.stringify(answer),
   });
@@ -1297,7 +1298,8 @@ export type AgentMessage = {
   seen_at?: number | null;
 };
 /** Send the person's message to a running agent session on this device. */
-export function sendAgentMessage(sessionId: string, text: string) {
+export function sendAgentMessage(sessionId: string, text: string, fingerprint?: string) {
+  if (fingerprint) return remoteAgentAction<{ message: AgentMessage }>(fingerprint, sessionId, "message", { text });
   return fetchAPI<{ message: AgentMessage }>(`/api/agents/${encodeURIComponent(sessionId)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
 }
 export function getAgentMessages(sessionId: string) {
@@ -1320,7 +1322,18 @@ export type ConversationPart = {
   messages: AgentMessage[]; transcript: boolean;
   /** Over the live link: how many of the oldest messages were left out to fit a frame (ADR 0251). */
   messages_left_out?: number;
+  remote_actions?: ConversationEntry[];
 };
+
+function remoteAgentAction<T>(fingerprint: string, agent: string, action: "answer" | "message" | "stop", body: object) {
+  return fetchAPI<T>(`/api/agents/remote/${encodeURIComponent(fingerprint)}/${encodeURIComponent(agent)}/actions/${action}`, {
+    method: "POST", body: JSON.stringify(body),
+  });
+}
+
+export function stopRemoteAgent(fingerprint: string, agent: string, run: string) {
+  return remoteAgentAction<{ stopped: boolean }>(fingerprint, agent, "stop", { run });
+}
 /** A running session's conversation: its end, an earlier part (`before`), or what was written since `after`. */
 export function getConversation(sessionId: string, at: { after?: number; before?: number } = {}) {
   const qs = new URLSearchParams();
@@ -1342,6 +1355,7 @@ export type LiveOther = { name: string | null; client: string | null; device: st
  * last report carried them, while the Agents page watches. None while it is offline or before its first report. */
 export type LiveDevice = {
   fingerprint: string; name: string; online: boolean; since: number | null; seen_at: number | null;
+  answer_workspaces?: string[];
   /** When its report came; null until one has. */
   report_at: number | null; agents: LiveAgent[];
   counts: { needs_answer: number; waiting: number; working: number; idle: number };

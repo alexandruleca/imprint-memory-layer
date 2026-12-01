@@ -51,6 +51,7 @@ ANSWER_CHARS = 2000
 TAIL_BYTES = 512 * 1024     # how far back the transcript is read for the tool call that asks
 SUBAGENT_RECENT = 120.0     # a subagent transcript written this recently may hold the call
 ORPHAN_SECONDS = 60.0       # an answer or taken answer without its prompt is removed after this
+REMOTE_ANSWER_SECONDS = 24 * 60 * 60
 _ID = re.compile(r'[a-f0-9]{16}')
 DENIED = 'The person declined this from Imprint\'s dashboard.'
 CLOSED = 'This prompt was answered in the terminal or has ended'
@@ -345,9 +346,10 @@ def pending(data_dir, now: float | None = None, alive=None) -> list[dict]:
         return []
     for path in paths:
         stem, _, suffix = path.name.partition('.')
-        if suffix in ('answer.json', 'taken.json', 'answered.json') and _ID.fullmatch(stem):
+        if suffix in ('answer.json', 'taken.json', 'answered.json', 'remote.json') and _ID.fullmatch(stem):
             try:
-                orphan = not path.with_name(f'{stem}.json').exists() and path.stat().st_mtime < now - ORPHAN_SECONDS
+                age = REMOTE_ANSWER_SECONDS if suffix == 'remote.json' else ORPHAN_SECONDS
+                orphan = not path.with_name(f'{stem}.json').exists() and path.stat().st_mtime < now - age
             except OSError:
                 orphan = False
             if orphan:
@@ -363,8 +365,13 @@ def pending(data_dir, now: float | None = None, alive=None) -> list[dict]:
             for stale in (path, *_answer_paths(path)):
                 _unlink(stale)
             continue
-        if any(p.exists() for p in _answer_paths(path)):
+        for answer_path in _answer_paths(path):
+            given = _read(answer_path)
+            if given is None:
+                continue
             record['answered'] = True
+            record['answered_from'] = given.get('remote_device')
+            break
         found.append(record)
     return sorted(found, key=lambda r: r.get('created_at') or 0)
 
@@ -418,17 +425,42 @@ def take(path: Path, record: dict) -> dict | None:
         os.rename(answer_path, taken)
     except OSError:
         return None
+    if given.get('remote_device'):
+        kept.update(remote_device=given['remote_device'], remote_agent=given['remote_agent'])
     return kept
 
 
-def _mark_answered(path: Path, record: dict) -> None:
+def _mark_answered(path: Path, record: dict, answer: dict | None = None) -> None:
     """Leave word that this prompt was answered from the dashboard: a later
     answer is told so, and prompts for identical calls see it (``_shared``)."""
-    _write(path.with_name(f"{record['id']}.answered.json"),
-           {k: record.get(k) for k in ('session', 'tool', 'digest', 'created_at')} | {'answered_at': time.time()})
+    marker = {k: record.get(k) for k in ('session', 'tool', 'digest', 'created_at')} | {'answered_at': time.time()}
+    if answer and answer.get('remote_device'):
+        marker.update(remote_device=answer['remote_device'], remote_agent=answer['remote_agent'],
+                      decision=answer['decision'])
+    _write(path.with_name(f"{record['id']}.answered.json"), marker)
+    if marker.get('remote_device') and not record.get('hosted'):
+        try:
+            _write(path.with_name(f"{record['id']}.remote.json"), marker)
+        except OSError as error:
+            print(f'Imprint could not keep the remote prompt answer in the trail: {error}', file=sys.stderr)
 
 
-def answer(data_dir, prompt_id: str, given, now: float | None = None, settle: float = 3.0) -> dict:
+def remote_answers(data_dir, agent_id: str) -> list[dict]:
+    """Recent remote answers taken by this agent, separate from transcript offsets."""
+    cutoff = time.time() - REMOTE_ANSWER_SECONDS
+    entries = []
+    for path in folder(data_dir).glob('*.remote.json'):
+        marker = _read(path)
+        if (marker and marker.get('remote_device') and marker.get('remote_agent') == agent_id
+                and marker['answered_at'] >= cutoff):
+            entries.append({'id': path.name, 'kind': 'permission', 'at': marker['answered_at'],
+                            'text': f"Answered from {marker['remote_device']}",
+                            'detail': f"{marker['tool'][:120]} · {marker['decision']}"})
+    return sorted(entries, key=lambda entry: entry['at'])[-50:]
+
+
+def answer(data_dir, prompt_id: str, given, now: float | None = None, settle: float = 3.0, *,
+           remote_device: str | None = None, remote_agent: str | None = None) -> dict:
     """Write the dashboard's answer for the hook. ``{"state": "delivered"}``
     once the hook took it within ``settle`` seconds, else ``"sent"``: it is
     waiting for the hook's next look. LookupError when the prompt was settled
@@ -450,6 +482,8 @@ def answer(data_dir, prompt_id: str, given, now: float | None = None, settle: fl
     if taken.exists() or answered.exists():
         raise LookupError(ALREADY)
     kept = check_answer(record, given)
+    if remote_device:
+        kept.update(remote_device=remote_device, remote_agent=remote_agent)
     token = secrets.token_hex(8)
     try:
         _write(answer_path, {**kept, 'at': now, 'token': token}, exclusive=True)
@@ -671,7 +705,7 @@ def wait(payload: dict, data_dir, wait_seconds: float = WAIT_SECONDS, poll: floa
             kept = take(path, record)
             if kept is not None:
                 # Its call's result is coming: prompts for identical calls must not take it as theirs.
-                _mark_answered(path, record)
+                _mark_answered(path, record, kept)
                 return output(payload, kept)
             if settlement.settled():
                 return None
@@ -920,6 +954,8 @@ def cursor_wait(payload: dict, data_dir, wait_seconds: float = CURSOR_WAIT_SECON
         while time.monotonic() < deadline:
             kept = take(path, record)
             if kept is not None:
+                if kept.get('remote_device'):
+                    _mark_answered(path, record, kept)
                 return cursor_output(kept)
             if parent is not None and os.getppid() != parent:
                 return None  # Cursor ended
@@ -1134,13 +1170,13 @@ def hold(data_dir, record: dict) -> Path:
     return path
 
 
-def release(data_dir, record: dict, answered: bool = False) -> None:
+def release(data_dir, record: dict, answered: bool = False, *, answer: dict | None = None) -> None:
     """A hosted request is over: its record and any answer it did not take
     go; a taken answer stays for the API to see. ``answered`` leaves word
     that the dashboard answered it, so a later answer is told so."""
     path = folder(data_dir) / f"{record['id']}.json"
     if answered:
-        _mark_answered(path, record)
+        _mark_answered(path, record, answer)
     for stale in (path, _answer_paths(path)[0]):
         _unlink(stale)
 
