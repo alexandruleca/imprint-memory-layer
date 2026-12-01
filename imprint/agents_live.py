@@ -684,8 +684,7 @@ def live(now: float | None = None, *, tokens: bool = True) -> dict:
 # ── Paired devices' agents (ADR 0251) ─────────────────────────────
 
 _ROLE_NAMES = frozenset(_ROLES.values())
-
-
+_STATE_ORDER = ('needs_answer', 'waiting', 'working', 'idle')
 REPORT_FRESH = 30.0  # seconds a linked device's last push shows its agents; it pushes every 3 while watched
 
 
@@ -727,8 +726,6 @@ def with_devices(report: dict, peers: list[dict] | None = None, now: float | Non
     return {**report, 'others': others, 'devices': devices,
             'counts': {**report.get('counts', {}), 'others': len(others) + remote}}
 
-
-_STATE_ORDER = ('needs_answer', 'waiting', 'working', 'idle')
 
 
 def _number(value) -> float | None:
