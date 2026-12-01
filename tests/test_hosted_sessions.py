@@ -61,6 +61,12 @@ class HostedCase(unittest.TestCase):
 
     def _stop_everything(self):
         sessions.stop_all('the test ended')
+        # Sessions a test took out of the registry are not stopped there: wait for
+        # every session's threads, or one still writing History when agent_activity
+        # closes its shared connection crashes the interpreter.
+        for thread in threading.enumerate():
+            if thread.name.startswith(('hosted-', 'acp-reader')) and thread.name != 'hosted-idle':
+                thread.join(10)
         for pid in self.helper_pids():
             try:
                 os.kill(pid, 9)
@@ -90,6 +96,8 @@ class HostedCase(unittest.TestCase):
         return session.record.since(0)[0]
 
     def wait_state(self, session, state, timeout=15.0):
+        if state == 'ended':  # the state says ended before its end is recorded
+            return wait_until(session.finished.is_set, timeout, 'its end to be recorded')
         return wait_until(lambda: session.view()['state'] == state, timeout, f'state {state}')
 
 
@@ -511,7 +519,8 @@ class LiveHistoryIdleTests(HostedCase):
                 sessions._idle_started = False
             sessions._ensure_idle_watcher()
             session.active_at = time.time() - 1
-            wait_until(lambda: session.outcome == 'idle', 5, 'the idle watcher to close the session')
+            wait_until(lambda: session.outcome == 'idle' and session.finished.is_set(), 5,
+                       'the idle watcher to close the session')
         wait_until(lambda: not any(processes.is_alive(pid) for pid in pids), 5, 'every process of the session to end')
         self.assertEqual(session.view()['state'], 'ended')
         # Reopen: a new process, session/load with Cursor's ACP id; prior entries stay in the panel;
@@ -552,7 +561,7 @@ class LiveHistoryIdleTests(HostedCase):
         with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}):
             hosted.reopen(sid)
             failed = hosted.get(sid)
-            wait_until(lambda: failed.state == 'ended', 5, 'the failed reopen to end')
+            wait_until(failed.finished.is_set, 5, 'the failed reopen to end')
         meta = json.loads((self.data / 'hosted' / f'{sid}.json').read_text(encoding='utf-8'))
         self.assertEqual(meta.get('acp_session'), acp_id)
         sessions._sessions.pop(sid, None)
