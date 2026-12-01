@@ -212,10 +212,13 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
     """Reviewed Tasks Deploy or the Shepherd may not merge, waiting for the
     person to merge them, with the link Imprint wrote (ADR 0270): from the
     Task's kept comments, a refusal note with no "Deployed" note after it.
-    A Done Task waits here though its comments do not (ADR 0265)."""
-    from .dispatch import deploy
+    A Done Task waits here though its comments do not (ADR 0265). The pull
+    request Deploy opened for it waits here too, and so does one closed
+    unmerged, or a stacked Task's commits that conflict with the base (ADR 0287)."""
+    from .dispatch import deploy, pr_landing
     refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE, deploy.BASE_GONE,
-                deploy.FAILED)  # ADR 0274: a failed deploy, a Task's branch as base
+                deploy.FAILED,  # ADR 0274: a failed deploy, a Task's branch as base
+                *pr_landing.MARKERS)
     # A passed review's note waits too, when no device's Deploy or Shepherd would merge it.
     passed = () if _merged_somewhere(workspace) else (PASSED_NOTE,)
     found = []
@@ -233,6 +236,10 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
             continue
         if PASSED_NOTE in note['text']:
             reason = f"{note['text']} No device's Deploy or Shepherd merges it: merge it yourself."
+        elif pr_landing.WAITS in note['text']:
+            reason = 'Reviewed and ready to merge: ' + note['text']
+        elif note['text'].startswith('Imprint'):
+            reason = 'Reviewed and ready to merge, but ' + note['text']
         else:
             reason = 'Reviewed and ready to merge, but Imprint ' + note['text'].replace('The Dispatcher on this device ', '', 1)
         row = _row('merge', f"merge:{state['id']}:{note['id']}", state['id'], state['title'], _short(reason),
