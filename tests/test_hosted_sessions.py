@@ -589,6 +589,32 @@ class LiveHistoryIdleTests(HostedCase):
         hosted.stop(sid)
 
 
+class SharedConnectionTests(HostedCase):
+    ROUNDS = 12
+
+    def test_closing_agent_activity_as_its_reader_thread_ends_a_session_neither_crashes_nor_loses_its_end(self):
+        # A start that fails is ended by the session's own thread, which writes
+        # History's rows through agent_activity's shared connection after the
+        # state reads ended. Closing the connection then once crashed the
+        # interpreter (T-shabc): close() now waits for the call under way, and
+        # the next write opens the connection again.
+        ended = []
+        with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}):
+            for _ in range(self.ROUNDS):
+                session = self.start()
+                wait_until(lambda: session.view()['state'] == 'ended', 15, 'the failed start to end')
+                agent_activity.close()   # at once, while its thread may still be writing History
+                ended.append(session.id)
+        for thread in threading.enumerate():
+            if thread.name.startswith(('hosted-', 'acp-reader')) and thread.name != 'hosted-idle':
+                thread.join(slack(10))
+        with agent_activity.connection() as conn:
+            rows = dict(conn.execute(f"SELECT id, ended_at FROM agent_sessions WHERE id IN ({','.join('?' * len(ended))})",
+                                     ended).fetchall())
+        self.assertEqual(set(rows), set(ended), 'a session has no History row')
+        self.assertEqual([sid for sid in ended if rows[sid] is None], [], 'a session was not marked ended in History')
+
+
 class RecordTests(unittest.TestCase):
     def test_a_reply_is_redacted_whenever_it_is_read_and_tool_results_show_their_output(self):
         kept = record.Record()

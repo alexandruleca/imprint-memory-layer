@@ -856,7 +856,8 @@ class HistoryTests(LiveCase):
             self.assertEqual(self.page()[sid]['conversation']['source'], 'conversation/ab12cd34')
 
     def saved(self, sid):
-        return aa._connect().execute('SELECT transcript, totals_at FROM agent_sessions WHERE id = ?', (sid,)).fetchone()
+        with aa.connection() as conn:
+            return conn.execute('SELECT transcript, totals_at FROM agent_sessions WHERE id = ?', (sid,)).fetchone()
 
     def test_a_finished_cursor_session_takes_no_record_from_after_its_end_when_history_opens_before_live(self):
         # The review's case (T-4mwga): A ran from 300 s to 200 s ago without a record; B began 100 s ago with its own.
