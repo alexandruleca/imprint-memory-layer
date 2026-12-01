@@ -109,7 +109,7 @@ class ReviewOutcomeTests(LoopCase):
 
 class DecidedReviewThenMovedTests(LoopCase):
     """A review that decided during the run still finishes as returned or
-    passed when the Task has moved on before the run is recorded (ADR 0303)."""
+    passed when the Task has moved on before the run is recorded (ADR 0304)."""
 
     def _after_decision(self, verdict: str, then) -> dict:
         dispatched.run(self.task)
@@ -226,7 +226,7 @@ class DecidedReviewThenMovedTests(LoopCase):
 
     def test_a_periodic_claim_loss_after_a_pass_still_records_passed(self):
         # The watcher sees LOST while the hanger is still alive; finish must
-        # prefer the run's own Done move over that lost= stop (ADR 0303).
+        # prefer the run's own Done move over that lost= stop (ADR 0304).
         other = tasks.agent('conversation:other', client='codex', name='other')
         dispatched.run(self.task)
         marker = Path(str(self.record) + '.decided')
@@ -246,7 +246,7 @@ class DecidedReviewThenMovedTests(LoopCase):
             tasks.move(self.task, 'ready', actor=tasks.USER)
             tasks.claim(self.task, actor=other)
             # step() sees LOST, stops the client and finishes in one call; lost=
-            # must still yield passed (ADR 0303).
+            # must still yield passed (ADR 0304).
             while ended is None and time.monotonic() < deadline + 30:
                 ended = session.step()
                 time.sleep(0.05)
@@ -263,7 +263,7 @@ class DecidedReviewThenMovedTests(LoopCase):
 
     def test_a_claim_during_the_return_note_is_left_alone(self):
         # Snapshot-then-release without expected_session used to drop a claim
-        # taken while the returned note was written (ADR 0303).
+        # taken while the returned note was written (ADR 0304).
         other = tasks.agent('conversation:other', client='codex', name='other')
         dispatched.run(self.task)
         marker = Path(str(self.record) + '.decided')
@@ -301,7 +301,7 @@ class DecidedReviewThenMovedTests(LoopCase):
 
     def test_a_late_return_at_the_round_limit_leaves_an_active_holder(self):
         # The structured return still counts; the person hand-off must not
-        # fire while another session already holds the Task (ADR 0303).
+        # fire while another session already holds the Task (ADR 0304).
         self.enterContext(patch.dict(os.environ, {'IMPRINT_DISPATCH_REVIEW_ROUNDS': '1'}))
         other = tasks.agent('conversation:other', client='codex', name='other')
         dispatched.run(self.task)
@@ -328,7 +328,7 @@ class DecidedReviewThenMovedTests(LoopCase):
 
     def test_a_periodic_claim_end_after_a_return_still_records_returned(self):
         # The watcher sees ENDED (person moved to Done) while the hanger is
-        # still alive; finish must prefer the run's own Ready move (ADR 0303).
+        # still alive; finish must prefer the run's own Ready move (ADR 0304).
         dispatched.run(self.task)
         marker = Path(str(self.record) + '.decided')
         with patch.dict(os.environ, {'FAKE_REVIEW': 'return-then-hang'}), \
@@ -363,7 +363,7 @@ class DecidedReviewThenMovedTests(LoopCase):
     def test_a_claim_during_round_limit_assign_is_left_alone(self):
         # Ready/no-holder must be checked in the same write as assign, or a
         # claim between the guard's read and the assignment still hands the
-        # Task to the person (ADR 0303).
+        # Task to the person (ADR 0304).
         self.enterContext(patch.dict(os.environ, {'IMPRINT_DISPATCH_REVIEW_ROUNDS': '1'}))
         other = tasks.agent('conversation:other', client='codex', name='other')
         dispatched.run(self.task)
@@ -402,7 +402,7 @@ class DecidedReviewThenMovedTests(LoopCase):
     def test_a_timeout_after_a_return_still_records_returned(self):
         # Reviewer returns and hangs; person moves to Done; the time limit
         # fires before the next claim check (stopped=False). finish must
-        # prefer the run's own Ready move over that timeout (ADR 0303).
+        # prefer the run's own Ready move over that timeout (ADR 0304).
         dispatched.run(self.task)
         marker = Path(str(self.record) + '.decided')
         with patch.dict(os.environ, {'FAKE_REVIEW': 'return-then-hang'}), \
@@ -436,7 +436,7 @@ class DecidedReviewThenMovedTests(LoopCase):
         self.assertNotIn('user', state['assignees'])
 
     def test_a_timeout_without_a_decision_is_still_failed(self):
-        # Undecided reviews keep the timeout failure path (ADR 0303).
+        # Undecided reviews keep the timeout failure path (ADR 0304).
         dispatched.run(self.task)
         marker = Path(str(self.record) + '.decided')
         with patch.dict(os.environ, {'FAKE_REVIEW': 'nothing-then-hang'}), \
@@ -463,7 +463,7 @@ class DecidedReviewThenMovedTests(LoopCase):
         # At the round limit, return → person Done → person Ready before
         # finish: the structured return still counts, but Ready now comes
         # from the person's move, not the reviewer's, so the hand-off must
-        # not fire (ADR 0303).
+        # not fire (ADR 0304).
         self.enterContext(patch.dict(os.environ, {'IMPRINT_DISPATCH_REVIEW_ROUNDS': '1'}))
         dispatched.run(self.task)
         marker = Path(str(self.record) + '.decided')
@@ -491,7 +491,7 @@ class DecidedReviewThenMovedTests(LoopCase):
 
     def test_a_repeated_ready_move_at_the_round_limit_still_assigns_the_person(self):
         # Review→Ready then Ready→Ready: status_at stays on the first placement,
-        # so matching the latest Ready event wrongly skips the hand-off (ADR 0303).
+        # so matching the latest Ready event wrongly skips the hand-off (ADR 0304).
         self.enterContext(patch.dict(os.environ, {'IMPRINT_DISPATCH_REVIEW_ROUNDS': '1'}))
         dispatched.run(self.task)
         marker = Path(str(self.record) + '.decided')
@@ -517,7 +517,7 @@ class DecidedReviewThenMovedTests(LoopCase):
     def test_a_shutdown_after_a_return_still_records_stopped(self):
         # Dispatcher.stop calls Session.stop without store stop_reason; that
         # explicit stop must stay stopped even when the reviewer already
-        # returned and still holds the claim (ADR 0303).
+        # returned and still holds the claim (ADR 0304).
         dispatched.run(self.task)
         marker = Path(str(self.record) + '.decided')
         with patch.dict(os.environ, {'FAKE_REVIEW': 'return-then-hang'}):

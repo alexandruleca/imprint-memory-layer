@@ -1,5 +1,5 @@
 ---
-title: ADR 0303 — A review run that returned or passed finishes even when the Task moved on
+title: ADR 0304 — A review run that returned or passed finishes even when the Task moved on
 description: A Dispatched review whose session moved the Task to Ready or Done during the run is recorded as returned or passed and writes the matching end-of-run note, even when another session has claimed or moved the Task before the run is recorded, so a fast claim after a return cannot turn a decided review into a failure or skip the round count.
 ---
 

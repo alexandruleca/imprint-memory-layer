@@ -166,10 +166,10 @@ FAKE_CLAUDE = textwrap.dedent('''\
             tasks.comment(task, 'done.txt is empty: write the word done in it', to=['holder'], actor=me)
             tasks.move(task, 'ready', actor=me)
             if verdict == 'return-twice':
-                # Same-status Ready move: status_at stays on the first placement (ADR 0303).
+                # Same-status Ready move: status_at stays on the first placement (ADR 0304).
                 tasks.move(task, 'ready', actor=me)
         if hang:
-            # Stays up so another session or the person can move the Task on before the run is recorded (ADR 0303).
+            # Stays up so another session or the person can move the Task on before the run is recorded (ADR 0304).
             open(os.environ['FAKE_RECORD'] + '.decided', 'w').write(verdict)
             time.sleep(600)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Reviewed: ' + verdict}}))

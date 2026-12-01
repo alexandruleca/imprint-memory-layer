@@ -831,7 +831,7 @@ def after_review(run: dict, outcome: str) -> None:
     A late-recorded return still writes its round note and counts; the
     automatic hand-off is skipped when another session already holds the
     Task, it has left Ready, or the return being recorded is no longer the
-    operative Board move that put it there (ADR 0303). Ready, no live
+    operative Board move that put it there (ADR 0304). Ready, no live
     holder, and that operative Ready placement are checked in the same
     write as the assignment, so a claim or a Done-then-Ready cycle between
     the count and the assign cannot still hand the Task over."""
@@ -844,7 +844,7 @@ def after_review(run: dict, outcome: str) -> None:
 
     # The Ready placement that put the Task in Ready (status_at): a later
     # Done→Ready updates it, and a same-status Ready move does not, so match
-    # that event — not this run's latest Ready move (ADR 0303).
+    # that event — not this run's latest Ready move (ADR 0304).
     from . import claimcheck
     from .dispatched import session_of
     history = tasks.history(run['task'], workspace=run['workspace'])

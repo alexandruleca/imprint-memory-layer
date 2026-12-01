@@ -239,7 +239,7 @@ def assign(task: str, *, add=(), remove=(), actor: dict | None = None, workspace
     """Change assignees. ``check(conn, uid, state)`` runs in the same write
     as the assignment and may refuse it (for example the review-round
     hand-off that must see Ready, no holder, and the return still being
-    the operative Ready placement, ADR 0303)."""
+    the operative Ready placement, ADR 0304)."""
     data = {'add': _assignees(add), 'remove': _assignees(remove)}
     if not data['add'] and not data['remove']:
         raise ValueError('Name assignees to add or remove')
