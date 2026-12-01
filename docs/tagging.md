@@ -60,6 +60,8 @@ Every provider, local or remote, receives the classification prompt with its sec
 
 ## LLM Tagger Providers
 
+The default local tagger shares its model with the summarizer through the [local helper runtime](local-models.md).
+
 Set `IMPRINT_LLM_TAGS=1` and pick a provider:
 
 | Provider | `IMPRINT_LLM_TAGGER_PROVIDER` | Default model | API key env var | Notes |

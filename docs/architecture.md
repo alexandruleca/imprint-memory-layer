@@ -148,6 +148,8 @@ sequenceDiagram
 
 ## Concurrency: Auto-Spawned Local Server
 
+[`vectorstore.py`](../imprint/vectorstore.py) configures int8 scalar quantization, on-disk payloads and payload indexes for fields including `project`, `type`, `source` and the structured tags.
+
 Every Imprint process — MCP servers, hooks, CLI commands and the dashboard — uses one **auto-spawned local Qdrant server** on `127.0.0.1:6333`, started by the first process that needs it. Embedded mode would admit one process at a time; the reasoning, rejected alternatives and the conditions for revisiting it are in [ADR 0063](adr/0063-auto-spawned-local-qdrant-server.md).
 
 ```mermaid
@@ -216,7 +218,14 @@ Heavy commands — those that index or rewrite memories, such as ingest, refresh
 
 See [queue.md](queue.md) for endpoint reference, SQLite schema, and verification steps.
 
+## Persistent storage
+
+The gitignored `data/` directory holds `qdrant_storage/`, the downloaded daemon in `qdrant-bin/`, the `imprint_graph*.sqlite3` and `tasks*.sqlite3` databases, and the active workspace in `workspace.json`.
+See [workspace storage](workspaces.md#workspaces) for workspace-specific names.
+
 ## Lifecycle Commands
+
+The shared client command table is in [`cmd/dispatch.go`](../cmd/dispatch.go).
 
 ```bash
 imprint status            # is the system enabled? server pid? memory count?
