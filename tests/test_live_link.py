@@ -5,6 +5,7 @@ links exist, and two device processes, each with its own data directory
 and pair, over one relay this test runs."""
 import asyncio
 import contextlib
+import importlib
 import json
 import os
 import socket
@@ -477,9 +478,11 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         """/api/agents/live (T-gcx0k): each request asks the linked devices to
         push for WATCH_LEASE seconds; their agents show under ``devices``, and
         the pushes stop once the requests do."""
-        from fastapi.testclient import TestClient
         from imprint import agents_live
-        from imprint.api import app
+        # Slow imports, off the loop the links run on.
+        api_module, client_module = await asyncio.to_thread(
+            lambda: tuple(map(importlib.import_module, ('imprint.api', 'fastapi.testclient'))))
+        app, TestClient = api_module.app, client_module.TestClient
         relay = DroppingRelay()
         server = await serve(relay.handler, '127.0.0.1', 0)
         self.addAsyncCleanup(server.wait_closed)
@@ -523,7 +526,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(d['fingerprint'], d['name'], d['online']) for d in first['devices']],
                          [(B, socket.gethostname(), True)])
         seen = first
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + slack(10)
         while not seen['devices'][0]['agents'] and time.monotonic() < deadline:
             await asyncio.sleep(0.1)
             seen = await poll()
@@ -535,7 +538,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen['counts']['others'], 2)
         # The page closes: within the lease the other device stops pushing, and its agents leave.
         self.assertTrue(await until(lambda: not other.watched, 5))
-        self.assertIsNone(live_link.peers()[0]['report'])
+        self.assertTrue(await until(lambda: live_link.peers()[0]['report'] is None))  # once the stop is answered
         self.assertTrue(live_link.peers()[0]['online'])  # the link itself stays
 
     @staticmethod
