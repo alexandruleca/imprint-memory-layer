@@ -8,9 +8,9 @@ import unittest
 from contextlib import redirect_stderr
 from unittest.mock import patch
 
-from imprint import tasks, tasks_tool
+from imprint import needs_you, tasks, tasks_tool
 from imprint.tasks.actors import SYSTEM
-from imprint.dispatch import dispatched, guards, loop, status, store
+from imprint.dispatch import dispatched, git, guards, loop, status, store, worktrees
 
 from test_dispatch_loop import LoopCase
 
@@ -85,6 +85,13 @@ class FailuresInARowTests(LoopCase):
         _ended('T-c', 'failed', started=now + 3)
         self.assertEqual(guards.failures_in_a_row(), 2)
 
+    def test_failed_starts_count_once_per_task_even_when_interleaved(self):
+        status.switch('default', True)
+        now = time.time()
+        for offset, task in enumerate(('T-a', 'T-b', 'T-a', 'T-a'), start=1):
+            _ended(task, 'failed', started=now + offset, pid=None)
+        self.assertEqual(guards.failures_in_a_row(), 2)
+
 
 
 class FailedStartTests(LoopCase):
@@ -105,14 +112,72 @@ class FailedStartTests(LoopCase):
         self.assertEqual([r['outcome'] for r in store.recent(10)], ['failed'])
         self.assertIn('could not start: the skill is unreadable', store.recent(1)[0]['detail'])
 
-    def test_failed_starts_switch_it_off_at_the_limit_and_hand_no_task_to_the_person(self):
+    def test_a_different_reason_starts_a_new_streak_for_the_task(self):
+        errors = [RuntimeError(reason) for reason in ('reason A', 'reason B', 'reason B')]
+        with patch.object(dispatched, 'instructions', side_effect=errors), redirect_stderr(io.StringIO()):
+            self.dispatcher.dispatch()
+            self.dispatcher.dispatch()
+            self.assertNotIn('user', tasks.get(self.task)['assignees'])
+            self.dispatcher.dispatch()
+        self.assertIn('user', tasks.get(self.task)['assignees'])
+        self.assertEqual(guards.failures_in_a_row(), 1)
+
+    def test_failed_starts_on_three_tasks_switch_every_role_off(self):
+        status.set_roles('default', {'work', 'review', 'refine', 'deploy', 'shepherd'})
         with redirect_stderr(io.StringIO()):
-            for _ in range(5):
+            for attempt in range(3):
                 self.dispatcher.dispatch()
-        self.assertEqual(len(store.recent(10)), 3)  # it switched itself off after the third
-        self.assertFalse(store.switched_on('default'))
+                if attempt < 2:
+                    # Offer a different Task on the next pass.
+                    tasks.move(store.recent(1)[0]['task'], 'backlog')
+            self.dispatcher.dispatch()
+        self.assertEqual(len({r['task'] for r in store.recent(10)}), 3)
+        self.assertEqual(len(store.recent(10)), 3)
+        self.assertEqual(store.roles('default'), set())
         self.assertFalse(any('user' in s['assignees'] for s in tasks.listing(workspace='default')))
-        self.assertTrue(any('switched itself off' in c['text'] for c in tasks.user_inbox()))
+        self.assertEqual(sum('switched itself off' in c['text'] for c in tasks.user_inbox()), 1)
+
+
+class RepeatedPreparationFailureTests(LoopCase):
+    def test_one_failed_preparation_parks_the_task_and_leaves_every_role_on(self):
+        branch = worktrees.branch_name(self.task, tasks.get(self.task)['title'])
+        failing = patch.object(worktrees, 'prepare',
+                               side_effect=git.GitError(f'Could not prepare worktree for {branch}'))
+        failing.start()
+        self.addCleanup(failing.stop)
+        roles = {'work', 'review', 'refine', 'deploy', 'shepherd'}
+        status.set_roles('default', roles)
+        with redirect_stderr(io.StringIO()):
+            self.assertIsNone(self.dispatcher.dispatch())
+            self.assertNotIn('user', tasks.get(self.task)['assignees'])
+            self.assertIsNone(self.dispatcher.dispatch())
+            self.assertIn('user', tasks.get(self.task)['assignees'])
+            for _ in range(2):
+                self.assertIsNone(self.dispatcher.dispatch())
+        self.assertEqual(store.roles('default'), roles)
+        runs = store.runs_of(self.task)
+        self.assertEqual([(r['outcome'], r['pid']) for r in runs], [('failed', None)] * 2)
+        self.assertEqual(guards.failures_in_a_row(), 1)
+        notices = [c['text'] for c in tasks.user_inbox() if 'Two Dispatched starts' in c['text']]
+        self.assertEqual(len(notices), 1)
+        self.assertIn(branch, notices[0])
+        self.assertIn('worktree', notices[0])
+        self.assertTrue(any(row['kind'] == 'assigned' and row['task'] == self.task
+                            for row in needs_you._task_rows('default')))
+
+        for hand_back in (lambda: tasks.assign(self.task, remove=['user']),
+                          lambda: tasks.ready_for_pickup(self.task)):
+            hand_back()
+            with redirect_stderr(io.StringIO()):
+                self.assertIsNone(self.dispatcher.dispatch())
+                self.assertNotIn('user', tasks.get(self.task)['assignees'])
+                self.assertIsNone(self.dispatcher.dispatch())
+            self.assertIn('user', tasks.get(self.task)['assignees'])
+        tasks.ready_for_pickup(self.task)
+        failing.stop()
+        self.assertEqual(self.dispatcher.dispatch()['task'], self.task)
+        self.settle()
+        self.assertEqual(tasks.get(self.task)['status'], 'review')
 
 
 class TaskFailingTwiceTests(LoopCase):

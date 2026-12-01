@@ -262,9 +262,13 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
         question = agent.get('question') or activity.get('question') or 'It is waiting for your answer.'
         since = agent.get('since') or activity.get('since')
         task = agent.get('task') or {}
+        name = agent.get('name') or agent.get('client') or 'An agent'
+        title = task.get('title') or name
+        if agent.get('hosted'):
+            name = 'Cursor'
+            title = f"Cursor (hosted) in {agent.get('project') or agent.get('directory') or 'a session'}"
         row = _row('answer', f"answer:{agent['id']}:{since or 0}", task.get('id'),
-                   task.get('title') or agent.get('name') or agent.get('client') or 'An agent',
-                   _short(f"{agent.get('name') or agent.get('client') or 'An agent'} asks: {question}"),
+                   title, _short(f"{name} asks: {question}"),
                    since, agent.get('workspace') or workspace, agent.get('project') or task.get('project'))
         if agent.get('prompts'):  # its client's prompt, which the list answers (ADR 0249)
             row['prompt'] = agent['prompts'][0]
@@ -274,8 +278,12 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
         said = (prompt['questions'][0]['question'] if prompt.get('questions')
                 else f"{prompt['tool']}: {prompt.get('description') or prompt.get('preview') or ''}")
         client = 'Cursor' if prompt.get('client') == 'cursor' else 'Claude Code'
-        row = _row('answer', f"prompt:{prompt['id']}", None, f"{client} in {prompt.get('cwd') or 'a session'}",
-                   _short(f'{client} asks: {said}'), prompt.get('created_at'), workspace)
+        if prompt.get('hosted'):  # a session this device hosts, named by its project (ADR 0281)
+            title = f"{client} (hosted) in {prompt.get('project') or prompt.get('cwd') or 'a session'}"
+        else:
+            title = f"{client} in {prompt.get('cwd') or 'a session'}"
+        row = _row('answer', f"prompt:{prompt['id']}", None, title, _short(f'{client} asks: {said}'),
+                   prompt.get('created_at'), workspace, prompt.get('project'))
         row['prompt'] = prompt
         found.append(row)
     return found

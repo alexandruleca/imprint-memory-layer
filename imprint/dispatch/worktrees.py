@@ -65,15 +65,14 @@ def _make_parent(folder: dict, path: str) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
 
 
-def _worktrees(folder: dict) -> dict[str, str]:
-    """The repository's worktrees: path -> checked-out branch ('' when detached)."""
-    found, path = {}, None
-    for line in git.run(folder['path'], 'worktree', 'list', '--porcelain').splitlines():
-        if line.startswith('worktree '):
-            path = line[len('worktree '):]
-            found[path] = ''
-        elif line.startswith('branch ') and path is not None:
-            found[path] = line[len('branch refs/heads/'):]
+def listing(folder: dict) -> dict[str, dict[str, str]]:
+    """Git's worktree records keyed by path, with unquoted paths and reasons."""
+    found = {}
+    output = git.run(folder['path'], 'worktree', 'list', '--porcelain', '-z')
+    for record in output.split('\0\0'):
+        if record:
+            fields = dict(field.partition(' ')[::2] for field in record.split('\0'))
+            found[fields.pop('worktree')] = fields
     return found
 
 
@@ -92,6 +91,39 @@ def _task_branch(folder: dict, task_id: str) -> str | None:
     prefix = branch_prefix(task_id)
     listed = git.run(folder['path'], 'for-each-ref', '--format=%(refname:short)', f'refs/heads/{prefix}*')
     return next((line for line in listed.splitlines() if line.startswith(prefix)), None)
+
+
+def occupied(folder: dict, task_id: str, title: str, *, prior_branch: str | None = None,
+             prune: bool = False, listed: dict | None = None) -> dict | None:
+    """Find a checkout that would prevent prepare from using the Task branch."""
+    if listed is None:
+        listed = listing(folder)
+    prefix = f'refs/heads/{branch_prefix(task_id)}'
+    matching = [(path, fields) for path, fields in listed.items()
+                if fields.get('branch', '').startswith(prefix)]
+    if not matching:
+        return None
+    path = location(folder, task_id)
+    if any(_same(folder, other, path) for other, _ in matching):
+        return None  # prepare will reuse the Dispatcher's own worktree, already on a Task branch
+    branch = _task_branch(folder, task_id) or prior_branch or branch_name(task_id, title)
+    for other, fields in matching:
+        if fields['branch'] != f'refs/heads/{branch}':
+            continue
+        locked = 'locked' in fields
+        if 'prunable' in fields and not locked:
+            try:
+                os.lstat(wsl_native(folder, other))
+            except FileNotFoundError:
+                if prune:
+                    # The non-forced, path-specific Git command also checks the lock.
+                    git.run(folder['path'], 'worktree', 'remove', '--', other)
+                continue
+        lock_reason = fields.get('locked') or None
+        lock = f'locked: {lock_reason}' if lock_reason else 'locked' if locked else 'unlocked'
+        return {'branch': branch, 'path': other, 'locked': locked, 'lock_reason': lock_reason,
+                'reason': f'{branch} is checked out in another worktree at {other} ({lock})'}
+    return None
 
 
 def _merge(where: str, target: str, message: str) -> str | None:
@@ -116,7 +148,8 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
     so it preserves the earlier Task history before integrating ``start``."""
     path = location(folder, task_id)
     base = base or folder.get('branch') or folder['commit']
-    existing = next((branch for listed, branch in _worktrees(folder).items() if _same(folder, listed, path)), None)
+    existing = next((fields.get('branch', '').removeprefix('refs/heads/')
+                     for listed, fields in listing(folder).items() if _same(folder, listed, path)), None)
     branch = existing if existing is not None else _task_branch(folder, task_id)
     if existing is not None and not existing.startswith(branch_prefix(task_id)):
         raise git.GitError(f'{path} is not on the branch of {task_id}')
@@ -180,7 +213,7 @@ def scratch(folder: dict, task_id: str) -> dict:
     made afresh each time; ``remove_scratch`` takes it away. Returns the
     keys ``prepare`` returns, ``branch`` None and ``scratch`` True."""
     path = scratch_location(folder, task_id)
-    if any(_same(folder, listed, path) for listed in _worktrees(folder)):
+    if any(_same(folder, listed, path) for listed in listing(folder)):
         git.run(folder['path'], 'worktree', 'remove', '--force', path)
     elif _exists(folder, path):
         raise FileExistsError(f'{path} exists and is not a worktree of {folder["repository"]}: move it away')
@@ -199,7 +232,7 @@ def scratch(folder: dict, task_id: str) -> dict:
 def remove_scratch(folder: dict, task_id: str) -> bool:
     """Remove a refinement's throwaway copy; False when there was none."""
     path = scratch_location(folder, task_id)
-    if not any(_same(folder, listed, path) for listed in _worktrees(folder)):
+    if not any(_same(folder, listed, path) for listed in listing(folder)):
         return False
     git.run(folder['path'], 'worktree', 'remove', '--force', path)
     return True
@@ -216,7 +249,21 @@ def wsl_native(folder: dict, path: str) -> str:
 def remove(folder: dict, task_id: str) -> bool:
     """Remove the Task's worktree, keeping its branch and commits; False when it had none."""
     path = location(folder, task_id)
-    if not any(_same(folder, listed, path) for listed in _worktrees(folder)):
+    if not any(_same(folder, listed, path) for listed in listing(folder)):
         return False
     git.run(folder['path'], 'worktree', 'remove', '--force', path)
+    return True
+
+
+def remove_recorded(path: str, distro: str | None) -> bool:
+    """Best-effort removal of a run's linked worktree without a project mapping."""
+    where = wsl_native({'distro': distro}, path)
+    try:
+        if not os.path.isabs(where) or not (Path(where) / '.git').is_file():
+            return False
+        git_dir = git.run(where, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+        # Run outside the worktree so Git can remove it on Windows too.
+        git.run(str(Path(where).parent), f'--git-dir={git_dir}', 'worktree', 'remove', '--force', path)
+    except (git.GitError, OSError):
+        return False
     return True

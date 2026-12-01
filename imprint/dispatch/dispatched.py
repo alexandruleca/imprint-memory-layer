@@ -187,6 +187,37 @@ def assumption_lines(state: dict) -> list[str]:
             f"- Assumption: {_line(assumed['answer']['text'])}"]
 
 
+def landability_lines(worktree: dict, handoff: dict | None = None) -> list[str]:
+    """What Imprint already knows about whether the Task branch can land alone:
+    Landing 4's checkpoint flags (not pushed, stacked) and whether the base
+    merge was clean. Each named problem is a finding that sends the Task back."""
+    if worktree.get('scratch'):
+        return []
+    lines = []
+    last = (handoff or {}).get('last_checkpoint') or {}
+    if last.get('pushed') is False:
+        branch = _line(last.get('branch') or worktree.get('branch') or 'the Task branch')
+        lines.append(f'- Landability: not pushed — push {branch} so others and Deploy can see it. '
+                     "An interactive worker's unpushed checkpoint is a finding that sends the Task back.")
+    stacked = last.get('stacked_on') or ()
+    if stacked:
+        named = ', '.join(_line(t) for t in stacked)
+        lines.append(f'- Landability: stacked on {named} — the branch carries another Task\'s commits '
+                     'that are not on the base. That is a finding that sends the Task back.')
+    if worktree.get('merge_pending') and not worktree.get('catch_up'):
+        lines.append('- Landability: base merge unclean — Imprint could not take the base in cleanly '
+                     '(conflicts remain). That is a finding once settled, or return the Task to Ready '
+                     'if the base still needs to be merged.')
+    elif worktree.get('merge_deferred') and not worktree.get('catch_up'):
+        lines.append('- Landability: base merge unclean — uncommitted work deferred merging the base. '
+                     'Return this Task to Ready so a worker can preserve the edits and take in the base.')
+    elif not any(worktree.get(key) for key in ('merge_pending', 'merge_deferred', 'catch_up', 'handoff_pending')):
+        lines.append(f"- Landability: base merge clean — Imprint took {worktree['base']} at "
+                     f"{worktree['base_commit']} into the Task branch without conflict "
+                     '(or it was already there).')
+    return lines
+
+
 def asked_in_run(run: dict, state: dict) -> bool:
     """Whether this run's session ended waiting on a Question it asked (ADR
     0256): it stopped for the person, which is not a failure."""
@@ -194,6 +225,33 @@ def asked_in_run(run: dict, state: dict) -> bool:
     if not asked or asked['at'] < run['started_at']:
         return False
     return (asked.get('by') or {}).get('session') in _our_sessions(run['task'], run['id'], run['workspace'])
+
+
+def linked_blocker_in_run(run: dict, state: dict) -> str | None:
+    """The public id of an open Blocker this run's session linked during the
+    run, or None. Linking a missing Blocker and ending is a stop, not a
+    failure (ADR 0284): only this session's link counts, and only while the
+    Blocker is still open."""
+    open_ids = list(state.get('open_blockers') or [])
+    if not open_ids:
+        return None
+    try:
+        history = tasks.history(run['task'], workspace=run['workspace'])
+    except LookupError:
+        return None
+    ours = _our_sessions(run['task'], run['id'], run['workspace'])
+    from ..tasks.store import _reading, _uid
+    with _reading(run['workspace']) as conn:
+        open_by_uid = {_uid(conn, blocker): blocker for blocker in open_ids}
+    for event in history:
+        if event['recorded_at'] < run['started_at']:
+            continue
+        if event['kind'] != 'linked' or event.get('session') not in ours:
+            continue
+        for uid in event['data'].get('add_blockers') or []:
+            if uid in open_by_uid:
+                return open_by_uid[uid]
+    return None
 
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
@@ -250,6 +308,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         f'- Your claim token: {token}',
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
+        *(landability_lines(worktree, handoff) if role == 'review' else []),
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
         *(['- Your role: shepherd. Follow the "Shepherding" part of the instructions below, and end your last '
            'message with its verdict line.'] if role == 'shepherd' else []),
@@ -469,10 +528,10 @@ def _remove_client_dir(run_id: str) -> None:
     shutil.rmtree(client_dir_path(run_id), ignore_errors=True)  # a file still open on Windows stays: harmless
 
 
-def log_tail(path, limit: int = LOG_TAIL) -> str:
+def log_tail(path, limit: int = LOG_TAIL, *, client: str = '') -> str:
     """The end of a session's log as people read it: the final message the
-    client wrote beside it, else its final result, else its last message,
-    else the raw end of the log."""
+    client wrote beside it, Cursor's final assistant event if it has text,
+    the final result, the last message, or the raw end of the log."""
     try:
         with open(str(path)[:-len('.log')] + '.last' if str(path).endswith('.log') else '', encoding='utf-8',
                   errors='replace') as last:
@@ -486,7 +545,8 @@ def log_tail(path, limit: int = LOG_TAIL) -> str:
             lines = log.read().splitlines()
     except OSError:
         return ''
-    last_text = ''
+    last_text = result = ''
+    prefer_assistant = client == 'cursor'
     for line in reversed(lines):
         try:
             event = json.loads(line)
@@ -494,16 +554,32 @@ def log_tail(path, limit: int = LOG_TAIL) -> str:
             continue
         if not isinstance(event, dict):
             continue
-        if event.get('type') == 'result' and isinstance(event.get('result'), str) and event['result'].strip():
-            return event['result'].strip()[-limit:]
+        if not result and event.get('type') == 'result' and isinstance(event.get('result'), str):
+            result = event['result'].strip()
+        if result and not prefer_assistant:
+            return result[-limit:]
         item = event.get('item') if isinstance(event.get('item'), dict) else {}
         if not last_text and item.get('type') == 'agent_message' and isinstance(item.get('text'), str):
             last_text = item['text'].strip()
-        if not last_text and event.get('type') == 'assistant':
-            content = (event.get('message') or {}).get('content') or []
-            texts = [part.get('text', '') for part in content if isinstance(part, dict) and part.get('type') == 'text']
-            last_text = '\n'.join(t for t in texts if t).strip()
-    return (last_text or '\n'.join(lines).strip())[-limit:]
+        if (prefer_assistant or not last_text) and event.get('type') == 'assistant':
+            message = event.get('message')
+            content = message.get('content') if isinstance(message, dict) else None
+            parts = content if isinstance(content, list) else []
+            texts = [part['text'] for part in parts
+                     if isinstance(part, dict) and part.get('type') == 'text'
+                     and isinstance(part.get('text'), str) and part['text']]
+            text = '\n'.join(texts).strip()
+            if prefer_assistant:
+                # Cursor's result joins all assistant messages. If the final
+                # event has no text, resume the usual result-first fallback.
+                if text:
+                    return text[-limit:]
+                prefer_assistant = False
+                if result:
+                    return result[-limit:]
+            if not last_text:
+                last_text = text
+    return (result or last_text or '\n'.join(lines).strip())[-limit:]
 
 
 GONE = 'the Task was deleted'
@@ -616,6 +692,17 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             guards.fetch_work(state['id'], folder, workspace, prior)
             if git.has_commit(folder['path'], prior['commit']):
                 prior_branch, prior_tip = prior['branch'], prior['commit']
+    if role not in READ_ONLY_ROLES:
+        occupied = worktrees.occupied(folder, state['id'], state['title'], prior_branch=prior_branch, prune=True)
+        if occupied:
+            marker = 'The Dispatcher passed over this Task because its branch is checked out in another worktree.'
+            if not any(event['kind'] == 'comment' and event['actor'] == 'system'
+                       and event['data'].get('text', '').startswith(marker)
+                       for event in tasks.history(state['id'], workspace=workspace)):
+                tasks.comment(state['id'], f"{marker} {occupied['reason']}. "
+                              "It can try again once the branch is free.",
+                              to=['user'], actor=SYSTEM, workspace=workspace)
+            raise LookupError(occupied['reason'])
     run_id = uuid.uuid4().hex[:12]
     conversation = str(uuid.uuid4())
     last_message = str(last_message_path(run_id))
@@ -811,6 +898,9 @@ class Session:
         if verdict == claimcheck.RELEASED:
             if _released_at_persons_word(self.run):
                 return "released its claim at the person's word and was stopped", True
+            blocker = linked_blocker_in_run(self.run, state)
+            if blocker:
+                return f'linked {blocker} as a Blocker and was stopped', True
             return 'released its claim without finishing and was stopped', False
         if verdict == claimcheck.ENDED:
             return f'was stopped: {who}', True
@@ -887,7 +977,7 @@ def _refinement_ended(run: dict, state: dict, label: str, exit_code: int | None)
     ours = _our_sessions(task, run['id'], workspace)
     commented = any(e['kind'] == 'comment' and e['session'] in ours and e['recorded_at'] >= run['started_at']
                     for e in tasks.history(task, workspace=workspace))
-    tail = log_tail(store.log_path(run['id']))
+    tail = log_tail(store.log_path(run['id']), client=run['client'])
     verdict = tail.splitlines()[-1].strip() if tail else ''
     asked = asked_in_run(run, state)
     marked, left = refinement.finish(task, ours, workspace=workspace, started_at=run['started_at'],
@@ -1060,13 +1150,16 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             stopped, reason = True, "released its claim at the person's word"
         elif not stopped and not reason and run['role'] == 'work' and asked_in_run(run, state):
             stopped, reason = True, 'asked the person a Question, and its Task waits for the answer'
+        elif not stopped and not reason and run['role'] == 'work' and (
+                blocker := linked_blocker_in_run(run, state)):
+            stopped, reason = True, f'linked {blocker} as a Blocker; the Task waits for it'
         outcome = 'stopped' if stopped else 'failed'
         detail = reason or (f'ended (exit code {exit_code}) without moving the Task to Review'
                             if run['role'] == 'work' else f'ended (exit code {exit_code}) without deciding the review')
         # A holder whose process ended is Stale at once, and the Board shows it as the previous holder.
         holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
         ours = _our_sessions(task, run_id, workspace)
-        tail = log_tail(store.log_path(run_id))
+        tail = log_tail(store.log_path(run_id), client=run['client'])
         # Only a failure that ended by itself is judged: a time limit or a stop says what it says.
         uncounted = (_uncounted(run, exit_code, tail, took_over=bool(ours - {session_of(run_id)}))
                      if outcome == 'failed' and not reason else None)
