@@ -1311,6 +1311,8 @@ export type ConversationEntry = {
   kind: "prompt" | "reply" | "tool" | "result" | "context" | "turn" | "permission" | "notice"; id: string; at: number | null;
   text?: string; call?: string | null; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
   no_result?: boolean; status?: string | null; open?: boolean;
+  /** A hosted record's order and version (ADR 0278); a transcript's entries have neither. */
+  n?: number; v?: number;
   decision?: "allowed" | "rejected" | "unanswered" | "answered" | "skipped";
 };
 export type ConversationPart = {

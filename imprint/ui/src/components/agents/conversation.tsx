@@ -47,6 +47,28 @@ export function rows(entries: ConversationEntry[], messages: AgentMessage[]): Ro
   return shown.map((row, i) => ({ row, i })).sort((a, b) => a.row.at - b.row.at || a.i - b.i).map(({ row }) => row);
 }
 
+/** A poll's entries merged into those the panel shows. One it already has is
+ * replaced where it stands: a hosted record rewrites a reply while it is
+ * written, and a tool call when it ends, under the same id (ADR 0278). Hosted
+ * entries carry their order `n` and stay in it, since a page split by version
+ * can bring an earlier entry after a later one; a transcript's polls only add
+ * lines after those already read. */
+export function merged(current: ConversationEntry[], found: ConversationEntry[]): ConversationEntry[] {
+  if (!found.length) return current;
+  const where = new Map(current.map((e, i) => [e.id, i]));
+  const shown = [...current];
+  for (const entry of found) {
+    const i = where.get(entry.id);
+    if (i === undefined) {
+      where.set(entry.id, shown.length);
+      shown.push(entry);
+    } else {
+      shown[i] = entry;
+    }
+  }
+  return shown.every((e) => typeof e.n === "number") ? shown.sort((a, b) => a.n! - b.n!) : shown;
+}
+
 /** One agent's whole conversation, read from its transcript while this panel
  * is open, with the person's messages and how far each got (ADR 0244). A remote
  * agent's trail is read on its own device over the live link (ADR 0251); the
@@ -70,11 +92,7 @@ export function ConversationPanel({ agent, now, remote }: {
   useEffect(() => {
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const add = (found: ConversationEntry[]) =>
-      setEntries((current) => {
-        const known = new Set(current.map((e) => e.id));
-        return [...current, ...found.filter((e) => !known.has(e.id))];
-      });
+    const add = (found: ConversationEntry[]) => setEntries((current) => merged(current, found));
     async function poll() {
       try {
         const at = next.current === null ? {} : { after: next.current };

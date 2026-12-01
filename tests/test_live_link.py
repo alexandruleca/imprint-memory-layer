@@ -342,6 +342,56 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         small = {**page, 'entries': entries[:1]}
         self.assertEqual(live_link._fitted(small, polling=True, room=room), small)
 
+    async def test_a_hosted_page_larger_than_a_frame_is_split_by_versions(self):
+        """A hosted record's versions do not follow its order: an entry
+        rewritten in place keeps its place and takes a new version. A page
+        split for a frame keeps its lowest versions, and polling from its
+        ``next`` reaches every entry as last written (T-z5222)."""
+        from imprint.hosted.record import Record
+        hosted = {**agent('h1', 'default'), 'hosted': True, 'client': 'cursor-hosted', 'name': 'forge'}
+        a, b = self.link(A, B, REPORT_A, ONE), self.link(B, A, report(B, [hosted]), ONE)
+        self.assertTrue(await until(lambda: a.online and b.online), (a.error, b.error))
+        record, big = Record(), 'ă' * 20_000  # each big entry ~120 KB once escaped
+        record.prompt(big)                                                         # p1 v1
+        record.tool({'toolCallId': 'c1', 'kind': 'read', 'title': 'Read a.py'})    # t2 v2
+        record.reply('Reading ')                                                   # r3 v3, v4
+        record.reply(big)                                                          # r3 v5
+        record.prompt(big)                                                         # r3 closed v6, p4 v7
+        record.tool_update({'toolCallId': 'c1', 'status': 'completed'})            # t2 v8, x5 v9
+        self.assertEqual([(e['id'], e['v']) for e in record.since(0)[0]],
+                         [('p1', 1), ('t2', 8), ('r3', 6), ('p4', 7), ('x5', 9)])
+
+        def read(agent_id, after=0):
+            entries, version = record.since(after)
+            return {'session': {'id': agent_id, 'state': 'working'}, 'entries': entries, 'version': version}
+
+        room = 2 * 120_100 + 4096  # two big entries and the rest of the page
+        pages, seen = [], {}
+        with patch.object(live_link, 'TRAIL_ROOM', room), patch('imprint.hosted.conversation', side_effect=read):
+            page = await a.request('trail', {'agent': 'h1'})
+            for _ in range(5):
+                pages.append(page)
+                seen.update({entry['id']: entry for entry in page['entries']})
+                if page['next'] >= record.version:
+                    break
+                page = await a.request('trail', {'agent': 'h1', 'after': page['next']})
+        ids = lambda part: [e['id'] for e in part['entries']]  # noqa: E731
+        # The first page keeps the lowest versions, in the conversation's order;
+        # p4 (v7) is the lowest left out, so the next poll asks after v6.
+        self.assertEqual([ids(part) for part in pages], [['p1', 'r3'], ['t2', 'p4', 'x5']])
+        self.assertEqual([part['next'] for part in pages], [6, 9])
+        self.assertEqual(seen, {entry['id']: entry for entry in record.since(0)[0]})
+        for part in pages:
+            self.assertLessEqual(len(live_link._compact(part)), room)
+        # Four prompts and a room for two: the third is the next poll's first.
+        record = Record()
+        for _ in range(4):
+            record.prompt(big)
+        with patch.object(live_link, 'TRAIL_ROOM', room), patch('imprint.hosted.conversation', side_effect=read):
+            first = live_link._hosted_trail('h1', None, None)
+            rest = live_link._hosted_trail('h1', first['next'], None)
+        self.assertEqual((ids(first), first['next'], ids(rest), rest['next']), (['p1', 'p2'], 2, ['p3', 'p4'], 4))
+
     async def test_a_hello_from_another_device_closes_the_link_on_either_side(self):
         # The joining side answers as another device than its pair names.
         a, impostor = self.link(A, B), self.link('bbbbbbbc', A)

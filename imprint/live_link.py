@@ -292,7 +292,7 @@ def _hosted_trail(agent_id: str, after: int | None, before: int | None) -> dict:
     page = {'client': 'cursor', 'entries': list(part.get('entries') or []),
             'start': after or 0, 'next': version, 'size': version, 'more_before': False,
             'messages': [], 'transcript': True}
-    return _fitted(page, polling=True)
+    return _fitted(page, polling=True, versions=True)
 
 
 TRAIL_ROOM = FRAME_LIMIT - 64 * 1024  # what one trail page may take of its answer's frame
@@ -314,19 +314,34 @@ def _trail_mark(entry: dict) -> int:
     return 0
 
 
-def _fitted(page: dict, *, polling: bool, room: int | None = None) -> dict:
+def _fitted(page: dict, *, polling: bool, room: int | None = None, versions: bool = False) -> dict:
     """A trail page that fits one frame. The reader takes up to 4 MiB of
     transcript and a frame escapes what is not ASCII, so a page of long
     non-ASCII prose can outgrow it. A poll then keeps its first lines and
     ``next`` points at the rest, which the next poll reads; the tail or an
     earlier part keeps its last lines and ``start`` points before them, so
-    loading earlier reaches the rest. A line's entries stay together."""
+    loading earlier reaches the rest. A line's entries stay together.
+
+    ``versions``: a hosted record's page (ADR 0278), polled for what changed
+    after a version. Its entries come in conversation order, but an entry
+    rewritten in place (a reply being written, a tool call that ends) keeps
+    its place and takes a new version, so versions do not follow that order.
+    The page keeps its lowest versions that fit and ``next`` is the last
+    version kept: the next poll gets every version after it."""
     room = TRAIL_ROOM if room is None else room
     entries = page.get('entries') or []
     sizes = [len(_compact(entry)) + 1 for entry in entries]
     used = len(_compact({**page, 'entries': []}))
     if used + sum(sizes) <= room:
         return page
+    if versions:
+        for over in sorted(range(len(entries)), key=lambda i: _trail_mark(entries[i])):
+            used += sizes[over]
+            if used > room:
+                break
+        cut = _trail_mark(entries[over])  # the lowest version left out
+        kept = [entry for entry in entries if _trail_mark(entry) < cut]
+        return {**page, 'entries': kept, 'next': cut - 1} if kept else page
     for over in range(len(entries)) if polling else range(len(entries) - 1, -1, -1):
         used += sizes[over]
         if used > room:

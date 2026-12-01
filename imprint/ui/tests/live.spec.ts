@@ -397,14 +397,17 @@ test("a linked device's hosted Cursor Conversation opens the peer trail, not thi
     }
     const after = url.searchParams.get('after');
     if (after === null) {
+      // Split by version: r2, rewritten after r3 began, comes on the next poll; r3 is being written.
       return route.fulfill({ json: { client: 'cursor', entries: [
         { kind: 'prompt', id: 'p1', n: 1, v: 1, at: now - 40, text: 'Open the hosted trail' },
-        { kind: 'reply', id: 'r2', n: 2, v: 2, at: now - 30, text: 'Reading the **record** on bedrock.' },
-      ], start: 0, next: 2, size: 2, more_before: false, messages: [], transcript: true } });
+        { kind: 'reply', id: 'r3', n: 3, v: 3, at: now - 5, text: 'Still', open: true },
+      ], start: 0, next: 3, size: 3, more_before: false, messages: [], transcript: true } });
     }
+    // What changed since: r2 in its place, and r3 rewritten in place with its whole text.
     return route.fulfill({ json: { client: 'cursor', entries: [
-      { kind: 'reply', id: 'r3', n: 3, v: 3, at: now - 5, text: 'Still writing.' },
-    ], start: Number(after), next: 3, size: 3, more_before: false, messages: [], transcript: true } });
+      { kind: 'reply', id: 'r2', n: 2, v: 4, at: now - 30, text: 'Reading the **record** on bedrock.' },
+      { kind: 'reply', id: 'r3', n: 3, v: 5, at: now - 5, text: 'Still writing. Done.' },
+    ], start: Number(after), next: 5, size: 5, more_before: false, messages: [], transcript: true } });
   });
   await page.route(/\/api\/agents\/hosted\//, route => {
     localHosted.push(route.request().url());
@@ -415,8 +418,11 @@ test("a linked device's hosted Cursor Conversation opens the peer trail, not thi
   const panel = page.getByRole('dialog', { name: 'forge' });
   const trail = panel.getByRole('log', { name: 'Conversation with forge' });
   await expect(trail.getByRole('article', { name: 'Prompt' })).toContainText('Open the hosted trail');
-  await expect(trail.getByRole('article', { name: 'Reply' }).first()).toContainText('Reading the record on bedrock.');
-  await expect(trail.getByText('Still writing.')).toBeVisible();
+  const replies = trail.getByRole('article', { name: 'Reply' });
+  await expect(replies).toHaveCount(2);
+  await expect(replies.nth(0)).toContainText('Reading the record on bedrock.');
+  await expect(replies.nth(1)).toContainText('Still writing. Done.');
+  await expect(trail.getByText('writing', { exact: true })).toHaveCount(0);
   await expect(panel.getByLabel('Message to forge')).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
   expect(localHosted).toEqual([]);
