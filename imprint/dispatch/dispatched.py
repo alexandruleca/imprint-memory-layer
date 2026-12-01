@@ -698,6 +698,60 @@ def _our_sessions(task: str, run_id: str, workspace: str) -> set[str]:
     return claimcheck.holders(tasks.history(task, workspace=workspace), session_of(run_id))
 
 
+def _newer_tip(path: str, tip: str | None, candidate: str) -> str:
+    """``candidate`` when it is ``tip`` or a descendant; otherwise ``tip``."""
+    if not tip or tip == candidate or git.is_ancestor(path, tip, candidate):
+        return candidate
+    return tip
+
+
+def _published_task_tip(task: str, folder: dict, workspace: str) -> tuple[str | None, str | None]:
+    """The newest Task-branch commit among its checkpoints and, when fetched,
+    its remote-tracking tip (T-ef2d4, T-cyhks). Ancestry, not Board event
+    order, decides: a Dispatcher's later "continuing at" parent does not
+    beat a worker's earlier child. ``(branch, commit)`` or ``(None, None)``."""
+    path, prefix = folder['path'], worktrees.branch_prefix(task)
+    branch = tip = None
+    for event in tasks.history(task, workspace=workspace):
+        if event['kind'] != 'checkpoint':
+            continue
+        data = event['data']
+        name, commit = (data.get('branch') or ''), data.get('commit')
+        if not commit or not name.startswith(prefix):
+            continue
+        guards.fetch_work(task, folder, workspace, data)
+        if not git.has_commit(path, commit):
+            continue
+        try:
+            commit = git.run(path, 'rev-parse', '--verify', '--end-of-options', f'{commit}^{{commit}}')
+        except git.GitError:
+            continue
+        if tip is None or git.is_ancestor(path, tip, commit):
+            branch, tip = name, commit
+        elif not git.is_ancestor(path, commit, tip):
+            # Diverged Task-branch checkpoints: keep the one already chosen;
+            # prepare merges a separate prior when the caller still passes it.
+            pass
+    if not branch:
+        return None, None
+    remote = guards.remote_of(folder, guards.recorded_base(task, workspace))
+    if remote:
+        # Refresh even when the checkpoint commit is already here: the remote
+        # tip can be ahead of every Board event this device has (T-cyhks).
+        key, now = (path, branch), time.monotonic()
+        if key not in guards._fetched or now - guards._fetched[key] >= guards.FETCH_EVERY:
+            try:
+                git.fetch_branch(path, remote, branch)
+                guards._fetched[key] = now
+            except git.GitError as error:
+                print(f'[imprint] dispatcher could not fetch {branch} from {remote}: {error}',
+                      file=sys.stderr, flush=True)
+        published = git.tip_of(path, f'refs/remotes/{remote}/{branch}')
+        if published:
+            tip = _newer_tip(path, tip, published)
+    return branch, tip
+
+
 def start(task: str, *, workspace: str | None = None, client: str | None = None,
           role: str = 'work', handback: bool = False, landing: dict | None = None, on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
     """Claim ``task`` and start a Dispatched session of ``client`` on it
@@ -783,7 +837,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         raise ValueError(f"{state['id']}: its reviewed checkpoint changed")
     start_at = None
     on_branch = (handoff or {}).get('branch') or ''
-    if not landing and handoff and handoff.get('commit') and (role == 'review' or on_branch.startswith(worktrees.branch_prefix(state['id']))):
+    prefix = worktrees.branch_prefix(state['id'])
+    if not landing and handoff and handoff.get('commit') and (role == 'review' or on_branch.startswith(prefix)):
         # A review checks the work where it ends, on whatever branch it was done.
         guards.fetch_work(state['id'], folder, workspace, handoff)  # from the remote, when not here (ADR 0238)
         start_at = handoff['commit']
@@ -791,16 +846,19 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             start_at = git.run(folder['path'], 'rev-parse', '--verify', '--end-of-options', f'{start_at}^{{commit}}')
         except git.GitError as error:
             raise LookupError(f"{state['id']}: checkpoint commit {start_at} is missing here") from error
-    prior_branch = prior_tip = None
-    if role == 'review' and start_at and not on_branch.startswith(worktrees.branch_prefix(state['id'])):
-        # Keep the published Task history when a different device reviews later interactive work.
-        prior = next((event['data'] for event in reversed(tasks.history(state['id'], workspace=workspace))
-                      if event['kind'] == 'checkpoint' and event['data'].get('commit')
-                      and (event['data'].get('branch') or '').startswith(worktrees.branch_prefix(state['id']))), None)
-        if prior:
-            guards.fetch_work(state['id'], folder, workspace, prior)
-            if git.has_commit(folder['path'], prior['commit']):
-                prior_branch, prior_tip = prior['branch'], prior['commit']
+    # Newest Task-branch tip among checkpoints and the fetched remote (T-ef2d4,
+    # T-cyhks): never an older "Dispatched … continuing at" that outranked a
+    # worker's later commit as the Handoff's last event.
+    prior_branch, prior_tip = _published_task_tip(state['id'], folder, workspace)
+    if prior_tip and on_branch.startswith(prefix):
+        # Task-branch review or takeover: continue from that tip when it is ahead
+        # of the Handoff; when they diverge, leave prior_* for prepare to merge.
+        if not start_at or git.is_ancestor(folder['path'], start_at, prior_tip):
+            start_at, prior_branch, prior_tip = prior_tip, None, None
+        elif git.is_ancestor(folder['path'], prior_tip, start_at):
+            prior_branch = prior_tip = None
+    elif not (role == 'review' and start_at and not on_branch.startswith(prefix)):
+        prior_branch = prior_tip = None  # only interactive reviews seed from prior_*
     if role not in READ_ONLY_ROLES and not landing:
         occupied = worktrees.occupied(folder, state['id'], state['title'], prior_branch=prior_branch, prune=True)
         if occupied:
