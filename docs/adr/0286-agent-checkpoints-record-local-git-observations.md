@@ -1,5 +1,5 @@
 ---
-title: ADR 0280 — Agent checkpoints record local Git observations
+title: ADR 0286 — Agent checkpoints record local Git observations
 description: An agent checkpoint records bounded local Git observations and warns its holder about unpublished or stacked work.
 ---
 
@@ -13,9 +13,9 @@ A checkpoint can refer to work that the next session cannot fetch or that depend
 
 ## Decision
 
-When the MCP checkpoint names a branch and commit, check the project repository on this device using the Dispatcher’s folder, Git and base resolution rules. Use cached remote-tracking refs for publication. For stacking, compare the named branch with other Task branches and look for shared ancestry outside the base. Skip the publication check for Dispatched sessions because the Dispatcher publishes their work at Review.
+When the MCP checkpoint names a branch and commit, check the project repository on this device using the Dispatcher’s folder, Git and base resolution rules. Use cached remote-tracking refs for publication; leave publication unknown when the repository has no remotes. For stacking, take the named branch's commits outside the base and ask `for-each-ref` which Task refs contain any of them, so the number of Git calls stays fixed as the repository grows Task branches. Skip the publication check for Dispatched sessions because the Dispatcher publishes their work at Review.
 
-Record checked results as optional fields in the existing checkpoint event. Keep the Git check outside the Board write transaction and within a shared three-second Git budget. Save the checkpoint on missing or failed Git evidence, and warn the holder in the checkpoint reply when the check finds a problem.
+Record checked results as optional fields in the existing checkpoint event. Keep the Git check outside the Board write transaction and within a shared three-second Git budget. Keep any fields already observed when a later Git call fails or the budget expires. Save the checkpoint on missing or failed Git evidence, and warn the holder in the checkpoint reply when the check finds a problem.
 
 ## Rejected alternatives
 
@@ -31,4 +31,4 @@ If cached refs produce recurring false publication warnings after successful pus
 
 ## Validation
 
-The Linux MCP tests use a temporary Git repository to exercise publication ancestry, a stacked Dispatched checkpoint, missing folders and Git errors. A mocked Windows invocation verifies that WSL Git receives the local-only environment and shares the deadline across calls. Native Windows and macOS execution remain unverified for this change.
+The Linux MCP tests use a temporary Git repository to exercise publication ancestry, a stacked Dispatched checkpoint, missing folders, a repository with no remotes, a stacking timeout that keeps the push result, many Task branches with a bounded Git call count, and Git errors. A mocked Windows invocation verifies that WSL Git receives the local-only environment and shares the deadline across calls. Native Windows and macOS execution remain unverified for this change.
