@@ -198,8 +198,9 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         <span id="dispatcher-title" className="font-medium">Dispatcher</span>
         <div role="group" aria-labelledby="dispatcher-title" className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           {ROLES.map((r) => (
+            // The label names the checkbox: an aria-label as well would say it twice ("Work Work").
             <label key={r.role} className="inline-flex items-center gap-1.5" title={r.hint}>
-              <Checkbox aria-label={r.label} checked={roles.includes(r.role)} disabled={saving}
+              <Checkbox checked={roles.includes(r.role)} disabled={saving}
                 onCheckedChange={(on) => void toggleRole(r.role, on === true)} />
               {r.label}
             </label>
@@ -207,7 +208,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
           {data.keep !== undefined && (
             <label className="inline-flex items-center gap-1.5 border-l border-border pl-3"
               title="Takes only tasks made on this device, for every role and for agents taking work unasked here, and paired devices leave this device's tasks alone. An agent you ask can still take any task.">
-              <Checkbox aria-label="Keep to this device" checked={data.keep} disabled={saving}
+              <Checkbox checked={data.keep} disabled={saving}
                 onCheckedChange={(on) => void toggleKeep(on === true)} />
               Keep to this device
             </label>

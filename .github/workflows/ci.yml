@@ -43,7 +43,8 @@ jobs:
   native:
     needs: dashboard
     # arm64 runs under qemu-user emulation, several times slower (ADR 0112).
-    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04-arm' && 90 || 60 }}
+    # The suite grew past 60 minutes on Windows and 90 under qemu: these catch hangs, not slow runs.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04-arm' && 150 || 90 }}
     strategy:
       fail-fast: false
       matrix:
