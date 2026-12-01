@@ -426,7 +426,8 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         first, huge = prompt('Write it all out', 1_800_000_000.0), claude(
             'assistant', 1_800_000_010.0, id='m1', model='claude-opus-5-5', stop_reason='end_turn',
             usage={'input_tokens': 1, 'output_tokens': 1}, content=blocks)
-        path.write_text(json.dumps(first) + '\n' + json.dumps(huge, ensure_ascii=False) + '\n', encoding='utf-8')
+        path.write_text(json.dumps(first) + '\n' + json.dumps(huge, ensure_ascii=False) + '\n', encoding='utf-8',
+                        newline='\n')  # LF on Windows too: the expected ids are byte offsets
         line_at, end = len(json.dumps(first)) + 1, path.stat().st_size
         self.assertLess(end, 1_500_000)  # as Claude Code writes it, in UTF-8
         whole = agent_conversation.read(str(path), 'claude')
@@ -445,7 +446,7 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
             again = await a.request('trail', {'agent': 'b1', 'after': line_at})  # a poll from the line itself
             from_start = await a.request('trail', {'agent': 'b1', 'after': 0})
             earlier = await a.request('trail', {'agent': 'b1', 'before': tail['start']})
-            with path.open('a', encoding='utf-8') as handle:
+            with path.open('a', encoding='utf-8', newline='\n') as handle:
                 handle.write(json.dumps(prompt('And then?', 1_800_000_020.0)) + '\n')
             later = await a.request('trail', {'agent': 'b1', 'after': again['next']})
         # The first open: the newest line shortened, its blocks marked where cut, and earlier ones to load.
@@ -524,7 +525,8 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
                 'assistant', 1_800_000_010.0 + n, id=f'm{n}', model='claude-opus-5-5', stop_reason='end_turn',
                 usage={'input_tokens': 1, 'output_tokens': 1},
                 content=[{'type': 'text', 'text': chr(0x1F680 + n) * 20_000}] * 5) for n in range(3)]
-            path.write_text(''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines), encoding='utf-8')
+            path.write_text(''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines), encoding='utf-8',
+                            newline='\n')  # LF on Windows too: the offsets below count one byte per line end
             offsets, at = [], 0
             for line in lines:
                 offsets.append(at)
