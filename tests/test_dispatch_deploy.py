@@ -204,7 +204,7 @@ class DeployTests(DeployCase):
 
     def test_a_squash_after_a_not_landed_probe_still_clears_already_in(self):
         """A negative landing answer must not stick when a later squash advances
-        the same refs/remotes tip Deploy keys through (ADR 0284)."""
+        the same refs/remotes tip Deploy keys through (ADR 0285)."""
         handoff = self.passed()
         # First pass: Task-branch base → lasting TASK_BASE hold, and landing()
         # caches None against the then tip of refs/remotes/origin/dev.
@@ -565,6 +565,33 @@ class BlockerTests(DeployCase):
         self.assertEqual(self.remote('refs/heads/dev'), before)
         self.assertEqual(self.deploy_runs(), [])
         self.assertEqual(deploy.unlanded(tasks.get(self.task), 'default'), [blocker])
+
+    def test_a_squash_landed_blocker_with_a_vanished_checkpoint_clears_on_probe(self):
+        """A Done Blocker's checkpoint OID may be gone while its branch tip is
+        only on the remote (T-byg45-as-Blocker). Deploy's probe must fetch that
+        tip so evidence+noop can clear the hold (ADR 0285)."""
+        handoff = self.passed()
+        blocker = self.blocker()
+        vanished = self.unlanded_work(blocker)
+        self.assertFalse(git.has_commit(str(self.repo), vanished))  # never fetched here
+        # Squash onto the remote's base: the Blocker's checkpoint is not an
+        # ancestor; only evidence+noop (after fetching the branch tip) clears it.
+        _git(self.other, 'checkout', '-q', 'dev')
+        _git(self.other, 'pull', '-q', '--ff-only')
+        _git(self.other, 'fetch', '-q', 'origin', 'prerequisite')
+        _git(self.other, 'merge', '--squash', 'origin/prerequisite')
+        _git(self.other, 'commit', '-qm', f'Task/{blocker[2:]} squash ({blocker})')
+        landing = _out('-C', str(self.other), 'rev-parse', 'HEAD')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        # Board read never fetches the Task branch: still held.
+        self.assertEqual(deploy.unlanded(tasks.get(self.task), 'default'), [blocker])
+        with patch.object(deploy, 'PROBE_EVERY', 0.0):
+            self.assertEqual(self.ids(probe=True), [self.task])
+            run = self.dispatcher.deploy()
+        self.assertEqual((run['task'], run['outcome']), (self.task, 'deployed'))
+        self.assertTrue(self.in_remote_dev(landing))
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+        self.assertFalse(self.in_remote_dev(vanished))  # squash, not ancestry
 
 
 class ConflictTests(DeployCase):

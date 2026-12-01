@@ -1,5 +1,5 @@
 ---
-title: ADR 0284 — Squash-merged, cherry-picked and PR-merged work counts as landed
+title: ADR 0285 — Squash-merged, cherry-picked and PR-merged work counts as landed
 description: Deploy and Blocker checks treat a Task's work as in a base when the checkpoint commit is an ancestor, when a recorded landing commit is, or when merge evidence and a no-op merge-tree -Xours agree that bringing the work in would change nothing.
 ---
 

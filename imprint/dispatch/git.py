@@ -136,7 +136,7 @@ def tree_id(path: str, commit: str) -> str:
 def merge_tree_ours(path: str, base: str, work: str) -> str | None:
     """The tree of merging ``work`` into ``base`` with ``-Xours`` (conflicting
     hunks keep ``base``), or None when git cannot produce one. Used to tell
-    whether bringing ``work`` in would change ``base``'s tree (ADR 0284)."""
+    whether bringing ``work`` in would change ``base``'s tree (ADR 0285)."""
     code, out, _ = result(path, 'merge-tree', '--write-tree', '-Xours', base, work)
     line = (out.splitlines() or [''])[0].strip()
     return line if code == 0 and len(line) in (40, 64) and all(c in '0123456789abcdef' for c in line) else None
@@ -145,7 +145,7 @@ def merge_tree_ours(path: str, base: str, work: str) -> str | None:
 def content_noop(path: str, base: str, work: str) -> bool:
     """Whether merging ``work`` into ``base`` with ``-Xours`` leaves ``base``'s
     tree unchanged: every change in ``work`` is already in ``base`` or
-    conflicts with a later change there (ADR 0284)."""
+    conflicts with a later change there (ADR 0285)."""
     tree = merge_tree_ours(path, base, work)
     return tree is not None and tree == tree_id(path, base)
 
