@@ -666,7 +666,18 @@ class TaskStartTests(HostedCase):
         view = from_task.start(task['id'])
         self.assertEqual(view['task']['id'], task['id'])
 
-    def test_the_persons_task_is_handed_over_and_given_back_when_the_session_does_not_start(self):
+    def held_boot(self):
+        """Hold each session's boot until the returned event is set: the
+        Board can change, or the session stop, while Cursor starts."""
+        gate, boot = threading.Event(), sessions.Session.boot
+
+        def held(session):
+            gate.wait(slack(10))
+            boot(session)
+        self.addCleanup(gate.set)
+        return gate, patch.object(sessions.Session, 'boot', held)
+
+    def test_the_persons_task_is_handed_over_only_once_cursor_gets_it(self):
         from imprint import tasks
         from imprint.hosted import from_task
         mine = self.task('Mine', assignees=['user', 'codex'])
@@ -674,15 +685,49 @@ class TaskStartTests(HostedCase):
             with self.assertRaises(OSError):
                 from_task.start(mine['id'])
         self.assertEqual(sorted(tasks.get(mine['id'])['assignees']), ['codex', 'user'])
-        view = from_task.start(mine['id'])
-        self.assertEqual(tasks.get(mine['id'])['assignees'], ['codex'])
+        # Cursor ends by itself before its session opens: the person stays on it, and it got nothing.
+        with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}):
+            failed = hosted.get(from_task.start(mine['id'])['id'])
+        self.wait_state(failed, 'ended')
+        self.assertIn(failed.outcome, ('failed', 'exited'))
+        self.assertEqual(sorted(tasks.get(mine['id'])['assignees']), ['codex', 'user'])
+        self.assertEqual(self.prompts_sent(), [])
+        # While Cursor starts the person is still on it; taken off as the Task is sent.
+        gate, held = self.held_boot()
+        with held:
+            view = from_task.start(mine['id'])
+        self.assertEqual(sorted(tasks.get(mine['id'])['assignees']), ['codex', 'user'])
+        gate.set()
         self.wait_state(hosted.get(view['id']), 'waiting')
-        # A full device refuses before the person is taken off it.
+        self.assertEqual(tasks.get(mine['id'])['assignees'], ['codex'])
+        [first] = self.prompts_sent()
+        self.assertTrue(first.startswith(f"Work on {mine['id']} "))
+        # A full device refuses before anything changes.
         os.environ['IMPRINT_AGENTS_HOSTED_MAX'] = '1'
         other = self.task('Also mine', assignees=['user'])
         with self.assertRaises(hosted.Full):
             from_task.start(other['id'])
         self.assertEqual(tasks.get(other['id'])['assignees'], ['user'])
+
+    def test_a_board_change_or_a_stop_while_cursor_starts_keeps_the_person_on_the_task(self):
+        from imprint import tasks
+        from imprint.hosted import from_task
+        moved = self.task('Moved meanwhile', assignees=['user'])
+        stopped = self.task('Stopped meanwhile', assignees=['user'])
+        gate, held = self.held_boot()
+        with held:
+            first = hosted.get(from_task.start(moved['id'])['id'])
+            second = hosted.get(from_task.start(stopped['id'])['id'])
+        # The person's own changes while Cursor starts win over the hand-over.
+        tasks.move(moved['id'], 'done')
+        second.stop()
+        gate.set()
+        self.wait_state(first, 'waiting')
+        self.assertEqual(tasks.get(moved['id'])['assignees'], ['user'])
+        self.wait_state(second, 'ended')
+        self.assertEqual(second.outcome, 'stopped')
+        self.assertEqual(tasks.get(stopped['id'])['assignees'], ['user'])
+        self.assertEqual(len(self.prompts_sent()), 1)
 
     def test_the_api_starts_a_session_on_a_task_and_says_why_it_will_not(self):
         from fastapi.testclient import TestClient

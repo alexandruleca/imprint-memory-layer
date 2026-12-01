@@ -45,6 +45,7 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from .. import permission_prompts, processes
@@ -144,6 +145,9 @@ class Session:
         self.id = session_id or uuid.uuid4().hex[:12]
         self.client, self.project, self.workspace, self.model, self.mode = client, project, workspace, model, mode
         self.task = task                # {'id', 'title'}: started from this Task to work on it (ADR 0297)
+        # Called once, holding the lock, when the ACP session has opened and just
+        # before the first message goes out: never when the start fails first.
+        self.before_first: Callable[[], None] | None = None
         self.run_id = f'hosted-{self.id}'
         self.state = 'starting'         # starting, ready, stopping, ended
         self.turn = False               # a prompt is out
@@ -236,6 +240,12 @@ class Session:
                 return
             self.state = 'ready'
             self.active_at = time.time()
+            ready, self.before_first = self.before_first, None
+            if ready:
+                try:
+                    ready()
+                except Exception as error:  # noqa: BLE001 - the session has started; it goes on
+                    print(f'[imprint] hosted session {self.id}: {error}', file=sys.stderr, flush=True)
             self._next()
 
     # ── Turns ─────────────────────────────────────────────────────────
@@ -676,11 +686,13 @@ def _idle_loop() -> None:
 
 
 def start(project: str, text: str, *, model=None, mode=None, client: str = 'cursor', workspace: str | None = None,
-          task: dict | None = None) -> dict:
+          task: dict | None = None, before_first: Callable[[], None] | None = None) -> dict:
     """Start a hosted session in ``project`` with ``text`` as its first
     message; Full when ``agents.hosted_max`` run already, LookupError or
     ValueError with why it cannot start. ``task`` names the Task it was
-    started to work on (:mod:`.from_task`)."""
+    started to work on (:mod:`.from_task`); ``before_first`` is called
+    once the session has opened, just before ``text`` is sent, and not at
+    all when it fails or is stopped before."""
     hosted = clients.get(client)
     if not isinstance(project, str) or not project.strip():
         raise ValueError('Choose a project')
@@ -690,6 +702,7 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
         from .. import config
         workspace = config.get_active_workspace()
     session = Session(hosted, project.strip(), workspace, model, mode, task=task)
+    session.before_first = before_first
     with _lock:
         cap = limit()
         if len([s for s in _sessions.values() if s.state != 'ended']) >= cap:
