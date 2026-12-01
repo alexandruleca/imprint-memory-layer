@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -502,19 +503,32 @@ class BlockerBaseTests(RemoteCase):
         return commit
 
     def git_calls(self, read):
-        """``read()``'s answer and the git commands it ran."""
-        calls, real = [], git.result
+        """``read()``'s answer and the git commands it ran on its own thread
+        (a background refresh it starts asks git on another)."""
+        calls, real, reading = [], git.result, threading.current_thread()
 
         def counted(path, *args, **options):
-            calls.append((args, options.get('network', False)))
+            if threading.current_thread() is reading:
+                calls.append((args, options.get('network', False)))
             return real(path, *args, **options)
         with patch.object(git, 'result', side_effect=counted):
             return read(), calls
 
+    def settle(self):
+        """Wait for landing's background refresh."""
+        end_by = time.time() + 10
+        while landing._refreshing and time.time() < end_by:
+            time.sleep(0.01)
+        self.assertFalse(landing._refreshing)
+
     def test_needs_you_asks_git_once_per_commit_for_every_task_and_never_the_network(self):
-        for cache in (git._defaults, guards._landing_cache, guards._blockers_landed):
+        for cache in (git._defaults, guards._landing_cache, guards._blockers_landed, guards._ancestry,
+                      landing._conflicting):
             cache.clear()
             self.addCleanup(cache.clear)
+        landing.reset()
+        self.addCleanup(landing.reset)
+        self.addCleanup(self.settle)
         commit = self.unlanded_commit()
         # The folder stays off its mainline: its base would come from the remote's default, which a read never asks for.
         second = tasks.create('Also waits', project='shop')['id']
@@ -522,12 +536,18 @@ class BlockerBaseTests(RemoteCase):
         rows, calls = self.git_calls(self.blocker_rows)
         self.assertEqual(sorted(r['task'] for r in rows), sorted([self.task, second]))
         self.assertEqual([c for c in calls if c[1] or 'ls-remote' in c[0]], [])
-        self.assertEqual(sum(1 for args, _ in calls if args[:2] == ('merge-base', '--is-ancestor') and commit in args), 1)
-        self.assertGreaterEqual(sum(1 for args, _ in calls if args[0] == 'cat-file'), 1)
+        # A cold read names the Blocker's commit in one git call, for landing's answer and the Blocker
+        # check alike: the ancestry probe, which also says the commit is here (T-2s6s3, ADR 0303).
+        naming = [args for args, _ in calls if any(commit in arg for arg in args)]
+        self.assertEqual(naming, [('merge-base', '--is-ancestor', commit, git.run(str(self.repo), 'rev-parse',
+                                                                                    'origin/dev'))])
         self.assertEqual(sum(1 for args, _ in calls if args[0] == 'rev-parse' and '--show-toplevel' in args), 1)
+        self.settle()  # the background answers what the read left: whether it conflicts with the base
+        self.assertEqual(landing.refresh('default')[self.blocker]['reason'], landing.WAITING_MERGE)
         # Both commits are here: the next read takes the answer it found until the base moves.
         again, calls = self.git_calls(self.blocker_rows)
         self.assertEqual(again, rows)
+        self.assertEqual([args for args, _ in calls if any(commit in arg for arg in args)], [])
         # Landing's answer is cached; work_commit may still cat-file the checkpoint once.
         self.assertEqual([args[0] for args, _ in calls if args[0] in ('merge-base', 'log', 'merge-tree')], [])
         _git(self.other, 'fetch', '-q', str(self.repo), 'prerequisite')

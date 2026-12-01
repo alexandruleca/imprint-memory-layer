@@ -366,7 +366,10 @@ def _blocker_landed(path: str, blocker: str, commit: str, target: str, *,
     except LookupError:
         state = {'id': blocker, 'created_at': None, 'last_checkpoint': {'commit': commit}}
     branch = (state.get('last_checkpoint') or {}).get('branch')
-    work = work_commit(path, commit, branch, remote=remote, fetch=fetch) or commit
+    # A Board read passes the base's commit: the ancestry probe landing() asks
+    # then also says whether the commit is here (ADR 0303).
+    work = work_commit(path, commit, branch, remote=remote, fetch=fetch,
+                       tip=target if is_oid(target) else None) or commit
     for tip in dict.fromkeys(t for t in (target, project_target) if t):
         if recorded_landing(path, state, commit, tip) or landing(
                 path, state, work, tip, branch=branch, remote_url=None) is not None:
@@ -499,15 +502,57 @@ def _tip(memo: dict, path: str, base: str) -> str:
 _landing_cache: dict[tuple[str, str, str, str], tuple[str, str] | None] = {}
 LANDING_KEPT = 5000
 
+# Whether a commit is in a tip's history, by (folder, commit, tip commit):
+# both commits were here when it was answered, and the answer never changes,
+# so landing and the Blocker check of one read, and later reads, share it.
+_ancestry: dict[tuple[str, str, str], bool] = {}
+
+
+class Deferred(Exception):
+    """A Board read would ask git a second question about one commit: the
+    answer is left to the background refresh (ADR 0303)."""
+
+
+def is_oid(name: str | None) -> bool:
+    """Whether ``name`` is a full commit id rather than a ref."""
+    return bool(name) and len(name) in (40, 64) and all(c in '0123456789abcdef' for c in name)
+
+
+def known_history(path: str, commit: str, tip: str) -> bool | None:
+    """``in_history``'s kept answer, without asking git; None when there is none."""
+    return _ancestry.get((path, commit, tip))
+
+
+def in_history(path: str, commit: str, tip: str) -> bool | None:
+    """Whether ``commit`` is in ``tip``'s history (``tip`` a commit id), in one
+    git call that also says whether ``commit`` is here at all: None when it is
+    not, which is not kept, so a fetch that brings it is seen next time
+    (ADR 0303)."""
+    from . import git
+    key = (path, commit, tip)
+    if key in _ancestry:
+        return _ancestry[key]
+    code, _, err = git.result(path, 'merge-base', '--is-ancestor', commit, tip)
+    if code == 128:
+        return None  # not a commit here: the tip is one, so it is ``commit`` that is missing
+    if code not in (0, 1):
+        raise git.GitError((err or f'git exited with {code}').splitlines()[-1])
+    if len(_ancestry) >= LANDING_KEPT:
+        _ancestry.clear()
+    _ancestry[key] = code == 0
+    return code == 0
+
 
 def work_commit(path: str, commit: str | None, branch: str | None, *,
-                remote: str | None = None, fetch: bool = False) -> str | None:
+                remote: str | None = None, fetch: bool = False, tip: str | None = None) -> str | None:
     """The commit to treat as the Task's work: ``commit`` when it is in this
     repository, else the tip of ``branch`` (fetched from ``remote`` when
     ``fetch``) so a rewritten or squash-merged history still has a tip to
-    compare (ADR 0286)."""
+    compare (ADR 0286). ``tip``: the base's commit the caller compares the
+    work with next; whether ``commit`` is in its history then also says
+    whether it is here, in the one git call ``landing`` would ask (ADR 0303)."""
     from . import git
-    if commit and git.has_commit(path, commit):
+    if commit and (in_history(path, commit, tip) is not None if tip else git.has_commit(path, commit)):
         return commit
     if not branch:
         return None
@@ -565,23 +610,27 @@ def recorded_landing(path: str, task: dict, reviewed: str | None, target: str) -
     from . import git
     record = task.get('landing_commit') or {}
     source, landed = record.get('reviewed'), record.get('commit')
-    if (reviewed and isinstance(source, str)
+    if not (reviewed and isinstance(source, str)
             and (source == reviewed or (len(reviewed) >= 7 and source.startswith(reviewed)))
-            and isinstance(landed, str) and git.has_commit(path, landed) and git.is_ancestor(path, landed, target)):
-        return landed
-    return None
+            and isinstance(landed, str)):
+        return None
+    if is_oid(target):
+        return landed if in_history(path, landed, target) else None
+    return landed if git.has_commit(path, landed) and git.is_ancestor(path, landed, target) else None
 
 
 def landing(path: str, task: str | dict, work: str, base: str, *,
             branch: str | None = None, created_at: float | None = None,
-            remote_url: str | None = None) -> tuple[str, str] | None:
+            remote_url: str | None = None, once: bool = False) -> tuple[str, str] | None:
     """How ``work`` of ``task`` is already in ``base``, or None (ADR 0286).
 
     Returns ``(kind, through)``: ``kind`` is ``ancestor`` when ``work`` (or a
     recorded landing commit) is in ``base``'s history, or ``evidence`` when a
     commit naming the Task (or its merged PR) is in ``base`` and
     ``merge-tree -Xours`` leaves ``base``'s tree unchanged. ``through`` is the
-    commit the note can cite.
+    commit the note can cite. ``once`` (a Board read): ask git one question
+    about ``work``, its ancestry, and raise ``Deferred`` rather than a second
+    (ADR 0303).
     """
     from . import git
     task_id = task if isinstance(task, str) else task.get('id') or ''
@@ -596,17 +645,22 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
     # refs/remotes/<remote>/<into>, and a later fetch that advances that tip
     # must recompute (ADR 0286). Caching None against the ref name stuck.
     tip = git.tip_of(path, base)
-    if not tip or not git.has_commit(path, work):
-        return None  # not cached: a fetch may bring them, so asked again next read
+    if not tip:
+        return None  # not cached: a fetch may bring it, so asked again next read
     key = (path, work, tip, task_id)
     if key in _landing_cache:
-        return _landing_cache[key]
+        return _landing_cache[key]  # both commits were here when it was answered
+    here = in_history(path, work, tip)  # the one question, which also says whether ``work`` is here
+    if here is None:
+        return None  # not cached: a fetch may bring it, so asked again next read
     found: tuple[str, str] | None = None
-    if git.is_ancestor(path, work, tip):
+    if here:
         found = ('ancestor', work)
     else:
         evidence = _merge_evidence(path, task_id, tip, branch=branch, created_at=created_at,
                                    remote_url=remote_url)
+        if evidence and once:
+            raise Deferred(f'{task_id}: whether its squashed work is in {tip[:12]}')
         if evidence and git.content_noop(path, tip, work):
             found = ('evidence', evidence)
     if len(_landing_cache) >= LANDING_KEPT:
