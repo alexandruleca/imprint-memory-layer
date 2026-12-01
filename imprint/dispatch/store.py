@@ -7,6 +7,7 @@ Each run's output goes to ``data/dispatch/<run id>.log``.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -145,7 +146,28 @@ def _connect() -> sqlite3.Connection:
         with _write_locked(conn):  # a table made by this Task's first version (ADR 0299)
             if 'check' not in {row[1] for row in conn.execute('PRAGMA table_info(pass_overs)')}:
                 conn.execute("ALTER TABLE pass_overs ADD COLUMN \"check\" TEXT NOT NULL DEFAULT 'start'")
+    conn.execute('CREATE TABLE IF NOT EXISTS base_ci (repo TEXT NOT NULL, base TEXT NOT NULL,'
+                 ' workspace TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY (repo, base))')
     return conn
+
+
+def base_ci(repo: str, base: str) -> dict | None:
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT state FROM base_ci WHERE repo = ? AND base = ?', (repo, base)).fetchone()
+    return json.loads(row['state']) if row else None
+
+
+def base_ci_rows(workspace: str) -> list[dict]:
+    with closing(_connect()) as conn:
+        rows = conn.execute('SELECT state FROM base_ci WHERE workspace = ?', (workspace,)).fetchall()
+    return [json.loads(row['state']) for row in rows]
+
+
+def save_base_ci(state: dict) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT INTO base_ci VALUES (?, ?, ?, ?) ON CONFLICT(repo, base) DO UPDATE'
+                     ' SET workspace = excluded.workspace, state = excluded.state',
+                     (state['repo'], state['base'], state['workspace'], json.dumps(state)))
 
 
 def rotation_last(workspace: str, place: str) -> str | None:

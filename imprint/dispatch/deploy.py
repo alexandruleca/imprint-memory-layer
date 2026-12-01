@@ -55,7 +55,7 @@ import uuid
 
 from .. import tasks
 from ..tasks.actors import SYSTEM
-from . import folders, git, guards, landing_session, pr_landing, prs, store, worktrees
+from . import base_ci, folders, git, guards, landing_session, pr_landing, prs, store, worktrees
 
 NO_REMOTE = 'cannot deploy it: its base branch tracks no remote here'
 PR_ONLY_REFUSED = 'will not land it without an approved pull request'
@@ -68,7 +68,7 @@ FAILED = 'could not deploy it'
 PROBE_EVERY = 300.0
 _probed: dict[str, float] = {}  # by failed deploy run: when the remote was last asked
 _base_fetched: dict[tuple[str, str, str], float] = {}  # by (folder, remote, base): when a waiting Task last fetched it
-_REJECTED = ('[rejected]', 'non-fast-forward', 'fetch first', 'failed to update ref', 'cannot lock ref')
+_REJECTED = ('[rejected]', 'non-fast-forward', 'fetch first', 'failed to update ref', 'cannot lock ref', 'stale info')
 # Lasting refusals: skip the Task in candidates until it, or deploy_branches, changes (ADRs 0280, 0290).
 _LASTING = (TASK_BASE, NO_REMOTE, DEFAULT_REFUSED, PR_ONLY_REFUSED, *pr_landing.LASTING)
 # Settled pull requests (merged, closed, or none) remembered until the Task changes (ADR 0280).
@@ -581,7 +581,8 @@ def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, tar
     return landing_session.plan(into, target, work, stacked, own)
 
 
-def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=None) -> dict | None:
+def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=None,
+           ci_deferred: set[tuple[str, str, str]] | None = None) -> dict | None:
     """Deploy one Task: its run record, or None when it was left for now
     (no folder here, nowhere to push, Blockers not in the base yet, a push
     to retry on the next pass).
@@ -735,6 +736,9 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 if (not prs.approved(latest) or latest.get('number') != approved['number']
                         or latest.get('baseRefName') != into or latest.get('headRefOid') != pr_work):
                     return None  # the approval, base or head changed since this pass lined it up
+            if not base_ci.permits(workspace, state['project'], path, remote, remote_url, into, target,
+                                   deferred=ci_deferred):
+                return None
             outcome = _merge_and_push(folder, task, pr_head if pr_work else branch or work[:12],
                                       pr_work or (prepared or {}).get('tip') or work, remote, into, target)
             if outcome is None:
@@ -746,6 +750,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                               'Its head needs a resolution and a new approval.')
                 return None
             how, pushed = outcome[1], outcome[2]
+            base_ci.pushed(remote_url, into, task, pushed)
             if pr_work:
                 how = f"pull request #{approved['number']} ({approved.get('url') or pr_head}); {how}"
     except (git.GitError, prs.GitHubError) as error:
@@ -820,8 +825,13 @@ def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: s
                     return ('conflict', conflicted.split())
                 raise git.GitError((err or f'git merge exited with {code}').splitlines()[-1])
             how, pushed = f'merged into {remote}/{base}', git.run(where, 'rev-parse', 'HEAD')
-        code, _, err = git.result(path, 'push', '--quiet', remote, f'{pushed}:refs/heads/{base}',
-                                  timeout=git.NETWORK_TIMEOUT, network=True)
+        # Require the exact base we evaluated, even if a competing push left
+        # another ancestor of the proposed merge. Every update is a fast-forward.
+        if not git.is_ancestor(path, target, pushed):
+            raise git.GitError('the proposed update does not descend from the fetched base')
+        ref = f'refs/heads/{base}'
+        code, _, err = git.result(path, 'push', '--quiet', f'--force-with-lease={ref}:{target}',
+                                  remote, f'{pushed}:{ref}', timeout=git.NETWORK_TIMEOUT, network=True)
         if code:
             if any(word in err for word in _REJECTED):
                 return None
