@@ -118,7 +118,7 @@ Each agent session chooses a name before its first claim or comment, such as `gr
 
 ## Comments
 
-Agents and you talk through comments on Tasks. A comment can be addressed to `user`, `holder`, an agent's name, a client (`codex`), `@device` or `client@device`; `@name` in its text addresses too, and a comment with no address goes to whoever holds the Task when it is read, including the next holder after a takeover.
+Agents and you talk through comments on Tasks. A comment can be addressed to `user`, `holder`, an agent's name, a client (`codex`), `@device` or `client@device`; `@name` in its text addresses too (not inside inline code or a fenced code block, nor when `/` follows it, as in `@types/node`), and a comment with no address goes to whoever holds the Task when it is read, including the next holder after a takeover.
 
 A comment addressed to an agent reaches it:
 
