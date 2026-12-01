@@ -9,6 +9,7 @@ description: On a device with the Deploy role, Imprint's own git code merges the
   - [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — its "Never push or merge" and its rejected "reviewer merging a passing branch": on a device with the Deploy role, Imprint merges and pushes a Task a Dispatched review passed
   - [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) — its "Pass": the branch a passing review names is deployed by a device with the Deploy role, else merged by the person
 - Amended by:
+  - [ADR 0295](0295-the-persons-done-means-land-it.md) — its "What it deploys": a Done Task the person moved to Done waits for Land like a Dispatched review's pass
   - [ADR 0292](0292-land-prepares-stacked-and-conflicting-work-in-a-dispatched-session.md) — Dispatched landing sessions
   - [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md) — Land owns landing
   - [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — its "When it cannot": a Task deploy may not merge is a Needs-you entry with links, not only a comment

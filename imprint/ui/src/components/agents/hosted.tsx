@@ -381,7 +381,8 @@ export function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onC
 
 function HostedComposer({ session, onSent }: { session: HostedSession; onSent: () => void }) {
   const id = useId();
-  const [text, setText] = useState("");
+  const [draft, setDraft] = useState({ text: "" });
+  const { text } = draft;
   const [busy, setBusy] = useState(false);
   const working = session.state === "working";
   async function send(now: boolean) {
@@ -390,7 +391,8 @@ function HostedComposer({ session, onSent }: { session: HostedSession; onSent: (
     try {
       // A waiting message shows in the panel until it goes.
       await sendHostedMessage(session.id, text, now);
-      setText("");
+      // Each edit creates a new draft, even if it restores the same text.
+      setDraft((current) => current === draft ? { text: "" } : current);
       onSent();
     } catch (e) {
       toast.error("Not sent", { description: e instanceof Error ? e.message : String(e) });
@@ -401,7 +403,7 @@ function HostedComposer({ session, onSent }: { session: HostedSession; onSent: (
   return (
     <form className="grid gap-2 border-t border-border p-3" onSubmit={(e) => { e.preventDefault(); void send(false); }}>
       <label htmlFor={id} className="sr-only">Message to Cursor</label>
-      <Textarea id={id} value={text} onChange={(e) => setText(e.target.value)} rows={2} maxLength={20000} placeholder="Message Cursor"
+      <Textarea id={id} value={text} onChange={(e) => setDraft({ text: e.target.value })} rows={2} maxLength={20000} placeholder="Message Cursor"
         onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(false); } }} />
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-[11px] text-muted-foreground">

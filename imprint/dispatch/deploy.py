@@ -1,7 +1,8 @@
-"""Land reviewed Tasks on their recorded base (ADRs 0239 and 0291).
+"""Land approved Tasks on their recorded base (ADRs 0239, 0291 and 0295).
 
-Land uses Git to merge and push approved work. It requests a Dispatched
-landing session when reviewed work is stacked or conflicts with its base.
+Land uses Git to merge and push work a Dispatched review passed or the
+person moved to Done. It requests a Dispatched landing session when that
+work is stacked or conflicts with its base.
 
 The merge happens in a throwaway detached worktree on ``<remote>/<base>``:
 a fast-forward when the base has not moved, otherwise a merge commit made
@@ -82,27 +83,29 @@ def _tag(event: dict) -> dict | None:
 
 
 def waiting(history: list[dict]) -> bool:
-    """Whether a Done Task waits to be deployed: a Dispatched review passed
-    it after its last move to Done, and no deploy came since. A Task the
-    person moved to Done has no passing review after that move."""
+    """Whether a Done Task waits for Land: after its last move to Done, either
+    a Dispatched review passed it or the person moved it to Done, and no
+    deploy has landed it since (ADR 0295)."""
     done = [i for i, e in enumerate(history) if e['kind'] == 'moved' and e['data'].get('status') == 'done']
     if not done:
         return False
-    since = [_tag(e) for e in history[done[-1]:]]
+    last = done[-1]
+    since = [_tag(e) for e in history[last:]]
     passed = any(t and t.get('role') == 'review' and t.get('outcome') == 'passed' for t in since)
+    person = history[last]['actor'] == 'user'
     deployed = any(t and t.get('role') in store.LAND_ROLES and t.get('outcome') == 'deployed' for t in since)
-    return passed and not deployed
+    return (passed or person) and not deployed
 
 
 def candidates(workspace: str, *, pull_requests: bool = False, probe: bool = False) -> list[dict]:
     """The workspace's Tasks waiting to be deployed, oldest first: Done ones a
-    Dispatched review passed (``via`` review) and, with ``pull_requests``
-    (the Shepherd, ADR 0270), Tasks in Review or Done whose GitHub pull
-    request is approved (``via`` pr), leaving out those whose Blockers have
-    not landed (ADR 0282). ``probe``: the Dispatcher's pass, which may ask a
-    remote whether a held Task's branch or base moved there, or fetch the
-    base a waiting Task's Blockers should be in; a Board read never reaches
-    the network."""
+    Dispatched review passed or the person moved to Done (``via`` review) and,
+    with ``pull_requests``, Tasks in Review or Done whose GitHub pull request
+    is approved (``via`` pr), leaving out those whose Blockers have not landed
+    (ADR 0282). ``probe``: the Dispatcher's pass, which may ask a remote
+    whether a held Task's branch or base moved there, or fetch the base a
+    waiting Task's Blockers should be in; a Board read never reaches the
+    network."""
     return lined_up(workspace, pull_requests=pull_requests, probe=probe)[0]
 
 
@@ -118,6 +121,8 @@ def lined_up(workspace: str, *, pull_requests: bool = False,
     remotes: dict[str, str | None] = {}
     for state in [*tasks.listing(status='done', workspace=workspace),
                   *(tasks.listing(status='review', workspace=workspace) if pull_requests else [])]:
+        if state.get('kind') == 'feature':
+            continue  # Features have no branch to land (ADR 0295)
         if state.get('holder') or state.get('blocked') or tasks.kept_away(state, kept):
             continue
         if state['status'] == 'done' and 'user' in state['assignees'] and any(
@@ -129,6 +134,8 @@ def lined_up(workspace: str, *, pull_requests: bool = False,
         except LookupError:
             continue  # deleted meanwhile
         if state['status'] == 'done' and waiting(history):
+            if not tasks.handoff(state['id'], workspace=workspace).get('commit'):
+                continue  # nothing to land: no branch or checkpoint (ADR 0295)
             via = 'review'
         elif pull_requests and not state.get('holder') and not _deployed_since_moved(history):
             via = 'pr'
