@@ -17,6 +17,57 @@ from .view import _View, _view
 _MENTION = re.compile(r'(?<![\w@])@([A-Za-z0-9][A-Za-z0-9._-]*(?:@[A-Za-z0-9][A-Za-z0-9._-]*)?)')
 
 
+_FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
+_PARAGRAPH_BREAK = re.compile(r'(\n[ \t\r]*\n)')
+_BACKTICKS = re.compile(r'`+')
+
+
+def _mentions(text: str) -> list[str]:
+    """The ``@name`` mentions of a comment's prose: what its Markdown code
+    says (``@dataclass``, ``npm install -g @github/copilot``) addresses nobody,
+    nor does an ``@name`` followed by ``/``, a package scope or a path
+    (``@types/node``)."""
+    prose = ''.join(_outside_code_spans(part) for part in _PARAGRAPH_BREAK.split(_outside_fences(text)))
+    return [match.group(1).rstrip('.') for match in _MENTION.finditer(prose)
+            if not prose.startswith('/', match.end())]
+
+
+def _outside_fences(text: str) -> str:
+    """``text`` with each fenced code block's lines emptied, as CommonMark
+    reads fences: up to three spaces, then three or more backticks or tildes,
+    closed by a run of the same character at least as long, or by the end."""
+    lines, fence = [], ''
+    for line in text.split('\n'):
+        run = _FENCE.match(line)
+        rest = line[run.end():] if run else ''
+        if fence:
+            if run and run.group(1)[0] == fence[0] and len(run.group(1)) >= len(fence) and not rest.strip():
+                fence = ''
+            line = ''
+        elif run and not (run.group(1)[0] == '`' and '`' in rest):  # ```x``` on one line is a code span
+            fence, line = run.group(1), ''
+        lines.append(line)
+    return '\n'.join(lines)
+
+
+def _outside_code_spans(paragraph: str) -> str:
+    """``paragraph`` with each inline code span replaced by a space. A span
+    opens with a run of backticks and closes at the next run of the same
+    length; a run nothing closes is a literal backtick."""
+    runs = list(_BACKTICKS.finditer(paragraph))
+    kept, at, index = [], 0, 0
+    while index < len(runs):
+        opening = runs[index]
+        closing = next((later for later in range(index + 1, len(runs))
+                        if len(runs[later].group()) == len(opening.group())), None)
+        if closing is None:
+            index += 1
+            continue
+        kept += [paragraph[at:opening.start()], ' ']
+        at, index = runs[closing].end(), closing + 1
+    return ''.join(kept) + paragraph[at:]
+
+
 _ADDRESS = re.compile(r'^(?:@?[a-z0-9][a-z0-9._-]{0,63}|[a-z0-9][a-z0-9._-]{0,63}@[a-z0-9][a-z0-9._-]{0,63})$')
 
 
@@ -25,7 +76,7 @@ INBOX = 20
 
 def _addresses(values, text: str) -> list[str]:
     found = []
-    for value in [*(values or []), *(m.rstrip('.') for m in _MENTION.findall(text))]:
+    for value in [*(values or []), *_mentions(text)]:
         address = str(value or '').strip().lower()
         if not _ADDRESS.match(address):
             raise ValueError(f'{value!r} is not an address: use "user", "holder", a name, a client, '
@@ -43,7 +94,7 @@ DISPATCH_ROLES = ('work', 'review', 'refine', 'land', 'deploy', 'shepherd', 'lan
 def comment(task: str, text: str, *, to=(), actor: dict | None = None, workspace: str | None = None,
             dispatch: dict | None = None) -> dict:
     """Comment on a Task, optionally addressed; ``@name`` in the text
-    addresses too. ``dispatch`` tags Imprint's own note at the end of a
+    addresses too, outside Markdown code and unless ``/`` follows it. ``dispatch`` tags Imprint's own note at the end of a
     Dispatched run: ``{'run', 'role', 'outcome', 'started'}``, and
     ``'counted': False`` for a failure outside the Task (ADR 0255), which
     every paired device counts (ADR 0234). A Land deployment can carry its
