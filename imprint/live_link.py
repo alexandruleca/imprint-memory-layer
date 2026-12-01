@@ -327,12 +327,16 @@ def _fitted(page: dict, *, polling: bool, room: int | None = None, versions: boo
     rewritten in place (a reply being written, a tool call that ends) keeps
     its place and takes a new version, so versions do not follow that order.
     The page keeps its lowest versions that fit and ``next`` is the last
-    version kept: the next poll gets every version after it."""
+    version kept: the next poll gets every version after it.
+
+    The person's messages to the agent come first, held to a quarter of the
+    room (``_messages_fitted``), so the entries always have the rest."""
     room = TRAIL_ROOM if room is None else room
+    page = _messages_fitted(page, room // MESSAGES_SHARE)
     entries = page.get('entries') or []
     sizes = [len(_compact(entry)) + 1 for entry in entries]
     used = len(_compact({**page, 'entries': []}))
-    if used + sum(sizes) <= room:
+    if used + sum(sizes) <= room or not entries:
         return page
     if versions:
         for over in sorted(range(len(entries)), key=lambda i: _trail_mark(entries[i])):
@@ -363,6 +367,28 @@ def _fitted(page: dict, *, polling: bool, room: int | None = None, versions: boo
     # The newest line alone outgrows the frame: it comes shortened, and loading earlier ends where it begins.
     return {**page, 'entries': _shortened(page, line, room), 'start': cut,
             'more_before': bool(page.get('more_before')) or len(line) < len(entries)}
+
+
+MESSAGES_SHARE = 4  # the person's messages take at most a quarter of a trail page's room
+
+
+def _messages_fitted(page: dict, room: int) -> dict:
+    """``page`` with the person's newest messages to the agent that fit
+    ``room``, and how many older ones were left out in ``messages_left_out``.
+    Its device keeps up to 200 messages of up to 4,000 characters each, which
+    can outgrow a frame on their own once escaped; ordinary ones (about 4 KB
+    each) all fit. The same messages are left out on every poll, so the panel
+    shows a steady list, and its own device's panel shows them all."""
+    sent = page.get('messages') or []
+    used, kept = 0, 0
+    for message in reversed(sent):
+        used += len(_compact(message)) + 1
+        if used > room:
+            break
+        kept += 1
+    if kept == len(sent):
+        return page
+    return {**page, 'messages': sent[len(sent) - kept:], 'messages_left_out': len(sent) - kept}
 
 
 CUT_NOTE = '\n\n… (cut here: too long to send over the live link)'

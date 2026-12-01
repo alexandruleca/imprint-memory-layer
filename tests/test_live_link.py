@@ -463,6 +463,98 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         for part in (tail, polled, again, from_start, earlier, later):
             fits(part)
 
+    async def test_a_message_backlog_too_large_for_a_frame_keeps_the_newest_and_paging_moves_on(self):
+        """A device keeps up to 200 of the person's messages to an agent, each
+        up to 4,000 characters: 88 of them outside the BMP are more than a frame
+        holds once escaped, with no transcript entries at all. Over the relay
+        the first open and every poll keep the newest messages, say how many
+        older ones were left out, and give the transcript's entries the rest,
+        paging on through them (T-z5222)."""
+        from imprint import agent_activity, agent_messages, agents_live, config, tasks
+        from test_agents_live import claude, prompt
+        server = await serve(DroppingRelay().handler, '127.0.0.1', 0, max_size=None)  # as cmd/relay.go
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        self.endpoint = f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+        a, _ = await self.linked()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        data = Path(folder.name)
+        for patcher in (patch.object(config, 'get_data_dir', return_value=data),
+                        patch.object(tasks.actors, '_device', return_value='device-b'),
+                        patch.dict(os.environ, {'IMPRINT_WORKSPACE': '', 'CLAUDE_CODE_SESSION_ID': '',
+                                                'IMPRINT_CLIENT_SESSION': ''}),
+                        patch.object(agent_activity, '_session_id', None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        agent_activity.close()
+        self.addCleanup(agent_activity.close)
+        board = 'conversation:7a1b2c3d-aaaa-bbbb-cccc-444455556666'
+        agent_activity.start_session(str(data), 'default')
+        agent_activity.name_client('claude-code', '1.0')
+        agent_activity.set_board(board)
+        for n in range(88):  # as the dashboard's message box sends them, each at the longest allowed
+            agent_messages.send(board, chr(0x1F600 + n % 64) * agent_messages.TEXT_CHARS)
+        sent = agent_messages.messages(board)
+        self.assertEqual(len(sent), 88)
+        self.assertGreater(len(live_link._compact(sent)), live_link.FRAME_LIMIT)  # alone more than a frame
+
+        def fits(part):
+            self.assertLessEqual(len(live_link._compact(part)), live_link.TRAIL_ROOM)
+
+        def newest(part):
+            """The page's messages are the newest ones, and it counts the rest."""
+            kept = part['messages']
+            self.assertGreater(len(kept), 10)
+            self.assertEqual([m['id'] for m in kept], [m['id'] for m in sent[-len(kept):]])
+            self.assertEqual(part['messages_left_out'], 88 - len(kept))
+            return len(kept)
+
+        ids = lambda part: [e['id'] for e in part['entries']]  # noqa: E731
+        blocks = lambda *ns: [f'{offsets[n]}:{b}' for n in ns for b in range(5)]  # noqa: E731
+        with patch.object(agent_messages, 'board_session_of', return_value=board):
+            # Without a transcript, and so without entries: the first open and a poll.
+            with patch.object(agents_live, 'transcript_for', return_value=None):
+                bare = [await a.request('trail', {'agent': 'b1'}),
+                        await a.request('trail', {'agent': 'b1', 'after': 0})]
+            # With entries: three lines of five 20,000-character blocks, 1.2 MB each once escaped,
+            # which with the messages outgrow a frame.
+            path = data / 'c.jsonl'
+            lines = [prompt('Write it all out', 1_800_000_000.0)] + [claude(
+                'assistant', 1_800_000_010.0 + n, id=f'm{n}', model='claude-opus-5-5', stop_reason='end_turn',
+                usage={'input_tokens': 1, 'output_tokens': 1},
+                content=[{'type': 'text', 'text': chr(0x1F680 + n) * 20_000}] * 5) for n in range(3)]
+            path.write_text(''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines), encoding='utf-8')
+            offsets, at = [], 0
+            for line in lines:
+                offsets.append(at)
+                at += len((json.dumps(line, ensure_ascii=False) + '\n').encode())
+            end = path.stat().st_size
+            with patch.object(agents_live, 'transcript_for', return_value=(str(path), 'claude')):
+                tail = await a.request('trail', {'agent': 'b1'})
+                polls = [await a.request('trail', {'agent': 'b1', 'after': 0})]
+                while polls[-1]['next'] < end and len(polls) < 5:
+                    polls.append(await a.request('trail', {'agent': 'b1', 'after': polls[-1]['next']}))
+                polls.append(await a.request('trail', {'agent': 'b1', 'after': end}))
+        for part in bare:
+            self.assertEqual((part['entries'], part['transcript']), ([], False))
+        kept = {newest(part) for part in bare + [tail] + polls}
+        self.assertEqual(len(kept), 1)  # the same messages on every page: the panel's list stays steady
+        # The first open keeps its newest lines and offers the rest through Load earlier.
+        self.assertEqual(ids(tail), blocks(2, 3))
+        self.assertEqual((tail['start'], tail['next'], tail['more_before']), (offsets[2], end, True))
+        # Polls from the start reach every line whole, in order, and the cursor reaches the end.
+        self.assertEqual([e['id'] for part in polls for e in part['entries']],
+                         ['0:p'] + blocks(1, 2, 3))
+        self.assertEqual(len(polls), 3)
+        self.assertEqual((polls[-2]['next'], polls[-1]['next'], polls[-1]['entries']), (end, end, []))
+        self.assertFalse(any(e['text'].endswith(live_link.CUT_NOTE) for part in polls for e in part['entries']))
+        for part in bare + [tail] + polls:
+            fits(part)
+        # A page that fits whole goes as it is, with no count.
+        small = {**{key: value for key, value in polls[1].items() if key != 'messages_left_out'}, 'messages': sent[-3:]}
+        self.assertEqual(live_link._fitted(small, polling=True), small)
+
     async def test_a_hello_from_another_device_closes_the_link_on_either_side(self):
         # The joining side answers as another device than its pair names.
         a, impostor = self.link(A, B), self.link('bbbbbbbc', A)

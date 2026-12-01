@@ -78,6 +78,7 @@ export function ConversationPanel({ agent, now, remote }: {
 }) {
   const [entries, setEntries] = useState<ConversationEntry[]>([]);
   const [messages, setMessages] = useState<AgentMessage[]>(agent.messages ?? []);
+  const [messagesLeftOut, setMessagesLeftOut] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [transcript, setTranscript] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -104,6 +105,7 @@ export function ConversationPanel({ agent, now, remote }: {
         next.current = part.next;
         setTranscript(part.transcript);
         setMessages(part.messages);
+        setMessagesLeftOut(part.messages_left_out ?? 0);
         add(part.entries);
         setLoaded(true);
         setOffline(false);
@@ -180,6 +182,12 @@ export function ConversationPanel({ agent, now, remote }: {
           <Button variant="ghost" size="sm" className="self-center text-muted-foreground" disabled={loadingEarlier} onClick={() => void loadEarlier()}>
             Load earlier
           </Button>
+        )}
+        {remote && messagesLeftOut > 0 && (
+          <p className="self-center text-center text-xs text-muted-foreground">
+            {messagesLeftOut === 1 ? "Your oldest message to it is" : `Your ${messagesLeftOut} oldest messages to it are`} not
+            shown: too much to send over the live link. {remote.name} shows them all.
+          </p>
         )}
         {rows(entries, messages).map((row) => row.type === "message"
           ? <MessageRow key={`m-${row.message.id}`} message={row.message} now={now} />

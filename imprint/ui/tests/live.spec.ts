@@ -322,6 +322,9 @@ async function mockRemoteConversation(page: Page) {
     { kind: 'prompt', id: '0:p', at: now - 300, text: 'Retry the upload' },
     { kind: 'reply', id: '100:0', at: now - 290, text: 'Checking the **queue** first.' },
   ];
+  // Its device keeps more messages than one frame holds: the newest come, with how many older ones did not.
+  const messages = [{ id: 'm9', text: 'Use the EU bucket', sent_at: now - 200, state: 'delivered', via: 'tool',
+    delivered_at: now - 190, note: null, task: null }];
   await page.route(/\/api\/agents\/remote\/bbbbbbbb\/r1\/conversation/, route => {
     const url = new URL(route.request().url());
     polls.push(url.searchParams.get('after') ?? 'first');
@@ -331,12 +334,12 @@ async function mockRemoteConversation(page: Page) {
     const after = url.searchParams.get('after');
     if (after === null) {
       return route.fulfill({ json: { client: 'codex', entries, start: 0, next: 200, size: 200, more_before: false,
-        messages: [], transcript: true } });
+        messages, messages_left_out: 7, transcript: true } });
     }
     const fresh = polls.filter((p) => p !== 'first').length === 1
       ? [{ kind: 'reply', id: '200:0', at: now - 5, text: 'Queue is clear.' }] : [];
     return route.fulfill({ json: { client: 'codex', entries: fresh, start: Number(after), next: 300, size: 300,
-      more_before: false, messages: [], transcript: true } });
+      more_before: false, messages, messages_left_out: 7, transcript: true } });
   });
   return polls;
 }
@@ -356,6 +359,9 @@ test("a linked device's Conversation opens its trail over the link, keeps it whe
   await expect(trail.getByRole('article', { name: 'Reply' }).first()).toContainText('Checking the queue first.');
   await expect(panel.getByText(/Read from its transcript on bedrock/)).toBeVisible();
   await expect(trail.getByText('Queue is clear.')).toBeVisible();
+  await expect(trail.getByRole('article', { name: 'Your message' })).toContainText('Use the EU bucket');
+  await expect(trail.getByText(/Your 7 oldest messages to it are not shown: too much to send over the live link\. bedrock shows them all\./))
+    .toBeVisible();
   await expect(panel.getByLabel('Message to anvil')).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
   await expect(panel.getByText(/Messaging from here comes with Task 4/)).toBeVisible();

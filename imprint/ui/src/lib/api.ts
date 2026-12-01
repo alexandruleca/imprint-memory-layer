@@ -1318,6 +1318,8 @@ export type ConversationEntry = {
 export type ConversationPart = {
   client: "claude" | "codex" | "cursor" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
   messages: AgentMessage[]; transcript: boolean;
+  /** Over the live link: how many of the oldest messages were left out to fit a frame (ADR 0251). */
+  messages_left_out?: number;
 };
 /** A running session's conversation: its end, an earlier part (`before`), or what was written since `after`. */
 export function getConversation(sessionId: string, at: { after?: number; before?: number } = {}) {
