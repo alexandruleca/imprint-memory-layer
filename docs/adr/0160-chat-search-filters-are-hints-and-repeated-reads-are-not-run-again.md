@@ -16,7 +16,7 @@ A live run of the chat pipeline on the maintainer's machine (Windows, Radeon 806
 
 ## Decision
 
-1. **Guessed filters are hints.** When chat's `search` tool is called with any of `domain`, `layer`, `lang`, `kind` or `type`, it also runs the query without those filters (keeping `project`, `source`, `limit` and paging) and appends up to three results the filtered search did not return, under "Also matching without <filters> (these memories are not tagged that way)". Searches without such filters run once and are unchanged. The MCP `search` tool is unchanged: an agent that sets a filter there gets the filter.
+1. **Guessed filters are hints.** When chat's `search` tool is called with any of `domain`, `layer`, `lang`, `kind` or `type`, it also runs the query without those filters (keeping `project`, `source`, `limit` and paging) and appends up to three results the filtered search did not return, under "Also matching without `<filters>` (these memories are not tagged that way)". Searches without such filters run once and are unchanged. The MCP `search` tool is unchanged: an agent that sets a filter there gets the filter.
 2. **Repeated reads are not run again.** Within one reply, a call to a read tool with the same name and the same arguments (compared as sorted JSON) as an earlier call returns `[repeated call] … already ran with these arguments in this reply (call N); its result is above …` instead of running. Writes, the personal scheduling tools and `ask_user` always run. The note counts as no new evidence for the no-progress patience.
 
 ## Rejected alternatives

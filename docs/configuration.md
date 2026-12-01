@@ -248,7 +248,7 @@ Each setting also has an env var, `IMPRINT_*` except `HF_TOKEN` (shown via `impr
 
 ## Hosted Cursor access on paired devices
 
-For a shared workspace, the host's **Let <device> answer my agents** switch controls whether that paired device can answer hosted Cursor prompts. It defaults to off and is available on Live and on Sync under **Paired devices**. [ADR 0252](adr/0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)
+For a shared workspace, the host's **Let `<device>` answer my agents** switch controls whether that paired device can answer hosted Cursor prompts. It defaults to off and is available on Live and on Sync under **Paired devices**. [ADR 0252](adr/0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)
 
 ## Recall
 
