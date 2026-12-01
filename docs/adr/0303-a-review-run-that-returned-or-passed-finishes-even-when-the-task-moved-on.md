@@ -27,9 +27,9 @@ A Dispatched review run counts as decided when its own session moved the Task to
 
 On that outcome Imprint writes the same notes as today (ready to merge, or sent back to Ready with the structured tag every device counts). It releases only a claim that is still this run's; a claim another session has taken is left alone. Such a run counts toward neither `dispatch.failure_limit` nor the per-Task failure count, and does not assign the Task to the person by itself.
 
-Only the review run's own decision in history takes precedence over a finish-time stop or failure while the client is still alive: claim loss (`lost=`), a claim-ended stop (ENDED), and a session time-limit failure (`reason` with `stopped=False`), without an explicit `request_stop`. A review without its own decision still records claim loss or timeout before falling back to the Task's current status. Hand-back runs use their separate verdict path and still check for claim loss. An explicit stop recorded on the run (`stop_reason`) still stops.
+Only the review run's own decision in history takes precedence over a finish-time stop or failure while the client is still alive: claim loss (`lost=`), a claim-ended stop (ENDED / RELEASED / FINISHED — the claim is no longer held), and a session time-limit failure (`reason` with `stopped=False`), without an explicit stop. A review without its own decision still records claim loss or timeout before falling back to the Task's current status. Hand-back runs use their separate verdict path and still check for claim loss. An explicit stop recorded on the run (`stop_reason`), and a shutdown or local interrupt that calls `Session.stop` while this run still holds the claim, still stop — even when the session already moved the Task to Ready or Done.
 
-Releasing after a return uses `tasks.release(..., expected_session=…)` so a claim taken while the return note is written is left alone. `guards.after_review` still counts the returned round from that note, but assigns the person only when Ready, no live holder, and the Task's current Ready placement still being this run's Ready move (`status_at` equals that move's `recorded_at`) all hold inside the same write as the assignment; the hand-off note is written only when that assignment occurs.
+Releasing after a return uses `tasks.release(..., expected_session=…)` so a claim taken while the return note is written is left alone. `guards.after_review` still counts the returned round from that note, but assigns the person only when Ready, no live holder, and the event at the Task's current `status_at` still being a Ready move by this run during the run all hold inside the same write as the assignment (a same-status Ready move does not update `status_at`, so the hand-off matches that placement event, not the latest Ready move); the hand-off note is written only when that assignment occurs.
 
 ## Rejected alternatives
 
@@ -38,6 +38,8 @@ Releasing after a return uses `tasks.release(..., expected_session=…)` so a cl
 - **Recording `lost` when another session claimed after a return, then counting the round separately.** A decided review is not a lost claim; the other holder must keep working without Imprint releasing their claim or burning failure budgets.
 - **Checking Ready and no holder, then assigning in a later write.** A claim between those steps still hands the Task to the person at the round limit while another session holds it.
 - **Checking only Ready and no holder inside the assignment write.** A Done-then-Ready cycle after the reviewer's return still looks Ready and free when the late return is recorded, and wrongly hands the Task to the person.
+- **Matching `status_at` to this run's latest Ready move.** A same-status Ready→Ready move adds an event without updating `status_at`, so the latest Ready event is not the placement; the ordinary round-limit hand-off would be skipped after a repeated Ready move.
+- **Clearing every finish-time `reason` when history shows a decision.** Dashboard shutdown and a local interrupt call `Session.stop` without `stop_reason`; clearing those would record `returned`/`passed` instead of `stopped` while the run still held the claim.
 
 ## Consequences
 
@@ -48,6 +50,8 @@ Releasing after a return uses `tasks.release(..., expected_session=…)` so a cl
 - A session time limit that fires after this run's own return or pass, before the next claim check, no longer records `failed` instead of the decision.
 - A claim taken during the return note's write is not released; the return still records and counts.
 - Hitting `dispatch.review_rounds` on a late-recorded return does not hand the Task to the person when another session claims in the same moment as the hand-off write, when the Task has left Ready, or when Ready now comes from a later move than this return.
+- A repeated Ready move by the same review run still leaves `status_at` on the first Ready placement, so the round-limit hand-off still fires when that placement was this run's.
+- A dashboard shutdown or local interrupt after a return, while the run still holds the claim, still records `stopped` and does not write the returned note.
 - `finish` reads history for ordinary reviews eligible to finish with a decision, including when the Task is already Done or Ready.
 - An undecided review whose claim was taken by another session remains `lost` even if that session moved the Task to Done or Ready. It adds neither a review note nor a counted failure.
 - An undecided review that hits its time limit remains `failed` with a counted failure and no review note.
@@ -71,6 +75,8 @@ T-86z9f, 2026-12-01, `tests/test_dispatch_reviews.py` `DecidedReviewThenMovedTes
 - a return at `dispatch.review_rounds` while another agent holds the Task still writes the structured return note and counts the round, but does not assign the person;
 - a return at `dispatch.review_rounds` where another agent claims immediately before the assignment write still leaves that claim held and does not assign the person;
 - a return at `dispatch.review_rounds` where the person moves Done then Ready before the run is recorded still writes the structured return note and counts the round, but does not assign the person;
+- a return at `dispatch.review_rounds` that moves Ready a second time (same status) still assigns the person and writes the hand-off note;
+- a dashboard-style `Session.stop` after a return while the claim is still held ends as `stopped` with no returned note;
 - a reviewer that never moves the Task is still `failed` with a failure count of 1 when the Task stays in Review;
 - a reviewer that never moves the Task and hits its time limit is still `failed` with a failure count of 1 and no review note;
 - a reviewer that never moves the Task and whose Stale claim is taken by another session ends as `lost` after that session moves it to Ready or Done, with no review note or counted failure.

@@ -1254,10 +1254,12 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     (ADR 0303), even when another session has claimed or moved the Task
     first — including when the periodic claim check already set ``lost=``,
     stopped the session because the claim ended (ENDED), or the session hit
-    its time limit after that decision.
+    its time limit after that decision. A session stopped by the person or
+    the server's shutdown is still ``stopped``, including when that stop
+    arrives after the reviewer's own Ready or Done move while the claim is
+    still held.
     Any other end releases the claim this run holds, with a comment.
-    A session stopped by the person or the server's shutdown is ``stopped``,
-    one whose claim another device won is ``lost`` (ADR 0224), including
+    One whose claim another device won is ``lost`` (ADR 0224), including
     when the session exited before the periodic check saw it (ADR 0296),
     any other end ``failed`` (ADR 0220)."""
     from . import claimcheck
@@ -1274,7 +1276,9 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     # a person move that ends the claim (ENDED), or a timeout while the reviewer
     # is still alive after a return or pass must not erase the decision.
     # Undecided reviews and hand-backs keep loss/stop/timeout. An explicit
-    # request_stop (store stop_reason) still stops.
+    # request_stop (store stop_reason), and a shutdown or interrupt while this
+    # run still holds the claim (Session.stop with stopped=True, claim HELD),
+    # still stop.
     if (lost or reason) and not run.get('stop_reason'):
         decided_before_stop = (
             review_decision_in_run(run)
@@ -1282,7 +1286,15 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
                and state.get('kind') != 'feature'
             else None)
         if decided_before_stop:
-            lost, reason, stopped = None, None, False
+            # Yield only for claim-check and timeout causes; an explicit
+            # shutdown or local interrupt while the claim is still held stays
+            # stopped, matching finish's documented shutdown behaviour.
+            incidental = bool(lost) or not stopped
+            if not incidental and state is not None:
+                verdict, _ = claimcheck.standing(task, workspace, session_of(run_id))
+                incidental = verdict != claimcheck.HELD
+            if incidental:
+                lost, reason, stopped = None, None, False
         elif lost:
             detail = _lost(run, lost, started)
             store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome='lost', detail=detail)

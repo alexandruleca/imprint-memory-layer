@@ -738,25 +738,29 @@ def after_review(run: dict, outcome: str) -> None:
     if returned < max(1, limit('dispatch.review_rounds')):
         return
 
-    # The Ready placement this return made: later Done→Ready (or any other
-    # status change) updates status_at, so the hand-off must see the same
-    # timestamp that this run's Ready move wrote.
+    # The Ready placement that put the Task in Ready (status_at): a later
+    # Done→Ready updates it, and a same-status Ready move does not, so match
+    # that event — not this run's latest Ready move (ADR 0303).
     from . import claimcheck
     from .dispatched import session_of
     history = tasks.history(run['task'], workspace=run['workspace'])
     ours = claimcheck.holders(history, session_of(run['id']))
-    return_at = None
-    for event in history:
-        if event['recorded_at'] < run['started_at']:
-            continue
-        if (event['kind'] == 'moved' and event.get('session') in ours
-                and event['data'].get('status') == 'ready'):
-            return_at = event['recorded_at']
 
     def still_operative_return(_conn, _uid, state):
-        if ('user' in state['assignees'] or state.get('holder') or state['status'] != 'ready'
-                or return_at is None or state.get('status_at') != return_at):
+        if 'user' in state['assignees'] or state.get('holder') or state['status'] != 'ready':
             raise PermissionError(f"{state['id']} is no longer at this return's Ready placement")
+        status_at = state.get('status_at')
+        if status_at is None:
+            raise PermissionError(f"{state['id']} is no longer at this return's Ready placement")
+        for event in history:
+            if event['recorded_at'] != status_at:
+                continue
+            if (event['kind'] == 'moved' and event.get('session') in ours
+                    and event['data'].get('status') == 'ready'
+                    and event['recorded_at'] >= run['started_at']):
+                return
+            raise PermissionError(f"{state['id']} is no longer at this return's Ready placement")
+        raise PermissionError(f"{state['id']} is no longer at this return's Ready placement")
 
     try:
         tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'],

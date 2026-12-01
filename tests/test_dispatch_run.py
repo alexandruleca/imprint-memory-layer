@@ -162,9 +162,12 @@ FAKE_CLAUDE = textwrap.dedent('''\
                 tasks.checkpoint(task, 'Reviewed the integrated branch', branch=branch, commit=tip, actor=me)
             tasks.comment(task, 'Checked both criteria: they hold', actor=me)
             tasks.move(task, 'done', actor=me)
-        elif verdict == 'return':
+        elif verdict in ('return', 'return-twice'):
             tasks.comment(task, 'done.txt is empty: write the word done in it', to=['holder'], actor=me)
             tasks.move(task, 'ready', actor=me)
+            if verdict == 'return-twice':
+                # Same-status Ready move: status_at stays on the first placement (ADR 0303).
+                tasks.move(task, 'ready', actor=me)
         if hang:
             # Stays up so another session or the person can move the Task on before the run is recorded (ADR 0303).
             open(os.environ['FAKE_RECORD'] + '.decided', 'w').write(verdict)

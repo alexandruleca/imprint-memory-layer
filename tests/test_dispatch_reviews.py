@@ -489,6 +489,57 @@ class DecidedReviewThenMovedTests(LoopCase):
         self.assertEqual(guards.failures_in_a_row(), 0)
         self.assertNotIn('user', state['assignees'])
 
+    def test_a_repeated_ready_move_at_the_round_limit_still_assigns_the_person(self):
+        # Review→Ready then Ready→Ready: status_at stays on the first placement,
+        # so matching the latest Ready event wrongly skips the hand-off (ADR 0303).
+        self.enterContext(patch.dict(os.environ, {'IMPRINT_DISPATCH_REVIEW_ROUNDS': '1'}))
+        dispatched.run(self.task)
+        marker = Path(str(self.record) + '.decided')
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'return-twice-then-hang'}):
+            run, proc = dispatched.start(self.task, role='review')
+            self.addCleanup(end, proc.pid)
+            self.assertTrue(_until(marker.exists))
+            end(proc.pid)
+            proc.wait(timeout=5)
+            self.assertTrue(gone(proc.pid))
+        ended = dispatched.finish(run['id'], 0)
+        self.assertEqual(ended['outcome'], 'returned', ended)
+        state = tasks.get(self.task)
+        self.assertEqual(state['status'], 'ready')
+        self.assertIsNone(state.get('holder'))
+        self.assertIn('user', state['assignees'])
+        self.assertTrue(any('sent this Task back to Ready' in (c.get('text') or '')
+                            for c in state['comments']))
+        self.assertTrue(any('sent this Task back 1 times' in (c.get('text') or '')
+                            for c in state['comments']))
+        self.assertEqual(guards.failures_in_a_row(), 0)
+
+    def test_a_shutdown_after_a_return_still_records_stopped(self):
+        # Dispatcher.stop calls Session.stop without store stop_reason; that
+        # explicit stop must stay stopped even when the reviewer already
+        # returned and still holds the claim (ADR 0303).
+        dispatched.run(self.task)
+        marker = Path(str(self.record) + '.decided')
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'return-then-hang'}):
+            run, proc = dispatched.start(self.task, role='review')
+            session = dispatched.Session(run, proc)
+            self.addCleanup(end, proc.pid)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and not marker.exists():
+                self.assertIsNone(session.step())
+                time.sleep(0.05)
+            self.assertTrue(marker.exists(), 'the session never decided the review')
+            self.assertEqual(tasks.get(self.task)['status'], 'ready')
+            self.assertTrue(tasks.get(self.task).get('holder'))
+            session.stop('was stopped because the dashboard server stopped')
+            ended = session.step()
+        self.assertIsNotNone(ended, 'the run never ended')
+        self.assertEqual(ended['outcome'], 'stopped', ended)
+        self.assertEqual(ended['detail'], 'was stopped because the dashboard server stopped')
+        self.assertFalse(any('sent this Task back to Ready' in (c.get('text') or '')
+                             for c in tasks.get(self.task)['comments']))
+        self.assertEqual(guards.failures_in_a_row(), 0)
+
 
 class ReviewBaseTests(LoopCase):
     """What a reviewer diffs against (T-parfe): exact commits, not just their shape."""
