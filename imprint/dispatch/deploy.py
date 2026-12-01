@@ -381,6 +381,10 @@ def _pr_retry(state: dict, workspace: str, history: list[dict], remotes: dict[st
     return True
 
 
+# How work outside the base's history is in it all the same, as the already-in note says (ADR 0305).
+_ALREADY_IN = {'evidence': 'squash/cherry-pick', 'content': 'with the same changes', 'rebased': 'rebased'}
+
+
 def _already_in_project_base(state: dict, workspace: str) -> bool:
     """Whether the Task's work is already in the project's main base, so a
     Task-branch recorded base can still get Deploy's already-in note
@@ -411,7 +415,8 @@ def _already_in_project_base(state: dict, workspace: str) -> bool:
         if remote:
             code, out, _ = git.result(path, 'remote', 'get-url', remote)
             url = out.strip() if code == 0 else ''
-        return guards.landed(path, state, work, target, branch=branch, remote_url=url or None)
+        return guards.landed(path, state, work, target, branch=branch, remote_url=url or None,
+                             made=guards.made_from(state['id'], workspace))
     except git.GitError:
         return False
 
@@ -631,7 +636,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         remote_url = url.strip() if code == 0 else ''
         # Already-in (including squash/cherry-pick) is recorded even when this
         # device may not push to the base: it is not a merge (ADR 0286).
-        found = guards.landing(path, state, work, target, branch=branch, remote_url=remote_url or None)
+        found = guards.landing(path, state, work, target, branch=branch, remote_url=remote_url or None,
+                               made=guards.made_from(task, workspace))
         default = git.default_branch(path, remote, refresh=True) if not found else None
         can_push = _allowed(into, default, never_default=pr_only)
         approved = state.get('approved_pr')
@@ -694,8 +700,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         if found:
             kind, through = found
             how = f'it was already in {remote}/{into}'
-            if kind == 'evidence':
-                how += f' through {through[:12]}, squash/cherry-pick'
+            if kind != 'ancestor':
+                how += f' through {through[:12]}, {_ALREADY_IN[kind]}'
             pushed = through
             # The pull request Imprint opened for it, merged on GitHub, is named (ADR 0290).
             pr = pr_landing.merged(path, remote_url, tasks.history(task, workspace=workspace), target)
