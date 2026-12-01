@@ -48,6 +48,13 @@ class DeployCase(LoopCase):
         self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
         return tasks.handoff(self.task)
 
+    def person_done(self) -> dict:
+        """Worked, then the person moved the Task to Done (no Dispatched review)."""
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+            self.assertEqual(dispatched.run(self.task)['outcome'], 'review')
+        tasks.move(self.task, 'done', actor=tasks.USER)
+        return tasks.handoff(self.task)
+
     def remote(self, ref: str) -> str:
         return _out('--git-dir', str(self.bare), 'rev-parse', ref)
 
@@ -80,12 +87,40 @@ class DeployCase(LoopCase):
 
 
 class CandidateTests(DeployCase):
-    def test_a_task_a_dispatched_review_passed_waits_and_the_persons_own_done_does_not(self):
+    def test_a_task_a_dispatched_review_passed_or_the_person_moved_to_done_waits(self):
         self.passed()
         self.assertEqual([s['id'] for s in deploy.candidates('default')], [self.task])
         other = tasks.create('Done by hand', project='shop', status='ready', acceptance=['ok'])['id']
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+            self.assertEqual(dispatched.run(other)['outcome'], 'review')
         tasks.move(other, 'done', actor=tasks.USER)
-        self.assertNotIn(other, [s['id'] for s in deploy.candidates('default')])
+        self.assertEqual(sorted(self.ids()), sorted([self.task, other]))
+
+    def test_a_person_done_task_with_nothing_to_land_is_skipped_without_a_comment(self):
+        empty = tasks.create('Done with no work', project='shop', status='ready', acceptance=['ok'])['id']
+        tasks.move(empty, 'done', actor=tasks.USER)
+        feature = tasks.create('A Feature', project='shop', kind='feature')['id']
+        child = tasks.create('Its only Task', project='shop', status='ready', acceptance=['ok'],
+                             feature=feature)['id']
+        tasks.move(child, 'done', actor=tasks.USER)
+        before = len([e for e in tasks.history(empty) if e['kind'] == 'comment' and e['actor'] == 'system'])
+        self.assertNotIn(empty, self.ids())
+        self.assertNotIn(feature, self.ids())
+        self.assertIsNone(self.dispatcher.land())
+        after = len([e for e in tasks.history(empty) if e['kind'] == 'comment' and e['actor'] == 'system'])
+        self.assertEqual(after, before)
+
+    def test_the_last_move_to_done_decides_and_a_review_pass_still_counts(self):
+        self.person_done()
+        self.assertEqual(self.ids(), [self.task])
+        tasks.move(self.task, 'ready', actor=tasks.USER)
+        self.assertEqual(self.ids(), [])
+        tasks.move(self.task, 'done', actor=tasks.USER)
+        self.assertEqual(self.ids(), [self.task])
+        tasks.move(self.task, 'review', actor=tasks.USER)
+        self.assertEqual(self.ids(), [])
+        self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        self.assertEqual(self.ids(), [self.task])
 
     def test_a_landing_note_from_the_old_deploy_role_still_settles_the_task(self):
         self.passed()
@@ -121,13 +156,12 @@ class CandidateTests(DeployCase):
         self.assertEqual([s['id'] for s in deploy.candidates('default')], [self.task])
 
     def test_pull_request_lookups_resolve_each_project_once_and_settle(self):
-        # Two Done Tasks with no Dispatched review: only the Shepherd's PR path looks them up.
-        first = tasks.create('First done', project='shop', status='ready', acceptance=['ok'])['id']
-        second = tasks.create('Second done', project='shop', status='ready', acceptance=['ok'])['id']
+        # Two Tasks still in Review: only the approved-PR path looks them up.
+        first = tasks.create('First review', project='shop', status='ready', acceptance=['ok'])['id']
+        second = tasks.create('Second review', project='shop', status='ready', acceptance=['ok'])['id']
         for task in (first, second):
             with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
                 self.assertEqual(dispatched.run(task)['outcome'], 'review')
-            tasks.move(task, 'done', actor=tasks.USER)
         # Drop the suite's review-passed Task so candidates is PR-only.
         tasks.move(self.task, 'cancelled', actor=tasks.USER)
         resolves = []
@@ -170,6 +204,23 @@ class DeployTests(DeployCase):
         self.assertNotEqual(_out('-C', str(self.repo), 'rev-parse', 'dev'), handoff['commit'])
         # A deploy counts toward neither the daily limit nor what runs.
         self.assertEqual(guards.started_today(), 2)  # the worker and the reviewer only
+
+    def test_a_person_done_task_is_merged_like_a_reviewed_one(self):
+        handoff = self.person_done()
+        run = self.dispatcher.land()
+        self.assertEqual((run['role'], run['outcome']), ('land', 'deployed'))
+        self.assertEqual(self.remote('refs/heads/dev'), handoff['commit'])
+        self.assertIn(f"Deployed {handoff['commit'][:12]} to origin/dev", self.notes('deployed')[0])
+        self.assertEqual(deploy.candidates('default'), [])
+
+    def test_a_person_done_task_already_in_the_base_is_noted(self):
+        handoff = self.person_done()
+        _git(self.repo, 'push', '-q', 'origin', f"{handoff['commit']}:refs/heads/dev")
+        before = self.remote('refs/heads/dev')
+        self.dispatcher.land()
+        self.assertEqual(self.remote('refs/heads/dev'), before)
+        self.assertIn('already in origin/dev', self.notes('deployed')[0])
+        self.assertEqual(deploy.candidates('default'), [])
 
     def test_a_moved_base_gets_a_merge_commit_with_the_repositorys_identity_and_no_trailer(self):
         handoff = self.passed()
@@ -460,7 +511,11 @@ class BlockerTests(DeployCase):
         return blocker
 
     def unlanded_work(self, blocker: str) -> str:
-        """The Blocker Done, its last commit on a branch of its own on the remote, not in dev."""
+        """The Blocker Done with work on a branch of its own on the remote, not in
+        this device's base. Done by Imprint (not the person) so Land does not
+        take the Blocker itself: these tests cover a Done dependency whose work
+        lands elsewhere or by probe (ADR 0282). A person-Done Blocker is a Land
+        candidate of its own (ADR 0295); see CandidateTests and DeployTests."""
         _git(self.other, 'pull', '-q', '--ff-only')
         _git(self.other, 'checkout', '-q', '-b', 'prerequisite')
         (self.other / 'prerequisite.txt').write_text('needed first\n')
@@ -471,7 +526,7 @@ class BlockerTests(DeployCase):
         worker = tasks.agent('conversation:prerequisite', client='codex')
         tasks.claim(blocker, actor=worker)
         tasks.checkpoint(blocker, 'Work complete', branch='prerequisite', commit=commit, actor=worker)
-        tasks.move(blocker, 'done', actor=tasks.USER)
+        tasks.move(blocker, 'done', actor=SYSTEM)
         return commit
 
     def land_elsewhere(self) -> None:
