@@ -1,10 +1,12 @@
 name: Release
 
-# main publishes stable releases; dev publishes prereleases of the next stable
-# version through the same build (ADR 0066).
+# main publishes a stable release on every push. dev prereleases of the next
+# stable version come from a manual run on dev, through the same build
+# (ADRs 0066, 0293): gh workflow run release.yml --ref dev, once CI has
+# passed on that dev commit (a manual run is not gated on CI).
 on:
   push:
-    branches: [main, dev]
+    branches: [main]
   workflow_dispatch:
     inputs:
       bump:
@@ -14,8 +16,8 @@ on:
         type: choice
         options: [auto, patch, minor, major]
 
-# A newer dev push supersedes a dev build in progress; a stable release always
-# finishes. Each branch has its own group, so neither queues behind the other.
+# A newer manual dev run supersedes a dev build in progress; a stable release
+# always finishes. Each branch has its own group, so neither queues behind the other.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: ${{ github.ref == 'refs/heads/dev' }}
