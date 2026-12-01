@@ -24,8 +24,9 @@ import { cn } from "@/lib/utils";
  * entry Cursor adds for every session) and Reject; its question takes only
  * its options, or Skip.
  */
-export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
+export function PromptAnswer({ prompt, onAnswered, className, quiet = false, remote }: {
   prompt: AgentPrompt; onAnswered?: () => void; className?: string;
+  remote?: { fingerprint: string; agent: string };
   /** No toast on success: where the answer shows in the conversation, above a message box a toast would cover on a phone. */
   quiet?: boolean;
 }) {
@@ -42,7 +43,7 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
   async function send(answer: Answer, said: string) {
     setBusy(true);
     try {
-      const { state } = await answerAgentPrompt(prompt.id, answer);
+      const { state } = await answerAgentPrompt(prompt.id, answer, remote);
       setDone(true);
       if (!quiet) toast.success(said, { description: state === "delivered" ? `${client} has it.` : `${client} takes it within a moment.` });
       onAnswered?.();
@@ -53,7 +54,9 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
     }
   }
 
-  if (done) return <p className={cn("text-xs text-muted-foreground", className)} data-testid="prompt-answered">Answered; waiting for {client} to go on.</p>;
+  if (done || prompt.answered) return <p className={cn("text-xs text-muted-foreground", className)} data-testid="prompt-answered">
+    Answered{prompt.answered_from && ` from ${prompt.answered_from}`} · waiting for {client} to go on.
+  </p>;
 
   const deny = denying ? (
     <form className="flex gap-2" onSubmit={(e) => {

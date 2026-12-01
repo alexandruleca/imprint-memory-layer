@@ -426,7 +426,8 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         first, huge = prompt('Write it all out', 1_800_000_000.0), claude(
             'assistant', 1_800_000_010.0, id='m1', model='claude-opus-5-5', stop_reason='end_turn',
             usage={'input_tokens': 1, 'output_tokens': 1}, content=blocks)
-        path.write_text(json.dumps(first) + '\n' + json.dumps(huge, ensure_ascii=False) + '\n', encoding='utf-8')
+        path.write_text(json.dumps(first) + '\n' + json.dumps(huge, ensure_ascii=False) + '\n', encoding='utf-8',
+                        newline='\n')  # LF on Windows too: the expected ids are byte offsets
         line_at, end = len(json.dumps(first)) + 1, path.stat().st_size
         self.assertLess(end, 1_500_000)  # as Claude Code writes it, in UTF-8
         whole = agent_conversation.read(str(path), 'claude')
@@ -445,7 +446,7 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
             again = await a.request('trail', {'agent': 'b1', 'after': line_at})  # a poll from the line itself
             from_start = await a.request('trail', {'agent': 'b1', 'after': 0})
             earlier = await a.request('trail', {'agent': 'b1', 'before': tail['start']})
-            with path.open('a', encoding='utf-8') as handle:
+            with path.open('a', encoding='utf-8', newline='\n') as handle:
                 handle.write(json.dumps(prompt('And then?', 1_800_000_020.0)) + '\n')
             later = await a.request('trail', {'agent': 'b1', 'after': again['next']})
         # The first open: the newest line shortened, its blocks marked where cut, and earlier ones to load.
@@ -524,7 +525,8 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
                 'assistant', 1_800_000_010.0 + n, id=f'm{n}', model='claude-opus-5-5', stop_reason='end_turn',
                 usage={'input_tokens': 1, 'output_tokens': 1},
                 content=[{'type': 'text', 'text': chr(0x1F680 + n) * 20_000}] * 5) for n in range(3)]
-            path.write_text(''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines), encoding='utf-8')
+            path.write_text(''.join(json.dumps(line, ensure_ascii=False) + '\n' for line in lines), encoding='utf-8',
+                            newline='\n')  # LF on Windows too: the offsets below count one byte per line end
             offsets, at = [], 0
             for line in lines:
                 offsets.append(at)
@@ -709,7 +711,7 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         a, b = await self.linked()
         await a._send({'pairs': {'sends': 'p1'}})
         self.assertTrue(await until(lambda: a.refusals == 1))
-        self.assertEqual(b.theirs, {'sends': {'p1'}, 'receives': {'p1'}})
+        self.assertEqual(b.theirs, {'sends': {'p1'}, 'receives': {'p1'}, 'answers': set()})
         self.assertTrue(a.online and b.online)
 
     async def test_frames_it_cannot_read_are_refused_and_the_link_stays(self):
@@ -791,7 +793,7 @@ class PlanTests(unittest.TestCase):
         found = plans([pair('p2', B, 'receive', workspace='theirs'), pair('p1', B, 'send', workspace='mine')], A)
         self.assertEqual(found[B][0].room, room_for(pair('p1', B)))
         self.assertEqual(found[B][1], Scope((('p1', 'mine'),), (('p2', 'default'),)))
-        self.assertEqual(found[B][1].told(), {'sends': ['p1'], 'receives': ['p2']})
+        self.assertEqual(found[B][1].told(), {'sends': ['p1'], 'receives': ['p2'], 'answers': []})
         # A paused pair keeps the room (the other device may not know of the pause) but shares nothing.
         found = plans([pair('p1', B, enabled=False, workspace='one'), pair('p2', B, workspace='two'),
                        pair('p0', B, state='forget_pending')], A)
@@ -1008,7 +1010,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
 
 
 DEVICE = '''
-import asyncio, json, sys, time
+import asyncio, json, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
 from imprint import live_link
 mode, peer, shown = sys.argv[2], sys.argv[3], json.loads(sys.argv[4])
@@ -1034,6 +1036,37 @@ def ids(report):
 
 
 async def main():
+    if mode == 'serve_control':
+        from imprint import agent_activity, config, permission_prompts, processes, tasks
+        from imprint.dispatch import store
+        board = 'conversation:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+        sid = agent_activity.start_session(None, 'default')
+        agent_activity.name_client('claude-code', '2.1')
+        agent_activity.set_board(board)
+        task = tasks.create('Fixture task', project='fixture', acceptance=['x'], status='ready', workspace='default')
+        tasks.claim(task['id'], actor=tasks.agent(board, client='claude-code'), workspace='default')
+        payload = {'session_id': board.split(':')[1], 'tool_name': 'Bash', 'tool_input': {'command': 'printf hello'}}
+        data = config.get_data_dir()
+        waiter = asyncio.create_task(asyncio.to_thread(permission_prompts.wait, payload, data, 40))
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(50)'], start_new_session=True)
+        try:
+            store.add({'id': 'fixture-run', 'workspace': 'default', 'task': task['id'], 'project': 'fixture',
+                       'title': 'Fixture task', 'role': 'work', 'client': 'claude-code',
+                       'session': board,
+                       'pid': child.pid, 'pid_started': processes.started(child.pid)})
+            while not (prompts := permission_prompts.pending(data)):
+                await asyncio.sleep(.02)
+            shown['agents'][0].update(id=sid, prompts=prompts, dispatched={'run': 'fixture-run'})
+            say(event='fixture', agent=sid, prompt=prompts[0]['id'], task=task['id'], board=board)
+            async def observe():
+                say(event='hook_output', body=await waiter)
+                say(event='child_exit', code=await asyncio.to_thread(child.wait))
+            await asyncio.gather(live_link.run(report=lambda: shown), observe())
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+        return
     worker = asyncio.create_task(live_link.run(report=lambda: dict(shown, now=time.time())))
     if mode == 'serve':
         await worker
@@ -1051,6 +1084,17 @@ async def main():
 
     await until(lambda: state().get('online'))
     say(event='online', name=state()['name'])
+    if mode == 'control':
+        while True:
+            line = await asyncio.to_thread(sys.stdin.readline)
+            if not line:
+                return
+            op, body = json.loads(line)
+            try:
+                answer = state().get('answer_workspaces') if op == 'scope' else await live_link.request(peer, op, body)
+                say(event='reply', body=answer)
+            except live_link.LinkError as error:
+                say(event='reply', error=str(error))
     live_link.want(120)
     last = 0
     for _ in range(3):
@@ -1145,6 +1189,66 @@ class TwoDeviceTests(unittest.TestCase):
             self.assertTrue(line, proc.stderr.read() if proc.poll() is not None else 'no output')
             events.append(json.loads(line))
         return events
+
+    def test_remote_actions_require_the_matching_local_pair_grant_and_record_the_asking_device(self):
+        from imprint import agent_messages, config, permission_prompts, tasks
+        from imprint.dispatch import store
+
+        server = self._start(A, 'serve_control', B, REPORT_B)
+        fixture = self._events(server, 'fixture')[-1]
+        viewer = self._start(B, 'control', A, REPORT_A)
+        self._events(viewer, 'online')
+        sid, prompt = fixture['agent'], fixture['prompt']
+        actions = [
+            ('answer', {'prompt': prompt, 'answer': {'decision': 'allow'}, 'remote_device': 'forged'}),
+            ('message', {'text': 'Check the fixture', 'remote_device': 'forged'}),
+            ('stop', {'run': 'fixture-run', 'remote_device': 'forged'}),
+        ]
+
+        def request(op, body=None, *, target=sid):
+            viewer.stdin.write(json.dumps([op, {**(body or {}), 'agent': target}]) + '\n')
+            viewer.stdin.flush()
+            return self._events(viewer, 'reply')[-1]
+
+        self.assertEqual(request('scope')['body'], [])
+        for op, body in actions:
+            self.assertIn("doesn't let device-b answer", request(op, body)['error'])
+        with self._as(A):
+            self.assertFalse(permission_prompts.pending(config.get_data_dir())[0].get('answered'))
+            self.assertEqual(agent_messages.messages(fixture['board']), [])
+            self.assertIsNone(store.get('fixture-run')['stop_reason'])
+            self.assertEqual(tasks.get(fixture['task'], workspace='default')['comments'], [])
+            sync_pairs.set_lets_peer_answer(P2, True)
+        self.assertIn("doesn't let", request(*actions[0])['error'])
+        with self._as(A):
+            sync_pairs.set_lets_peer_answer(P1, True)
+        deadline = time.monotonic() + slack(8)
+        while request('scope')['body'] != ['default', 'private']:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.05)
+        self.assertIn('not shared', request('message', {'text': 'hello'}, target='nobody')['error'])
+        self.assertIn('no longer pending', request('answer', {'prompt': 'some-other-prompt', 'answer': {}})['error'])
+        self.assertIn('does not belong', request('stop', {'run': 'some-other-run'})['error'])
+        with self._as(A):
+            sync_pairs.set_lets_peer_answer(P2, False)
+        self.assertIn("doesn't let", request('message', {'text': 'hello'}, target='b2')['error'])
+        self.assertEqual(request(*actions[0])['body']['state'], 'delivered')
+        self.assertEqual(self._events(server, 'hook_output')[-1]['body']['hookSpecificOutput']['decision']['behavior'], 'allow')
+        self.assertEqual(request(*actions[1])['body']['message']['text'], 'From device-b: Check the fixture')
+        trail = request('trail')['body']
+        self.assertEqual(trail['remote_actions'][0]['text'], 'Answered from device-b')
+        self.assertEqual(trail['messages'][0]['text'], 'From device-b: Check the fixture')
+        self.assertEqual(request(*actions[2])['body'], {'stopped': True})
+        self.assertNotEqual(self._events(server, 'child_exit')[-1]['code'], 0)
+        self.assertIn('Stop requested from device-b', [a['text'] for a in request('trail')['body']['remote_actions']])
+        with self._as(A):
+            comments = tasks.get(fixture['task'], workspace='default')['comments']
+            self.assertEqual([comment['text'] for comment in comments], ['From device-b: Check the fixture'])
+            self.assertEqual(store.get('fixture-run')['stop_reason'], 'was stopped by the person from device-b')
+            sync_pairs.set_lets_peer_answer(P1, False)
+        self.assertIn("doesn't let", request(*actions[1])['error'])
+        with self._as(B):
+            self.assertFalse(sync_pairs.get(P1).get('lets_peer_answer', False))
 
     def test_the_watching_device_gets_a_report_every_3_seconds_and_answers_until_the_pairs_are_paused(self):
         self._start(A, 'serve', B, REPORT_B)
