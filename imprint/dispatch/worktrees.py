@@ -145,6 +145,18 @@ def _merge(where: str, target: str, message: str) -> str | None:
     return None
 
 
+def _take_in(where: str, tip: str, message: str) -> str | None:
+    """Bring ``tip`` into HEAD: fast-forward when HEAD is its ancestor, else a
+    merge commit. None when HEAD already has it or the take-in finished;
+    MERGE_HEAD when Git left conflicts."""
+    if git.is_ancestor(where, tip, 'HEAD'):
+        return None
+    if git.is_ancestor(where, 'HEAD', tip):
+        git.run(where, 'merge', '--ff-only', tip)
+        return None
+    return _merge(where, tip, message)
+
+
 def _fresh_base(folder: dict, base: str, target: str | None = None,
                 refresh_error: str | None = None) -> tuple[str, str | None, str, str]:
     """Where a new Task branch starts (T-0cdkz): (commit, fetch error, source, why).
@@ -196,9 +208,12 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
     original base before the session starts. ``start`` is the last recorded
     work, and ``target`` may pin a base already fetched for Blocker checks.
     A prior Task branch and tip seed a new worktree for interactive reviews
-    so it preserves the earlier Task history before integrating ``start``.
-    A fresh branch starts from the base's remote tip (``_fresh_base``);
-    ``base_source`` and ``base_reason`` say which commit that was and why."""
+    so it preserves the earlier Task history before integrating ``start``;
+    when the branch already exists locally and ``prior_tip`` is ahead, it is
+    taken in first (fast-forward or merge) on a clean worktree with no merge
+    in progress (T-ef2d4). A fresh branch starts from the base's remote tip
+    (``_fresh_base``); ``base_source`` and ``base_reason`` say which commit
+    that was and why."""
     path = location(folder, task_id)
     base = base or folder.get('branch') or folder['commit']
     existing = next((fields.get('branch', '').removeprefix('refs/heads/')
@@ -226,13 +241,18 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
     status, pending, _ = git.result(where, 'rev-parse', '--verify', 'MERGE_HEAD')
     pending = pending if status == 0 else ''
     before = git.run(where, 'rev-parse', 'HEAD')
-    catch_up = start if start and not git.is_ancestor(where, start, before) else None
-    handoff_pending = pending if pending and pending == catch_up else None
-    if catch_up and not (dirty or pending):
-        if git.is_ancestor(where, before, catch_up):
-            git.run(where, 'merge', '--ff-only', catch_up)
-        else:
-            handoff_pending = _merge(where, catch_up, 'Merge Task handoff')
+    # Published Task history first (T-ef2d4): an existing local tip can lag the
+    # fetched prior_tip from another device's review. Only on a clean tree with
+    # no merge already in progress; conflicts become handoff_pending so the
+    # session finishes the merge Imprint started, as with start.
+    prior_pending = None
+    if prior_tip and not (dirty or pending) and not git.is_ancestor(where, prior_tip, 'HEAD'):
+        prior_pending = _take_in(where, prior_tip, 'Merge published Task branch')
+    head = git.run(where, 'rev-parse', 'HEAD')
+    catch_up = start if start and not git.is_ancestor(where, start, head) else None
+    handoff_pending = prior_pending or (pending if pending and pending == catch_up else None)
+    if catch_up and not (dirty or pending or prior_pending):
+        handoff_pending = _take_in(where, catch_up, 'Merge Task handoff')
         catch_up = None
     if handoff_pending:
         pending = catch_up = None

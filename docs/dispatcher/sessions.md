@@ -1,0 +1,48 @@
+---
+title: Dispatcher claims, stopping, failures and limits
+---
+
+Before it starts one, its claim must reach the paired devices: the Dispatcher has sync exchange at once and waits up to 2 minutes for it, and starts nothing when another device's earlier claim won, or when you switch it off or the dashboard server stops meanwhile.
+While a session runs, the Dispatcher stops it itself as soon as its run no longer holds the claim: when another session's claim took the Task (recorded as lost), when the session released it unfinished (a failure), or when you released, cancelled or finished the Task (stopped, with its worktree kept).
+It stops a session, or does not start its client, when its Task becomes a Feature, which is worked through its own Tasks: the Board here refuses to link a Task to a held one, but a paired device the claim has not reached yet does not, and sync brings that link.
+The run is recorded as stopped, not failed, and its claim is released, even when it ends before the next check or at its time limit: a Feature's status follows its Tasks and is never read as the run's decision ([ADR 0250](../adr/0250-a-dispatched-run-whose-task-becomes-a-feature-is-stopped.md)).
+At most one session keeps working on a Task; if two devices' clocks disagree, both may start and the second in order is stopped when the other's claim arrives.
+On one device a Task has one session at a time, so a review never starts while its worker is still finishing, and a Task marked Blocked or waiting on another is not reviewed.
+When a session's client ends, whatever it left running in its process group ends too (on Linux, macOS and inside WSL), and on Linux, macOS and inside WSL so does every process that carries its run's marker in its environment, such as the shell commands Cursor CLI runs in sessions of their own, so its worktree is not left in use.
+An automatic update waits while a Dispatched session runs or is being started on the device, whoever started it, since a session can work for a long stretch without calling Imprint ([ADR 0175](../adr/0175-releases-install-by-themselves-when-nothing-would-be-interrupted.md)).
+
+## Pass-overs and failures
+
+The Dispatcher stores its runs in `data/dispatch.sqlite3` and their logs in `data/dispatch/`.
+It uses Imprint's end-of-run note tags to count review rounds and failures across paired devices.
+
+When the Dispatcher passes over a Task, the server logs the reason once per workspace and Task while it stays a candidate with that reason.
+It logs a changed reason or a subsequent start, and forgets the previous reason when the Task leaves the candidates.
+The dispatch status command and the Board strip continue to show current reasons.
+
+A failed start ends the current pass.
+If two consecutive starts of the same Task on this device fail for the same reason, the Dispatcher assigns the Task to you and posts the reason in **Needs you**.
+Unassign yourself or mark the Task **Ready for pickup** to let it try again.
+Within the device’s consecutive failure count, failed starts count once per Task toward `dispatch.failure_limit` ([ADR 0279](../adr/0279-repeated-failed-starts-park-the-task.md)).
+
+When a Cursor CLI run fails or stops, the Board comment uses the text of its last assistant event when available.
+If that event has no text, the Dispatcher uses its usual result and log fallbacks.
+A final-message file written by the client takes precedence.
+
+## Symptoms
+
+The Dispatcher also computes **symptoms**: deterministic signs that the flow has stopped moving a Task or a device ([ADR 0299](../adr/0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)).
+They reuse pass-over reasons, run records and landing state, and cache a `gh` check of each project's base.
+Each has a `dispatch.mend.*` threshold:
+
+- the same pass-over reason for one Task for `dispatch.mend.pass_over_minutes` (30 by default);
+- `dispatch.mend.failures_in_a_row` (2) failed sessions in a row on the device;
+- a failure-limit switch-off (`dispatch.mend.switch_off`), recorded when the Dispatcher switched itself off and over once you switch a role on again; roles you switched off yourself are not one;
+- a Done Task not landed for `dispatch.mend.not_landed_hours` (2);
+- `dispatch.mend.deploy_conflicts` (2) times Land met conflicts on one Done Task within `dispatch.mend.deploy_conflict_hours` (24): each landing session that began with Git stopped on conflicts counts once.
+  The symptom can appear on any paired device that has received the conflict notes and clears when the Task lands or the count in the window falls below the threshold;
+- a finished CI run on the base that failed, when `gh` is available (`dispatch.mend.ci_failed`): checked at most every five minutes: `imprint tasks dispatch status` waits for the check, the Board's strip starts it in the background and shows the last answer, and Needs you shows what it last found.
+
+Symptoms show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in Needs you's **Symptoms** group with their facts and age, whether or not a later Mend role is on.
+Each disappears when its cause clears.
+While concurrency is full or a limit holds the Dispatcher, it starts nothing but still checks each Task it passed over: one no longer in line is forgotten, and one passed over for its project's folder or for work missing from this device is checked again, so its symptom ends when that is fixed.

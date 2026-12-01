@@ -266,7 +266,10 @@ MISSING_WORK = "is not in this device's copy of the repository"
 
 # How often one Task's branch is fetched at most: about once a pass (ADR 0238).
 FETCH_EVERY = 60.0
-_fetched: dict[tuple[str, str], float] = {}
+# By (folder, branch) for fetch_work, and (folder, branch, 'refresh') for
+# refresh_branch, so a refresh never stops fetch_work from fetching a commit
+# pushed since (T-ef2d4).
+_fetched: dict[tuple[str, ...], float] = {}
 NO_UPSTREAM = 'no upstream'
 _BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
 
@@ -856,6 +859,24 @@ def fetch_work(task: str, folder: dict, workspace: str, handoff: dict) -> str | 
         print(f'[imprint] dispatcher could not fetch {branch} from {remote}: {error}', file=sys.stderr, flush=True)
         return f'fetching {branch} from {remote} failed: {error}'
     return None
+
+
+def refresh_branch(path: str, remote: str, branch: str) -> None:
+    """Fetch ``branch`` from ``remote`` even when its known commits are here:
+    its remote tip can be ahead of every checkpoint this device has (T-ef2d4,
+    T-cyhks). At most once a ``FETCH_EVERY`` for a branch, and not right after
+    ``fetch_work`` fetched it. A failed fetch is logged, and the caller goes
+    on with the remote-tracking ref it has."""
+    from . import git
+    now = time.monotonic()
+    own = (path, branch, 'refresh')
+    if any(key in _fetched and now - _fetched[key] < FETCH_EVERY for key in ((path, branch), own)):
+        return
+    _fetched[own] = now
+    try:
+        git.fetch_branch(path, remote, branch)
+    except git.GitError as error:
+        print(f'[imprint] dispatcher could not fetch {branch} from {remote}: {error}', file=sys.stderr, flush=True)
 
 
 def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take this Stale Task over') -> tuple[bool, dict]:

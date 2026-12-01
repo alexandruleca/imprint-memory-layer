@@ -31,6 +31,8 @@ Opening a stopped distribution's files starts it, so Imprint writes into a distr
 
 ### Personas in Codex
 
+[`registry_formats.py`](../imprint/registry_formats.py) renders the TOML Codex loads.
+
 Codex reads a custom agent as a TOML file, so a persona sits in `~/.codex/agents` as `<name>.toml` with its `name`, `description` and, as `developer_instructions`, the text after its front matter. Settings for Codex alone go in the persona's front matter under `codex:` and are written as top-level keys; Claude Code and Cursor ignore them:
 
 ```markdown
@@ -49,6 +51,8 @@ Only text, numbers and true/false values carry over. An edit made in the TOML fi
 
 ## What Imprint touches
 
+[`registry.py`](../imprint/registry.py) stores the files verbatim in `data/registry.sqlite3`, and [`registry_files.py`](../imprint/registry_files.py) reconciles the client copies.
+
 Each folder Imprint writes into holds `.imprint-managed.json`, listing what Imprint wrote there. From it:
 
 - **What you made yourself stays yours.** A skill folder or persona file Imprint did not write is never overwritten or removed. When one has the name of an item in the registry, the Skills page reports it; adopt it or rename one of the two.
@@ -58,6 +62,8 @@ Each folder Imprint writes into holds `.imprint-managed.json`, listing what Impr
 Passes run after every change in Imprint, after a sync brings items, when the dashboard starts and every 5 minutes while it runs, after `imprint connect` and `imprint disconnect`, and on `imprint skills apply`.
 
 ## Through Imprint's MCP server
+
+[`skills_tool.py`](../imprint/skills_tool.py) implements the MCP registry tools.
 
 Every client connected to Imprint, the desktop apps and WSL sessions included, can find and use your items without any folder:
 
