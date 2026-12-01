@@ -426,28 +426,27 @@ def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None =
 def _unlanded_by_git(state: dict, workspace: str | None, memo: dict | None, commits: dict[str, str]) -> list[str]:
     from . import folders, git
     memo = {} if memo is None else memo
-    recorded = recorded_base(state['id'], workspace)
-    commits = {blocker: commit for blocker, commit in commits.items()
-               if (state['project'], workspace, blocker, commit, recorded) not in _blockers_landed}
-    if not commits:
-        return []  # each one's work reached this base once, and stays there (ADR 0300)
     folder = _once(memo, ('folder', state['project'], workspace), lambda: folders.resolve(state['project'], workspace))
     if not folder['ok']:
         return list(commits)
     path = folder['path']
     try:
-        base = recorded or _once(
+        base = recorded_base(state['id'], workspace) or _once(
             memo, ('base', path, folder['project'], workspace),
             lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
-        target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
-        project_target = None
+        main = None
         if is_task_branch(base):
             try:
                 main = _once(memo, ('project_base', path, folder['project'], workspace),
                              lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
-                project_target = _once(memo, ('tip', path, main), lambda: _tip(memo, path, main))
             except (git.GitError, ValueError):
-                project_target = None
+                main = None
+        commits = {blocker: commit for blocker, commit in commits.items()
+                   if (path, blocker, commit, base, main) not in _blockers_landed}
+        if not commits:
+            return []  # each one's work reached this base once, and stays there (ADR 0300)
+        target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
+        project_target = _once(memo, ('tip', path, main), lambda: _tip(memo, path, main)) if main else None
         into = None if is_task_branch(base) else base
         remote = _once(memo, ('remote', path, into), lambda: remote_of(folder, into))
         missing = []
@@ -458,7 +457,7 @@ def _unlanded_by_git(state: dict, workspace: str | None, memo: dict | None, comm
                     remote=remote, fetch=False, project_target=project_target)):
                 if len(_blockers_landed) >= LANDING_KEPT:
                     _blockers_landed.clear()
-                _blockers_landed.add((state['project'], workspace, blocker, commit, recorded))
+                _blockers_landed.add((path, blocker, commit, base, main))
             else:
                 missing.append(blocker)
         return missing
@@ -466,11 +465,11 @@ def _unlanded_by_git(state: dict, workspace: str | None, memo: dict | None, comm
         return list(commits)
 
 
-# Blockers whose work reached a Task's base, by (project, workspace, Blocker,
-# its commit, the base the Task recorded or None for the project's). Work that
-# reached a base stays in it, so a read asks git only about the rest, before
-# it resolves a folder: through WSL each Blocker cost three to five git calls
-# on every read (ADR 0300).
+# Blockers whose work reached a Task's base, by (folder, Blocker, its commit,
+# the base's name, the project's base when that is another Task's branch).
+# Work that reached a base stays in it, so a read asks git only about the
+# rest; a project whose base changes (dev to main) asks again. Through WSL
+# each Blocker cost three to five git calls on every read (ADR 0300).
 _blockers_landed: set[tuple] = set()
 
 

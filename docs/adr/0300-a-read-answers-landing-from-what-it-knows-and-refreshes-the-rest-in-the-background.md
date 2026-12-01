@@ -20,17 +20,17 @@ Board reads (`attach`) and every Dispatcher pass with Work on (`paused`) call th
 
 ## Decision
 
-**A landed answer stays for the same work.** An answer records what it was computed from: the Task's checkpoint commit and branch and its recorded landing (ADR 0286). While those are unchanged, a landed answer is reused without git, from memory or, after a restart, from this device's `landing:<task>` setting, which now carries them as `inputs`. Work that reached its base does not leave it.
+**A landed answer stays for the same work in the same base.** An answer records what it was computed from (the Task's checkpoint commit and branch and its recorded landing, ADR 0286) as `inputs`, and the repository and base it is about as `target`. Both are kept in memory and in this device's `landing:<task>` setting. A read serves a landed answer for the same inputs as it stands. The background refresh keeps it only while the Task's work would still land in that repository and base, which costs two git calls per project for the folder and its branch listing. When the project's base changes (its folder moves from `dev` to `main`), the answer is computed again. Work that reached a base does not leave it.
 
 **A read spends at most one second of git.** When the cache is not fresh:
 
-- an answer that is only old (the cache expired, nothing else changed) is served as it stands;
+- an answer it has (the cache expired, nothing else changed; or a landed answer for the same work) is served as it stands;
 - an answer the read has none for (a Task new to Done, every answer after a restart, or every one not landed after Deploy was switched on or off) is computed within `READ_BUDGET` (one second), with git's reads kept local and bounded by what is left of it ([`git.local_reads`](../../imprint/dispatch/git.py));
 - an answer the time ran out for keeps this device's last stored answer, or shows **unknown here** until one exists.
 
-**One background refresh computes the rest.** What a read left goes to one thread per workspace, which computes every answer not landed without a budget and replaces the cache when it finishes. A read that ran meanwhile keeps the background's newer answers. `force` still computes every answer at once.
+**One background refresh checks the rest.** What a read left goes to one thread per workspace. Without a budget, it keeps the landed answers whose target is unchanged, computes every other answer, and replaces the cache when it finishes. A read that ran meanwhile keeps the background's newer answers. `force` still computes every answer at once.
 
-**Needs you's Blocker rows take these answers.** A landing answer records whether it is about the project's own base. A Blocker check of a Task on that base takes a Done Blocker's answer, landed or not, without git; a Task on another Task's branch takes only a landed answer (its base may hold a Blocker's work already); a Task on any other base asks git as before. A Blocker whose work reached a base is not asked about again for that base. The Dispatcher's and Land's own Blocker checks still ask git every time.
+**Needs you's Blocker rows take these answers.** A landing answer records whether it is about the project's own base. A Blocker check of a Task on that base takes a Done Blocker's landed answer without git, and a not-landed one only when its reason was reached after asking whether the work is in that base: waiting for Land, waiting for your merge, conflicts, stacked, not pushed. "No folder or remote" and "unknown here" are left to git: the Blocker check reads local refs, where a repository with no upstream can hold the work. A Task on another Task's branch takes only a landed answer, since its base may hold a Blocker's work already. A Task on any other base asks git as before. A Blocker whose work reached a base is not asked about again for that base, by the folder and the base's name, so a changed base asks again. The Dispatcher's and Land's own Blocker checks still ask git every time.
 
 **Unchanged answers are not written again.** A setting is written only when its answer or inputs changed, so 187 Done Tasks do not rewrite and sync 187 settings every few minutes.
 
@@ -39,12 +39,14 @@ Board reads (`attach`) and every Dispatcher pass with Work on (`paused`) call th
 - **A longer TTL.** It would postpone the same ten minutes, and a stale-at-birth stamp would still restart it.
 - **Batching the git calls** (one `rev-list` of the base, one `cat-file --batch-check`). It would cut the cost of each refresh but not take it off the request path; most of the 2,509 calls were for Tasks whose answer could not change.
 - **Computing landing only in the background, with reads never asking git.** A read after a Task moved to Done, or after Deploy was switched, would show a stale or unknown answer even where git answers in milliseconds. The budget keeps inline answers where git is fast (Linux, macOS, the tests) and caps them where it is not.
+- **Checking a landed answer's base on every read.** Exact after a base change, but it costs a folder lookup and a branch listing per project on every read (about half a second each through WSL). The background refresh checks it at most a few minutes later.
 - **Trusting another device's landed answer.** It is shown for projects this device has no folder for, as before, but only this device's own answers are reused without asking git.
 
 ## Consequences
 
 - Needs you, Board reads and Dispatcher passes pay at most one second for landing; on Northrend they no longer wait minutes.
 - After a restart, or after Deploy is switched, some not-landed answers can show their last stored answer, or unknown here, until the background refresh finishes.
+- After a project's base changes, a landed answer and the Blocker rows that take it can show the old base's answer until the next background refresh, at most a few minutes.
 - A base whose history is rewritten so that landed work leaves it keeps showing that work as landed until the Task's checkpoint or recorded landing changes.
 - A Blocker row on Needs you ("Waiting for … to reach this Task's base") can outlast the Blocker's landing by the age of its landing answer, a few minutes at most, until the background refresh. The Dispatcher does not wait for that: it asks git itself.
 
@@ -67,4 +69,4 @@ T-9chy8, 2026-12-01, natively on Northrend (Windows 11, the installed runtime's 
 
 - The installed release (v0.68.0-dev.1, before landing) answered the live endpoint over HTTP in 1.5-2.5 s warm.
 - The warm reads listed the same 53 rows each time. Rows with Needs you's Blocker check taking landing answers and rows with it asking git were identical in one process. The one row that differed from the first read was an agent waiting for an answer, which comes from live sessions.
-- Python: `tests/test_landing.py` covers a landed answer kept from memory and from the stored setting after a reset, an old answer served while the background refreshes it, a read that runs out of its budget, unchanged answers not written again, `settled`, and the Blocker rules for a Task on the project's base, on another Task's branch and on another base. `tests/test_dispatch_remote.py` covers Needs you's Blocker rows ending once landing refreshes after the base moves, and no git about a landed Blocker once the base moves on. All of these fail on the code before this record. 259 tests across landing, Needs you, the Dispatcher's remote, landed, unlanded, pull-request, shepherd, loop and deploy modules, and `tasks_tool`, pass.
+- Python: `tests/test_landing.py` covers a landed answer kept from memory and from the stored setting after a reset, an old answer served while the background refreshes it, a read that runs out of its budget, unchanged answers not written again, `settled`, and the Blocker rules for a Task on the project's base, on another Task's branch and on another base. `tests/test_dispatch_remote.py` covers Needs you's Blocker rows ending once landing refreshes after the base moves, and no git about a landed Blocker once the base moves on. All of these fail on the code before this record. The review of b5d963df found two more gaps, now covered by `LandingFollowsItsBase` over real repositories (both fail on b5d963df): a landed answer and a landed Blocker kept after the project's folder moved from `dev` to `main`, and a false Blocker row in a repository with no upstream. 259 tests across landing, Needs you, the Dispatcher's remote, landed, unlanded, pull-request, shepherd, loop and deploy modules, and `tasks_tool`, pass.
