@@ -6,7 +6,7 @@ const roles = [
   { name: 'Refine', body: 'gives Backlog tasks the criteria they lack' },
   { name: 'Work', body: 'takes Ready tasks, each in its own worktree' },
   { name: 'Review', body: 'checks the work with another client' },
-  { name: 'Deploy', body: 'merges what a review passed' },
+  { name: 'Deploy', body: 'merges what a review passed, or opens a PR for you' },
   { name: 'Shepherd', body: 'merges approved PRs, hands stalled tasks back' },
 ];
 
@@ -24,7 +24,7 @@ const cards = [
   {
     icon: 'merge',
     title: 'The Shepherd',
-    body: 'Merges tasks whose review passed or whose GitHub pull request is approved into dev, and never into main: those wait for you with a link. It also reads each task the review-round limit gave you and hands it back to the agents unless it really needs your input.',
+    body: 'Merges tasks whose review passed or whose GitHub pull request is approved into dev, and never into main: a reviewed task gets a pull request there for you to merge, or waits for you with a link. It also reads each task the review-round limit gave you and hands it back to the agents unless it really needs your input.',
   },
   {
     icon: 'sync',

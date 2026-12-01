@@ -14,6 +14,7 @@ description: On a device with the Deploy role, Imprint's own git code merges the
   - [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) — lasting refusals and settled pull requests are not re-checked every pass
   - [ADR 0282](0282-deploy-waits-for-a-tasks-blockers-to-land.md) — what it deploys: a Task a Dispatched review passed waits until its Blockers have landed in the base it merges into
   - [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) — its "already in the base": ancestry alone is replaced by one `landed` check that also recognises squash, cherry-pick and pull-request merges
+  - [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) — its "When it cannot": a base that is the remote's default branch gets one GitHub pull request per reviewed Task for the person to merge, not only a comment
 - Related: [ADR 0234](0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md) (end-of-run tags), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) (the Deploy role), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches on the remote)
 
 ## Context

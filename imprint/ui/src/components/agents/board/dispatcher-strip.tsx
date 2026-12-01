@@ -25,6 +25,7 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
   lost: { label: "another device took it", tone: "text-muted-foreground" },
   refused: { label: "not started", tone: "text-muted-foreground" },
   deployed: { label: "deployed", tone: "text-emerald-700 dark:text-emerald-300" },
+  "pull-request": { label: "pull request for you to merge", tone: "text-emerald-700 dark:text-emerald-300" },
   conflict: { label: "conflicts: back to Ready", tone: "text-amber-700 dark:text-amber-300" },
   "handed-back": { label: "handed back to agents", tone: "text-emerald-700 dark:text-emerald-300" },
   kept: { label: "needs you", tone: "text-amber-700 dark:text-amber-300" },
@@ -39,9 +40,9 @@ const ROLES: { role: DispatchRole; label: string; doing: string; hint: string }[
   { role: "refine", label: "Refine Backlog", doing: "refines Backlog tasks when nothing else waits",
     hint: "When nothing waits for review or work, an agent adds acceptance criteria and detail to Backlog tasks that have none. They stay in Backlog for you to move." },
   { role: "deploy", label: "Deploy", doing: "merges and pushes each task a review passed",
-    hint: "Merges each task a Dispatched review passed into the branch its work started from and pushes it, never with force and never to the remote's default branch unless Settings lists it. No agent runs for this." },
+    hint: "Merges each task a Dispatched review passed into the branch its work started from and pushes it, never with force and never to the remote's default branch unless Settings lists it: there it opens a GitHub pull request for you to merge, when this device has gh. No agent runs for this." },
   { role: "shepherd", label: "Shepherd", doing: "merges approved work into dev and hands back tasks stopped only by review rounds",
-    hint: "Merges tasks whose review passed or whose GitHub pull request is approved into their branch, never into main: those wait for you on Needs you with a link. An agent also reads each task the review-round limit gave you and hands it back to agents unless it needs your input." },
+    hint: "Merges tasks whose review passed or whose GitHub pull request is approved into their branch, never into main: those get a GitHub pull request for you to merge, when this device has gh, or wait for you on Needs you with a link. An agent also reads each task the review-round limit gave you and hands it back to agents unless it needs your input." },
 ];
 
 /** The roles on, from an API that may predate them (ADR 0237): its on switch meant Work and Review. */

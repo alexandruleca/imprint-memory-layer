@@ -14,7 +14,7 @@ import re
 import time
 
 from . import config, tasks
-from .dispatch import deploy, folders, guards, git, store
+from .dispatch import deploy, folders, guards, git, pr_landing, store
 from .tasks import actors
 from .tasks.store import _reading, _writing
 
@@ -190,10 +190,11 @@ def _merge_links(folder: dict, remote: str | None, base: str, branch: str | None
 
 
 def _refusal_note(state: dict) -> dict | None:
-    """The latest Deploy / Shepherd refusal note on a Done Task, if any, with
-    no later Deployed note (ADR 0270 / 0274)."""
+    """The latest Deploy / Shepherd refusal note on a Done Task, or Deploy's
+    note about the Task's pull request (ADR 0290), if any, with no later
+    Deployed note (ADR 0270 / 0274)."""
     refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE,
-                deploy.BASE_GONE, deploy.FAILED)
+                deploy.BASE_GONE, deploy.FAILED, *pr_landing.MARKERS)
     note = None
     for comment in state.get('comments') or []:
         if (comment.get('by') or {}).get('kind') != 'system':
@@ -204,6 +205,21 @@ def _refusal_note(state: dict) -> dict | None:
         elif text.startswith('Deployed '):
             note = None
     return note
+
+
+def _pull_request_answer(note: dict, since: float) -> dict:
+    """A Done Task waiting on the pull request Deploy opened for it, closed
+    unmerged, or that Deploy could not open for its stacked commits (ADR
+    0290). The note says it all, with the pull request's link."""
+    text = note['text']
+    if pr_landing.CONFLICTS in text:
+        reason = CONFLICTS
+    elif pr_landing.UNNAMED in text:
+        reason = STACKED
+    else:  # it waits for the person's merge on GitHub, or was closed without merging
+        reason = WAITING_MERGE
+    return _answer(landed=False, reason=reason, since=note.get('at') or since, action=text,
+                   links=_links_from_text(text))
 
 
 def _deploy_may_push(folder: dict, base: str, workspace: str) -> bool:
@@ -333,6 +349,11 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     if guards.landed(path, state, work, tip, branch=branch, remote_url=url or None):
         return _answer(landed=True, since=since)
 
+    note = _refusal_note(state)
+    if note and any(marker in note['text'] for marker in pr_landing.MARKERS):
+        # Its pull request's own branch settles what the checks below ask of the Task branch (ADR 0290).
+        return _pull_request_answer(note, since)
+
     # Not landed: exactly one reason, most blocking first.
     if _not_pushed(path, work, branch, last):
         return _answer(landed=False, reason=NOT_PUSHED, since=since)
@@ -351,7 +372,6 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
 
     # base CI red: reserved until T-8qh61 lands a check.
     links = _merge_links(folder, remote, into, branch)
-    note = _refusal_note(state)
     if note:
         text = note['text']
         links = _links_from_text(text) or links
