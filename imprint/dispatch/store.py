@@ -21,6 +21,9 @@ LANDING_ROLE = 'landing'  # a session started by Land
 LEGACY_ROLES = {'deploy', 'shepherd'}
 # The old single switch meant both of these (ADR 0220).
 SWITCH_ROLES = ('work', 'review')
+# Roles that start agent sessions and may pin a client of their own (amends ADR 0261).
+# Land and Mend join the strip when those roles exist; Deploy never does (no agent).
+CLIENT_ROLES = ('work', 'review', 'refine', 'land', 'mend')
 
 COLUMNS = ('id', 'workspace', 'task', 'title', 'project', 'client', 'role', 'session', 'conversation', 'claim',
            'pid', 'worktree', 'branch', 'base', 'started_at', 'ended_at', 'exit_code', 'outcome', 'detail',
@@ -116,6 +119,10 @@ def _connect() -> sqlite3.Connection:
                               row['shepherd'] and not (review and review['enabled'])))
     conn.execute('CREATE TABLE IF NOT EXISTS rotation (workspace TEXT NOT NULL, place TEXT NOT NULL, last TEXT NOT NULL,'
                  ' changed_at REAL NOT NULL, PRIMARY KEY (workspace, place))')
+    # Optional client per session-starting role, per workspace on this device (amends ADR 0261).
+    # client '' means Any (Rotation through default_client then the Rotation).
+    conn.execute('CREATE TABLE IF NOT EXISTS role_clients (workspace TEXT NOT NULL, role TEXT NOT NULL,'
+                 ' client TEXT NOT NULL, changed_at REAL NOT NULL, PRIMARY KEY (workspace, role))')
     # The projects this device's Dispatcher cloned because it had no folder for them (ADR 0253).
     conn.execute('CREATE TABLE IF NOT EXISTS clones (workspace TEXT NOT NULL, project TEXT NOT NULL, path TEXT NOT NULL,'
                  ' distro TEXT, remote TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (workspace, project))')
@@ -273,6 +280,60 @@ def switch_refining(workspace: str, enabled: bool) -> bool:
 
 def refining_workspaces() -> list[str]:
     return workspaces_with('refine')
+
+
+def role_client(workspace: str, role: str) -> str:
+    """The client pinned for ``role`` in ``workspace`` on this device, or
+    '' for Any (Rotation). Unknown roles raise; an unset pin is Any."""
+    if role not in CLIENT_ROLES:
+        raise ValueError(f"unknown client role {role}: the roles are {', '.join(CLIENT_ROLES)}")
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT client FROM role_clients WHERE workspace = ? AND role = ?',
+                           (workspace, role)).fetchone()
+    return (row['client'] if row else '') or ''
+
+
+def role_clients(workspace: str) -> dict[str, str]:
+    """Every session-starting role's pinned client for ``workspace`` on this
+    device; missing roles are Any ('')."""
+    with closing(_connect()) as conn:
+        found = {row['role']: row['client'] or ''
+                 for row in conn.execute('SELECT role, client FROM role_clients WHERE workspace = ?', (workspace,))
+                 if row['role'] in CLIENT_ROLES}
+    return {role: found.get(role, '') for role in CLIENT_ROLES}
+
+
+def set_role_client(workspace: str, role: str, client: str) -> str:
+    """Pin ``client`` for ``role`` in ``workspace`` on this device, or clear
+    it with '' / 'any'. Returns the stored value ('' for Any)."""
+    if role not in CLIENT_ROLES:
+        raise ValueError(f"unknown client role {role}: the roles are {', '.join(CLIENT_ROLES)}")
+    pinned = '' if not client or client.strip().lower() in ('any', 'in-turn', 'rotation') else client.strip()
+    if pinned and pinned not in runners_clients():
+        raise ValueError(f"unknown client {pinned}: choose one of {', '.join(runners_clients())}, or any")
+    now = time.time()
+    with closing(_connect()) as conn, conn:
+        if not pinned:
+            conn.execute('DELETE FROM role_clients WHERE workspace = ? AND role = ?', (workspace, role))
+        else:
+            conn.execute('INSERT INTO role_clients (workspace, role, client, changed_at) VALUES (?, ?, ?, ?) '
+                         'ON CONFLICT (workspace, role) DO UPDATE SET client = excluded.client, '
+                         'changed_at = excluded.changed_at',
+                         (workspace, role, pinned, now))
+    return pinned
+
+
+def set_role_clients(workspace: str, wanted: dict) -> dict[str, str]:
+    """Set each given role's client for ``workspace``; returns all pins."""
+    for role, client in wanted.items():
+        set_role_client(workspace, role, client if client is not None else '')
+    return role_clients(workspace)
+
+
+def runners_clients() -> tuple[str, ...]:
+    """The clients a role may pin, in the runners' order."""
+    from . import runners
+    return tuple(runners.RUNNERS)
 
 
 def mark_run_cleaned(run_id: str) -> None:
