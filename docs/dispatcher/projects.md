@@ -1,0 +1,11 @@
+---
+title: Dispatcher projects, folders and clones
+---
+
+A project's folder on a device is the one mapped to it there, else the folder of its most recent agent session; a git worktree found either way, such as a Dispatched session's under `~/.imprint/worktrees/` or a Claude Code subagent's under `.claude/worktrees/`, stands for its repository's main checkout, so the project's folder does not follow whichever Task ran last.
+A device works in every project of the workspace, including ones it has no folder for: a device that has a project's folder records on the Board where its repository is cloned from and which branch work starts from (its main branch by the same rule; a Task's branch is never recorded nor taken from another device), and a device whose roles have work in a project it lacks clones it into `~/.imprint/projects/<project>` (on Windows, inside the WSL distribution your other projects live in, if they all share one) with its own git credentials and uses it;
+the session installs the project's dependencies in its worktree.
+A clone that fails shows on the Board's strip with git's own reason (an ssh failure says what the device needs: a key the remote accepts, available without a prompt, and the host in `known_hosts`) and is tried again later; a clone is moved into place only once complete, a clone of the same repository already there is used as it is, and anything else there is moved aside to `<project>.aside-…`.
+Imprint never deletes one, and `dispatch.setup_projects` switches this off ([ADR 0253](../adr/0253-a-devices-dispatcher-sets-up-the-projects-it-has-work-for.md), [ADR 0267](../adr/0267-project-setup-adopts-a-clone-in-place-moves-anything-else-aside-and-says-what-git-said.md)).
+
+**Keep to this device** on the strip (`imprint tasks dispatch keep on|off`) makes the device take only Tasks made on it, for every role and for its agents taking work unasked, and paired devices leave its Tasks alone; an agent you ask can still take any ([ADR 0272](../adr/0272-a-device-can-keep-to-itself-taking-only-its-own-tasks.md)).

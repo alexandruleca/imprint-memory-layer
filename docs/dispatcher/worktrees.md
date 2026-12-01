@@ -1,0 +1,44 @@
+---
+title: Dispatcher branches, base merges and worktrees
+---
+
+A new Task branch starts from its base's remote tip.
+When the base tracks a remote, Imprint fetches it and makes the branch from `refs/remotes/<remote>/<base>`, even when the project's folder has that base checked out at an older commit: your checkout's `dev` lags `origin/dev` until you pull, and Land pushes from worktrees of its own.
+Your checkout is only read, never moved, pulled or reset.
+Only a base that tracks no remote (a local-only repository), or a fetch that fails, starts from the folder's commit, and a folder on a detached HEAD starts from that commit as before.
+The run's first checkpoint says which commit it used and why, for example `(start: dev's remote tip, fetched from origin), made from dev at <commit>`, or `(start: the folder's commit, as fetching dev from origin failed: <git's reason>)`, and the prompt names the fallback.
+A Task whose Blockers were checked against the base keeps the commit that check fetched.
+[ADR 0254](../adr/0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) defines the base this way for continuing branches.
+
+Before a work or review session continues a Task branch, Imprint fetches the Task's original base from its upstream when configured, or uses the local branch.
+It merges the base into the Task branch with the repository's Git identity, keeping both parents when new base changes come in.
+If fetching fails and a cached upstream ref exists, Imprint uses it and says so in the prompt.
+If the worktree has uncommitted edits, the worker preserves them before merging the named base.
+A review with a deferred merge goes back to Ready.
+Imprint leaves conflicts in the worktree and tells the session to finish that merge.
+The session may merge only that base into its own branch.
+A review uses the merged base in its diff and evaluates ADR numbering against it.
+Imprint also integrates a newer Handoff before merging the base.
+Imprint publishes automatic integration commits before checkpointing them so another device can continue an interrupted run.
+A failed publication preserves the previous Handoff at startup.
+The reviewer checkpoints the reviewed commit at the verdict and Imprint retries publication.
+Imprint pushes a merge completed during review for Deploy.
+[ADR 0254](../adr/0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md).
+
+## Occupied branches
+
+Before claiming work, a review or a Stale takeover, the Dispatcher checks the repository's Git worktrees, inside its WSL distribution when applicable.
+If the Task branch is checked out outside the Dispatcher's own worktree for that Task, the Dispatcher passes it over without a claim or a failed run and can take another Task.
+`imprint tasks dispatch status` shows the other path, whether it is locked, and Git's lock reason when one was given.
+The Dispatcher comments once to you on the Task and can take it again when the branch is free.
+If Git marks the conflicting entry prunable and its directory is missing and it is unlocked, the Dispatcher clears just that entry and proceeds.
+It reuses its own existing Task worktree.
+[ADR 0285](../adr/0285-the-dispatcher-passes-over-occupied-task-branches.md).
+
+## Cleanup
+
+When a workspace is deleted, the Dispatcher checks each finished run's recorded worktree path and asks Git to remove it if reachable.
+The run is marked cleaned and logged once even if the path is gone or Git cannot remove it.
+Worktrees still in use in existing workspaces are retried.
+Task branches and commits stay.
+[ADR 0223](../adr/0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md).
