@@ -100,6 +100,21 @@ def _line(text) -> str:
     return _BREAKS.sub(' ', str(text)).strip()
 
 
+def _start_reason(worktree: dict) -> str:
+    """`` (<which commit>: <why>)`` for a new branch's first checkpoint, with
+    git's reason when a fetch failed; empty when ``prepare`` gave none."""
+    reason = worktree.get('base_reason')
+    if not reason:
+        return ''
+    error = worktree.get('refresh_error')
+    return f" (start: {_line(reason)}{': ' + _line(error) if error else ''})"
+
+
+def _fallback(worktree: dict) -> str:
+    """What a run whose base fetch failed uses instead, as the prompt names it."""
+    return "the project folder's commit" if worktree.get('base_source') == 'folder' else 'cached base'
+
+
 def _block(text) -> str:
     """Board text that may span lines, kept under its bullet: each further
     line is indented, so none of it starts a line of the prompt's own."""
@@ -286,7 +301,8 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            "return this Task to Ready for another run to take in the latest base."]
           if worktree.get('merge_pending') and worktree['merge_pending'] != worktree['base_commit']
           and not worktree.get('catch_up') else []),
-        *([f"- Base fetch failed: {_line(worktree['refresh_error'])}. Using cached base {worktree['base_commit']}."]
+        *([f"- Base fetch failed: {_line(worktree['refresh_error'])}. Using {_fallback(worktree)} "
+           f"{worktree['base_commit']}."]
           if worktree.get('refresh_error') else []),
         *([f"- Uncommitted work deferred merging {worktree['base']} at {worktree['base_commit']}. "
            + ("Return this Task to Ready so a worker can preserve the edits and take in the base."
@@ -781,8 +797,11 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             # Keep the previous Handoff reachable if an integration cannot be published.
             where_from = (f"made from {worktree['base']} at {worktree['base_commit']}" if worktree['fresh']
                           else f"continuing at {worktree['tip']}, base {worktree['base']} at {worktree['base_commit']}")
+            # Which commit a new branch starts from and why (T-0cdkz), before the
+            # ", made from <base> at <commit>." that recorded_base reads at the end.
+            why = _start_reason(worktree) if worktree['fresh'] else ''
             text = (f"Dispatched to {runner.label} on this device{where}: worktree {worktree['path']} "
-                    f"on {worktree['branch']}, {where_from}.")
+                    f"on {worktree['branch']}{why}, {where_from}.")
             branch, commit = worktree['branch'], worktree['tip']
             if worktree.get('catch_up') or worktree.get('handoff_pending'):
                 branch, commit = on_branch, start_at

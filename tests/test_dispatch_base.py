@@ -108,3 +108,13 @@ class DispatchedBaseTests(BaseCase):
         worktree = self.home / '.imprint' / 'worktrees' / 'shop' / self.task
         self.assertFalse((worktree / 'billing.txt').exists())  # the Task branch's work is not in it
         self.assertEqual(guards.recorded_base(self.task, 'default'), 'dev')
+
+    def test_without_an_upstream_the_folders_commit_is_the_start_and_the_checkpoint_says_why(self):
+        commit = git.run(str(self.repo), 'rev-parse', 'HEAD')
+        run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'review', run)
+        first = next(e for e in tasks.history(self.task) if e['kind'] == 'checkpoint')
+        self.assertTrue(first['data']['text'].endswith(
+            f"(start: the folder's commit, as dev tracks no remote), made from dev at {commit}."), first['data']['text'])
+        self.assertEqual(guards.recorded_base(self.task, 'default'), 'dev')
+        self.assertEqual(git.run(str(self.repo), 'rev-parse', 'HEAD'), commit)
