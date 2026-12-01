@@ -1200,6 +1200,8 @@ export type AgentSession = {
   project?: string; tasks?: string[]; outcome?: string | null; dispatched_role?: string | null; model?: string | null;
   tokens?: { new_input: number; cached_input: number; output: number } | null;
   conversation?: { source: string; project: string } | null;
+  /** A Cursor session Imprint hosted: History opens its record and can reopen it (ADR 0283). */
+  hosted?: boolean; reopenable?: boolean;
 };
 export type AgentClient = { client: string; sessions: number; connected: number; calls: number; errors: number; last_seen: number };
 export type AgentCall = {
@@ -1284,6 +1286,8 @@ export type LiveAgent = {
   messages?: AgentMessage[];
   /** Prompts its client shows, which the dashboard can answer (ADR 0249). */
   prompts?: AgentPrompt[];
+  /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0283). */
+  hosted?: boolean; title?: string | null;
 };
 /** One of the person's messages to an agent session, and how far it got (ADR 0245). */
 export type AgentMessage = {
@@ -1335,13 +1339,14 @@ export function getLive() {
 
 // ── Hosted sessions (ADR 0278) ─────────────────────────────────
 
-export type HostedState = "starting" | "working" | "waiting" | "stopping" | "ended";
+export type HostedState = "starting" | "working" | "waiting" | "idle" | "stopping" | "ended";
 /** A Cursor session Imprint hosts over ACP: started, talked to and stopped from the dashboard. */
 export type HostedSession = {
   id: string; client: string; label: string; project: string; workspace: string; folder: string | null; distro: string | null;
   model: string | null; mode: "agent" | "plan" | "ask"; title: string | null; state: HostedState; turn_at: number | null;
   started_at: number; ended_at: number | null; outcome: string | null; detail: string | null; last_at: number | null;
-  sandbox: boolean; notice: string; queue: { id: string; text: string; sent_at: number }[];
+  active_at?: number | null; sandbox: boolean; notice: string; hosted?: boolean; reopenable?: boolean;
+  queue: { id: string; text: string; sent_at: number }[];
   /** Its permission requests and questions, as Live and Needs you show them, answered with `answerAgentPrompt` (ADR 0281). */
   prompts: AgentPrompt[];
 };
@@ -1379,6 +1384,10 @@ export function sendHostedMessage(id: string, text: string, now = false) {
 }
 export function stopHosted(id: string) {
   return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/stop`, { method: "POST" });
+}
+/** Reopen an ended hosted session: a new process loads Cursor's ACP session (ADR 0283). */
+export function reopenHosted(id: string) {
+  return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/reopen`, { method: "POST" });
 }
 
 export function getAgents({ limit = 50, before, client, q, project, agent, substantial }: {
@@ -1431,6 +1440,9 @@ export type BoardTask = {
   blocked: { reason: string; by: TaskPerson; at: number; question?: string } | null;
   holder: TaskHolder | null; previous_holder: TaskHolder | null; stalling: boolean; stale: boolean; worked_by: string | null;
   last_checkpoint: TaskCheckpoint | null; checkpoints: number; comments: TaskComment[]; comment_count: number;
+  /** On a Done Task: whether its work is on the project's base (ADR 0288). */
+  landing?: { landed: boolean; reason?: string | null; label: string; action?: string | null;
+    links?: { label: string; url: string }[]; since?: number | null; escalated?: boolean; unknown?: boolean };
   created_at: number; created_by: TaskPerson; updated_at: number; ended_at: number | null; status_at: number;
   /** Ids it had before another device's Task with the same id made it take a new one. */
   former_ids?: string[];
@@ -1481,7 +1493,7 @@ export type TaskQuestion = {
   assumed: string | null; assumed_at: number | null; until: number | null;
 };
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
@@ -1489,8 +1501,10 @@ export type NeedsYouRow = {
   question?: TaskQuestion;
   /** Its Task's project; absent from an older API (ADR 0248). */
   project?: string | null;
-  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270). */
+  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270), or a Done Task waiting to land (ADR 0288). */
   links?: { label: string; url: string }[];
+  /** A Waiting-to-land row older than a day, counted on the orb and tray (ADR 0288). */
+  escalated?: boolean;
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 /** How long the Needs-you list may take before the dashboard says so and offers a retry. */
@@ -1582,6 +1596,11 @@ export type DispatchStatus = {
   /** The clients the person unticked (dispatch.excluded_clients), also those this device cannot start right now. */
   excluded?: string[];
   next: { id: string; title: string; project: string; client: string; role: DispatchRole }[];
+  /** Reviewed Tasks Deploy or the Shepherd leaves until their Blockers land (ADR 0282), with what it says of
+   * each ("waits for T-… to land"): a wait, not a failure. An older API omits it. */
+  waiting?: { id: string; title: string; project: string; role: DispatchRole; waits_for: string[]; waits: string }[];
+  /** Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289); an older API omits it. */
+  paused?: { project: string; count: number; since?: number | null; message: string }[];
   /** The clients it can start here (ADR 0222): available ones with a version, the rest with the reason. */
   clients: { client: string; label: string; available: boolean; version: string | null; reason: string | null;
     allowed: boolean; default: boolean;

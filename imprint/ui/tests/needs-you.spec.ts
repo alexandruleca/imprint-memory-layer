@@ -156,6 +156,24 @@ test('a reviewed task waiting to be merged links to where the person merges it (
   await expect(entry.getByRole('button', { name: /Ready for pickup/ })).toHaveCount(0);  // nothing to hand back
 });
 
+test('Waiting to land lists a Done Task with its reason and link (ADR 0288)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockNeedsYou(page, [{ ...row({ kind: 'landing', id: 'landing:T-land1:waiting_for_your_merge:1', task: 'T-land1',
+    title: 'Ship the checkout', reason: 'Waiting to land: waiting for your merge. Merge it yourself into its base.',
+    since: now - 90_000 }),
+    links: [{ label: 'Pull request', url: 'https://github.com/alex/shop/pull/84' }], escalated: true } as Row]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/agents/#needs-you');
+  const entry = page.getByRole('list', { name: 'What needs you' }).locator('li[data-entry="T-land1"]');
+  await expect(entry).toContainText('Waiting to land');
+  await expect(entry.getByRole('link', { name: 'Pull request' })).toHaveAttribute('href', 'https://github.com/alex/shop/pull/84');
+  await expect(page.getByRole('group', { name: 'Reason' }).getByRole('button', { name: /Waiting to land/ })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(entry).toBeVisible();
+  await expect(page.locator('body')).not.toHaveCSS('overflow-x', 'scroll');
+});
+
 test('a refused pickup keeps the entry and says why', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockNeedsYou(page);

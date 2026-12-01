@@ -37,6 +37,9 @@ class BacklogCase(unittest.TestCase):
             patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.data), 'IMPRINT_WORKSPACE': '', **self.llm}),
             patch.object(vs, '_get_client', return_value=self.client),
             patch.object(config, 'EMBEDDING_DIM', 3),
+            # Pin batch size so index_transcript's default_batch_size never loads
+            # the embedding model (on_gpu → hf_hub_download) while embeds are stubbed.
+            patch.object(config, 'BATCH_SIZE', 8),
             patch('imprint.embeddings.embed_documents_batch', side_effect=lambda texts: [[1., 0., 0.] for _ in texts]),
             patch('imprint.embeddings.embed_document', return_value=[1., 0., 0.]),
             patch('imprint.tagger.derive_zero_shot', return_value=[]),
@@ -393,7 +396,7 @@ class StoringPathTests(BacklogCase):
         with self.no_llm(), patch.object(cli_conversations, 'identify', return_value=('conversation/retry', 'project')), \
                 patch.object(cli_conversations, 'owned', return_value=True), \
                 patch.object(cli_conversations.tagger, 'build_payload_tags', return_value={}), \
-                patch.object(config, 'BATCH_SIZE', 8), patch.object(config, 'CHUNK_SIZE_PROSE', 240), \
+                patch.object(config, 'CHUNK_SIZE_PROSE', 240), \
                 patch.object(config, 'CHUNK_OVERLAP', 0), \
                 patch('imprint.workspace_policy.is_excluded', return_value=False):
             total = len(source_memory.records(conversation_source.prepare(str(transcript))))

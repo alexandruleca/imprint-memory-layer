@@ -85,6 +85,23 @@ FAKE_CLAUDE = textwrap.dedent('''\
                     category=os.environ.get('FAKE_CATEGORY', 'decision'), actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Asked the person'}}))
         sys.exit(0)
+    if mode == 'link-blocker':
+        # Missing work lives on another Task: link it as a Blocker and end (ADR 0284).
+        project = tasks.get(task)['project']
+        blocker = tasks.create('Prerequisite', project=project, status='ready', acceptance=['landed'], actor=me)['id']
+        tasks.link(task, add_blockers=[blocker], actor=me)
+        tasks.checkpoint(task, 'Linked ' + blocker + '; waits for it to land', actor=me)
+        tasks.comment(task, 'Needs ' + blocker + ' on the base before this work can start.', to=['user'], actor=me)
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Linked a Blocker and stopped'}}))
+        sys.exit(0)
+    if mode == 'link-done-blocker':
+        # Linked a Blocker that is already Done: still a failure (ADR 0284).
+        project = tasks.get(task)['project']
+        blocker = tasks.create('Already landed', project=project, status='ready', acceptance=['landed'], actor=me)['id']
+        tasks.move(blocker, 'done', actor=me)
+        tasks.link(task, add_blockers=[blocker], actor=me)
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Linked a Done Blocker'}}))
+        sys.exit(0)
     if mode == 'stop-on-comment':
         # Works until the person says stop, then checkpoints and releases, as its skill says (ADR 0243).
         deadline = time.time() + 60

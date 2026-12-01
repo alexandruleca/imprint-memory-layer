@@ -35,6 +35,8 @@ What Cursor CLI 2026.11.22 does, from its bundle (`~/.local/share/cursor-agent/v
 
 **A later answer is told the first won.** The store now refuses an answer as "answered already" when the prompt's record is gone but its "answered" word remains (kept 60 s), instead of "answered in the terminal or has ended"; that applies to Claude Code's prompts too.
 
+**Implementation correction (T-4gtfy).** Cursor can omit the shell candidates when its allowlist is empty. The MCP request title uses a display name while Cursor persists a provider identifier. When the request cannot identify the entries, or redaction or shortening would prevent displaying them in full, the record leaves `allowlist` empty and explains why Always allow is unavailable. The dashboard hides the button and answer validation refuses `allow_always`. Cursor's one-time and rejection choices remain available as offered.
+
 ## Rejected alternatives
 
 - **Keeping requests in the session and showing them on Live and Needs you through a second path.** Two answer paths would need their own arbitration for the first answer; the store already has exclusive answer files, delivery acknowledgement and every reader.
@@ -47,7 +49,7 @@ What Cursor CLI 2026.11.22 does, from its bundle (`~/.local/share/cursor-agent/v
 ## Consequences
 
 - A hosted session's requests and questions are answered from its row on Live, its panel and Needs you, and count toward the orb's and tray's number; the first answer counts, and a second is told so.
-- Always allow changes Cursor's allowlist for every Cursor session, terminal ones included; the label says so and names the entry beforehand. Where the request does not name it (a shell request whose reason is "Shell allowlist is empty"), the label says "Always allow (adds it to Cursor's allowlist for every session)" without an entry. An MCP entry is named from the request's title, whose server name may differ from the identifier Cursor writes (not seen in a real run).
+- Always allow changes Cursor's allowlist for every Cursor session, terminal ones included; the label says so and names the entry beforehand. When the exact entries are unavailable the dashboard explains why it cannot offer persistent approval.
 - Reject's reason, which the dashboard offers for Claude Code, is not shown for hosted requests and would not reach Cursor.
 - A record is written by the dashboard server: if the server ends, Live drops the record once its pid is gone and the next start removes it.
 - Questions reach the person only when Cursor's backend gives the model its AskQuestion tool: in the real runs over ACP it offered none, in Agent or Plan mode, so the question path is checked against Cursor's code and a fake agent only.

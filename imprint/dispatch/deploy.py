@@ -20,10 +20,12 @@ branch and its base stood, here and on the remote, and this device tries
 that Task again only when one of them moves, the Task gets a checkpoint or
 moves, or the person acts on it; never because time passed. A Task whose
 base is another Task's branch is never deployed into it, and waits for the
-person (ADR 0274). A lasting refusal (Task branch as base, no upstream
-remote, or a default branch not allowed) is not tried again until the Task
-changes or ``dispatch.deploy_branches`` lists the base for Deploy
-(ADR 0280).
+person (ADR 0274), unless its work is already in the project's main base
+through a squash, cherry-pick or pull-request merge (ADR 0286). A lasting
+refusal (Task branch as base, no upstream remote, or a default branch not
+allowed) is not tried again until the Task changes or
+``dispatch.deploy_branches`` lists the base for Deploy (ADR 0280); a
+Dispatcher pass re-checks a Task-branch base for that already-in landing.
 
 The Shepherd role (ADR 0270) merges the same way: Tasks a Dispatched review
 passed, and Tasks in Review or Done whose GitHub pull request is approved,
@@ -32,6 +34,14 @@ but never into the remote's default branch, whatever
 for the person with a link to merge it, which Needs you shows. Pull-request
 lookups resolve each project's remote once per pass, and a merged, closed
 or missing PR is not asked again until the Task changes (ADR 0280).
+
+Neither merges a Task before its Blockers land (ADR 0282): a Blocker not
+Done, or Done in the same project with its last checkpoint commit not yet
+in ``<remote>/<base>``, the branch the merge goes into (ADR 0254's rule).
+Such a Task waits, with no run, no comment and no failure, and the
+Dispatcher's status says what it waits for; it is merged on the first pass
+that finds its Blockers there. This copy's refs are read every pass; the
+remote is fetched for it at most every ``PROBE_EVERY``.
 """
 
 from __future__ import annotations
@@ -57,6 +67,7 @@ FAILED = 'could not deploy it'
 # How often, at most, the Dispatcher asks a remote whether a held Task's branch or base moved there (ADR 0274).
 PROBE_EVERY = 300.0
 _probed: dict[str, float] = {}  # by failed deploy run: when the remote was last asked
+_base_fetched: dict[tuple[str, str, str], float] = {}  # by (folder, remote, base): when a waiting Task last fetched it
 _REJECTED = ('[rejected]', 'non-fast-forward', 'fetch first', 'failed to update ref', 'cannot lock ref')
 # Lasting refusals: skip the Task in candidates until it, or deploy_branches, changes (ADR 0280).
 _LASTING = (TASK_BASE, NO_REMOTE, DEFAULT_REFUSED)
@@ -86,10 +97,20 @@ def candidates(workspace: str, *, pull_requests: bool = False, probe: bool = Fal
     """The workspace's Tasks waiting to be deployed, oldest first: Done ones a
     Dispatched review passed (``via`` review) and, with ``pull_requests``
     (the Shepherd, ADR 0270), Tasks in Review or Done whose GitHub pull
-    request is approved (``via`` pr). ``probe``: the Dispatcher's pass,
-    which may ask a remote whether a held Task's branch or base moved there;
-    a Board read never reaches the network."""
-    found = []
+    request is approved (``via`` pr), leaving out those whose Blockers have
+    not landed (ADR 0282). ``probe``: the Dispatcher's pass, which may ask a
+    remote whether a held Task's branch or base moved there, or fetch the
+    base a waiting Task's Blockers should be in; a Board read never reaches
+    the network."""
+    return lined_up(workspace, pull_requests=pull_requests, probe=probe)[0]
+
+
+def lined_up(workspace: str, *, pull_requests: bool = False,
+             probe: bool = False) -> tuple[list[dict], list[dict]]:
+    """``candidates``, and the Tasks that would be among them but wait for
+    their Blockers to land (ADR 0282), oldest first, each with ``waits_for``
+    (the Blockers' ids) and ``waits`` (what the status shows)."""
+    found, held_back = [], []
     kept = tasks.keeping(workspace)
     # One folder resolve and remote URL per project for this pass (ADR 0280).
     remotes: dict[str, str | None] = {}
@@ -107,12 +128,104 @@ def candidates(workspace: str, *, pull_requests: bool = False, probe: bool = Fal
             via = 'pr'
         else:
             continue
-        if _held(state, workspace, history, probe=probe) or _lasting_hold(state['id'], workspace, history):
+        blockers = unlanded(state, workspace, probe=probe)
+        if blockers:
+            held_back.append({**state, 'via': via, 'waits_for': blockers, 'waits': waits_text(blockers)})
+            continue  # merged on the first pass that finds them in its base (ADR 0282)
+        if _held(state, workspace, history, probe=probe) or \
+                _lasting_hold(state, workspace, history, probe=probe):
             continue  # failed or lasting refusal, and nothing relevant changed (ADRs 0274, 0280)
         if via == 'pr' and not prs.approved(_pull_request(state, workspace, history, remotes)):
             continue
         found.append({**state, 'via': via})
-    return sorted(found, key=lambda s: s['status_at'])
+    return sorted(found, key=lambda s: s['status_at']), sorted(held_back, key=lambda s: s['status_at'])
+
+
+def waits_text(blockers: list[str]) -> str:
+    """What the Dispatcher's status says of a Task deploy leaves for its Blockers."""
+    names = blockers if len(blockers) < 3 else [', '.join(blockers[:-1]), blockers[-1]]
+    return f"waits for {' and '.join(names)} to land"
+
+
+def _target(state: dict, workspace: str, *, network: bool = True) -> tuple[str, str, str] | None:
+    """The folder, base and remote a deploy of the Task merges into, found
+    as ``deploy`` finds them; None where ``deploy`` would stop before
+    merging (no folder here, no base, a Task's branch as base, no remote)
+    and says why itself. Without ``network`` the remote is not asked for its
+    default branch."""
+    folder = folders.resolve(state['project'], workspace)
+    if not folder.get('ok'):
+        return None
+    try:
+        base = guards.recorded_base(state['id'], workspace) or guards.project_base(folder, workspace, network=network)
+    except (ValueError, git.GitError):
+        return None
+    if not base or guards.is_task_branch(base):
+        return None
+    remote = guards.remote_of(folder, base)
+    return (folder['path'], base, remote) if remote else None
+
+
+def unlanded(state: dict, workspace: str, *, probe: bool = False,
+             at: tuple[str, str, str] | None = None) -> list[str]:
+    """The Task's Blockers that have not landed (ADR 0282, by ADR 0254's
+    rule): those not Done, then the Done ones of its project whose last
+    checkpoint commit is not in ``<remote>/<base>``, where a deploy would
+    merge it. This copy's refs say, without the network; with ``probe``, a
+    Blocker they do not show there fetches the base, at most every
+    ``PROBE_EVERY`` for a base, and asks again. ``at``: the folder, base
+    and remote ``deploy`` found and just fetched. A Task deploy could not
+    merge anywhere waits only for Blockers not Done: ``deploy`` says why it
+    cannot."""
+    waits = list(state.get('open_blockers') or ())
+    commits = {blocker: commit for blocker, commit in guards.blocker_commits(state, workspace).items()
+               if blocker not in waits}
+    if not commits:
+        return waits
+    target = at or _target(state, workspace, network=probe)
+    if target is None:
+        return waits
+    path, base, remote = target
+    # Deploy / probe may fetch a vanished checkpoint's Task-branch tip so
+    # evidence+noop can clear a squash-landed Blocker (ADR 0286); Board
+    # reads leave fetch off.
+    fetch = bool(probe or at)
+    missing = _missing(path, f'refs/remotes/{remote}/{base}', commits,
+                       workspace=workspace, remote=remote, fetch=fetch)
+    if missing and probe and at is None and _fetch_base(path, remote, base):
+        missing = _missing(path, f'refs/remotes/{remote}/{base}', commits,
+                           workspace=workspace, remote=remote, fetch=fetch)
+    return waits + missing
+
+
+def _missing(path: str, ref: str, commits: dict[str, str], *,
+             workspace: str | None = None, remote: str | None = None,
+             fetch: bool = False) -> list[str]:
+    """The Blockers whose work is not in ``ref``; all of them when git
+    cannot tell (``ref`` not here yet). With ``fetch``, a missing
+    checkpoint OID uses the Blocker's Task-branch tip after fetching it."""
+    try:
+        return guards.missing_from_base(path, ref, commits, workspace=workspace,
+                                       remote=remote, fetch=fetch)
+    except git.GitError:
+        return list(commits)
+
+
+def _fetch_base(path: str, remote: str, base: str) -> bool:
+    """Fetch ``base`` from ``remote`` for Tasks that wait for their
+    Blockers, at most every ``PROBE_EVERY``: whether it was fetched now. A
+    failed fetch leaves them waiting and is tried at the next probe."""
+    key, now = (path, remote, base), time.time()
+    if now - _base_fetched.get(key, 0.0) < PROBE_EVERY:
+        return False
+    _base_fetched[key] = now
+    try:
+        git.fetch_branch(path, remote, base)
+    except git.GitError as error:
+        print(f'[imprint] dispatcher could not fetch {remote}/{base} to see whether Blockers landed: {error}',
+              file=sys.stderr, flush=True)
+        return False
+    return True
 
 
 def _held(state: dict, workspace: str, history: list[dict], *, probe: bool = False) -> bool:
@@ -193,11 +306,13 @@ def _deploy_branches() -> str:
 def _listed_branches() -> set[str]:
     return {b.strip() for b in _deploy_branches().split(',') if b.strip()}
 
-def _lasting_hold(task: str, workspace: str, history: list[dict]) -> bool:
+def _lasting_hold(state: dict, workspace: str, history: list[dict], *, probe: bool = False) -> bool:
     """Whether a lasting refusal was already said and nothing relevant changed
     (ADR 0280): Task branch as base, no upstream remote, or a default branch
     not allowed. ``dispatch.deploy_branches`` listing the base again lets
-    Deploy retry; the Shepherd alone never clears that hold."""
+    Deploy retry; the Shepherd alone never clears that hold. A Dispatcher
+    pass (``probe``) re-checks a Task-branch base for work already in the
+    project's main base (ADR 0286)."""
     for event in reversed(history):
         if event['kind'] != 'comment' or event['actor'] != 'system':
             continue
@@ -213,8 +328,45 @@ def _lasting_hold(task: str, workspace: str, history: list[dict]) -> bool:
             base = after[after.find('/') + 1:after.find(')')].strip() if '/' in after and ')' in after else ''
             if base and base in _listed_branches() and 'deploy' in store.roles(workspace):
                 return False
+        if marker == TASK_BASE and probe and _already_in_project_base(state, workspace):
+            return False
         return True
     return False
+
+
+def _already_in_project_base(state: dict, workspace: str) -> bool:
+    """Whether the Task's work is already in the project's main base, so a
+    Task-branch recorded base can still get Deploy's already-in note
+    (ADR 0286)."""
+    folder = folders.resolve(state['project'], workspace)
+    if not folder.get('ok'):
+        return False
+    handoff = tasks.handoff(state['id'], workspace=workspace)
+    branch, commit = handoff.get('branch'), handoff.get('commit')
+    try:
+        main = guards.project_base(folder, workspace)
+    except ValueError:
+        return False
+    remote = guards.remote_of(folder, main)
+    path = folder['path']
+    try:
+        if remote:
+            git.fetch_branch(path, remote, main)
+        if branch and branch != main:
+            guards.fetch_work(state['id'], folder, workspace, handoff)
+        work = guards.work_commit(path, commit, branch, remote=remote, fetch=bool(remote and branch))
+        if not work:
+            return False
+        target = f'refs/remotes/{remote}/{main}' if remote else f'refs/heads/{main}'
+        if not git.has_commit(path, target if remote else main):
+            target = git.base_tip(path, main, refresh=False)[0]
+        url = ''
+        if remote:
+            code, out, _ = git.result(path, 'remote', 'get-url', remote)
+            url = out.strip() if code == 0 else ''
+        return guards.landed(path, state, work, target, branch=branch, remote_url=url or None)
+    except git.GitError:
+        return False
 
 
 def _deployed_since_moved(history: list[dict]) -> bool:
@@ -276,8 +428,10 @@ def _pull_request(state: dict, workspace: str, history: list[dict] | None = None
     return found
 
 def reset() -> None:
-    """Forget settled pull requests (tests)."""
+    """Forget settled pull requests, landing answers and when waiting Tasks fetched their base (tests)."""
     _settled_prs.clear()
+    guards._landing_cache.clear()
+    _base_fetched.clear()
 
 
 def _merge_link(folder: dict, remote: str | None, base: str, branch: str | None) -> str:
@@ -354,7 +508,8 @@ def _remove(folder: dict, path: str) -> None:
 
 def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict | None:
     """Deploy one Task: its run record, or None when it was left for now
-    (no folder here, nowhere to push, a push to retry on the next pass).
+    (no folder here, nowhere to push, Blockers not in the base yet, a push
+    to retry on the next pass).
     ``never_default``: the Shepherd's merge, never into the remote's default
     branch (ADR 0270). A Task in Review it merges moves to Done."""
     folder = folders.resolve(state['project'], workspace)
@@ -366,58 +521,83 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
     try:
         base = guards.recorded_base(task, workspace) or guards.project_base(folder, workspace)
     except ValueError:
-        base = None  # only a Task branch checked out there: nowhere to deploy to (ADR 0268)
+        base = None  # only a Task branch checked out there (ADR 0268)
     if not commit or not base:
         return None
-    if guards.is_task_branch(base):  # made from another Task's branch before ADR 0268: never deployed into it
-        _say_once(task, workspace, TASK_BASE, lambda: _task_base_note(folder, workspace, base, branch))
-        return None
-    remote = guards.remote_of(folder, base)
+    # A Task branch as recorded base is never merged into (ADR 0268/0274); when
+    # the work is already in the project's main base, note it as already in
+    # (ADR 0286). Otherwise tell the person once and wait.
+    into = base
+    if guards.is_task_branch(base):
+        try:
+            into = guards.project_base(folder, workspace)
+        except ValueError:
+            _say_once(task, workspace, TASK_BASE, lambda: _task_base_note(folder, workspace, base, branch))
+            return None
+    remote = guards.remote_of(folder, into)
     if not remote:
-        _say_once(task, workspace, NO_REMOTE, f'The Dispatcher on this device {NO_REMOTE} ({base}). Merge it yourself, '
-                  f'or give the branch an upstream. {_merge_link(folder, None, base, branch)}')
+        _say_once(task, workspace, NO_REMOTE, f'The Dispatcher on this device {NO_REMOTE} ({into}). Merge it yourself, '
+                  f'or give the branch an upstream. {_merge_link(folder, None, into, branch)}')
         return None
     started, run_id = time.time(), uuid.uuid4().hex[:12]
     try:
-        if not _allowed(base, git.default_branch(path, remote), never_default=never_default):
+        git.fetch_branch(path, remote, into)
+        if branch and branch != into:
+            guards.fetch_work(task, folder, workspace, handoff)
+        work = guards.work_commit(path, commit, branch, remote=remote, fetch=bool(branch))
+        if not work:
+            _say_once(task, workspace, NOT_HERE, f'The Dispatcher on this device {NOT_HERE} ({commit[:12]} on '
+                      f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it yourself. '
+                      f'{_merge_link(folder, remote, into, branch)}')
+            return None
+        target = f'refs/remotes/{remote}/{into}'
+        code, url, _ = git.result(path, 'remote', 'get-url', remote)
+        remote_url = url.strip() if code == 0 else ''
+        # Already-in (including squash/cherry-pick) is recorded even when this
+        # device may not push to the base: it is not a merge (ADR 0286).
+        found = guards.landing(path, state, work, target, branch=branch, remote_url=remote_url or None)
+        if found:
+            kind, through = found
+            how = f'it was already in {remote}/{into}'
+            if kind == 'evidence':
+                how += f' through {through[:12]}, squash/cherry-pick'
+            pushed = through
+        elif guards.is_task_branch(base):
+            _say_once(task, workspace, TASK_BASE, lambda: _task_base_note(folder, workspace, base, branch))
+            return None
+        elif not _allowed(into, git.default_branch(path, remote), never_default=never_default):
             how = ('The Shepherd never merges into it' if never_default else
                    'List it in dispatch.deploy_branches to let deploy push there, or merge it yourself')
             _say_once(task, workspace, DEFAULT_REFUSED, f'The Dispatcher on this device {DEFAULT_REFUSED} '
-                      f'({remote}/{base}). {how}. {_merge_link(folder, remote, base, branch)}')
+                      f'({remote}/{into}). {how}. {_merge_link(folder, remote, into, branch)}')
             return None
-        git.fetch_branch(path, remote, base)
-        if branch and branch != base:
-            guards.fetch_work(task, folder, workspace, handoff)
-        if not git.has_commit(path, commit):
-            _say_once(task, workspace, NOT_HERE, f'The Dispatcher on this device {NOT_HERE} ({commit[:12]} on '
-                      f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it yourself. '
-                      f'{_merge_link(folder, remote, base, branch)}')
+        # Its Blockers, as the Board has them now, must be in the base just fetched (ADR 0282):
+        # a Blocker linked or reopened since the pass listed it holds the Task back, with no run.
+        elif unlanded(tasks.get(task, workspace=workspace), workspace, at=(path, into, remote)):
             return None
-        target = f'refs/remotes/{remote}/{base}'
-        if git.is_ancestor(path, commit, target):
-            how, pushed = f'it was already in {remote}/{base}', commit
         else:
-            outcome = _merge_and_push(folder, task, branch or commit[:12], commit, remote, base, target)
+            outcome = _merge_and_push(folder, task, branch or work[:12], work, remote, into, target)
             if outcome is None:
                 return None  # the base moved meanwhile: the next pass tries again
             if outcome[0] == 'conflict':
-                return _conflict(state, workspace, run_id, started, branch, base, remote, outcome[1])
+                return _conflict(state, workspace, run_id, started, branch, into, remote, outcome[1])
             how, pushed = outcome[1], outcome[2]
     except git.GitError as error:
-        detail = f'could not deploy to {remote}/{base}: {error}'
-        run = _record(run_id, state, workspace, started, 'failed', detail, branch, base,
-                      _stood(path, remote, base, branch))
+        detail = f'could not deploy to {remote}/{into}: {error}'
+        run = _record(run_id, state, workspace, started, 'failed', detail, branch, into,
+                      _stood(path, remote, into, branch))
         print(f'[imprint] dispatcher {detail} ({task})', file=sys.stderr, flush=True)
-        _failed(task, workspace, run_id, folder, remote, base, branch, str(error))
+        _failed(task, workspace, run_id, folder, remote, into, branch, str(error))
         return run
-    if branch and branch.startswith('task/') and branch != base:
+    if branch and branch.startswith('task/') and branch != into:
         git.result(path, 'push', '--quiet', remote, '--delete', branch, timeout=git.NETWORK_TIMEOUT, network=True)
     if state['status'] == 'review':  # an approved pull request the Shepherd merged (ADR 0270)
         tasks.move(task, 'done', actor=SYSTEM, workspace=workspace)
+    shown = commit if commit and git.has_commit(path, commit) else work
     _note(task, workspace, run_id, 'deployed',
-          f'Deployed {commit[:12]} to {remote}/{base}: {how}' + (f' ({pushed[:12]}).' if pushed != commit else '.'))
-    return _record(run_id, state, workspace, started, 'deployed', f'{how}; {remote}/{base} at {pushed[:12]}',
-                   branch, base)
+          f'Deployed {shown[:12]} to {remote}/{into}: {how}' + (f' ({pushed[:12]}).' if pushed != shown else '.'))
+    return _record(run_id, state, workspace, started, 'deployed', f'{how}; {remote}/{into} at {pushed[:12]}',
+                   branch, into)
 
 
 def _task_base_note(folder: dict, workspace: str, base: str, branch: str | None) -> str:

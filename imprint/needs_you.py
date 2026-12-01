@@ -12,12 +12,13 @@ Imprint answered by their recommendation, which the person may still
 change (ADR 0256).
 
 A row stays until its reason ends or the person dismisses it, and nothing
-of a Done or Cancelled Task waits (ADR 0265). Dismissing a comment marks it
-read; dismissing any other row records a read mark for the version of its
-reason (since the person was assigned, since it reached Review, the Stale
-claim), so it reaches paired devices (``merge.py`` exchanges the user's
-``read:`` marks) and the row comes back only when that reason starts again,
-not on any other change to its Task.
+of a Cancelled Task waits (ADR 0265). A Done Task waits only while its work
+has not landed: Needs you's Waiting to land group (ADR 0288). Dismissing a
+comment marks it read; dismissing any other row records a read mark for the
+version of its reason (since the person was assigned, since it reached
+Review, the Stale claim, the landing reason), so it reaches paired devices
+(``merge.py`` exchanges the user's ``read:`` marks) and the row comes back
+only when that reason starts again, not on any other change to its Task.
 """
 
 from __future__ import annotations
@@ -157,7 +158,20 @@ def _task_rows(workspace: str) -> list[dict]:
                               'Stale, and its last commit is on another device: push it, or take it over there.',
                               state['updated_at'], workspace, state.get('project')))
     found += _blocker_rows(workspace, open_states, {s['id']: s for s in states})
+    # Review-status merge refusals only; Done Tasks wait under Waiting to land (ADR 0288).
     found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
+    from . import landing
+    found += landing.rows(workspace)
+    # Work paused while reviewed Tasks wait to land (ADR 0289): one row per gated
+    # project, linking the person to Waiting to land; gone once the count drops.
+    if 'work' in store.roles(workspace):
+        for pause in landing.paused(workspace):
+            since = pause.get('since') or 0.0
+            row = _row('dispatcher', f"unlanded:{workspace}:{pause['project']}:{pause['count']}",
+                       None, pause['project'], pause['message'], since, workspace, pause['project'])
+            # Needs-you filter `?needs=landing` shows the Waiting to land group.
+            row['links'] = [{'label': 'Waiting to land', 'url': '/agents/?needs=landing#needs-you'}]
+            found.append(row)
     limit = guards.limit('dispatch.failure_limit')
     if limit > 0 and not store.roles(workspace) and guards.failures_in_a_row() >= limit:
         last = store.recent(1)
@@ -209,17 +223,16 @@ def _merged_somewhere(workspace: str) -> bool:
 
 
 def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
-    """Reviewed Tasks Deploy or the Shepherd may not merge, waiting for the
-    person to merge them, with the link Imprint wrote (ADR 0270): from the
-    Task's kept comments, a refusal note with no "Deployed" note after it.
-    A Done Task waits here though its comments do not (ADR 0265)."""
+    """Reviewed Tasks still in Review that Deploy or the Shepherd may not
+    merge, waiting for the person, with the link Imprint wrote (ADR 0270).
+    Done Tasks wait under Waiting to land instead (ADR 0288)."""
     from .dispatch import deploy
     refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE, deploy.BASE_GONE,
                 deploy.FAILED)  # ADR 0274: a failed deploy, a Task's branch as base
     # A passed review's note waits too, when no device's Deploy or Shepherd would merge it.
     passed = () if _merged_somewhere(workspace) else (PASSED_NOTE,)
     found = []
-    for state in [*tasks.listing(status='done', workspace=workspace), *in_review]:
+    for state in in_review:
         note = None
         for comment in state.get('comments') or []:
             if (comment.get('by') or {}).get('kind') != 'system':
@@ -262,9 +275,13 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
         question = agent.get('question') or activity.get('question') or 'It is waiting for your answer.'
         since = agent.get('since') or activity.get('since')
         task = agent.get('task') or {}
+        name = agent.get('name') or agent.get('client') or 'An agent'
+        title = task.get('title') or name
+        if agent.get('hosted'):
+            name = 'Cursor'
+            title = f"Cursor (hosted) in {agent.get('project') or agent.get('directory') or 'a session'}"
         row = _row('answer', f"answer:{agent['id']}:{since or 0}", task.get('id'),
-                   task.get('title') or agent.get('name') or agent.get('client') or 'An agent',
-                   _short(f"{agent.get('name') or agent.get('client') or 'An agent'} asks: {question}"),
+                   title, _short(f"{name} asks: {question}"),
                    since, agent.get('workspace') or workspace, agent.get('project') or task.get('project'))
         if agent.get('prompts'):  # its client's prompt, which the list answers (ADR 0249)
             row['prompt'] = agent['prompts'][0]
@@ -294,16 +311,20 @@ def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live)]
     dismissed = set(_dismissed([r for r in found if r['kind'] != 'comment'], active))
     found = [r for r in found if r['id'] not in dismissed]
-    found.sort(key=lambda r: -(r['since'] or 0))
+    # Escalated Waiting-to-land first (ADR 0288), then newest.
+    found.sort(key=lambda r: (0 if r.get('kind') == 'landing' and r.get('escalated') else 1, -(r['since'] or 0)))
     return {'workspace': active, 'rows': found}
 
 
 def beyond(rows_: list[dict], waiting_ids) -> list[dict]:
     """The rows an agents-waiting count does not already hold: an agent
     waiting for the person's answer is one of the waiting agents too, and
-    counts once (ADR 0241)."""
+    counts once (ADR 0241). Waiting-to-land rows under a day old stay on the
+    list but do not count on the orb or tray (ADR 0288)."""
     waiting_ids = set(waiting_ids)
-    return [r for r in rows_ if not (r['kind'] == 'answer' and r['id'].split(':')[1] in waiting_ids)]
+    return [r for r in rows_
+            if not (r['kind'] == 'answer' and r['id'].split(':')[1] in waiting_ids)
+            and not (r['kind'] == 'landing' and not r.get('escalated'))]
 
 
 def entries(rows_: list[dict]) -> int:

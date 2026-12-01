@@ -106,9 +106,15 @@ class Record:
 
     @classmethod
     def reopened(cls, path: Path) -> 'Record':
-        """A record that goes on after the entries ``path`` holds."""
+        """A record that goes on after the entries ``path`` holds, with those
+        entries already in memory so the panel of a running reopened session
+        shows the earlier conversation (ADR 0283)."""
         record = cls(path)
-        record._n = max((e.get('n') or 0 for e in load(path)), default=0)
+        for entry in load(path):
+            record.version += 1
+            record._entries[entry['id']] = {**entry, 'v': record.version}
+            if (entry.get('n') or 0) > record._n:
+                record._n = int(entry['n'])
         return record
 
     # ── Changes ───────────────────────────────────────────────────────

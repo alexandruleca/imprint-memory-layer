@@ -192,6 +192,8 @@ def _dispatch_status_text(status: dict) -> str:
              f"Agents take unasked here: {status['autonomy']}"]
     if status['on'] and status['held']:
         lines.append(f"Starting nothing now: {status['held']}")
+    for pause in status.get('paused') or []:
+        lines.append(pause['message'] if isinstance(pause, dict) else str(pause))
     if status.get('keep'):
         lines.append('Keeps to this device: takes only Tasks made here, and paired devices leave those alone')
     if status['devices']:
@@ -206,9 +208,15 @@ def _dispatch_status_text(status: dict) -> str:
               f"{time.strftime('%H:%M', time.localtime(r['started_at']))})" for r in status['running']]
     if status['next']:
         lines.append('Next to take: ' + ', '.join(s['id'] for s in status['next']))
-    lines.append('Projects with open Tasks:' if status['projects'] else 'Projects with open Tasks: none')
-    lines += [f"  {p['project']}: {p['path']} ({p['branch'] or 'detached'})" if p['ok'] else f"  {p['project']}: {p['reason']}"
-              for p in status['projects']]
+    lines += [f"Passed over {s['id']}: {s['reason']}" for s in status.get('skipped', [])]
+    if status.get('waiting'):
+        lines.append('Waiting to deploy:')
+        lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
+    projects = status.get('projects')
+    if projects is not None:
+        lines.append('Projects with open Tasks:' if projects else 'Projects with open Tasks: none')
+        lines += [f"  {p['project']}: {p['path']} ({p['branch'] or 'detached'})" if p['ok'] else f"  {p['project']}: {p['reason']}"
+                  for p in projects]
     if status['recent']:
         lines.append('Recent:')
         lines += [f"  {r['id']}  {r['task']} {r['outcome'] or 'running'}"

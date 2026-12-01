@@ -184,6 +184,53 @@ class DeployTests(DeployCase):
         self.assertEqual(self.remote('refs/heads/dev'), before)
         self.assertIn('already in origin/dev', self.notes('deployed')[0])
 
+    def test_a_squash_merged_branch_is_noted_already_in_through_the_landing_commit(self):
+        handoff = self.passed()
+        # Squash onto a moved base so the Task commit is not an ancestor.
+        self.move_base('NOTES.md', 'meanwhile\n')
+        _git(self.other, 'pull', '-q', '--ff-only')
+        _git(self.other, 'fetch', '-q', 'origin', handoff['branch'])
+        _git(self.other, 'merge', '--squash', f"origin/{handoff['branch']}")
+        _git(self.other, 'commit', '-qm', f'Task/{self.task[2:]} squash ({self.task})')
+        landing = _out('-C', str(self.other), 'rev-parse', 'HEAD')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        before = self.remote('refs/heads/dev')
+        self.dispatcher.deploy()
+        self.assertEqual(self.remote('refs/heads/dev'), before)
+        note = self.notes('deployed')[0]
+        self.assertIn('already in origin/dev', note)
+        self.assertIn(f'through {landing[:12]}, squash/cherry-pick', note)
+        self.assertEqual(deploy.candidates('default'), [])
+
+    def test_a_squash_after_a_not_landed_probe_still_clears_already_in(self):
+        """A negative landing answer must not stick when a later squash advances
+        the same refs/remotes tip Deploy keys through (ADR 0286)."""
+        handoff = self.passed()
+        # First pass: Task-branch base → lasting TASK_BASE hold, and landing()
+        # caches None against the then tip of refs/remotes/origin/dev.
+        with patch.object(guards, 'recorded_base', return_value='task/x1234-earlier-work'):
+            self.assertIsNone(self.dispatcher.deploy())
+            self.assertEqual(self.ids(), [])
+            said = [e for e in tasks.history(self.task) if deploy.TASK_BASE in e['data'].get('text', '')]
+            self.assertEqual(len(said), 1)
+            # Squash onto the project base so the work lands without ancestry.
+            self.move_base('NOTES.md', 'meanwhile\n')
+            _git(self.other, 'pull', '-q', '--ff-only')
+            _git(self.other, 'fetch', '-q', 'origin', handoff['branch'])
+            _git(self.other, 'merge', '--squash', f"origin/{handoff['branch']}")
+            _git(self.other, 'commit', '-qm', f'Task/{self.task[2:]} squash ({self.task})')
+            landing = _out('-C', str(self.other), 'rev-parse', 'HEAD')
+            _git(self.other, 'push', '-q', 'origin', 'dev')
+            # Probe re-checks and clears the lasting hold; deploy writes already-in.
+            with patch.object(deploy, 'PROBE_EVERY', 0.0):
+                self.assertEqual(self.ids(probe=True), [self.task])
+                run = self.dispatcher.deploy()
+            self.assertEqual(run['outcome'], 'deployed')
+            note = self.notes('deployed')[0]
+            self.assertIn('already in origin/dev', note)
+            self.assertIn(f'through {landing[:12]}, squash/cherry-pick', note)
+            self.assertEqual(deploy.candidates('default'), [])
+
     def test_a_push_the_moved_base_rejects_is_tried_again_and_counts_as_nothing(self):
         handoff = self.passed()
         real_fetch = git.fetch_branch
@@ -245,7 +292,8 @@ class RefusalTests(DeployCase):
         [note] = [e for e in tasks.history(self.task) if deploy.FAILED in e['data'].get('text', '')]
         self.assertEqual(note['data']['to'], ['user'])
         self.assertIn('could not deploy it to origin/dev:', note['data']['text'])
-        [row] = needs_you._merge_rows('default', [])
+        # Done Tasks wait under Waiting to land (ADR 0288); the refusal note still feeds the row.
+        [row] = needs_you._merge_rows('default', tasks.listing(status='done'))
         self.assertEqual(row['task'], self.task)
         self.assertIn('Reviewed and ready to merge, but Imprint could not deploy it to origin/dev', row['reason'])
 
@@ -281,7 +329,7 @@ class RefusalTests(DeployCase):
         self.assertEqual(self.ids(), [self.task])
         _git(self.repo, 'remote', 'set-url', 'origin', str(self.bare))
         self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
-        self.assertEqual(needs_you._merge_rows('default', []), [])  # the Deployed note ends the entry
+        self.assertEqual(needs_you._merge_rows('default', tasks.listing(status='done')), [])  # Deployed ends it
 
     def test_a_base_that_moves_on_the_remote_lets_the_task_go_without_a_board_event(self):
         handoff = self.passed()
@@ -368,7 +416,7 @@ class RefusalTests(DeployCase):
         self.assertNotIn('dev', _out('--git-dir', str(self.bare), 'branch', '--list'))  # nothing pushed
         with patch.object(deploy, 'PROBE_EVERY', 0.0):
             self.assertIsNone(self.dispatcher.deploy())  # waits: the remote still has no dev
-            [row] = needs_you._merge_rows('default', [])
+            [row] = needs_you._merge_rows('default', tasks.listing(status='done'))
             self.assertIn(deploy.BASE_GONE, row['reason'])
             _git(self.other, 'push', '-q', 'origin', 'dev')  # the base comes back
             self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
@@ -385,8 +433,166 @@ class RefusalTests(DeployCase):
         self.assertIn('Merge it yourself into dev', said[0])
         self.assertEqual(self.remote('refs/heads/dev'), before)
         self.assertEqual([r for r in store.recent(10) if r['role'] == 'deploy'], [])  # no run, no failure
-        [row] = needs_you._merge_rows('default', [])
+        [row] = needs_you._merge_rows('default', tasks.listing(status='done'))
         self.assertIn(deploy.TASK_BASE, row['reason'])
+
+
+class BlockerTests(DeployCase):
+    """A reviewed Task waits for its Blockers to land before it is deployed (ADR 0282)."""
+
+    def setUp(self):
+        super().setUp()
+        deploy._base_fetched.clear()
+        self.addCleanup(deploy._base_fetched.clear)
+
+    def blocker(self, status: str = 'ready') -> str:
+        """A Blocker of the passed Task, linked by the person once the work passed review."""
+        blocker = tasks.create('Prerequisite', project='shop', status='ready', acceptance=['ok'])['id']
+        if status != 'ready':
+            tasks.move(blocker, status, actor=tasks.USER)
+        tasks.link(self.task, add_blockers=[blocker], actor=tasks.USER)
+        return blocker
+
+    def unlanded_work(self, blocker: str) -> str:
+        """The Blocker Done, its last commit on a branch of its own on the remote, not in dev."""
+        _git(self.other, 'pull', '-q', '--ff-only')
+        _git(self.other, 'checkout', '-q', '-b', 'prerequisite')
+        (self.other / 'prerequisite.txt').write_text('needed first\n')
+        _git(self.other, 'add', 'prerequisite.txt')
+        _git(self.other, 'commit', '-q', '-m', 'Prerequisite')
+        _git(self.other, 'push', '-q', 'origin', 'prerequisite')
+        commit = _out('-C', str(self.other), 'rev-parse', 'HEAD')
+        worker = tasks.agent('conversation:prerequisite', client='codex')
+        tasks.claim(blocker, actor=worker)
+        tasks.checkpoint(blocker, 'Work complete', branch='prerequisite', commit=commit, actor=worker)
+        tasks.move(blocker, 'done', actor=tasks.USER)
+        return commit
+
+    def land_elsewhere(self) -> None:
+        """Someone else merges the Blocker's branch into the remote's dev; this copy has not fetched it."""
+        _git(self.other, 'checkout', '-q', 'dev')
+        _git(self.other, 'merge', '-q', '--ff-only', 'prerequisite')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+
+    def deploy_runs(self) -> list[dict]:
+        return [r for r in store.runs_of(self.task) if r['role'] == 'deploy']
+
+    def test_a_blocker_in_review_holds_the_task_with_no_run_no_comment_and_no_failure(self):
+        self.passed()
+        before = self.remote('refs/heads/dev')
+        blocker = self.blocker('review')
+        events = len(tasks.history(self.task))
+        self.assertEqual(self.ids(), [])
+        with patch.object(deploy, 'PROBE_EVERY', 0.0):
+            self.assertEqual(self.ids(probe=True), [])
+            self.assertIsNone(self.dispatcher.deploy())
+            self.assertIsNone(self.dispatcher.deploy())
+        self.assertEqual(self.remote('refs/heads/dev'), before)
+        self.assertEqual(self.deploy_runs(), [])
+        self.assertEqual(len(tasks.history(self.task)), events)  # nothing said: a wait is no refusal
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertEqual(needs_you._merge_rows('default', []), [])
+        found = status.status('default', projects=False)
+        self.assertNotIn(self.task, [s['id'] for s in found['next']])
+        self.assertEqual([(s['id'], s['waits_for'], s['waits']) for s in found['waiting']],
+                         [(self.task, [blocker], f'waits for {blocker} to land')])
+        from imprint import cli_tasks
+        text = cli_tasks._dispatch_status_text({**found, 'projects': []})
+        self.assertIn(f"Waiting to deploy:\n  {self.task} {tasks.get(self.task)['title']}: waits for {blocker} to land",
+                      text)
+        # Done, with no commit of its own in this project: it has landed, and the Task goes.
+        tasks.move(blocker, 'done', actor=tasks.USER)
+        self.assertEqual(self.ids(), [self.task])
+        self.assertEqual(status.status('default', projects=False)['waiting'], [])
+        self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
+
+    def test_a_done_blocker_whose_work_is_not_in_the_base_holds_the_task(self):
+        handoff = self.passed()
+        blocker = self.blocker()
+        self.unlanded_work(blocker)
+        self.assertEqual(tasks.get(self.task)['open_blockers'], [])
+        self.assertEqual(self.ids(), [])
+        with patch.object(deploy, 'PROBE_EVERY', 0.0):
+            self.assertEqual(self.ids(probe=True), [])  # the base, fetched, does not have it either
+            self.assertIsNone(self.dispatcher.deploy())
+        self.assertFalse(self.in_remote_dev(handoff['commit']))
+        self.assertEqual(self.deploy_runs(), [])
+        [waiting] = deploy.lined_up('default')[1]
+        self.assertEqual((waiting['id'], waiting['waits']), (self.task, f'waits for {blocker} to land'))
+
+    def test_a_blocker_that_lands_on_the_remote_lets_the_task_deploy_on_the_next_probe(self):
+        handoff = self.passed()
+        blocker = self.blocker()
+        landed = self.unlanded_work(blocker)
+        self.assertIsNone(self.dispatcher.deploy())  # fetches the base once, and waits
+        self.land_elsewhere()
+        self.assertEqual(self.ids(), [])  # this copy has not seen it, and a Board read never fetches
+        self.assertIsNone(self.dispatcher.deploy())  # fetched less than PROBE_EVERY ago
+        with patch.object(deploy, 'PROBE_EVERY', 0.0):
+            run = self.dispatcher.deploy()
+        self.assertEqual((run['task'], run['outcome']), (self.task, 'deployed'))
+        self.assertTrue(self.in_remote_dev(landed))
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+
+    def test_a_blocker_this_copy_sees_land_lets_the_task_go_without_asking_the_remote(self):
+        self.passed()
+        blocker = self.blocker()
+        self.unlanded_work(blocker)
+        self.assertEqual(self.ids(), [])
+        self.land_elsewhere()
+        _git(self.repo, 'fetch', '-q', 'origin')  # the person's fetch, or another Task's
+        self.assertEqual(self.ids(), [self.task])
+
+    def test_a_blocker_this_device_deploys_first_is_followed_on_the_next_pass(self):
+        dependent = self.task
+        self.passed()  # reviewed first, so it would go first
+        self.task = tasks.create('Prerequisite', project='shop', status='ready', acceptance=['ok'])['id']
+        prerequisite = self.passed()
+        blocker, self.task = self.task, dependent
+        tasks.link(dependent, add_blockers=[blocker], actor=tasks.USER)
+        self.assertEqual(self.ids(), [blocker])
+        self.assertEqual(self.dispatcher.deploy()['task'], blocker)
+        self.assertTrue(self.in_remote_dev(prerequisite['commit']))
+        self.assertEqual(self.ids(), [dependent])  # the push moved this copy's origin/dev: no fetch needed
+        run = self.dispatcher.deploy()
+        self.assertEqual((run['task'], run['outcome']), (dependent, 'deployed'))
+
+    def test_a_blocker_linked_after_the_pass_listed_the_task_still_holds_it(self):
+        self.passed()
+        [state] = deploy.candidates('default', probe=True)
+        blocker = self.blocker('review')  # synced in between
+        before = self.remote('refs/heads/dev')
+        self.assertIsNone(deploy.deploy(state, 'default'))
+        self.assertEqual(self.remote('refs/heads/dev'), before)
+        self.assertEqual(self.deploy_runs(), [])
+        self.assertEqual(deploy.unlanded(tasks.get(self.task), 'default'), [blocker])
+
+    def test_a_squash_landed_blocker_with_a_vanished_checkpoint_clears_on_probe(self):
+        """A Done Blocker's checkpoint OID may be gone while its branch tip is
+        only on the remote (T-byg45-as-Blocker). Deploy's probe must fetch that
+        tip so evidence+noop can clear the hold (ADR 0286)."""
+        handoff = self.passed()
+        blocker = self.blocker()
+        vanished = self.unlanded_work(blocker)
+        self.assertFalse(git.has_commit(str(self.repo), vanished))  # never fetched here
+        # Squash onto the remote's base: the Blocker's checkpoint is not an
+        # ancestor; only evidence+noop (after fetching the branch tip) clears it.
+        _git(self.other, 'checkout', '-q', 'dev')
+        _git(self.other, 'pull', '-q', '--ff-only')
+        _git(self.other, 'fetch', '-q', 'origin', 'prerequisite')
+        _git(self.other, 'merge', '--squash', 'origin/prerequisite')
+        _git(self.other, 'commit', '-qm', f'Task/{blocker[2:]} squash ({blocker})')
+        landing = _out('-C', str(self.other), 'rev-parse', 'HEAD')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        # Board read never fetches the Task branch: still held.
+        self.assertEqual(deploy.unlanded(tasks.get(self.task), 'default'), [blocker])
+        with patch.object(deploy, 'PROBE_EVERY', 0.0):
+            self.assertEqual(self.ids(probe=True), [self.task])
+            run = self.dispatcher.deploy()
+        self.assertEqual((run['task'], run['outcome']), (self.task, 'deployed'))
+        self.assertTrue(self.in_remote_dev(landing))
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+        self.assertFalse(self.in_remote_dev(vanished))  # squash, not ancestry
 
 
 class ConflictTests(DeployCase):

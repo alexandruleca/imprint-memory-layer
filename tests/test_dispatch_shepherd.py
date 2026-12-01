@@ -70,6 +70,23 @@ class MergeTests(DeployCase):
         with patch.object(prs, 'pull_request', return_value=PR):
             self.assertEqual(deploy.candidates('default', pull_requests=True), [])  # deployed: not again
 
+    def test_an_approved_pull_request_waits_for_its_blockers_to_land(self):
+        work = self.worked()
+        blocker = tasks.create('Prerequisite', project='shop', status='ready', acceptance=['ok'])['id']
+        tasks.link(self.task, add_blockers=[blocker], actor=tasks.USER)
+        with patch.object(prs, 'pull_request', return_value=PR) as asked:
+            self.assertEqual(deploy.candidates('default', pull_requests=True), [])
+            self.assertIsNone(self.dispatcher.deploy())
+            asked.assert_not_called()  # a Task that waits asks GitHub nothing
+            [waiting] = deploy.lined_up('default', pull_requests=True)[1]
+            self.assertEqual((waiting['id'], waiting['via']), (self.task, 'pr'))
+            self.assertEqual(waiting['waits'], f'waits for {blocker} to land')
+            self.assertEqual(tasks.get(self.task)['status'], 'review')
+            tasks.move(blocker, 'done', actor=tasks.USER)  # no commit of its own here: landed
+            self.assertEqual(self.dispatcher.deploy()['outcome'], 'deployed')
+        self.assertEqual(tasks.get(self.task)['status'], 'done')
+        self.assertEqual(_out('--git-dir', str(self.bare), 'merge-base', '--is-ancestor', work['commit'], 'dev'), '')
+
     def test_an_unapproved_or_draft_pull_request_is_not_merged(self):
         self.worked()
         for pr in ({**PR, 'reviewDecision': 'REVIEW_REQUIRED'}, {**PR, 'isDraft': True}, None):
@@ -86,7 +103,8 @@ class MergeTests(DeployCase):
             self.assertIsNone(self.dispatcher.deploy())
         self.assertEqual(self.notes('deployed'), [])
         with patch('imprint.agents_live.live', return_value={'agents': []}):
-            [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'merge']
+            # Done Tasks wait under Waiting to land (ADR 0288), fed by the refusal note.
+            [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
         self.assertEqual(row['task'], self.task)
         self.assertIn('The Shepherd never merges into it', row['reason'])
         self.assertEqual(row['links'], [{'label': 'Pull request', 'url': PR['url']}])
@@ -95,7 +113,7 @@ class MergeTests(DeployCase):
         with base_main, listed, patch.object(prs, 'pull_request', return_value=PR):
             self.dispatcher.deploy()
         with patch('imprint.agents_live.live', return_value={'agents': []}):
-            self.assertEqual([r for r in needs_you.rows()['rows'] if r['kind'] == 'merge'], [])
+            self.assertEqual([r for r in needs_you.rows()['rows'] if r['kind'] == 'landing'], [])
 
     def test_with_deploy_on_too_its_own_list_still_lets_it_reach_main(self):
         self.passed()
@@ -111,10 +129,12 @@ class PassedNoteTests(DeployCase):
         status.set_roles('default', {'review'})
         self.passed()
         with patch('imprint.agents_live.live', return_value={'agents': []}):
-            [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'merge']
-            self.assertIn('is ready to merge', row['reason'])
-            status.set_roles('default', {'review', 'deploy'})  # a device merges it: nothing waits
-            self.assertEqual([r for r in needs_you.rows()['rows'] if r['kind'] == 'merge'], [])
+            # Done, not landed: Waiting to land (ADR 0288). No Deploy → waiting for your merge.
+            [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
+            self.assertIn('waiting for your merge', row['reason'])
+            status.set_roles('default', {'review', 'deploy'})  # Deploy will take it: reason becomes waiting for Deploy
+            [waiting] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
+            self.assertIn('waiting for Deploy', waiting['reason'])
 
 
 class HandBackTests(LoopCase):

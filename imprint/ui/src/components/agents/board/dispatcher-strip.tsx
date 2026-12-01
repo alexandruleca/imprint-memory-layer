@@ -263,12 +263,35 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         <p className="text-xs text-amber-700 dark:text-amber-300">Starting nothing now: {data.held}.</p>
       )}
 
+      {roles.includes("work") && (data.paused ?? []).length > 0 && (
+        <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Work paused while reviewed Tasks wait to land">
+          {(data.paused ?? []).map((p) => (
+            <li key={p.project}>
+              {p.message}.{" "}
+              <Link href="/agents/?needs=landing#needs-you" className="underline underline-offset-2">Waiting to land</Link>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {roles.length > 0 && !data.held && data.running.length === 0 && (
         <p className="text-xs text-muted-foreground">
           {data.next.length > 0
             ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "deploy" ? "to deploy" : <>{data.next[0].role === "refine" ? "to refine with" : data.next[0].role === "shepherd" ? "to judge with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
             : "Nothing to take for its roles right now."}
         </p>
+      )}
+
+      {roles.length > 0 && (data.waiting ?? []).length > 0 && (
+        <ul className="grid gap-1 text-xs text-muted-foreground" aria-label="Tasks waiting for their Blockers to land">
+          {(data.waiting ?? []).map((s) => (
+            <li key={s.id} className="flex flex-wrap items-center gap-x-2">
+              <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(s.id)}>{s.id}</Button>
+              <span className="min-w-0 truncate text-foreground">{s.title}</span>
+              <span>{s.waits}</span>
+            </li>
+          ))}
+        </ul>
       )}
 
       {ended.length > 0 && (

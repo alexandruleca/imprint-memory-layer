@@ -99,6 +99,7 @@ DISPATCH_LIMITS = {
     'dispatch.failure_limit': (0, 100),
     'dispatch.review_rounds': (1, 20),
     'dispatch.decision_wait_hours': (0, 720),
+    'dispatch.unlanded_limit': (0, 100),
 }
 
 
@@ -124,6 +125,10 @@ def dispatch_review_rounds(raw: Any) -> int:
 
 def dispatch_decision_wait_hours(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.decision_wait_hours'])
+
+
+def dispatch_unlanded_limit(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.unlanded_limit'])
 
 
 def hosted_max(raw: Any) -> int:
@@ -460,6 +465,8 @@ SETTINGS: list[Setting] = [
             "Dispatched sessions the Dispatcher starts a day on this device (0 to 500)"),
     Setting("dispatch.failure_limit",       "IMPRINT_DISPATCH_FAILURE_LIMIT",       3,  dispatch_failure_limit,
             "Failed Dispatched sessions in a row after which the Dispatcher switches itself off; 0 never (up to 100)"),
+    Setting("dispatch.unlanded_limit",      "IMPRINT_DISPATCH_UNLANDED_LIMIT",      5,  dispatch_unlanded_limit,
+            "Done Tasks of one project that may wait to land before Work starts no new Ready Task there; 0 never (up to 100)"),
     Setting("dispatch.setup_projects",      "IMPRINT_DISPATCH_SETUP_PROJECTS",      True, bool,
             "Clone the projects this device's Dispatcher has work for but no folder for"),
     Setting("dispatch.review_rounds",       "IMPRINT_DISPATCH_REVIEW_ROUNDS",       4,  dispatch_review_rounds,

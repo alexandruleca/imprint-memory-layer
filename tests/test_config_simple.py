@@ -70,14 +70,17 @@ class CatalogStateTests(unittest.TestCase):
     def test_the_dispatchers_limits_are_plain_choices(self):
         # Alex asked for the daily limit and the agents at once in Settings (T-pngn6).
         self.assertEqual([self._item(i)["selected"] for i in
-                          ("agents-at-once", "agents-a-day", "agents-minutes", "agents-failures", "agents-client")],
-                         [0, 1, 1, 1, 0])  # the defaults
+                          ("agents-at-once", "agents-a-day", "agents-minutes", "agents-failures",
+                           "agents-unlanded", "agents-client")],
+                         [0, 1, 1, 1, 1, 0])  # the defaults
         self.assertEqual(config_simple.apply("agents-at-once", option=2), ["dispatch.concurrency"])
         self.assertEqual(config_schema.resolve("dispatch.concurrency"), (3, "config"))
         config_simple.apply("agents-a-day", option=3)
         self.assertEqual(config_schema.resolve("dispatch.daily_limit"), (50, "config"))
         config_simple.apply("agents-failures", option=3)
         self.assertEqual(config_schema.resolve("dispatch.failure_limit"), (0, "config"))
+        config_simple.apply("agents-unlanded", option=3)
+        self.assertEqual(config_schema.resolve("dispatch.unlanded_limit"), (0, "config"))
         config_simple.apply("agents-client", option=2)
         self.assertEqual(config_schema.resolve("dispatch.default_client"), ("codex", "config"))
         group = next(g for g in config_simple.catalog() if g["id"] == "agents")

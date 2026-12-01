@@ -48,8 +48,18 @@ async function mockHosted(page: Page, { running = 0, max = 4, existing = null as
     answered = true;
     return route.fulfill({ json: { state: 'delivered' } });
   });
-  await page.route('**/api/agents/live', route => route.fulfill({ json: { now, device: 'device-a', agents: [], others: [], today: [],
-    counts: { needs_answer: 0, working: 0, waiting: 0, idle: 0, others: 0 } } }));
+  await page.route('**/api/agents/live', route => {
+    const pending = answered ? undefined : (existing?.prompts as (typeof prompt | typeof question)[] | undefined)?.[0];
+    const label = pending?.kind === 'question' ? 'Asks you to choose' : 'Asks your permission';
+    const agents = existing ? [{
+      id: 'h1', client: 'cursor-hosted', hosted: true, directory: '/home/alex/code/shop', project: 'shop',
+      started_at: now - 60, last_seen: now, state: pending ? 'needs_answer' : 'working', task: null,
+      actions: [], tokens: null, transcript: true, prompts: pending ? [pending] : [],
+      activity: { kind: 'thinking', label: pending ? label : 'Working', since: now - 3, prompt: pending },
+    }] : [];
+    return route.fulfill({ json: { now, device: 'device-a', agents, others: [], today: [],
+      counts: { needs_answer: pending ? 1 : 0, working: existing && !pending ? 1 : 0, waiting: 0, idle: 0, others: 0 } } });
+  });
   await page.route(/\/api\/agents\/hosted(\/.*)?(\?.*)?$/, async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -172,12 +182,12 @@ test('the start form says when agents.hosted_max is reached and starts nothing',
 });
 
 for (const width of [1280, 390]) {
-  test(`at ${width}px: a hosted session's question is answered on its row in Live, several options where it allows (ADR 0281)`, async ({ page }) => {
+  test(`at ${width}px: a hosted session's question is answered on its Live card, several options where it allows (ADR 0281)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'advanced', tutorials: false });
     const asked = await mockHosted(page, { existing: { prompts: [question] } });
     await page.goto('/agents/#live');
-    const row = page.getByRole('region', { name: 'Hosted Cursor sessions' }).getByRole('listitem');
+    const row = page.getByRole('listitem', { name: /^Cursor \(hosted\),/ });
     await expect(row.getByText('Asks you to choose')).toBeVisible();
     const form = row.getByRole('form', { name: 'Answer its question' });
     await expect(form).toContainText('Setup');
@@ -199,11 +209,26 @@ for (const width of [1280, 390]) {
   });
 }
 
+test('a hosted request without an exact allowlist entry can still be approved once', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockHosted(page, { existing: { prompts: [{
+    ...prompt, description: 'Shell allowlist is empty', allowlist: [], suggestions: [],
+  }] } });
+  await page.goto('/agents/#live');
+  const row = page.getByRole('listitem', { name: /^Cursor \(hosted\),/ });
+  await expect(row.getByText('Always allow is unavailable because the exact Cursor allowlist entries could not be shown.')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Always allow' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: 'Reject' })).toBeVisible();
+  await row.getByRole('button', { name: 'Allow once' }).click();
+  await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/p1/answer')?.body)
+    .toEqual({ decision: 'allow' });
+});
+
 test('Skip leaves a hosted session\'s questions unanswered', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const asked = await mockHosted(page, { existing: { prompts: [question] } });
   await page.goto('/agents/#live');
-  const row = page.getByRole('region', { name: 'Hosted Cursor sessions' }).getByRole('listitem');
+  const row = page.getByRole('listitem', { name: /^Cursor \(hosted\),/ });
   await row.getByRole('button', { name: 'Skip' }).click();
   await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/q1/answer')?.body).toEqual({ decision: 'skip' });
 });

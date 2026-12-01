@@ -71,6 +71,7 @@ def prompt(request_id, params):
     update(session, {'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'Thinking hard'}})
     if text.startswith('run: '):
         command = text[5:]
+        reason = 'Shell allowlist is empty' if command == 'git status --short' else 'Not in allowlist: echo'
         calls[0] += 1
         call = f'call-{calls[0]}\nfc_1'   # one per call, as Cursor's
         update(session, {'sessionUpdate': 'tool_call', 'toolCallId': call, 'title': f'`{command}`', 'kind': 'execute',
@@ -79,7 +80,7 @@ def prompt(request_id, params):
         answer = ask('session/request_permission', {
             'sessionId': session,
             'toolCall': {'toolCallId': call, 'title': f'`{command}`', 'kind': 'execute', 'status': 'pending',
-                         'content': [{'type': 'content', 'content': {'type': 'text', 'text': 'Not in allowlist: echo'}}]},
+                         'content': [{'type': 'content', 'content': {'type': 'text', 'text': reason}}]},
             'options': [{'optionId': 'allow-once', 'name': 'Allow once', 'kind': 'allow_once'},
                         {'optionId': 'allow-always', 'name': 'Allow always', 'kind': 'allow_always'},
                         {'optionId': 'reject-once', 'name': 'Reject', 'kind': 'reject_once'}]})
@@ -147,6 +148,14 @@ def handle(message):
              'dispatch_run': os.environ.get('IMPRINT_DISPATCH_RUN'), 'argv': sys.argv[1:], 'pwd': os.getcwd()})
         send({'jsonrpc': '2.0', 'id': number, 'result': {
             'sessionId': 'fake-session', 'modes': {'currentModeId': 'agent', 'availableModes': []}}})
+    elif method == 'session/load':
+        # Replays the stored ACP session; Imprint keeps its own record, so we only reopen the id.
+        log({'loaded': params.get('sessionId'), 'cwd': params.get('cwd'), 'pwd': os.getcwd()})
+        sid = params.get('sessionId') or 'fake-session'
+        update(sid, {'sessionUpdate': 'agent_message_chunk',
+                     'content': {'type': 'text', 'text': 'Loaded prior conversation.'}})
+        send({'jsonrpc': '2.0', 'id': number, 'result': {
+            'sessionId': sid, 'modes': {'currentModeId': 'agent', 'availableModes': []}}})
     elif method == 'session/set_mode':
         update(params.get('sessionId'), {'sessionUpdate': 'current_mode_update', 'currentModeId': params.get('modeId')})
         send({'jsonrpc': '2.0', 'id': number, 'result': {}})
