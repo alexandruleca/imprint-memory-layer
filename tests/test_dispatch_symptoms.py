@@ -1,4 +1,4 @@
-"""Dispatcher symptoms: appear and clear (ADR 0295).
+"""Dispatcher symptoms: appear and clear (ADR 0297).
 
 These fixtures avoid a real git init so they run in sandboxes that refuse
 writing Git's hooks directory (Cursor CLI's Seatbelt / Landlock).
@@ -52,6 +52,7 @@ class BoardCase(unittest.TestCase):
 
     def _seed_pass_over(self, task: str, reason: str, *, since: float, workspace: str = 'default'):
         self.dispatcher._pass_over_reasons[(workspace, task)] = ('work', reason, since)
+        store.remember_pass_over(workspace, task, 'work', reason, since)
 
     def _mark_done(self, task: str | None = None) -> str:
         """Move ``task`` through Review to Done without a git worktree."""
@@ -93,7 +94,7 @@ class PassOverTests(BoardCase):
         now = time.time()
         self._seed_pass_over(self.task, 'waiting for T-other to reach dev', since=now - 40 * 60)
         self.assertTrue(symptoms.compute('default', now=now))
-        self.dispatcher._pass_over_reasons.pop(('default', self.task))
+        self.dispatcher._clear_pass_over(('default', self.task))
         self.assertEqual(symptoms.compute('default', now=now), [])
 
     def test_a_changed_reason_restarts_the_clock(self):
@@ -103,6 +104,33 @@ class PassOverTests(BoardCase):
         entry = self.dispatcher._pass_over_reasons[('default', self.task)]
         self.assertEqual(entry[1], 'second reason')
         self.assertGreater(entry[2], now - 5)
+        self.assertEqual(symptoms.compute('default', now=now), [])
+
+    def test_pass_over_shows_without_a_live_dispatcher(self):
+        """CLI status runs outside the dashboard process (ADR 0297)."""
+        now = time.time()
+        store.remember_pass_over('default', self.task, 'work',
+                                 'waiting for T-other to reach dev', now - 40 * 60)
+        loop._dispatcher = None
+        found = symptoms.compute('default', now=now)
+        self.assertEqual([s['kind'] for s in found], [symptoms.PASS_OVER])
+        self.assertEqual(found[0]['task'], self.task)
+
+    def test_departed_pass_over_clears_while_held(self):
+        """Symptoms clear even when the Dispatcher returns early for the daily limit."""
+        store.set_roles('default', {'work'})
+        now = time.time()
+        self._seed_pass_over(self.task, 'waiting for T-other to reach dev', since=now - 40 * 60)
+        self.assertTrue(symptoms.compute('default', now=now))
+        with patch.object(loop, 'candidates', return_value=[]), \
+             patch.object(loop, 'reviews', return_value=[]), \
+             patch.object(loop, 'handbacks', return_value=[]), \
+             patch.object(loop, 'refinements', return_value=[]), \
+             patch.object(loop.guards, 'held', return_value='daily limit'), \
+             patch.object(loop, 'running_runs', return_value=[]), \
+             patch.object(self.dispatcher, 'land', return_value=None):
+            self.assertIsNone(self.dispatcher.dispatch())
+        self.assertEqual(store.list_pass_overs('default'), [])
         self.assertEqual(symptoms.compute('default', now=now), [])
 
 
@@ -226,8 +254,7 @@ class SurfacesTests(BoardCase):
     def test_status_and_needs_you_show_symptoms_with_mend_off(self):
         self.assertEqual(store.roles('default'), set())
         now = time.time()
-        self.dispatcher._pass_over_reasons[('default', self.task)] = (
-            'work', 'waiting for T-other to reach dev', now - 40 * 60)
+        self._seed_pass_over(self.task, 'waiting for T-other to reach dev', since=now - 40 * 60)
         with patch.object(status, 'folders') as folders_mod, \
              patch.object(status.loop, 'reviews', return_value=[]), \
              patch.object(status.loop, 'candidates', return_value=[]), \

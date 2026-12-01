@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,7 +10,7 @@ from imprint import tasks, workspace_policy
 from imprint.dispatch import dispatched, git, guards, loop
 
 from test_dispatch_loop import LoopCase
-from test_dispatch_run import _git
+from test_dispatch_run import _git, end
 
 
 def _refs(bare: Path, pattern: str) -> list[str]:
@@ -72,6 +73,57 @@ class PushTests(RemoteCase):
         said = [c['text'] for c in tasks.user_inbox(mark=False) if 'could not push' in c['text']]
         self.assertEqual(len(said), 1, said)
         self.assertIn('origin', said[0])
+
+
+class ReviewThenMovedTests(RemoteCase):
+    """A work run that reached Review still finishes as review and is pushed
+    when the Task has left Review by the time the run ends (ADR 0296)."""
+
+    def _after_review(self, then_status: str) -> dict:
+        marker = Path(str(self.record) + '.reviewed')
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit-then-hang'}), patch.object(dispatched, 'LOST_CHECK', 0.1):
+            run, proc = dispatched.start(self.task)
+            session = dispatched.Session(run, proc)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and not marker.exists():
+                self.assertIsNone(session.step())
+                time.sleep(0.05)
+            self.assertTrue(marker.exists(), 'the session never moved the Task to Review')
+            self.assertEqual(tasks.get(self.task)['status'], 'review')
+            tasks.move(self.task, then_status, actor=tasks.USER)
+            end(proc.pid)
+            ended = None
+            while ended is None and time.monotonic() < deadline + 30:
+                ended = session.step()
+                time.sleep(0.1)
+        self.assertIsNotNone(ended, 'the run never ended')
+        return ended
+
+    def test_review_then_done_is_finished_and_pushed(self):
+        ended = self._after_review('done')
+        self.assertEqual(ended['outcome'], 'review', ended)
+        self.assertIn('moved the Task to Review', ended['detail'])
+        self.assertIn('pushed', ended['detail'])
+        self.assertEqual(tasks.get(self.task)['status'], 'done')
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [f"refs/heads/{ended['branch']}"])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertNotIn('user', tasks.get(self.task)['assignees'])
+
+    def test_review_then_ready_is_finished_and_pushed(self):
+        ended = self._after_review('ready')
+        self.assertEqual(ended['outcome'], 'review', ended)
+        self.assertIn('pushed', ended['detail'])
+        self.assertEqual(tasks.get(self.task)['status'], 'ready')
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [f"refs/heads/{ended['branch']}"])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+
+    def test_a_run_that_never_reached_review_is_still_failed(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'fail'}):
+            ended = dispatched.run(self.task)
+        self.assertEqual(ended['outcome'], 'failed', ended)
+        self.assertIn('without moving the Task to Review', ended['detail'])
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [])
+        self.assertEqual(guards.failures_in_a_row(), 1)
 
 
 class FetchTests(RemoteCase):

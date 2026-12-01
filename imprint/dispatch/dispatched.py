@@ -5,7 +5,11 @@ before the client starts, with the child's pid on the lease so a crashed
 session makes the Task Stale at once. The prompt hands the session the
 claim token, and the session takes the claim over on its first Imprint
 call. A worker that ends without moving its Task to Review has failed: the
-claim is released, with a comment holding the end of its log.
+claim is released, with a comment holding the end of its log. A worker
+that moved it to Review during the run still finishes as ``review`` and
+has its branch pushed, even when the Task has left Review by the time
+the run is recorded; a claim lost mid-run is ``lost`` even when the
+periodic check never saw it (ADR 0296).
 """
 
 from __future__ import annotations
@@ -288,6 +292,20 @@ def linked_blocker_in_run(run: dict, state: dict) -> str | None:
             if uid in open_by_uid:
                 return open_by_uid[uid]
     return None
+
+
+def moved_to_review_in_run(run: dict) -> bool:
+    """Whether this run's session moved the Task to Review during the run
+    (ADR 0296): the person may have moved it on from Review before the
+    run is recorded, so current status alone is not enough."""
+    try:
+        history = tasks.history(run['task'], workspace=run['workspace'])
+    except LookupError:
+        return False
+    ours = _our_sessions(run['task'], run['id'], run['workspace'])
+    return any(event['kind'] == 'moved' and event['data'].get('status') == 'review'
+               and event.get('session') in ours and event['recorded_at'] >= run['started_at']
+               for event in history)
 
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
@@ -1194,11 +1212,14 @@ def _finish_landing(run: dict, label: str, exit_code: int | None) -> str | None:
 
 def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, stopped: bool = False,
            lost: str | None = None, started: bool = True) -> dict:
-    """Record how the run ended. A worker whose Task is in Review succeeded;
-    any other end releases the claim this run holds, with a comment. A
-    session stopped by the person or the server's shutdown is ``stopped``,
-    one whose claim another device won is ``lost`` (ADR 0224), any other
-    end ``failed`` (ADR 0220)."""
+    """Record how the run ended. A worker whose session moved the Task to
+    Review during the run succeeded (ADR 0296), even when the Task has left
+    Review by the time this is recorded; any other end releases the claim
+    this run holds, with a comment. A session stopped by the person or the
+    server's shutdown is ``stopped``, one whose claim another device won is
+    ``lost`` (ADR 0224), including when the session exited before the
+    periodic check saw it (ADR 0296), any other end ``failed`` (ADR 0220)."""
+    from . import claimcheck
     run = store.get(run_id)
     if run['ended_at'] is not None:
         return run  # Already recorded, by whoever saw it end first.
@@ -1223,10 +1244,21 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             return store.get(run_id)
     else:
         error = None
+    reached_review = (state is not None and run['role'] == 'work' and state.get('kind') != 'feature'
+                      and ((not reason and state['status'] == 'review') or moved_to_review_in_run(run)))
+    # A session that lost its claim and exited before the periodic check still ends as lost (ADR 0296).
+    if state is not None and not reached_review:
+        verdict, who = claimcheck.standing(task, workspace, session_of(run_id))
+        if verdict == claimcheck.LOST:
+            detail = _lost(run, who, True)
+            store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome='lost', detail=detail)
+            return store.get(run_id)
     if state is None:
         # Nothing to release or comment on; cleanup removes its worktree, keeping the branch.
         outcome, detail = 'stopped', reason or f'ended: {GONE}'
-    elif not reason and run['role'] == 'work' and state['status'] == 'review':
+    elif reached_review:
+        # The session's own move to Review counts, whatever status the Task has now (ADR 0296).
+        # A Task that became a Feature still stops as ADR 0250, even if it reached Review first.
         outcome, detail = 'review', 'moved the Task to Review'
         _, pushed = _push(run)  # so another device can review it (ADR 0238)
         if pushed:

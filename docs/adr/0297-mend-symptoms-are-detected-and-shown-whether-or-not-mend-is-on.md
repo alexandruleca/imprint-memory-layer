@@ -1,5 +1,5 @@
 ---
-title: ADR 0295 — Mend symptoms are detected and shown, whether or not Mend is on
+title: ADR 0297 — Mend symptoms are detected and shown, whether or not Mend is on
 description: The Dispatcher computes six deterministic symptoms from state it already keeps and shows them on the strip, in status and in Needs you, independent of the Mend role.
 ---
 
@@ -27,7 +27,7 @@ On 2026-11-30/12-01 an interactive session had to diagnose a failure-limit switc
 
 Each symptom names its Task or device and its facts. They show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in one Needs-you **Symptoms** group with facts and age, whether or not Mend is on. Each disappears when its cause clears.
 
-Computing them reuses the Dispatcher's pass-over reasons (with the time a reason started), run records, and landing state, and caches the CI check so a pass is not noticeably slower.
+Computing them reuses the Dispatcher's pass-over reasons (with the time a reason started, kept in `data/dispatch.sqlite3` on this device), run records, and landing state, and caches the CI check so a pass is not noticeably slower.
 
 The rest of the Mend design this record commits to for later work: a mending is a Dispatched session on a throwaway read-only copy, first in a pass, one at a time per device, one mending per symptom and Task until its facts change, with `dispatch.mend.daily_limit` (6), counting toward concurrency and the daily limit. The session diagnoses and asks; Imprint's own code re-checks and performs only five repairs (remove a Blocker proven landed, repoint a handoff to the pushed tip, release a Stale claim whose process is gone, re-run a CI job once, comment instructions). Anything else becomes a Question ([ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md)) or a Backlog Task. A mending never merges or pushes code, deletes, moves statuses, changes settings, edits skills, or touches the person's checkout. On a Task a live interactive session holds, it comments only. It keeps running when the failure limit switches the other Roles off, never re-enables them ([ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)), and its own failures do not count toward the limit. Two failed mendings on one symptom go to the person. Task symptoms go to whichever device claims first; device symptoms are mended only on that device. "Mend this Task" is person-only. Output is a diagnosis comment, a Mend log, one Needs-you digest a day, and Backlog Tasks for systemic fixes and skill lessons.
 
@@ -40,7 +40,7 @@ The rest of the Mend design this record commits to for later work: a mending is 
 
 ## Consequences
 
-Symptoms appear even on devices that never switch Mend on, so a stuck Task is visible without waiting for a mending. Thresholds are configurable per device. Pass-over reasons keep a start time in the Dispatcher's process memory; a dashboard restart clears that streak. CI checks need `gh` and are skipped quietly when it is missing. Mend's sessions, repairs, switch-off exemption and digest are not in this change.
+Symptoms appear even on devices that never switch Mend on, so a stuck Task is visible without waiting for a mending. Thresholds are configurable per device. Pass-over reasons and their start times live in `data/dispatch.sqlite3` on this device, so `imprint tasks dispatch status` and Needs you show them outside the dashboard process, and a restart keeps the streak until the cause clears. The Dispatcher prunes departed pass-overs on every tick, including when concurrency is full or the daily limit holds it. CI checks need `gh` and are skipped quietly when it is missing. Mend's sessions, repairs, switch-off exemption and digest are not in this change.
 
 ## Invalidation conditions
 

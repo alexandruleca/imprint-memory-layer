@@ -181,8 +181,9 @@ class LinkedWorktreeTests(FolderCase):
 
         found = folders.resolve('shop')
 
-        self.assertEqual((found['path'], found['source'], found['repository']),
-                         (str(other), 'session', str(other.resolve())))
+        # The repository as git reports it: forward slashes on Windows, the real path on macOS.
+        self.assertEqual((found['path'], found['source'], Path(found['repository']).resolve()),
+                         (str(other), 'session', other.resolve()))
 
     def test_a_mapped_linked_worktree_gives_the_main_checkout_at_the_same_subfolder(self):
         package = self.main / 'packages' / 'api'
