@@ -1,5 +1,5 @@
 ---
-title: ADR 0305 — Landing judges a Task's own changes, and only a fresh copy of the base says what waits
+title: ADR 0306 — Landing judges a Task's own changes, and only a fresh copy of the base says what waits
 description: Work outside the base's history is landed when the Task's own changes since its branch was made are there (a commit naming it, back to the newest revert, or the same changes, or the same commit subjects after a rebase); a Done Task with no commit has nothing to land; a device that lacks the work, or whose copy of the base is over a day old, answers unknown, and fetches a stale base in the background; a device's synced answer never replaces a better one.
 ---
 

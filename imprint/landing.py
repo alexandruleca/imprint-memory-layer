@@ -15,6 +15,7 @@ import posixpath
 import re
 import threading
 import time
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 from . import config, tasks
@@ -60,12 +61,12 @@ ACTIONS = {
     UNKNOWN: 'Another device that has this project\'s folder will say whether it has landed.',
 }
 
-# What an answer this device cannot give says instead (ADR 0305).
+# What an answer this device cannot give says instead (ADR 0306).
 WORK_NOT_HERE = ("This device's copy of the repository does not have the Task's commits; "
                  'a device that has them says whether they landed.')
 STALE_COPY = "This device last fetched {base} over a day ago; it says whether the Task landed once it fetches again."
 # A device answers "not landed" only from a copy of the base fetched this recently, and
-# shows another device's "not landed" only when that device's copy was (ADR 0305).
+# shows another device's "not landed" only when that device's copy was (ADR 0306).
 FRESH_FOR = 24 * 3600
 # The background refresh fetches a project's base when this device's copy is older.
 FETCH_AFTER = 3600
@@ -83,6 +84,19 @@ _refreshing: set[str] = set()  # workspaces a background refresh is computing
 # WSL each git call takes about a quarter of a second, and one Task takes about
 # a dozen; whatever a read leaves goes on in the background.
 READ_BUDGET = 1.0
+# Set by a read that shows landing but must not wait on git for it (the Dispatcher's status,
+# T-r2w21): it serves the answers it has and leaves the rest to the background refresh.
+_cached_only: ContextVar[bool] = ContextVar('landing_cached_only', default=False)
+
+
+@contextmanager
+def cached_only():
+    """Within this block, landing asks git nothing on the reading thread."""
+    token = _cached_only.set(True)
+    try:
+        yield
+    finally:
+        _cached_only.reset(token)
 
 
 def reset() -> None:
@@ -164,10 +178,10 @@ def _read_setting(task_id: str, workspace: str) -> dict | None:
 
 def _trusted(row: dict | None, state: dict) -> bool:
     """Whether a synced answer may stand for a device that cannot answer
-    itself (ADR 0305): one about the Task's current work, landed, or not
+    itself (ADR 0306): one about the Task's current work, landed, or not
     landed by a device whose copy of the base was fetched within
     ``FRESH_FOR`` of answering; never "unknown here", and never an answer
-    that does not say when its device fetched (a release before ADR 0305,
+    that does not say when its device fetched (a release before ADR 0306,
     or a clone never fetched)."""
     if not row or row.get('unknown'):
         return False
@@ -389,7 +403,7 @@ def _fetched_at(folder: dict, remote: str, into: str, memo: dict) -> float | Non
     """When this device's copy of ``<remote>/<into>`` last came from the
     remote: the newest of the repository's ``FETCH_HEAD`` and that ref's
     log (a clone, a fetch that moved it, a push); None when neither is
-    there. Read from the files, once per read (ADR 0305)."""
+    there. Read from the files, once per read (ADR 0306)."""
     def find() -> float | None:
         git_dir = folder.get('git_dir')
         if not git_dir:
@@ -460,7 +474,7 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     branch = handoff.get('branch') or last.get('branch')
     commit = handoff.get('commit') or last.get('commit')
     if not commit and not state.get('landing_commit') and (not branch or branch in guards.MAINLINES):
-        # No work of its own: nothing to land, wherever its project lives (ADR 0305).
+        # No work of its own: nothing to land, wherever its project lives (ADR 0306).
         return _answer(landed=True, since=since)
     project = state.get('project') or ''
     # Same key as guards.unlanded_blockers so a Needs-you read that also
@@ -537,13 +551,13 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
 
     if not work:
         # Its commits are not in this copy: whether they were pushed or squashed away, a
-        # device that has them says (ADR 0305).
+        # device that has them says (ADR 0306).
         return _answer(landed=False, reason=UNKNOWN, since=since, unknown=True, action=WORK_NOT_HERE)
     if remote:
         fetched = _fetched_at(folder, remote, into, memo)
         where['fetched'] = fetched
         if fetched is None or time.time() - fetched >= FRESH_FOR:
-            # Not landed in a copy of the base this old says nothing about the base now (ADR 0305).
+            # Not landed in a copy of the base this old says nothing about the base now (ADR 0306).
             return _answer(landed=False, reason=UNKNOWN, since=since, unknown=True,
                            action=STALE_COPY.format(base=f'{remote}/{into}'))
 
@@ -624,7 +638,7 @@ def _rows(workspace: str) -> tuple[dict[str, dict], dict[str, dict]]:
 def _may_write(kept: dict | None, peer: dict | None, answer: dict, inputs: str) -> bool:
     """Whether this device's ``answer`` replaces the synced one: its own
     earlier answer (``kept``), another device's (``peer``) or none (ADR
-    0305). "Unknown here" replaces none: a folder git could not read for a
+    0306). "Unknown here" replaces none: a folder git could not read for a
     moment must not wipe what this device or another last knew. Another
     device's answer about the same work stands when it found the work
     landed, or when its copy of the base was fetched later than this one's,
@@ -748,7 +762,7 @@ def refresh(workspace: str | None = None, *, force: bool = False,
     """
     active = workspace or config.get_active_workspace()
     return _refresh(active, memo=memo, fresh_ok=not force, reuse=not force,
-                    budget=None if force else READ_BUDGET)
+                    budget=None if force else (0.0 if _cached_only.get() else READ_BUDGET))
 
 
 def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
@@ -838,7 +852,7 @@ def _fetch_stale(active: str, done: list[dict], memo: dict) -> None:
     """Fetch the base of each project with Done Tasks whose copy here is
     older than ``FETCH_AFTER``, at most that often each, so this device's
     answers rest on a fresh copy and a clone nothing else fetches still
-    answers (ADR 0305). Only the background refresh fetches; a failure is
+    answers (ADR 0306). Only the background refresh fetches; a failure is
     said once a try and the answers that need a fresh copy stay unknown."""
     for project in sorted({state.get('project') or '' for state in done}):
         try:

@@ -124,12 +124,15 @@ def needs_you():
 
 @router.post("/needs-you/dismiss")
 async def needs_you_dismiss(request: Request):
-    """Dismiss one row (``id``) or several of one workspace (``ids``): a
-    comment is marked read, any other row is hidden until its Task changes;
-    the mark reaches paired devices (ADRs 0241, 0248)."""
+    """Dismiss one row (``id``), several of one workspace (``ids``) or any
+    rows of any workspaces (``rows``: ``{id, workspace}`` each): a comment is
+    marked read, any other row is hidden until its Task changes; the mark
+    reaches paired devices (ADRs 0241, 0248)."""
     from . import needs_you as listing
     try:
         body = await _body(request)
+        if 'rows' in body:
+            return {'dismissed': listing.dismiss_rows(body['rows'])}
         workspace = str(body.get('workspace') or '') or None
         if 'ids' in body:
             return {'dismissed': listing.dismiss_many(body['ids'], workspace=workspace)}

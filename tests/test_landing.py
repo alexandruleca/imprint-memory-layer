@@ -146,7 +146,7 @@ class LandingReasons(unittest.TestCase):
 
 
 class LandingByOwnWork(LandingReasons):
-    """What a device can say of a Done Task's own work, and what it cannot (ADR 0305)."""
+    """What a device can say of a Done Task's own work, and what it cannot (ADR 0306)."""
 
     def test_a_task_with_no_commit_has_nothing_to_land_wherever_its_project_lives(self):
         for branch in (None, 'dev', 'main'):
@@ -208,7 +208,7 @@ class LandingByOwnWork(LandingReasons):
 
 
 class SyncedAnswers(unittest.TestCase):
-    """Which device's answer stands, and which a device without the folder shows (ADR 0305)."""
+    """Which device's answer stands, and which a device without the folder shows (ADR 0306)."""
 
     def state(self) -> dict:
         return {'id': 'T-abc12', 'last_checkpoint': {'commit': 'c' * 40, 'branch': 'task/abc12-work'}}
@@ -220,7 +220,7 @@ class SyncedAnswers(unittest.TestCase):
     def test_a_device_without_the_folder_shows_only_answers_it_can_trust(self):
         state = self.state()
         self.assertFalse(landing._trusted(None, state))
-        self.assertFalse(landing._trusted(self.row(), state))  # says not when it fetched: before ADR 0305, or never
+        self.assertFalse(landing._trusted(self.row(), state))  # says not when it fetched: before ADR 0306, or never
         self.assertTrue(landing._trusted(self.row(fetched=1_000_000.0 - 3600), state))
         self.assertFalse(landing._trusted(self.row(fetched=1_000_000.0 - landing.FRESH_FOR - 1), state))
         self.assertTrue(landing._trusted(self.row(landed=True, reason=None), state))

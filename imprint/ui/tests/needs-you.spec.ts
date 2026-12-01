@@ -25,16 +25,18 @@ function rows(): Row[] {
   ];
 }
 
-async function mockNeedsYou(page: Page, list: Row[] = rows()) {
+/** The list and its dismissals; with `fail`, every dismissal is refused. */
+async function mockNeedsYou(page: Page, list: Row[] = rows(), { fail = false } = {}) {
   const dismissed: Record<string, unknown>[] = [];
   let current = [...list];
   await page.route('**/api/tasks/needs-you', route => route.fulfill({ json: { workspace: 'default', rows: current } }));
   await page.route('**/api/tasks/needs-you/dismiss', route => {
     const body = JSON.parse(route.request().postData() ?? '{}');
     dismissed.push(body);
-    const ids: string[] = body.ids ?? [body.id];
+    if (fail) return route.fulfill({ status: 500, json: { error: 'The Board could not be written.' } });
+    const ids: string[] = body.rows ? body.rows.map((r: Row) => r.id) : [body.id];
     current = current.filter(r => !ids.includes(r.id));
-    return route.fulfill({ json: { dismissed: body.ids ? ids.length : true } });
+    return route.fulfill({ json: { dismissed: body.rows ? ids.length : true } });
   });
   await page.route('**/api/tasks/board**', route => route.fulfill({ json: { workspace: 'default', total: 0, autonomy: 'ready',
     columns: { backlog: [], ready: [], in_progress: [], review: [], done: [], cancelled: [] },
@@ -102,7 +104,8 @@ test("an entry's dismissal takes all its rows in one call, and Dismiss all asks 
   const list = page.getByRole('list', { name: 'What needs you' });
   await list.getByRole('button', { name: 'Dismiss all 3: Fix the tax rounding' }).click();
   await expect(list.locator('li[data-entry="T-many1"]')).toHaveCount(0);
-  expect(dismissed[0]).toEqual({ ids: ['c1', 'c2', 'assigned:T-many1:1'], workspace: 'default' });
+  expect(dismissed[0]).toEqual({ rows: [{ id: 'c1', workspace: 'default' }, { id: 'c2', workspace: 'default' },
+    { id: 'assigned:T-many1:1', workspace: 'default' }] });
 
   // One reason's entries, all at once, after the person confirms it.
   await page.getByRole('group', { name: 'Reason' }).getByRole('button', { name: 'Comments 1' }).click();
@@ -121,7 +124,37 @@ test("an entry's dismissal takes all its rows in one call, and Dismiss all asks 
   await page.getByRole('button', { name: 'Dismiss all 12' }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: 'Dismiss' }).click();
   await expect(page.getByText('Nothing waits for you.')).toBeVisible();
-  expect((dismissed[2].ids as string[]).length).toBe(12);
+  expect((dismissed[2].rows as Row[]).length).toBe(12);
+});
+
+test('Dismiss all takes entries of several workspaces in one call', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const dismissed = await mockNeedsYou(page);
+  await page.goto('/agents/#needs-you');
+  // Two comments on T-many1 here, and one from the research workspace.
+  await page.getByRole('group', { name: 'Reason' }).getByRole('button', { name: 'Comments 2' }).click();
+  await page.getByRole('button', { name: 'Dismiss all 2', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Dismiss' }).click();
+  await expect(page.getByText('Dismissed 2 entries')).toBeVisible();
+  expect(dismissed).toHaveLength(1);
+  expect(Object.keys(dismissed[0])).toEqual(['rows']);
+  expect((dismissed[0].rows as Row[]).map(r => `${r.workspace}/${r.id}`).sort()).toEqual(['default/c1', 'default/c2', 'research/c9']);
+});
+
+test('a refused Dismiss all says so, never that it dismissed, and keeps the entries', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  // One workspace's entries, so the request is the same before and after the fix: only what the person is told differs.
+  const dismissed = await mockNeedsYou(page, rows().filter(r => r.workspace === 'default'), { fail: true });
+  await page.goto('/agents/#needs-you');
+  await page.getByRole('button', { name: 'Dismiss all 13', exact: true }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Dismiss' }).click();
+  await expect(page.getByText('Not dismissed')).toBeVisible();
+  await expect(page.getByText('The Board could not be written.')).toBeVisible();
+  await expect(page.locator('[data-sonner-toast]')).toHaveCount(1);  // the failure, and no "Dismissed 13 entries"
+  await expect(page.getByText(/^Dismissed \d+ entr/)).toHaveCount(0);
+  const list = page.getByRole('list', { name: 'What needs you' });
+  await expect(list.locator('li[data-entry]')).toHaveCount(10);  // back on the first page
+  expect(dismissed).toHaveLength(1);
 });
 
 test('Ready for pickup hands an entry\'s Task back to agents, and only where it can (ADR 0266)', async ({ page }) => {
