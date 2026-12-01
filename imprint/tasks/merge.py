@@ -157,8 +157,8 @@ def _number(value) -> float:
 
 def _setting_ok(key: str, value) -> bool:
     """The settings a device takes from another: the workspace's autonomy,
-    whether each device's Dispatcher is on (ADR 0220), and where each
-    project is cloned from (ADR 0253)."""
+    whether each device's Dispatcher is on (ADR 0220), where each project is
+    cloned from (ADR 0253), and a Done Task's landing answer (ADR 0288)."""
     if key == 'autonomy':
         return value in ('off', 'stale', 'ready')
     if re.fullmatch(r'keep:[A-Za-z0-9_-]{8,128}', key):  # a device keeping to itself (ADR 0272)
@@ -177,6 +177,9 @@ def _setting_ok(key: str, value) -> bool:
         except ValueError:
             return False
         return isinstance(parsed, dict) and isinstance(parsed.get('on'), bool) and isinstance(parsed.get('name'), str)
+    if key.startswith('landing:'):
+        from .. import landing
+        return landing.setting_ok(key, value)
     return False
 
 

@@ -3,9 +3,11 @@
 A Task's work happens in a git worktree that Imprint makes outside the
 project, at ``~/.imprint/worktrees/<project>/<task id>``, on the Task's
 branch ``task/<id>-<slug>``. The first dispatch makes the branch from the
-branch checked out in the project's folder; later dispatches of the same
-Task take in their original base there (ADR 0254). Dispatched sessions
-commit there and never push or change the project's own checkout.
+project's main branch (ADR 0268) at its remote tip, fetched then, never at
+the possibly older commit the project's folder has checked out; later
+dispatches of the same Task take in their original base there (ADR 0254).
+Dispatched sessions commit there and never push or change the project's
+own checkout.
 """
 
 from __future__ import annotations
@@ -65,15 +67,14 @@ def _make_parent(folder: dict, path: str) -> None:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
 
 
-def _worktrees(folder: dict) -> dict[str, str]:
-    """The repository's worktrees: path -> checked-out branch ('' when detached)."""
-    found, path = {}, None
-    for line in git.run(folder['path'], 'worktree', 'list', '--porcelain').splitlines():
-        if line.startswith('worktree '):
-            path = line[len('worktree '):]
-            found[path] = ''
-        elif line.startswith('branch ') and path is not None:
-            found[path] = line[len('branch refs/heads/'):]
+def listing(folder: dict) -> dict[str, dict[str, str]]:
+    """Git's worktree records keyed by path, with unquoted paths and reasons."""
+    found = {}
+    output = git.run(folder['path'], 'worktree', 'list', '--porcelain', '-z')
+    for record in output.split('\0\0'):
+        if record:
+            fields = dict(field.partition(' ')[::2] for field in record.split('\0'))
+            found[fields.pop('worktree')] = fields
     return found
 
 
@@ -94,6 +95,39 @@ def _task_branch(folder: dict, task_id: str) -> str | None:
     return next((line for line in listed.splitlines() if line.startswith(prefix)), None)
 
 
+def occupied(folder: dict, task_id: str, title: str, *, prior_branch: str | None = None,
+             prune: bool = False, listed: dict | None = None) -> dict | None:
+    """Find a checkout that would prevent prepare from using the Task branch."""
+    if listed is None:
+        listed = listing(folder)
+    prefix = f'refs/heads/{branch_prefix(task_id)}'
+    matching = [(path, fields) for path, fields in listed.items()
+                if fields.get('branch', '').startswith(prefix)]
+    if not matching:
+        return None
+    path = location(folder, task_id)
+    if any(_same(folder, other, path) for other, _ in matching):
+        return None  # prepare will reuse the Dispatcher's own worktree, already on a Task branch
+    branch = _task_branch(folder, task_id) or prior_branch or branch_name(task_id, title)
+    for other, fields in matching:
+        if fields['branch'] != f'refs/heads/{branch}':
+            continue
+        locked = 'locked' in fields
+        if 'prunable' in fields and not locked:
+            try:
+                os.lstat(wsl_native(folder, other))
+            except FileNotFoundError:
+                if prune:
+                    # The non-forced, path-specific Git command also checks the lock.
+                    git.run(folder['path'], 'worktree', 'remove', '--', other)
+                continue
+        lock_reason = fields.get('locked') or None
+        lock = f'locked: {lock_reason}' if lock_reason else 'locked' if locked else 'unlocked'
+        return {'branch': branch, 'path': other, 'locked': locked, 'lock_reason': lock_reason,
+                'reason': f'{branch} is checked out in another worktree at {other} ({lock})'}
+    return None
+
+
 def _merge(where: str, target: str, message: str) -> str | None:
     """Merge a commit, returning MERGE_HEAD if Git left conflicts."""
     code, out, err = git.result(where, 'merge', '--no-ff', '--no-edit', '-m', message, target)
@@ -105,6 +139,49 @@ def _merge(where: str, target: str, message: str) -> str | None:
     return None
 
 
+def _fresh_base(folder: dict, base: str, target: str | None = None,
+                refresh_error: str | None = None) -> tuple[str, str | None, str, str]:
+    """Where a new Task branch starts (T-0cdkz): (commit, fetch error, source, why).
+
+    It starts from the base's remote tip, fetched now, whenever the base
+    tracks a remote. That holds even when the project's folder has the base
+    checked out, because that checkout's own commit lags the remote until
+    someone pulls there, and Deploy pushes from worktrees of its own. The
+    folder's commit is used when its checked-out base tracks no remote or
+    the fetch fails. The folder's checkout is only read, never moved.
+
+    ``source`` is ``remote`` (fetched now), ``cached`` (the remote-tracking
+    ref as last fetched), ``folder`` (the folder's commit), ``local`` (a
+    local branch that tracks no remote) or ``detached`` (the folder's
+    detached HEAD). A ``target`` the Blocker check already fetched (with its
+    ``refresh_error``) stays the start, since the Blockers were checked
+    against it; only its source and reason are worked out."""
+    path = folder['path']
+    if not folder.get('branch') and base == folder['commit']:
+        return target or base, refresh_error, 'detached', "the folder's detached HEAD"
+    checked_out = base == folder.get('branch')
+    remote = git.upstream_remote(path, base)
+    if not remote:
+        if target is None and checked_out:
+            return folder['commit'], None, 'folder', f"the folder's commit, as {base} tracks no remote"
+        if target is None:
+            target, _ = git.base_tip(path, base, refresh=False)
+        return target, None, 'local', f'the local {base}, as it tracks no remote'
+    if target is None:
+        try:
+            target, refresh_error = git.base_tip(path, base, refresh=True)
+        except git.GitError as failure:
+            if not checked_out:
+                raise
+            refresh_error = str(failure)
+        if refresh_error is not None and checked_out:
+            return (folder['commit'], refresh_error, 'folder',
+                    f"the folder's commit, as fetching {base} from {remote} failed")
+    if refresh_error is None:
+        return target, None, 'remote', f"{base}'s remote tip, fetched from {remote}"
+    return target, refresh_error, 'cached', f"{base}'s remote tip as last fetched, as fetching it from {remote} failed"
+
+
 def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
             base: str | None = None, target: str | None = None,
             refresh_error: str | None = None, prior_branch: str | None = None,
@@ -113,20 +190,23 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
     original base before the session starts. ``start`` is the last recorded
     work, and ``target`` may pin a base already fetched for Blocker checks.
     A prior Task branch and tip seed a new worktree for interactive reviews
-    so it preserves the earlier Task history before integrating ``start``."""
+    so it preserves the earlier Task history before integrating ``start``.
+    A fresh branch starts from the base's remote tip (``_fresh_base``);
+    ``base_source`` and ``base_reason`` say which commit that was and why."""
     path = location(folder, task_id)
     base = base or folder.get('branch') or folder['commit']
-    existing = next((branch for listed, branch in _worktrees(folder).items() if _same(folder, listed, path)), None)
+    existing = next((fields.get('branch', '').removeprefix('refs/heads/')
+                     for listed, fields in listing(folder).items() if _same(folder, listed, path)), None)
     branch = existing if existing is not None else _task_branch(folder, task_id)
     if existing is not None and not existing.startswith(branch_prefix(task_id)):
         raise git.GitError(f'{path} is not on the branch of {task_id}')
     fresh = not branch and start is None
     where = wsl_native(folder, path)
-    if target is None:
-        if fresh and base == (folder.get('branch') or folder['commit']):
-            target = folder['commit']
-        else:
-            target, refresh_error = git.base_tip(where if existing is not None else folder['path'], base, refresh=True)
+    base_source = base_reason = None
+    if fresh:
+        target, refresh_error, base_source, base_reason = _fresh_base(folder, base, target, refresh_error)
+    elif target is None:
+        target, refresh_error = git.base_tip(where if existing is not None else folder['path'], base, refresh=True)
     if existing is None:
         if _exists(folder, path):
             raise FileExistsError(f'{path} exists and is not a worktree of {folder["repository"]}: move it away')
@@ -166,7 +246,8 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
             'tip': tip, 'fresh': fresh, 'git_dir': git_dir, 'created': existing is None,
             'merge_pending': pending, 'handoff_pending': handoff_pending, 'previous_tip': before,
             'integrated': tip != before and tip != start, 'merge_deferred': deferred,
-            'catch_up': catch_up, 'refresh_error': refresh_error}
+            'catch_up': catch_up, 'refresh_error': refresh_error,
+            'base_source': base_source, 'base_reason': base_reason}
 
 
 def scratch_location(folder: dict, task_id: str) -> str:
@@ -180,7 +261,7 @@ def scratch(folder: dict, task_id: str) -> dict:
     made afresh each time; ``remove_scratch`` takes it away. Returns the
     keys ``prepare`` returns, ``branch`` None and ``scratch`` True."""
     path = scratch_location(folder, task_id)
-    if any(_same(folder, listed, path) for listed in _worktrees(folder)):
+    if any(_same(folder, listed, path) for listed in listing(folder)):
         git.run(folder['path'], 'worktree', 'remove', '--force', path)
     elif _exists(folder, path):
         raise FileExistsError(f'{path} exists and is not a worktree of {folder["repository"]}: move it away')
@@ -199,7 +280,7 @@ def scratch(folder: dict, task_id: str) -> dict:
 def remove_scratch(folder: dict, task_id: str) -> bool:
     """Remove a refinement's throwaway copy; False when there was none."""
     path = scratch_location(folder, task_id)
-    if not any(_same(folder, listed, path) for listed in _worktrees(folder)):
+    if not any(_same(folder, listed, path) for listed in listing(folder)):
         return False
     git.run(folder['path'], 'worktree', 'remove', '--force', path)
     return True
@@ -216,7 +297,7 @@ def wsl_native(folder: dict, path: str) -> str:
 def remove(folder: dict, task_id: str) -> bool:
     """Remove the Task's worktree, keeping its branch and commits; False when it had none."""
     path = location(folder, task_id)
-    if not any(_same(folder, listed, path) for listed in _worktrees(folder)):
+    if not any(_same(folder, listed, path) for listed in listing(folder)):
         return False
     git.run(folder['path'], 'worktree', 'remove', '--force', path)
     return True

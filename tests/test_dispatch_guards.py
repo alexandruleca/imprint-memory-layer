@@ -10,10 +10,9 @@ from unittest.mock import patch
 
 from imprint import needs_you, tasks, tasks_tool
 from imprint.tasks.actors import SYSTEM
-from imprint.dispatch import dispatched, guards, loop, status, store, worktrees
+from imprint.dispatch import dispatched, git, guards, loop, status, store, worktrees
 
 from test_dispatch_loop import LoopCase
-from test_dispatch_run import _git
 
 
 def _ended(task, outcome, *, started=None, workspace='default', pid=4242):
@@ -124,7 +123,7 @@ class FailedStartTests(LoopCase):
         self.assertEqual(guards.failures_in_a_row(), 1)
 
     def test_failed_starts_on_three_tasks_switch_every_role_off(self):
-        status.set_roles('default', {'work', 'review', 'refine', 'deploy', 'shepherd'})
+        status.set_roles('default', {'work', 'review', 'refine', 'land'})
         with redirect_stderr(io.StringIO()):
             for attempt in range(3):
                 self.dispatcher.dispatch()
@@ -139,12 +138,14 @@ class FailedStartTests(LoopCase):
         self.assertEqual(sum('switched itself off' in c['text'] for c in tasks.user_inbox()), 1)
 
 
-class OccupiedWorktreeTests(LoopCase):
-    def test_one_occupied_branch_parks_the_task_and_leaves_every_role_on(self):
+class RepeatedPreparationFailureTests(LoopCase):
+    def test_one_failed_preparation_parks_the_task_and_leaves_every_role_on(self):
         branch = worktrees.branch_name(self.task, tasks.get(self.task)['title'])
-        occupied = self.root / 'occupied'
-        _git(self.repo, 'worktree', 'add', '-b', branch, str(occupied))
-        roles = {'work', 'review', 'refine', 'deploy', 'shepherd'}
+        failing = patch.object(worktrees, 'prepare',
+                               side_effect=git.GitError(f'Could not prepare worktree for {branch}'))
+        failing.start()
+        self.addCleanup(failing.stop)
+        roles = {'work', 'review', 'refine', 'land'}
         status.set_roles('default', roles)
         with redirect_stderr(io.StringIO()):
             self.assertIsNone(self.dispatcher.dispatch())
@@ -173,7 +174,7 @@ class OccupiedWorktreeTests(LoopCase):
                 self.assertIsNone(self.dispatcher.dispatch())
             self.assertIn('user', tasks.get(self.task)['assignees'])
         tasks.ready_for_pickup(self.task)
-        _git(self.repo, 'worktree', 'remove', str(occupied))
+        failing.stop()
         self.assertEqual(self.dispatcher.dispatch()['task'], self.task)
         self.settle()
         self.assertEqual(tasks.get(self.task)['status'], 'review')

@@ -69,6 +69,72 @@ class StopTests(LoopCase):
         self.assertEqual(guards.failures_in_a_row(), 0)
 
 
+class BlockerStopTests(LoopCase):
+    """A Dispatched session that links a missing Blocker and ends is stopped,
+    not failed (ADR 0284)."""
+
+    def test_a_session_that_links_an_open_blocker_stops_and_does_not_fail(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'link-blocker'}):
+            run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'stopped', run)
+        self.assertRegex(run['detail'], r'linked T-[0-9a-z]+ as a Blocker; the Task waits for it')
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        state = tasks.get(self.task)
+        self.assertEqual((state['status'], state['holder']), ('ready', None))
+        self.assertEqual(len(state['open_blockers']), 1)
+        self.assertIn(state['open_blockers'][0], run['detail'])
+
+    def test_a_blocker_linked_by_someone_else_during_the_run_is_still_a_failure(self):
+        from test_dispatch_run import end
+        blocker = tasks.create('Other work', project='shop', status='ready', acceptance=['ok'])['id']
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), patch.object(dispatched, 'LOST_CHECK', 0.1):
+            run, proc = dispatched.start(self.task)
+            session = dispatched.Session(run, proc)
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline and not (tasks.get(self.task).get('holder') or {}).get(
+                    'session', '').startswith('conversation:'):
+                self.assertIsNone(session.step())
+                time.sleep(0.05)
+            tasks.link(self.task, add_blockers=[blocker], actor=tasks.USER)
+            end(proc.pid)
+            ended = None
+            while ended is None and time.monotonic() < deadline + 30:
+                ended = session.step()
+                time.sleep(0.1)
+        self.assertEqual(ended['outcome'], 'failed', ended)
+        self.assertIn('without moving the Task to Review', ended['detail'])
+        self.assertEqual(guards.failures_in_a_row(), 1)
+
+    def test_a_blocker_linked_before_the_run_is_still_a_failure(self):
+        # start() refuses open Blockers; strip them only for its gates so finish
+        # still sees the pre-run link and must not treat it as this run's stop.
+        blocker = tasks.create('Prior work', project='shop', status='ready', acceptance=['ok'])['id']
+        tasks.link(self.task, add_blockers=[blocker], actor=tasks.USER)
+        strip = {'on': True}
+        real_get = tasks.get
+
+        def get(task, workspace=None):
+            state = real_get(task, workspace=workspace)
+            if strip['on'] and state.get('id') == self.task:
+                return {**state, 'open_blockers': [], 'blocked': None}
+            return state
+
+        with patch.object(tasks, 'get', get), patch.dict(os.environ, {'FAKE_MODE': 'fail'}):
+            run, proc = dispatched.start(self.task)
+            strip['on'] = False
+            ended = dispatched.watch(run, proc)
+        self.assertEqual(ended['outcome'], 'failed', ended)
+        self.assertIn('without moving the Task to Review', ended['detail'])
+        self.assertEqual(guards.failures_in_a_row(), 1)
+
+    def test_linking_a_done_blocker_is_still_a_failure(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'link-done-blocker'}):
+            run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'failed', run)
+        self.assertIn('without moving the Task to Review', run['detail'])
+        self.assertEqual(guards.failures_in_a_row(), 1)
+
+
 class QuestionTests(LoopCase):
     """A Dispatched session asks a Question; the Dispatcher offers the Task
     again once a decision's wait is over, and the run's prompt says to go

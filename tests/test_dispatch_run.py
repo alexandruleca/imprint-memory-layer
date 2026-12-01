@@ -79,11 +79,51 @@ FAKE_CLAUDE = textwrap.dedent('''\
         open(os.environ['FAKE_RECORD'] + '.took', 'w').write('1')
         time.sleep(600)
     tasks.claim(task, actor=me, token=token)
+    if '- Your role: landing.' in prompt and mode != 'ask':
+        import subprocess
+        files = subprocess.check_output(['git', 'diff', '--name-only', '--diff-filter=U'], text=True).splitlines()
+        if files:
+            for file in files:
+                with open(file, 'w') as stream:
+                    stream.write('resolved base and task\\n')
+            subprocess.run(['git', 'add', '--', *files], check=True)
+            cherry = subprocess.run(['git', 'rev-parse', '--verify', 'CHERRY_PICK_HEAD'],
+                                    capture_output=True, text=True)
+            if cherry.returncode:
+                subprocess.run(['git', 'commit', '--no-edit'], check=True)
+            else:
+                subprocess.run(['git', 'commit', '-m',
+                                'Resolve conflict\\n\\n(cherry picked from commit ' + cherry.stdout.strip() + ')'], check=True)
+            tasks.checkpoint(task, 'Resolved the integrated changes', files=files, actor=me)
+        if mode == 'landing-extra-commit':
+            subprocess.run(['git', 'commit', '--allow-empty', '-m', 'Out of scope'], check=True)
+        branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()
+        tip = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+        tasks.checkpoint(task, 'Checked the integrated tree', branch=branch, commit=tip,
+                         next_step='Ready for Land', actor=me)
+        sys.exit(0)
     if mode == 'ask':
         # Needs the person's decision: asks a Question with its recommendation and ends (ADR 0256).
         tasks.block(task, 'Which tax table applies?', options=['2025', '2026'], recommendation='2026',
                     category=os.environ.get('FAKE_CATEGORY', 'decision'), actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Asked the person'}}))
+        sys.exit(0)
+    if mode == 'link-blocker':
+        # Missing work lives on another Task: link it as a Blocker and end (ADR 0284).
+        project = tasks.get(task)['project']
+        blocker = tasks.create('Prerequisite', project=project, status='ready', acceptance=['landed'], actor=me)['id']
+        tasks.link(task, add_blockers=[blocker], actor=me)
+        tasks.checkpoint(task, 'Linked ' + blocker + '; waits for it to land', actor=me)
+        tasks.comment(task, 'Needs ' + blocker + ' on the base before this work can start.', to=['user'], actor=me)
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Linked a Blocker and stopped'}}))
+        sys.exit(0)
+    if mode == 'link-done-blocker':
+        # Linked a Blocker that is already Done: still a failure (ADR 0284).
+        project = tasks.get(task)['project']
+        blocker = tasks.create('Already landed', project=project, status='ready', acceptance=['landed'], actor=me)['id']
+        tasks.move(blocker, 'done', actor=me)
+        tasks.link(task, add_blockers=[blocker], actor=me)
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Linked a Done Blocker'}}))
         sys.exit(0)
     if mode == 'stop-on-comment':
         # Works until the person says stop, then checkpoints and releases, as its skill says (ADR 0243).
@@ -95,9 +135,9 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.release(task, actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Released it, as the person asked'}}))
         sys.exit(0)
-    if '- Your role: shepherd' in prompt:
+    if '- Your role: review (hand-back)' in prompt:
         verdict = os.environ.get('FAKE_SHEPHERD', 'hand back - the findings were fixed and nothing is asked of the person')
-        said = 'Read the Task, its reviews and the commits since.' + ('\\n\\nSHEPHERD: ' + verdict if verdict else '')
+        said = 'Read the Task, its reviews and the commits since.' + ('\\n\\nREVIEW: ' + verdict if verdict else '')
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': said}}))
         sys.exit(0)
     if '- Your role: review' in prompt:
@@ -492,7 +532,7 @@ class PromptTests(unittest.TestCase):
         text = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
                                  worktree=unclean, token='t', role='review', base='abc1234', handoff=handoff)
         self.assertIn('- Your role: review', text)
-        self.assertIn('- Landability: not pushed — push task/abc12-fix-it so others and Deploy can see it.', text)
+        self.assertIn('- Landability: not pushed — push task/abc12-fix-it so others and Land can see it.', text)
         self.assertIn('- Landability: stacked on T-other — the branch carries another Task\'s commits '
                       'that are not on the base.', text)
         self.assertIn('- Landability: base merge unclean — Imprint could not take the base in cleanly', text)

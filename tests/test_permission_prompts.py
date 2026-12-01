@@ -818,5 +818,136 @@ def cursor_prompt_line(text, at):
     return cursor_prompt(text, at)
 
 
+# ── Sessions Imprint hosts over ACP (ADR 0281) ────────────────────────
+
+WHERE = {'session': 'a1b2c3d4e5f6', 'client': 'cursor', 'project': 'shop', 'cwd': '/home/alex/shop'}
+CURSOR_OPTIONS = [{'optionId': 'allow-once', 'name': 'Allow once', 'kind': 'allow_once'},
+                  {'optionId': 'allow-always', 'name': 'Allow always', 'kind': 'allow_always'},
+                  {'optionId': 'reject-once', 'name': 'Reject', 'kind': 'reject_once'}]
+
+
+def acp_call(title, kind, *texts, diff=None):
+    """A ``session/request_permission`` tool call as Cursor CLI 2026.11.22 formats it (``formatOperation``)."""
+    content = [{'type': 'content', 'content': {'type': 'text', 'text': text}} for text in texts]
+    if diff:
+        content.append({'type': 'diff', 'path': diff[0], 'oldText': None, 'newText': diff[1]})
+    return {'toolCallId': 'call-9f8a\nfc_b9c1', 'title': title, 'kind': kind, 'status': 'pending', 'content': content}
+
+
+class HostedRecordTests(DataCase):
+    def test_allow_always_names_the_entries_cursor_writes_to_its_allowlist(self):
+        cases = [
+            (acp_call('`echo hi`', 'execute', 'Not in allowlist: echo'), ['Shell(echo)']),
+            (acp_call('`git status && npm test`', 'execute', 'Not in allowlist: git status, npm test • In team blocklist: x'),
+             ['Shell(git status)', 'Shell(npm test)']),
+            (acp_call('`make`', 'execute', 'Shell allowlist is empty'), []),          # Cursor does not say which: none named
+            (acp_call('Edit `src/cart.py`', 'edit', diff=('src/cart.py', 'TAX = 0.2')), ['Write(src/cart.py)']),
+            (acp_call('Write notes/new.md', 'edit'), ['Write(notes/new.md)']),
+            (acp_call('Delete `old.txt`', 'edit'), ['Write(old.txt)']),
+            (acp_call('Read `/etc/hosts`', 'read'), ['Read(/etc/hosts)']),
+            (acp_call(r'Read `/tmp/a\b`c`', 'read'), [r'Read(/tmp/a\b`c)']),
+            (acp_call('Fetch https://Docs.Example.com/a?b=1', 'fetch'), ['WebFetch(docs.example.com)']),
+            (acp_call('Web search: acp spec', 'search'), ['WebSearch(acp spec)']),
+        ]
+        for call, entries in cases:
+            with self.subTest(call['title']):
+                self.assertEqual(pp.allowlist_entries(call, CURSOR_OPTIONS), entries)
+        # A subagent's web request names its own entry in the option.
+        named = [CURSOR_OPTIONS[0], {'optionId': 'allow-always', 'name': 'Always allow docs.rs', 'kind': 'allow_always'}]
+        self.assertEqual(pp.allowlist_entries(acp_call('Allow web fetch?', 'other', 'https://docs.rs/x'), named), ['WebFetch(docs.rs)'])
+        self.assertEqual(pp.always_label(['Shell(git)', 'Shell(npm)']),
+                         "Always allow `Shell(git)`, `Shell(npm)` (adds them to Cursor's allowlist for every session)")
+
+    def test_persistent_approval_requires_an_exact_displayable_entry(self):
+        cases = [
+            acp_call('`git status --short`', 'execute', 'Shell allowlist is empty'),
+            # Cursor can persist a provider identifier different from this display name.
+            acp_call('Project tools: search', 'other', '```json\n{"query": "tax"}\n```'),
+            acp_call(f'Read `/tmp/{GITHUB_TOKEN}`', 'read'),
+            acp_call(f'Write /tmp/{"x" * 300}', 'edit'),
+        ]
+        for call in cases:
+            with self.subTest(kind=call['kind']):
+                record = pp.hosted_permission(WHERE, call, CURSOR_OPTIONS)
+                self.assertEqual(record['allowlist'], [])
+                self.assertEqual(record['suggestions'], [pp.ALWAYS_UNAVAILABLE])
+                with self.assertRaisesRegex(ValueError, 'exact Cursor allowlist entries'):
+                    pp.check_answer(record, {'decision': 'allow_always'})
+                for decision in ('allow', 'deny'):
+                    self.assertEqual(pp.check_answer(record, {'decision': decision}), {'decision': decision})
+
+    def test_the_record_shows_the_call_redacted_with_cursors_choices_and_waits_without_expiry(self):
+        record = pp.hosted_permission(WHERE, acp_call(f'`curl -H "Authorization: token {GITHUB_TOKEN}" x`', 'execute',
+                                                      'Not in allowlist: curl'), CURSOR_OPTIONS, now=100.0, pid=os.getpid())
+        self.assertNotIn(GITHUB_TOKEN, json.dumps(record))
+        self.assertEqual((record['tool'], record['kind'], record['description'], record['hosted'], record['client']),
+                         ('Shell', 'permission', 'Not in allowlist: curl', WHERE['session'], 'cursor'))
+        self.assertTrue(record['preview'].startswith('curl -H'))
+        self.assertEqual(record['suggestions'], ["Always allow `Shell(curl)` (adds it to Cursor's allowlist for every session)"])
+        self.assertEqual([o['kind'] for o in record['options']], ['allow_once', 'allow_always', 'reject_once'])
+        edit = pp.hosted_permission(WHERE, acp_call('Edit `src/cart.py`', 'edit', diff=('src/cart.py', 'TAX = 0.2')), CURSOR_OPTIONS)
+        self.assertEqual((edit['tool'], edit['preview']), ('Edit', 'src/cart.py\nTAX = 0.2'))
+        mcp = pp.hosted_permission(WHERE, acp_call('imprint: search', 'other', '```json\n{"query": "tax"}\n```'), CURSOR_OPTIONS)
+        self.assertEqual((mcp['tool'], mcp['description']), ('MCP imprint: search', None))
+        self.assertIn('"query": "tax"', mcp['preview'])
+        # Without Allow always among Cursor's options, nothing is offered for it.
+        once = pp.hosted_permission(WHERE, acp_call('`ls`', 'execute', 'Not in allowlist: ls'), [CURSOR_OPTIONS[0], CURSOR_OPTIONS[2]])
+        self.assertEqual((once['suggestions'], once['allowlist']), ([], []))
+        with self.assertRaises(ValueError):
+            pp.check_answer(once, {'decision': 'allow_always'})
+        # Held as long as its turn: no expiry, only its server's end removes it from the list.
+        pp.hold(self.data, record)
+        self.assertEqual([p['id'] for p in pp.pending(self.data, now=10 ** 10, alive=lambda pid: True)], [record['id']])
+        self.assertEqual(pp.pending(self.data, alive=lambda pid: False), [])
+        self.assertEqual(self.records(), [])
+
+    def test_each_answer_kind_is_kept_and_anything_else_refused(self):
+        record = pp.hosted_permission(WHERE, acp_call('`ls`', 'execute', 'Not in allowlist: ls'), CURSOR_OPTIONS)
+        for given, kept in (({'decision': 'allow'}, {'decision': 'allow'}),
+                            ({'decision': 'allow_always'}, {'decision': 'allow_always'}),
+                            ({'decision': 'deny', 'message': 'not now'}, {'decision': 'deny'})):
+            self.assertEqual(pp.check_answer(record, given), kept)
+        for given in ({'decision': 'terminal'}, {'decision': 'skip'}, {'decision': 'answer', 'answers': []}, {}):
+            with self.assertRaises(ValueError):
+                pp.check_answer(record, given)
+        question = pp.hosted_question(WHERE, {'toolCallId': 'q', 'title': 'Setup', 'questions': [
+            {'id': 'db', 'prompt': 'Which database?', 'allowMultiple': False, 'options': [{'id': 'pg', 'label': 'Postgres'}]},
+            {'id': 'x', 'prompt': 'Which extras?', 'allowMultiple': True,
+             'options': [{'id': 'r', 'label': 'Redis'}, {'id': 'q', 'label': 'Queue'}]}]})
+        self.assertEqual([q['multi'] for q in question['questions']], [False, True])
+        self.assertEqual(pp.check_answer(question, {'decision': 'skip'}), {'decision': 'skip'})
+        self.assertEqual(pp.check_answer(question, {'decision': 'answer', 'answers': [{'options': [0]}, {'options': [1, 0]}]}),
+                         {'decision': 'answer', 'answers': [{'options': [0], 'text': ''}, {'options': [0, 1], 'text': ''}]})
+        with self.assertRaisesRegex(ValueError, 'not a typed answer'):
+            pp.check_answer(question, {'decision': 'answer', 'answers': [{'options': [], 'text': 'MySQL'}, {'options': [0]}]})
+
+    def test_once_its_waiter_took_an_answer_a_later_one_is_told_it_came_second(self):
+        record = pp.hosted_permission(WHERE, acp_call('`ls`', 'execute', 'Not in allowlist: ls'), CURSOR_OPTIONS)
+        path = pp.hold(self.data, record)
+        self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'allow'}, settle=0), {'state': 'sent'})
+        self.assertEqual(pp.take(path, record), {'decision': 'allow'})
+        pp.release(self.data, record, answered=True)
+        self.assertEqual(pp._delivery(path, token=json.loads(pp._answer_paths(path)[1].read_text())['token']), 'delivered')
+        with self.assertRaises(LookupError) as raised:
+            pp.answer(self.data, record['id'], {'decision': 'deny'})
+        self.assertEqual(str(raised.exception), pp.ALREADY)
+        # A request that ended unanswered is closed, not answered.
+        other = pp.hosted_permission(WHERE, acp_call('`ls`', 'execute', 'Not in allowlist: ls'), CURSOR_OPTIONS)
+        pp.hold(self.data, other)
+        pp.release(self.data, other)
+        with self.assertRaises(LookupError) as raised:
+            pp.answer(self.data, other['id'], {'decision': 'deny'})
+        self.assertEqual(str(raised.exception), pp.CLOSED)
+
+    def test_requests_of_sessions_no_longer_running_are_dropped(self):
+        mine = pp.hosted_permission(WHERE, acp_call('`ls`', 'execute'), CURSOR_OPTIONS)
+        gone = pp.hosted_permission({**WHERE, 'session': 'ffffffffffff'}, acp_call('`ls`', 'execute'), CURSOR_OPTIONS)
+        claude = pp.describe(bash_payload())
+        for record in (mine, gone, claude):
+            pp.hold(self.data, record)
+        self.assertEqual(pp.drop_hosted(self.data, [WHERE['session']]), [gone['id']])
+        self.assertEqual(sorted(p.stem for p in self.records()), sorted([mine['id'], claude['id']]))
+
+
 if __name__ == '__main__':
     unittest.main()

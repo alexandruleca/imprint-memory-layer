@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, MessagesSquare, Plus, Send, ShieldAlert, Square, X, Zap } from "lucide-react";
+import { Plus, Send, ShieldAlert, Square, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { Spinner } from "@/components/loaders";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -9,7 +9,6 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -19,13 +18,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useNow } from "@/components/timestamp";
 import {
-  answerHostedPrompt, getHostedConversation, getHostedModels, getHostedOptions, getHostedSessions, sendHostedMessage, startHosted,
-  stopHosted, type BoardTask, type HostedEntry, type HostedList, type HostedModel, type HostedOptions, type HostedPrompt,
-  type HostedSession,
+  getHostedConversation, getHostedModels, getHostedOptions, getHostedSessions, sendHostedMessage, startHosted, stopHosted,
+  type BoardTask, type HostedEntry, type HostedList, type HostedModel, type HostedOptions, type HostedSession,
 } from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { EntryRow, rows } from "./conversation";
+import { PromptAnswer } from "./prompt-answer";
 
 /** How often the list of hosted sessions is read. */
 const LIST_MS = 3000;
@@ -37,19 +36,19 @@ const MODES = [
   { value: "agent", label: "Agent" }, { value: "plan", label: "Plan" }, { value: "ask", label: "Ask" },
 ] as const;
 const STATE_LABELS: Record<HostedSession["state"], string> = {
-  starting: "Starting", working: "Working", waiting: "Waiting for you", stopping: "Stopping", ended: "Ended",
+  starting: "Starting", working: "Working", waiting: "Waiting for you", idle: "Idle",
+  stopping: "Stopping", ended: "Ended",
 };
 const STATE_TONE: Record<HostedSession["state"], string> = {
-  starting: "bg-sky-500", working: "bg-emerald-500", waiting: "bg-amber-500", stopping: "bg-muted-foreground/60",
-  ended: "bg-muted-foreground/30",
+  starting: "bg-sky-500", working: "bg-emerald-500", waiting: "bg-amber-500", idle: "bg-muted-foreground/40",
+  stopping: "bg-muted-foreground/60", ended: "bg-muted-foreground/30",
 };
-const ENDED_SHOWN = 3;
 
 const where = (s: { distro: string | null }) => (s.distro ? `in WSL ${s.distro}` : "on this device");
 /** What a session is called: Cursor's title, else the Task it works on, else its project. */
 const named = (s: HostedSession) => s.title || (s.task ? `${s.task.id}: ${s.task.title}` : s.project);
 
-/** A Task a hosted session can be started on: what the start form shows of it (ADR 0279). */
+/** A Task a hosted session can be started on: what the start form shows of it (ADR 0293). */
 export type TaskToWork = { id: string; title: string; project: string; acceptance: string[]; mine: boolean };
 const TASK_EVENT = "imprint:hosted-task";
 /** Criteria the start form lists before "and N more". */
@@ -94,26 +93,20 @@ export function HostedTaskLauncher() {
   );
 }
 
-/** Cursor sessions the person starts here and Imprint hosts over ACP
- * (ADR 0278): the New Cursor session form, the ones running, and their
- * conversation panel. They belong to the dashboard server, so a reload
- * finds them running. */
+
+/** New Cursor session on Live: running hosted sessions are Live cards, ended
+ * ones History (ADR 0283). The form starts one; the panel opens for the new id. */
 export function HostedSessions({ now }: { now: Date }) {
   const list = useCached<HostedList>("agents-hosted", getHostedSessions, { refreshInterval: LIST_MS, persist: false, global: true });
   const [starting, setStarting] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [stopping, setStopping] = useState<HostedSession | null>(null);
-  const sessions = list.data?.sessions ?? [];
-  const running = sessions.filter((s) => s.state !== "ended");
-  const ended = sessions.filter((s) => s.state === "ended").slice(0, ENDED_SHOWN);
-  const shown = [...running, ...ended];
   // A partial answer (an older server) shows no count rather than failing.
   const counted = typeof list.data?.max === "number" && typeof list.data?.running === "number";
   const full = counted && list.data!.running >= list.data!.max;
   return (
     <section aria-label="Hosted Cursor sessions" className="space-y-2" data-testid="hosted-sessions">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <h2 className="text-sm font-semibold">Cursor sessions you started here</h2>
+        <h2 className="text-sm font-semibold">Cursor sessions you start here</h2>
         {counted && (
           <span className={cn("text-xs text-muted-foreground tabular-nums", full && "text-amber-700 dark:text-amber-300")}>
             {list.data!.running} of {list.data!.max} running
@@ -121,38 +114,12 @@ export function HostedSessions({ now }: { now: Date }) {
         )}
         <Button size="sm" className="ml-auto" onClick={() => setStarting(true)}><Plus aria-hidden /> New Cursor session</Button>
       </div>
-      {shown.length > 0 && (
-        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-          {shown.map((session) => (
-            <li key={session.id} data-hosted={session.id} aria-label={`${named(session)}, ${STATE_LABELS[session.state]}`}
-              className={cn("flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3.5 py-2.5 text-sm", session.state === "ended" && "opacity-60")}>
-              <span className={cn("size-2 shrink-0 rounded-full", STATE_TONE[session.state], session.state === "working" && "animate-pulse")} aria-hidden />
-              <div className="min-w-0 flex-1">
-                <p className="truncate font-medium">{named(session)}</p>
-                <p className="truncate text-xs text-muted-foreground">
-                  {session.label} · {session.task && session.title ? `${session.task.id} · ` : ""}{session.project} {where(session)}
-                  {session.model ? ` · ${session.model}` : ""}{session.mode !== "agent" ? ` · ${session.mode}` : ""}
-                </p>
-              </div>
-              <span className="text-xs text-muted-foreground">{STATE_LABELS[session.state]}</span>
-              {session.prompts.length > 0 && (
-                <Badge variant="outline" className="border-rose-500/50 text-rose-700 dark:text-rose-300">Asks your permission</Badge>
-              )}
-              <div className="flex items-center gap-1">
-                <Button variant="ghost" size="xs" onClick={() => setOpenId(session.id)}><MessagesSquare aria-hidden /> Open</Button>
-                {session.state !== "ended" && session.state !== "stopping" && (
-                  <Button variant="ghost" size="xs" className="text-destructive hover:text-destructive" onClick={() => setStopping(session)}>
-                    <Square aria-hidden /> Stop
-                  </Button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+      <p className="text-xs text-muted-foreground">
+        Running ones show as Live cards below. When they end they land on History, where you can reopen one.
+        They run only in the dashboard: a terminal cannot continue them.
+      </p>
       <NewHostedSession open={starting} onOpenChange={setStarting}
         onStarted={(session) => { setOpenId(session.id); void list.refresh(); }} />
-      <StopHosted session={stopping} onOpenChange={(o) => { if (!o) setStopping(null); }} onStopped={() => void list.refresh()} />
       <Sheet open={!!openId} onOpenChange={(o) => { if (!o) setOpenId(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
           {openId && <HostedPanel key={openId} id={openId} now={now} onChanged={() => void list.refresh()} />}
@@ -163,7 +130,7 @@ export function HostedSessions({ now }: { now: Date }) {
 }
 
 /** Ask before stopping: it ends Cursor and everything it started. */
-function StopHosted({ session, onOpenChange, onStopped }: {
+export function StopHosted({ session, onOpenChange, onStopped }: {
   session: HostedSession | null; onOpenChange: (open: boolean) => void; onStopped: () => void;
 }) {
   return (
@@ -192,7 +159,7 @@ function StopHosted({ session, onOpenChange, onStopped }: {
 
 /** The start form: a project this device knows, optionally a model and a
  * mode, and the first message. Says when the cap is reached. For a Task
- * (Work on this in Cursor, ADR 0279) the project is the Task's, the Task is
+ * (Work on this in Cursor, ADR 0293) the project is the Task's, the Task is
  * the first message and the person may add a note after it. */
 function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
   open: boolean; onOpenChange: (open: boolean) => void; onStarted: (session: HostedSession) => void; task?: TaskToWork | null;
@@ -391,7 +358,7 @@ function NoSandbox({ text }: { text: string }) {
 
 /** A hosted session's conversation from Imprint's own record, its permission
  * requests, the messages waiting for its turn to end, and a message box. */
-function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged: () => void }) {
+export function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged?: () => void }) {
   const [session, setSession] = useState<HostedSession | null>(null);
   const [entries, setEntries] = useState<HostedEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -424,7 +391,7 @@ function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged:
       } catch (e) {
         if (alive) setError(e instanceof Error ? e.message : String(e));
       }
-      if (alive && state !== "ended") timer = setTimeout(poll, state === "waiting" ? QUIET_MS : BUSY_MS);
+      if (alive && state !== "ended") timer = setTimeout(poll, state === "waiting" || state === "idle" ? QUIET_MS : BUSY_MS);
     }
     poke.current = () => void poll();
     void poll();
@@ -437,7 +404,7 @@ function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged:
   }, [entries, session?.queue.length, session?.prompts.length]);
 
   const shown = rows(entries.filter((e) => e.kind !== "reply" || e.text?.trim() || e.open), []);
-  const changed = () => { pinned.current = true; poke.current(); onChanged(); };
+  const changed = () => { pinned.current = true; poke.current(); onChanged?.(); };
   return (
     <>
       <SheetHeader className="gap-1 border-b border-border pr-12">
@@ -447,7 +414,8 @@ function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged:
         </SheetTitle>
         <SheetDescription className="text-xs">
           {session ? `${session.label} · ${session.task && session.title ? `${session.task.id} · ` : ""}${session.project} ${where(session)}${
-            session.model ? ` · ${session.model}` : ""} · ${session.mode}. ` : ""}Imprint&apos;s own record of this session; thinking is left out and secrets are redacted.
+            session.model ? ` · ${session.model}` : ""} · ${session.mode}. `
+            : ""}Imprint&apos;s own record of this session; thinking is left out and secrets are redacted.
         </SheetDescription>
         {session && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -489,9 +457,12 @@ function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged:
         )}
       </div>
       {session && session.prompts.length > 0 && (
+        // The same prompt Live and Needs you show; the first answer, from any of them, counts (ADR 0281).
         <section className="grid gap-3 border-t border-rose-500/40 bg-rose-500/5 p-3" aria-label="It asks you">
-          <p className="text-xs font-medium text-rose-800 dark:text-rose-200">It asks your permission</p>
-          {session.prompts.map((p) => <HostedPromptAnswer key={p.id} session={session.id} prompt={p} onAnswered={changed} />)}
+          <p className="text-xs font-medium text-rose-800 dark:text-rose-200">
+            {session.prompts[0].kind === "question" ? "It asks you to choose" : "It asks your permission"}
+          </p>
+          {session.prompts.map((p) => <PromptAnswer key={p.id} prompt={p} onAnswered={changed} quiet />)}
         </section>
       )}
       {session && (session.state === "ended"
@@ -499,41 +470,6 @@ function HostedPanel({ id, now, onChanged }: { id: string; now: Date; onChanged:
         : <HostedComposer session={session} onSent={changed} />)}
       <StopHosted session={stopping} onOpenChange={(o) => { if (!o) setStopping(null); }} onStopped={changed} />
     </>
-  );
-}
-
-/** Cursor's own choices for one request; this release offers Allow once and Reject. */
-function HostedPromptAnswer({ session, prompt, onAnswered }: { session: string; prompt: HostedPrompt; onAnswered: () => void }) {
-  const [busy, setBusy] = useState(false);
-  async function answer(option: HostedPrompt["options"][number]) {
-    setBusy(true);
-    try {
-      // The panel shows the answer in the conversation: no toast over its message box on a phone.
-      await answerHostedPrompt(session, prompt.id, option.id);
-      onAnswered();
-    } catch (e) {
-      toast.error("Not answered", { description: e instanceof Error ? e.message : String(e) });
-      onAnswered();
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <div className="grid gap-2" data-testid="hosted-prompt">
-      <p className="text-sm break-words">
-        <span className="font-mono font-medium">{prompt.title}</span>
-        {prompt.description && <span className="text-muted-foreground"> · {prompt.description}</span>}
-      </p>
-      {prompt.preview && (
-        <pre className="max-h-40 overflow-auto rounded-md bg-muted/70 px-2 py-1.5 font-mono text-xs break-words whitespace-pre-wrap">{prompt.preview}</pre>
-      )}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {prompt.options.map((option) => option.kind.startsWith("allow")
-          ? <Button key={option.id} size="sm" disabled={busy} onClick={() => void answer(option)}><Check aria-hidden /> {option.name}</Button>
-          : <Button key={option.id} size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busy}
-            onClick={() => void answer(option)}><X aria-hidden /> {option.name}</Button>)}
-      </div>
-    </div>
   );
 }
 

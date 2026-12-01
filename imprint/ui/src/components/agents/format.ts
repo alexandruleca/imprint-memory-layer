@@ -11,6 +11,7 @@ const CLIENT_NAMES: Record<string, string> = {
   // As the Board and Live name clients (tasks.client_id).
   codex: "Codex",
   cursor: "Cursor",
+  "cursor-hosted": "Cursor (hosted)",
   copilot: "GitHub Copilot",
   opencode: "OpenCode",
   cline: "Cline",

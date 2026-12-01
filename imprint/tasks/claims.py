@@ -30,7 +30,7 @@ def _lease(conn: sqlite3.Connection, claim: str, now: float, pid: int | None, de
 
 
 def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None = None,
-          workspace: str | None = None, for_person: bool = False) -> dict:
+          workspace: str | None = None, for_person: bool = False, landing: bool = False) -> dict:
     """Claim a Task for an agent session: ``{'task': state, 'token': token}``.
 
     The token proves the claim is this agent's: presented by a resumed
@@ -39,7 +39,8 @@ def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None =
     Backlog or Ready Task to In progress. Claiming a Task this session holds
     returns it with no token. ``for_person`` is the Dispatcher's Shepherd
     judging a Task assigned to the person (ADR 0271), the one claim an agent
-    may hold on one; no tool offers it."""
+    may hold on one. Only the Dispatcher can start a landing claim on
+    a Done Task. The client can take it over with its token."""
     actor = _actor(actor)
     if actor['kind'] != 'agent':
         raise PermissionError('Agents claim tasks; assign it to "user" to take it on yourself')
@@ -50,11 +51,14 @@ def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None =
         if uid in view.features:
             raise ValueError(f"{state['id']} is a Feature: agents claim its Tasks, in order, from "
                              f"tasks(action=\"next\", feature=\"{state['id']}\")")
-        if state['status'] in ('done', 'cancelled'):
-            raise ValueError(f"{state['id']} is {state['status'].title()}: move it back before claiming it")
-        holder, replaces = state['holder'], None
-        # The Shepherd's session takes over the claim the Dispatcher made for it with its token (ADR 0271).
+        holder = state['holder']
         taking_back = bool(holder and token and _hash(token) == holder.get('token_hash'))
+        landing = landing or bool(taking_back and holder.get('landing'))
+        if landing and state['status'] != 'done':
+            raise ValueError(f"{state['id']} is no longer Done")
+        if state['status'] == 'cancelled' or (state['status'] == 'done' and not landing):
+            raise ValueError(f"{state['id']} is {state['status'].title()}: move it back before claiming it")
+        replaces = None
         if 'user' in state['assignees'] and not (for_person or taking_back):
             raise PermissionError(f"{state['id']} is assigned to the user: agents comment on it but do not claim it")
         if holder:
@@ -73,6 +77,8 @@ def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None =
             token = None
         token = token or secrets.token_urlsafe(24)
         data = {'token_hash': _hash(token)}
+        if landing:
+            data['landing'] = True
         if replaces:
             data['replaces'] = replaces
         if replaces and data['token_hash'] == holder.get('token_hash') and holder.get('name') and not actor.get('name'):
@@ -97,7 +103,7 @@ def _held(conn: sqlite3.Connection, uid: str, actor: dict) -> dict:
 
 
 def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str | None = None, files=(),
-               next_step: str | None = None, actor: dict, workspace: str | None = None) -> dict:
+               next_step: str | None = None, check_git: bool = False, actor: dict, workspace: str | None = None) -> dict:
     """Record the holder's progress: what is done, what is next, and where
     the work is (its task branch and last commit, the files touched)."""
     actor = _actor(actor)
@@ -111,9 +117,24 @@ def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str |
         data['commit'] = _text(commit, 'commit', 64)
     if files:
         data['files'] = [_text(f, 'file', 500) for f in list(files)[:200]]
+    uid = None
+    observations = {}
+    if check_git and data.get('branch') and data.get('commit'):
+        from .checkpoint_git import observe
+        # Git may take seconds, so read the claim first and verify it again under
+        # the write lock before appending the observation.
+        with _reading(workspace) as conn:
+            uid = _uid(conn, task)
+            checked = _held(conn, uid, actor)
+        if not checked['holder'].get('landing'):
+            observations = observe(checked, data['branch'], data['commit'], actor, workspace)
     with _writing(workspace) as conn:
-        uid = _uid(conn, task)
+        uid = uid or _uid(conn, task)
         state = _held(conn, uid, actor)
+        if state['holder'].get('landing'):
+            data['landing'] = True
+        if observations and state['project'] == checked['project']:
+            data.update(observations)
         event = _append(conn, uid, 'checkpoint', data, actor)
         _lease(conn, state['holder']['claim'], event['recorded_at'], os.getpid(), actor['device'], event['recorded_at'])
         _project(conn, uid)
@@ -122,7 +143,7 @@ def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str |
 
 
 def release(task: str, *, status: str | None = None, actor: dict | None = None,
-            workspace: str | None = None) -> dict:
+            workspace: str | None = None, expected_session: str | None = None) -> dict:
     """End a claim without finishing: its holder, the user, or Imprint
     itself (the Dispatcher ending a Dispatched session's claim, ADR 0220)
     lets it go. Work in progress goes back to Ready (Backlog without
@@ -133,10 +154,14 @@ def release(task: str, *, status: str | None = None, actor: dict | None = None,
         state = _state(conn, uid) if actor['kind'] in ('user', 'system') else _held(conn, uid, actor)
         if not state['holder']:
             raise ValueError(f"{state['id']} has no claim to release")
+        if expected_session and (actor['kind'] != 'system' or state['holder']['session'] != expected_session):
+            raise PermissionError(f"The claim on {state['id']} changed")
         if status is None and state['status'] == 'in_progress':
             status = 'ready' if state['acceptance'] else 'backlog'
         data = {'claim': state['holder']['claim']}
         if status:
+            if actor['kind'] == 'agent' and state['holder'].get('landing'):
+                raise PermissionError('A landing session leaves its Task Done')
             data['status'] = status_ref(status)
             if data['status'] not in ('backlog', 'ready'):
                 raise ValueError('Releasing puts a Task back in Backlog or Ready; move it to Review when it is finished')
@@ -184,7 +209,8 @@ def unseen(session: str, keys: list[str], workspace: str | None = None) -> list[
     if not keys:
         return []
     with _reading(workspace) as conn:
-        told = {key for (key,) in conn.execute('SELECT key FROM seen WHERE session = ?', (session,))}
+        # A workspace without a Board yet has told nobody anything.
+        told = {key for (key,) in conn.execute('SELECT key FROM seen WHERE session = ?', (session,))} if conn else set()
     return [key for key in keys if key not in told]
 
 

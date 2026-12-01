@@ -16,8 +16,18 @@ function session(over: Record<string, unknown> = {}) {
   };
 }
 
-const prompt = { id: 'p1', kind: 'permission', tool: 'execute', title: '`pytest -q`', description: 'Not in allowlist: pytest', preview: null,
-  options: [{ id: '0', name: 'Allow once', kind: 'allow_once' }, { id: '2', name: 'Reject', kind: 'reject_once' }], created_at: now - 3 };
+// Its request as ADR 0249's store keeps it (ADR 0281): Cursor's own choices, and the entry Allow always adds.
+const prompt = { id: 'p1', kind: 'permission', tool: 'Shell', description: 'Not in allowlist: pytest', preview: 'pytest -q', questions: [],
+  suggestions: ["Always allow `Shell(pytest)` (adds it to Cursor's allowlist for every session)"], created_at: now - 3, expires_at: null,
+  session: 'h1', cwd: '/home/alex/code/shop', client: 'cursor', terminal_allow: null, hosted: 'h1', project: 'shop',
+  allowlist: ['Shell(pytest)'],
+  options: [{ name: 'Allow once', kind: 'allow_once' }, { name: 'Allow always', kind: 'allow_always' }, { name: 'Reject', kind: 'reject_once' }] };
+const ALWAYS = "Always allow Shell(pytest) (adds it to Cursor's allowlist for every session)";
+const question = { ...prompt, id: 'q1', kind: 'question', tool: 'Question', description: 'Setup', preview: '', suggestions: [], allowlist: [],
+  options: [], questions: [
+    { question: 'Which database?', header: '', multi: false, options: [{ label: 'Postgres', description: '' }, { label: 'SQLite', description: '' }] },
+    { question: 'Which extras?', header: '', multi: true,
+      options: [{ label: 'Redis', description: '' }, { label: 'Search', description: '' }, { label: 'Queue', description: '' }] }] };
 
 const entries = [
   { kind: 'prompt', id: 'p1', n: 1, at: now - 50, text: 'Fix the tax rounding' },
@@ -27,14 +37,31 @@ const entries = [
   { kind: 'permission', id: 'a5', n: 5, at: now - 20, text: 'You chose Allow once', detail: 'ls', decision: 'allowed', call: 't3' },
 ];
 
-async function mockHosted(page: Page, { running = 0, max = 4 } = {}) {
+async function mockHosted(page: Page, { running = 0, max = 4, existing = null as Record<string, unknown> | null } = {}) {
   const asked: { method: string; path: string; body: unknown }[] = [];
   let started = false;
   let answered = false;
-  // A session started on a Task (ADR 0279) has no title of Cursor's yet: it goes by its Task.
+  // A session started on a Task (ADR 0293) has no title of Cursor's yet: it goes by its Task.
   let onTask: { id: string; title: string } | null = null;
-  await page.route('**/api/agents/live', route => route.fulfill({ json: { now, device: 'device-a', agents: [], others: [], today: [],
-    counts: { needs_answer: 0, working: 0, waiting: 0, idle: 0, others: 0 } } }));
+  // Answered where every prompt is: /api/agents/prompts, as Claude Code's are (ADR 0281).
+  await page.route(/\/api\/agents\/prompts\/[^/]+\/answer$/, route => {
+    const url = new URL(route.request().url());
+    asked.push({ method: 'POST', path: url.pathname, body: JSON.parse(route.request().postData()!) });
+    answered = true;
+    return route.fulfill({ json: { state: 'delivered' } });
+  });
+  await page.route('**/api/agents/live', route => {
+    const pending = answered ? undefined : (existing?.prompts as (typeof prompt | typeof question)[] | undefined)?.[0];
+    const label = pending?.kind === 'question' ? 'Asks you to choose' : 'Asks your permission';
+    const agents = existing ? [{
+      id: 'h1', client: 'cursor-hosted', hosted: true, directory: '/home/alex/code/shop', project: 'shop',
+      started_at: now - 60, last_seen: now, state: pending ? 'needs_answer' : 'working', task: null,
+      actions: [], tokens: null, transcript: true, prompts: pending ? [pending] : [],
+      activity: { kind: 'thinking', label: pending ? label : 'Working', since: now - 3, prompt: pending },
+    }] : [];
+    return route.fulfill({ json: { now, device: 'device-a', agents, others: [], today: [],
+      counts: { needs_answer: pending ? 1 : 0, working: existing && !pending ? 1 : 0, waiting: 0, idle: 0, others: 0 } } });
+  });
   await page.route(/\/api\/agents\/hosted(\/.*)?(\?.*)?$/, async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -48,7 +75,9 @@ async function mockHosted(page: Page, { running = 0, max = 4 } = {}) {
         queue: [{ id: 'q1', text: body.text || 'The Task', sent_at: now }] }) } });
     }
     if (path === '/api/agents/hosted') {
-      return route.fulfill({ json: { sessions: started ? [session({ prompts: answered ? [] : [prompt] })] : [], max, running: running + (started ? 1 : 0),
+      const shown = existing ? [session({ ...existing, prompts: answered ? [] : existing.prompts })]
+        : started ? [session({ prompts: answered ? [] : [prompt] })] : [];
+      return route.fulfill({ json: { sessions: shown, max, running: running + shown.length,
         notice: 'No sandbox: commands outside your allowlist ask you' } });
     }
     if (path.endsWith('/options')) {
@@ -70,10 +99,6 @@ async function mockHosted(page: Page, { running = 0, max = 4 } = {}) {
       const shown = session({ prompts: answered ? [] : [prompt], queue: answered ? [{ id: 'q2', text: 'Then run the linter', sent_at: now }] : [],
         ...(onTask ? { task: onTask, title: null } : {}) });
       return route.fulfill({ json: { session: shown, entries: after ? [] : entries, version: 5 } });
-    }
-    if (path.endsWith('/answer')) {
-      answered = true;
-      return route.fulfill({ json: { state: 'delivered', answer: 'Allow once' } });
     }
     if (path.endsWith('/messages')) {
       return route.fulfill({ json: { message: { id: 'q2', text: body.text, sent_at: now, state: 'waiting' } } });
@@ -120,13 +145,13 @@ for (const width of [1280, 390]) {
     await expect(panel.getByTestId('no-sandbox')).toBeVisible();
     await expect(panel.getByTestId('hosted-state')).toHaveText('Working');
 
-    // Its permission request: Allow once and Reject; the answer goes back.
+    // Its permission request: Cursor's three choices, Allow always saying what it adds for every session.
     const asks = panel.getByRole('region', { name: 'It asks you' });
-    await expect(asks).toContainText('`pytest -q`');
-    await expect(asks).toContainText('Not in allowlist: pytest');
-    await expect(asks.getByRole('button')).toHaveText(['Allow once', 'Reject']);
-    await asks.getByRole('button', { name: 'Allow once' }).click();
-    await expect.poll(() => asked.find(a => a.path.endsWith('/prompts/p1/answer'))?.body).toEqual({ option: '0' });
+    await expect(asks).toContainText('Shell: Not in allowlist: pytest');
+    await expect(asks).toContainText('pytest -q');
+    await expect(asks.getByRole('button')).toHaveText(['Allow once', ALWAYS, 'Reject']);
+    await asks.getByRole('button', { name: ALWAYS }).click();
+    await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/p1/answer')?.body).toEqual({ decision: 'allow_always' });
     await expect(panel.getByRole('region', { name: 'It asks you' })).toHaveCount(0);
 
     // While a turn runs a message waits; Stop and send now cancels the turn.
@@ -164,7 +189,59 @@ test('the start form says when agents.hosted_max is reached and starts nothing',
   expect(overflow).toBeLessThanOrEqual(1);
 });
 
-// ── Work on this in Cursor (ADR 0279) and the simple dashboard's New Cursor session ──
+for (const width of [1280, 390]) {
+  test(`at ${width}px: a hosted session's question is answered on its Live card, several options where it allows (ADR 0281)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await base(page, { mode: 'advanced', tutorials: false });
+    const asked = await mockHosted(page, { existing: { prompts: [question] } });
+    await page.goto('/agents/#live');
+    const row = page.getByRole('listitem', { name: /^Cursor \(hosted\),/ });
+    await expect(row.getByText('Asks you to choose')).toBeVisible();
+    const form = row.getByRole('form', { name: 'Answer its question' });
+    await expect(form).toContainText('Setup');
+    await expect(form.getByText('(choose any)')).toHaveCount(1);
+    // Cursor takes only its options: no typed answer, and Skip instead of Decline.
+    await expect(form.getByRole('textbox')).toHaveCount(0);
+    await expect(form.getByRole('button', { name: 'Decline' })).toHaveCount(0);
+    const answer = form.getByRole('button', { name: 'Answer' });
+    await expect(answer).toBeDisabled();
+    await form.getByRole('group', { name: 'Which database?' }).getByRole('button', { name: 'SQLite' }).click();
+    await form.getByRole('group', { name: 'Which extras?' }).getByRole('button', { name: 'Redis' }).click();
+    await form.getByRole('group', { name: 'Which extras?' }).getByRole('button', { name: 'Queue' }).click();
+    await answer.click();
+    await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/q1/answer')?.body)
+      .toEqual({ decision: 'answer', answers: [{ options: [1] }, { options: [0, 2] }] });
+    await expect(row.getByText('Asks you to choose')).toHaveCount(0);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+}
+
+test('a hosted request without an exact allowlist entry can still be approved once', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockHosted(page, { existing: { prompts: [{
+    ...prompt, description: 'Shell allowlist is empty', allowlist: [], suggestions: [],
+  }] } });
+  await page.goto('/agents/#live');
+  const row = page.getByRole('listitem', { name: /^Cursor \(hosted\),/ });
+  await expect(row.getByText('Always allow is unavailable because the exact Cursor allowlist entries could not be shown.')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Always allow' })).toHaveCount(0);
+  await expect(row.getByRole('button', { name: 'Reject' })).toBeVisible();
+  await row.getByRole('button', { name: 'Allow once' }).click();
+  await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/p1/answer')?.body)
+    .toEqual({ decision: 'allow' });
+});
+
+test('Skip leaves a hosted session\'s questions unanswered', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockHosted(page, { existing: { prompts: [question] } });
+  await page.goto('/agents/#live');
+  const row = page.getByRole('listitem', { name: /^Cursor \(hosted\),/ });
+  await row.getByRole('button', { name: 'Skip' }).click();
+  await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/q1/answer')?.body).toEqual({ decision: 'skip' });
+});
+
+// ── Work on this in Cursor (ADR 0293) and the simple dashboard's New Cursor session ──
 
 type BoardTask = Record<string, unknown> & { id: string; title: string; status: string };
 
@@ -211,7 +288,7 @@ async function mockTasks(page: Page, list: BoardTask[]) {
 }
 
 for (const width of [1280, 390]) {
-  test(`at ${width}px: Work on this in Cursor starts a session on the Task and opens its panel (ADR 0279)`, async ({ page }) => {
+  test(`at ${width}px: Work on this in Cursor starts a session on the Task and opens its panel (ADR 0293)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'advanced', tutorials: false });
     const asked = await mockHosted(page);
@@ -284,7 +361,7 @@ test("the Task's drawer offers it too, and a project without a folder here canno
 });
 
 for (const width of [1280, 390]) {
-  test(`at ${width}px: the simple dashboard's Tasks page offers New Cursor session with the same panel (ADR 0279)`, async ({ page }) => {
+  test(`at ${width}px: the simple dashboard's Tasks page offers New Cursor session with the same panel (ADR 0293)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'simple', tutorials: false });
     const asked = await mockHosted(page);
@@ -304,7 +381,8 @@ for (const width of [1280, 390]) {
       .toContainText('Running the tests first.');
     await expect(panel.getByLabel('Message to Cursor')).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(strip.locator('li[data-hosted="h1"]')).toContainText('Fix the tax rounding');
+    // Running hosted sessions are Live cards (ADR 0283), not a list under this strip.
+    await expect(strip.getByRole('button', { name: 'New Cursor session' })).toBeVisible();
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
   });

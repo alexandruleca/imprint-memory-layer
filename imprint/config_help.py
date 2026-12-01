@@ -422,6 +422,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many Dispatched sessions may fail in a row (end without reaching Review, crash, or run past their time limit) before the Dispatcher switches itself off on this device and tells you in a comment. Sessions you stop do not count. 3 by default; 0 never switches it off.",
         "example": "1: to look at the very first failure before anything else runs.",
     },
+    "dispatch.unlanded_limit": {
+        "help": "How many Done Tasks of one project may wait to land on its base before Work starts no new Ready Task in that project. Review, Land, landing rework (a Task sent back after Done) and other projects keep running. The Board's strip and Needs you say when Work is paused. 5 by default; 0 never pauses Work.",
+        "example": "3: to pause new work in a project sooner when reviewed Tasks pile up off its base.",
+    },
     "dispatch.setup_projects": {
         "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Imprint never deletes a clone. On by default.",
         "example": "false: to keep this device to the projects you set up yourself.",
@@ -447,7 +451,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "codex: to have Codex work every unassigned Task, and the other clients review it.",
     },
     "dispatch.deploy_branches": {
-        "help": "Deploy, a role of the Dispatcher you tick per device, merges each Task a Dispatched review passed into the branch its work started from and pushes it (ADR 0239). It never pushes to the remote's default branch, usually main, unless that branch is listed here. Empty by default: deploy pushes to working branches such as dev only.",
+        "help": "Land pushes to the remote’s default branch (usually main) only if it is listed here. The list is empty by default. A device migrated from Shepherd alone lands only approved pull requests into non-default branches, regardless of this list.",
         "example": "main: when Tasks are worked from main and a passed review should reach it by itself.",
     },
     "dispatch.excluded_clients": {

@@ -1,0 +1,285 @@
+"""Landing status for Done Tasks (ADR 0288)."""
+
+import json
+import shutil
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from imprint import landing, needs_you, tasks
+from imprint.dispatch import folders, guards, status, store
+
+from test_needs_you import NeedsYouCase
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(['git', '-C', str(cwd), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _commit(cwd: Path, path: str, text: str, message: str) -> str:
+    (cwd / path).parent.mkdir(parents=True, exist_ok=True)
+    (cwd / path).write_text(text)
+    _git(cwd, 'add', path)
+    _git(cwd, 'commit', '-qm', message)
+    return _git(cwd, 'rev-parse', 'HEAD')
+
+
+class LandingReasons(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        landing.reset()
+        guards._landing_cache.clear()
+        self.addCleanup(landing.reset)
+        self.addCleanup(guards._landing_cache.clear)
+        self.repo = self.root / 'repo'
+        self.repo.mkdir()
+        _git(self.repo, 'init', '-q', '-b', 'dev')
+        _git(self.repo, 'config', 'user.name', 'Alex Example')
+        _git(self.repo, 'config', 'user.email', 'alex@example.test')
+        self.base = _commit(self.repo, 'README.md', 'start\n', 'start')
+        _git(self.repo, 'remote', 'add', 'origin', str(self.root / 'remote.git'))
+        _git(self.root, 'init', '-q', '--bare', 'remote.git')
+        _git(self.repo, 'push', '-q', '-u', 'origin', 'dev')
+
+    def folder(self) -> dict:
+        return {'ok': True, 'path': str(self.repo), 'project': 'shop', 'branch': 'dev', 'commit': self.base}
+
+    def state(self, **over) -> dict:
+        tip = over.pop('commit', None)
+        branch = over.pop('branch', 'task/abc12-work')
+        last = {'branch': branch, 'commit': tip, 'text': 'done', 'by': {'kind': 'agent'}, 'at': time.time()}
+        if 'pushed' in over:
+            last['pushed'] = over.pop('pushed')
+        if 'stacked_on' in over:
+            last['stacked_on'] = over.pop('stacked_on')
+        return {
+            'id': 'T-abc12', 'title': 'Ship it', 'status': 'done', 'kind': 'task', 'project': 'shop',
+            'created_at': time.time() - 3600, 'status_at': time.time() - 100, 'updated_at': time.time() - 100,
+            'ended_at': time.time() - 100, 'last_checkpoint': last, **over,
+        }
+
+    def compute(self, state, *, deploy_on=False, roles=None):
+        roles = set(roles or ()) | ({'land'} if deploy_on else set())
+        with patch.object(folders, 'resolve', return_value=self.folder()), \
+                patch.object(store, 'roles', return_value=roles), \
+                patch.object(guards, 'recorded_base', return_value=None), \
+                patch.object(tasks, 'handoff', return_value={
+                    'branch': state['last_checkpoint'].get('branch'),
+                    'commit': state['last_checkpoint'].get('commit')}):
+            return landing._compute_one(state, 'default', memo={})
+
+    def branch_work(self, *, name='task/abc12-work', file='feature.py', text='feature\n',
+                    message='Work on T-abc12') -> str:
+        _git(self.repo, 'checkout', '-qb', name)
+        tip = _commit(self.repo, file, text, message)
+        _git(self.repo, 'checkout', '-q', 'dev')
+        return tip
+
+    def test_landed_when_work_is_ancestor(self):
+        work = self.branch_work()
+        _git(self.repo, 'merge', '-q', '--ff-only', 'task/abc12-work')
+        _git(self.repo, 'push', '-q', 'origin', 'dev')
+        answer = self.compute(self.state(commit=work, pushed=True))
+        self.assertTrue(answer['landed'])
+        self.assertEqual(answer['label'], 'landed')
+
+    def test_not_pushed(self):
+        work = self.branch_work()
+        answer = self.compute(self.state(commit=work, pushed=False))
+        self.assertFalse(answer['landed'])
+        self.assertEqual(answer['reason'], landing.NOT_PUSHED)
+
+    def test_stacked_from_checkpoint(self):
+        work = self.branch_work()
+        _git(self.repo, 'push', '-q', 'origin', 'task/abc12-work')
+        answer = self.compute(self.state(commit=work, pushed=True, stacked_on=['T-other']))
+        self.assertEqual(answer['reason'], landing.STACKED)
+        self.assertIn('T-other', answer['action'])
+
+    def test_conflicts_with_the_base(self):
+        work = self.branch_work(file='README.md', text='from work\n')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _commit(self.repo, 'README.md', 'from base\n', 'base moved')
+        _git(self.repo, 'push', '-q', 'origin', 'dev')
+        _git(self.repo, 'push', '-q', 'origin', 'task/abc12-work')
+        answer = self.compute(self.state(commit=work, pushed=True))
+        self.assertEqual(answer['reason'], landing.CONFLICTS)
+
+    def test_waiting_for_deploy_when_deploy_may_push(self):
+        work = self.branch_work()
+        _git(self.repo, 'push', '-q', 'origin', 'task/abc12-work')
+        with patch.object(landing.deploy, '_allowed', return_value=True):
+            answer = self.compute(self.state(commit=work, pushed=True), deploy_on=True)
+        self.assertEqual(answer['reason'], landing.WAITING_DEPLOY)
+
+    def test_waiting_for_your_merge_when_deploy_may_not(self):
+        work = self.branch_work()
+        _git(self.repo, 'push', '-q', 'origin', 'task/abc12-work')
+        with patch.object(landing.deploy, '_allowed', return_value=False):
+            answer = self.compute(self.state(commit=work, pushed=True), deploy_on=True)
+        self.assertEqual(answer['reason'], landing.WAITING_MERGE)
+
+    def test_waiting_for_your_merge_when_deploy_is_off(self):
+        work = self.branch_work()
+        _git(self.repo, 'push', '-q', 'origin', 'task/abc12-work')
+        answer = self.compute(self.state(commit=work, pushed=True), deploy_on=False)
+        self.assertEqual(answer['reason'], landing.WAITING_MERGE)
+
+    def test_unknown_here_without_a_folder(self):
+        state = self.state(commit='deadbeef' * 5)
+        with patch.object(folders, 'resolve', return_value={'ok': False, 'missing': True, 'project': 'shop'}), \
+                patch.object(tasks, 'handoff', return_value={'branch': 'task/abc12-work', 'commit': None}):
+            answer = landing._compute_one(state, 'default', memo={})
+        self.assertEqual(answer['reason'], landing.UNKNOWN)
+        self.assertTrue(answer['unknown'])
+
+    def test_shown_label(self):
+        self.assertEqual(landing.shown({'landed': True}), 'landed')
+        self.assertEqual(landing.shown({'landed': False, 'reason': landing.NOT_PUSHED}),
+                         'not landed: not pushed')
+
+
+class LandingNeedsYou(NeedsYouCase):
+    def setUp(self):
+        super().setUp()
+        landing.reset()
+        self.addCleanup(landing.reset)
+        status.set_roles('default', {'review'})  # quiet Review column
+
+    def _done(self, title='Done work', **landing_answer):
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        task = tasks.create(title, project='shop', acceptance=['ok'], status='ready')['id']
+        tasks.claim(task, actor=agent)
+        tasks.checkpoint(task, 'worked', branch='task/x-work', commit='a' * 40, actor=agent)
+        tasks.move(task, 'review', actor=agent)
+        tasks.move(task, 'done')
+        answer = landing._answer(
+            landed=landing_answer.get('landed', False),
+            reason=landing_answer.get('reason', landing.WAITING_MERGE),
+            since=landing_answer.get('since', time.time() - 100),
+            links=landing_answer.get('links'),
+        )
+        # Seed the cache so Needs you does not need a real git folder.
+        # deploy_on must match store.roles or refresh() treats the entry as stale.
+        landing._cache['default'] = {
+            'at': time.time(), 'by_id': {task: answer},
+            'deploy_on': 'land' in store.roles('default'),
+        }
+        return task, answer
+
+    def test_waiting_to_land_group_lists_not_landed_done_tasks(self):
+        task, _ = self._done()
+        [row] = self.rows('landing')
+        self.assertEqual(row['task'], task)
+        self.assertIn('Waiting to land', row['reason'])
+        self.assertIn('waiting for your merge', row['reason'])
+        self.assertFalse(row.get('escalated'))
+
+    def test_landed_done_task_leaves_needs_you(self):
+        task, _ = self._done(landed=True, reason=None)
+        self.assertEqual(self.rows('landing'), [])
+        # Board still shows landed.
+        with patch.object(landing, 'refresh', return_value={task: landing._answer(landed=True, since=time.time())}):
+            shown = self.api.get('/api/tasks/board').json()['columns']['done']
+        found = next(t for t in shown if t['id'] == task)
+        self.assertTrue(found['landing']['landed'])
+        self.assertEqual(found['landing']['label'], 'landed')
+
+    def test_escalated_entry_counts_on_orb_fresh_does_not(self):
+        fresh, _ = self._done('Fresh', since=time.time() - 60)
+        old, _ = self._done('Old', since=time.time() - landing.ESCALATE_AFTER - 10,
+                            reason=landing.WAITING_MERGE)
+        # Rebuild cache with both.
+        landing._cache['default'] = {
+            'at': time.time(),
+            'deploy_on': 'land' in store.roles('default'),
+            'by_id': {
+                fresh: landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time() - 60),
+                old: landing._answer(landed=False, reason=landing.WAITING_MERGE,
+                                    since=time.time() - landing.ESCALATE_AFTER - 10),
+            },
+        }
+        rows = needs_you.rows()['rows']
+        landing_rows = [r for r in rows if r['kind'] == 'landing']
+        self.assertEqual({r['task'] for r in landing_rows}, {fresh, old})
+        escalated = [r for r in landing_rows if r.get('escalated')]
+        self.assertEqual([r['task'] for r in escalated], [old])
+        # Orb count uses beyond(): only escalated landing rows.
+        counted = needs_you.beyond(rows, [])
+        self.assertEqual([r['task'] for r in counted if r['kind'] == 'landing'], [old])
+        self.assertEqual(needs_you.entries(landing_rows), 2)  # tab lists both
+
+    def test_peer_setting_syncs(self):
+        self.assertTrue(landing.setting_ok('landing:T-abc12', json.dumps({
+            'landed': False, 'reason': 'not_pushed', 'action': 'Push it.', 'links': [],
+            'since': 1.0, 'device': 'other', 'unknown': False})))
+        self.assertFalse(landing.setting_ok('landing:T-abc12', 'nope'))
+
+    def test_attach_invalidates_when_done_set_grows(self):
+        # Warm cache with one Done Task; a later Done Task must get a badge
+        # without waiting for TTL (attach goes through refresh).
+        old, old_answer = self._done('Old')
+        new = tasks.create('New', project='shop', acceptance=['ok'], status='ready')['id']
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        tasks.claim(new, actor=agent)
+        tasks.checkpoint(new, 'worked', branch='task/y-work', commit='b' * 40, actor=agent)
+        tasks.move(new, 'review', actor=agent)
+        tasks.move(new, 'done')
+        # Cache still only knows about old (TTL warm).
+        landing._cache['default'] = {
+            'at': time.time(),
+            'deploy_on': 'land' in store.roles('default'),
+            'by_id': {old: old_answer},
+        }
+        fresh = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time() - 50)
+
+        def compute(state, workspace, memo=None):
+            return old_answer if state['id'] == old else fresh
+
+        with patch.object(landing, '_compute_one', side_effect=compute):
+            shown = landing.attach([
+                {'id': old, 'status': 'done', 'kind': 'task'},
+                {'id': new, 'status': 'done', 'kind': 'task'},
+            ], 'default')
+        by_id = {s['id']: s for s in shown}
+        self.assertIn('landing', by_id[old])
+        self.assertIn('landing', by_id[new])
+        self.assertFalse(by_id[new]['landing']['landed'])
+        self.assertEqual(by_id[new]['landing']['reason'], landing.WAITING_MERGE)
+
+    def test_attach_invalidates_when_deploy_flips(self):
+        task, _ = self._done('Deploy flip', reason=landing.WAITING_DEPLOY)
+        # Warm cache recorded while Deploy was on; role is now off.
+        landing._cache['default'] = {
+            'at': time.time(),
+            'deploy_on': True,
+            'by_id': {task: landing._answer(
+                landed=False, reason=landing.WAITING_DEPLOY, since=time.time() - 100)},
+        }
+        status.set_roles('default', {'review'})  # Deploy off
+        updated = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time() - 100)
+        with patch.object(landing, '_compute_one', return_value=updated):
+            [shown] = landing.attach([{'id': task, 'status': 'done', 'kind': 'task'}], 'default')
+        self.assertEqual(shown['landing']['reason'], landing.WAITING_MERGE)
+        self.assertIn('your merge', shown['landing']['label'])
+
+    def test_attach_recomputes_escalated_at_serve_time(self):
+        # Baked escalated=False from when the answer was computed; since then
+        # the Task crossed 24h — serve must escalate without waiting for TTL.
+        since = time.time() - landing.ESCALATE_AFTER - 30
+        task, answer = self._done('Crossing', since=since, reason=landing.WAITING_MERGE)
+        # Force a not-yet-escalated answer into the warm cache.
+        stale = dict(answer)
+        stale['age'] = 60.0
+        stale['escalated'] = False
+        landing._cache['default'] = {
+            'at': time.time(),
+            'deploy_on': 'land' in store.roles('default'),
+            'by_id': {task: stale},
+        }
+        [shown] = landing.attach([{'id': task, 'status': 'done', 'kind': 'task'}], 'default')
+        self.assertTrue(shown['landing']['escalated'])

@@ -44,6 +44,7 @@ export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: stri
   stale: { icon: Clock, label: "Stale", plural: "Stale" },
   blocker: { icon: Hand, label: "Waiting for a blocker to land", plural: "Blockers" },
   merge: { icon: GitMerge, label: "Ready to merge", plural: "To merge" },
+  landing: { icon: GitMerge, label: "Waiting to land", plural: "Waiting to land" },
   dispatcher: { icon: Bot, label: "Dispatcher", plural: "Dispatcher" },
 };
 export const KIND_ORDER = Object.keys(KINDS) as Kind[];
@@ -73,7 +74,13 @@ export function groupNeedsYou(rows: NeedsYouRow[]): NeedsYouEntry[] {
     };
   });
   // An agent waiting for an answer is blocked now; a Task's Question holds its work (ADR 0256).
-  const blocked = (e: NeedsYouEntry) => (e.kinds.includes("answer") ? 0 : e.kinds.includes("question") ? 1 : 2);
+  // Waiting-to-land entries older than a day come next (ADR 0288).
+  const blocked = (e: NeedsYouEntry) => (
+    e.kinds.includes("answer") ? 0
+      : e.kinds.includes("question") ? 1
+        : e.rows.some((r) => r.kind === "landing" && r.escalated) ? 2
+          : 3
+  );
   return entries.sort((a, b) => blocked(a) - blocked(b) || (b.since ?? 0) - (a.since ?? 0));
 }
 

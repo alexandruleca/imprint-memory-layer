@@ -5,9 +5,13 @@ What a prompt does depends on its text:
 
 - ``run: <command>`` asks permission for a shell call (its id holds a
   newline, as Cursor's do), then runs it or not by the answer;
+- ``ask`` asks ``cursor/ask_question`` with a single- and a multiple-choice
+  question, shaped as Cursor 2026.11.22's ``ask-question-handler.ts`` sends
+  it (no session id), and says what came back;
 - ``wait`` streams a little and waits for ``session/cancel``;
-- ``plan`` sends ``cursor/create_plan`` and ``cursor/ask_question``, which
-  Imprint does not implement, and a fire-and-forget ``cursor/update_todos``;
+- ``plan`` sends ``cursor/create_plan``, which Imprint does not implement, a
+  ``cursor/ask_question`` with no question, and a fire-and-forget
+  ``cursor/update_todos``;
 - anything else is answered "Hello there".
 
 Like Cursor it starts helpers of its own (a child in its process group and a
@@ -30,6 +34,7 @@ answers: dict[int, dict] = {}
 answered = threading.Condition()
 cancelled = threading.Event()
 next_id = [100]
+calls = [0]
 
 
 def log(entry):
@@ -66,14 +71,16 @@ def prompt(request_id, params):
     update(session, {'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'Thinking hard'}})
     if text.startswith('run: '):
         command = text[5:]
-        call = 'call-1\nfc_1'
+        reason = 'Shell allowlist is empty' if command == 'git status --short' else 'Not in allowlist: echo'
+        calls[0] += 1
+        call = f'call-{calls[0]}\nfc_1'   # one per call, as Cursor's
         update(session, {'sessionUpdate': 'tool_call', 'toolCallId': call, 'title': f'`{command}`', 'kind': 'execute',
                          'status': 'pending', 'rawInput': {'command': command}})
         update(session, {'sessionUpdate': 'tool_call_update', 'toolCallId': call, 'status': 'in_progress'})
         answer = ask('session/request_permission', {
             'sessionId': session,
             'toolCall': {'toolCallId': call, 'title': f'`{command}`', 'kind': 'execute', 'status': 'pending',
-                         'content': [{'type': 'content', 'content': {'type': 'text', 'text': 'Not in allowlist: echo'}}]},
+                         'content': [{'type': 'content', 'content': {'type': 'text', 'text': reason}}]},
             'options': [{'optionId': 'allow-once', 'name': 'Allow once', 'kind': 'allow_once'},
                         {'optionId': 'allow-always', 'name': 'Allow always', 'kind': 'allow_always'},
                         {'optionId': 'reject-once', 'name': 'Reject', 'kind': 'reject_once'}]})
@@ -82,13 +89,30 @@ def prompt(request_id, params):
             update(session, {'sessionUpdate': 'tool_call_update', 'toolCallId': call, 'status': 'completed'})
             send({'jsonrpc': '2.0', 'id': request_id, 'result': {'stopReason': 'cancelled'}})
             return
-        if outcome.get('optionId') == 'allow-once':
+        if outcome.get('optionId') in ('allow-once', 'allow-always'):
             update(session, {'sessionUpdate': 'tool_call_update', 'toolCallId': call, 'status': 'completed',
                              'rawOutput': {'exitCode': 0, 'stdout': command.removeprefix('echo ') + '\n', 'stderr': ''}})
-            said = 'Ran it.'
+            said = 'Ran it.' if outcome['optionId'] == 'allow-once' else 'Ran it, and Shell(echo) is allowed from now on.'
         else:
             update(session, {'sessionUpdate': 'tool_call_update', 'toolCallId': call, 'status': 'completed'})
             said = 'It was rejected.'
+        update(session, {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': said}})
+    elif text == 'ask':
+        call = 'call-ask\nfc_2'
+        questions = [
+            {'id': 'db', 'prompt': 'Which database?', 'allowMultiple': False,
+             'options': [{'id': 'pg', 'label': 'Postgres'}, {'id': 'lite', 'label': 'SQLite'}]},
+            {'id': 'extras', 'prompt': 'Which extras?', 'allowMultiple': True,
+             'options': [{'id': 'redis', 'label': 'Redis'}, {'id': 'search', 'label': 'Search'}, {'id': 'queue', 'label': 'Queue'}]}]
+        update(session, {'sessionUpdate': 'tool_call', 'toolCallId': call, 'title': 'Setup', 'kind': 'think',
+                         'status': 'pending', 'rawInput': {'_toolName': 'askQuestion', 'title': 'Setup', 'questions': questions}})
+        answer = ask('cursor/ask_question', {'toolCallId': call, 'title': 'Setup', 'questions': questions})
+        log({'ask_answer': answer})
+        update(session, {'sessionUpdate': 'tool_call_update', 'toolCallId': call, 'status': 'completed',
+                         'rawOutput': (answer.get('result') or {}).get('outcome') or {}})
+        outcome = (answer.get('result') or {}).get('outcome') or {}
+        chosen = [o for a in outcome.get('answers') or [] for o in a.get('selectedOptionIds') or []]
+        said = f"Chose {', '.join(chosen)}." if outcome.get('outcome') == 'answered' else f"Outcome: {outcome.get('outcome')}."
         update(session, {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': said}})
     elif text == 'wait':
         update(session, {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': 'Working on it'}})
@@ -124,6 +148,14 @@ def handle(message):
              'dispatch_run': os.environ.get('IMPRINT_DISPATCH_RUN'), 'argv': sys.argv[1:], 'pwd': os.getcwd()})
         send({'jsonrpc': '2.0', 'id': number, 'result': {
             'sessionId': 'fake-session', 'modes': {'currentModeId': 'agent', 'availableModes': []}}})
+    elif method == 'session/load':
+        # Replays the stored ACP session; Imprint keeps its own record, so we only reopen the id.
+        log({'loaded': params.get('sessionId'), 'cwd': params.get('cwd'), 'pwd': os.getcwd()})
+        sid = params.get('sessionId') or 'fake-session'
+        update(sid, {'sessionUpdate': 'agent_message_chunk',
+                     'content': {'type': 'text', 'text': 'Loaded prior conversation.'}})
+        send({'jsonrpc': '2.0', 'id': number, 'result': {
+            'sessionId': sid, 'modes': {'currentModeId': 'agent', 'availableModes': []}}})
     elif method == 'session/set_mode':
         update(params.get('sessionId'), {'sessionUpdate': 'current_mode_update', 'currentModeId': params.get('modeId')})
         send({'jsonrpc': '2.0', 'id': number, 'result': {}})

@@ -159,8 +159,8 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument('--review', action='store_true', help='Review a Task in Review instead of working on it')
     roles = actions.add_parser('roles', parents=[common],
                                help="Choose what this device's Dispatcher does for the workspace (ADR 0237)")
-    roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: work, review, refine, '
-                       'deploy, shepherd; or none')
+    roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: refine, work, review, land; '
+                       'or none. Legacy deploy and shepherd names are accepted for this release.')
     actions.add_parser('on', parents=[common], help="Switch the Work and Review roles on for the workspace")
     actions.add_parser('off', parents=[common], help="Switch every role of this device's Dispatcher off for the "
                        'workspace')
@@ -192,6 +192,8 @@ def _dispatch_status_text(status: dict) -> str:
              f"Agents take unasked here: {status['autonomy']}"]
     if status['on'] and status['held']:
         lines.append(f"Starting nothing now: {status['held']}")
+    for pause in status.get('paused') or []:
+        lines.append(pause['message'] if isinstance(pause, dict) else str(pause))
     if status.get('keep'):
         lines.append('Keeps to this device: takes only Tasks made here, and paired devices leave those alone')
     if status['devices']:
@@ -206,9 +208,15 @@ def _dispatch_status_text(status: dict) -> str:
               f"{time.strftime('%H:%M', time.localtime(r['started_at']))})" for r in status['running']]
     if status['next']:
         lines.append('Next to take: ' + ', '.join(s['id'] for s in status['next']))
-    lines.append('Projects with open Tasks:' if status['projects'] else 'Projects with open Tasks: none')
-    lines += [f"  {p['project']}: {p['path']} ({p['branch'] or 'detached'})" if p['ok'] else f"  {p['project']}: {p['reason']}"
-              for p in status['projects']]
+    lines += [f"Passed over {s['id']}: {s['reason']}" for s in status.get('skipped', [])]
+    if status.get('waiting'):
+        lines.append('Waiting to land:')
+        lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
+    projects = status.get('projects')
+    if projects is not None:
+        lines.append('Projects with open Tasks:' if projects else 'Projects with open Tasks: none')
+        lines += [f"  {p['project']}: {p['path']} ({p['branch'] or 'detached'})" if p['ok'] else f"  {p['project']}: {p['reason']}"
+                  for p in projects]
     if status['recent']:
         lines.append('Recent:')
         lines += [f"  {r['id']}  {r['task']} {r['outcome'] or 'running'}"
@@ -241,12 +249,20 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
         wanted = set() if args.roles.strip().lower() == 'none' else \
             {role.strip().lower() for role in args.roles.split(',') if role.strip()}
         from .dispatch import store as dispatch_store
-        if wanted - dispatch_store.roles(name):  # switching a role on (ADR 0229)
+        review_branches = 'review' in wanted
+        legacy = wanted & dispatch_store.LEGACY_ROLES
+        if legacy:
+            wanted = (wanted - legacy) | {'land'} | ({'review'} if 'shepherd' in legacy else set())
+        if legacy or wanted - dispatch_store.roles(name):  # switching a role on (ADR 0229)
             _refuse_inside_dispatched(f'roles {args.roles}')
-        now = dispatch_status.set_roles(name, wanted)
+        now = dispatch_status.set_roles(name, wanted, legacy=legacy,
+                                        review_branches=bool(legacy and review_branches))
         shown = [role for role in dispatch_store.ROLES if role in now]
         note = ('' if not now or loop.server_running() else
                 ' It dispatches while the dashboard server runs: start it with `imprint ui start`.')
+        if legacy:
+            print('Legacy Dispatcher roles map to Land and, for shepherd, Review hand-backs.',
+                  file=sys.stderr)
         _print({'workspace': name, 'roles': shown, 'on': bool(now)}, as_json,
                f"Dispatcher for {name} on this device: {', '.join(shown) if shown else 'off'}.{note}")
         return

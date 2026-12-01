@@ -3,6 +3,7 @@ tasks tool and change it with task_edit."""
 import asyncio
 import os
 import re
+import subprocess
 import tempfile
 import threading
 import time
@@ -10,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import config, tasks
+from imprint import agent_activity, config, tasks
 
 
 class TasksToolTests(unittest.TestCase):
@@ -28,6 +29,10 @@ class TasksToolTests(unittest.TestCase):
                                                      'project': '/home/u/code/imprint'})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Checkpoint's folder resolve can open agent_activity's process-wide connection on
+        # this temp data dir; close it before TemporaryDirectory removes the file (Windows).
+        agent_activity.close()
+        self.addCleanup(agent_activity.close)
         # Run from a Dispatched session, the tests' agents are not one: its Tasks would start in Backlog (ADR 0259).
         os.environ.pop('IMPRINT_DISPATCH_RUN', None)  # patch.dict puts it back
 
@@ -151,6 +156,197 @@ class TasksToolTests(unittest.TestCase):
     def as_session(self, conversation, *calls):
         with patch.dict(os.environ, {'CLAUDE_CODE_SESSION_ID': conversation}):
             return self.call(*calls)[1]
+
+    def _checkpoint_repository(self):
+        repo = self.data / 'repo'
+        repo.mkdir()
+
+        def git(*args):
+            return subprocess.check_output(['git', '-C', str(repo), *args], text=True).strip()
+
+        git('init', '-q', '-b', 'dev')
+        git('config', 'user.name', 'Checkpoint Test')
+        git('config', 'user.email', 'checkpoint@example.test')
+        git('config', 'commit.gpgsign', 'false')
+        git('commit', '-qm', 'Base', '--allow-empty')
+        mapping = patch('imprint.workspace_policy.project_root', return_value=str(repo))
+        mapping.start()
+        self.addCleanup(mapping.stop)
+        return git
+
+    def _git_checkpoint(self, task, branch, commit):
+        [(failed, reply)] = self.as_session(
+            'git-worker', ('task_edit', {'action': 'checkpoint', 'task': task, 'branch': branch,
+                                        'commit': commit, 'text': 'Work saved', 'workspace': 'default'}))
+        self.assertFalse(failed, reply)
+        saved = tasks.get(task, workspace='default')['last_checkpoint']
+        self.assertEqual(saved['commit'], commit)
+        self.assertEqual(saved['text'], 'Work saved')
+        return reply, saved
+
+    def _git_checkpoint_task(self):
+        task = tasks.create('Git checkpoint', project='imprint', workspace='default')['id']
+        [(failed, reply)] = self.as_session('git-worker', ('task_edit', {'action': 'claim', 'task': task}))
+        self.assertFalse(failed, reply)
+        return task, f'task/{task[2:]}-work'
+
+    def test_checkpoint_warns_until_the_commit_is_on_the_named_remote_branch(self):
+        git = self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        git('switch', '-qc', branch)
+        git('commit', '-qm', 'Saved work', '--allow-empty')
+        commit = git('rev-parse', 'HEAD')
+        git('remote', 'add', 'mirror/team', '.')
+        git('update-ref', 'refs/remotes/mirror/team/wrong-branch', commit)
+        reply, saved = self._git_checkpoint(task, branch, commit[:10])
+        self.assertIn(f'Warning: not pushed. Push {branch}', reply)
+        self.assertIs(saved['pushed'], False)
+        self.assertEqual(saved['stacked_on'], [])
+
+        git('commit', '-qm', 'Later work', '--allow-empty')
+        git('update-ref', f'refs/remotes/mirror/team/{branch}', 'HEAD')
+        reply, saved = self._git_checkpoint(task, branch, commit)
+        self.assertNotIn('Warning:', reply)
+        self.assertIs(saved['pushed'], True)
+
+    def test_dispatched_checkpoint_checks_for_stacking_even_after_the_parent_branch_advances(self):
+        git = self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        upstream = tasks.create('Other work', project='imprint', workspace='default')['id']
+        parent = f'task/{upstream[2:]}-other'
+        git('switch', '-qc', parent)
+        git('commit', '-qm', 'Shared work', '--allow-empty')
+        shared = git('rev-parse', 'HEAD')
+        git('branch', branch)
+        git('commit', '-qm', 'Later work on the other Task', '--allow-empty')
+        git('switch', '-q', branch)
+        git('commit', '-qm', 'This Task', '--allow-empty')
+        commit = git('rev-parse', 'HEAD')
+
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'dispatch-run'}):
+            reply, saved = self._git_checkpoint(task, branch, commit)
+        self.assertIn(f'Warning: stacked on {upstream}', reply)
+        self.assertNotIn('not pushed', reply)
+        self.assertNotIn('pushed', saved)
+        self.assertEqual(saved['stacked_on'], [upstream])
+
+        git('update-ref', 'refs/heads/dev', shared)
+        git('branch', f'task/{task[2:]}-different-name', commit)
+        git('branch', 'task/12345-child', commit)
+        git('switch', '-q', 'task/12345-child')
+        git('commit', '-qm', 'Child branch', '--allow-empty')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'dispatch-run'}):
+            reply, saved = self._git_checkpoint(task, branch, commit)
+        self.assertNotIn('Warning:', reply)
+        self.assertEqual(saved['stacked_on'], [])
+
+    def test_checkpoint_can_identify_a_remote_task_branch_from_its_checkpoint(self):
+        git = self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        upstream = tasks.create('Other work', project='imprint', workspace='default')['id']
+        parent = 'task/legacy-work'
+        owner = tasks.agent('other-worker')
+        tasks.claim(upstream, actor=owner, workspace='default')
+        git('switch', '-qc', parent)
+        git('commit', '-qm', 'Shared work', '--allow-empty')
+        shared = git('rev-parse', 'HEAD')
+        tasks.checkpoint(upstream, 'Other work saved', branch=parent, commit=shared, actor=owner, workspace='default')
+        git('remote', 'add', 'origin', '.')
+        git('update-ref', f'refs/remotes/origin/{parent}', shared)
+        git('switch', '-qc', branch)
+        git('branch', '-D', parent)
+        git('commit', '-qm', 'This Task', '--allow-empty')
+
+        reply, saved = self._git_checkpoint(task, branch, git('rev-parse', 'HEAD'))
+        self.assertIn(f'Warning: stacked on {upstream}', reply)
+        self.assertIn('Warning: not pushed.', reply)
+        self.assertEqual(saved['stacked_on'], [upstream])
+
+    def test_checkpoint_without_a_folder_keeps_git_outcomes_unknown(self):
+        task, branch = self._git_checkpoint_task()
+        with patch('imprint.workspace_policy.project_root', return_value=None), \
+                patch('imprint.dispatch.folders._from_sessions', return_value=None):
+            reply, saved = self._git_checkpoint(task, branch, 'deadbeef')
+        self.assertNotIn('Warning:', reply)
+        self.assertNotIn('pushed', saved)
+        self.assertNotIn('stacked_on', saved)
+
+    def test_checkpoint_keeps_git_outcomes_unknown_on_git_error_or_timeout(self):
+        git = self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        reply, saved = self._git_checkpoint(task, branch, 'deadbeef')
+        self.assertNotIn('Warning:', reply)
+        self.assertNotIn('pushed', saved)
+        from imprint.dispatch import git as dispatch_git
+
+        commit = git('rev-parse', 'HEAD')
+        with patch.object(dispatch_git.subprocess, 'run', side_effect=subprocess.TimeoutExpired('git', 3)) as run:
+            reply, saved = self._git_checkpoint(task, branch, commit)
+        self.assertNotIn('Warning:', reply)
+        self.assertNotIn('stacked_on', saved)
+        self.assertEqual(run.call_args.args[0][:2], ['git', '-C'])
+        self.assertGreater(run.call_args.kwargs['timeout'], 0)
+        self.assertLessEqual(run.call_args.kwargs['timeout'], 3)
+        self.assertEqual(run.call_args.kwargs['env']['GIT_ALLOW_PROTOCOL'], '')
+
+    def test_checkpoint_without_a_remote_leaves_pushed_unknown(self):
+        git = self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        git('switch', '-qc', branch)
+        git('commit', '-qm', 'Local only', '--allow-empty')
+        reply, saved = self._git_checkpoint(task, branch, git('rev-parse', 'HEAD'))
+        self.assertNotIn('not pushed', reply)
+        self.assertNotIn('pushed', saved)
+        self.assertEqual(saved['stacked_on'], [])
+
+    def test_checkpoint_stacking_git_calls_stay_bounded_with_many_task_branches(self):
+        git = self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        upstream = tasks.create('Other work', project='imprint', workspace='default')['id']
+        parent = f'task/{upstream[2:]}-other'
+        git('switch', '-qc', parent)
+        git('commit', '-qm', 'Shared work', '--allow-empty')
+        git('branch', branch)
+        for index in range(80):
+            git('branch', f'task/zzzz{index:02d}-noise')
+        git('switch', '-q', branch)
+        git('commit', '-qm', 'This Task', '--allow-empty')
+        commit = git('rev-parse', 'HEAD')
+        from imprint.dispatch import git as dispatch_git
+
+        real = dispatch_git.result
+        calls = []
+
+        def counted(path, *args, **kwargs):
+            calls.append(args)
+            return real(path, *args, **kwargs)
+
+        with patch.object(dispatch_git, 'result', side_effect=counted):
+            reply, saved = self._git_checkpoint(task, branch, commit)
+        self.assertIn(f'Warning: stacked on {upstream}', reply)
+        self.assertEqual(saved['stacked_on'], [upstream])
+        self.assertLessEqual(len(calls), 12, calls)
+        self.assertEqual(sum(1 for args in calls if args and args[0] == 'for-each-ref'), 3)
+
+    def test_checkpoint_keeps_pushed_when_stacking_hits_the_budget(self):
+        git = self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        git('switch', '-qc', branch)
+        git('commit', '-qm', 'Saved work', '--allow-empty')
+        commit = git('rev-parse', 'HEAD')
+        git('remote', 'add', 'origin', '.')
+        from imprint.dispatch import git as dispatch_git
+        from imprint.tasks import checkpoint_git
+
+        def push_then_raise(state, named_branch, named_commit, actor, workspace, outcome):
+            outcome['pushed'] = False
+            raise dispatch_git.GitError('Local Git time budget expired')
+
+        with patch.object(checkpoint_git, '_observe', side_effect=push_then_raise):
+            reply, saved = self._git_checkpoint(task, branch, commit)
+        self.assertIn('Warning: not pushed.', reply)
+        self.assertIs(saved['pushed'], False)
+        self.assertNotIn('stacked_on', saved)
 
     def test_an_agent_claims_checkpoints_and_releases_through_the_tools(self):
         task = tasks.create('Parser', project='imprint', acceptance=['Parses'], status='ready',
