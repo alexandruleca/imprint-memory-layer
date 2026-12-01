@@ -275,10 +275,10 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     branch = handoff.get('branch') or last.get('branch')
     commit = handoff.get('commit') or last.get('commit')
     project = state.get('project') or ''
-    folder = memo.setdefault('folders', {}).get(project)
-    if folder is None:
-        folder = folders.resolve(project, workspace)
-        memo['folders'][project] = folder
+    # Same key as guards.unlanded_blockers so a Needs-you read that also
+    # checks Blockers resolves each project folder once (ADR 0288 / T-9chy8).
+    folder = guards._once(memo, ('folder', project, workspace),  # noqa: SLF001
+                          lambda: folders.resolve(project, workspace))
     if not folder.get('ok'):
         peer = _read_setting(state['id'], workspace)
         here = actors._device() or tasks.device_name()  # noqa: SLF001
@@ -290,10 +290,7 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
 
     path = folder['path']
     try:
-        listing = memo.setdefault('listings', {}).get(path)
-        if listing is None:
-            listing = git.branches(path)
-            memo['listings'][path] = listing
+        listing = guards._listing(memo, path)  # noqa: SLF001
         base = guards.recorded_base(state['id'], workspace) or guards.project_base(
             folder, workspace, network=False, listing=listing)
     except (ValueError, git.GitError):
@@ -374,9 +371,14 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     return _answer(landed=False, reason=WAITING_MERGE, since=since, action=action, links=links)
 
 
-def refresh(workspace: str | None = None, *, force: bool = False) -> dict[str, dict]:
+def refresh(workspace: str | None = None, *, force: bool = False,
+            memo: dict | None = None) -> dict[str, dict]:
     """Recompute landing for every Done Task of ``workspace`` when the cache
-    is stale (or ``force``). Returns the by-id map."""
+    is stale (or ``force``). Returns the by-id map.
+
+    ``memo``: optional shared answers for this read (folder, branch listing),
+    so a Needs-you pass that also checks Blockers asks git each question once.
+    """
     active = workspace or config.get_active_workspace()
     done = [s for s in tasks.listing(status='done', workspace=active) if s.get('kind') != 'feature']
     done_ids = {s['id'] for s in done}
@@ -389,11 +391,11 @@ def refresh(workspace: str | None = None, *, force: bool = False) -> dict[str, d
             and held.get('deploy_on') == deploy_on
             and done_ids <= set(held['by_id'])):
         return {task_id: held['by_id'][task_id] for task_id in done_ids}
-    memo: dict = {}
+    shared = {} if memo is None else memo
     by_id: dict[str, dict] = {}
     for state in done:
         try:
-            answer = _compute_one(state, active, memo=memo)
+            answer = _compute_one(state, active, memo=shared)
         except Exception as error:  # a broken repo must not empty the Board
             print(f'[imprint] landing could not check {state["id"]}: {error}', flush=True)
             answer = _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
@@ -465,10 +467,13 @@ def _short_reason(text: str, limit: int = 240) -> str:
     return text if len(text) <= limit else text[:limit - 1] + '…'
 
 
-def rows(workspace: str) -> list[dict]:
+def rows(workspace: str, *, memo: dict | None = None) -> list[dict]:
     """Needs-you rows for not-landed Done Tasks (kind ``landing``). Escalated
-    ones (>24 h) sort first; the orb counts only those."""
-    by_id = refresh(workspace)
+    ones (>24 h) sort first; the orb counts only those.
+
+    ``memo``: optional shared git answers with the rest of the Needs-you read.
+    """
+    by_id = refresh(workspace, memo=memo)
     found = []
     for state in tasks.listing(status='done', workspace=workspace):
         if state.get('kind') == 'feature':
