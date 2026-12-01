@@ -45,8 +45,10 @@ next_step exactly "Ready for Land". Then end the run. Imprint handles publicatio
 REFINE_MARK = 'Dispatched to refine'
 # A Review judging whether a Task the review-round limit stopped needs the person (ADR 0271).
 HANDBACK_MARK = 'Dispatched to review a hand-back'
+# How the Dispatcher identifies a mending of a symptom (ADR 0299 / Mend 2).
+MEND_MARK = 'Dispatched to mend'
 # Roles whose session reads a throwaway copy and changes no code: no Task branch, no base merge.
-READ_ONLY_ROLES = ('refine', 'shepherd')
+READ_ONLY_ROLES = ('refine', 'shepherd', 'mend')
 
 # The last line of a hand-back review, accepting earlier skills’ verdict format (ADR 0271).
 _VERDICT = re.compile(r'^\W*(?:SHEPHERD|REVIEW):\s*(hand back|needs you)\s*(?:[-—–:]+\s*(.*))?$', re.I | re.M)
@@ -100,7 +102,7 @@ def is_handback(run: dict) -> bool:
 
 
 def read_only(run: dict) -> bool:
-    return is_handback(run) or run['role'] == 'refine'
+    return is_handback(run) or run['role'] in ('refine', 'mend')
 
 
 def instructions() -> str:
@@ -309,13 +311,15 @@ def moved_to_review_in_run(run: dict) -> bool:
 
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
-           note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = ()) -> str:
+           note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = (),
+           symptom: dict | None = None, live_holder: dict | None = None) -> str:
     """The Dispatched session's prompt: the Task, where to work, the claim
     token, its Handoff when it was worked on before, its client's ``note``
     about its own sandbox, and the instructions of ``imprint-dispatch``."""
     doing = {'work': 'work on', 'review': 'review', 'refine': 'refine',
-             'shepherd': 'judge whether the person is needed on', 'landing': 'land'}[role]
-    project = _line(state['project'])
+             'shepherd': 'judge whether the person is needed on', 'landing': 'land',
+             'mend': 'mend'}[role]
+    project = _line(state.get('project') or (symptom or {}).get('project') or 'project')
     if worktree.get('scratch'):
         where = (f"- Your worktree: {worktree['cwd']}, a throwaway copy of {worktree['base']} at "
                  f"{worktree['base_commit']}: read it, change nothing")
@@ -323,11 +327,14 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         where = f"- Your worktree: {worktree['cwd']}, on branch {worktree['branch']}, " + (
             f"made from {worktree['base']} at {worktree['base_commit']}" if worktree.get('fresh', True)
             else f"continuing at {worktree.get('tip') or worktree['base_commit']}")
+    task_line = (f"- Task: {state['id']}: {_line(state['title'])}" if state.get('id')
+                 else f"- Device symptom: {_line((symptom or {}).get('title') or (symptom or {}).get('kind') or 'symptom')}"
+                      ' (no Board Task)')
     return '\n'.join([
         f"You are a Dispatched session. Imprint's Dispatcher started you, without the person, to {doing} "
-        'one Task of its Board.',
+        + ('a symptom of the flow' if role == 'mend' else 'one Task of its Board') + '.',
         '',
-        f"- Task: {state['id']}: {_line(state['title'])}",
+        task_line,
         f'- Workspace: {workspace}: pass workspace="{workspace}" on every Imprint call',
         f"- Project: {project}: pass project=\"{project}\" when you create a Task",
         where,
@@ -360,14 +367,27 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         *(["- Imprint could not publish the integrated Task branch. Give your verdict on the work. "
            "Checkpoint the reviewed Task branch and commit immediately before moving the Task so Imprint can "
            "retry publication for that verdict."] if role == 'review' and worktree.get('publication_failed') else []),
-        f'- Your claim token: {token}',
+        *([f'- Your claim token: {token}'] if token else
+          ['- No claim token: do not claim the Task; comment only.'] if role == 'mend' else
+          [f'- Your claim token: {token}']),
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
         *(landability_lines(worktree, handoff) if role == 'review' else []),
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
         *(['- Your role: review (hand-back). Follow the hand-back instructions below (called "Shepherding" in older skills), and end your last '
            'message with its verdict line.'] if role == 'shepherd' else []),
-        *handoff_lines(handoff, state['project']),
+        *(['- Your role: mend. Follow the "Mending" part of the instructions below.',
+           f"- Symptom: {(symptom or {}).get('kind')}: {_line((symptom or {}).get('facts') or (symptom or {}).get('reason') or '')}",
+           *([f"- Symptom since: {time.strftime('%Y-%m-%d %H:%M', time.localtime((symptom or {}).get('since')))}"]
+             if (symptom or {}).get('since') else []),
+           *([f"- Live holder: {tasks.label(live_holder)} holds this Task. Do not claim it. "
+              "Diagnose and comment to holder only; do not ask a Question or file a repair."]
+             if live_holder else []),
+           *([] if state.get('id') else
+             ['- No Board Task: leave the diagnosis as your last line '
+              '`MEND: diagnosis — <one sentence>` so Imprint records it in the Mend log.']),
+           ] if role == 'mend' else []),
+        *handoff_lines(handoff, state.get('project') or project),
         *(landing_session.instructions(worktree) if role == 'landing' else []),
         *(['', LANDING_INSTRUCTIONS] if role == 'landing' else []),
         *(assumption_lines(state, landing_only=role == 'landing') if role in ('work', 'landing') else []),
@@ -669,15 +689,35 @@ def _our_sessions(task: str, run_id: str, workspace: str) -> set[str]:
 
 
 def start(task: str, *, workspace: str | None = None, client: str | None = None,
-          role: str = 'work', handback: bool = False, landing: dict | None = None, on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
+          role: str = 'work', handback: bool = False, landing: dict | None = None,
+          symptom: dict | None = None, live_holder: dict | None = None, folder: dict | None = None,
+          on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
     """Claim ``task`` and start a Dispatched session of ``client`` on it
     (by default, choose by assignment, role pin, device default and
     Rotation, ADRs 0261 and 0298): (the run's record, the client's process).
     ``cancelled`` says why the run must not start after all, or None; it
     is asked while the claim travels and once more before the client
-    starts, and an answer raises ``Cancelled``."""
+    starts, and an answer raises ``Cancelled``. A mending (``role='mend'``)
+    may omit a Board Task (device symptom) or skip the claim when a live
+    interactive session already holds it."""
+    from . import mending
     workspace = _workspace(workspace)
-    state = tasks.get(task, workspace=workspace)
+    skip_claim = False
+    if role == 'mend':
+        if not symptom:
+            raise ValueError('a mending needs its symptom')
+        if task:
+            state = tasks.get(task, workspace=workspace)
+            live_holder = live_holder if live_holder is not None else mending.live_holder(state)
+            skip_claim = bool(live_holder)
+        else:
+            state = {'id': '', 'title': symptom.get('title') or symptom['kind'],
+                     'project': (folder or {}).get('project') or symptom.get('project'),
+                     'assignees': [], 'status': 'ready', 'checkpoints': None}
+            skip_claim = True
+            live_holder = None
+    else:
+        state = tasks.get(task, workspace=workspace)
     if role == 'review' and handback:
         role = 'shepherd'  # use the existing read-only session path
     if role == 'landing' and (not landing or state['status'] != 'done' or state.get('holder')
@@ -693,11 +733,17 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if role == 'shepherd' and not guards.awaits_shepherd(state, workspace):
         raise ValueError(f"{state['id']} is not a Ready Task the review-round limit handed to the person and no "
                          'Shepherd has judged since (ADR 0271)')
-    under = next((r for r in store.unfinished() if r['task'] == state['id'] and r['workspace'] == workspace), None)
-    if under:  # one session a Task on this device: a reviewer never shares a worker's worktree (T-2tsmh)
-        raise ValueError(f"{state['id']} already has a Dispatched session on this device "
-                         f"({under['role']}, run {under['id']}): one at a time")
-    folder = folders.resolve(state['project'], workspace)
+    if role == 'mend' and mending.one_at_a_time():
+        raise ValueError(mending.one_at_a_time())
+    if role == 'mend' and (reason := mending.held()):
+        raise ValueError(reason)
+    if state.get('id'):
+        under = next((r for r in store.unfinished() if r['task'] == state['id'] and r['workspace'] == workspace
+                      and r['role'] != 'mend'), None)
+        if under:  # one session a Task on this device: a reviewer never shares a worker's worktree (T-2tsmh)
+            raise ValueError(f"{state['id']} already has a Dispatched session on this device "
+                             f"({under['role']}, run {under['id']}): one at a time")
+    folder = folder if folder and folder.get('ok') else folders.resolve(state['project'], workspace)
     if not folder['ok']:
         raise LookupError(folder['reason'])
     from . import clients
@@ -710,7 +756,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                   else clients.for_task(state, choices, tasks.device_name(), workspace=workspace, place=distro,
                                        role=pin_role))
         if client is None:
-            raise LookupError(f"No client this device may start for {state['id']}{where}: "
+            raise LookupError(f"No client this device may start for {state.get('id') or role}{where}: "
                               '`imprint tasks dispatch status` says which are available')
     runner = runners.get(client)
     # Only a client available where the project lives: new enough and connected to Imprint (ADR 0222).
@@ -789,38 +835,51 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         from . import wsl
         last_message = wsl.linux_path(distro, last_message)
     actor = tasks.agent(session_of(run_id), client=runner.client)
-    run = store.add({'id': run_id, 'workspace': workspace, 'task': state['id'], 'title': state['title'],
-                     'project': state['project'], 'client': runner.client,
+    scratch_id = state.get('id') or (f"mend-{(symptom or {}).get('kind') or run_id}" if role == 'mend' else '')
+    mend_refs = None
+    if role == 'mend':
+        mend_refs = {'symptom': symptom, 'live_holder': bool(live_holder), 'scratch_id': scratch_id,
+                     'skip_claim': bool(skip_claim)}
+    run = store.add({'id': run_id, 'workspace': workspace, 'task': state.get('id') or '',
+                     'title': state['title'],
+                     'project': state.get('project') or folder.get('project'), 'client': runner.client,
                      'role': 'review' if role == 'shepherd' else role, 'handback': role == 'shepherd',
                      'session': session_of(run_id), 'conversation': conversation, 'started_at': time.time(),
                      'watcher': os.getpid(), 'watcher_started': processes.started(os.getpid()), 'distro': distro,
-                     'refs': json.dumps(landing) if landing else None})
+                     'refs': json.dumps(landing) if landing else (json.dumps(mend_refs) if mend_refs else None)})
     store.rotated(workspace, distro or '', runner.client)  # the next unassigned Task goes to the next client (ADR 0261)
     proc = None
+    claimed = {'task': state, 'token': ''}
+    claimed_at = time.time()
     try:
-        claimed = tasks.claim(state['id'], actor=actor, pid=os.getpid(), workspace=workspace,
-                              for_person=role == 'shepherd', landing=bool(landing))
-    except (PermissionError, ValueError) as error:
-        store.update(run_id, ended_at=time.time(), outcome='refused', detail=str(error))
+        if not skip_claim:
+            try:
+                claimed = tasks.claim(state['id'], actor=actor, pid=os.getpid(), workspace=workspace,
+                                      for_person=role == 'shepherd', landing=bool(landing))
+            except (PermissionError, ValueError) as error:
+                store.update(run_id, ended_at=time.time(), outcome='refused', detail=str(error))
+                raise
+            claimed_at = time.time()  # after the claim is recorded: an exchange that began earlier did not carry it
+    except (PermissionError, ValueError):
         raise
-    claimed_at = time.time()  # after the claim is recorded: an exchange that began earlier did not carry it
 
     def waiting():
         if on_wait:
             on_wait()
         _call_off(cancelled)
     try:
-        # The claim must reach the paired devices before the client starts (ADR 0224).
-        from . import claimcheck
-        verdict, who = claimcheck.confirm(state['id'], workspace, session_of(run_id), claimed_at, on_wait=waiting)
-        if verdict == claimcheck.HELD and _a_feature(state['id'], workspace):
-            verdict, who = claimcheck.ENDED, BECAME_FEATURE  # the exchange brought a Task of its own
-        if verdict == claimcheck.LOST:
-            finish(run_id, None, lost=who, started=False)
-            raise ClaimLost(f"{state['id']} was claimed first by {who}: no session started")
-        if verdict != claimcheck.HELD:
-            finish(run_id, None, reason=f'was not started: {who or "its claim ended"}', stopped=True, started=False)
-            raise ClaimLost(f"{state['id']}: {who or 'its claim ended'} before the session started")
+        if not skip_claim:
+            # The claim must reach the paired devices before the client starts (ADR 0224).
+            from . import claimcheck
+            verdict, who = claimcheck.confirm(state['id'], workspace, session_of(run_id), claimed_at, on_wait=waiting)
+            if verdict == claimcheck.HELD and _a_feature(state['id'], workspace):
+                verdict, who = claimcheck.ENDED, BECAME_FEATURE  # the exchange brought a Task of its own
+            if verdict == claimcheck.LOST:
+                finish(run_id, None, lost=who, started=False)
+                raise ClaimLost(f"{state['id']} was claimed first by {who}: no session started")
+            if verdict != claimcheck.HELD:
+                finish(run_id, None, reason=f'was not started: {who or "its claim ended"}', stopped=True, started=False)
+                raise ClaimLost(f"{state['id']}: {who or 'its claim ended'} before the session started")
         _call_off(cancelled)
         if role not in READ_ONLY_ROLES:
             # Sync can bring new Blocker links or a changed Blocker's work while the claim travels.
@@ -834,7 +893,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     or current_handoff.get('last_checkpoint') != handoff.get('last_checkpoint')):
                 raise Cancelled('the reviewed checkpoint changed while the claim travelled')
         worktree = (landing_session.prepare(folder, state, run_id, landing) if landing
-                    else worktrees.scratch(folder, state['id']) if role in READ_ONLY_ROLES  # read only, no branch (ADR 0230)
+                    else worktrees.scratch(folder, scratch_id) if role in READ_ONLY_ROLES  # read only, no branch (ADR 0230)
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
                                            base=base, target=target, refresh_error=refresh_error,
                                            prior_branch=prior_branch, prior_tip=prior_tip))
@@ -852,7 +911,13 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             fields['detail'] = BASE_UPDATED
         store.update(run_id, **fields)
         run.update(fields)
-        if role in READ_ONLY_ROLES:
+        if role == 'mend':
+            text = (f"{MEND_MARK} with {runner.label} on this device{where}: "
+                    f"a read-only copy at {worktree['path']} of {worktree['base']} at {worktree['base_commit']}"
+                    f" for {(symptom or {}).get('kind')}"
+                    + (f" on {state['id']}" if state.get('id') else '') + '.')
+            branch = commit = None
+        elif role in READ_ONLY_ROLES:
             text = (f"{REFINE_MARK if role == 'refine' else HANDBACK_MARK} with {runner.label} on this device{where}: "
                     f"a read-only copy at {worktree['path']} of {worktree['base']} at {worktree['base_commit']}.")
             branch = commit = None
@@ -879,12 +944,19 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 branch, commit = on_branch, start_at
         if landing:
             text = f"Dispatched to land with {runner.label}: {worktree['branch']} from {base} at {landing['target']}."
-        tasks.checkpoint(state['id'], text, branch=branch, commit=commit,
-                         next_step='The Dispatched session takes the claim over and works the Task.',
-                         actor=actor, workspace=workspace)
+        if state.get('id') and not skip_claim:
+            tasks.checkpoint(state['id'], text, branch=branch, commit=commit,
+                             next_step='The Dispatched session takes the claim over and works the Task.',
+                             actor=actor, workspace=workspace)
+        elif state.get('id') and role == 'mend':
+            tasks.comment(state['id'], text, actor=SYSTEM, workspace=workspace,
+                          to=['holder'] if live_holder else ['user'])
         review_base = (worktree['merge_pending'] or worktree['base_commit']) if role == 'review' else None
-        text = prompt(claimed['task'], workspace=workspace, worktree=worktree, token=claimed['token'], role=role,
-                      note=runner.note, handoff=handoff, base=review_base, said=persons_comments(state['id'], workspace))
+        prompt_state = claimed.get('task') or state
+        text = prompt(prompt_state, workspace=workspace, worktree=worktree, token=claimed.get('token') or '',
+                      role=role, note=runner.note, handoff=handoff, base=review_base,
+                      said=persons_comments(state['id'], workspace) if state.get('id') else (),
+                      symptom=symptom, live_holder=live_holder)
         # What the client may do where it runs beyond what every run gets
         # (Codex: loopback behind its proxy), asked of the binary that starts
         # now, in the worktree it starts in: a Codex updated or replaced since
@@ -906,7 +978,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
                                     stdout=output, stderr=subprocess.STDOUT, env=env, **_group())
         identity = processes.started(proc.pid)
-        tasks.renew(session_of(run_id), pid=proc.pid)
+        if not skip_claim:
+            tasks.renew(session_of(run_id), pid=proc.pid)
         # From here the session runs: its time limit counts from now, not from the claim (T-2tsmh).
         began = time.time()
         store.update(run_id, pid=proc.pid, pid_started=identity, started_at=began)
@@ -966,7 +1039,10 @@ class Session:
             elif time.monotonic() - self.checked >= LOST_CHECK and (ended := self._claim_ended()):
                 self.stop(ended[0], stopped=ended[1])
             elif time.monotonic() - self.renewed >= RENEW_EVERY:
-                tasks.renew(self.run['session'], pid=self.pid)
+                from . import mending
+                refs = mending._refs(self.run) if self.run.get('role') == mending.ROLE else {}
+                if not refs.get('skip_claim') and self.run.get('task'):
+                    tasks.renew(self.run['session'], pid=self.pid)
                 self.renewed = time.monotonic()
             if self.running():
                 return None
@@ -979,10 +1055,14 @@ class Session:
         or because its Task became a Feature while it held it, and whether
         that is a stop rather than a failure; None while it holds a Task or
         has finished with it (ADRs 0224, 0225, 0250)."""
-        from . import claimcheck
+        from . import claimcheck, mending
         self.checked = time.monotonic()
         task, workspace = self.run['task'], self.run['workspace']
-        state = _state_or_none(task, workspace)
+        if self.run.get('role') == mending.ROLE:
+            refs = mending._refs(self.run)
+            if refs.get('skip_claim') or not task:
+                return None  # a mending that never claimed: it ends when its client does
+        state = _state_or_none(task, workspace) if task else None
         if state is None:
             return f'was stopped: {GONE}', True
         verdict, who = claimcheck.standing(task, workspace, session_of(self.run['id']))
@@ -1032,11 +1112,15 @@ def request_stop(run_id: str, reason: str = 'was stopped by the person') -> dict
 
 
 def _remove_scratch(run: dict) -> None:
-    """A refinement's throwaway copy goes as soon as it ends; cleanup tries again when it is in use."""
+    """A refinement or mending's throwaway copy goes as soon as it ends; cleanup tries again when it is in use."""
     try:
+        from . import mending
         folder = folders.resolve(run['project'], run['workspace'])
-        if folder['ok']:
-            worktrees.remove_scratch(folder, run['task'])
+        scratch_id = run['task']
+        if run.get('role') == mending.ROLE:
+            scratch_id = mending._refs(run).get('scratch_id') or run['task'] or f"mend-{run['id']}"
+        if folder['ok'] and scratch_id:
+            worktrees.remove_scratch(folder, scratch_id)
         store.mark_run_cleaned(run['id'])
     except Exception:  # in use (Windows keeps a folder a process still has open): cleanup takes it later
         pass
@@ -1249,6 +1333,22 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             return store.get(run_id)
     else:
         error = None
+    if run['role'] == 'mend' and not lost:
+        from . import mending
+        # Before claim-lost checks: a live-holder or device mending never claimed.
+        if stopped or reason:
+            outcome, detail = 'stopped' if stopped else 'failed', reason or 'ended without a diagnosis'
+            mending.add_log(workspace=workspace, symptom=mending.symptom_of(run) or {
+                'kind': run.get('title') or 'mend', 'task': task, 'project': run.get('project'),
+                'workspace': workspace, 'device': None, 'id': None,
+            }, diagnosis=detail, run_id=run_id, live_holder=bool(mending._refs(run).get('live_holder')),
+                            outcome=outcome, detail=detail)
+        else:
+            outcome, detail = mending.finish_mending(run, state, label)
+        store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
+        if started and read_only(run):
+            _remove_scratch(run)
+        return store.get(run_id)
     reached_review = (state is not None and run['role'] == 'work' and state.get('kind') != 'feature'
                       and ((not reason and state['status'] == 'review') or moved_to_review_in_run(run)))
     # A session that lost its claim and exited before the periodic check still ends as lost (ADR 0296).
@@ -1352,10 +1452,12 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
 
 
 def run(task: str, *, workspace: str | None = None, client: str | None = None, minutes: float | None = None,
-        on_start=None, role: str = 'work', handback: bool = False) -> dict:
+        on_start=None, role: str = 'work', handback: bool = False, symptom: dict | None = None,
+        live_holder: dict | None = None, folder: dict | None = None) -> dict:
     """Dispatch ``task`` now, to work on it or (``role='review'``) to review
     it, and wait for its session to end: the run's record."""
-    started, proc = start(task, workspace=workspace, client=client, role=role, handback=handback)
+    started, proc = start(task, workspace=workspace, client=client, role=role, handback=handback,
+                          symptom=symptom, live_holder=live_holder, folder=folder)
     if on_start:
         on_start(started)
     return watch(started, proc, minutes=minutes)

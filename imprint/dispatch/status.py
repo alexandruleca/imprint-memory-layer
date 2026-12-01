@@ -90,7 +90,13 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
     places = folders.distributions(workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)
     listed = clients.listing(refresh=refresh, workspace=workspace, places=places)
     landings, waiting = _landings(workspace) if 'land' in roles else ([], [])
-    next_states = [*(loop.reviews(workspace) if 'review' in shown and store.review_branches(workspace) else []),
+    from . import mending
+    mendings = ([{**{k: s[k] for k in ('id', 'title', 'project', 'client', 'role') if k in s},
+                  'id': s.get('id') or s['symptom']['id'], 'title': s.get('title') or s['symptom']['kind'],
+                  'project': s.get('project'), 'client': s['client'], 'role': 'mend'}
+                 for s in mending.due(workspace)] if 'mend' in roles else [])
+    next_states = [*mendings,
+                   *(loop.reviews(workspace) if 'review' in shown and store.review_branches(workspace) else []),
                    *(loop.candidates(workspace) if 'work' in shown else []),
                    *(loop.handbacks(workspace) if 'review' in roles and store.review_handbacks(workspace) else []),
                    *(loop.refinements(workspace) if 'refine' in shown else []),

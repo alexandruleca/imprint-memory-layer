@@ -57,6 +57,21 @@ When your prompt says you are to **review** the Task, another session did the wo
 7. **Fail**: comment your findings to `holder`, each with where it is (file and line) and what would fix it, then `task_edit(action="move", task="T-…", status="Ready")`. The next worker continues on the same branch from your comment.
 8. **A finding an earlier review already raised, still unfixed**: another round will not fix it. Comment to `user` naming the finding, the review that raised it and why the work since did not fix it, assign the Task to the person with `task_edit(action="assign", task="T-…", add=["user"])`, then move it to Ready as in step 7.
 
+## Mending
+
+When your prompt says you are to **mend**, Imprint started you for a **symptom**: a deterministic sign that the flow has stopped moving a Task or a device. Your worktree is a throwaway read-only copy of the project: read it, change nothing, make no commits. You **diagnose** why the flow stopped and write it down. You do **not** repair yet (a later Mend Task adds checked repairs). Never merge, push, delete, move statuses, change settings, edit skills, or touch the person's checkout.
+
+1. **Name yourself.** When the prompt gives a claim token, take over the claim. When it says there is no claim token or a live holder, do **not** claim.
+2. **Read the symptom** in the prompt (kind, facts, age) and the Task when there is one: `tasks(action="get")`, `tasks(action="history")`, `tasks(action="handoff")`. Search Imprint for earlier decisions. Read the Dispatcher's run logs under `data/dispatch/` when the facts name a run, and the code the symptom points at in your throwaway copy.
+3. **Diagnose.** Say what stopped the flow, with evidence (pass-over reason, failed run, missing commit, Blocker already landed, stale base, CI failure). Prefer causes the Dispatcher or Board already recorded over guesses.
+4. **Write it down.**
+   - On a Task: leave a diagnosis comment. When a live interactive session holds it, comment **to holder only**.
+   - On a device symptom with no Task: end your last message with exactly `MEND: diagnosis — <one sentence>`.
+   - Imprint records a Mend log entry from your diagnosis when the run ends.
+5. **File follow-ups in Backlog only**, with evidence in the description: a systemic cause (code or process that keeps producing the symptom), or a lesson about how agents should work (a skill-change Task). Never create them in Ready.
+6. **A choice only the person can make:** ask a Question (see Rules). Do not invent a repair that moves Board links or claims yourself.
+7. **Never edit the repository.** End once the diagnosis (and any Backlog Tasks) are recorded.
+
 ## Refining
 
 When your prompt says you are to **refine** the Task, it waits in Backlog without acceptance criteria, and you make it ready for the person to decide on. Your worktree is a throwaway copy of the project: read it, change nothing in it, make no commits. The Dispatcher returns the Task to Backlog when the run ends. A complete Refinement can schedule its move to Ready (ADR 0257).

@@ -106,6 +106,7 @@ DISPATCH_LIMITS = {
     'dispatch.mend.not_landed_hours': (0, 720),
     'dispatch.mend.deploy_conflicts': (0, 20),
     'dispatch.mend.deploy_conflict_hours': (0, 720),
+    'dispatch.mend.daily_limit': (0, 100),
 }
 
 
@@ -540,6 +541,9 @@ SETTINGS: list[Setting] = [
             "Hours over which deploy conflicts are counted for a symptom; 0 off"),
     Setting("dispatch.mend.ci_failed", "IMPRINT_DISPATCH_MEND_CI_FAILED", True, bool,
             "Whether a finished failing CI run on a project's base is a symptom when gh is available"),
+    Setting("dispatch.mend.daily_limit", "IMPRINT_DISPATCH_MEND_DAILY_LIMIT", 6,
+            lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.daily_limit']),
+            "Mending sessions this device may start a day when Mend is on; 0 starts none"),
 
     # ── Hosted agent sessions (ADR 0278) ──────────────────────
     # Sessions the person starts and talks to on the Agents page; the

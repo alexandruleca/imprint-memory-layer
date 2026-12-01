@@ -20,6 +20,7 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
   passed: { label: "review passed: Done", tone: "text-emerald-700 dark:text-emerald-300" },
   returned: { label: "review sent it back", tone: "text-amber-700 dark:text-amber-300" },
   refined: { label: "refined: still in Backlog", tone: "text-emerald-700 dark:text-emerald-300" },
+  mended: { label: "mended: diagnosis recorded", tone: "text-emerald-700 dark:text-emerald-300" },
   failed: { label: "failed", tone: "text-destructive" },
   stopped: { label: "stopped", tone: "text-muted-foreground" },
   lost: { label: "another device took it", tone: "text-muted-foreground" },
@@ -33,6 +34,8 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
 
 /** The roles a device's Dispatcher can take on, each its own checkbox (ADR 0237), in the order a pass takes them. */
 const ROLES: { role: DispatchRole; label: string; doing: string; hint: string; client?: boolean }[] = [
+  { role: "mend", label: "Mend", doing: "diagnoses symptoms that show the flow has stopped", client: true,
+    hint: "When a symptom is due, starts a read-only agent first in the pass to diagnose why the flow stopped. It writes a diagnosis and a Mend log entry; it does not repair yet. One mending at a time, once per symptom until its facts change." },
   { role: "review", label: "Review", doing: "reviews tasks in Review and judges review-round handoffs", client: true,
     hint: "Reviews tasks in Review, with another client than the one that did the work where one is available. It can also hand tasks stopped by the review-round limit back to agents." },
   { role: "work", label: "Work", doing: "takes over Stale tasks and starts Ready ones", client: true,
@@ -58,7 +61,7 @@ function summary(roles: DispatchRole[], autonomy: DispatchStatus["autonomy"]): s
   const doing = ROLES.filter((r) => roles.includes(r.role)).map((r) => r.doing);
   const said = doing.length > 1 ? `${doing.slice(0, -1).join(", ")} and ${doing[doing.length - 1]}` : doing[0];
   const note = roles.includes("work") && autonomy === "off" ? " Agents take nothing unasked in this workspace, so Work starts nothing." : "";
-  const worktree = roles.some((r) => r !== "land") ? ", each in a worktree of its own" : "";
+  const worktree = roles.some((r) => r !== "land" && r !== "mend") ? ", each in a worktree of its own" : "";
   return `On for this device: ${said}${worktree}.${note}`;
 }
 

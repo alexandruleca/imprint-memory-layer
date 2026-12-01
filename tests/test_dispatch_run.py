@@ -63,8 +63,10 @@ FAKE_CLAUDE = textwrap.dedent('''\
         if mode.endswith('hang'):
             time.sleep(600)
         sys.exit(0)
-    task = re.search(r'- Task: (T-[0-9a-z]+)', prompt).group(1)
-    token = re.search(r'- Your claim token: (\\S+)', prompt).group(1)
+    task_match = re.search(r'- Task: (T-[0-9a-z]+)', prompt)
+    token_match = re.search(r'- Your claim token: (\\S+)', prompt)
+    task = task_match.group(1) if task_match else ''
+    token = token_match.group(1) if token_match else ''
     me = tasks.agent('conversation:' + session, client='claude-code')
     if mode in ('take-and-hang', 'release-and-hang'):
         # Takes the claim over as a server whose process then ended: the Task is Stale at once.
@@ -175,6 +177,22 @@ FAKE_CLAUDE = textwrap.dedent('''\
             tasks.block(task, 'Which export?', options=['CSV', 'JSON'], recommendation='CSV',
                         category='decision', actor=me)
         result = 'REFINEMENT: ready to go' if verdict.endswith('ready-to-go') else 'Refined: ' + verdict
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': result}}))
+        sys.exit(0)
+    if '- Your role: mend' in prompt:
+        verdict = os.environ.get('FAKE_MEND', 'diagnosis')
+        text = os.environ.get('FAKE_MEND_TEXT',
+                              'The Blocker already landed; the pass-over is a stale link.')
+        live = 'Live holder:' in prompt
+        if task and 'No Board Task' not in prompt:
+            if 'No claim token' in prompt or live:
+                tasks.comment(task, text, to=['holder'] if live else ['user'], actor=me)
+            else:
+                tasks.claim(task, actor=me, token=token)
+                tasks.comment(task, text, to=['holder'] if live else ['user'], actor=me)
+            result = 'Mended: ' + verdict
+        else:
+            result = 'MEND: diagnosis — ' + text
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': result}}))
         sys.exit(0)
     print(json.dumps({{'type': 'assistant', 'message': {{'content': [{{'type': 'text', 'text': 'Working on it'}}]}}}}))
