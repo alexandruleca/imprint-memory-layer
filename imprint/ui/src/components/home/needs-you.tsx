@@ -287,7 +287,7 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
  * entries of each reason, the first few, and the way to the whole list on
  * the Agents page's Needs-you tab. Each entry is one Task's reasons: comments
  * written to the person, tasks assigned to them or waiting for their review
- * or move, stale work left elsewhere, a Dispatcher that switched itself off,
+ * or move, stale work left elsewhere, Dispatcher Symptoms (including automatic switch-offs),
  * agents waiting for an answer, and Questions agents asked on Tasks (ADR 0256). An entry leaves when its reasons end,
  * or when the person dismisses it.
  */
