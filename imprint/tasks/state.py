@@ -151,8 +151,8 @@ def _unblocked(state: dict, event: dict) -> dict:
 def _claimed(state: dict, event: dict) -> dict:
     """A claim takes a free Task, or replaces the claim it names (a Stale
     holder's, which is then told, or its own after a restart, which is not).
-    Any other claim lost: of two
-    made on two devices before they synced, the earlier one holds."""
+    Any other claim lost: of two made on two devices before they synced, the
+    earlier one holds."""
     data, holder = event['data'], state['holder']
     if holder and data.get('replaces') != holder['claim']:
         state['lost_claims'].append({'claim': event['id'], 'session': event['session'], 'name': event['agent'],
