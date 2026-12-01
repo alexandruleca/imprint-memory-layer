@@ -435,8 +435,8 @@ HELP: dict[str, dict[str, str]] = {
         "example": "1: to see the first failure as a symptom at once.",
     },
     "dispatch.mend.switch_off": {
-        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom, until a role is switched on again. Only a switch-off the Dispatcher recorded counts, never roles you switched off yourself. On by default.",
-        "example": "false: when the existing Needs you Dispatcher row is enough and you want no Symptoms entry for it.",
+        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom, until a role is switched on again. Only a switch-off the Dispatcher recorded counts, never roles you switched off yourself. Turning this setting off also hides the switch-off from Needs you. On by default.",
+        "example": "false: hide the switch-off symptom. The comment on the last failed Task still appears.",
     },
     "dispatch.mend.not_landed_hours": {
         "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Waiting to land still lists every not-landed Done Task. 2 hours by default; 0 turns the check off.",
