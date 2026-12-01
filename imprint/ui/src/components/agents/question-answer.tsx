@@ -10,8 +10,11 @@ import { Timestamp } from "@/components/timestamp";
 import { answerQuestion, type TaskQuestion } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-/** What each category means for the wait (ADR 0256). */
+/** What each category means for the wait (ADR 0256). A decision gets a
+ * deadline (`until`) only while a device whose Dispatcher has Work on would
+ * assume its recommendation; without one it waits for you too. */
 const WAITS: Record<string, string> = {
+  decision: "No device assumes its recommendation, so it waits for your answer.",
   security: "Security: it waits for your answer.",
   "data-loss": "Data loss: it waits for your answer.",
   spending: "Spending: it waits for your answer.",

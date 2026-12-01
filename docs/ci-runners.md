@@ -73,7 +73,8 @@ macOS jobs run in throwaway Tart VMs that a LaunchAgent starts one per job; see
 
 ## Known gaps
 
-- Emulated arm64 jobs are several times slower than native ones, so they get 90 minutes instead of 60.
+- The native test jobs run the whole suite and get 90 minutes; the emulated arm64 one is several times slower and gets 150.
+- Under qemu-user the test interpreter has crashed with a segmentation fault (exit code 139) in a test that passes on every native runner and passed in the emulated job before. The suite runs with `-X faulthandler`, so a crash prints each thread's Python stack. Rerun the job once; a crash that repeats in the same test is a defect to fix, not emulation.
 - Every other job and step gets 60 minutes. The runners share one host, and while it is busy, for example installing a Windows VM, jobs take several times longer than on hosted runners; the limits catch hangs, not slow runs.
 - The runner images are not GitHub's hosted images. A job that relies on a preinstalled tool needs a setup step or the tool added to the image. Chromium's system libraries, for example, come from `npx playwright install --with-deps`.
 - The trusted runners use the host's Docker through its socket, so a path inside the job's workspace does not exist for `docker run -v`. Copy files in and out with `docker cp`, as the Linux voice-engine build does.

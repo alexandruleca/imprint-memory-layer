@@ -26,6 +26,7 @@ Usage:
     python -m imprint.cli_tasks pickup TASK
     python -m imprint.cli_tasks delete TASK --yes
     python -m imprint.cli_tasks dispatch on|off|status
+    python -m imprint.cli_tasks dispatch client ROLE client|any
     python -m imprint.cli_tasks dispatch feature TASK on|off
     python -m imprint.cli_tasks dispatch keep on|off
     python -m imprint.cli_tasks dispatch run TASK [--client claude-code] [--minutes N] [--review]
@@ -159,14 +160,19 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument('--review', action='store_true', help='Review a Task in Review instead of working on it')
     roles = actions.add_parser('roles', parents=[common],
                                help="Choose what this device's Dispatcher does for the workspace (ADR 0237)")
-    roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: work, review, refine, '
-                       'deploy, shepherd; or none')
+    roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: refine, work, review, land; '
+                       'or none. Legacy deploy and shepherd names are accepted for this release.')
     actions.add_parser('on', parents=[common], help="Switch the Work and Review roles on for the workspace")
     actions.add_parser('off', parents=[common], help="Switch every role of this device's Dispatcher off for the "
                        'workspace')
     refine = actions.add_parser('refine', parents=[common],
                                 help="Switch the Refine role, Backlog refinement, on or off for the workspace (ADR 0230)")
     refine.add_argument('state', choices=('on', 'off'))
+    client = actions.add_parser('client', parents=[common],
+                                help="Pin a client for a session-starting role, or any for Rotation "
+                                     "(work, review, refine, land, mend)")
+    client.add_argument('role', help='The role: work, review, refine, land or mend')
+    client.add_argument('client', help='A client (claude-code, codex, cursor) or any')
     keep = actions.add_parser('keep', parents=[common],
                               help='Keep to this device: take only Tasks made on it, and have paired devices leave '
                                    'those alone (ADR 0272)')
@@ -183,6 +189,20 @@ def _parser() -> argparse.ArgumentParser:
 def _filters(args) -> dict:
     return tasks_tool.filters(project=args.project, feature=args.feature, tag=args.tag, status=args.status,
                               priority=args.priority, assignee=args.assignee, holder=args.holder, text=args.text)
+
+
+def _age(seconds: float) -> str:
+    """How long a symptom has lasted, in the largest two units (ADR 0299)."""
+    minutes = int(max(0.0, seconds) // 60)
+    if minutes < 1:
+        return 'under a minute'
+    if minutes < 60:
+        return f'{minutes} min'
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f'{hours} h {minutes} min' if minutes else f'{hours} h'
+    days, hours = divmod(hours, 24)
+    return f'{days} d {hours} h' if hours else f'{days} d'
 
 
 def _dispatch_status_text(status: dict) -> str:
@@ -203,6 +223,12 @@ def _dispatch_status_text(status: dict) -> str:
     lines.append('Clients:')
     lines += [f"  {c['label']}: {'default' if c['default'] else 'allowed' if c['allowed'] else 'unticked' if c['available'] else c['reason']}"
               f"{' (' + c['version'] + ')' if c['version'] else ''}" for c in status['clients']]
+    pins = status.get('role_clients') or {}
+    if any(pins.values()):
+        lines.append('Role clients: ' + ', '.join(f"{role}={client or 'any'}" for role, client in pins.items()
+                                                  if client or role in (status.get('roles') or [])))
+    for note in status.get('role_client_notes') or ():
+        lines.append(note['text'])
     lines.append('Running:' if status['running'] else 'Running: none')
     lines += [f"  {r['id']}  {r['task']} {r['title']} ({r['client']}, since "
               f"{time.strftime('%H:%M', time.localtime(r['started_at']))})" for r in status['running']]
@@ -210,8 +236,18 @@ def _dispatch_status_text(status: dict) -> str:
         lines.append('Next to take: ' + ', '.join(s['id'] for s in status['next']))
     lines += [f"Passed over {s['id']}: {s['reason']}" for s in status.get('skipped', [])]
     if status.get('waiting'):
-        lines.append('Waiting to deploy:')
+        lines.append('Waiting to land:')
         lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
+    if status.get('symptoms'):
+        lines.append('Symptoms:')
+        for s in status['symptoms']:
+            who = s.get('task') or s.get('title') or s.get('kind')
+            since = s.get('since')
+            when = ''
+            if since:
+                shape = '%H:%M' if (s.get('age') or 0) < 86400 else '%Y-%m-%d %H:%M'
+                when = f" (for {_age(s.get('age') or 0)}, since {time.strftime(shape, time.localtime(since))})"
+            lines.append(f"  {who}: {s.get('facts') or s.get('reason')}{when}")
     projects = status.get('projects')
     if projects is not None:
         lines.append('Projects with open Tasks:' if projects else 'Projects with open Tasks: none')
@@ -236,9 +272,17 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     from .dispatch import dispatched, guards, loop, status as dispatch_status
     from .workspace_policy import workspace_name
     action, name = args.dispatch_command, workspace_name(workspace)
-    if action in ('on', 'run', 'keep') or (action in ('refine', 'feature') and args.state == 'on'):
+    if action in ('on', 'run', 'client', 'keep') or (action in ('refine', 'feature') and args.state == 'on'):
         _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on',
+                                   'client': f'client {getattr(args, "role", "")}',
                                    'keep': f'keep {getattr(args, "state", "")}'}.get(action, action))
+    if action == 'client':
+        role = args.role.strip().lower()
+        pins = dispatch_status.set_role_client(name, role, args.client.strip())
+        pinned = pins.get(role, '')
+        _print({'workspace': name, 'role': role, 'client': pinned or 'any', 'role_clients': pins}, as_json,
+               f"{role} for {name} on this device: {pinned or 'any (Rotation)'}.")
+        return
     if action == 'feature':
         state = tasks.dispatch_feature(args.task, args.state == 'on', workspace=name)
         _print({'task': state['id'], 'dispatch': state.get('dispatch') is True}, as_json,
@@ -249,12 +293,20 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
         wanted = set() if args.roles.strip().lower() == 'none' else \
             {role.strip().lower() for role in args.roles.split(',') if role.strip()}
         from .dispatch import store as dispatch_store
-        if wanted - dispatch_store.roles(name):  # switching a role on (ADR 0229)
+        review_branches = 'review' in wanted
+        legacy = wanted & dispatch_store.LEGACY_ROLES
+        if legacy:
+            wanted = (wanted - legacy) | {'land'} | ({'review'} if 'shepherd' in legacy else set())
+        if legacy or wanted - dispatch_store.roles(name):  # switching a role on (ADR 0229)
             _refuse_inside_dispatched(f'roles {args.roles}')
-        now = dispatch_status.set_roles(name, wanted)
+        now = dispatch_status.set_roles(name, wanted, legacy=legacy,
+                                        review_branches=bool(legacy and review_branches))
         shown = [role for role in dispatch_store.ROLES if role in now]
         note = ('' if not now or loop.server_running() else
                 ' It dispatches while the dashboard server runs: start it with `imprint ui start`.')
+        if legacy:
+            print('Legacy Dispatcher roles map to Land and, for shepherd, Review hand-backs.',
+                  file=sys.stderr)
         _print({'workspace': name, 'roles': shown, 'on': bool(now)}, as_json,
                f"Dispatcher for {name} on this device: {', '.join(shown) if shown else 'off'}.{note}")
         return

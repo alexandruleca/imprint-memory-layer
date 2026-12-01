@@ -4,6 +4,7 @@ import io
 import json
 import os
 import sqlite3
+import threading
 import time
 from contextlib import closing, redirect_stdout
 from unittest.mock import patch
@@ -58,6 +59,76 @@ class StoreTests(LoopCase):
         # Once: a later change is not undone by migrating again.
         store.set_roles('default', {'review'})
         self.assertEqual(store.roles('default'), {'review'})
+
+    def test_two_first_connections_at_once_migrate_once(self):
+        """The Dispatcher's thread and the project setup thread may open the
+        store at the same moment: neither fails, and the migration runs once."""
+        path = config.get_data_dir() / 'dispatch.sqlite3'
+        path.unlink(missing_ok=True)
+        with closing(sqlite3.connect(str(path))) as conn:
+            conn.execute('PRAGMA journal_mode=WAL')  # as every release's store is
+            with conn:
+                conn.execute('CREATE TABLE switches (workspace TEXT PRIMARY KEY, enabled INTEGER NOT NULL,'
+                             ' changed_at REAL NOT NULL)')
+                conn.execute('CREATE TABLE refine_switches (workspace TEXT PRIMARY KEY, enabled INTEGER NOT NULL,'
+                             ' changed_at REAL NOT NULL)')
+                conn.execute('INSERT INTO switches VALUES (?, ?, ?)', ('default', 1, 10.0))
+        both_checked, has_roles, checked = threading.Barrier(2, timeout=10), store._has_roles, threading.local()
+
+        def check(conn):
+            seen = has_roles(conn)
+            if not getattr(checked, 'once', False):  # both pass the unlocked check before either migrates
+                checked.once = True
+                both_checked.wait()
+            return seen
+        errors = []
+
+        def first_connection():
+            try:
+                store._connect().close()
+            except Exception as error:
+                errors.append(error)
+        with patch.object(store, '_has_roles', side_effect=check):
+            threads = [threading.Thread(target=first_connection) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        self.assertEqual(errors, [])
+        self.assertEqual(store.roles('default'), {'work', 'review'})
+
+    def test_legacy_landing_modes_are_migrated_per_workspace_and_survive_downgrade(self):
+        with closing(store._connect()) as conn, conn:
+            conn.executemany("INSERT INTO roles VALUES (?, ?, ?, 1.0)", [
+                ('default', 'deploy', 1), ('default', 'review', 1),
+                ('limited', 'shepherd', 1), ('limited', 'review', 0),
+                ('both', 'deploy', 1), ('both', 'shepherd', 1),
+                ('quiet', 'deploy', 0), ('quiet', 'shepherd', 0),
+            ])
+
+        self.assertEqual(store.roles('default'), {'review', 'land'})
+        self.assertFalse(store.pr_only('default'))
+        self.assertFalse(store.review_handbacks('default'))
+        self.assertEqual(store.roles('limited'), {'review', 'land'})
+        self.assertTrue(store.pr_only('limited'))
+        self.assertTrue(store.review_handbacks('limited'))
+        self.assertFalse(store.review_branches('limited'))
+        self.assertFalse(store.pr_only('both'))
+        self.assertTrue(store.review_handbacks('both'))
+        self.assertEqual(store.roles('quiet'), set())
+        self.assertEqual(store.workspaces_with('land'), ['both', 'default', 'limited'])
+
+        store.set_roles('limited', {'review'})
+        self.assertEqual(store.roles('limited'), {'review'})  # stays off after another read
+        with closing(store._connect()) as conn:
+            self.assertEqual([tuple(row) for row in conn.execute(
+                "SELECT workspace, role, enabled FROM roles WHERE role IN ('deploy', 'shepherd')"
+                " OR (workspace = 'limited' AND role = 'review') ORDER BY workspace, role"
+            )], [
+                ('both', 'deploy', 1), ('both', 'shepherd', 1), ('default', 'deploy', 1),
+                ('limited', 'review', 0), ('limited', 'shepherd', 1), ('quiet', 'deploy', 0),
+                ('quiet', 'shepherd', 0),
+            ])
 
     def test_the_old_tables_follow_for_a_release_that_reads_only_them(self):
         store.set_roles('default', {'review'})
@@ -175,14 +246,31 @@ class CommandLineTests(LoopCase):
     def test_roles_sets_exactly_those_and_status_lists_them(self):
         code, text = self.cli('roles', 'review,refine')
         self.assertEqual(code, 0)
-        self.assertIn('Dispatcher for default on this device: review, refine.', text)
+        self.assertIn('Dispatcher for default on this device: refine, review.', text)
         self.assertEqual(store.roles('default'), {'review', 'refine'})
         code, text = self.cli('status')
-        self.assertIn('Dispatcher for default on this device: review, refine', text)
+        self.assertIn('Dispatcher for default on this device: refine, review', text)
 
         code, text = self.cli('roles', 'none', '--json')
         self.assertEqual(json.loads(text), {'workspace': 'default', 'roles': [], 'on': False})
         self.assertEqual(store.roles('default'), set())
+
+    def test_legacy_names_report_the_mapping_and_preserve_limits(self):
+        err = io.StringIO()
+        with patch('sys.stderr', err):
+            code, text = self.cli('roles', 'shepherd', '--json')
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(text)['roles'], ['review', 'land'])
+        self.assertIn('Legacy Dispatcher roles', err.getvalue())
+        self.assertTrue(store.pr_only('default'))
+        self.assertTrue(store.review_handbacks('default'))
+        self.assertFalse(store.review_branches('default'))
+        [announced] = tasks.dispatching('default')
+        self.assertFalse(announced['review_branches'])
+        with patch('sys.stderr', io.StringIO()):
+            self.assertEqual(self.cli('roles', 'review,deploy')[0], 0)
+        self.assertFalse(store.pr_only('default'))
+        self.assertFalse(store.review_handbacks('default'))
 
     def test_an_unknown_role_is_refused(self):
         err = io.StringIO()
@@ -199,7 +287,6 @@ class CommandLineTests(LoopCase):
             self.assertIn('refused inside a Dispatched session', err.getvalue())
             self.assertEqual(self.cli('roles', 'review')[0], 0)
         self.assertEqual(store.roles('default'), {'review'})
-
 
 class ApiTests(DispatchApiCase):
     def test_the_board_sets_roles_and_shows_them(self):

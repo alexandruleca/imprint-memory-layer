@@ -39,7 +39,8 @@ def pairs(*, public=False):
     with _database() as conn:
         records = _all(conn)
     if public:
-        return [{k: v for k, v in record.items() if k not in {'secret', 'room', 'local_digest', 'remote_digest'}}
+        return [{'lets_peer_answer': False,
+                 **{k: v for k, v in record.items() if k not in {'secret', 'room', 'local_digest', 'remote_digest'}}}
                 for record in records]
     return records
 
@@ -142,6 +143,24 @@ def set_enabled(pair_id, enabled):
         raise ValueError('A forgotten device must be paired again with a new code')
     update(pair_id, enabled=enabled, last_error='')
     cancel_peer(record['peer']['fingerprint'])
+
+
+def set_lets_peer_answer(pair_id, allowed):
+    """Local consent, never part of pair negotiation or workspace sync."""
+    if type(allowed) is not bool:
+        raise ValueError('lets_peer_answer must be a boolean')
+    with _database() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('SELECT body FROM pairs WHERE id = ?', (pair_id,)).fetchone()
+        if row is None:
+            raise ValueError('Unknown pairing')
+        record = json.loads(row[0])
+        if record['state'] != 'active':
+            raise ValueError('A forgotten device must be paired again with a new code')
+        record['lets_peer_answer'] = allowed
+        _put(conn, record)
+    from . import live_link
+    live_link.recheck()
 
 
 def _untrust(fingerprint):

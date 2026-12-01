@@ -25,24 +25,26 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
   lost: { label: "another device took it", tone: "text-muted-foreground" },
   refused: { label: "not started", tone: "text-muted-foreground" },
   deployed: { label: "deployed", tone: "text-emerald-700 dark:text-emerald-300" },
+  "pull-request": { label: "pull request for you to merge", tone: "text-emerald-700 dark:text-emerald-300" },
   conflict: { label: "conflicts: back to Ready", tone: "text-amber-700 dark:text-amber-300" },
   "handed-back": { label: "handed back to agents", tone: "text-emerald-700 dark:text-emerald-300" },
   kept: { label: "needs you", tone: "text-amber-700 dark:text-amber-300" },
 };
 
 /** The roles a device's Dispatcher can take on, each its own checkbox (ADR 0237), in the order a pass takes them. */
-const ROLES: { role: DispatchRole; label: string; doing: string; hint: string }[] = [
-  { role: "review", label: "Review", doing: "reviews tasks in Review",
-    hint: "Reviews tasks in Review, with another client than the one that did the work where one is available." },
-  { role: "work", label: "Work", doing: "takes over Stale tasks and starts Ready ones",
+const ROLES: { role: DispatchRole; label: string; doing: string; hint: string; client?: boolean }[] = [
+  { role: "review", label: "Review", doing: "reviews tasks in Review and judges review-round handoffs", client: true,
+    hint: "Reviews tasks in Review, with another client than the one that did the work where one is available. It can also hand tasks stopped by the review-round limit back to agents." },
+  { role: "work", label: "Work", doing: "takes over Stale tasks and starts Ready ones", client: true,
     hint: "Takes over Stale tasks and starts Ready ones while nobody works on them, each in a worktree of its own." },
-  { role: "refine", label: "Refine Backlog", doing: "refines Backlog tasks when nothing else waits",
+  { role: "refine", label: "Refine Backlog", doing: "refines Backlog tasks when nothing else waits", client: true,
     hint: "When nothing waits for review or work, an agent adds acceptance criteria and detail to Backlog tasks that have none. They stay in Backlog for you to move." },
-  { role: "deploy", label: "Deploy", doing: "merges and pushes each task a review passed",
-    hint: "Merges each task a Dispatched review passed into the branch its work started from and pushes it, never with force and never to the remote's default branch unless Settings lists it. No agent runs for this." },
-  { role: "shepherd", label: "Shepherd", doing: "merges approved work into dev and hands back tasks stopped only by review rounds",
-    hint: "Merges tasks whose review passed or whose GitHub pull request is approved into their branch, never into main: those wait for you on Needs you with a link. An agent also reads each task the review-round limit gave you and hands it back to agents unless it needs your input." },
+  { role: "land", label: "Land", doing: "lands reviewed work on its base", client: true,
+    hint: "Merges reviewed work and approved pull requests where this device may push. For a protected base it opens a GitHub pull request when gh is available. The remote’s default branch must be listed in Settings for Land to merge into it. A client pin applies to landing sessions that prepare stacked or conflicting work." },
 ];
+
+/** "Any (Rotation)": unassigned Tasks for this role follow default_client then the Rotation. */
+const ANY_CLIENT = "any";
 
 /** The roles on, from an API that may predate them (ADR 0237): its on switch meant Work and Review. */
 function rolesOf(data: DispatchStatus): DispatchRole[] {
@@ -56,7 +58,7 @@ function summary(roles: DispatchRole[], autonomy: DispatchStatus["autonomy"]): s
   const doing = ROLES.filter((r) => roles.includes(r.role)).map((r) => r.doing);
   const said = doing.length > 1 ? `${doing.slice(0, -1).join(", ")} and ${doing[doing.length - 1]}` : doing[0];
   const note = roles.includes("work") && autonomy === "off" ? " Agents take nothing unasked in this workspace, so Work starts nothing." : "";
-  const worktree = roles.some((r) => r !== "deploy") ? ", each in a worktree of its own" : "";
+  const worktree = roles.some((r) => r !== "land") ? ", each in a worktree of its own" : "";
   return `On for this device: ${said}${worktree}.${note}`;
 }
 
@@ -150,6 +152,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   if (!data) return null;
 
   const roles = rolesOf(data);
+  const roleClients = data.role_clients;
 
   async function toggleRole(role: DispatchRole, on: boolean) {
     setSaving(true);
@@ -159,6 +162,24 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
       await setDispatch({ roles: next });
       await status.refresh();
       toast.success(on ? `${label} on for this device` : `${label} off${role === "refine" ? "" : ": running sessions finish"}`);
+    } catch (e) {
+      toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function pinRoleClient(role: DispatchRole, next: string) {
+    const pinned = next === ANY_CLIENT ? "" : next;
+    const current = roleClients?.[role] ?? "";
+    if (pinned === current) return;
+    setSaving(true);
+    const label = ROLES.find((r) => r.role === role)?.label ?? role;
+    try {
+      await setDispatch({ role_clients: { [role]: pinned } });
+      await status.refresh();
+      const name = allowedClients.find((c) => c.client === pinned)?.label ?? pinned;
+      toast.success(pinned ? `${label}: ${name}` : `${label}: Any (Rotation)`);
     } catch (e) {
       toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -190,6 +211,8 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     }
   }
 
+  const knownClients = [...new Map(data.clients.map((c) => [c.client, c])).values()];
+  const allowedClients = knownClients.filter((c) => c.allowed);
   const ended = data.recent.filter((run) => run.ended_at !== null);
   return (
     <section aria-labelledby="dispatcher-title" data-tour="board-dispatcher"
@@ -198,17 +221,47 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         <Bot aria-hidden className="size-4 text-muted-foreground" />
         <span id="dispatcher-title" className="font-medium">Dispatcher</span>
         <div role="group" aria-labelledby="dispatcher-title" className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-          {ROLES.map((r) => (
-            <label key={r.role} className="inline-flex items-center gap-1.5" title={r.hint}>
-              <Checkbox aria-label={r.label} checked={roles.includes(r.role)} disabled={saving}
-                onCheckedChange={(on) => void toggleRole(r.role, on === true)} />
-              {r.label}
-            </label>
-          ))}
+          {/* Each checkbox takes its name from the label around it (Base UI points aria-labelledby at it):
+              an aria-label of its own would join the label's text and name it twice, "Land Land". */}
+          {ROLES.map((r) => {
+            const pin = roleClients?.[r.role] ?? "";
+            const choice = pin || ANY_CLIENT;
+            // Keep a pinned-but-unavailable client in the list so the strip still shows the pin.
+            const choices = [
+              { value: ANY_CLIENT, label: "Any (Rotation)" },
+              ...[...new Map([
+                ...allowedClients.map((c) => [c.client, { value: c.client, label: c.label }] as const),
+                ...(pin && !allowedClients.some((c) => c.client === pin)
+                  ? [[pin, { value: pin, label: knownClients.find((c) => c.client === pin)?.label ?? pin }] as const]
+                  : []),
+              ]).values()],
+            ];
+            return (
+              <div key={r.role} className="inline-flex items-center gap-1.5" title={r.hint}>
+                <label className="inline-flex items-center gap-1.5">
+                  <Checkbox checked={roles.includes(r.role)} disabled={saving}
+                    onCheckedChange={(on) => void toggleRole(r.role, on === true)} />
+                  {r.label}
+                </label>
+                {r.client && (allowedClients.length > 0 || pin) && (
+                  <Select items={choices} value={choice}
+                    onValueChange={(next) => { if (next) void pinRoleClient(r.role, next); }}>
+                    <SelectTrigger size="sm" className="h-6 min-w-28 text-xs" disabled={saving}
+                      aria-label={`Client for ${r.label}`}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {choices.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+            );
+          })}
           {data.keep !== undefined && (
             <label className="inline-flex items-center gap-1.5 border-l border-border pl-3"
               title="Takes only tasks made on this device, for every role and for agents taking work unasked here, and paired devices leave this device's tasks alone. An agent you ask can still take any task.">
-              <Checkbox aria-label="Keep to this device" checked={data.keep} disabled={saving}
+              <Checkbox checked={data.keep} disabled={saving}
                 onCheckedChange={(on) => void toggleKeep(on === true)} />
               Keep to this device
             </label>
@@ -228,6 +281,14 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
           </span>
         )}
       </div>
+
+      {(data.role_client_notes ?? []).length > 0 && (
+        <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Role client notes">
+          {(data.role_client_notes ?? []).map((note) => (
+            <li key={`${note.kind}:${note.role}:${note.task ?? ""}`}>{note.text}</li>
+          ))}
+        </ul>
+      )}
 
       {(data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone).length > 0 && (
         <ul className="grid gap-1 text-xs" aria-label="Projects this device sets up">
@@ -274,10 +335,26 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         </ul>
       )}
 
+      {(data.symptoms ?? []).length > 0 && (
+        <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Dispatcher symptoms">
+          {(data.symptoms ?? []).map((s) => (
+            <li key={s.id} className="flex flex-wrap items-center gap-x-2">
+              {s.task ? (
+                <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(s.task!)}>{s.task}</Button>
+              ) : (
+                <span className="font-medium text-foreground">{s.title}</span>
+              )}
+              <span className="min-w-0">{s.facts || s.reason}</span>
+              {s.since != null && <Timestamp seconds={s.since} now={now} className="text-muted-foreground" />}
+            </li>
+          ))}
+        </ul>
+      )}
+
       {roles.length > 0 && !data.held && data.running.length === 0 && (
         <p className="text-xs text-muted-foreground">
           {data.next.length > 0
-            ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "deploy" ? "to deploy" : <>{data.next[0].role === "refine" ? "to refine with" : data.next[0].role === "shepherd" ? "to judge with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
+            ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "land" ? "to land" : <>{data.next[0].role === "refine" ? "to refine with" : data.next[0].handback ? "to judge with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
             : "Nothing to take for its roles right now."}
         </p>
       )}

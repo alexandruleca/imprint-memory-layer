@@ -61,6 +61,12 @@ class HostedCase(unittest.TestCase):
 
     def _stop_everything(self):
         sessions.stop_all('the test ended')
+        # Sessions a test took out of the registry are not stopped there: wait for
+        # every session's threads, or one still writing History when agent_activity
+        # closes its shared connection crashes the interpreter.
+        for thread in threading.enumerate():
+            if thread.name.startswith(('hosted-', 'acp-reader')) and thread.name != 'hosted-idle':
+                thread.join(10)
         for pid in self.helper_pids():
             try:
                 os.kill(pid, 9)
@@ -90,6 +96,8 @@ class HostedCase(unittest.TestCase):
         return session.record.since(0)[0]
 
     def wait_state(self, session, state, timeout=15.0):
+        if state == 'ended':  # the state says ended before its end is recorded
+            return wait_until(session.finished.is_set, timeout, 'its end to be recorded')
         return wait_until(lambda: session.view()['state'] == state, timeout, f'state {state}')
 
 
@@ -142,6 +150,32 @@ class StartTests(HostedCase):
                                       'bad line\n--force - Nope\n')
         self.assertEqual(listed, [{'id': 'auto', 'name': 'Auto', 'current': True},
                                   {'id': 'gpt-5.2', 'name': 'GPT-5.2', 'current': False}])
+
+
+class SharedConnectionTests(HostedCase):
+    ROUNDS = 12
+
+    def test_closing_agent_activity_as_its_reader_thread_ends_a_session_neither_crashes_nor_loses_its_end(self):
+        # A start that fails is ended by the session's own thread, which writes
+        # History's rows through agent_activity's shared connection after the
+        # state reads ended. Closing the connection then once crashed the
+        # interpreter (T-shabc): close() now waits for the call under way, and
+        # the next write opens the connection again.
+        ended = []
+        with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}):
+            for _ in range(self.ROUNDS):
+                session = self.start()
+                wait_until(lambda: session.view()['state'] == 'ended', 15, 'the failed start to end')
+                agent_activity.close()   # at once, while its thread may still be writing History
+                ended.append(session.id)
+        for thread in threading.enumerate():
+            if thread.name.startswith(('hosted-', 'acp-reader')) and thread.name != 'hosted-idle':
+                thread.join(slack(10))
+        with agent_activity.connection() as conn:
+            rows = dict(conn.execute(f"SELECT id, ended_at FROM agent_sessions WHERE id IN ({','.join('?' * len(ended))})",
+                                     ended).fetchall())
+        self.assertEqual(set(rows), set(ended), 'a session has no History row')
+        self.assertEqual([sid for sid in ended if rows[sid] is None], [], 'a session was not marked ended in History')
 
 
 class TurnTests(HostedCase):
@@ -511,7 +545,8 @@ class LiveHistoryIdleTests(HostedCase):
                 sessions._idle_started = False
             sessions._ensure_idle_watcher()
             session.active_at = time.time() - 1
-            wait_until(lambda: session.outcome == 'idle', 5, 'the idle watcher to close the session')
+            wait_until(lambda: session.outcome == 'idle' and session.finished.is_set(), 5,
+                       'the idle watcher to close the session')
         wait_until(lambda: not any(processes.is_alive(pid) for pid in pids), 5, 'every process of the session to end')
         self.assertEqual(session.view()['state'], 'ended')
         # Reopen: a new process, session/load with Cursor's ACP id; prior entries stay in the panel;
@@ -552,7 +587,7 @@ class LiveHistoryIdleTests(HostedCase):
         with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}):
             hosted.reopen(sid)
             failed = hosted.get(sid)
-            wait_until(lambda: failed.state == 'ended', 5, 'the failed reopen to end')
+            wait_until(failed.finished.is_set, 5, 'the failed reopen to end')
         meta = json.loads((self.data / 'hosted' / f'{sid}.json').read_text(encoding='utf-8'))
         self.assertEqual(meta.get('acp_session'), acp_id)
         sessions._sessions.pop(sid, None)
@@ -588,6 +623,172 @@ class LiveHistoryIdleTests(HostedCase):
         self.wait_state(hosted.get(sid), 'waiting')
         hosted.stop(sid)
 
+
+
+class TaskStartTests(HostedCase):
+    """Work on this in Cursor (ADR 0297): a session started from a Task."""
+
+    def task(self, title='Fix the tax rounding', **fields):
+        from imprint import tasks
+        fields.setdefault('acceptance', ['Totals round half up', 'The tests pass'])
+        fields.setdefault('status', 'ready')
+        return tasks.create(title, project='shop', **fields)
+
+    def test_the_task_is_the_first_message_and_tells_the_session_to_claim_it(self):
+        from imprint.hosted import from_task
+        task = self.task()
+        view = from_task.start(task['id'], text='Mind the old invoices', mode='plan')
+        session = hosted.get(view['id'])
+        self.assertEqual(view['task'], {'id': task['id'], 'title': 'Fix the tax rounding'})
+        self.assertEqual((view['project'], view['mode']), ('shop', 'plan'))
+        self.wait_state(session, 'waiting')
+        [first] = self.prompts_sent()
+        self.assertTrue(first.startswith(f"Work on {task['id']} from Imprint's Board: Fix the tax rounding\n"))
+        self.assertIn('Acceptance criteria:\n- Totals round half up\n- The tests pass', first)
+        self.assertIn(f'task_edit(action="claim", task="{task["id"]}", workspace="default")', first)
+        self.assertIn('imprint-tasks skill', first)
+        self.assertTrue(first.endswith('\n\nMind the old invoices'))
+        started = next(m for m in self.received() if 'argv' in m)
+        self.assertEqual(started['cwd'], str(self.project_dir))
+        kept = json.loads((self.data / 'hosted' / f'{session.id}.json').read_text(encoding='utf-8'))
+        self.assertEqual(kept['task'], view['task'])
+        # Imprint holds no claim for it: the session's own takes it.
+        from imprint import tasks
+        self.assertIsNone(tasks.get(task['id'])['holder'])
+
+    def test_long_criteria_are_cut_to_fit_one_message(self):
+        from imprint.hosted import from_task
+        state = {'id': 'T-abcde', 'title': 'Big', 'acceptance': [f'{n:02d} ' + 'x' * 497 for n in range(50)]}
+        text = from_task.message(state, 'default', 'n' * from_task.NOTE_CHARS)
+        self.assertLess(len(text), sessions.MESSAGE_CHARS)
+        self.assertIn('more: read them on the Task', text)
+        self.assertIn('task="T-abcde"', text)
+        bare = from_task.message({'id': 'T-abcde', 'title': 'Big', 'acceptance': []}, 'work')
+        self.assertIn('no acceptance criteria yet', bare)
+        self.assertIn('workspace="work"', bare)
+
+    def test_tasks_that_cannot_be_worked_on_are_refused_and_nothing_starts(self):
+        from imprint import tasks
+        from imprint.hosted import from_task
+        done = self.task('Done one')
+        tasks.move(done['id'], 'done')
+        cancelled = self.task('Cancelled one')
+        tasks.move(cancelled['id'], 'cancelled')
+        feature = tasks.create('A Feature', project='shop', kind='feature')
+        held = self.task('Held one')
+        tasks.claim(held['id'], actor=tasks.agent('other-session', name='busy-bee', client='codex'), pid=os.getpid())
+        for state, says in ((done, 'Done'), (cancelled, 'Cancelled'), (feature, 'a Feature'), (held, 'held by')):
+            with self.assertRaises(from_task.Unavailable) as refused:
+                from_task.start(state['id'])
+            self.assertIn(says, str(refused.exception))
+        with self.assertRaises(LookupError):
+            from_task.start('T-zzzzz')
+        with self.assertRaises(ValueError):
+            from_task.start(self.task('Fine')['id'], text='n' * (from_task.NOTE_CHARS + 1))
+        self.assertEqual(sessions.running(), [])
+        self.assertEqual(self.received(), [])
+
+    def test_a_stale_claim_is_taken_over(self):
+        import subprocess
+        from imprint import tasks
+        from imprint.hosted import from_task
+        task = self.task()
+        gone = subprocess.Popen(['true'])
+        gone.wait()
+        # Its holder's process ended on this device: the claim is Stale at once (ADR 0210).
+        tasks.claim(task['id'], actor=tasks.agent('gone-session', client='codex'), pid=gone.pid)
+        self.assertTrue(tasks.get(task['id'])['stale'])
+        view = from_task.start(task['id'])
+        self.assertEqual(view['task']['id'], task['id'])
+
+    def held_boot(self):
+        """Hold each session's boot until the returned event is set: the
+        Board can change, or the session stop, while Cursor starts."""
+        gate, boot = threading.Event(), sessions.Session.boot
+
+        def held(session):
+            gate.wait(slack(10))
+            boot(session)
+        self.addCleanup(gate.set)
+        return gate, patch.object(sessions.Session, 'boot', held)
+
+    def test_the_persons_task_is_handed_over_only_once_cursor_gets_it(self):
+        from imprint import tasks
+        from imprint.hosted import from_task
+        mine = self.task('Mine', assignees=['user', 'codex'])
+        with patch.object(sessions.Session, 'launch', side_effect=OSError('no such program')):
+            with self.assertRaises(OSError):
+                from_task.start(mine['id'])
+        self.assertEqual(sorted(tasks.get(mine['id'])['assignees']), ['codex', 'user'])
+        # Cursor ends by itself before its session opens: the person stays on it, and it got nothing.
+        with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}):
+            failed = hosted.get(from_task.start(mine['id'])['id'])
+        self.wait_state(failed, 'ended')
+        self.assertIn(failed.outcome, ('failed', 'exited'))
+        self.assertEqual(sorted(tasks.get(mine['id'])['assignees']), ['codex', 'user'])
+        self.assertEqual(self.prompts_sent(), [])
+        # While Cursor starts the person is still on it; taken off as the Task is sent.
+        gate, held = self.held_boot()
+        with held:
+            view = from_task.start(mine['id'])
+        self.assertEqual(sorted(tasks.get(mine['id'])['assignees']), ['codex', 'user'])
+        gate.set()
+        self.wait_state(hosted.get(view['id']), 'waiting')
+        self.assertEqual(tasks.get(mine['id'])['assignees'], ['codex'])
+        [first] = self.prompts_sent()
+        self.assertTrue(first.startswith(f"Work on {mine['id']} "))
+        # A full device refuses before anything changes.
+        os.environ['IMPRINT_AGENTS_HOSTED_MAX'] = '1'
+        other = self.task('Also mine', assignees=['user'])
+        with self.assertRaises(hosted.Full):
+            from_task.start(other['id'])
+        self.assertEqual(tasks.get(other['id'])['assignees'], ['user'])
+
+    def test_a_board_change_or_a_stop_while_cursor_starts_keeps_the_person_on_the_task(self):
+        from imprint import tasks
+        from imprint.hosted import from_task
+        moved = self.task('Moved meanwhile', assignees=['user'])
+        stopped = self.task('Stopped meanwhile', assignees=['user'])
+        gate, held = self.held_boot()
+        with held:
+            first = hosted.get(from_task.start(moved['id'])['id'])
+            second = hosted.get(from_task.start(stopped['id'])['id'])
+        # The person's own changes while Cursor starts win over the hand-over.
+        tasks.move(moved['id'], 'done')
+        second.stop()
+        gate.set()
+        self.wait_state(first, 'waiting')
+        self.assertEqual(tasks.get(moved['id'])['assignees'], ['user'])
+        self.wait_state(second, 'ended')
+        self.assertEqual(second.outcome, 'stopped')
+        self.assertEqual(tasks.get(stopped['id'])['assignees'], ['user'])
+        self.assertEqual(len(self.prompts_sent()), 1)
+
+    def test_the_api_starts_a_session_on_a_task_and_says_why_it_will_not(self):
+        from fastapi.testclient import TestClient
+        from imprint import tasks
+        from imprint.api import app
+        api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        task = self.task()
+        started = api.post('/api/agents/hosted', json={'task': task['id'], 'text': '', 'model': None, 'mode': 'ask'})
+        self.assertEqual(started.status_code, 200, started.text)
+        session = started.json()['session']
+        self.assertEqual((session['task']['id'], session['project'], session['mode']), (task['id'], 'shop', 'ask'))
+        listed = api.get('/api/agents/hosted').json()['sessions']
+        self.assertEqual(listed[0]['task'], {'id': task['id'], 'title': 'Fix the tax rounding'})
+        tasks.move(task['id'], 'done')
+        refused = api.post('/api/agents/hosted', json={'task': task['id']})
+        self.assertEqual(refused.status_code, 409)
+        self.assertIn('Done', refused.json()['error'])
+        self.assertEqual(api.post('/api/agents/hosted', json={'task': 'T-zzzzz'}).status_code, 409)
+        self.assertEqual(api.post('/api/agents/hosted', json={'task': 7}).status_code, 400)
+        # The start form asks about the Task's project, listed or not.
+        options = api.get('/api/agents/hosted/options', params={'project': 'elsewhere'}).json()
+        entry = options['projects'][0]
+        self.assertEqual((entry['project'], entry['available']), ('elsewhere', False))
+        self.assertIn('imprint workspace map elsewhere', entry['reason'])
+        shop = api.get('/api/agents/hosted/options', params={'project': 'shop'}).json()['projects']
+        self.assertEqual([p['project'] for p in shop], ['shop'])
 
 class RecordTests(unittest.TestCase):
     def test_a_reply_is_redacted_whenever_it_is_read_and_tool_results_show_their_output(self):

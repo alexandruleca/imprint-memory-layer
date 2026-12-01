@@ -24,12 +24,15 @@ import { cn } from "@/lib/utils";
  * entry Cursor adds for every session) and Reject; its question takes only
  * its options, or Skip.
  */
-export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
+export function PromptAnswer({ prompt, onAnswered, className, quiet = false, remote, refusal }: {
   prompt: AgentPrompt; onAnswered?: () => void; className?: string;
+  remote?: { fingerprint: string; agent: string };
+  refusal?: string;
   /** No toast on success: where the answer shows in the conversation, above a message box a toast would cover on a phone. */
   quiet?: boolean;
 }) {
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const busy = sending || !!refusal;
   const [done, setDone] = useState(prompt.answered ?? false);
   const [denying, setDenying] = useState(false);
   const [reason, setReason] = useState("");
@@ -40,20 +43,23 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
   const hosted = !!prompt.hosted;
 
   async function send(answer: Answer, said: string) {
-    setBusy(true);
+    if (busy) return;
+    setSending(true);
     try {
-      const { state } = await answerAgentPrompt(prompt.id, answer);
+      const { state } = await answerAgentPrompt(prompt.id, answer, remote);
       setDone(true);
       if (!quiet) toast.success(said, { description: state === "delivered" ? `${client} has it.` : `${client} takes it within a moment.` });
       onAnswered?.();
     } catch (e) {
       toast.error("Not answered", { description: e instanceof Error ? e.message : String(e) });
     } finally {
-      setBusy(false);
+      setSending(false);
     }
   }
 
-  if (done) return <p className={cn("text-xs text-muted-foreground", className)} data-testid="prompt-answered">Answered; waiting for {client} to go on.</p>;
+  if (done || prompt.answered) return <p className={cn("text-xs text-muted-foreground", className)} data-testid="prompt-answered">
+    Answered{prompt.answered_from && ` from ${prompt.answered_from}`} · waiting for {client} to go on.
+  </p>;
 
   const deny = denying ? (
     <form className="flex gap-2" onSubmit={(e) => {
@@ -88,6 +94,7 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
                 const on = chosen[i].includes(o);
                 return (
                   <Button key={o} type="button" size="xs" variant={on ? "default" : "outline"} aria-pressed={on} title={option.description || undefined}
+                    disabled={!!refusal}
                     onClick={() => {
                       setChosen((all) => all.map((picked, q) => q !== i ? picked
                         : question.multi ? (on ? picked.filter((x) => x !== o) : [...picked, o]) : (on ? [] : [o])));
@@ -113,7 +120,7 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
           {hosted ? (
             <>
               <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void send({ decision: "skip" }, "Skipped")}>Skip</Button>
-              <span className="text-[11px] text-muted-foreground">Skip leaves them unanswered; {client} goes on without them.</span>
+              {!refusal && <span className="text-[11px] text-muted-foreground">Skip leaves them unanswered; {client} goes on without them.</span>}
             </>
           ) : (
             <>
@@ -122,6 +129,7 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
             </>
           )}
         </div>
+        {refusal && <p className="text-xs text-muted-foreground">{refusal}</p>}
         {deny}
       </form>
     );
@@ -163,6 +171,7 @@ export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
               onClick={() => void send({ decision: "deny" }, "Rejected")}><X aria-hidden /> {reject.name}</Button>
           )}
         </div>
+        {refusal && <p className="text-xs text-muted-foreground">{refusal}</p>}
         {always && entries.length === 0 && (
           <p className="text-[11px] text-muted-foreground">
             Always allow is unavailable because the exact Cursor allowlist entries could not be shown.

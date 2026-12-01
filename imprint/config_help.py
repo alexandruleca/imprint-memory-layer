@@ -423,8 +423,36 @@ HELP: dict[str, dict[str, str]] = {
         "example": "1: to look at the very first failure before anything else runs.",
     },
     "dispatch.unlanded_limit": {
-        "help": "How many Done Tasks of one project may wait to land on its base before Work starts no new Ready Task in that project. Reviews, Deploy, Shepherd, landing rework (a Task sent back after Done) and other projects keep running. The Board's strip and Needs you say when Work is paused. 5 by default; 0 never pauses Work.",
+        "help": "How many Done Tasks of one project may wait to land on its base before Work starts no new Ready Task in that project. Review, Land, landing rework (a Task sent back after Done) and other projects keep running. The Board's strip and Needs you say when Work is paused. 5 by default; 0 never pauses Work.",
         "example": "3: to pause new work in a project sooner when reviewed Tasks pile up off its base.",
+    },
+    "dispatch.mend.pass_over_minutes": {
+        "help": "How long the Dispatcher may pass over one Task for the same reason before that is a symptom on the Board's strip, in imprint tasks dispatch status, and in Needs you's Symptoms group, whether or not Mend is on. 30 minutes by default; 0 turns the check off.",
+        "example": "15: to hear sooner when a Task is stuck behind the same pass-over reason.",
+    },
+    "dispatch.mend.failures_in_a_row": {
+        "help": "How many Dispatched sessions may fail in a row on this device before that streak is a symptom, short of the failure limit that switches roles off. 2 by default; 0 turns the check off.",
+        "example": "1: to see the first failure as a symptom at once.",
+    },
+    "dispatch.mend.switch_off": {
+        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom, until a role is switched on again. Only a switch-off the Dispatcher recorded counts, never roles you switched off yourself. On by default.",
+        "example": "false: when the existing Needs you Dispatcher row is enough and you want no Symptoms entry for it.",
+    },
+    "dispatch.mend.not_landed_hours": {
+        "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Waiting to land still lists every not-landed Done Task. 2 hours by default; 0 turns the check off.",
+        "example": "6: to treat a shorter wait as ordinary Landing work.",
+    },
+    "dispatch.mend.deploy_conflicts": {
+        "help": "How many times Land may meet conflicts on one Done Task within dispatch.mend.deploy_conflict_hours before that is a symptom: each landing session Land starts that begins with Git stopped on conflicts counts once, on this device or a paired one. 2 by default; 0 turns the check off.",
+        "example": "3: to wait for a third conflict before calling it a symptom.",
+    },
+    "dispatch.mend.deploy_conflict_hours": {
+        "help": "The window, in hours, over which deploy conflicts on one Task are counted for a symptom. 24 by default; 0 turns the check off.",
+        "example": "12: to count only conflicts from the last half day.",
+    },
+    "dispatch.mend.ci_failed": {
+        "help": "Whether the latest finished CI run on a project's base that failed is a symptom when gh is available. The answer is cached for a few minutes so a Dispatcher pass stays cheap. On by default.",
+        "example": "false: when this device has no GitHub access or you do not want CI red as a symptom.",
     },
     "dispatch.setup_projects": {
         "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Imprint never deletes a clone. On by default.",
@@ -447,11 +475,11 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/home/me/.local/bin/cursor-agent: when Cursor CLI is installed outside PATH.",
     },
     "dispatch.default_client": {
-        "help": "Empty by default: Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead. A Task assigned to a client always goes to that client, or waits when it is not available here.",
+        "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with imprint tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",
         "example": "codex: to have Codex work every unassigned Task, and the other clients review it.",
     },
     "dispatch.deploy_branches": {
-        "help": "Deploy, a role of the Dispatcher you tick per device, merges each Task a Dispatched review passed into the branch its work started from and pushes it (ADR 0239). It never pushes to the remote's default branch, usually main, unless that branch is listed here. Empty by default: deploy pushes to working branches such as dev only.",
+        "help": "Land pushes to the remote’s default branch (usually main) only if it is listed here. The list is empty by default. A device migrated from Shepherd alone lands only approved pull requests into non-default branches, regardless of this list.",
         "example": "main: when Tasks are worked from main and a passed review should reach it by itself.",
     },
     "dispatch.excluded_clients": {

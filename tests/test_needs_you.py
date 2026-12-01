@@ -142,11 +142,15 @@ class ReasonTests(NeedsYouCase):
             tasks.assign(task, add=['user'], actor=SYSTEM)
         tasks.move(self.task, 'done')
         tasks.move(other, 'cancelled')
-        self.assertEqual(self.rows(), [])
+        # Comments and assignments of Done/Cancelled do not wait (ADR 0265). A Done
+        # Task may still wait under Waiting to land until its work lands (ADR 0288).
+        self.assertEqual([r for r in self.rows() if r['kind'] != 'landing'], [])
+        self.assertEqual([r['task'] for r in self.rows('landing')], [self.task])
         self.assertEqual(tasks.user_inbox(mark=False), [])
         self.assertEqual(self.api.get('/api/tasks/inbox').json()['comments'], [])  # the toasts and the drawer
         tasks.move(other, 'ready')  # reopened: what was written to the person waits again
-        self.assertEqual({r['kind'] for r in self.rows()}, {'comment', 'assigned'})
+        self.assertEqual({r['kind'] for r in self.rows() if r['kind'] != 'landing'},
+                         {'comment', 'assigned'})
 
     def test_every_unread_comment_waits_not_only_the_newest(self):
         agent = tasks.agent('conversation:worker', name='anvil', client='codex')
@@ -274,6 +278,7 @@ class QuestionTests(NeedsYouCase):
                            category=category, actor=agent)
 
     def test_a_question_is_a_row_with_its_options_and_recommendation(self):
+        store.set_roles('default', {'work'})  # this device would assume it
         self.ask()
         [row] = self.rows('question')
         self.assertEqual(row['task'], self.task)
@@ -282,6 +287,39 @@ class QuestionTests(NeedsYouCase):
         self.assertEqual((question['options'], question['recommendation'], question['category'], question['assumed']),
                          (['2025', '2026'], 1, 'decision', None))
         self.assertGreater(question['until'], time.time())
+
+    def test_a_decision_has_a_deadline_only_while_a_device_with_work_on_would_assume_it(self):
+        # Only a Dispatcher with the Work role assumes a recommendation (ADR 0256):
+        # Review or Land, or no Dispatcher at all, leaves a plain decision to the person.
+        self.ask()
+        store.set_roles('default', {'review', 'land'})
+        tasks.announce_dispatching('device-b', 'Bedrock', True, workspace='default', roles=['review'])
+        [row] = self.rows('question')
+        self.assertIsNone(row['question']['until'])
+        tasks.announce_dispatching('device-b', 'Bedrock', True, workspace='default', roles=['work'])
+        [row] = self.rows('question')
+        self.assertAlmostEqual(row['question']['until'], row['since'] + 12 * 3600, delta=1)
+        tasks.announce_dispatching('device-b', 'Bedrock', False, workspace='default', roles=[])
+        store.set_roles('default', {'work'})
+        [row] = self.rows('question')
+        self.assertIsNotNone(row['question']['until'])
+
+    def test_land_alone_promises_a_deadline_only_for_a_landing_question(self):
+        # Land assumes only a landing session's Questions; Work assumes every decision's.
+        self.ask()
+        other = tasks.create('Land the tax table', project='shop', acceptance=['ok'], status='ready')['id']
+        tasks.move(other, 'done')
+        lander = tasks.agent('conversation:lander', name='lander', client='claude-code')
+        tasks.claim(other, actor=lander, landing=True)
+        tasks.block(other, 'Keep both tables?', options=['Keep', 'Drop'], recommendation='Keep',
+                    category='decision', actor=lander)
+        store.set_roles('default', {'land'})
+        rows = {r['task']: r['question'] for r in self.rows('question')}
+        self.assertIsNone(rows[self.task]['until'])
+        self.assertIsNotNone(rows[other]['until'])
+        store.set_roles('default', set())
+        rows = {r['task']: r['question'] for r in self.rows('question')}
+        self.assertIsNone(rows[other]['until'])
 
     def test_a_question_the_person_asked_says_so(self):
         tasks.block(self.task, 'Which?', options=['a', 'b'], recommendation='a', category='decision')

@@ -202,6 +202,408 @@ test('Live says when nothing runs and fits a phone in the dark', async ({ page }
   await expect(page.getByText('No agents are running on this device.')).toBeVisible();
 });
 
+// Linked devices (ADR 0251, T-gcx0k): an online device's agents under its name, with the same cards and rows;
+// an offline or not yet reported one keeps the Board-derived line, which the server already left out of what it shows.
+const remoteTask = { id: 'T-cccc3', title: 'Upload retries', status: 'in_progress', role: 'working', stalling: false,
+  next: 'Retry on 503', checkpoint_at: now - 300 };
+
+function remoteAgents() {
+  return [
+    agent({ id: 'r1', name: 'anvil', client: 'codex', model: 'gpt-6.2-sol', directory: '/home/hunter/code/shop', task: remoteTask,
+      dispatched: { run: 'run7', role: 'work' } }),
+    agent({ id: 'r2', name: 'tinker', directory: '/home/hunter/code/shop', state: 'needs_answer', prompts: [permission],
+      question: 'Bash: Run the tests', since: now - 20, tokens: null,
+      activity: { kind: 'testing', label: 'Asks your permission', detail: '', since: now - 20, long: false, rule: 'permission',
+        question: 'Bash: Run the tests', options: [], hint: 'Answer it here or in its terminal', prompt: permission } }),
+  ];
+}
+
+function device(over: Record<string, unknown> = {}) {
+  return { fingerprint: 'bbbbbbbb', name: 'bedrock', online: true, since: now - 3600, seen_at: now - 1, report_at: now - 2,
+    agents: remoteAgents(), counts: { needs_answer: 1, waiting: 0, working: 1, idle: 0 }, truncated: 0, error: null, ...over };
+}
+
+function linked(devices = [device(), device({ fingerprint: 'cccccccc', name: 'anvil-box', report_at: null, agents: [] }),
+  device({ fingerprint: 'dddddddd', name: 'attic', online: false, report_at: null, agents: [], seen_at: now - 900, error: 'The link closed' })]) {
+  // The holder of T-cccc3 shows as bedrock's agent, so the server listed only anvil-box's, still to report.
+  const others = [{ name: 'quill', client: 'codex', device: 'cccccccc', task: 'T-dddd4', title: 'Dark mode', project: 'site',
+    status: 'in_progress', next: null, progress_at: now - 600, stalling: false }];
+  return { ...report(agents(), others), devices };
+}
+
+test("Live shows a linked device's agents under its name, counted and filtered with this device's (ADR 0251)", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, linked());
+  await page.goto('/agents/#live');
+  const strip = page.getByRole('group', { name: 'Agents right now' });
+  await expect(strip).toContainText('1 need your answer');
+  await expect(strip).toContainText('2 working');
+  await expect(strip).toContainText('1 waiting for you');
+  await expect(strip).toContainText('3 on other devices');  // bedrock's two agents and anvil-box's holder
+  const bedrock = page.getByRole('region', { name: 'On bedrock, 2 agents' });
+  await expect(bedrock.getByRole('heading', { name: /On bedrock/ })).toBeVisible();
+  const shop = bedrock.getByRole('region', { name: 'shop on bedrock, 2 agents' });
+  await expect(shop.locator('li[data-agent]').first()).toHaveAttribute('data-agent', 'r2');  // needs your answer first
+  await expect(shop.locator('li[data-agent="r1"]')).toContainText('Working on');
+  await expect(shop.locator('li[data-agent="r1"]')).toContainText('Upload retries');
+  await expect(page.getByRole('region', { name: 'shop, 2 agents' }).locator('li[data-agent]')).toHaveCount(2);  // this device's own
+  // Not reported yet and offline: no section, the Board-derived line, under the device's name.
+  await expect(page.getByRole('region', { name: /^On anvil-box/ })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: /^On attic/ })).toHaveCount(0);
+  const others = page.getByRole('region', { name: 'On other devices' });
+  await expect(others).toContainText('Dark mode');
+  await expect(others).toContainText('Codex · anvil-box');
+  await expect(others.getByRole('list', { name: 'Linked devices offline' })).toContainText('attic is offline (last heard 15 min ago)');
+
+  await strip.getByRole('button', { name: '1 need your answer' }).click();
+  await expect(page.locator('li[data-agent]')).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'On bedrock, 1 agent' }).locator('li[data-agent="r2"]')).toBeVisible();
+  await expect(others).toHaveCount(0);
+  await strip.getByRole('button', { name: '2 working' }).click();
+  await expect(page.locator('li[data-agent]')).toHaveCount(2);
+  await expect(page.locator('li[data-agent="w1"]')).toBeVisible();
+  await expect(page.locator('li[data-agent="r1"]')).toBeVisible();
+  await strip.getByRole('button', { name: '3 on other devices' }).click();
+  await expect(page.locator('li[data-agent]')).toHaveCount(2);  // bedrock's, not this device's
+  await expect(bedrock.locator('li[data-agent]')).toHaveCount(2);
+  await expect(others).toContainText('Dark mode');
+  await strip.getByRole('button', { name: 'Show every agent' }).click();
+
+  // List: the same rows as this device's, under the device.
+  await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' }).click();
+  const row = bedrock.locator('li[data-agent="r1"]');
+  await expect(row).toContainText('Testing');
+  await expect(row).toContainText('T-cccc3');
+  await expect(row.getByRole('button', { name: 'Message' })).toBeDisabled();
+  await expect(row.getByRole('button', { name: 'Stop' })).toBeDisabled();
+  await expect(bedrock.locator('li[data-agent="r2"]')).toContainText("bedrock doesn't let this device answer its agents in this workspace");
+  await expect(page.getByText('linked devices send what they share over their end-to-end encrypted link')).toBeVisible();
+});
+
+test("a linked device's agent is not messaged, stopped or answered from here, says why, and opens its Task", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockLive(page, linked());
+  const answered = await mockAnswers(page);
+  await page.goto('/agents/#live');
+  const working = page.locator('li[data-agent="r1"]');
+  for (const name of ['Message', 'Stop']) {
+    const button = working.getByRole('button', { name, exact: true });
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAttribute("title", "bedrock doesn't let this device answer its agents in this workspace");
+    await button.click({ force: true });
+  }
+  await expect(working.getByLabel('Message to anvil')).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  // Its prompt shows what it asks and where to answer, with no way to answer here.
+  const asking = page.locator('li[data-agent="r2"]');
+  await expect(asking).toContainText('Bash: Run the tests');
+  await expect(asking.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
+  await expect(asking.getByRole('button', { name: 'Deny' })).toHaveCount(0);
+  const answer = asking.getByRole('button', { name: 'Answer' });
+  await expect(answer).toBeDisabled();
+  await expect(asking).toContainText("bedrock doesn't let this device answer its agents in this workspace");
+  await expect(asking.getByRole('button', { name: 'More for tinker' })).toHaveCount(0);  // no Task, and no History here
+  // Its Task opens, since the Board syncs; History is this device's only.
+  await working.getByRole('button', { name: 'More for anvil' }).click();
+  await expect(page.getByRole('menuitem', { name: 'History' })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'Open Task' }).click();
+  await expect(page).toHaveURL(/\?task=T-cccc3#board$/);
+  expect(asked.filter(a => a.method === 'POST')).toEqual([]);
+  expect(answered).toEqual([]);
+});
+
+test("the viewer can act in the permitted workspace and an open panel follows revocation", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, linked());
+  await page.unroute('**/api/agents/live');
+  let grants = ['default'];
+  await page.route('**/api/agents/live', route => route.fulfill({ json: linked([device({
+    answer_workspaces: grants,
+    agents: [...remoteAgents(), agent({ id: 'outside', workspace: 'private' })],
+  })]) }));
+  await page.route('**/api/agents/remote/bbbbbbbb/*/conversation**', route => route.fulfill({ json: {
+    client: 'claude', entries: [], start: 0, next: 0, size: 0, more_before: false, messages: [], transcript: true,
+  } }));
+  const actions: { path: string; body: unknown }[] = [];
+  await page.route('**/api/agents/remote/bbbbbbbb/*/actions/*', route => {
+    const path = new URL(route.request().url()).pathname;
+    const body = route.request().postDataJSON();
+    actions.push({ path, body });
+    return route.fulfill({ json: path.endsWith('/answer') ? { state: 'delivered' } : path.endsWith('/stop') ? { stopped: true }
+      : { message: { id: 'new', text: body.text, sent_at: now, state: 'waiting' } } });
+  });
+  await page.goto('/agents/#live');
+  const working = page.locator('li[data-agent="r1"]');
+  const asking = page.locator('li[data-agent="r2"]');
+  const outside = page.locator('li[data-agent="outside"]');
+  await expect(outside.getByRole('button', { name: 'Message' })).toBeDisabled();
+  await working.getByRole('button', { name: 'Message' }).click();
+  await working.getByLabel('Message to anvil').fill('Use the backup bucket');
+  await working.getByRole('button', { name: 'Send' }).click();
+  await expect(working.getByLabel('Message to anvil')).toHaveCount(0);
+  await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' }).click();
+  await expect(asking.getByRole('button', { name: 'Allow', exact: true })).toBeEnabled();
+  await asking.getByRole('button', { name: 'Conversation' }).click();
+  const promptPanel = page.getByRole('dialog', { name: 'tinker' });
+  await promptPanel.getByRole('button', { name: 'Allow', exact: true }).click();
+  await expect(promptPanel.getByTestId('prompt-answered')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await working.getByRole('button', { name: 'Conversation' }).click();
+  const panel = page.getByRole('dialog', { name: 'anvil' });
+  await panel.getByLabel('Message to anvil').fill('Continue on the staging bucket');
+  await panel.getByRole('button', { name: 'Send' }).click();
+  await panel.getByRole('button', { name: 'Stop' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Stop' }).click();
+  await expect.poll(() => actions.length).toBe(4);
+  expect(actions).toEqual([
+    { path: '/api/agents/remote/bbbbbbbb/r1/actions/message', body: { text: 'Use the backup bucket' } },
+    { path: '/api/agents/remote/bbbbbbbb/r2/actions/answer', body: { prompt: permission.id, answer: { decision: 'allow' } } },
+    { path: '/api/agents/remote/bbbbbbbb/r1/actions/message', body: { text: 'Continue on the staging bucket' } },
+    { path: '/api/agents/remote/bbbbbbbb/r1/actions/stop', body: { run: 'run7' } },
+  ]);
+  grants = [];
+  await expect(panel.getByLabel('Message to anvil')).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Stop' })).toBeDisabled();
+});
+
+test("Devices and Agents edit the same local grant", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, linked());
+  const peer = {
+    id: 'pair1', peer: { hostname: 'bedrock', fingerprint: 'bbbbbbbb', os: 'linux', user: 'user' },
+    workspace: 'default', remote_workspace: 'default', relay: 'wss://relay.example', direction: 'both',
+    enabled: true, state: 'active', created_at: now, last_seen: now, last_sync: null, last_error: '',
+    lets_peer_answer: false,
+  };
+  await page.route('**/api/sync/peers', route => route.fulfill({ json: { peers: [peer] } }));
+  await page.route('**/api/sync/peers/pair1', route => {
+    const body = route.request().postDataJSON();
+    expect(body.action).toBe('lets_peer_answer');
+    peer.lets_peer_answer = body.enabled;
+    return route.fulfill({ json: { peers: [peer] } });
+  });
+  await page.goto('/sync/');
+  const grant = page.getByRole('switch', { name: 'Let bedrock answer my agents' });
+  await expect(grant).not.toBeChecked();
+  await grant.click();
+  await expect(grant).toBeChecked();
+  await page.goto('/agents/#live');
+  await expect(grant).toBeChecked();
+  await grant.click();
+  await expect(grant).not.toBeChecked();
+  expect(peer.lets_peer_answer).toBe(false);
+});
+
+// A remote agent's conversation (ADR 0251, T-z5222): same panel, trail from its device over the link;
+// polls while open, keeps what was loaded when the device goes offline, message box disabled until Task 4.
+async function mockRemoteConversation(page: Page) {
+  const polls: string[] = [];
+  const entries = [
+    { kind: 'prompt', id: '0:p', at: now - 300, text: 'Retry the upload' },
+    { kind: 'reply', id: '100:0', at: now - 290, text: 'Checking the **queue** first.' },
+  ];
+  // Its device keeps more messages than one frame holds: the newest come, with how many older ones did not.
+  const messages = [{ id: 'm9', text: 'Use the EU bucket', sent_at: now - 200, state: 'delivered', via: 'tool',
+    delivered_at: now - 190, note: null, task: null }];
+  await page.route(/\/api\/agents\/remote\/bbbbbbbb\/r1\/conversation/, route => {
+    const url = new URL(route.request().url());
+    polls.push(url.searchParams.get('after') ?? 'first');
+    if (polls.length >= 3) {
+      return route.fulfill({ status: 503, json: { error: 'bedrock is offline', offline: true } });
+    }
+    const after = url.searchParams.get('after');
+    if (after === null) {
+      return route.fulfill({ json: { client: 'codex', entries, start: 0, next: 200, size: 200, more_before: false,
+        messages, messages_left_out: 7, transcript: true } });
+    }
+    const fresh = polls.filter((p) => p !== 'first').length === 1
+      ? [{ kind: 'reply', id: '200:0', at: now - 5, text: 'Queue is clear.' }] : [];
+    return route.fulfill({ json: { client: 'codex', entries: fresh, start: Number(after), next: 300, size: 300,
+      more_before: false, messages, messages_left_out: 7, transcript: true } });
+  });
+  return polls;
+}
+
+test("a linked device's Conversation opens its trail over the link, keeps it when offline, and leaves messaging disabled (ADR 0251)", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  let data = linked();
+  await mockLive(page, data);
+  await page.unroute('**/api/agents/live');  // what each poll reads, changed below
+  await page.route('**/api/agents/live', route => route.fulfill({ json: data }));
+  const polls = await mockRemoteConversation(page);
+  await page.goto('/agents/#live');
+  await page.locator('li[data-agent="r1"]').getByRole('button', { name: 'Conversation' }).click();
+  const panel = page.getByRole('dialog', { name: 'anvil' });
+  const trail = panel.getByRole('log', { name: 'Conversation with anvil' });
+  await expect(trail.getByRole('article', { name: 'Prompt' })).toContainText('Retry the upload');
+  await expect(trail.getByRole('article', { name: 'Reply' }).first()).toContainText('Checking the queue first.');
+  await expect(panel.getByText(/Read from its transcript on bedrock/)).toBeVisible();
+  await expect(trail.getByText('Queue is clear.')).toBeVisible();
+  await expect(trail.getByRole('article', { name: 'Your message' })).toContainText('Use the EU bucket');
+  await expect(trail.getByText(/Your 7 oldest messages to it are not shown: too much to send over the live link\. bedrock shows them all\./))
+    .toBeVisible();
+  await expect(panel.getByLabel('Message to anvil')).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+  await expect(panel.getByText("bedrock doesn't let this device answer its agents in this workspace")).toBeVisible();
+  // bedrock goes offline for Live too: the panel stays, says so and keeps what was loaded, past Live's next polls.
+  data = linked([device({ online: false, report_at: null, agents: [] })]);
+  await expect(page.locator('li[data-agent="r1"]')).toHaveCount(0);
+  await expect(panel.getByText('bedrock is offline. What was already loaded stays.', { exact: true })).toBeVisible();
+  await page.waitForTimeout(3500);
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText('bedrock is offline. What was already loaded stays.', { exact: true })).toBeVisible();
+  await expect(trail.getByText('Checking the queue first.')).toBeVisible();
+  await expect(trail.getByText('Queue is clear.')).toBeVisible();
+  // Closing the panel stops further polls.
+  const beforeClose = polls.length;
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await page.waitForTimeout(3000);
+  expect(polls.length).toBe(beforeClose);
+});
+
+test("a linked device's hosted Cursor Conversation opens the peer trail, not this device's hosted panel (ADR 0251)", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const hosted = agent({
+    id: 'h9', name: 'forge', client: 'cursor-hosted', hosted: true, title: 'Land the retry',
+    directory: '/home/hunter/code/shop', project: 'shop', workspace: 'default',
+    activity: { kind: 'thinking', label: 'Working', detail: '', since: now - 20, long: false },
+  });
+  let data = linked([device({ agents: [hosted], counts: { needs_answer: 0, waiting: 0, working: 1, idle: 0 } })]);
+  await mockLive(page, data);
+  await page.unroute('**/api/agents/live');
+  await page.route('**/api/agents/live', route => route.fulfill({ json: data }));
+  const remotePolls: string[] = [];
+  const localHosted: string[] = [];
+  await page.route(/\/api\/agents\/remote\/bbbbbbbb\/h9\/conversation/, route => {
+    const url = new URL(route.request().url());
+    remotePolls.push(url.searchParams.get('after') ?? 'first');
+    if (remotePolls.length >= 3) {
+      return route.fulfill({ status: 503, json: { error: 'bedrock is offline', offline: true } });
+    }
+    const after = url.searchParams.get('after');
+    if (after === null) {
+      // Split by version: r2, rewritten after r3 began, comes on the next poll; r3 is being written.
+      return route.fulfill({ json: { client: 'cursor', entries: [
+        { kind: 'prompt', id: 'p1', n: 1, v: 1, at: now - 40, text: 'Open the hosted trail' },
+        { kind: 'reply', id: 'r3', n: 3, v: 3, at: now - 5, text: 'Still', open: true },
+      ], start: 0, next: 3, size: 3, more_before: false, messages: [], transcript: true } });
+    }
+    // What changed since: r2 in its place, and r3 rewritten in place with its whole text.
+    return route.fulfill({ json: { client: 'cursor', entries: [
+      { kind: 'reply', id: 'r2', n: 2, v: 4, at: now - 30, text: 'Reading the **record** on bedrock.' },
+      { kind: 'reply', id: 'r3', n: 3, v: 5, at: now - 5, text: 'Still writing. Done.' },
+    ], start: Number(after), next: 5, size: 5, more_before: false, messages: [], transcript: true } });
+  });
+  await page.route(/\/api\/agents\/hosted\//, route => {
+    localHosted.push(route.request().url());
+    return route.fulfill({ status: 404, json: { error: 'No such hosted session on this device' } });
+  });
+  await page.goto('/agents/#live');
+  await page.locator('li[data-agent="h9"]').getByRole('button', { name: 'Conversation' }).click();
+  const panel = page.getByRole('dialog', { name: 'forge' });
+  const trail = panel.getByRole('log', { name: 'Conversation with forge' });
+  await expect(trail.getByRole('article', { name: 'Prompt' })).toContainText('Open the hosted trail');
+  const replies = trail.getByRole('article', { name: 'Reply' });
+  await expect(replies).toHaveCount(2);
+  await expect(replies.nth(0)).toContainText('Reading the record on bedrock.');
+  await expect(replies.nth(1)).toContainText('Still writing. Done.');
+  await expect(trail.getByText('writing', { exact: true })).toHaveCount(0);
+  await expect(panel.getByLabel('Message to forge')).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+  expect(localHosted).toEqual([]);
+  expect(remotePolls.length).toBeGreaterThanOrEqual(2);
+  // Offline keeps the panel and what it loaded; the local hosted endpoint stays unused.
+  data = linked([device({ online: false, report_at: null, agents: [] })]);
+  await expect(page.locator('li[data-agent="h9"]')).toHaveCount(0);
+  await expect(panel.getByText('bedrock is offline. What was already loaded stays.', { exact: true })).toBeVisible();
+  await page.waitForTimeout(3500);
+  await expect(panel).toBeVisible();
+  await expect(trail.getByText('Reading the record on bedrock.')).toBeVisible();
+  expect(localHosted).toEqual([]);
+});
+
+test("paired Live shows hosted prompt details before the host grants permission to answer", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const approval = { ...permission, id: 'hosted-approval', hosted: 'h9', client: 'cursor', expires_at: null,
+    preview: 'Read fixture.txt', options: [{ kind: 'allow_once', name: 'Allow once' }] };
+  const question = { ...approval, id: 'hosted-question', kind: 'question', description: 'Setup',
+    questions: [{ question: 'Which colour?', multi: false, options: [{ label: 'Green' }, { label: 'Blue' }] }] };
+  const hosted = agent({
+    id: 'h9', name: 'forge', client: 'cursor-hosted', hosted: true, workspace: 'default', state: 'needs_answer',
+    prompts: [approval, question],
+    activity: { kind: 'thinking', label: 'Asks your permission', detail: '', since: now - 20, long: false,
+      question: 'Read fixture.txt', prompt: approval },
+  });
+  let grants: string[] = [];
+  await mockLive(page);
+  await page.unroute('**/api/agents/live');
+  await page.route('**/api/agents/live', route => route.fulfill({ json: linked([device({
+    answer_workspaces: grants, agents: [hosted],
+  })]) }));
+  await page.route('**/api/agents/remote/bbbbbbbb/h9/conversation**', route => route.fulfill({ json: {
+    client: 'cursor', entries: [], start: 0, next: 0, size: 0, more_before: false, messages: [], transcript: true,
+  } }));
+  const answers: unknown[] = [];
+  await page.route('**/api/agents/remote/bbbbbbbb/h9/actions/answer', route => {
+    answers.push(route.request().postDataJSON());
+    return route.fulfill({ json: { state: 'delivered' } });
+  });
+
+  await page.goto('/agents/#live');
+  const card = page.locator('li[data-agent="h9"]');
+  await expect(card.getByTestId('prompt-answer').getByText('Read fixture.txt', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Allow once' })).toBeDisabled();
+  await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' }).click();
+  await expect(card.getByRole('button', { name: 'Allow once' })).toBeDisabled();
+  await card.getByRole('button', { name: 'Conversation' }).click();
+  const panel = page.getByRole('dialog', { name: 'forge' });
+  await expect(panel).toContainText("Imprint's session record on bedrock");
+  await expect(panel.getByText('Which colour?', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Green' })).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Skip' })).toBeDisabled();
+  expect(answers).toEqual([]);
+
+  grants = ['default'];
+  await panel.getByRole('button', { name: 'Allow once' }).click();
+  await panel.getByRole('button', { name: 'Green' }).click();
+  await panel.getByRole('button', { name: 'Answer', exact: true }).click();
+  await expect(panel.getByTestId('prompt-answered')).toHaveCount(2);
+  expect(answers).toEqual([
+    { prompt: approval.id, answer: { decision: 'allow' } },
+    { prompt: question.id, answer: { decision: 'answer', answers: [{ options: [0] }] } },
+  ]);
+});
+
+test("a linked device's agents fit a phone, and one that goes offline leaves for the Board's line", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await base(page, { mode: 'simple', tutorials: false });
+  let data = linked();
+  await mockLive(page, data);
+  await page.unroute('**/api/agents/live');  // what each poll reads, changed below
+  await page.route('**/api/agents/live', route => route.fulfill({ json: data }));
+  await page.goto('/agents/#live');
+  const bedrock = page.getByRole('region', { name: 'On bedrock, 2 agents' });
+  await expect(bedrock.locator('li[data-agent="r1"]')).toBeVisible();
+  await expect(bedrock.locator('li[data-agent="r1"]').getByRole('button', { name: 'Message' })).toBeDisabled();
+  for (const layout of ['Cards', 'List']) {
+    await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: layout }).click();
+    await expect(bedrock.locator('li[data-agent="r2"]')).toContainText("bedrock doesn't let this device answer its agents in this workspace");
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, layout).toBeLessThanOrEqual(1);
+  }
+  // bedrock goes offline: its section leaves within a poll, and its holder is back on the Board-derived line.
+  const holder = { name: 'anvil', client: 'codex', device: 'bbbbbbbb', task: 'T-cccc3', title: 'Upload retries', project: 'shop',
+    status: 'in_progress', next: 'Retry on 503', progress_at: now - 300, stalling: false };
+  data = { ...linked([device({ online: false, report_at: null, agents: [] })]), others: [holder] };
+  await expect(bedrock).toHaveCount(0);
+  const others = page.getByRole('region', { name: 'On other devices' });
+  await expect(others).toContainText('Upload retries');
+  await expect(others).toContainText('Codex · bedrock');
+  await expect(others).toContainText('bedrock is offline');
+  await expect(page.locator('li[data-agent="r1"]')).toHaveCount(0);
+});
+
 test("a card shows the person's last messages and how far each got (ADR 0245)", async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const list: { state: unknown; [key: string]: unknown }[] = agents();

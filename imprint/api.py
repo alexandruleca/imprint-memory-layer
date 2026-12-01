@@ -1503,9 +1503,14 @@ def api_agents(limit: int = 50, before: str | None = None, client: str | None = 
 def api_agents_live():
     """This device's running agents and what each is doing, paired devices'
     Board holders, counts and today's tokens (ADR 0233). Read from session
-    records, the Board, the Dispatcher and the clients' transcripts; no model."""
-    from . import agents_live
-    return agents_live.live()
+    records, the Board, the Dispatcher and the clients' transcripts; no model.
+    ``devices``: each linked device's agents as its last push carried them
+    (ADR 0251). Only the Agents page asks for this, so each request asks the
+    linked devices to push for the next WATCH_LEASE seconds: they stop within
+    seconds of the page closing."""
+    from . import agents_live, live_link
+    live_link.want(live_link.WATCH_LEASE)
+    return agents_live.with_devices(agents_live.live())
 
 
 @app.post("/api/agents/{session_id}/messages")
@@ -1546,24 +1551,62 @@ def api_agent_conversation(session_id: str, after: int | None = None, before: in
     person's messages to it and their states. A Cursor transcript records
     no tool results, where its messages would show, so none is marked seen
     (ADR 0276)."""
-    from . import agent_conversation, agent_messages, agents_live
-    found = agents_live.transcript_for(session_id)
-    board_session = agent_messages.board_session_of(session_id, running=False)
-    sent = agent_messages.messages(board_session) if board_session else []
-    if found is None:
-        return {"client": None, "entries": [], "start": 0, "next": 0, "size": 0, "more_before": False,
-                "messages": sent, "transcript": False}
-    path, client = found
+    from . import agents_live
     try:
-        part = agent_conversation.read(path, client, after=after, before=before)
+        return agents_live.conversation(session_id, after=after, before=before)
     except OSError as error:
         return JSONResponse({"error": f"Its transcript could not be read: {error}"}, status_code=409)
-    raw = part.pop("raw")
-    shown = agent_conversation.seen(raw, sent) if client != "cursor" else []
-    if shown:
-        agent_messages.mark_seen(shown)
-        sent = agent_messages.messages(board_session)
-    return {**part, "client": client, "messages": sent, "transcript": True}
+
+
+@app.get("/api/agents/remote/{fingerprint}/{session_id}/conversation")
+def api_remote_agent_conversation(fingerprint: str, session_id: str,
+                                  after: int | None = None, before: int | None = None):
+    """A linked device's agent's conversation through the live link (ADR 0251):
+    the agent's own device reads and redacts it as its own panel does. The panel
+    polls while open; an offline device is 503 with ``offline: true`` so what
+    was already loaded stays. An agent that device does not share, or an
+    unknown one, is refused."""
+    from . import live_link
+    peer = next((p for p in live_link.peers() if p.get("fingerprint") == fingerprint), None)
+    if peer is None or not peer.get("online"):
+        name = (peer or {}).get("name") or "That device"
+        return JSONResponse({"error": f"{name} is offline", "offline": True}, status_code=503)
+    body: dict = {"agent": session_id}
+    if after is not None:
+        body["after"] = after
+    if before is not None:
+        body["before"] = before
+    try:
+        return live_link.call(fingerprint, "trail", body)
+    except live_link.Refused as error:  # that device answered: its reason, never "offline"
+        text = str(error)
+        return JSONResponse({"error": text}, status_code=404 if "not shared" in text.lower() else 502)
+    except live_link.LinkError as error:
+        text = str(error)
+        lowered = text.lower()
+        if "offline" in lowered or "closed" in lowered or "no live link" in lowered:
+            return JSONResponse({"error": text, "offline": True}, status_code=503)
+        return JSONResponse({"error": text}, status_code=502)
+
+
+@app.post("/api/agents/remote/{fingerprint}/{session_id}/actions/{action}")
+async def api_remote_agent_action(fingerprint: str, session_id: str, action: str, request: Request):
+    """Forward an action. Only the agent's device can authorize it (ADR 0252)."""
+    from . import live_link
+    if action not in {"answer", "message", "stop"}:
+        return JSONResponse({"error": "Unknown agent action"}, status_code=404)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "JSON object body required"}, status_code=400)
+    try:
+        return await live_link.request(fingerprint, action, {**body, "agent": session_id})
+    except live_link.Refused as error:
+        return JSONResponse({"error": str(error)}, status_code=409)
+    except live_link.LinkError as error:
+        return JSONResponse({"error": str(error)}, status_code=503)
 
 
 @app.get("/api/agents/prompts")
@@ -2208,7 +2251,7 @@ async def api_sync_peers():
 
 @app.post('/api/sync/peers/{pair_id}')
 async def api_sync_peer_control(pair_id: str, request: Request):
-    from .sync_pairs import forget, remove, set_enabled, pairs
+    from .sync_pairs import forget, remove, set_enabled, set_lets_peer_answer, pairs
     try:
         body = await request.json()
         if not isinstance(body, dict):
@@ -2219,8 +2262,10 @@ async def api_sync_peer_control(pair_id: str, request: Request):
             remove(pair_id, confirmed=body.get('confirm') is True)
         elif body.get('action') == 'enabled':
             set_enabled(pair_id, body.get('enabled'))
+        elif body.get('action') == 'lets_peer_answer':
+            set_lets_peer_answer(pair_id, body.get('enabled'))
         else:
-            raise ValueError('action must be enabled, forget or remove')
+            raise ValueError('action must be enabled, lets_peer_answer, forget or remove')
         return {'peers': pairs(public=True)}
     except ValueError as exc:
         return JSONResponse({'error': str(exc)}, status_code=400)

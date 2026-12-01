@@ -75,7 +75,7 @@ def failures_in_a_row() -> int:
     count = 0
     failed_starts = set()
     for run in store.recent(100):
-        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused') or run['role'] == 'deploy':
+        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused') or run['role'] in store.LAND_ROLES:
             continue
         if run['started_at'] < since or run['outcome'] != 'failed':
             break
@@ -168,7 +168,7 @@ def _after_failed_start(run: dict) -> None:
     task, workspace = run['task'], run['workspace']
     since = handed_back_at(tasks.history(task, workspace=workspace))
     previous = next((r for r in store.runs_of(task)
-                     if r['workspace'] == workspace and r['role'] != 'deploy'
+                     if r['workspace'] == workspace and r['role'] not in store.LAND_ROLES
                      and r['id'] != run['id'] and r['ended_at'] is not None
                      and since < r['ended_at'] <= run['ended_at']), None)
     if not previous or previous['outcome'] != 'failed' or previous['pid'] is not None \
@@ -199,9 +199,11 @@ def after_failure(run: dict) -> None:
     if 'user' in state['assignees']:
         return
     tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'])
+    advice = ('Unassign yourself to let Land try again.' if run.get('role') == store.LANDING_ROLE else
+              'Mark it ready for pickup, or unassign yourself, to let agents take it again.')
     tasks.comment(run['task'], f'Dispatched sessions failed on this Task {failed} times, so the Dispatcher leaves it '
-                  'to you: their comments above say where each stopped. Mark it ready for pickup, or unassign '
-                  'yourself, to let agents take it again.', to=['user'], actor=SYSTEM, workspace=run['workspace'])
+                  f'to you: their comments above say where each stopped. {advice}',
+                  to=['user'], actor=SYSTEM, workspace=run['workspace'])
 
 
 def switch_off_after_failures(run: dict) -> bool:
@@ -212,8 +214,11 @@ def switch_off_after_failures(run: dict) -> bool:
     if limit <= 0 or failures_in_a_row() < limit:
         return False
     from . import status
+    failures = failures_in_a_row()
     for workspace in store.switched_on_workspaces():
         status.set_roles(workspace, set())
+        # What tells this switch-off from the person's own (ADR 0299).
+        store.record_switch_off(workspace, failure_limit=limit, failures=failures, task=run.get('task'))
     tasks.comment(run['task'], f'The Dispatcher on this device switched itself off, every role, after {limit} '
                   'Dispatched sessions failed in a row; the comments on their Tasks say why. Switch its roles on '
                   'again from the Board when that is fixed.', to=['user'], actor=SYSTEM, workspace=run['workspace'])
@@ -363,7 +368,8 @@ def _blocker_landed(path: str, blocker: str, commit: str, target: str, *,
     branch = (state.get('last_checkpoint') or {}).get('branch')
     work = work_commit(path, commit, branch, remote=remote, fetch=fetch) or commit
     for tip in dict.fromkeys(t for t in (target, project_target) if t):
-        if landing(path, state, work, tip, branch=branch, remote_url=None) is not None:
+        if recorded_landing(path, state, commit, tip) or landing(
+                path, state, work, tip, branch=branch, remote_url=None) is not None:
             return True
     return False
 
@@ -509,6 +515,22 @@ def _merge_evidence(path: str, task_id: str, base: str, *, branch: str | None,
     return None
 
 
+def recorded_landing(path: str, task: dict, reviewed: str | None, target: str) -> str | None:
+    """The recorded landing of this reviewed revision, when it is on this target.
+
+    The reviewed commit itself may be absent here after isolation and branch
+    removal. The system's landing note proves which revision it integrated.
+    """
+    from . import git
+    record = task.get('landing_commit') or {}
+    source, landed = record.get('reviewed'), record.get('commit')
+    if (reviewed and isinstance(source, str)
+            and (source == reviewed or (len(reviewed) >= 7 and source.startswith(reviewed)))
+            and isinstance(landed, str) and git.has_commit(path, landed) and git.is_ancestor(path, landed, target)):
+        return landed
+    return None
+
+
 def landing(path: str, task: str | dict, work: str, base: str, *,
             branch: str | None = None, created_at: float | None = None,
             remote_url: str | None = None) -> tuple[str, str] | None:
@@ -525,6 +547,8 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
     if not isinstance(task, str):
         branch = branch or (task.get('last_checkpoint') or {}).get('branch')
         created_at = created_at if created_at is not None else task.get('created_at')
+        if landed := recorded_landing(path, task, work, base):
+            return 'ancestor', landed
     if not work or not base:
         return None
     # Key by the tip OID, never a symbolic ref name: Deploy passes
@@ -631,12 +655,26 @@ def worker_client(state: dict, workspace: str) -> str | None:
 
 
 def reviewer(state: dict, choices: list[str], workspace: str, place: str | None = None) -> str | None:
-    """The client that reviews ``state`` (ADR 0221): the next allowed one in
-    the Rotation of ``workspace`` at ``place`` other than the client that
-    did the work (ADR 0261), else that client in a fresh session."""
+    """The client that reviews ``state`` (ADR 0221): a Review pin when it is
+    allowed and did not do the work; else the next allowed one in the
+    Rotation of ``workspace`` at ``place`` other than the worker (ADR 0261,
+    amended for per-role clients); else that client in a fresh session. An
+    unavailable Review pin falls back to the Rotation with the same skip."""
     from . import clients
     did = worker_client(state, workspace)
-    if any(client != did for client in choices):
+    others = any(client != did for client in choices)
+    pinned = clients.role_pin(workspace, 'review')
+    if pinned:
+        if pinned in choices and pinned != did:
+            return pinned
+        if pinned == did and others:
+            return clients.default(choices, workspace=workspace, place=place, skip={did}, rotate_only=True)
+        if pinned not in choices:
+            if others:
+                return clients.default(choices, workspace=workspace, place=place, skip={did}, rotate_only=True)
+            return did if did in choices else None
+        return pinned if pinned in choices else None
+    if others:
         return clients.default(choices, workspace=workspace, place=place, skip={did})
     return did if did in choices else None
 

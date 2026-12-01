@@ -19,7 +19,7 @@ def _seed_unlanded(done_ids, *, project='shop', reason=landing.WAITING_MERGE):
     landing._cache['default'] = {
         'at': time.time(),
         'by_id': by_id,
-        'deploy_on': 'deploy' in store.roles('default'),
+        'deploy_on': 'land' in store.roles('default'),
     }
     return by_id
 
@@ -40,7 +40,7 @@ class UnlandedGateTests(LoopCase):
         landing.reset()
         self.addCleanup(landing.reset)
         config_schema.set_value('dispatch.unlanded_limit', '3')
-        status.set_roles('default', {'work', 'review', 'deploy'})
+        status.set_roles('default', {'work', 'review', 'land'})
 
     def test_work_starts_no_new_ready_task_at_the_limit(self):
         done = [_finish_done(f'Done {n}') for n in range(3)]

@@ -150,6 +150,7 @@ export interface PairedDevice {
   relay: string;
   direction: SyncDirection;
   enabled: boolean;
+  lets_peer_answer?: boolean;
   state: "active" | "forget_pending";
   created_at: number;
   /** When the device last answered on its pairing; null until the first reconnect. */
@@ -189,12 +190,12 @@ export async function getPairedDevices(): Promise<PairedDevice[]> {
 }
 
 /** Pause/resume; forget on both devices (the peer is told); remove from this device only, now. */
-export type PairedDeviceAction = "enabled" | "forget" | "remove";
+export type PairedDeviceAction = "enabled" | "lets_peer_answer" | "forget" | "remove";
 
 export async function controlPairedDevice(id: string, action: PairedDeviceAction, enabled?: boolean): Promise<void> {
   const res = await fetch(`${API_BASE}/api/sync/peers/${encodeURIComponent(id)}`, {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(action === "enabled" ? { action, enabled } : { action, confirm: true }),
+    body: JSON.stringify(action === "enabled" || action === "lets_peer_answer" ? { action, enabled } : { action, confirm: true }),
   });
   if (!res.ok) throw new Error((await res.json()).error || "Could not update paired device");
 }

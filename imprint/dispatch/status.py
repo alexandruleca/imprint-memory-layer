@@ -1,6 +1,6 @@
 """Switching the Dispatcher and saying what it does, for the CLI and the dashboard (ADR 0220).
 
-Only the person switches it: ``imprint tasks dispatch roles|on|off|refine``
+Only the person switches it: ``imprint tasks dispatch roles|on|off|refine|client``
 and the role checkboxes on the Board's strip call ``set_roles`` (ADR 0237);
 agents get no tool for it.
 """
@@ -9,23 +9,24 @@ from __future__ import annotations
 
 from .. import landing, tasks
 from ..device import current
-from . import clients, folders, git, guards, loop, setup, store, worktrees
+from . import clients, folders, git, guards, loop, setup, store, symptoms, worktrees
 
 
-def set_roles(workspace: str, roles) -> set[str]:
+def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False) -> set[str]:
     """Switch exactly ``roles`` on for ``workspace`` on this device (ADR
     0237), tell paired devices through the Board, and have a running
     Dispatcher look at once. Returns the roles now on."""
-    now = store.set_roles(workspace, roles)
+    now = store.set_roles(workspace, roles, legacy=legacy, review_branches=review_branches)
     here = current()
-    tasks.announce_dispatching(here['id'], here['name'], bool(now), workspace=workspace, roles=now)
+    tasks.announce_dispatching(here['id'], here['name'], bool(now), workspace=workspace, roles=now,
+                               review_branches=store.review_branches(workspace))
     loop.poke()
     return now
 
 
 def switch(workspace: str, on: bool) -> bool:
     """The old switch, as a shortcut: on adds Work and Review, off switches every role off."""
-    set_roles(workspace, store.roles(workspace) | set(store.SWITCH_ROLES) if on else set())
+    set_roles(workspace, store.roles(workspace) | set(store.SWITCH_ROLES) if on else set(), review_branches=on)
     return on
 
 
@@ -36,15 +37,44 @@ def switch_refining(workspace: str, on: bool) -> bool:
     return on
 
 
-def _deploys(workspace: str) -> tuple[list[dict], list[dict]]:
-    """The Tasks deploy would take next (ADR 0239), as the strip lists them,
+def set_role_client(workspace: str, role: str, client: str) -> dict[str, str]:
+    """Pin ``client`` for a session-starting ``role`` in ``workspace``, or
+    clear it with any / ''. Returns every role's pin."""
+    store.set_role_client(workspace, role, client)
+    loop.poke()
+    return store.role_clients(workspace)
+
+
+def set_role_clients(workspace: str, wanted: dict) -> dict[str, str]:
+    """Set several role pins at once (the Board's strip)."""
+    now = store.set_role_clients(workspace, wanted)
+    loop.poke()
+    return now
+
+
+def _landings(workspace: str) -> tuple[list[dict], list[dict]]:
+    """The Tasks Land would take next (ADR 0239), as the strip lists them,
     and those it leaves until their Blockers land (ADR 0282): a wait, not
     a failure or a refusal."""
     from . import deploy
     ready, held_back = deploy.lined_up(workspace)
-    return ([{**state, 'client': 'imprint', 'role': 'deploy'} for state in ready],
-            [{'id': s['id'], 'title': s['title'], 'project': s['project'], 'role': 'deploy',
+    return ([{**state, 'client': 'imprint', 'role': 'land'} for state in ready],
+            [{'id': s['id'], 'title': s['title'], 'project': s['project'], 'role': 'land',
               'waits_for': s['waits_for'], 'waits': s['waits']} for s in held_back])
+
+
+def _display_roles(device: dict) -> list[str]:
+    roles = set(device.get('roles') or ())
+    if roles & store.LEGACY_ROLES:
+        roles.add('land')
+    if 'shepherd' in roles:
+        roles.add('review')
+    return [role for role in store.ROLES if role in roles]
+
+
+def _display_run(run: dict) -> dict:
+    role = {'deploy': 'land', 'landing': 'land', 'shepherd': 'review'}.get(run['role'], run['role'])
+    return {**run, 'role': role}
 
 
 def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> dict:
@@ -57,63 +87,80 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
     kept = tasks.keeping(workspace)
     roles = store.roles(workspace)
     shown = roles or set(store.SWITCH_ROLES)
-    deploys, waiting = _deploys(workspace) if roles & {'deploy', 'shepherd'} else ([], [])
+    places = folders.distributions(workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)
+    listed = clients.listing(refresh=refresh, workspace=workspace, places=places)
+    landings, waiting = _landings(workspace) if 'land' in roles else ([], [])
+    next_states = [*(loop.reviews(workspace) if 'review' in shown and store.review_branches(workspace) else []),
+                   *(loop.candidates(workspace) if 'work' in shown else []),
+                   *(loop.handbacks(workspace) if 'review' in roles and store.review_handbacks(workspace) else []),
+                   *(loop.refinements(workspace) if 'refine' in shown else []),
+                   *landings]
     next_tasks, skipped = [], []
     projects_here = {}
-    for state in [*(loop.reviews(workspace) if 'review' in shown else []),
-                  *(loop.candidates(workspace) if 'work' in shown else []),
-                  *(loop.handbacks(workspace) if 'shepherd' in roles else []),
-                  *(loop.refinements(workspace) if 'refine' in shown else []),
-                  *(deploys if 'deploy' in roles else [])]:
+    for state in next_states:
         candidate = {key: state[key] for key in ('id', 'title', 'project', 'client', 'role')}
+        if state.get('handback'):
+            candidate['handback'] = True
         occupied = None
-        if state['role'] in ('work', 'review'):
+        if state['role'] in ('work', 'review') and not state.get('handback'):
             project = state['project']
             try:
                 if project not in projects_here:
                     folder = folders.resolve(project, workspace)
                     projects_here[project] = (folder, worktrees.listing(folder) if folder['ok'] else None)
-                folder, listed = projects_here[project]
-                if listed is not None:
-                    occupied = worktrees.occupied(folder, state['id'], state['title'], listed=listed)
+                folder, listed_trees = projects_here[project]
+                if listed_trees is not None:
+                    occupied = worktrees.occupied(folder, state['id'], state['title'], listed=listed_trees)
             except (git.GitError, OSError):
                 pass  # Status is advisory; the actual start checks again.
         if occupied:
             skipped.append({**candidate, **occupied})
         elif len(next_tasks) < 5:
             next_tasks.append(candidate)
+    choices_by_place: dict[str | None, list[str]] = {}
+    for row in listed:
+        choices_by_place.setdefault(row.get('where'), [])
+        if row.get('allowed'):
+            choices_by_place[row.get('where')].append(row['client'])
     found = {
         'workspace': workspace, 'on': bool(roles), 'roles': [r for r in store.ROLES if r in roles],
         'refine': 'refine' in roles,
         'server': loop.server_running(),
         # Only this workspace's runs: the Board shows one workspace.
         'autonomy': tasks.autonomy(workspace),
-        'running': [r for r in loop.running_runs() if r.get('workspace') in (workspace, None)],
-        'recent': [r for r in store.recent(40) if r.get('workspace') in (workspace, None)][:8],
+        'running': [_display_run(r) for r in loop.running_runs() if r.get('workspace') in (workspace, None)],
+        'recent': [_display_run(r) for r in store.recent(40) if r.get('workspace') in (workspace, None)][:8],
         'held': guards.held(),
         # Today's starts against the limits the person set in Settings (T-pngn6).
         'limits': {'today': guards.started_today(), 'daily': guards.limit('dispatch.daily_limit'),
                    'concurrency': guards.limit('dispatch.concurrency')},
-        'clients': clients.listing(refresh=refresh, workspace=workspace, places=folders.distributions(
-            workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)),
+        'clients': listed,
         # Projects this device is setting up, failed to set up, or set up (ADR 0253).
         'setup': setup.status(workspace),
         # The client every unassigned Task goes to, or '' when they go to the clients in turn (ADR 0261).
         'default_client': clients._setting('dispatch.default_client'),
+        # Optional client per session-starting role; '' is Any (Rotation). Land's Git merge has none.
+        'role_clients': store.role_clients(workspace),
+        'client_roles': list(store.CLIENT_ROLES),
+        # Unavailable pins and Review independence: the strip says each once while it holds.
+        'role_client_notes': clients.role_notes(workspace, choices_by_place, next_reviews=next_states),
         # The person's exclusions as set, including clients this device cannot start right now.
         'excluded': sorted(clients.excluded()),
         # With no role on, what Work and Review would take: what switching on would start first.
         'next': next_tasks,
         'skipped': skipped,
-        # Reviewed Tasks Deploy or the Shepherd leaves until their Blockers land (ADR 0282).
+        # Reviewed Tasks Land leaves until their Blockers land (ADR 0282).
         'waiting': waiting,
         # Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289).
         'paused': (landing.paused(workspace) if 'work' in roles else []),
-        'devices': [{**d, 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)
+        'devices': [{**d, 'roles': _display_roles(d), 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)
                     if d['on'] and d['device'] != here],
         # Whether this device keeps to itself, and the paired devices that do (ADR 0272).
         'keep': here in kept,
         'keeping': sorted(kept - {here}),
+        # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299).
+        # The strip shows the last CI answer and checks again in the background; the CLI asks.
+        'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON),
     }
     if projects:
         found['projects'] = folders.open_projects(workspace)

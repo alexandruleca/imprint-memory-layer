@@ -13,9 +13,13 @@ on:
 permissions:
   contents: read
 
+# A started CI run on dev or main finishes (ADR 0294). GitHub still keeps
+# one running and one pending run per group; a newer push replaces the
+# pending one, so the queue never grows and a waiting SHA may never run.
+# A pull request's newer push still cancels its older run.
 concurrency:
   group: ci-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
 
 jobs:
   dashboard:
@@ -39,7 +43,8 @@ jobs:
   native:
     needs: dashboard
     # arm64 runs under qemu-user emulation, several times slower (ADR 0112).
-    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04-arm' && 90 || 60 }}
+    # The suite grew past 60 minutes on Windows and 90 under qemu: these catch hangs, not slow runs.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04-arm' && 150 || 90 }}
     strategy:
       fail-fast: false
       matrix:
@@ -100,7 +105,9 @@ jobs:
       - run: go build -o build/ .
       - run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
       - run: python -m pip check
-      - run: python -m unittest discover -s tests -v
+      # A crash of the interpreter (qemu-user has segfaulted it, exit 139) prints
+      # every thread's Python stack instead of only "Segmentation fault".
+      - run: python -X faulthandler -m unittest discover -s tests -v
       # The dashboard static export is not tracked; the smoke serves it. It is
       # the same on every platform, so it is built once.
       - uses: actions/download-artifact@v4
