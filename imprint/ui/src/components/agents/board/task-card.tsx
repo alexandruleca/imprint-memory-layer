@@ -133,7 +133,7 @@ export function TaskCard({ task, now, simple, dragging, showProject = true, show
               <DropdownMenuItem onClick={() => onOpenTask(task.feature!)}><CornerDownRight aria-hidden /> Open its Feature</DropdownMenuItem>
             )}
           </DropdownMenuGroup>
-          {/* A Cursor session Imprint hosts, started with this Task as its first message (ADR 0293). */}
+          {/* A Cursor session Imprint hosts, started with this Task as its first message (ADR 0295). */}
           {canWorkInCursor(task) && (
             <>
               <DropdownMenuSeparator />

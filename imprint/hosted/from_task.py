@@ -1,4 +1,4 @@
-"""Work on this in Cursor: a hosted session started from a Task (ADR 0293).
+"""Work on this in Cursor: a hosted session started from a Task (ADR 0295).
 
 The person starts one from a Task's card or its drawer. Imprint checks that
 the Task can be worked on (a Task, not a Feature; neither Done nor

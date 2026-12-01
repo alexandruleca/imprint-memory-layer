@@ -164,7 +164,7 @@ export function LiveView() {
   return (
     <div className="space-y-5 px-4 pb-10 sm:px-8">
       <Summary data={data} simple={simple} filter={shownFilter} onFilter={setFilter} layout={layout} onLayout={setLayout} />
-      {/* Cursor sessions Imprint hosts: started, talked to and stopped here (ADR 0278), in the simple dashboard's Tasks too (ADR 0293). */}
+      {/* Cursor sessions Imprint hosts: started, talked to and stopped here (ADR 0278), in the simple dashboard's Tasks too (ADR 0295). */}
       <HostedSessions now={now} />
       {data.agents.length === 0 ? (
         <Empty className="border border-border bg-card">

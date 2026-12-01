@@ -44,7 +44,7 @@ def hosted_sessions():
 def hosted_options(project: str = ""):
     """What the start form offers: the projects this device knows a folder
     for and where each session would run, the modes, and the cap. With
-    ``project`` (a Task's, ADR 0293), that project is among them, unavailable
+    ``project`` (a Task's, ADR 0295), that project is among them, unavailable
     with the reason when it cannot run here."""
     from .hosted import sessions
     workspace = config.get_active_workspace()
@@ -81,7 +81,7 @@ async def hosted_start(request: Request):
     """Start a hosted session: ``project``, the first message ``text``, and
     optionally ``model`` and ``mode`` (agent, plan or ask); or, with
     ``task``, a session on that Task in its project, the Task its first
-    message and ``text`` an optional note after it (ADR 0293). 409 when the
+    message and ``text`` an optional note after it (ADR 0295). 409 when the
     cap is reached, it cannot start where the project lives, or the Task
     cannot be worked on now."""
     try:

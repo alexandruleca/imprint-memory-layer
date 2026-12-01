@@ -41,7 +41,7 @@ async function mockHosted(page: Page, { running = 0, max = 4, existing = null as
   const asked: { method: string; path: string; body: unknown }[] = [];
   let started = false;
   let answered = false;
-  // A session started on a Task (ADR 0293) has no title of Cursor's yet: it goes by its Task.
+  // A session started on a Task (ADR 0295) has no title of Cursor's yet: it goes by its Task.
   let onTask: { id: string; title: string } | null = null;
   // Answered where every prompt is: /api/agents/prompts, as Claude Code's are (ADR 0281).
   await page.route(/\/api\/agents\/prompts\/[^/]+\/answer$/, route => {
@@ -241,7 +241,7 @@ test('Skip leaves a hosted session\'s questions unanswered', async ({ page }) =>
   await expect.poll(() => asked.find(a => a.path === '/api/agents/prompts/q1/answer')?.body).toEqual({ decision: 'skip' });
 });
 
-// ── Work on this in Cursor (ADR 0293) and the simple dashboard's New Cursor session ──
+// ── Work on this in Cursor (ADR 0295) and the simple dashboard's New Cursor session ──
 
 type BoardTask = Record<string, unknown> & { id: string; title: string; status: string };
 
@@ -288,7 +288,7 @@ async function mockTasks(page: Page, list: BoardTask[]) {
 }
 
 for (const width of [1280, 390]) {
-  test(`at ${width}px: Work on this in Cursor starts a session on the Task and opens its panel (ADR 0293)`, async ({ page }) => {
+  test(`at ${width}px: Work on this in Cursor starts a session on the Task and opens its panel (ADR 0295)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'advanced', tutorials: false });
     const asked = await mockHosted(page);
@@ -361,7 +361,7 @@ test("the Task's drawer offers it too, and a project without a folder here canno
 });
 
 for (const width of [1280, 390]) {
-  test(`at ${width}px: the simple dashboard's Tasks page offers New Cursor session with the same panel (ADR 0293)`, async ({ page }) => {
+  test(`at ${width}px: the simple dashboard's Tasks page offers New Cursor session with the same panel (ADR 0295)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'simple', tutorials: false });
     const asked = await mockHosted(page);

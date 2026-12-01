@@ -48,7 +48,7 @@ const where = (s: { distro: string | null }) => (s.distro ? `in WSL ${s.distro}`
 /** What a session is called: Cursor's title, else the Task it works on, else its project. */
 const named = (s: HostedSession) => s.title || (s.task ? `${s.task.id}: ${s.task.title}` : s.project);
 
-/** A Task a hosted session can be started on: what the start form shows of it (ADR 0293). */
+/** A Task a hosted session can be started on: what the start form shows of it (ADR 0295). */
 export type TaskToWork = { id: string; title: string; project: string; acceptance: string[]; mine: boolean };
 const TASK_EVENT = "imprint:hosted-task";
 /** Criteria the start form lists before "and N more". */
@@ -159,7 +159,7 @@ export function StopHosted({ session, onOpenChange, onStopped }: {
 
 /** The start form: a project this device knows, optionally a model and a
  * mode, and the first message. Says when the cap is reached. For a Task
- * (Work on this in Cursor, ADR 0293) the project is the Task's, the Task is
+ * (Work on this in Cursor, ADR 0295) the project is the Task's, the Task is
  * the first message and the person may add a note after it. */
 function NewHostedSession({ open, onOpenChange, onStarted, task = null }: {
   open: boolean; onOpenChange: (open: boolean) => void; onStarted: (session: HostedSession) => void; task?: TaskToWork | null;

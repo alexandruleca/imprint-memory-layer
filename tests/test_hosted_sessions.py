@@ -591,7 +591,7 @@ class LiveHistoryIdleTests(HostedCase):
 
 
 class TaskStartTests(HostedCase):
-    """Work on this in Cursor (ADR 0293): a session started from a Task."""
+    """Work on this in Cursor (ADR 0295): a session started from a Task."""
 
     def task(self, title='Fix the tax rounding', **fields):
         from imprint import tasks
