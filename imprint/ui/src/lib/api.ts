@@ -1606,6 +1606,8 @@ export type DispatchRun = {
 };
 /** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
 export type DispatchRole = "work" | "review" | "refine" | "land";
+/** Session-starting roles that may pin a client; Land and Mend join when those roles exist. */
+export type DispatchClientRole = "work" | "review" | "refine" | "land" | "mend";
 /** This device's Dispatcher for the active workspace: the Board's strip. */
 export type DispatchStatus = {
   workspace: string; on: boolean; server: boolean; autonomy: Autonomy; running: DispatchRun[]; recent: DispatchRun[];
@@ -1634,6 +1636,12 @@ export type DispatchStatus = {
     where: string | null }[];
   /** The client every unassigned Task goes to, or "" when they go to the clients in turn (ADR 0261); an older API omits it. */
   default_client?: string;
+  /** Optional client per session-starting role; "" is Any (Rotation). An older API omits it. */
+  role_clients?: Partial<Record<DispatchClientRole, string>>;
+  /** The roles that may pin a client, including ones the strip does not show yet. */
+  client_roles?: DispatchClientRole[];
+  /** Unavailable pins and Review independence: each once while the condition holds. */
+  role_client_notes?: { role: string; kind: string; text: string; task?: string }[];
   /** Projects this device clones because a role has work there and it has no folder (ADR 0253); an older API omits it. */
   setup?: { project: string; state: "cloning" | "failed" | "ready"; reason?: string; remote?: string; path?: string;
     distro?: string | null; next_at?: number; at: number; imprint_clone?: boolean }[];
@@ -1648,9 +1656,12 @@ export type DispatchStatus = {
 export function getDispatch(refresh = false) {
   return fetchAPI<DispatchStatus>(`/api/tasks/dispatch${refresh ? "?refresh=true" : ""}`);
 }
-/** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), or the older
- * on/refine switches; the person's choice only. */
-export function setDispatch(change: { roles?: DispatchRole[]; on?: boolean; refine?: boolean; keep?: boolean }) {
+/** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), pin role
+ * clients, keep-to-device, or the older on/refine switches; the person's choice only. */
+export function setDispatch(change: {
+  roles?: DispatchRole[]; role_clients?: Partial<Record<DispatchClientRole, string>>;
+  on?: boolean; refine?: boolean; keep?: boolean;
+}) {
   return fetchAPI<DispatchStatus>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });
 }
 export function stopDispatched(id: string) {

@@ -1,6 +1,6 @@
 """Switching the Dispatcher and saying what it does, for the CLI and the dashboard (ADR 0220).
 
-Only the person switches it: ``imprint tasks dispatch roles|on|off|refine``
+Only the person switches it: ``imprint tasks dispatch roles|on|off|refine|client``
 and the role checkboxes on the Board's strip call ``set_roles`` (ADR 0237);
 agents get no tool for it.
 """
@@ -35,6 +35,21 @@ def switch_refining(workspace: str, on: bool) -> bool:
     current_roles = store.roles(workspace)
     set_roles(workspace, current_roles | {'refine'} if on else current_roles - {'refine'})
     return on
+
+
+def set_role_client(workspace: str, role: str, client: str) -> dict[str, str]:
+    """Pin ``client`` for a session-starting ``role`` in ``workspace``, or
+    clear it with any / ''. Returns every role's pin."""
+    store.set_role_client(workspace, role, client)
+    loop.poke()
+    return store.role_clients(workspace)
+
+
+def set_role_clients(workspace: str, wanted: dict) -> dict[str, str]:
+    """Set several role pins at once (the Board's strip)."""
+    now = store.set_role_clients(workspace, wanted)
+    loop.poke()
+    return now
 
 
 def _landings(workspace: str) -> tuple[list[dict], list[dict]]:
@@ -72,14 +87,17 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
     kept = tasks.keeping(workspace)
     roles = store.roles(workspace)
     shown = roles or set(store.SWITCH_ROLES)
+    places = folders.distributions(workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)
+    listed = clients.listing(refresh=refresh, workspace=workspace, places=places)
     landings, waiting = _landings(workspace) if 'land' in roles else ([], [])
+    next_states = [*(loop.reviews(workspace) if 'review' in shown and store.review_branches(workspace) else []),
+                   *(loop.candidates(workspace) if 'work' in shown else []),
+                   *(loop.handbacks(workspace) if 'review' in roles and store.review_handbacks(workspace) else []),
+                   *(loop.refinements(workspace) if 'refine' in shown else []),
+                   *landings]
     next_tasks, skipped = [], []
     projects_here = {}
-    for state in [*(loop.reviews(workspace) if 'review' in shown and store.review_branches(workspace) else []),
-                  *(loop.candidates(workspace) if 'work' in shown else []),
-                  *(loop.handbacks(workspace) if 'review' in roles and store.review_handbacks(workspace) else []),
-                  *(loop.refinements(workspace) if 'refine' in shown else []),
-                  *landings]:
+    for state in next_states:
         candidate = {key: state[key] for key in ('id', 'title', 'project', 'client', 'role')}
         if state.get('handback'):
             candidate['handback'] = True
@@ -90,15 +108,20 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
                 if project not in projects_here:
                     folder = folders.resolve(project, workspace)
                     projects_here[project] = (folder, worktrees.listing(folder) if folder['ok'] else None)
-                folder, listed = projects_here[project]
-                if listed is not None:
-                    occupied = worktrees.occupied(folder, state['id'], state['title'], listed=listed)
+                folder, listed_trees = projects_here[project]
+                if listed_trees is not None:
+                    occupied = worktrees.occupied(folder, state['id'], state['title'], listed=listed_trees)
             except (git.GitError, OSError):
                 pass  # Status is advisory; the actual start checks again.
         if occupied:
             skipped.append({**candidate, **occupied})
         elif len(next_tasks) < 5:
             next_tasks.append(candidate)
+    choices_by_place: dict[str | None, list[str]] = {}
+    for row in listed:
+        choices_by_place.setdefault(row.get('where'), [])
+        if row.get('allowed'):
+            choices_by_place[row.get('where')].append(row['client'])
     found = {
         'workspace': workspace, 'on': bool(roles), 'roles': [r for r in store.ROLES if r in roles],
         'refine': 'refine' in roles,
@@ -111,12 +134,16 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         # Today's starts against the limits the person set in Settings (T-pngn6).
         'limits': {'today': guards.started_today(), 'daily': guards.limit('dispatch.daily_limit'),
                    'concurrency': guards.limit('dispatch.concurrency')},
-        'clients': clients.listing(refresh=refresh, workspace=workspace, places=folders.distributions(
-            workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)),
+        'clients': listed,
         # Projects this device is setting up, failed to set up, or set up (ADR 0253).
         'setup': setup.status(workspace),
         # The client every unassigned Task goes to, or '' when they go to the clients in turn (ADR 0261).
         'default_client': clients._setting('dispatch.default_client'),
+        # Optional client per session-starting role; '' is Any (Rotation). Land's Git merge has none.
+        'role_clients': store.role_clients(workspace),
+        'client_roles': list(store.CLIENT_ROLES),
+        # Unavailable pins and Review independence: the strip says each once while it holds.
+        'role_client_notes': clients.role_notes(workspace, choices_by_place, next_reviews=next_states),
         # The person's exclusions as set, including clients this device cannot start right now.
         'excluded': sorted(clients.excluded()),
         # With no role on, what Work and Review would take: what switching on would start first.
