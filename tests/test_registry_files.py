@@ -516,6 +516,44 @@ class RegistryFilesTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 wsl_user_fs.run_helper({'op': 'is_file', 'path': str(self.home)})
 
+    def test_discovery_keeps_what_it_found_when_a_wsl_probe_fails_after_listing(self):
+        """A named-user WSL folder lists, then its helper fails probing one
+        candidate (a timeout): discovery skips that candidate and still lists
+        the native folders' skills and the WSL folder's other ones (ADR 0300)."""
+        from imprint import wsl_user_fs
+        fs_root = self.home.parent / 'wsl-fs' / 'Ubuntu'
+        bob_skills = fs_root / 'home' / 'bob' / '.cursor' / 'skills'
+        unc = r'\\wsl.localhost\Ubuntu\home\bob\.cursor\skills'
+        wsl_user_fs.local_roots['Ubuntu'] = fs_root
+        self.addCleanup(wsl_user_fs.local_roots.clear)
+        for name in ('slow', 'steady'):
+            (bob_skills / name).mkdir(parents=True)
+            (bob_skills / name / 'SKILL.md').write_text(f'---\nname: {name}\ndescription: In WSL.\n---\nBody.\n',
+                                                        encoding='utf-8')
+        (self.claude_skills / 'native').mkdir(parents=True)
+        (self.claude_skills / 'native' / 'SKILL.md').write_text('---\nname: native\ndescription: On Windows.\n---\nBody.\n',
+                                                                 encoding='utf-8')
+
+        def through_helper(distribution, user, request):
+            root = wsl_user_fs.local_roots[distribution]
+            mapped = root.joinpath(*Path(request['path']).parts[1:])
+            if request['op'] != 'listdir' and 'slow' in Path(request['path']).parts:
+                raise OSError(f'wsl.exe did not answer within 30 seconds in {distribution}')
+            return wsl_user_fs.run_helper({**request, 'path': str(mapped)})
+
+        clients = [self.claude,
+                   {'name': 'cursor', 'label': 'Cursor', 'connected': False, 'skills': [],
+                    'require_skills': [], 'personas': [],
+                    'wsl': [{'distribution': 'Ubuntu', 'user': 'bob',
+                             'label': 'Cursor in WSL Ubuntu (bob)',
+                             'skills': [unc], 'require_skills': [unc], 'personas': []}]}]
+        with patch.object(wsl_user_fs, 'run', side_effect=through_helper), \
+                patch.object(registry_files, '_running', return_value=['Ubuntu']):
+            listed = {(f['folder'], f['name']) for f in registry_files.found(clients)}
+        self.assertIn((str(self.claude_skills), 'native'), listed)
+        self.assertIn((unc, 'steady'), listed)
+        self.assertNotIn((unc, 'slow'), listed)
+
     def codex_text(self, name='reviewer'):
         return (self.codex_agents / f'{name}.toml').read_text(encoding='utf-8')
 

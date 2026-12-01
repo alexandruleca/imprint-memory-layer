@@ -695,6 +695,8 @@ def found(clients: list[dict] | None = None) -> list[dict]:
             managed = _load(kind, folder, fs)['items']
         except ValueError:
             managed = {}
+        except OSError:
+            continue  # its WSL helper could not read the folder: the other folders are still listed
         try:
             if fs:
                 names = fs.listdir(folder) if fs.is_dir(folder) else []
@@ -705,14 +707,17 @@ def found(clients: list[dict] | None = None) -> list[dict]:
         except OSError:
             continue
         for child in children:
-            if kind == 'skill':
-                if not (_is_dir(child, fs) and _is_file(child / registry.MAIN['skill'], fs)) or child.name in managed:
-                    continue
-                name = child.name
-            else:
-                if not (_is_file(child, fs) and child.suffix == SUFFIX[fmt]) or child.stem in managed:
-                    continue
-                name = child.stem
+            try:
+                if kind == 'skill':
+                    if not (_is_dir(child, fs) and _is_file(child / registry.MAIN['skill'], fs)) or child.name in managed:
+                        continue
+                    name = child.name
+                else:
+                    if not (_is_file(child, fs) and child.suffix == SUFFIX[fmt]) or child.stem in managed:
+                        continue
+                    name = child.stem
+            except OSError:
+                continue  # one candidate its WSL helper could not probe: the rest are still listed
             entry = {'kind': kind, 'name': name, 'path': str(child), 'folder': folder,
                      'clients': readers(kind, folder, clients), 'description': '', 'problem': '', 'format': fmt}
             try:
