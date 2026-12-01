@@ -2,6 +2,10 @@
 title: Dispatcher clients and sandboxes
 ---
 
+A dispatched session receives its claim token in a prompt carrying the built-in `imprint-dispatch` skill.
+The launchers in [`runners.py`](../../imprint/dispatch/runners.py) use `claude -p --permission-mode auto`, `codex exec --approve-for-me` and `cursor-agent -p --sandbox enabled --trust` for their respective clients.
+The Cursor settings copy is selected with `CURSOR_CONFIG_DIR`.
+
 It hands Tasks assigned to no client to the clients you allow in turn, one after another, and each review to the next client that did not do the work; set `dispatch.default_client` to send every unassigned Task to one client instead ([ADR 0261](../adr/0261-the-dispatcher-hands-new-work-to-its-clients-in-turn.md)).
 Each session-starting role (Work, Review, Refine, and Land's landing sessions, and Mend once it exists) may pin its own client on the Board's strip or with `imprint tasks dispatch client <role> <client|any>`; the default is any client, by the rotation below.
 A Task assigned to a client still goes there; otherwise the role's pin, then `dispatch.default_client`, then the clients in turn.

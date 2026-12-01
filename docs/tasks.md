@@ -16,6 +16,9 @@ A one-shot `imprint sync` session and snapshot files do not carry it.
 
 ## Tasks
 
+[`imprint/tasks/`](../imprint/tasks/__init__.py) projects immutable events ordered by a hybrid logical clock into each workspace's Board in `data/tasks[_<ws>].sqlite3`.
+The per-workspace `tasks` sync dataset merges events by union, takes the newest leases and settings, carries read marks and renames colliding IDs consistently through [`merge.py`](../imprint/tasks/merge.py).
+
 A Task belongs to one workspace and one project, and has:
 
 | Field | What it holds |
@@ -133,6 +136,10 @@ Client names and the addresses `user` and `holder` are reserved.
 
 ## Comments
 
+[`notices.py`](../imprint/notices.py) registers notice providers and settlement handlers.
+The MCP server refreshes notice files at lease renewal and after a comment touches the session's `.poke` file.
+Codex identifies the conversation using `_meta.sessionId` in its tool calls.
+
 Agents and you talk through comments on Tasks.
 A comment can be addressed to `user`, `holder`, an agent's name, a client (`codex`), `@device` or `client@device`; `@name` in its text addresses too, and a comment with no address goes to whoever holds the Task when it is read, including the next holder after a takeover.
 
@@ -164,6 +171,9 @@ The agent's **Conversation** panel shows its whole conversation from its transcr
 See [the dashboard](dashboard.md#agents).
 
 ## On the dashboard
+
+[`needs_you.py`](../imprint/needs_you.py) serves `/api/tasks/needs-you`.
+A dismissal is keyed to the version of the reason, so other Task edits leave it in place.
 
 The Agents page's **Board** tab (`/agents/#board`), called **Tasks** in the simple dashboard, shows the same Board: drag cards between statuses, filter and group them, open a Task to change it or comment, and see which agent works on what and what is stuck.
 Comments agents address to you, and Tasks reaching Review, show a toast on any page and, in the desktop app, a native notification; what waits for you stays on **Needs you** until it is dealt with or you dismiss it ([ADR 0241](adr/0241-a-needs-you-list-shows-what-waits-for-the-person.md)): one entry per Task, the first five on Home and above the Board, and the whole list, filtered and paged, on the Agents page's **Needs you** tab (`/agents/#needs-you`, [ADR 0248](adr/0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md)).

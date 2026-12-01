@@ -2,6 +2,10 @@
 title: Dispatcher projects, folders and clones
 ---
 
+The Board's `project:<name>` settings carry Git remote URLs and base branches.
+The per-device **Keep to this device** switch syncs as the Board setting `keep:<device>`.
+[`setup.py`](../../imprint/dispatch/setup.py) attempts project setup on its own thread at most every five minutes and reports the Git fatal line with the SSH reason when available.
+
 A project's folder on a device is the one mapped to it there, else the folder of its most recent agent session; a git worktree found either way, such as a Dispatched session's under `~/.imprint/worktrees/` or a Claude Code subagent's under `.claude/worktrees/`, stands for its repository's main checkout, so the project's folder does not follow whichever Task ran last.
 A device works in every project of the workspace, including ones it has no folder for: a device that has a project's folder records on the Board where its repository is cloned from and which branch work starts from (its main branch by the same rule; a Task's branch is never recorded nor taken from another device), and a device whose roles have work in a project it lacks clones it into `~/.imprint/projects/<project>` (on Windows, inside the WSL distribution your other projects live in, if they all share one) with its own git credentials and uses it;
 the session installs the project's dependencies in its worktree.

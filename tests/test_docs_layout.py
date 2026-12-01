@@ -1,4 +1,4 @@
-"""Keep prose lines in the Board and Dispatcher guides small enough to edit."""
+"""Keep prose lines in agent instructions and the Board and Dispatcher guides small enough to edit."""
 
 import re
 import unittest
@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PAGES = (
     ROOT / "AGENTS.md",
+    ROOT / "CLAUDE.md",
     ROOT / "docs/tasks.md",
     *sorted((ROOT / "docs/dispatcher").glob("*.md")),
 )

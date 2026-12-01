@@ -13,6 +13,9 @@ An automatic update waits while a Dispatched session runs or is being started on
 
 ## Pass-overs and failures
 
+The Dispatcher stores its runs in `data/dispatch.sqlite3` and their logs in `data/dispatch/`.
+It uses Imprint's end-of-run note tags to count review rounds and failures across paired devices.
+
 When the Dispatcher passes over a Task, the server logs the reason once per workspace and Task while it stays a candidate with that reason.
 It logs a changed reason or a subsequent start, and forgets the previous reason when the Task leaves the candidates.
 The dispatch status command and the Board strip continue to show current reasons.
