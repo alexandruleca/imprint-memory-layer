@@ -1,5 +1,12 @@
 import { test, expect, type Page } from '@playwright/test';
+import { slack } from './slack';
 test.use({ launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] } });
+
+// Starting a recording brings up Chromium's media stack (the fake microphone,
+// an AudioContext, a MediaRecorder) and stopping flushes it: under a second on
+// an idle host, but up to six seconds when the full suite loads every CPU, past
+// the default 5 s. Waits for the recorder to start or stop allow for that.
+const media = { timeout: slack(15_000) };
 
 type Rec = Record<string, unknown> & { id: string; status: string };
 
@@ -77,17 +84,17 @@ test('a meeting is recorded only with consent, keeps recording across pages, and
   await expect(start).toBeDisabled();
   await page.getByRole('checkbox', { name: 'Everyone knows it is being recorded' }).click();
   await start.click();
-  await expect.poll(() => state.starts).toEqual([{ title: 'Planning', project: 'meetings', others: true, consent: true }]);
+  await expect.poll(() => state.starts, media).toEqual([{ title: 'Planning', project: 'meetings', others: true, consent: true }]);
   const indicator = page.getByRole('status', { name: 'Recording' });
-  await expect(indicator).toContainText(/Recording 00:0\d/);
+  await expect(indicator).toContainText(/Recording 00:\d\d/, media);
   await expect(page.getByRole('button', { name: 'Stop and transcribe' })).toBeVisible();
 
   await page.getByRole('link', { name: 'Search', exact: true }).click();
   await expect(page).toHaveURL(/\/search\/?$/);
-  await expect(indicator).toBeVisible();
-  await page.waitForTimeout(1200);
+  // The clock moving on another page shows the recording went on there.
+  await expect(indicator).toContainText(/Recording 00:(?!00)\d\d/, media);
   await indicator.getByRole('button', { name: 'Stop recording' }).click();
-  await expect(indicator).toHaveCount(0);
+  await expect(indicator).toHaveCount(0, media);
   expect(state.pieces).toBeGreaterThan(0);
   expect(state.stops).toEqual([{ id: 'r'.repeat(32), duration: expect.any(Number) }]);
 });
@@ -97,10 +104,10 @@ test('without the computer\'s audio only the microphone is recorded, and says so
   await page.goto('/recordings/');
   await page.getByRole('checkbox', { name: 'Everyone knows it is being recorded' }).click();
   await page.getByRole('button', { name: 'Start recording' }).click();
-  await expect(page.getByText('Only your microphone is being recorded.')).toBeVisible();
+  await expect(page.getByText('Only your microphone is being recorded.')).toBeVisible(media);
   expect(state.starts).toEqual([expect.objectContaining({ others: false })]);
   await page.getByRole('button', { name: 'Stop and transcribe' }).click();
-  await expect(page.getByRole('button', { name: 'Start recording' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Start recording' })).toBeVisible(media);
 });
 
 test('a Chrome meeting handoff prefills the title and workspace but still requires consent', async ({ page }) => {
@@ -116,11 +123,11 @@ test('a Chrome meeting handoff prefills the title and workspace but still requir
   await title.fill('Weekly planning with notes');
   await page.getByRole('checkbox', { name: 'Everyone knows it is being recorded' }).click();
   await start.click();
-  await expect.poll(() => state.starts).toEqual([
+  await expect.poll(() => state.starts, media).toEqual([
     { title: 'Weekly planning with notes', project: 'Meetings', workspace: 'research', others: true, consent: true },
   ]);
   await page.getByRole('button', { name: 'Stop and transcribe' }).click();
-  await expect(start).toBeVisible();
+  await expect(start).toBeVisible(media);
 });
 
 test('the desktop app on macOS says how to allow the computer\'s audio instead of recording silence', async ({ page }) => {
@@ -128,13 +135,13 @@ test('the desktop app on macOS says how to allow the computer\'s audio instead o
   await page.goto('/recordings/');
   await page.getByRole('checkbox', { name: 'Everyone knows it is being recorded' }).click();
   await page.getByRole('button', { name: 'Start recording' }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'macOS did not let Imprint' })).toContainText('Screen & System Audio Recording');
+  await expect(page.getByRole('alert').filter({ hasText: 'macOS did not let Imprint' })).toContainText('Screen & System Audio Recording', media);
   await expect(page.getByRole('button', { name: 'Start recording' })).toBeEnabled();
   expect(state.starts).toEqual([]);
   // Without the computer's audio, the microphone alone records.
   await page.getByRole('switch', { name: "Include the computer's audio" }).click();
   await page.getByRole('button', { name: 'Start recording' }).click();
-  await expect(page.getByText('Only your microphone is being recorded.')).toBeVisible();
+  await expect(page.getByText('Only your microphone is being recorded.')).toBeVisible(media);
   expect(state.starts).toEqual([expect.objectContaining({ others: false })]);
 });
 
