@@ -1,5 +1,5 @@
 ---
-title: ADR 0296 — Each Dispatcher role may pin its own client
+title: ADR 0297 — Each Dispatcher role may pin its own client
 description: Each session-starting Dispatcher role on a device and workspace may pin one client (or Any for Rotation); selection is assignee, then the role pin, then dispatch.default_client, then Rotation, with Review independence and an unavailable-pin fallback.
 ---
 
@@ -32,6 +32,8 @@ Today the only choices are `dispatch.default_client` for unassigned work and Rot
 
 **Review independence.** When Review is pinned to the client that did the Task's work, the next allowed client reviews that Task. The Board's strip says so once for the next such review. A model reviewing its own work tends to share its blind spots.
 
+Review also uses its pin for read-only hand-back judgments ([ADR 0271](0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md)).
+
 **Unavailable pin.** When a role's pinned client cannot run on this device (not installed, not signed in, sandbox unavailable, or unticked), that role falls back to the Rotation alone (not through `dispatch.default_client`), and the strip says so once while the pin stays unavailable.
 
 ## Rejected alternatives
@@ -54,7 +56,7 @@ Today the only choices are `dispatch.default_client` for unassigned work and Rot
 
 ## Validation
 
-- `tests/test_dispatch_clients.py` `RoleClientTests`: precedence (assignee → role → default → Rotation), unavailable pin → Rotation with a strip note, Review independence with a strip note, Land/Mend pin storage, a landing start using the Land pin, and status reporting pins.
+- `tests/test_dispatch_clients.py` `RoleClientTests`: precedence (assignee → role → default → Rotation), unavailable pin → Rotation with a strip note, Review independence with a strip note, a Review hand-back using the Review pin, Land/Mend pin storage, a landing start using the Land pin, and status reporting pins.
 - `tests/test_dispatch_clients.py` `RoleClientCliTests`: `imprint tasks dispatch client`, its refusal inside a Dispatched session, and `PUT /api/tasks/dispatch` with `role_clients`.
 - `imprint/ui/tests/board.spec.ts`: Chromium verifies that the Land switch and the landing client selector work independently.
 - Dashboard TypeScript, lint and the static production build passed on Linux.

@@ -672,7 +672,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
           role: str = 'work', handback: bool = False, landing: dict | None = None, on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
     """Claim ``task`` and start a Dispatched session of ``client`` on it
     (by default, choose by assignment, role pin, device default and
-    Rotation, ADRs 0261 and 0296): (the run's record, the client's process).
+    Rotation, ADRs 0261 and 0297): (the run's record, the client's process).
     ``cancelled`` says why the run must not start after all, or None; it
     is asked while the claim travels and once more before the client
     starts, and an answer raises ``Cancelled``."""
@@ -705,7 +705,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     where = f' in {distro}' if distro else ''
     if client is None:
         choices = clients.allowed(where=distro)
-        pin_role = 'land' if role == landing_session.ROLE else role
+        pin_role = {landing_session.ROLE: 'land', 'shepherd': 'review'}.get(role, role)
         client = (guards.reviewer(state, choices, workspace, distro) if role == 'review'
                   else clients.for_task(state, choices, tasks.device_name(), workspace=workspace, place=distro,
                                        role=pin_role))

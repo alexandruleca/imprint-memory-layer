@@ -188,7 +188,7 @@ def handbacks(workspace: str, *, choices: list[str] | None = None) -> list[dict]
         if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
             continue
         here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
-        client = clients.for_task(state, here, device, workspace=workspace, place=place)
+        client = clients.for_task(state, here, device, workspace=workspace, place=place, role='review')
         if client:
             found.append({**state, 'client': client, 'role': 'review', 'handback': True})
     return sorted(found, key=board_order)

@@ -440,6 +440,16 @@ class RoleClientTests(RoleClientCase):
         self.assertEqual(clients.for_task({'assignees': []}, self.THREE, 'here',
                                           workspace='default', role='land'), 'cursor')
 
+    def test_review_handback_uses_the_review_pin(self):
+        state = tasks.create('Ready for a hand-back judgment', project='example', status='ready',
+                             acceptance=['ok'], assignees=['user'], workspace='default')
+        store.set_role_client('default', 'review', 'cursor')
+        with patch.object(loop.guards, 'awaits_shepherd', return_value=True), \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            [picked] = loop.handbacks('default', choices=self.THREE)
+        self.assertEqual((picked['id'], picked['role'], picked['handback'], picked['client']),
+                         (state['id'], 'review', True, 'cursor'))
+
     def test_landing_start_uses_the_land_pin(self):
         state = {'id': 'T-land1', 'status': 'done', 'project': 'example', 'assignees': []}
         store.set_role_client('default', 'land', 'cursor')
@@ -453,6 +463,20 @@ class RoleClientTests(RoleClientCase):
             with self.assertRaisesRegex(LookupError, 'is not available'):
                 dispatched.start(state['id'], workspace='default', role=landing_session.ROLE,
                                  landing={'mode': 'merge'})
+        runner.assert_called_once_with('cursor')
+
+    def test_review_handback_start_uses_the_review_pin(self):
+        state = {'id': 'T-back1', 'status': 'ready', 'project': 'example', 'assignees': ['user']}
+        store.set_role_client('default', 'review', 'cursor')
+        with patch.object(tasks, 'get', return_value=state), \
+             patch.object(dispatched.guards, 'awaits_shepherd', return_value=True), \
+             patch.object(dispatched.folders, 'resolve', return_value={'ok': True}), \
+             patch.object(clients, 'allowed', return_value=self.THREE), \
+             patch.object(clients, 'detected', return_value=[]), \
+             patch.object(runners, 'get', wraps=runners.get) as runner, \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            with self.assertRaisesRegex(LookupError, 'is not available'):
+                dispatched.start(state['id'], workspace='default', role='review', handback=True)
         runner.assert_called_once_with('cursor')
 
     def test_status_reports_pins(self):
