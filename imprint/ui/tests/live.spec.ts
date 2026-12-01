@@ -321,8 +321,7 @@ test("the viewer can act in the permitted workspace and an open panel follows re
     answer_workspaces: grants,
     agents: [...remoteAgents(), agent({ id: 'outside', workspace: 'private' })],
   })]) }));
-  await mockRemoteConversation(page);
-  await page.route('**/api/agents/remote/bbbbbbbb/r2/conversation**', route => route.fulfill({ json: {
+  await page.route('**/api/agents/remote/bbbbbbbb/*/conversation**', route => route.fulfill({ json: {
     client: 'claude', entries: [], start: 0, next: 0, size: 0, more_before: false, messages: [], transcript: true,
   } }));
   const actions: { path: string; body: unknown }[] = [];
