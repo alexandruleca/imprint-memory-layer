@@ -452,8 +452,10 @@ export interface SkillVersion {
   replaced_at: number;
   paths: string[];
 }
-export interface SkillFolder { kind: SkillKind; folder: string; clients: string[] }
+export interface SkillFolder { kind: SkillKind; folder: string; clients: string[]; distribution?: string }
 export interface SkillProblem { path: string; problem: string }
+/** A folder in a WSL distribution that is not running: written once it runs (ADR 0291). */
+export interface SkillWaiting { kind: SkillKind; folder: string; distribution: string }
 /** What the last write into the clients' folders did. */
 export interface SkillReport {
   folders: SkillFolder[];
@@ -462,6 +464,8 @@ export interface SkillReport {
   taken: string[];
   kept: string[];
   problems: SkillProblem[];
+  /** An older API omits it. */
+  waiting?: SkillWaiting[];
   at: number;
   error?: string;
 }

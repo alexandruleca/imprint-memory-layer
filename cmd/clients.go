@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/hunter/imprint/internal/output"
 	"github.com/hunter/imprint/internal/platform"
@@ -62,6 +63,60 @@ type clientStatus struct {
 	Skills        []string `json:"skills,omitempty"`
 	Personas      []string `json:"personas,omitempty"`
 	PersonaFormat string   `json:"persona_format,omitempty"`
+	// WSL are the WSL profiles this installation registered the client in,
+	// each with the same folders in that profile's home (ADR 0291).
+	WSL []wslFolders `json:"wsl,omitempty"`
+}
+
+// wslFolders are a client's skill and persona folders in one registered WSL
+// profile, as \\wsl.localhost paths this runtime reads and writes.
+type wslFolders struct {
+	Distribution string   `json:"distribution"`
+	Label        string   `json:"label"`
+	Skills       []string `json:"skills,omitempty"`
+	Personas     []string `json:"personas,omitempty"`
+}
+
+// wslClientFolders lists, for each registration recorded for the client, its
+// folders in that profile's home. Registrations stand for connection there:
+// imprint wsl setup records one and remove or disconnect drops it.
+func wslClientFolders(c client, records []wslRegistration) []wslFolders {
+	if c.wslSkills == nil && c.wslPersonas == nil {
+		return nil
+	}
+	unc := func(distro string, folders []string) []string {
+		var out []string
+		for _, folder := range folders {
+			if validLinuxPath(folder) {
+				out = append(out, wslUNC(distro, folder))
+			}
+		}
+		return out
+	}
+	var found []wslFolders
+	seen := map[string]bool{}
+	for _, r := range records {
+		if r.Target != c.name || !validDistro(r.Profile.Distribution) {
+			continue
+		}
+		f := wslFolders{Distribution: r.Profile.Distribution, Label: c.label + " in WSL " + r.Profile.Distribution}
+		if r.User != "" {
+			f.Label += " (" + r.User + ")"
+		}
+		if c.wslSkills != nil {
+			f.Skills = unc(f.Distribution, c.wslSkills(r.Profile))
+		}
+		if c.wslPersonas != nil {
+			f.Personas = unc(f.Distribution, c.wslPersonas(r.Profile))
+		}
+		key := strings.Join(append(append([]string{f.Distribution}, f.Skills...), f.Personas...), "\x00")
+		if (len(f.Skills) == 0 && len(f.Personas) == 0) || seen[key] {
+			continue
+		}
+		seen[key] = true
+		found = append(found, f)
+	}
+	return found
 }
 
 // Clients lists the clients Imprint connects to and whether this runtime is
@@ -72,6 +127,9 @@ func Clients(args []string) {
 		output.Fail("Usage: imprint clients [--json]")
 	}
 	project := platform.FindProjectDir()
+	// Recorded only on a Windows runtime (imprint wsl); unreadable, the
+	// WSL homes are left out and the local folders still listed.
+	records, _ := readWSLRegistrations(project)
 	list := make([]clientStatus, 0, len(clients))
 	for _, c := range clients {
 		connected, err := isConnected(c, project)
@@ -86,6 +144,7 @@ func Clients(args []string) {
 			status.Personas = c.personas()
 			status.PersonaFormat = c.personaFormat
 		}
+		status.WSL = wslClientFolders(c, records)
 		list = append(list, status)
 	}
 	if asJSON {

@@ -25,6 +25,12 @@ three rules hold:
   more, is removed from that folder only while it still holds what Imprint
   wrote. One removed in the client is written again: Imprint is where items
   are removed.
+
+On a Windows runtime, a client registered in a WSL profile (``imprint wsl
+setup``) is a client of its own here, reading the same folders in that
+profile's home (``wsl`` in the clients table; ADR 0291). Reading a stopped
+distribution's files starts it, so its folders are left as they are, and
+remembered, until it runs.
 """
 from __future__ import annotations
 
@@ -113,9 +119,64 @@ def readers(kind: str, folder, clients: list[dict]) -> list[str]:
             if client.get('connected') and key in {_key(f) for f in _folders(kind, client)}]
 
 
+def expand(clients: list[dict]) -> list[dict]:
+    """The clients, and each WSL profile a client is registered in as a
+    connected client of its own, with its ``distribution`` (ADR 0291).
+    Expanding twice changes nothing."""
+    expanded = []
+    for client in clients:
+        expanded.append({key: value for key, value in client.items() if key != 'wsl'})
+        for profile in client.get('wsl') or []:
+            distribution = profile.get('distribution') if isinstance(profile, dict) else None
+            if not distribution:
+                continue
+            expanded.append({'name': client.get('name'), 'connected': True, 'distribution': distribution,
+                             'label': profile.get('label') or f"{client.get('label') or client.get('name')} "
+                                                               f'in WSL {distribution}',
+                             'skills': profile.get('skills') or [], 'personas': profile.get('personas') or [],
+                             'persona_format': client.get('persona_format') or ''})
+    return expanded
+
+
+def _places(clients: list[dict]) -> dict[str, str]:
+    """The WSL distribution of each folder the clients read in one, by folder key."""
+    found: dict[str, str] = {}
+    for client in clients:
+        if client.get('distribution'):
+            for kind in registry.KINDS:
+                for folder in _folders(kind, client):
+                    found[_key(folder)] = client['distribution']
+    return found
+
+
+def _distribution(folder, places: dict[str, str]) -> str | None:
+    """The WSL distribution a folder is in; None for this computer's own."""
+    from .wsl_paths import windows_to_linux
+    located = windows_to_linux(str(folder))
+    return places.get(_key(folder)) or (located[0] if located else None)
+
+
+def _running() -> list[str] | None:
+    from .wsl_paths import running_distributions
+    return running_distributions()
+
+
+def _stopped(distributions) -> set[str]:
+    """Those of the distributions that are not running, or all of them when
+    WSL cannot say: looking into a stopped one starts it."""
+    distributions = {d for d in distributions if d}
+    if not distributions:
+        return set()
+    running = _running()
+    if running is None:
+        return distributions
+    running = {name.lower() for name in running}
+    return {d for d in distributions if d.lower() not in running}
+
+
 def _clients() -> list[dict]:
     from .commands import clients
-    return clients()
+    return expand(clients())
 
 
 # ── Reading and writing items on disk ─────────────────────────────
@@ -219,20 +280,31 @@ def _save(folder, doc: dict) -> None:
                                   'items': dict(sorted(doc['items'].items()))}, indent=2) + '\n')
 
 
-def _known() -> list[tuple[str, str, str]]:
-    """``(kind, folder, format)`` of each folder this device wrote into."""
+def _known_entries() -> list[dict]:
     try:
         entries = json.loads((config.get_data_dir() / KNOWN).read_text(encoding='utf-8'))
-        return [(e['kind'], e['folder'], e.get('format') or MARKDOWN) for e in entries
-                if e.get('kind') in registry.KINDS and e.get('folder') and (e.get('format') or MARKDOWN) in FORMATS]
-    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return [e for e in entries if isinstance(e, dict) and e.get('kind') in registry.KINDS
+                and isinstance(e.get('folder'), str) and e['folder'] and (e.get('format') or MARKDOWN) in FORMATS]
+    except (OSError, ValueError, TypeError):
         return []
 
 
-def _save_known(folders) -> None:
+def _known() -> list[tuple[str, str, str]]:
+    """``(kind, folder, format)`` of each folder this device wrote into."""
+    return [(e['kind'], e['folder'], e.get('format') or MARKDOWN) for e in _known_entries()]
+
+
+def _known_places() -> dict[str, str]:
+    """The WSL distribution of each folder written into in one, by folder key."""
+    return {_key(e['folder']): e['wsl'] for e in _known_entries() if isinstance(e.get('wsl'), str) and e['wsl']}
+
+
+def _save_known(folders, places: dict[str, str] | None = None) -> None:
     path = config.get_data_dir() / KNOWN
+    places = places or {}
     if folders:
-        _write_file(path, json.dumps([{'kind': k, 'folder': f, **({'format': fmt} if fmt != MARKDOWN else {})}
+        _write_file(path, json.dumps([{'kind': k, 'folder': f, **({'format': fmt} if fmt != MARKDOWN else {}),
+                                       **({'wsl': places[_key(f)]} if places.get(_key(f)) else {})}
                                       for k, f, fmt in folders], indent=2) + '\n')
     else:
         path.unlink(missing_ok=True)
@@ -294,26 +366,36 @@ def apply(clients: list[dict] | None = None) -> dict:
     why (``problems``). When the clients cannot be listed it raises, and
     nothing is written or removed."""
     with _LOCK, _FileLock():
-        if clients is None:
-            clients = _clients()
+        clients = expand(_clients() if clients is None else clients)
         targets = plan(clients)
         shapes = formats(clients)
 
         def shape(kind: str, folder: str) -> str:
             return shapes.get(_key(folder), MARKDOWN) if kind == 'persona' else MARKDOWN
 
-        report = {'folders': [{'kind': kind, 'folder': folder, 'clients': readers(kind, folder, clients),
-                               **({'format': shape(kind, folder)} if shape(kind, folder) != MARKDOWN else {})}
-                              for kind in registry.KINDS for folder in targets[kind]],
-                  'written': [], 'removed': [], 'taken': [], 'kept': [], 'problems': [], 'at': time.time()}
-        wanted = {(kind, _key(folder)) for kind in registry.KINDS for folder in targets[kind]}
         known = _known()
+        places = {**_known_places(), **_places(clients)}
+        report = {'folders': [{'kind': kind, 'folder': folder, 'clients': readers(kind, folder, clients),
+                               **({'format': shape(kind, folder)} if shape(kind, folder) != MARKDOWN else {}),
+                               **({'distribution': d} if (d := _distribution(folder, places)) else {})}
+                              for kind in registry.KINDS for folder in targets[kind]],
+                  'written': [], 'removed': [], 'taken': [], 'kept': [], 'problems': [], 'waiting': [],
+                  'at': time.time()}
+        wanted = {(kind, _key(folder)) for kind in registry.KINDS for folder in targets[kind]}
         folders: dict[tuple[str, str], tuple[str, str, str]] = {}
         for kind, folder, fmt in [(k, f, shape(k, f)) for k in registry.KINDS for f in targets[k]] + known:
             folders.setdefault((kind, _key(folder)), (kind, folder, fmt))
+        # A stopped distribution's folders wait, untouched and remembered, until it runs.
+        stopped = _stopped(_distribution(folder, places) for _, folder, _ in folders.values())
+        paused = {key for key, (_, folder, _) in folders.items() if _distribution(folder, places) in stopped}
+        for key in paused:
+            kind, folder, _ = folders[key]
+            report['waiting'].append({'kind': kind, 'folder': folder, 'distribution': _distribution(folder, places)})
         manifests: dict[tuple[str, str], dict] = {}
         unreadable: list[tuple[str, str, str]] = []
         for key, (kind, folder, fmt) in folders.items():
+            if key in paused:
+                continue
             try:
                 manifests[key] = _load(kind, folder)
             except ValueError as error:
@@ -362,7 +444,8 @@ def apply(clients: list[dict] | None = None) -> dict:
                 _save(folder, doc)
             except OSError as error:
                 report['problems'].append({'path': folder, 'problem': f'The manifest could not be written: {error}'})
-        _save_known([folders[key] for key, doc in manifests.items() if doc['items']] + unreadable)
+        _save_known([folders[key] for key, doc in manifests.items() if doc['items']] + unreadable
+                    + [entry for entry in known if (entry[0], _key(entry[1])) in paused], places)
         try:
             _write_file(config.get_data_dir() / REPORT, json.dumps(report, indent=2) + '\n')
         except OSError:
@@ -461,9 +544,10 @@ async def loop() -> None:
 def found(clients: list[dict] | None = None) -> list[dict]:
     """Skills and personas in the connected clients' folders that Imprint
     did not write and does not hold, for the user to adopt."""
-    clients = _clients() if clients is None else clients
+    clients = expand(_clients() if clients is None else clients)
     held = {(item['kind'], item['hash']) for item in registry.list_all(with_files=False)}
     shapes = formats(clients)
+    places = _places(clients)
     folders: dict[tuple[str, str], tuple[str, str, str]] = {}
     for client in clients:
         if not client.get('connected'):
@@ -473,7 +557,10 @@ def found(clients: list[dict] | None = None) -> list[dict]:
                 fmt = shapes.get(_key(folder), MARKDOWN) if kind == 'persona' else MARKDOWN
                 folders.setdefault((kind, _key(folder)), (kind, folder, fmt))
     results = []
+    stopped = _stopped(_distribution(folder, places) for _, folder, _ in folders.values())
     for kind, folder, fmt in folders.values():
+        if _distribution(folder, places) in stopped:
+            continue  # Looking would start the distribution.
         try:
             managed = _load(kind, folder)['items']
         except ValueError:
@@ -510,7 +597,7 @@ def adopt(path: str, kind: str, clients: list[dict] | None = None) -> dict:
     """Keep a skill or persona found in a client's folder in the registry.
     Only what ``found`` lists can be adopted; the folder stays where it is,
     and Imprint manages it from then on where it writes that kind."""
-    clients = _clients() if clients is None else clients
+    clients = expand(_clients() if clients is None else clients)
     match = next((f for f in found(clients) if f['kind'] == kind and _key(f['path']) == _key(path)), None)
     if match is None:
         raise KeyError(path)

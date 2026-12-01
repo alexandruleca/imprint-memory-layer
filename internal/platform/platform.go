@@ -712,12 +712,13 @@ func CursorAgentsDirs() []string {
 // each (ADR 0171): ~/.codex/agents, under CODEX_HOME when that is set.
 func CodexAgentsDir() string { return filepath.Join(CodexHome(), "agents") }
 
-// CursorSkillsDirs: Cursor reads ~/.agents/skills and ~/.cursor/skills, and
-// for compatibility ~/.claude/skills and ~/.codex/skills.
+// CursorSkillsDirs: Cursor's own ~/.cursor/skills. Cursor also reads
+// ~/.agents/skills and, as third-party folders, ~/.claude/skills and
+// ~/.codex/skills, but not on every surface and setting; it lists a name
+// found in several once, preferring its own folder's copy. So Imprint
+// counts only on Cursor's own folder (ADR 0290).
 func CursorSkillsDirs() []string {
-	home := HomeDir()
-	return []string{AgentsSkillsDir(), filepath.Join(CursorConfigDir(), "skills"),
-		filepath.Join(home, ".claude", "skills"), filepath.Join(home, ".codex", "skills")}
+	return []string{filepath.Join(CursorConfigDir(), "skills")}
 }
 
 // CopilotSkillsDirs: Copilot's personal skills, ~/.agents/skills or its home's.

@@ -50,6 +50,8 @@ def _report(report: dict, quiet: bool) -> None:
                            ('kept', 'Kept an older edit in history from')):
             for path in report[key]:
                 _say(f'{label} {path}')
+        for folder in report.get('waiting') or []:
+            _say(f"Waiting for WSL {folder['distribution']} to run: {folder['folder']}")
     for problem in report['problems']:
         print(f"! {problem['path']}: {problem['problem']}", file=sys.stderr, flush=True)
 

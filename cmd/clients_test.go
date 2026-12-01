@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -228,8 +229,8 @@ func TestStaleRegistrationIsNotConnectedButIsCleaned(t *testing.T) {
 }
 
 // The clients table says where each client reads skills and personas
-// (ADRs 0169, 0171): Claude Code its own folders, the others ~/.agents/skills
-// first.
+// (ADRs 0169, 0171): Claude Code and Cursor their own folders (ADR 0290), the
+// others ~/.agents/skills first.
 func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -238,7 +239,7 @@ func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 	t.Setenv("COPILOT_HOME", "")
 	shared := filepath.Join(home, ".agents", "skills")
 	want := map[string]string{"claude-code": filepath.Join(home, ".claude", "skills"), "codex": shared,
-		"cursor": shared, "copilot": shared, "opencode": shared}
+		"cursor": filepath.Join(home, ".cursor", "skills"), "copilot": shared, "opencode": shared}
 	for _, c := range clients {
 		first, ok := want[c.name]
 		if !ok {
@@ -279,4 +280,60 @@ func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 			t.Errorf("%s persona format = %q, want %q", c.name, c.personaFormat, formats[c.name])
 		}
 	}
+}
+
+// A client registered in a WSL profile reads the same folders in that
+// profile's home, which imprint clients --json reports as \\wsl.localhost
+// paths for the registry to write into (ADR 0291).
+func TestClientsListTheirFoldersInRecordedWSLProfiles(t *testing.T) {
+	profile := wslProfile{Distribution: "Ubuntu-26.04", Home: "/home/alex", ClaudeHome: "/home/alex/.claude",
+		CodexHome: "/home/alex/.codex", CursorHome: "/home/alex/.cursor", CopilotHome: "/home/alex/.copilot"}
+	records := []wslRegistration{{Profile: profile, Target: "cursor"}, {Profile: profile, Target: "claude-code"},
+		{Profile: profile, Target: "codex"}, {Profile: profile, Target: "cline"},
+		{Profile: profile, Target: "cursor"}} // A duplicate record lists the profile once.
+	unc := func(p string) string { return `\\wsl.localhost\Ubuntu-26.04` + strings.ReplaceAll(p, "/", `\`) }
+	want := map[string]wslFolders{
+		"cursor": {Distribution: "Ubuntu-26.04", Label: "Cursor in WSL Ubuntu-26.04",
+			Skills:   []string{unc("/home/alex/.cursor/skills")},
+			Personas: []string{unc("/home/alex/.cursor/agents"), unc("/home/alex/.claude/agents")}},
+		"claude-code": {Distribution: "Ubuntu-26.04", Label: "Claude Code in WSL Ubuntu-26.04",
+			Skills: []string{unc("/home/alex/.claude/skills")}, Personas: []string{unc("/home/alex/.claude/agents")}},
+		"codex": {Distribution: "Ubuntu-26.04", Label: "Codex in WSL Ubuntu-26.04",
+			Skills: []string{unc("/home/alex/.agents/skills")}, Personas: []string{unc("/home/alex/.codex/agents")}},
+	}
+	for _, c := range clients {
+		got := wslClientFolders(c, records)
+		expected, ok := want[c.name]
+		if !ok {
+			if len(got) != 0 {
+				t.Errorf("%s lists WSL folders: %v", c.name, got)
+			}
+			continue
+		}
+		if len(got) != 1 || !reflect.DeepEqual(got[0], expected) {
+			t.Errorf("%s WSL folders = %+v, want %+v", c.name, got, expected)
+		}
+	}
+	// A custom user is named; a home the probe did not find gives no folder.
+	custom := profile
+	custom.CursorHome = ""
+	got := wslClientFolders(clientNamed(t, "cursor"), []wslRegistration{{Profile: custom, User: "bob", Target: "cursor"}})
+	if len(got) != 1 || got[0].Label != "Cursor in WSL Ubuntu-26.04 (bob)" || len(got[0].Skills) != 0 ||
+		!slices.Equal(got[0].Personas, []string{unc("/home/alex/.claude/agents")}) {
+		t.Errorf("custom profile = %+v", got)
+	}
+	if got := wslClientFolders(clientNamed(t, "codex"), nil); got != nil {
+		t.Errorf("no records gave %v", got)
+	}
+}
+
+func clientNamed(t *testing.T, name string) client {
+	t.Helper()
+	for _, c := range clients {
+		if c.name == name {
+			return c
+		}
+	}
+	t.Fatalf("no client %s", name)
+	return client{}
 }
