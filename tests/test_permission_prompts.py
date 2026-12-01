@@ -538,8 +538,9 @@ class LiveTests(unittest.TestCase):
 
     def test_needs_you_answers_a_prompt_whose_session_live_does_not_show(self):
         from imprint import needs_you
-        prompt = {**agents_live._prompt_view(pp.describe(bash_payload())), 'session': 'c0nv1', 'cwd': '/home/alex/shop'}
-        with patch('imprint.agents_live.live', return_value={'agents': [], 'prompts': [prompt]}):
+        prompt = pp.describe(bash_payload())
+        with patch.object(agents_live, 'prompts', return_value=[prompt]), \
+                patch.object(agents_live.agent_activity, 'connected_sessions', return_value=[]):
             [row] = needs_you._answers('default')
         self.assertEqual((row['kind'], row['id'], row['prompt']['id']), ('answer', f"prompt:{prompt['id']}", prompt['id']))
         self.assertIn('Claude Code asks: Bash: Run the tests', row['reason'])
@@ -564,6 +565,9 @@ class LiveReportTests(LiveCase):
         self.assertEqual([p['id'] for p in agent['prompts']], [mine['id']])
         self.assertEqual([p['id'] for p in report['prompts']], [other['id']])
         self.assertEqual(report['counts']['needs_answer'], 1)
+        from imprint import needs_you
+        with patch.object(agents_live.live_transcripts, 'read', side_effect=AssertionError('prompt is authoritative')):
+            self.assertEqual(needs_you._answers('default'), needs_you._answers('default', report))
         from fastapi.testclient import TestClient
         from imprint.api import app
         client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
@@ -779,7 +783,7 @@ class CursorLiveTests(unittest.TestCase):
     def test_needs_you_names_cursor_for_a_call_whose_session_live_does_not_show(self):
         from imprint import needs_you
         prompt = {**agents_live._prompt_view(pp.cursor_describe(cursor_shell())), 'session': 'f2dc5f87', 'cwd': '/home/alex/shop'}
-        with patch('imprint.agents_live.live', return_value={'agents': [], 'prompts': [prompt]}):
+        with patch('imprint.agents_live.answer_report', return_value={'agents': [], 'prompts': [prompt]}):
             [row] = needs_you._answers('default')
         self.assertIn('Cursor asks: Shell: touch notes.txt', row['reason'])
         self.assertEqual(row['title'], 'Cursor in /home/alex/shop')

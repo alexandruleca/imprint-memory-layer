@@ -248,7 +248,7 @@ class PermissionTests(PromptCase):
         # Live shows it on no terminal session's card; Needs you lists it, named by the project.
         from imprint import agents_live, needs_you
         shown = {**agents_live._prompt_view(record), 'session': record['session'], 'cwd': record['cwd']}
-        with patch('imprint.agents_live.live', return_value={'agents': [], 'prompts': [shown]}):
+        with patch('imprint.agents_live.answer_report', return_value={'agents': [], 'prompts': [shown]}):
             [row] = needs_you._answers('default')
         self.assertEqual((row['id'], row['title'], row['project']), (f"prompt:{record['id']}", 'Cursor (hosted) in shop', 'shop'))
         self.assertIn('Cursor asks: Shell: Not in allowlist: echo', row['reason'])

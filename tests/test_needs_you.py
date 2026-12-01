@@ -13,7 +13,7 @@ from test_dispatch_api import DispatchApiCase
 class NeedsYouCase(DispatchApiCase):
     def setUp(self):
         super().setUp()
-        patcher = patch('imprint.agents_live.live', return_value={'agents': []})
+        patcher = patch('imprint.agents_live.answer_report', return_value={'agents': []})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -129,7 +129,7 @@ class ReasonTests(NeedsYouCase):
         agent = {'id': 'sess-1', 'name': 'grimforge', 'client': 'claude-code', 'state': 'needs_answer',
                  'question': 'Ship it to main too?', 'since': 1795800000.0, 'workspace': 'default',
                  'task': {'id': self.task, 'title': 'Add a done file'}, 'activity': {}}
-        with patch('imprint.agents_live.live', return_value={'agents': [agent, {**agent, 'id': 'b', 'state': 'working'}]}):
+        with patch('imprint.agents_live.answer_report', return_value={'agents': [agent, {**agent, 'id': 'b', 'state': 'working'}]}):
             [row] = self.rows('answer')
         self.assertEqual(row['task'], self.task)
         self.assertIn('grimforge asks: Ship it to main too?', row['reason'])
@@ -240,11 +240,14 @@ class CountTests(NeedsYouCase):
         self.assertEqual((found['count'], found['needs_you'], found['needs_you_listed']), (1, 0, 1))
 
     def test_the_orb_reads_live_once_for_both_counts_without_todays_tokens(self):
-        with patch('imprint.agents_live.live', return_value={'agents': []}) as read:
+        report = {'agents': []}
+        with patch('imprint.agents_live.live', return_value=report) as live, \
+                patch('imprint.agents_live.answer_report', return_value=report) as answers:
             self.api.get('/api/agents/waiting')
+            live.assert_called_once_with(tokens=False)
+            answers.assert_not_called()
             self.rows()
-        self.assertEqual(read.call_count, 2)  # once for the orb, once for the list on its own
-        self.assertTrue(all(call.kwargs == {'tokens': False} for call in read.call_args_list))
+            answers.assert_called_once_with()
 
     def test_nothing_listed_on_a_quiet_board(self):
         found = self.api.get('/api/agents/waiting').json()
