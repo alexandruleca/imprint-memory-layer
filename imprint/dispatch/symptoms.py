@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 
 from .. import config, landing, tasks
@@ -42,6 +43,11 @@ _ci_cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
 # workspace -> (when, [(project, repo, base, latest finished run)]): what the last check that
 # asked found, which Needs you reads without asking GitHub or git itself (ADR 0298).
 _ci_found: dict[str, tuple[float, list[tuple[str | None, str, str, dict]]]] = {}
+_ci_checking: set[str] = set()  # workspaces whose check runs in the background now
+_ci_lock = threading.Lock()
+# How a read gets the CI answer: ask now (the CLI, the strip's refresh), start a check in the
+# background and show the last answer (the strip), or only the last answer (Needs you).
+ASK, SOON, CACHED = 'ask', 'soon', 'cached'
 
 
 def _setting(key: str):
@@ -255,15 +261,42 @@ def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict | None:
     return answer
 
 
-def _ci_runs(workspace: str, *, ask: bool) -> list[tuple[str | None, str, str, dict]]:
+def _ci_runs(workspace: str, *, ci: str) -> list[tuple[str | None, str, str, dict]]:
     """The latest finished CI run on each project's base, by GitHub repository and base.
-    ``ask``: check the projects and ``gh`` when the last answer is older than ``CI_TTL``;
-    otherwise only what the last check found, however old, so Needs you never waits on
-    the network or git for it (ADR 0298)."""
+    When the last answer is older than ``CI_TTL``: ``ASK`` checks the projects and ``gh``
+    now; ``SOON`` starts that check in the background and returns the last answer;
+    ``CACHED`` returns the last answer however old. Needs you never waits on the network
+    or git for it, and the strip waits only on the first check (ADR 0298)."""
     held = _ci_found.get(workspace)
-    if held and (not ask or time.monotonic() - held[0] < CI_TTL):
+    if held and time.monotonic() - held[0] < CI_TTL:
         return held[1]
-    if not ask:
+    if ci == SOON:
+        _check_soon(workspace)
+    if ci != ASK:
+        return held[1] if held else []
+    return _check_ci(workspace)
+
+
+def _check_soon(workspace: str) -> None:
+    with _ci_lock:
+        if workspace in _ci_checking:
+            return
+        _ci_checking.add(workspace)
+
+    def check():
+        try:
+            _check_ci(workspace)
+        except Exception as error:  # a background check must never take the server down
+            print(f'[imprint] mend could not check CI in {workspace}: {error}', file=sys.stderr, flush=True)
+        finally:
+            with _ci_lock:
+                _ci_checking.discard(workspace)
+    threading.Thread(target=check, name=f'mend-ci-{workspace}', daemon=True).start()
+
+
+def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
+    if not prs.available():
+        _ci_found[workspace] = (time.monotonic(), [])
         return []
     from . import git
     found, seen = [], set()
@@ -290,11 +323,11 @@ def _ci_runs(workspace: str, *, ask: bool) -> list[tuple[str | None, str, str, d
     return found
 
 
-def _ci_failed(workspace: str, *, now: float, ask: bool = True) -> list[dict]:
-    if not _setting('dispatch.mend.ci_failed') or (ask and not prs.available()):
+def _ci_failed(workspace: str, *, now: float, ci: str = ASK) -> list[dict]:
+    if not _setting('dispatch.mend.ci_failed'):
         return []
     found = []
-    for project, repo, base, run in _ci_runs(workspace, ask=ask):
+    for project, repo, base, run in _ci_runs(workspace, ci=ci):
         if (run.get('conclusion') or '').lower() != 'failure':
             continue
         updated = run.get('updatedAt')
@@ -317,12 +350,12 @@ def _ci_failed(workspace: str, *, now: float, ask: bool = True) -> list[dict]:
     return found
 
 
-def compute(workspace: str | None = None, *, now: float | None = None, ask_ci: bool = True) -> list[dict]:
+def compute(workspace: str | None = None, *, now: float | None = None, ci: str = ASK) -> list[dict]:
     """Active symptoms for ``workspace`` on this device, newest first.
 
     Shown whether or not the Mend role is on. Each entry names its Task or
-    device and the facts that make it a symptom. ``ask_ci`` False reads only
-    the CI answer the strip or status last found, never ``gh`` or git.
+    device and the facts that make it a symptom. ``ci`` is how the CI answer
+    is read when it is older than ``CI_TTL``: ``ASK``, ``SOON`` or ``CACHED``.
     """
     active = workspace or config.get_active_workspace()
     at = now if now is not None else time.time()
@@ -333,7 +366,7 @@ def compute(workspace: str | None = None, *, now: float | None = None, ask_ci: b
         *_switch_off(now=at, workspace=active),
         *_not_landed(active, by_id, now=at),
         *_deploy_conflicts(active, by_id, now=at),
-        *_ci_failed(active, now=at, ask=ask_ci),
+        *_ci_failed(active, now=at, ci=ci),
     ]
     found.sort(key=lambda row: -(row['since'] or 0))
     return found
@@ -343,7 +376,7 @@ def needs_you_rows(workspace: str, *, now: float | None = None) -> list[dict]:
     """Needs-you rows for the Symptoms group (kind ``symptom``). Needs you answers
     in about a second, so its CI symptom is what the strip or status last found."""
     rows = []
-    for item in compute(workspace, now=now, ask_ci=False):
+    for item in compute(workspace, now=now, ci=CACHED):
         rows.append({
             'kind': 'symptom',
             'id': item['id'],

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -400,6 +401,21 @@ class CiInNeedsYouTests(BoardCase):
             rows = symptoms.needs_you_rows('default')
         self.assertEqual([r['symptom'] for r in rows], [symptoms.CI_FAILED])
 
+    def test_the_strip_checks_ci_in_the_background_and_shows_the_last_answer(self):
+        failed = ('shop', 'o/r', 'dev', {'conclusion': 'failure', 'databaseId': 4, 'workflowName': 'ci'})
+        checked = threading.Event()
+
+        def check(workspace):
+            symptoms._ci_found[workspace] = (time.monotonic(), [failed])
+            checked.set()
+            return [failed]
+        with patch.object(symptoms, '_check_ci', side_effect=check) as ask:
+            self.assertEqual(symptoms.compute('default', ci=symptoms.SOON), [])  # nothing yet: not waited for
+            self.assertTrue(checked.wait(5))
+            self.assertEqual([s['kind'] for s in symptoms.compute('default', ci=symptoms.SOON)],
+                             [symptoms.CI_FAILED])
+            self.assertEqual(ask.call_count, 1)  # fresh for CI_TTL: no second check
+
 
 class SurfacesTests(BoardCase):
     def setUp(self):
@@ -410,6 +426,9 @@ class SurfacesTests(BoardCase):
 
     def test_status_and_needs_you_show_symptoms_with_mend_off(self):
         self.assertEqual(store.roles('default'), set())
+        no_check = patch.object(symptoms, '_check_soon')  # the strip's background CI check
+        no_check.start()
+        self.addCleanup(no_check.stop)
         now = time.time()
         self._seed_pass_over(self.task, 'waiting for T-other to reach dev', since=now - 40 * 60)
         with patch.object(status, 'folders') as folders_mod, \

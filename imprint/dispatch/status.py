@@ -132,7 +132,8 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         'keep': here in kept,
         'keeping': sorted(kept - {here}),
         # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0298).
-        'symptoms': symptoms.compute(workspace),
+        # The strip shows the last CI answer and checks again in the background; the CLI asks.
+        'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON),
     }
     if projects:
         found['projects'] = folders.open_projects(workspace)
