@@ -105,7 +105,9 @@ jobs:
       - run: go build -o build/ .
       - run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
       - run: python -m pip check
-      - run: python -m unittest discover -s tests -v
+      # A crash of the interpreter (qemu-user has segfaulted it, exit 139) prints
+      # every thread's Python stack instead of only "Segmentation fault".
+      - run: python -X faulthandler -m unittest discover -s tests -v
       # The dashboard static export is not tracked; the smoke serves it. It is
       # the same on every platform, so it is built once.
       - uses: actions/download-artifact@v4
