@@ -3,9 +3,10 @@ title: ADR 0228 — A Dispatched session that fails to start ends the pass and c
 description: When a claimed Task's session cannot start, the Dispatcher records the failure, ends its pass, and counts it toward dispatch.failure_limit, but not toward the two failures that hand a Task to the person.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-28
 - Amends: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) — its "Failures", for sessions that fail before their client starts
+- Amended by: [ADR 0279](0279-repeated-failed-starts-park-the-task.md) — when a failed start hands off a Task and how it counts toward switching off
 - Related: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (runners and clients), [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) (outcomes of a running session)
 
 ## Context

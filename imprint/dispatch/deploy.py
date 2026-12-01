@@ -20,13 +20,26 @@ branch and its base stood, here and on the remote, and this device tries
 that Task again only when one of them moves, the Task gets a checkpoint or
 moves, or the person acts on it; never because time passed. A Task whose
 base is another Task's branch is never deployed into it, and waits for the
-person (ADR 0274).
+person (ADR 0274). A lasting refusal (Task branch as base, no upstream
+remote, or a default branch not allowed) is not tried again until the Task
+changes or ``dispatch.deploy_branches`` lists the base for Deploy
+(ADR 0280).
 
 The Shepherd role (ADR 0270) merges the same way: Tasks a Dispatched review
 passed, and Tasks in Review or Done whose GitHub pull request is approved,
 but never into the remote's default branch, whatever
 ``dispatch.deploy_branches`` says. What either role may not merge waits
-for the person with a link to merge it, which Needs you shows.
+for the person with a link to merge it, which Needs you shows. Pull-request
+lookups resolve each project's remote once per pass, and a merged, closed
+or missing PR is not asked again until the Task changes (ADR 0280).
+
+Neither merges a Task before its Blockers land (ADR 0282): a Blocker not
+Done, or Done in the same project with its last checkpoint commit not yet
+in ``<remote>/<base>``, the branch the merge goes into (ADR 0254's rule).
+Such a Task waits, with no run, no comment and no failure, and the
+Dispatcher's status says what it waits for; it is merged on the first pass
+that finds its Blockers there. This copy's refs are read every pass; the
+remote is fetched for it at most every ``PROBE_EVERY``.
 """
 
 from __future__ import annotations
@@ -52,7 +65,12 @@ FAILED = 'could not deploy it'
 # How often, at most, the Dispatcher asks a remote whether a held Task's branch or base moved there (ADR 0274).
 PROBE_EVERY = 300.0
 _probed: dict[str, float] = {}  # by failed deploy run: when the remote was last asked
+_base_fetched: dict[tuple[str, str, str], float] = {}  # by (folder, remote, base): when a waiting Task last fetched it
 _REJECTED = ('[rejected]', 'non-fast-forward', 'fetch first', 'failed to update ref', 'cannot lock ref')
+# Lasting refusals: skip the Task in candidates until it, or deploy_branches, changes (ADR 0280).
+_LASTING = (TASK_BASE, NO_REMOTE, DEFAULT_REFUSED)
+# Settled pull requests (merged, closed, or none) remembered until the Task changes (ADR 0280).
+_settled_prs: dict[str, tuple[float, str | None, dict | None]] = {}
 
 
 def _tag(event: dict) -> dict | None:
@@ -77,11 +95,23 @@ def candidates(workspace: str, *, pull_requests: bool = False, probe: bool = Fal
     """The workspace's Tasks waiting to be deployed, oldest first: Done ones a
     Dispatched review passed (``via`` review) and, with ``pull_requests``
     (the Shepherd, ADR 0270), Tasks in Review or Done whose GitHub pull
-    request is approved (``via`` pr). ``probe``: the Dispatcher's pass,
-    which may ask a remote whether a held Task's branch or base moved there;
-    a Board read never reaches the network."""
-    found = []
+    request is approved (``via`` pr), leaving out those whose Blockers have
+    not landed (ADR 0282). ``probe``: the Dispatcher's pass, which may ask a
+    remote whether a held Task's branch or base moved there, or fetch the
+    base a waiting Task's Blockers should be in; a Board read never reaches
+    the network."""
+    return lined_up(workspace, pull_requests=pull_requests, probe=probe)[0]
+
+
+def lined_up(workspace: str, *, pull_requests: bool = False,
+             probe: bool = False) -> tuple[list[dict], list[dict]]:
+    """``candidates``, and the Tasks that would be among them but wait for
+    their Blockers to land (ADR 0282), oldest first, each with ``waits_for``
+    (the Blockers' ids) and ``waits`` (what the status shows)."""
+    found, held_back = [], []
     kept = tasks.keeping(workspace)
+    # One folder resolve and remote URL per project for this pass (ADR 0280).
+    remotes: dict[str, str | None] = {}
     for state in [*tasks.listing(status='done', workspace=workspace),
                   *(tasks.listing(status='review', workspace=workspace) if pull_requests else [])]:
         if tasks.kept_away(state, kept):
@@ -96,12 +126,93 @@ def candidates(workspace: str, *, pull_requests: bool = False, probe: bool = Fal
             via = 'pr'
         else:
             continue
-        if _held(state, workspace, history, probe=probe):
-            continue  # its last deploy here failed, and nothing moved since (ADR 0274)
-        if via == 'pr' and not prs.approved(_pull_request(state, workspace)):
+        blockers = unlanded(state, workspace, probe=probe)
+        if blockers:
+            held_back.append({**state, 'via': via, 'waits_for': blockers, 'waits': waits_text(blockers)})
+            continue  # merged on the first pass that finds them in its base (ADR 0282)
+        if _held(state, workspace, history, probe=probe) or _lasting_hold(state['id'], workspace, history):
+            continue  # failed or lasting refusal, and nothing relevant changed (ADRs 0274, 0280)
+        if via == 'pr' and not prs.approved(_pull_request(state, workspace, history, remotes)):
             continue
         found.append({**state, 'via': via})
-    return sorted(found, key=lambda s: s['status_at'])
+    return sorted(found, key=lambda s: s['status_at']), sorted(held_back, key=lambda s: s['status_at'])
+
+
+def waits_text(blockers: list[str]) -> str:
+    """What the Dispatcher's status says of a Task deploy leaves for its Blockers."""
+    names = blockers if len(blockers) < 3 else [', '.join(blockers[:-1]), blockers[-1]]
+    return f"waits for {' and '.join(names)} to land"
+
+
+def _target(state: dict, workspace: str, *, network: bool = True) -> tuple[str, str, str] | None:
+    """The folder, base and remote a deploy of the Task merges into, found
+    as ``deploy`` finds them; None where ``deploy`` would stop before
+    merging (no folder here, no base, a Task's branch as base, no remote)
+    and says why itself. Without ``network`` the remote is not asked for its
+    default branch."""
+    folder = folders.resolve(state['project'], workspace)
+    if not folder.get('ok'):
+        return None
+    try:
+        base = guards.recorded_base(state['id'], workspace) or guards.project_base(folder, workspace, network=network)
+    except (ValueError, git.GitError):
+        return None
+    if not base or guards.is_task_branch(base):
+        return None
+    remote = guards.remote_of(folder, base)
+    return (folder['path'], base, remote) if remote else None
+
+
+def unlanded(state: dict, workspace: str, *, probe: bool = False,
+             at: tuple[str, str, str] | None = None) -> list[str]:
+    """The Task's Blockers that have not landed (ADR 0282, by ADR 0254's
+    rule): those not Done, then the Done ones of its project whose last
+    checkpoint commit is not in ``<remote>/<base>``, where a deploy would
+    merge it. This copy's refs say, without the network; with ``probe``, a
+    Blocker they do not show there fetches the base, at most every
+    ``PROBE_EVERY`` for a base, and asks again. ``at``: the folder, base
+    and remote ``deploy`` found and just fetched. A Task deploy could not
+    merge anywhere waits only for Blockers not Done: ``deploy`` says why it
+    cannot."""
+    waits = list(state.get('open_blockers') or ())
+    commits = {blocker: commit for blocker, commit in guards.blocker_commits(state, workspace).items()
+               if blocker not in waits}
+    if not commits:
+        return waits
+    target = at or _target(state, workspace, network=probe)
+    if target is None:
+        return waits
+    path, base, remote = target
+    missing = _missing(path, f'refs/remotes/{remote}/{base}', commits)
+    if missing and probe and at is None and _fetch_base(path, remote, base):
+        missing = _missing(path, f'refs/remotes/{remote}/{base}', commits)
+    return waits + missing
+
+
+def _missing(path: str, ref: str, commits: dict[str, str]) -> list[str]:
+    """The Blockers whose commit is not in ``ref``'s history; all of them
+    when git cannot tell (``ref`` not here yet)."""
+    try:
+        return guards.missing_from_base(path, ref, commits)
+    except git.GitError:
+        return list(commits)
+
+
+def _fetch_base(path: str, remote: str, base: str) -> bool:
+    """Fetch ``base`` from ``remote`` for Tasks that wait for their
+    Blockers, at most every ``PROBE_EVERY``: whether it was fetched now. A
+    failed fetch leaves them waiting and is tried at the next probe."""
+    key, now = (path, remote, base), time.time()
+    if now - _base_fetched.get(key, 0.0) < PROBE_EVERY:
+        return False
+    _base_fetched[key] = now
+    try:
+        git.fetch_branch(path, remote, base)
+    except git.GitError as error:
+        print(f'[imprint] dispatcher could not fetch {remote}/{base} to see whether Blockers landed: {error}',
+              file=sys.stderr, flush=True)
+        return False
+    return True
 
 
 def _held(state: dict, workspace: str, history: list[dict], *, probe: bool = False) -> bool:
@@ -116,8 +227,7 @@ def _held(state: dict, workspace: str, history: list[dict], *, probe: bool = Fal
                  if run['role'] == 'deploy' and run['workspace'] == workspace and run['ended_at'] is not None), None)
     if last is None or last['outcome'] != 'failed':
         return False
-    if any(event['recorded_at'] > last['ended_at']
-           and (event['actor'] == 'user' or event['kind'] in ('checkpoint', 'moved')) for event in history):
+    if _changed_since(history, last['ended_at']):
         return False
     try:
         stood = json.loads(last['refs'] or '')
@@ -171,6 +281,41 @@ def _stood(path: str, remote: str, base: str, branch: str | None) -> str:
     return json.dumps({'remote': remote, 'here': _refs_here(path, remote, base, branch),
                        'there': _refs_there(path, remote, base, branch)})
 
+def _changed_since(history: list[dict], since: float) -> bool:
+    """Whether a checkpoint, a move or anything the person did came after ``since``."""
+    return any(event['recorded_at'] > since
+               and (event['actor'] == 'user' or event['kind'] in ('checkpoint', 'moved')) for event in history)
+
+def _deploy_branches() -> str:
+    from ..config_schema import resolve
+    return str(resolve('dispatch.deploy_branches')[0] or '')
+
+def _listed_branches() -> set[str]:
+    return {b.strip() for b in _deploy_branches().split(',') if b.strip()}
+
+def _lasting_hold(task: str, workspace: str, history: list[dict]) -> bool:
+    """Whether a lasting refusal was already said and nothing relevant changed
+    (ADR 0280): Task branch as base, no upstream remote, or a default branch
+    not allowed. ``dispatch.deploy_branches`` listing the base again lets
+    Deploy retry; the Shepherd alone never clears that hold."""
+    for event in reversed(history):
+        if event['kind'] != 'comment' or event['actor'] != 'system':
+            continue
+        text = event['data'].get('text', '')
+        marker = next((m for m in _LASTING if m in text), None)
+        if marker is None:
+            continue
+        if _changed_since(history, event['recorded_at']):
+            return False
+        if marker == DEFAULT_REFUSED:
+            # "(remote/base)" follows the marker in the comment deploy wrote.
+            after = text.split(DEFAULT_REFUSED, 1)[-1]
+            base = after[after.find('/') + 1:after.find(')')].strip() if '/' in after and ')' in after else ''
+            if base and base in _listed_branches() and 'deploy' in store.roles(workspace):
+                return False
+        return True
+    return False
+
 
 def _deployed_since_moved(history: list[dict]) -> bool:
     moved = [i for i, e in enumerate(history) if e['kind'] == 'moved']
@@ -178,15 +323,62 @@ def _deployed_since_moved(history: list[dict]) -> bool:
                for e in history[moved[-1] if moved else 0:])
 
 
-def _pull_request(state: dict, workspace: str) -> dict | None:
-    """The GitHub pull request of the Task's branch, asked of the project's remote."""
-    folder = folders.resolve(state['project'], workspace)
-    branch = tasks.handoff(state['id'], workspace=workspace).get('branch')
-    if not folder.get('ok') or not branch:
+def _branch_of(history: list[dict]) -> str | None:
+    """The Task's branch from its latest checkpoint, without another history read."""
+    for event in reversed(history):
+        if event['kind'] == 'checkpoint' and event['data'].get('branch'):
+            return event['data']['branch']
+    return None
+
+def _task_stamp(history: list[dict]) -> float:
+    """When the Task last changed in a way that should reopen a settled PR lookup."""
+    return max((event['recorded_at'] for event in history
+                if event['actor'] == 'user' or event['kind'] in ('checkpoint', 'moved')), default=0.0)
+
+def _remote_url(project: str, workspace: str, remotes: dict[str, str | None]) -> str | None:
+    """The project's upstream remote URL, resolved once per pass into ``remotes``."""
+    if project in remotes:
+        return remotes[project]
+    folder = folders.resolve(project, workspace)
+    if not folder.get('ok'):
+        remotes[project] = None
         return None
     remote = git.upstream_remote(folder['path'], folder.get('branch')) or 'origin'
     code, url, _ = git.result(folder['path'], 'remote', 'get-url', remote)
-    return prs.pull_request(url.strip(), branch) if code == 0 else None
+    remotes[project] = url.strip() if code == 0 else None
+    return remotes[project]
+
+def _pull_request(state: dict, workspace: str, history: list[dict] | None = None,
+                  remotes: dict[str, str | None] | None = None) -> dict | None:
+    """The GitHub pull request of the Task's branch, asked of the project's remote.
+
+    A merged or closed PR, or none, is remembered until the Task changes so the
+    Shepherd's pass does not resolve the folder again (ADR 0280). Open ones keep
+    ``prs.pull_request``'s short TTL. ``remotes`` caches one URL per project per pass.
+    """
+    history = history if history is not None else tasks.history(state['id'], workspace=workspace)
+    branch = _branch_of(history) or tasks.handoff(state['id'], workspace=workspace).get('branch')
+    if not branch:
+        return None
+    stamp = _task_stamp(history)
+    held = _settled_prs.get(state['id'])
+    if held and held[0] == stamp and held[1] == branch:
+        return held[2]
+    cache = remotes if remotes is not None else {}
+    url = _remote_url(state['project'], workspace, cache)
+    if not url:
+        return None
+    found = prs.pull_request(url, branch)
+    if found is None or found.get('state') in ('MERGED', 'CLOSED'):
+        _settled_prs[state['id']] = (stamp, branch, found)
+    else:
+        _settled_prs.pop(state['id'], None)
+    return found
+
+def reset() -> None:
+    """Forget settled pull requests and when waiting Tasks fetched their base (tests)."""
+    _settled_prs.clear()
+    _base_fetched.clear()
 
 
 def _merge_link(folder: dict, remote: str | None, base: str, branch: str | None) -> str:
@@ -203,8 +395,7 @@ def _merge_link(folder: dict, remote: str | None, base: str, branch: str | None)
 def _allowed(base: str, default: str | None, *, never_default: bool = False) -> bool:
     """Deploy pushes to the remote's default branch only when the person lists
     it (ADR 0239); the Shepherd never does (``never_default``, ADR 0270)."""
-    from ..config_schema import resolve
-    listed = {b.strip() for b in str(resolve('dispatch.deploy_branches')[0] or '').split(',') if b.strip()}
+    listed = _listed_branches()
     if base in listed and not never_default:
         return True
     if default is not None:
@@ -264,7 +455,8 @@ def _remove(folder: dict, path: str) -> None:
 
 def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict | None:
     """Deploy one Task: its run record, or None when it was left for now
-    (no folder here, nowhere to push, a push to retry on the next pass).
+    (no folder here, nowhere to push, Blockers not in the base yet, a push
+    to retry on the next pass).
     ``never_default``: the Shepherd's merge, never into the remote's default
     branch (ADR 0270). A Task in Review it merges moves to Done."""
     folder = folders.resolve(state['project'], workspace)
@@ -296,6 +488,10 @@ def deploy(state: dict, workspace: str, *, never_default: bool = False) -> dict 
                       f'({remote}/{base}). {how}. {_merge_link(folder, remote, base, branch)}')
             return None
         git.fetch_branch(path, remote, base)
+        # Its Blockers, as the Board has them now, must be in the base just fetched (ADR 0282):
+        # a Blocker linked or reopened since the pass listed it holds the Task back, with no run.
+        if unlanded(tasks.get(task, workspace=workspace), workspace, at=(path, base, remote)):
+            return None
         if branch and branch != base:
             guards.fetch_work(task, folder, workspace, handoff)
         if not git.has_commit(path, commit):
