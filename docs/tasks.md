@@ -203,6 +203,8 @@ The category decides what happens when you do not answer:
 An Assumption stays on Needs you while its Task is open, so you can still answer it.
 A session acted on it when it claimed the Task after the Assumption in the Board's order of events, however far the devices' clocks differ.
 An answer that differs from an Assumption a session already acted on ends any claim on the open Task so the old run cannot submit on the superseded assumption, and sends it back to Ready while it is In progress or in Review, and once it is Done creates a Ready Task, "Change `<assumption>` to `<answer>`", in the same project and Feature, linked to the Done one.
+For a landing Question on a Done Task, a differing answer ends any active landing claim until a deployment event follows the Question in the Board's event order, even when the devices' wall clocks disagree.
+After such a deployment, the differing answer creates the follow-up Task.
 Every device applies an assumption only to a `decision` Question, whatever an agent or a paired device wrote.
 
 ## From the terminal

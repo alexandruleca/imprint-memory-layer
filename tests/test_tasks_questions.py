@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from imprint import tasks
 from imprint.tasks import questions
+from imprint.tasks.actors import SYSTEM
 from tests.test_tasks import TasksTestCase
 
 WORKER = tasks.agent('session-w', name='worker', client='claude-code')
@@ -305,6 +306,48 @@ class LateAnswerTests(QuestionsTestCase):
 
 
 class SyncTests(QuestionsTestCase):
+    def test_landing_answer_uses_event_order_even_when_the_deploying_clock_is_skewed(self):
+        now = time.time()
+        for landed_since_asked, skew in ((True, 0), (True, -60), (False, 0), (False, 60)):
+            with self.subTest(landed_since_asked=landed_since_asked, skew=skew):
+                task = self.ready()
+                tasks.move(task, 'review', actor=WORKER, workspace='default')
+                tasks.move(task, 'done', workspace='default')
+                tasks.claim(task, actor=WORKER, landing=True, workspace='default')
+
+                def deploy_on_peer():
+                    to_peer = tasks.sync_export(list(tasks.sync_manifest('default')), 'default')
+                    with patch.object(tasks.actors, '_device', return_value='device-b'):
+                        tasks.sync_import(to_peer, workspace='work')
+                        with patch.object(time, 'time', return_value=now + skew):
+                            tasks.comment(task, 'Deployed.', actor=SYSTEM, workspace='work',
+                                          dispatch={'run': 'test-deploy', 'role': 'deploy', 'outcome': 'deployed', 'started': False})
+                        to_local = tasks.sync_export(list(tasks.sync_manifest('work')), 'work')
+                    tasks.sync_import(to_local, workspace='default')
+
+                if not landed_since_asked:
+                    deploy_on_peer()
+                with patch.object(time, 'time', return_value=now + (1 if not landed_since_asked else -1)):
+                    asked = self.ask(task)['questions'][0]
+                self.assertTrue(asked['landing'])
+                tasks.release(task, actor=WORKER, workspace='default')
+                self.assertIn(task, tasks.assume_due('default', hours=12, now=now + 13 * 3600))
+                lander = tasks.agent('session-land', name='lander', client='codex')
+                tasks.claim(task, actor=lander, landing=True, workspace='default')
+                if landed_since_asked:
+                    tasks.release(task, actor=lander, workspace='default')
+                    deploy_on_peer()
+
+                events = tasks.history(task, workspace='default')
+                blocked = next(e for e in events if e['id'] == asked['id'])
+                deployed = next(e for e in events if (e['data'].get('dispatch') or {}).get('outcome') == 'deployed')
+                self.assertEqual(deployed['hlc'] > blocked['hlc'], landed_since_asked)
+                self.assertEqual(deployed['recorded_at'] > blocked['recorded_at'],
+                                 landed_since_asked if skew == 0 else not landed_since_asked)
+                result = tasks.answer(task, option=1, workspace='default')
+                self.assertEqual(bool(result['follow_up']), landed_since_asked)
+                self.assertIsNone(result['task']['holder'])
+
     def test_a_question_and_its_answer_reach_a_paired_device_and_fold_the_same(self):
         task = self.ready()
         self.ask(task)
