@@ -8,7 +8,9 @@ export type Ui = { mode: 'simple' | 'advanced'; tutorials: boolean };
 
 export async function mockUi(page: Page, ui: Ui) {
   const writes: { key: string; value: unknown }[] = [];
+  // Later routes win: dashboard POST must beat the general /api/ui mock.
   await page.route('**/api/ui', route => route.fulfill({ json: ui }));
+  await page.route('**/api/ui/dashboard', route => route.fulfill({ json: { dashboard: 'test-dashboard-secret' } }));
   await page.route('**/api/config/ui.*', async route => {
     const key = new URL(route.request().url()).pathname.split('/').at(-1)!;
     const { value } = route.request().postDataJSON();

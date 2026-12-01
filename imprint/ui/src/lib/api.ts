@@ -52,20 +52,30 @@ export function decideProjectAssociation(body: { workspace: string; source: stri
 }
 
 /** Per-launch secret for routes that act for the person (ADR 0305). ``undefined``
- * until ``/api/ui`` has answered; ``null`` when that response carried none. */
+ * until ``POST /api/ui/dashboard`` has answered; ``null`` when that response
+ * carried none. Cleared and fetched again once after a person-acting 403. */
 let dashboardSecret: string | null | undefined;
 let dashboardSecretLoad: Promise<void> | null = null;
+
+const PERSON_ACTING_REFUSAL = "Only the person's dashboard may do this";
 
 function rememberDashboardSecret(value: unknown) {
   if (typeof value === "string" && value) dashboardSecret = value;
   else if (dashboardSecret === undefined) dashboardSecret = null;
 }
 
+function clearDashboardSecret() {
+  dashboardSecret = undefined;
+  dashboardSecretLoad = null;
+}
+
 async function ensureDashboardSecret() {
   if (dashboardSecret !== undefined) return;
   dashboardSecretLoad ??= (async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/ui`, {
+      // POST so the browser sends Origin (same-origin GET/HEAD omit it).
+      const res = await fetch(`${API_BASE}/api/ui/dashboard`, {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
         signal: AbortSignal.timeout(4000),
       });
@@ -81,7 +91,7 @@ async function ensureDashboardSecret() {
   await dashboardSecretLoad;
 }
 
-async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
+async function fetchAPI<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
   await ensureDashboardSecret();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -92,8 +102,17 @@ async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
     },
   });
   if (!res.ok) {
-    const detail = await res.json().catch(() => ({}));
-    throw new ApiError(typeof detail.detail === "string" ? detail.detail : (detail.error || `Request failed (${res.status})`), detail);
+    const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
+    const message = typeof detail.detail === "string"
+      ? detail.detail
+      : (typeof detail.error === "string" ? detail.error : `Request failed (${res.status})`);
+    // Server restart (ADR 0084) mints a new secret; a failed first fetch is
+    // also sticky without this. Refresh once and retry the same call.
+    if (!retried && res.status === 403 && message === PERSON_ACTING_REFUSAL) {
+      clearDashboardSecret();
+      return fetchAPI(path, init, true);
+    }
+    throw new ApiError(message, detail);
   }
   return res.json();
 }
@@ -890,11 +909,9 @@ async function readChatEvents(res: Response, onEvent: (ev: ChatEvent) => void) {
 // ── Config ──────────────────────────────────────────────────────
 
 /** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
- * A local Origin also receives ``dashboard``, the per-launch person-acting secret. */
+ * The person-acting secret is loaded separately via ``POST /api/ui/dashboard``. */
 export async function getUiState() {
-  const state = await fetchAPI<{ mode?: string; tutorials?: boolean; dashboard?: string }>("/api/ui");
-  rememberDashboardSecret(state?.dashboard);
-  return state;
+  return fetchAPI<{ mode?: string; tutorials?: boolean }>("/api/ui");
 }
 
 /** The simple dashboard's settings (ADR 0182): plain choices over the same keys. */

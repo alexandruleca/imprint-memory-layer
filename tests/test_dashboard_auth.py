@@ -18,6 +18,10 @@ class RouteMatchTests(unittest.TestCase):
         self.assertTrue(dashboard_auth.person_action('POST', '/api/agents/prompts/deadbeef/answer'))
         self.assertTrue(dashboard_auth.person_action(
             'POST', '/api/agents/remote/fp/session/actions/answer'))
+        self.assertTrue(dashboard_auth.person_action(
+            'POST', '/api/agents/remote/fp/session/actions/message'))
+        self.assertTrue(dashboard_auth.person_action(
+            'POST', '/api/agents/remote/fp/session/actions/stop'))
         self.assertTrue(dashboard_auth.person_action('POST', '/api/agents/hosted'))
         self.assertTrue(dashboard_auth.person_action('POST', '/api/agents/hosted/sid/stop'))
         self.assertTrue(dashboard_auth.person_action('POST', '/api/agents/hosted/sid/messages'))
@@ -30,8 +34,9 @@ class RouteMatchTests(unittest.TestCase):
         self.assertFalse(dashboard_auth.person_action('POST', '/api/tasks/T-abc12/move'))
         self.assertFalse(dashboard_auth.person_action('POST', '/api/agents/hosted/sid/conversation'))
         self.assertFalse(dashboard_auth.person_action(
-            'POST', '/api/agents/remote/fp/session/actions/message'))
+            'POST', '/api/agents/remote/fp/session/actions/other'))
         self.assertFalse(dashboard_auth.person_action('PUT', '/api/tasks/autonomy'))
+        self.assertFalse(dashboard_auth.person_action('POST', '/api/ui/dashboard'))
 
 
 class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
@@ -70,6 +75,20 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(answer.status_code, 403)
 
+        remote_stop = await self.request(
+            'POST', '/api/agents/remote/fp/session/actions/stop',
+            headers={'Content-Type': 'application/json'},
+            json={'run': 'r1'},
+        )
+        self.assertEqual(remote_stop.status_code, 403)
+
+        remote_message = await self.request(
+            'POST', '/api/agents/remote/fp/session/actions/message',
+            headers={'Content-Type': 'application/json'},
+            json={'text': 'hi'},
+        )
+        self.assertEqual(remote_message.status_code, 403)
+
     async def test_the_dashboard_secret_is_accepted_and_read_only_stays_open(self):
         from imprint.api import app
         secret = app.state.dashboard_secret
@@ -97,17 +116,41 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
             response = await self.request('GET', path)
             self.assertNotEqual(response.status_code, 403, path)
 
-    def test_api_ui_gives_the_secret_only_to_a_local_dashboard_origin(self):
+    def test_secret_delivery_matches_what_a_browser_sends(self):
+        # Same-origin GET/HEAD omit Origin; the real UI must not rely on GET.
         from imprint.api import app
         bare = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
         without = bare.get('/api/ui').json()
         self.assertNotIn('dashboard', without)
 
-        with_origin = bare.get('/api/ui', headers={'Origin': 'http://127.0.0.1:8420'}).json()
-        self.assertEqual(with_origin['dashboard'], app.state.dashboard_secret)
+        # Browser-shaped: same-origin GET never carries Origin.
+        get_no_origin = bare.get('/api/ui').json()
+        self.assertNotIn('dashboard', get_no_origin)
 
-        foreign = bare.get('/api/ui', headers={'Origin': 'https://evil.example'}).status_code
-        self.assertEqual(foreign, 403)
+        # Even a forged Origin on GET must not deliver (POST is the only path).
+        get_with_origin = bare.get(
+            '/api/ui', headers={'Origin': 'http://127.0.0.1:8420'}).json()
+        self.assertNotIn('dashboard', get_with_origin)
+
+        # Browser-shaped POST carries Origin; that is how the UI loads the secret.
+        post = bare.post(
+            '/api/ui/dashboard',
+            headers={'Origin': 'http://127.0.0.1:8420',
+                     'Content-Type': 'application/json'},
+        )
+        self.assertEqual(post.status_code, 200)
+        self.assertEqual(post.json()['dashboard'], app.state.dashboard_secret)
+
+        # Agent-style POST with no Origin gets nothing.
+        agent = bare.post('/api/ui/dashboard', headers={'Content-Type': 'application/json'})
+        self.assertEqual(agent.status_code, 403)
+
+        foreign = bare.post(
+            '/api/ui/dashboard',
+            headers={'Origin': 'https://evil.example',
+                     'Content-Type': 'application/json'},
+        )
+        self.assertEqual(foreign.status_code, 403)
 
 
 if __name__ == '__main__':

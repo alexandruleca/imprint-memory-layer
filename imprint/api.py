@@ -27,7 +27,7 @@ from typing import Any
 from urllib.parse import unquote
 
 import uvicorn
-from fastapi import FastAPI, Query, Request, UploadFile, File
+from fastapi import FastAPI, HTTPException, Query, Request, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -1853,19 +1853,29 @@ def api_job_cancel(job_id: str):
 # ── Config ─────────────────────────────────────────────────────
 
 @app.get("/api/ui")
-def api_ui(request: Request):
+def api_ui():
     """The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
 
-    When the caller is a local dashboard origin, also returns ``dashboard``, the
-    per-launch secret person-acting routes require (ADR 0305). A bare loopback
-    client without that Origin does not receive it.
+    The per-launch person-acting secret is not on this GET: browsers omit Origin
+    on same-origin GET/HEAD, so delivery is ``POST /api/ui/dashboard`` (ADR 0305).
     """
     from . import ui_mode
-    state = ui_mode.state()
+    return ui_mode.state()
+
+
+@app.post("/api/ui/dashboard")
+def api_ui_dashboard(request: Request):
+    """Hand the per-launch person-acting secret to the local dashboard page (ADR 0305).
+
+    Browsers send ``Origin`` on POST (unlike same-origin GET). Require a local
+    Origin and loopback Host; a bare loopback client without Origin gets nothing.
+    Origin remains forgeable by a non-browser local client — that is the stated
+    residual of ADR 0305, not a stronger auth channel.
+    """
     origin = request.headers.get("origin")
-    if origin and local_origin(origin) and local_host(request.headers.get("host", "")):
-        return {**state, "dashboard": app.state.dashboard_secret}
-    return state
+    if not (origin and local_origin(origin) and local_host(request.headers.get("host", ""))):
+        raise HTTPException(403, "Only the local dashboard may receive this")
+    return {"dashboard": app.state.dashboard_secret}
 
 
 @app.get("/api/config")
