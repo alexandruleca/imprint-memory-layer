@@ -1,5 +1,5 @@
 """GitHub pull requests of Task branches, for the Shepherd (ADR 0270) and
-Deploy's pull request per reviewed Task (ADR 0287).
+Deploy's pull request per reviewed Task (ADR 0289).
 
 The device's own ``gh``, signed in by the person, finds the pull request of
 a Task's branch by the repository its remote names, and opens or edits the
@@ -120,7 +120,10 @@ def create(remote_url: str, *, base: str, head: str, title: str, body: str) -> d
               body=body)
     forget(remote_url, head)
     url = next((line.strip() for line in reversed(out.splitlines()) if '/pull/' in line), '')
-    found = find(remote_url, head)
+    try:
+        found = find(remote_url, head)
+    except GitHubError:  # it is open: what gh create printed is enough
+        found = None
     if found and found.get('state') == 'OPEN':
         return found
     number = url.rstrip('/').rsplit('/', 1)[-1]

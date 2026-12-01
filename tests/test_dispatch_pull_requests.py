@@ -291,6 +291,23 @@ class GitHubFailureTests(PullRequestCase):
         [note] = self.notes(deploy.FAILED)
         self.assertIn('could not deploy it to origin/main: gh: not logged in', note)
 
+    def test_a_pull_request_gh_opened_but_could_not_list_is_still_noted_and_held(self):
+        self.passed()
+        answer = self.github.gh
+
+        def list_fails_after_create(*args, body=None):
+            if args[:2] == ('pr', 'list') and self.github.created():
+                raise prs.GitHubError('gh: HTTP 502')
+            return answer(*args, body=body)
+
+        with patch.object(prs, '_gh', side_effect=list_fails_after_create):
+            self.assertEqual(self.dispatcher.deploy()['outcome'], 'pull-request')
+        [note] = self.notes(pr_landing.WAITS)
+        self.assertIn('pull request #1', note)
+        self.assertIn('https://github.com/alex/shop/pull/1', note)
+        self.assertEqual(self.ids(), [])  # held on its open pull request
+        self.assertEqual(self.github.created(), 1)
+
 
 class StackedTests(PullRequestCase):
     def test_a_stacked_branch_brings_only_the_commits_naming_the_task(self):
