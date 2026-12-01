@@ -265,7 +265,7 @@ class WhileRunningTests(DispatchCase):
             dispatched.kill(proc.pid, proc)
             ended = dispatched.finish(run['id'], proc.returncode)  # before any check saw the takeover
 
-        self.assertEqual(ended['outcome'], 'failed')
+        self.assertEqual(ended['outcome'], 'lost')
         self.assertEqual(tasks.get(self.task)['holder']['session'], 'conversation:interactive-2')
         self.assertNotIn('released', [e['kind'] for e in tasks.history(self.task)])
 
@@ -281,6 +281,23 @@ class WhileRunningTests(DispatchCase):
         self.assertEqual(ended['outcome'], 'lost')
         self.assertEqual(guards.failures_in_a_row(), 0)
         self.assertNotIn('user', tasks.get(self.task)['assignees'])
+
+    def test_a_session_that_ends_after_losing_its_claim_is_lost_not_failed(self):
+        """The session exits by itself before the periodic check; finish still records lost (ADR 0296)."""
+        from imprint.dispatch import guards
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), patch.object(dispatched, 'LOST_CHECK', 999):
+            run, proc = dispatched.start(self.task)
+            _earlier_claim(self.task)
+            dispatched.kill(proc.pid, proc)
+            proc.wait(timeout=10)
+            ended = dispatched.finish(run['id'], 0)
+        self.assertEqual(ended['outcome'], 'lost')
+        self.assertIn('lost its claim to bedrock-agent (codex)', ended['detail'])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertNotIn('user', tasks.get(self.task)['assignees'])
+        self.assertEqual(tasks.get(self.task)['holder']['name'], 'bedrock-agent')
+        note = [e for e in tasks.history(self.task) if e['kind'] == 'comment'][-1]
+        self.assertIsNone((note.get('data') or {}).get('dispatch'))
 
 
 

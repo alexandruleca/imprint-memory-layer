@@ -200,6 +200,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
           {/* Each checkbox takes its name from the label around it (Base UI points aria-labelledby at it):
               an aria-label of its own would join the label's text and name it twice, "Land Land". */}
           {ROLES.map((r) => (
+            // The label names the checkbox: an aria-label as well would say it twice ("Work Work").
             <label key={r.role} className="inline-flex items-center gap-1.5" title={r.hint}>
               <Checkbox checked={roles.includes(r.role)} disabled={saving}
                 onCheckedChange={(on) => void toggleRole(r.role, on === true)} />

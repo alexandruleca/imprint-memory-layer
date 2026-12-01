@@ -121,7 +121,7 @@ Branch push and PR CI run Go checks, Python dependency/unit/runtime checks on fi
 
 A started CI run for a push to `dev` or `main` is not cancelled by a newer push: GitHub keeps one running and one pending run per branch, and a newer push replaces the pending one, so each finished run is a verdict on everything merged up to its commit ([ADR 0294](adr/0294-ci-on-dev-and-main-runs-to-completion.md)). A commit whose pending run was replaced gets no verdict of its own; on `main`, that commit's release gate can still fail until CI is rerun for it.
 
-CI jobs have explicit deadlines: 60 minutes each, and 90 for jobs emulating arm64 (see [CI runners](ci-runners.md)). On the Linux runners, Playwright installs Chromium and its system libraries with `npx playwright install --with-deps chromium`. Browser tests still launch Chromium and fail if required runtime libraries are missing.
+CI jobs have explicit deadlines: 60 minutes each, 90 for the native test jobs, and 150 for the one emulating arm64 (see [CI runners](ci-runners.md)). On the Linux runners, Playwright installs Chromium and its system libraries with `npx playwright install --with-deps chromium`. Browser tests still launch Chromium and fail if required runtime libraries are missing.
 
 The separate [nightly Trivy security scan](security-scanning.md) checks source, dependency locks, configuration and secrets daily at 01:23 UTC, publishes reports and fails on high/critical findings. It also has a manual trigger.
 
