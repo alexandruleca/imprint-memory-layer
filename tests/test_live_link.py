@@ -5,8 +5,10 @@ links exist, and two device processes, each with its own data directory
 and pair, over one relay this test runs."""
 import asyncio
 import contextlib
+import importlib
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -61,6 +63,61 @@ BOTH = scope(('p1', 'default', 'default'), ('p2', 'private', 'private'))
 
 def ids(report):
     return None if report is None else [x['id'] for x in report['agents']]
+
+
+class SendingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_queued_push_or_live_answer_uses_the_scope_when_it_is_sent(self):
+        from imprint.sync_crypto import Cipher
+
+        for kind in ('push', 'answer'):
+            for changed_by in ('local', 'peer'):
+                with self.subTest(kind=kind, changed_by=changed_by):
+                    frames, queued = [], asyncio.Event()
+                    receiver = Cipher(b'b' * 32, b'a' * 32)
+
+                    class Wire:
+                        async def send(self, frame):
+                            frames.append(json.loads(receiver.open(frame)))
+
+                    class SendLock(asyncio.Lock):
+                        async def acquire(self):
+                            if self.locked():
+                                queued.set()
+                            return await super().acquire()
+
+                    plan = Plan(A, 'live_test', SECRET, 'ws://127.0.0.1', False, 'device-a')
+                    link = Link(plan, BOTH, identity(B), report=lambda: REPORT_B)
+                    link.online = True
+                    link.theirs = live_link._their_pairs(BOTH.told())
+                    link._told = BOTH.told()
+                    link._channel = live_link.sync_ws._Channel(Wire(), Cipher(b'a' * 32, b'b' * 32))
+                    link._send_lock = SendLock()
+                    try:
+                        async with link._send_lock:
+                            if kind == 'push':
+                                link.watched_on(True)
+                            else:
+                                await link._dispatch({'id': 'queued', 'op': 'live', 'body': {}})
+                            # The report has been read and is waiting behind another frame.
+                            await asyncio.wait_for(queued.wait(), slack(10))
+                            self.assertEqual(frames, [])
+                            if changed_by == 'local':
+                                link.set_scope(ONE)
+                            else:
+                                await link._dispatch({'pairs': ONE.told()})
+                            self.assertEqual(link.workspaces, {'default'})
+                        self.assertTrue(await until(lambda: frames))
+                        sent = next(frame for frame in frames if 'body' in frame)
+                        self.assertEqual(ids(sent['body']), ['b1'], sent)
+                        self.assertEqual(sent['body']['counts'],
+                                         {'needs_answer': 0, 'waiting': 0, 'working': 1, 'idle': 0})
+                        self.assertNotIn('others', sent['body'])
+                        self.assertNotIn('today', sent['body'])
+                        self.assertNotIn('prompts', sent['body'])
+                    finally:
+                        tasks = list(link._tasks)
+                        link._down()
+                        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 class DroppingRelay(Relay):
@@ -239,6 +296,40 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ids(await a.request('live')), ['b1'])
         self.assertEqual(ids(await b.request('live')), ['a1'])
 
+    async def test_a_late_watch_answer_is_reconciled_with_the_current_wish(self):
+        a, b = await self.linked()
+        applied, release = asyncio.Event(), asyncio.Event()
+        asked = []
+        watch, request = live_link.HANDLERS['watch'], a.request
+
+        async def late(link, body):
+            asked.append(body['on'])
+            answer = await watch(link, body)
+            if len(asked) == 1:
+                applied.set()
+                await release.wait()  # the remote side applied on, but its answer arrives too late
+            return answer
+
+        async def short(op, body=None, timeout=None):
+            return await request(op, body, timeout=slack(0.1))
+
+        with patch.dict(live_link.HANDLERS, {'watch': late}), patch.object(a, 'request', short), \
+                patch.object(live_link, 'TICK', slack(0.05)):
+            a.want_watch(True)
+            await asyncio.wait_for(applied.wait(), slack(10))
+            a.want_watch(False)  # the page closes while its watch-on request is still pending
+            self.assertTrue(await until(lambda: 'did not answer' in a.error))
+            release.set()
+            self.assertTrue(await until(lambda: not b.watched and a.watching is False), asked)
+            self.assertEqual(asked, [True, False])
+            self.assertIsNone(a.report)
+            # No more reconciliation once off is acknowledged, even after the late on answer.
+            await asyncio.sleep(slack(0.2))
+            self.assertEqual(asked, [True, False])
+            a.want_watch(True)
+            self.assertTrue(await until(lambda: b.watched and a.report is not None))
+            self.assertEqual(asked, [True, False, True])
+
     async def test_a_pause_of_one_pair_on_either_device_hides_its_workspace_on_both(self):
         shown_a = report(A, [agent('a1', 'default'), agent('a2', 'private')])
         a, b = await self.linked(shown_a, BOTH)
@@ -316,47 +407,6 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(b.refusals, 0)
         self.assertTrue(a.online and b.online)
         self.assertEqual((a.since, b.since), since)
-        self.assertEqual(self.relay.connections, 2)
-
-    async def test_a_watch_answered_after_its_timeout_is_asked_again_as_wanted_then(self):
-        a, b = await self.linked()
-        asked, request, watch = [], a.request, live_link.HANDLERS['watch']
-
-        async def short(op, body=None, timeout=None):
-            asked.append(body)
-            return await request(op, body, timeout=0.2)
-
-        async def late(link, body):  # done at once, answered after the request's timeout
-            answer = await watch(link, body)
-            await asyncio.sleep(0.5)
-            return answer
-
-        a.request = short
-        with patch.object(live_link, 'TICK', 0.1), patch.dict(live_link.HANDLERS, {'watch': late}):
-            a.want_watch(True)
-            self.assertTrue(await until(lambda: b.watched))
-            a.want_watch(False)  # the lease ends while the request waits
-            # Unanswered, the watch is unknown: it asks for what it wants now, and off is
-            # done though answered late again.
-            self.assertTrue(await until(lambda: not b.watched, 3), asked)
-            self.assertEqual(asked[:2], [{'on': True}, {'on': False}])
-            self.assertTrue(await until(lambda: len(asked) >= 3))  # still unanswered: asked again
-        # Answered in time, it settles: nothing more is asked and nothing pushed.
-        self.assertTrue(await until(lambda: a.watching is False), asked)
-        settled = len(asked)
-        self.assertEqual(asked[-1], {'on': False})
-        await asyncio.sleep(0.5)
-        self.assertEqual(len(asked), settled)
-        self.assertFalse(b.watched)
-        self.assertIsNone(a.report)
-        # A late answer to on, the wish still on: asked again and the reports come.
-        with patch.object(live_link, 'TICK', 0.1), patch.dict(live_link.HANDLERS, {'watch': late}):
-            a.want_watch(True)
-            self.assertTrue(await until(lambda: a.watching is None))
-        self.assertTrue(await until(lambda: a.watching is True and a.report is not None), asked)
-        self.assertEqual(asked[-1], {'on': True})
-        self.assertTrue(b.watched)
-        self.assertEqual((a.refusals, b.refusals), (0, 0))  # a late answer is dropped quietly
         self.assertEqual(self.relay.connections, 2)
 
     async def test_a_dropped_link_reconnects_and_the_watch_resumes(self):
@@ -471,6 +521,78 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
             records[0] = [] if changed is None else [{**records[0][0], **changed}]  # None: removed
             live_link.recheck()  # what sync_pairs.cancel_peer does after a pause, forget or remove
             self.assertTrue(await until(lambda: not live_link.peers(), 2), changed)
+
+    async def test_live_shows_a_linked_devices_agents_and_has_it_push_only_while_polled(self):
+        """/api/agents/live (T-gcx0k): each request asks the linked devices to
+        push for WATCH_LEASE seconds; their agents show under ``devices``, and
+        the pushes stop once the requests do."""
+        from imprint import agents_live
+        # Slow imports, off the loop the links run on.
+        api_module, client_module = await asyncio.to_thread(
+            lambda: tuple(map(importlib.import_module, ('imprint.api', 'fastapi.testclient'))))
+        app, TestClient = api_module.app, client_module.TestClient
+        relay = DroppingRelay()
+        server = await serve(relay.handler, '127.0.0.1', 0)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        endpoint = f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        here = {'now': time.time(), 'device': A, 'agents': [], 'prompts': [], 'today': [],
+                'others': [{'name': 'agent-b1', 'client': 'claude-code', 'device': B, 'task': 'T-b1', 'title': 'Shown'},
+                           {'name': 'quill', 'client': 'codex', 'device': B, 'task': 'T-quill', 'title': 'Not shared'}],
+                'counts': {'needs_answer': 0, 'waiting': 0, 'working': 0, 'idle': 0, 'others': 2}}
+        task = {'id': 'T-b1', 'title': 'Shown', 'status': 'in_progress', 'role': 'working', 'stalling': False, 'next': None,
+                'checkpoint_at': None}
+        theirs = report(B, [{**agent('b1', 'default'), 'task': task, 'started_at': 1.0}, agent('b2', 'private', 'waiting')])
+        for item in (patch.dict(os.environ, {'IMPRINT_DATA_DIR': temp.name}),
+                     patch.object(sync_pairs, 'pairs', return_value=[{**pair('p1', B), 'relay': endpoint}]),
+                     patch.object(live_link.sync_ws, 'get_device_identity', return_value=identity(A)),
+                     patch.object(live_link, 'PUSH_EVERY', 0.2), patch.object(live_link, 'BACKOFF', (0.1,)),
+                     patch.object(live_link, 'WATCH_LEASE', 1.0), patch.object(live_link, '_wanted_until', 0.0),
+                     patch.object(agents_live, 'live', return_value=here)):
+            item.start()
+            self.addCleanup(item.stop)
+        worker = asyncio.create_task(live_link.manage(tick=0.05))
+        self.addAsyncCleanup(self._stop, worker)
+        other = Link(plans([{**pair('p1', A), 'relay': endpoint}], B)[A][0], ONE, identity(B), report=lambda: theirs)
+        running = asyncio.create_task(other.run())
+        self.addAsyncCleanup(self._end, running)
+        self.assertTrue(await until(lambda: other.online and live_link.peers() and live_link.peers()[0]['online']),
+                        live_link.peers())
+        await asyncio.sleep(0.3)
+        self.assertFalse(other.watched)  # no page polls: nothing is pushed
+        api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+
+        async def poll():
+            answer = await asyncio.to_thread(api.get, '/api/agents/live')
+            self.assertEqual(answer.status_code, 200, answer.text)
+            return answer.json()
+
+        first = await poll()
+        # Named as the other device names itself in its live hello.
+        self.assertEqual([(d['fingerprint'], d['name'], d['online']) for d in first['devices']],
+                         [(B, socket.gethostname(), True)])
+        seen = first
+        deadline = time.monotonic() + slack(10)
+        while not seen['devices'][0]['agents'] and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+            seen = await poll()
+        self.assertTrue(other.watched)
+        [device] = seen['devices']
+        self.assertEqual([a['id'] for a in device['agents']], ['b1'])  # only what the pair shares
+        self.assertEqual(device['agents'][0]['task']['id'], 'T-b1')
+        self.assertEqual([o['task'] for o in seen['others']], ['T-quill'])  # shown as an agent, not as a holder
+        self.assertEqual(seen['counts']['others'], 2)
+        # The page closes: within the lease the other device stops pushing, and its agents leave.
+        self.assertTrue(await until(lambda: not other.watched, 5))
+        self.assertTrue(await until(lambda: live_link.peers()[0]['report'] is None))  # once the stop is answered
+        self.assertTrue(live_link.peers()[0]['online'])  # the link itself stays
+
+    @staticmethod
+    async def _end(task):
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
     async def _stop(self, worker):
         worker.cancel()

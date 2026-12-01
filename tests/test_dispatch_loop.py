@@ -12,7 +12,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from imprint import cli_tasks, processes, tasks
-from imprint.dispatch import dispatched, loop, store
+from imprint.dispatch import dispatched, loop, setup, store
 
 from test_dispatch_run import DispatchCase
 
@@ -371,6 +371,11 @@ class GoneTaskTests(LoopCase):
         _dead_run('elsewhere', self.task, workspace='gone')
         tasks.delete(self.task, actor=tasks.USER)
         fresh = loop.Dispatcher(interval=0, poll=0.05)
+        # Its first pass starts the project setup thread, which no stop waits for: it
+        # would open the next test's store as that test begins, or hold this one's open.
+        quiet = patch.object(setup, 'start')
+        quiet.start()
+        self.addCleanup(quiet.stop)
         with patch.object(loop.clients, 'detected'):  # its background check would outlive the test
             fresh.start()
             self.addCleanup(fresh.stop)

@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import config, tasks
+from imprint import agent_activity, config, tasks
 
 
 class TasksToolTests(unittest.TestCase):
@@ -29,6 +29,10 @@ class TasksToolTests(unittest.TestCase):
                                                      'project': '/home/u/code/imprint'})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Checkpoint's folder resolve can open agent_activity's process-wide connection on
+        # this temp data dir; close it before TemporaryDirectory removes the file (Windows).
+        agent_activity.close()
+        self.addCleanup(agent_activity.close)
         # Run from a Dispatched session, the tests' agents are not one: its Tasks would start in Backlog (ADR 0259).
         os.environ.pop('IMPRINT_DISPATCH_RUN', None)  # patch.dict puts it back
 

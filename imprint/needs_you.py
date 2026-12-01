@@ -58,9 +58,10 @@ def _reviewed_somewhere(workspace: str) -> bool:
     """Whether a device's Dispatcher, this one or a paired one, reviews this
     workspace's Tasks (ADR 0237); an earlier release's ``on`` counts."""
     from .dispatch import store
-    if 'review' in store.roles(workspace):
+    if 'review' in store.roles(workspace) and store.review_branches(workspace):
         return True
-    return any(d['on'] and 'review' in (d.get('roles') or []) for d in tasks.dispatching(workspace))
+    return any(d['on'] and d.get('review_branches', True) and 'review' in (d.get('roles') or [])
+               for d in tasks.dispatching(workspace))
 
 
 def _versioned(kind: str, state: dict, version=None) -> str:
@@ -94,28 +95,32 @@ def _question(asked: dict, hours: float) -> dict:
             'until': asked['at'] + hours * 3600 if waits else None}
 
 
-def _assumption_hours(workspace: str) -> float:
+def _assumption_hours(workspace: str, asked: dict, memo: dict) -> float:
     """Hours until a decision's recommendation is assumed, or 0 when no
-    device would assume it: only a device whose Dispatcher has Work on does
-    (ADR 0256), so without one a decision waits for the person and the list
-    promises no deadline."""
+    device would assume it: only a device whose Dispatcher has Work on does,
+    or Land for a landing Question (ADR 0256), so without one a decision
+    waits for the person and the list promises no deadline. ``memo`` keeps
+    the answer for each set of roles within one read."""
     from .tasks import questions
-    try:
-        return questions.wait_hours() if questions.assumed_here(workspace) else 0.0
-    except Exception:  # a broken setting must not empty the list
-        return 0.0
+    roles = frozenset(questions.assumers(asked))
+    if roles not in memo:
+        try:
+            memo[roles] = questions.wait_hours() if questions.assumed_here(workspace, asked) else 0.0
+        except Exception:  # a broken setting must not empty the list
+            memo[roles] = 0.0
+    return memo[roles]
 
 
 def _question_rows(open_states: list[dict], workspace: str) -> list[dict]:
     """A Question waiting on each Task, and one Imprint assumed that the
     person has not answered: each is answered in the list (ADR 0256)."""
-    hours = None
+    memo: dict = {}
     found = []
     for state in open_states:
         asked = tasks.pending_question(state)
         assumed = None if asked else tasks.assumption(state)
         if asked:
-            hours = _assumption_hours(workspace) if hours is None else hours
+            hours = _assumption_hours(workspace, asked, memo)
             kind = asked['by'].get('kind')
             who = tasks.label(asked['by']) if kind == 'agent' else 'You' if kind == 'user' else 'Imprint'
             row = _row('question', f"question:{state['id']}:{asked['id']}", state['id'], state['title'],
@@ -135,7 +140,9 @@ def _task_rows(workspace: str) -> list[dict]:
     from .dispatch import guards, store
     states = tasks.listing(workspace=workspace)
     open_states = [s for s in states if s['status'] not in ('done', 'cancelled')]
-    found = _question_rows(open_states, workspace)
+    landing_questions = [s for s in states if s['status'] == 'done'
+                         and (tasks.pending_question(s) or tasks.assumption(s) or {}).get('landing')]
+    found = _question_rows(open_states + landing_questions, workspace)
     for state in open_states:
         if 'user' in state['assignees']:
             since = _assigned_at(state, workspace)
@@ -168,13 +175,17 @@ def _task_rows(workspace: str) -> list[dict]:
             found.append(_row('stale', _versioned('stale', state, claimed), state['id'], state['title'],
                               'Stale, and its last commit is on another device: push it, or take it over there.',
                               state['updated_at'], workspace, state.get('project')))
-    found += _blocker_rows(workspace, open_states, {s['id']: s for s in states})
+    # One memo for Blockers and Waiting-to-land: each project folder (and its
+    # branch listing) is resolved once per Needs-you read, never twice.
+    git_memo: dict = {}
+    found += _blocker_rows(workspace, open_states, {s['id']: s for s in states}, memo=git_memo)
     # Review-status merge refusals only; Done Tasks wait under Waiting to land (ADR 0288).
     found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
     from . import landing
-    found += landing.rows(workspace)
+    found += landing.rows(workspace, memo=git_memo)
     # Work paused while reviewed Tasks wait to land (ADR 0289): one row per gated
     # project, linking the person to Waiting to land; gone once the count drops.
+    # paused → unlanded_counts → refresh hits the cache landing.rows just filled.
     if 'work' in store.roles(workspace):
         for pause in landing.paused(workspace):
             since = pause.get('since') or 0.0
@@ -193,12 +204,13 @@ def _task_rows(workspace: str) -> list[dict]:
     return found
 
 
-def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict]) -> list[dict]:
+def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict],
+                  *, memo: dict | None = None) -> list[dict]:
     """Done Blockers whose work has not reached their Task's base (ADR
     0254). git runs on the device's projects: once per folder, base and
     commit for the whole list, never over the network, and not for a row
     the person dismissed, which stays hidden until its reason starts again
-    (ADR 0265)."""
+    (ADR 0265). ``memo`` is shared with Waiting-to-land in the same read."""
     from .dispatch import guards
     candidates = []
     for state in open_states:
@@ -209,11 +221,11 @@ def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict
             candidates.append((state, commits, {blocker: _versioned(f'blocker:{blocker}', state) for blocker in commits}))
     keys = [f'{DISMISSED}{key}' for _, _, keyed in candidates for key in keyed.values()]
     shown = set(tasks.unseen('user', keys, workspace=workspace)) if keys else set()
-    memo: dict = {}
+    shared = {} if memo is None else memo
     found = []
     for state, commits, keyed in candidates:
         asked = {blocker: commit for blocker, commit in commits.items() if f'{DISMISSED}{keyed[blocker]}' in shown}
-        for blocker in guards.unlanded_blockers(state, workspace, memo=memo, commits=asked):
+        for blocker in guards.unlanded_blockers(state, workspace, memo=shared, commits=asked):
             found.append(_row('blocker', keyed[blocker], state['id'], state['title'],
                               f"Waiting for {blocker}'s work to reach this Task's base.",
                               state['updated_at'], workspace, state.get('project')))
@@ -228,9 +240,9 @@ PASSED_NOTE = 'is ready to merge.'
 def _merged_somewhere(workspace: str) -> bool:
     """Whether a device's Dispatcher, this one or a paired one, deploys or shepherds this workspace's Tasks."""
     from .dispatch import store
-    if store.roles(workspace) & {'deploy', 'shepherd'}:
+    if 'land' in store.roles(workspace):
         return True
-    return any(d['on'] and {'deploy', 'shepherd'} & set(d.get('roles') or []) for d in tasks.dispatching(workspace))
+    return any(d['on'] and {'land', 'deploy', 'shepherd'} & set(d.get('roles') or []) for d in tasks.dispatching(workspace))
 
 
 def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
@@ -256,7 +268,7 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
         if note is None:
             continue
         if PASSED_NOTE in note['text']:
-            reason = f"{note['text']} No device's Deploy or Shepherd merges it: merge it yourself."
+            reason = f"{note['text']} No device has Land on: merge it yourself."
         else:
             reason = 'Reviewed and ready to merge, but Imprint ' + note['text'].replace('The Dispatcher on this device ', '', 1)
         row = _row('merge', f"merge:{state['id']}:{note['id']}", state['id'], state['title'], _short(reason),

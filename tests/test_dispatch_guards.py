@@ -123,7 +123,7 @@ class FailedStartTests(LoopCase):
         self.assertEqual(guards.failures_in_a_row(), 1)
 
     def test_failed_starts_on_three_tasks_switch_every_role_off(self):
-        status.set_roles('default', {'work', 'review', 'refine', 'deploy', 'shepherd'})
+        status.set_roles('default', {'work', 'review', 'refine', 'land'})
         with redirect_stderr(io.StringIO()):
             for attempt in range(3):
                 self.dispatcher.dispatch()
@@ -145,7 +145,7 @@ class RepeatedPreparationFailureTests(LoopCase):
                                side_effect=git.GitError(f'Could not prepare worktree for {branch}'))
         failing.start()
         self.addCleanup(failing.stop)
-        roles = {'work', 'review', 'refine', 'deploy', 'shepherd'}
+        roles = {'work', 'review', 'refine', 'land'}
         status.set_roles('default', roles)
         with redirect_stderr(io.StringIO()):
             self.assertIsNone(self.dispatcher.dispatch())

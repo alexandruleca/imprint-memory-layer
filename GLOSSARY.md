@@ -113,15 +113,15 @@ _Avoid_: hijack, steal, reassignment
 ### Dispatching
 
 **Dispatcher**:
-The part of Imprint on one device that, for each role the person switches on for a workspace (Work, Review, Refine), picks Tasks that are open, waiting for Review or in Backlog without criteria and starts Dispatched sessions for them; it is not an agent itself.
+The part of Imprint on one device that takes Board Tasks through the roles the person switches on for a workspace. Its flow for a Task is Work → Review → Land.
 _Avoid_: loop agent, orchestrator, scheduler, runner
 
 **Role** (of a Dispatcher):
-One kind of work a device's Dispatcher takes on for a workspace, each switched on by the person on its own: Work (Stale and Ready Tasks), Review (Tasks in Review) and Refine (Backlog Tasks without criteria).
+One kind of work a device's Dispatcher takes on for a workspace. Refine prepares Backlog Tasks, Work takes Stale and Ready Tasks, Review checks finished work and judges hand-backs, and Land brings reviewed work onto its base.
 _Avoid_: mode, job type, capability
 
 **Dispatched session**:
-An Agent session the Dispatcher started, without the person, to work on one Task, to review it, or to refine it.
+An Agent session the Dispatcher started without the person to work, review or refine one Task.
 _Avoid_: background agent, headless agent, worker, job
 
 **Refinement**:
