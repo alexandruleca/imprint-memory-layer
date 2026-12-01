@@ -1,4 +1,4 @@
-"""One pull request per reviewed Task where Deploy may not push (ADR 0287).
+"""One pull request per reviewed Task where Deploy may not push (ADR 0289).
 
 A stub ``gh`` stands in at ``prs._gh``: it keeps one repository's pull
 requests in memory, answers ``gh pr list``/``create``/``edit`` as gh does,
@@ -10,7 +10,7 @@ import json
 import os
 from unittest.mock import patch
 
-from imprint import needs_you, tasks
+from imprint import landing, needs_you, tasks
 from imprint.dispatch import deploy, dispatched, pr_landing, prs, status
 
 from test_dispatch_deploy import DeployCase, _out
@@ -82,9 +82,11 @@ class PullRequestCase(DeployCase):
         return [e['data']['text'] for e in tasks.history(self.task)
                 if e['kind'] == 'comment' and e['actor'] == 'system' and marker in e['data'].get('text', '')]
 
-    def merge_rows(self) -> list[dict]:
+    def waiting_rows(self) -> list[dict]:
+        """The Task's entries under Needs you's Waiting to land (ADR 0288), computed afresh."""
+        landing.reset()
         with patch('imprint.agents_live.live', return_value={'agents': []}):
-            return [r for r in needs_you.rows()['rows'] if r['kind'] == 'merge' and r['task'] == self.task]
+            return [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing' and r['task'] == self.task]
 
     def merge_on_github(self, number: int) -> str:
         """The person merges the pull request on GitHub: a merge commit on main."""
@@ -162,8 +164,9 @@ class OpenTests(PullRequestCase):
         [note] = self.notes(pr_landing.WAITS)
         self.assertIn(f"pull request #1 for this Task into origin/main (head {handoff['branch']})", note)
         self.assertEqual(self.notes(deploy.DEFAULT_REFUSED), [])
-        [row] = self.merge_rows()
-        self.assertTrue(row['reason'].startswith('Reviewed and ready to merge: Imprint opened pull request #1'))
+        [row] = self.waiting_rows()
+        self.assertTrue(row['reason'].startswith('Waiting to land: waiting for your merge. Imprint opened pull '
+                                                 'request #1'), row['reason'])
         self.assertEqual(row['links'], [{'label': 'Pull request', 'url': pr['url']}])
 
     def test_a_second_pass_finds_the_pull_request_and_opens_no_other(self):
@@ -220,7 +223,7 @@ class LifecycleTests(PullRequestCase):
         self.assertIn(f"Deployed {handoff['commit'][:12]} to origin/main: pull request #1 merged as {merge[:12]}", note)
         self.assertIn('https://github.com/alex/shop/pull/1', note)
         self.assertEqual(deploy.candidates('default'), [])
-        self.assertEqual(self.merge_rows(), [])
+        self.assertEqual(self.waiting_rows(), [])
         self.assertNotIn(handoff['branch'], _out('--git-dir', str(self.bare), 'branch', '--list'))
 
     def test_a_pull_request_closed_unmerged_goes_back_to_the_person_until_they_act(self):
@@ -230,8 +233,9 @@ class LifecycleTests(PullRequestCase):
         self.assertIsNone(self.dispatcher.deploy())
         [note] = self.notes(pr_landing.CLOSED)
         self.assertIn("Imprint's pull request #1", note)
-        [row] = self.merge_rows()
+        [row] = self.waiting_rows()
         self.assertIn(pr_landing.CLOSED, row['reason'])
+        self.assertEqual(row['landing']['reason'], landing.WAITING_MERGE)
         self.assertEqual(row['links'], [{'label': 'Pull request', 'url': 'https://github.com/alex/shop/pull/1'}])
         self.assertEqual(self.ids(), [])  # held: said once, until the Task changes
         self.assertIsNone(self.dispatcher.deploy())
@@ -326,9 +330,10 @@ class StackedTests(PullRequestCase):
         self.assertEqual(self.github.created(), 0)
         [note] = self.notes(pr_landing.CONFLICTS)
         self.assertIn('origin/main, in a.txt', note)
-        [row] = self.merge_rows()
+        [row] = self.waiting_rows()
         self.assertIn(pr_landing.CONFLICTS, row['reason'])
         self.assertIn('a.txt', row['reason'])
+        self.assertEqual(row['landing']['reason'], landing.CONFLICTS)
         self.assertEqual(self.ids(), [])  # held until the Task changes
         self.assertIsNone(self.dispatcher.deploy())
         self.assertEqual(len(self.notes(pr_landing.CONFLICTS)), 1)

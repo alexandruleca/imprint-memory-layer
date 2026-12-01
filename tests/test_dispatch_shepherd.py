@@ -103,7 +103,8 @@ class MergeTests(DeployCase):
             self.assertIsNone(self.dispatcher.deploy())
         self.assertEqual(self.notes('deployed'), [])
         with patch('imprint.agents_live.live', return_value={'agents': []}):
-            [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'merge']
+            # Done Tasks wait under Waiting to land (ADR 0288), fed by the refusal note.
+            [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
         self.assertEqual(row['task'], self.task)
         self.assertIn('The Shepherd never merges into it', row['reason'])
         self.assertEqual(row['links'], [{'label': 'Pull request', 'url': PR['url']}])
@@ -112,7 +113,7 @@ class MergeTests(DeployCase):
         with base_main, listed, patch.object(prs, 'pull_request', return_value=PR):
             self.dispatcher.deploy()
         with patch('imprint.agents_live.live', return_value={'agents': []}):
-            self.assertEqual([r for r in needs_you.rows()['rows'] if r['kind'] == 'merge'], [])
+            self.assertEqual([r for r in needs_you.rows()['rows'] if r['kind'] == 'landing'], [])
 
     def test_with_deploy_on_too_its_own_list_still_lets_it_reach_main(self):
         self.passed()
@@ -128,10 +129,12 @@ class PassedNoteTests(DeployCase):
         status.set_roles('default', {'review'})
         self.passed()
         with patch('imprint.agents_live.live', return_value={'agents': []}):
-            [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'merge']
-            self.assertIn('is ready to merge', row['reason'])
-            status.set_roles('default', {'review', 'deploy'})  # a device merges it: nothing waits
-            self.assertEqual([r for r in needs_you.rows()['rows'] if r['kind'] == 'merge'], [])
+            # Done, not landed: Waiting to land (ADR 0288). No Deploy → waiting for your merge.
+            [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
+            self.assertIn('waiting for your merge', row['reason'])
+            status.set_roles('default', {'review', 'deploy'})  # Deploy will take it: reason becomes waiting for Deploy
+            [waiting] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
+            self.assertIn('waiting for Deploy', waiting['reason'])
 
 
 class HandBackTests(LoopCase):

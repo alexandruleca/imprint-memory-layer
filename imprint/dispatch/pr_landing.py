@@ -1,4 +1,4 @@
-"""One pull request per reviewed Task where Deploy may not push (ADR 0287).
+"""One pull request per reviewed Task where Deploy may not push (ADR 0289).
 
 When the branch a Task a Dispatched review passed would be merged into is
 one the merging role may not push to (the remote's default branch that

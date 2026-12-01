@@ -147,6 +147,32 @@ test('a ready-to-go Refinement shows its scheduled move on the Board', async ({ 
   await expect(card.locator('time')).toHaveAttribute('datetime', new Date(deadline * 1000).toISOString());
 });
 
+test('a Done Task shows landed or not landed on the card and in the drawer (ADR 0288)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const done = [
+    task({ id: 'T-land1', title: 'Merged checkout', status: 'done', acceptance: ['ok'], ended_at: now - 100,
+      landing: { landed: true, label: 'landed' } }),
+    task({ id: 'T-land2', title: 'Waiting checkout', status: 'done', acceptance: ['ok'], ended_at: now - 100,
+      landing: { landed: false, reason: 'waiting_for_your_merge', label: 'not landed: waiting for your merge',
+        action: 'Merge it yourself into its base.', escalated: true,
+        links: [{ label: 'Pull request', url: 'https://github.com/alex/shop/pull/84' }] } }),
+  ];
+  await mockBoard(page, done);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/agents/#board');
+  await page.getByRole('button', { name: /Show Done/ }).click();
+  await expect(page.locator('li[data-task="T-land1"]')).toContainText('Landed');
+  await expect(page.locator('li[data-task="T-land2"]')).toContainText('not landed: waiting for your merge');
+
+  await page.locator('li[data-task="T-land2"]').getByRole('button', { name: /Open/ }).click();
+  const drawer = page.getByRole('dialog');
+  await expect(drawer.getByTestId('landing-status')).toContainText('not landed: waiting for your merge');
+  await expect(drawer.getByRole('link', { name: 'Pull request' })).toHaveAttribute('href', 'https://github.com/alex/shop/pull/84');
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator('li[data-task="T-land2"]')).toBeVisible();
+});
+
 test('a new Task is created from the dialog and opens', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const asked = await mockBoard(page, board());
