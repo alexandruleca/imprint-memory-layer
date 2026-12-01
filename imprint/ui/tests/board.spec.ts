@@ -633,17 +633,21 @@ test('the Dispatcher strip can switch Land on and pin its landing client indepen
     return route.fulfill({ json: dispatch });
   });
   await page.goto('/agents/#board');
-  for (const role of ['Refine Backlog', 'Work', 'Review', 'Land']) {
-    await expect(page.getByRole('checkbox', { name: role, exact: true })).not.toBeChecked();
+  // Each checkbox is named once, by its visible label: an aria-label of its own made it "Land Land".
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  await expect(strip.getByRole('checkbox')).toHaveCount(5);
+  for (const name of ['Review', 'Work', 'Refine Backlog', 'Land', 'Keep to this device']) {
+    const box = strip.getByRole('checkbox', { name, exact: true });
+    await expect(box).toHaveAccessibleName(name);
+    await expect(box).not.toBeChecked();
   }
   const land = page.getByRole('checkbox', { name: 'Land', exact: true });
-  await expect(land).not.toBeChecked();
   await land.click();
   await expect.poll(() => changes.length).toBe(1);
   expect(changes[0]).toMatchObject({ roles: ['land'] });
+  await expect(land).toBeChecked();
   // Keep to this device (ADR 0272): its own switch beside the roles.
-  const keep = page.getByRole('checkbox', { name: 'Keep to this device' });
-  await expect(keep).not.toBeChecked();
+  const keep = page.getByRole('checkbox', { name: 'Keep to this device', exact: true });
   await keep.click();
   await expect.poll(() => changes.length).toBe(2);
   expect(changes[1]).toEqual({ keep: true });

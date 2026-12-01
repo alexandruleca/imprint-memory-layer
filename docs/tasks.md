@@ -126,11 +126,11 @@ The category decides what happens when you do not answer:
 
 | Category | When nobody answers |
 | --- | --- |
-| `decision` | After `dispatch.decision_wait_hours` (12 by default; 0 never), a device whose Dispatcher has Work on takes the recommendation (Land can take recommendations on landing Questions), as Imprint, and offers the Task again; the session that takes it goes ahead and records it as an **Assumption** in a comment to you and in its checkpoint. |
+| `decision` | After `dispatch.decision_wait_hours` (12 by default; 0 never), a device whose Dispatcher has Work on takes the recommendation (Land can take recommendations on landing Questions), as Imprint, and offers the Task again; the session that takes it goes ahead and records it as an **Assumption** in a comment to you and in its checkpoint. Needs you and the asking agent are told when that happens only while a device, this one or a paired one, has a role on in the workspace that would take it; otherwise they are told it waits for you. |
 | `security`, `data-loss`, `spending` | Waits for you, however long: credentials and permissions, deleting or overwriting data, money and paid quotas are never decided by default. |
 | `access` | Waits for you: something only you have, such as a device, a sign-in, an install or a grant. |
 
-An Assumption stays on Needs you while its Task is open, so you can still answer it. An answer that differs from an Assumption a session already acted on ends any claim on the open Task so the old run cannot submit on the superseded assumption, and sends it back to Ready while it is In progress or in Review, and once it is Done creates a Ready Task, "Change <assumption> to <answer>", in the same project and Feature, linked to the Done one. Every device applies an assumption only to a `decision` Question, whatever an agent or a paired device wrote.
+An Assumption stays on Needs you while its Task is open, so you can still answer it. A session acted on it when it claimed the Task after the Assumption in the Board's order of events, however far the devices' clocks differ. An answer that differs from an Assumption a session already acted on ends any claim on the open Task so the old run cannot submit on the superseded assumption, and sends it back to Ready while it is In progress or in Review, and once it is Done creates a Ready Task, "Change <assumption> to <answer>", in the same project and Feature, linked to the Done one. Every device applies an assumption only to a `decision` Question, whatever an agent or a paired device wrote.
 
 ## From the terminal
 
