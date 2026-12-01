@@ -10,6 +10,7 @@ import contextlib
 import json
 import os
 import threading
+import time
 from unittest.mock import patch
 
 from imprint import config_schema, landing, needs_you, tasks
@@ -477,6 +478,10 @@ class StackedTests(PullRequestCase):
                      s['id'] for s in tasks.takeable(projects={'shop'}, workspace='default')]),
                  'needs_you': self.board_read(lambda: [r['reason'] for r in needs_you._task_rows('default')
                                                        if r['kind'] == 'blocker' and r['task'] == later])}
+        end_by = time.time() + 10  # landing's background refresh the read started, done before the test goes on
+        while landing._refreshing and time.time() < end_by:
+            time.sleep(0.01)
+        self.assertFalse(landing._refreshing)
         found['deploy'] = deploy.unlanded(tasks.get(later), 'default')
         return found
 
