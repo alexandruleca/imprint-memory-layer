@@ -816,7 +816,7 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
         checkpoint = state['last_checkpoint']
         warnings = []
         if checkpoint.get('pushed') is False:
-            warnings.append(f"Warning: not pushed. Push {checkpoint['branch']} so others and Deploy can see it.")
+            warnings.append(f"Warning: not pushed. Push {checkpoint['branch']} so others and Land can see it.")
         if stacked_on := checkpoint.get('stacked_on'):
             warnings.append(f"Warning: stacked on {', '.join(stacked_on)}. Land that work in the base first.")
         return '\n'.join([*warnings, detail(state)])

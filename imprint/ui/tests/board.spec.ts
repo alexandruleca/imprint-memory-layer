@@ -613,14 +613,14 @@ test('the drawer hands a Task waiting for the person back to agents (ADR 0266)',
   await expect(drawer.getByRole('button', { name: 'Ready for pickup' })).toHaveCount(0);
 });
 
-test('the Dispatcher strip can switch Land on and pin its landing client independently', async ({ page }) => {
-  await base(page, { mode: 'advanced', tutorials: false });
-  await mockBoard(page, board());
-  const changes: unknown[] = [];
-  const dispatch = { workspace: 'default', on: false, server: true, autonomy: 'ready', running: [], recent: [], roles: [] as string[],
-    refine: false, held: null, next: [], devices: [], keep: false, role_clients: {},
+/** A device's Dispatcher as GET /api/tasks/dispatch answers; PUTs change it and are recorded. */
+async function mockDispatch(page: Page, over: Record<string, unknown> = {}) {
+  const changes: Record<string, unknown>[] = [];
+  const dispatch: Record<string, unknown> & { roles: string[]; role_clients: Record<string, string> } = {
+    workspace: 'default', on: false, server: true, autonomy: 'ready', running: [], recent: [], roles: [],
+    refine: false, held: null, next: [], devices: [], keep: false, role_clients: {}, limits: { today: 12, daily: 200, concurrency: 3 },
     clients: [{ client: 'cursor', label: 'Cursor CLI', available: true, allowed: true,
-      version: '1.0', reason: null, default: false, where: null }] };
+      version: '1.0', reason: null, default: false, where: null }], ...over };
   await page.route('**/api/tasks/dispatch**', route => {
     if (route.request().method() === 'PUT') {
       const body = JSON.parse(route.request().postData() ?? '{}');
@@ -632,34 +632,130 @@ test('the Dispatcher strip can switch Land on and pin its landing client indepen
     }
     return route.fulfill({ json: dispatch });
   });
+  return changes;
+}
+
+test('the Dispatcher strip is one line whose role toggles switch roles, and opens into each role with its client', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const changes = await mockDispatch(page);
   await page.goto('/agents/#board');
-  // Each checkbox is named once, by its visible label: an aria-label of its own made it "Land Land".
   const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
-  await expect(strip.getByRole('checkbox')).toHaveCount(5);
-  for (const name of ['Review', 'Work', 'Refine Backlog', 'Land', 'Keep to this device']) {
-    const box = strip.getByRole('checkbox', { name, exact: true });
-    await expect(box).toHaveAccessibleName(name);
-    await expect(box).not.toBeChecked();
+  // Folded: the roles are toggle buttons, each named once by its label.
+  const pills = strip.getByRole('group', { name: 'Roles on this device' });
+  for (const name of ['Review', 'Work', 'Refine Backlog', 'Land']) {
+    await expect(pills.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'false');
   }
-  const land = page.getByRole('checkbox', { name: 'Land', exact: true });
-  await land.click();
+  await expect(strip).toContainText('Off. Switch on a role');
+  await expect(strip).toContainText('12/200 today');
+  await pills.getByRole('button', { name: 'Land', exact: true }).click();
   await expect.poll(() => changes.length).toBe(1);
   expect(changes[0]).toMatchObject({ roles: ['land'] });
-  await expect(land).toBeChecked();
-  // Keep to this device (ADR 0272): its own switch beside the roles.
-  const keep = page.getByRole('checkbox', { name: 'Keep to this device', exact: true });
+  await expect(pills.getByRole('button', { name: 'Land', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  // Open: a switch per role, with its client, and Keep to this device (ADR 0272).
+  await strip.getByRole('button', { name: 'More' }).click();
+  await expect(strip.getByRole('switch')).toHaveCount(5);
+  for (const name of ['Review', 'Work', 'Refine Backlog', 'Land', 'Keep to this device']) {
+    await expect(strip.getByRole('switch', { name, exact: true })).toHaveAccessibleName(name);
+  }
+  await expect(strip.getByRole('switch', { name: 'Land', exact: true })).toBeChecked();
+  await expect(strip.getByRole('switch', { name: 'Work', exact: true })).not.toBeChecked();
+  const keep = strip.getByRole('switch', { name: 'Keep to this device', exact: true });
   await keep.click();
   await expect.poll(() => changes.length).toBe(2);
   expect(changes[1]).toEqual({ keep: true });
   await expect(keep).toBeChecked();
-  const landClient = page.getByRole('combobox', { name: 'Client for Land' });
-  await expect(landClient).toHaveText('Any (Rotation)');
+  const landClient = strip.getByRole('combobox', { name: 'Client for Land' });
+  await expect(landClient).toHaveText('Any client');
   await landClient.click();
   await page.getByRole('option', { name: 'Cursor CLI' }).click();
   await expect.poll(() => changes.length).toBe(3);
   expect(changes[2]).toEqual({ role_clients: { land: 'cursor' } });
   await expect(landClient).toHaveText('Cursor CLI');
-  await expect(land).toBeChecked();
+  await strip.getByRole('switch', { name: 'Work', exact: true }).click();
+  await expect.poll(() => changes.length).toBe(4);
+  expect(changes[3]).toMatchObject({ roles: ['land', 'work'] });
+
+  // The browser remembers it open, until Less folds it again.
+  await page.reload();
+  await expect(strip.getByRole('switch', { name: 'Land', exact: true })).toBeChecked();
+  await strip.getByRole('button', { name: 'Less' }).click();
+  await expect(strip.getByRole('switch')).toHaveCount(0);
+  await expect(pills.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('the Dispatcher strip shows a running session with Stop, and groups alike symptoms with their Tasks as chips', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const notLanded = (task: string, cause: string, action: string) => ({ kind: 'not_landed', id: `symptom:not_landed:${task}`, task,
+    title: `Task ${task}`, facts: `Done but not landed for 2+ hours: ${cause}. ${action}`, reason: '', since: now - 7200, workspace: 'default', cause, action });
+  const push = 'Push the Task branch so others and Land can see it.';
+  await mockDispatch(page, {
+    roles: ['work'], on: true,
+    running: [{ id: 'r1', task: 'T-cccc3', title: 'Upload retries', role: 'work', client: 'cursor', started_at: now - 120, ended_at: null, outcome: null, detail: null }],
+    next: [{ id: 'T-ffff6', title: 'Retry budget', project: 'imprint-memory-layer', client: 'cursor', role: 'work' }],
+    symptoms: [
+      notLanded('T-aaaa1', 'not pushed', push), notLanded('T-bbbb2', 'conflicts with the base', 'Merge the base into the Task branch.'),
+      notLanded('T-dddd4', 'not pushed', push), notLanded('T-eeee5', 'not pushed', push),
+      { kind: 'failures', id: 'symptom:failures:d1', task: null, title: "laptop's Dispatcher", facts: '2 Dispatched sessions failed in a row on this device.',
+        since: now - 600, workspace: 'default' },
+    ],
+  });
+  const stops: string[] = [];
+  await page.route('**/api/tasks/dispatch/*/stop', route => { stops.push(route.request().url()); return route.fulfill({ json: { run: {} } }); });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  await expect(strip).toContainText('Working on T-cccc3 Upload retries · Cursor CLI');
+  await strip.getByRole('button', { name: 'Stop the session on T-cccc3' }).click();
+  await expect.poll(() => stops.length).toBe(1);
+
+  // Four not landed and one failure streak: the folded strip counts them and opens on them.
+  await strip.getByRole('button', { name: '5 need a look' }).click();
+  // Open, Now shows the running session with its Stop and, beside it, what comes next.
+  const nowPart = strip.getByRole('region', { name: 'Now', exact: true });
+  await expect(nowPart.getByRole('button', { name: 'Stop the session on T-cccc3' })).toBeVisible();
+  await expect(nowPart).toContainText('Next: T-ffff6 Retry budget, for Cursor CLI');
+  const groups = strip.getByRole('list', { name: 'Dispatcher symptoms' }).locator(':scope > li');
+  await expect(groups).toHaveCount(3);
+  // The largest group first, its action said once, its Tasks as chips that open them.
+  await expect(groups.nth(0)).toContainText('Not landed: not pushed');
+  await expect(groups.nth(0).getByText(push)).toHaveCount(1);
+  await expect(groups.nth(0).getByRole('button')).toHaveText(['T-aaaa1', 'T-dddd4', 'T-eeee5']);
+  await expect(groups.nth(1)).toContainText('Not landed: conflicts with the base');
+  await expect(groups.nth(2)).toContainText('2 Dispatched sessions failed in a row on this device.');
+  await groups.nth(0).getByRole('button', { name: 'T-dddd4' }).click();
+  await expect(page).toHaveURL(/\?task=T-dddd4#board$/);
+});
+
+test('the Dispatcher strip fits a phone folded and open', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  await mockDispatch(page, { roles: ['work', 'review'], on: true,
+    running: [{ id: 'r1', task: 'T-cccc3', title: 'Upload retries with a title long enough to need truncating on a phone', role: 'work',
+      client: 'cursor', started_at: now - 120, ended_at: null, outcome: null, detail: null }],
+    devices: [{ device: 'd1', name: 'a-device-with-a-rather-long-hostname.local', on: true, roles: ['refine', 'work', 'review'], at: now }],
+    symptoms: ['T-aaaa1', 'T-bbbb2', 'T-dddd4'].map(task => ({ kind: 'not_landed', id: `symptom:not_landed:${task}`, task, title: task,
+      facts: 'Done but not landed for 2+ hours: not pushed.', since: now - 7200, workspace: 'default', cause: 'not pushed',
+      action: 'Push the Task branch so others and Land can see it.' })) });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  // The strip clips what overflows it, so each control must lie wholly inside the screen.
+  await expect(strip.getByRole('button', { name: 'More' })).toBeInViewport({ ratio: 1 });
+  await expect(strip.getByRole('button', { name: '3 not landed' })).toBeInViewport({ ratio: 1 });
+  await expect(strip.getByRole('button', { name: 'Stop the session on T-cccc3' })).toBeInViewport({ ratio: 1 });
+  expect(await overflow()).toBeLessThanOrEqual(1);
+  await strip.getByRole('button', { name: 'More' }).click();
+  await expect(strip.getByRole('switch', { name: 'Work', exact: true })).toBeVisible();
+  const workClient = strip.getByRole('combobox', { name: 'Client for Work' });
+  await workClient.scrollIntoViewIfNeeded();
+  await expect(workClient).toBeInViewport({ ratio: 1 });
+  const stop = strip.getByRole('button', { name: 'Stop the session on T-cccc3' });
+  await stop.scrollIntoViewIfNeeded();
+  await expect(stop).toBeInViewport({ ratio: 1 });
+  expect(await overflow()).toBeLessThanOrEqual(1);
 });
 
 test('the Features tab is in the simple dashboard too and fits a phone', async ({ page }) => {

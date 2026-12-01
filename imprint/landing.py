@@ -51,12 +51,12 @@ REASON_LABELS = {
 }
 
 ACTIONS = {
-    WAITING_DEPLOY: 'Deploy will merge it when it next runs.',
+    WAITING_DEPLOY: 'Land will merge it when it next runs.',
     WAITING_MERGE: 'Merge it yourself into its base.',
     CONFLICTS: 'Merge the base into the Task branch, resolve the conflicts, and move it to Review again.',
     STACKED: 'Rebase the Task branch onto its base so it carries only this Task\'s commits.',
-    NOT_PUSHED: 'Push the Task branch so others and Deploy can see it.',
-    BASE_CI_RED: 'Wait for the base\'s CI to go green, then Deploy can merge.',
+    NOT_PUSHED: 'Push the Task branch so others and Land can see it.',
+    BASE_CI_RED: 'Wait for the base\'s CI to go green, then Land can merge.',
     NO_FOLDER: 'Open the project on a device that has its folder, or give the base an upstream.',
     UNKNOWN: 'Another device that has this project\'s folder will say whether it has landed.',
 }
