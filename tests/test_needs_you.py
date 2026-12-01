@@ -274,6 +274,7 @@ class QuestionTests(NeedsYouCase):
                            category=category, actor=agent)
 
     def test_a_question_is_a_row_with_its_options_and_recommendation(self):
+        store.set_roles('default', {'work'})  # this device would assume it
         self.ask()
         [row] = self.rows('question')
         self.assertEqual(row['task'], self.task)
@@ -282,6 +283,22 @@ class QuestionTests(NeedsYouCase):
         self.assertEqual((question['options'], question['recommendation'], question['category'], question['assumed']),
                          (['2025', '2026'], 1, 'decision', None))
         self.assertGreater(question['until'], time.time())
+
+    def test_a_decision_has_a_deadline_only_while_a_device_with_work_on_would_assume_it(self):
+        # Only a Dispatcher with the Work role assumes a recommendation (ADR 0256):
+        # Review alone, or no Dispatcher at all, leaves the decision to the person.
+        self.ask()
+        store.set_roles('default', {'review', 'deploy'})
+        tasks.announce_dispatching('device-b', 'Bedrock', True, workspace='default', roles=['review'])
+        [row] = self.rows('question')
+        self.assertIsNone(row['question']['until'])
+        tasks.announce_dispatching('device-b', 'Bedrock', True, workspace='default', roles=['work'])
+        [row] = self.rows('question')
+        self.assertAlmostEqual(row['question']['until'], row['since'] + 12 * 3600, delta=1)
+        tasks.announce_dispatching('device-b', 'Bedrock', False, workspace='default', roles=[])
+        store.set_roles('default', {'work'})
+        [row] = self.rows('question')
+        self.assertIsNotNone(row['question']['until'])
 
     def test_a_question_the_person_asked_says_so(self):
         tasks.block(self.task, 'Which?', options=['a', 'b'], recommendation='a', category='decision')
