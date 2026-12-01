@@ -39,6 +39,9 @@ DEFAULTS = {
 
 CI_TTL = 300.0  # seconds a finished-base CI answer is kept
 _ci_cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
+# workspace -> (when, [(project, repo, base, latest finished run)]): what the last check that
+# asked found, which Needs you reads without asking GitHub or git itself (ADR 0298).
+_ci_found: dict[str, tuple[float, list[tuple[str | None, str, str, dict]]]] = {}
 
 
 def _setting(key: str):
@@ -52,6 +55,7 @@ def _setting(key: str):
 def reset() -> None:
     """Forget the CI cache (tests)."""
     _ci_cache.clear()
+    _ci_found.clear()
 
 
 def _row(*, kind: str, key: str, title: str, facts: str, since: float | None,
@@ -251,22 +255,28 @@ def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict | None:
     return answer
 
 
-def _ci_failed(workspace: str, *, now: float) -> list[dict]:
-    if not _setting('dispatch.mend.ci_failed') or not prs.available():
+def _ci_runs(workspace: str, *, ask: bool) -> list[tuple[str | None, str, str, dict]]:
+    """The latest finished CI run on each project's base, by GitHub repository and base.
+    ``ask``: check the projects and ``gh`` when the last answer is older than ``CI_TTL``;
+    otherwise only what the last check found, however old, so Needs you never waits on
+    the network or git for it (ADR 0298)."""
+    held = _ci_found.get(workspace)
+    if held and (not ask or time.monotonic() - held[0] < CI_TTL):
+        return held[1]
+    if not ask:
         return []
+    from . import git
     found, seen = [], set()
     for project in folders.open_projects(workspace):
         if not project.get('ok'):
             continue
-        path = project['path']
-        from . import git, guards as g
         try:
-            base = g.project_base(project, workspace)
+            base = guards.project_base(project, workspace)
         except (ValueError, OSError):
             continue
-        remote = g.remote_of(project, base) or 'origin'
+        remote = guards.remote_of(project, base) or 'origin'
         try:
-            url = git.run(path, 'remote', 'get-url', remote)
+            url = git.run(project['path'], 'remote', 'get-url', remote)
         except git.GitError:
             continue
         repo = prs.github_repo(url)
@@ -274,7 +284,18 @@ def _ci_failed(workspace: str, *, now: float) -> list[dict]:
             continue
         seen.add((repo, base))
         run = _ci_answer(repo, base)
-        if not run or (run.get('conclusion') or '').lower() != 'failure':
+        if run:
+            found.append((project.get('project'), repo, base, run))
+    _ci_found[workspace] = (time.monotonic(), found)
+    return found
+
+
+def _ci_failed(workspace: str, *, now: float, ask: bool = True) -> list[dict]:
+    if not _setting('dispatch.mend.ci_failed') or (ask and not prs.available()):
+        return []
+    found = []
+    for project, repo, base, run in _ci_runs(workspace, ask=ask):
+        if (run.get('conclusion') or '').lower() != 'failure':
             continue
         updated = run.get('updatedAt')
         try:
@@ -292,15 +313,16 @@ def _ci_failed(workspace: str, *, now: float) -> list[dict]:
         found.append(_row(kind=CI_FAILED,
                           key=f'symptom:ci_failed:{repo}:{base}:{run_id}',
                           title=title, facts=facts, since=since, workspace=workspace,
-                          project=project.get('project'), now=now))
+                          project=project, now=now))
     return found
 
 
-def compute(workspace: str | None = None, *, now: float | None = None) -> list[dict]:
+def compute(workspace: str | None = None, *, now: float | None = None, ask_ci: bool = True) -> list[dict]:
     """Active symptoms for ``workspace`` on this device, newest first.
 
     Shown whether or not the Mend role is on. Each entry names its Task or
-    device and the facts that make it a symptom.
+    device and the facts that make it a symptom. ``ask_ci`` False reads only
+    the CI answer the strip or status last found, never ``gh`` or git.
     """
     active = workspace or config.get_active_workspace()
     at = now if now is not None else time.time()
@@ -311,16 +333,17 @@ def compute(workspace: str | None = None, *, now: float | None = None) -> list[d
         *_switch_off(now=at, workspace=active),
         *_not_landed(active, by_id, now=at),
         *_deploy_conflicts(active, by_id, now=at),
-        *_ci_failed(active, now=at),
+        *_ci_failed(active, now=at, ask=ask_ci),
     ]
     found.sort(key=lambda row: -(row['since'] or 0))
     return found
 
 
 def needs_you_rows(workspace: str, *, now: float | None = None) -> list[dict]:
-    """Needs-you rows for the Symptoms group (kind ``symptom``)."""
+    """Needs-you rows for the Symptoms group (kind ``symptom``). Needs you answers
+    in about a second, so its CI symptom is what the strip or status last found."""
     rows = []
-    for item in compute(workspace, now=now):
+    for item in compute(workspace, now=now, ask_ci=False):
         rows.append({
             'kind': 'symptom',
             'id': item['id'],

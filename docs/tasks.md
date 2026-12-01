@@ -77,7 +77,7 @@ The Dispatcher also computes **symptoms**: deterministic signs that the flow has
 - a failure-limit switch-off (`dispatch.mend.switch_off`), recorded when the Dispatcher switched itself off and over once you switch a role on again; roles you switched off yourself are not one;
 - a Done Task not landed for `dispatch.mend.not_landed_hours` (2);
 - `dispatch.mend.deploy_conflicts` (2) times Land met conflicts on one Done Task within `dispatch.mend.deploy_conflict_hours` (24): each landing session it started that began with Git stopped on conflicts counts once, a paired device's too, until the Task lands;
-- a finished CI run on the base that failed, when `gh` is available (`dispatch.mend.ci_failed`).
+- a finished CI run on the base that failed, when `gh` is available (`dispatch.mend.ci_failed`): checked at most every five minutes when the Board's strip or `imprint tasks dispatch status` shows symptoms, and Needs you shows what that check last found.
 
 Symptoms show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in Needs you's **Symptoms** group with their facts and age, whether or not a later Mend role is on. Each disappears when its cause clears. While concurrency is full or a limit holds the Dispatcher, it starts nothing but still checks each Task it passed over: one no longer in line is forgotten, and one passed over for its project's folder or for work missing from this device is checked again, so its symptom ends when that is fixed.
 

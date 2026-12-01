@@ -378,6 +378,29 @@ class CiFailedTests(BoardCase):
                 [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED], [])
 
 
+class CiInNeedsYouTests(BoardCase):
+    def test_needs_you_shows_what_the_last_check_found_and_never_asks_gh(self):
+        """Needs you answers in about a second (T-9chy8): no gh or git for CI there."""
+        project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
+        failed = {'conclusion': 'failure', 'databaseId': 3, 'workflowName': 'ci',
+                  'updatedAt': '2026-12-01T04:00:00Z'}
+        with patch.object(symptoms.prs, '_gh', side_effect=AssertionError('Needs you asked gh')), \
+             patch.object(symptoms.folders, 'open_projects', side_effect=AssertionError('Needs you read projects')):
+            self.assertEqual(symptoms.needs_you_rows('default'), [])  # nothing found yet: nothing asked
+        with patch.object(symptoms.folders, 'open_projects', return_value=[project]), \
+             patch.object(symptoms.prs, 'available', return_value=True), \
+             patch.object(symptoms.prs, 'github_repo', return_value='o/r'), \
+             patch('imprint.dispatch.guards.project_base', return_value='dev'), \
+             patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
+             patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
+             patch.object(symptoms, '_ci_answer', return_value=failed):
+            self.assertTrue([s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED])
+        with patch.object(symptoms.prs, '_gh', side_effect=AssertionError('Needs you asked gh')), \
+             patch.object(symptoms.folders, 'open_projects', side_effect=AssertionError('Needs you read projects')):
+            rows = symptoms.needs_you_rows('default')
+        self.assertEqual([r['symptom'] for r in rows], [symptoms.CI_FAILED])
+
+
 class SurfacesTests(BoardCase):
     def setUp(self):
         super().setUp()
