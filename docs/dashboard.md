@@ -213,6 +213,7 @@ Needs you reads pending client prompts and the latest records from known session
 
 - Reason buttons (**All**, **Answers**, **Comments**, **Assigned**, **To review**, **Your move**, **Stale**, **To merge**, **Dispatcher**, each with its count) filter it; filtered to one reason, each entry holds only that reason. **Find** searches ids, titles, projects and reasons, and **Project** narrows to one project while the list spans several.
 - An entry's **×** dismisses all its reasons in one call; **Dismiss all N** dismisses everything the filters show after you confirm it. **Ready for pickup** hands an entry's task back to agents, as on Home.
+- **Dismiss all N** is one call too, also when the list holds comments from other workspaces. It says **Dismissed N entries** only when that call worked; otherwise it shows the error and the entries stay.
 - The simple dashboard has the tab too. In the desktop app, the tray's and the floating button's count opens it.
 - When the list cannot be read, or takes longer than 30 seconds, the tab and Home's preview say why with **Retry**, and try again every 15 seconds. Reading it never reaches the network: whether a blocker's work is in a task's base is checked against this device's refs, with one git call per project for its branches and each commit checked once until the base moves.
 
