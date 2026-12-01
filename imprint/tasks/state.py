@@ -111,6 +111,8 @@ def _blocked(state: dict, event: dict) -> dict:
         asked = {'id': event['id'], 'text': data['reason'], 'options': list(question['options']),
                  'recommendation': question.get('recommendation'), 'category': question.get('category'),
                  'by': _who(event), 'at': event['recorded_at'], 'answer': None}
+        if (state['holder'] or {}).get('landing') and state['holder']['session'] == event['session']:
+            asked['landing'] = True
         state['blocked']['question'] = asked['id']
         state['questions'] = [*state.get('questions', []), asked]
     return state
@@ -161,6 +163,8 @@ def _claimed(state: dict, event: dict) -> dict:
     state['holder'] = {'claim': event['id'], 'session': event['session'], 'name': event['agent'],
                        'client': event['client'], 'device': event['device'], 'since': event['recorded_at'],
                        'token_hash': data.get('token_hash'), 'progress_at': event['recorded_at']}
+    if data.get('landing'):
+        state['holder']['landing'] = True
     if state['status'] in ('backlog', 'ready'):
         state['status'], state['status_at'] = 'in_progress', event['recorded_at']
     return state
@@ -193,7 +197,8 @@ def _refinement_promoted(state: dict, event: dict) -> dict:
 
 
 def _checkpoint(state: dict, event: dict) -> dict:
-    state['last_checkpoint'] = {**event['data'], 'by': _who(event), 'at': event['recorded_at']}
+    if not event['data'].get('landing'):
+        state['last_checkpoint'] = {**event['data'], 'by': _who(event), 'at': event['recorded_at']}
     state['checkpoints'] += 1
     return state
 
@@ -206,6 +211,11 @@ def _commented(state: dict, event: dict) -> dict:
                'by': _who(event), 'at': event['recorded_at']}
     state['comments'] = (state['comments'] + [comment])[-COMMENTS_KEPT:]
     state['comment_count'] += 1
+    tag = event['data'].get('dispatch')
+    if event['actor'] == 'system' and isinstance(tag, dict) and (tag.get('role'), tag.get('outcome')) == ('land', 'deployed'):
+        if isinstance(tag.get('landing'), dict):
+            state['landing_commit'] = tag['landing']
+            state['_landing_at'] = event['recorded_at']
     return state
 
 

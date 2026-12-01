@@ -485,7 +485,7 @@ SETTINGS: list[Setting] = [
     Setting("dispatch.excluded_clients",    "IMPRINT_DISPATCH_EXCLUDED_CLIENTS",    "", str,
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,
-            "Comma-separated branches deploy may push to though they are the remote's default (ADR 0239)"),
+            "Comma-separated branches Land may push to though they are the remote's default (ADR 0239)"),
 
     # ── Hosted agent sessions (ADR 0278) ──────────────────────
     # Sessions the person starts and talks to on the Agents page; the

@@ -142,11 +142,15 @@ class ReasonTests(NeedsYouCase):
             tasks.assign(task, add=['user'], actor=SYSTEM)
         tasks.move(self.task, 'done')
         tasks.move(other, 'cancelled')
-        self.assertEqual(self.rows(), [])
+        # Comments and assignments of Done/Cancelled do not wait (ADR 0265). A Done
+        # Task may still wait under Waiting to land until its work lands (ADR 0288).
+        self.assertEqual([r for r in self.rows() if r['kind'] != 'landing'], [])
+        self.assertEqual([r['task'] for r in self.rows('landing')], [self.task])
         self.assertEqual(tasks.user_inbox(mark=False), [])
         self.assertEqual(self.api.get('/api/tasks/inbox').json()['comments'], [])  # the toasts and the drawer
         tasks.move(other, 'ready')  # reopened: what was written to the person waits again
-        self.assertEqual({r['kind'] for r in self.rows()}, {'comment', 'assigned'})
+        self.assertEqual({r['kind'] for r in self.rows() if r['kind'] != 'landing'},
+                         {'comment', 'assigned'})
 
     def test_every_unread_comment_waits_not_only_the_newest(self):
         agent = tasks.agent('conversation:worker', name='anvil', client='codex')
