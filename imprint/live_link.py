@@ -2,8 +2,9 @@
 
 The dashboard server keeps one encrypted relay room open with each paired
 device it both sends to and receives from. Over it a device pushes its Live
-report every 3 seconds while the other one watches, and answers requests.
-Nothing is stored: links, reports and their state live in this process.
+report every 3 seconds while the other one watches, and answers requests
+(``live``, ``watch``, ``trail`` for an agent's conversation). Nothing is
+stored: links, reports and their state live in this process.
 
 The room and the key come from the pair: the room id is an HMAC of the
 pair's room keyed by its secret, and the sync handshake (``sync_ws._accept``
@@ -81,6 +82,11 @@ class Outdated(sync_ws.HandshakeError):
 
 class FrameTooLarge(LinkError):
     pass
+
+
+class Refused(LinkError):
+    """The other device answered, refusing or failing what was asked: its
+    reason, not a link that is down."""
 
 
 # ── Which devices get a link ─────────────────────────────────────
@@ -229,6 +235,187 @@ async def _watch(link: 'Link', body: dict):
 async def _live(link: 'Link', body: dict):
     """This device's report now, as a push would carry it."""
     return await link._read_report()
+
+
+def _trail_page(value) -> int | None:
+    """A conversation page offset from a trail request, or None when absent."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise LinkError('malformed trail request')
+    return value
+
+
+# Carried on a trail answer until ``_send_trail`` checks it under the send lock,
+# then stripped before the frame is written (never on the wire).
+_TRAIL_WORKSPACE = '_workspace'
+
+
+@handler('trail')
+async def _trail(link: 'Link', body: dict):
+    """``{agent, after?, before?}``: one page of an agent's conversation on this
+    device, as its own panel reads it (ADR 0244), only when the agent is shared
+    with the other device (ADR 0251). A hosted Cursor session uses this device's
+    hosted record reader (ADR 0278), not a terminal transcript."""
+    from . import agents_live
+    agent_id = body.get('agent')
+    if not isinstance(agent_id, str) or not agent_id or len(agent_id) > 200:
+        raise LinkError('malformed trail request')
+    after, before = _trail_page(body.get('after')), _trail_page(body.get('before'))
+    report = await link._read_report()
+    agents = report.get('agents') if isinstance(report, dict) else None
+    agent = next((a for a in agents or [] if isinstance(a, dict) and a.get('id') == agent_id), None)
+    if agent is None or not link.shares(agent):
+        raise LinkError('That agent is not shared with this device')
+    try:
+        if agent.get('hosted') or agent.get('client') == 'cursor-hosted':
+            page = await asyncio.to_thread(_hosted_trail, agent_id, after, before)
+        else:
+            page = await asyncio.to_thread(agents_live.conversation, agent_id, after=after, before=before)
+            page = _fitted(page, polling=after is not None)
+    except OSError as error:
+        raise LinkError(f'Its transcript could not be read: {error}') from error
+    except LookupError as error:
+        raise LinkError('That agent is not shared with this device') from error
+    return {_TRAIL_WORKSPACE: agent.get('workspace'), **page}
+
+
+def _hosted_trail(agent_id: str, after: int | None, before: int | None) -> dict:
+    """One page of a hosted session's record in the trail panel's shape."""
+    from . import hosted
+    if before is not None:
+        # Hosted records have no earlier-page walk; the panel only polls forward.
+        return {'client': 'cursor', 'entries': [], 'start': before, 'next': before,
+                'size': before, 'more_before': False, 'messages': [], 'transcript': True}
+    part = hosted.conversation(agent_id, after=after or 0)
+    version = int(part.get('version') or 0)
+    page = {'client': 'cursor', 'entries': list(part.get('entries') or []),
+            'start': after or 0, 'next': version, 'size': version, 'more_before': False,
+            'messages': [], 'transcript': True}
+    return _fitted(page, polling=True, versions=True)
+
+
+TRAIL_ROOM = FRAME_LIMIT - 64 * 1024  # what one trail page may take of its answer's frame
+
+
+def _trail_mark(entry: dict) -> int:
+    """Where a trail entry sits for paging: a transcript line's byte offset, or
+    a hosted entry's version (then its order ``n``)."""
+    entry_id = entry.get('id') if isinstance(entry, dict) else None
+    if isinstance(entry_id, str) and ':' in entry_id:
+        try:
+            return int(entry_id.split(':', 1)[0])
+        except ValueError:
+            pass
+    for key in ('v', 'n'):
+        value = entry.get(key) if isinstance(entry, dict) else None
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+    return 0
+
+
+def _fitted(page: dict, *, polling: bool, room: int | None = None, versions: bool = False) -> dict:
+    """A trail page that fits one frame. The reader takes up to 4 MiB of
+    transcript and a frame escapes what is not ASCII, so a page of long
+    non-ASCII prose can outgrow it. A poll then keeps its first lines and
+    ``next`` points at the rest, which the next poll reads; the tail or an
+    earlier part keeps its last lines and ``start`` points before them, so
+    loading earlier reaches the rest. A line's entries stay together.
+
+    ``versions``: a hosted record's page (ADR 0278), polled for what changed
+    after a version. Its entries come in conversation order, but an entry
+    rewritten in place (a reply being written, a tool call that ends) keeps
+    its place and takes a new version, so versions do not follow that order.
+    The page keeps its lowest versions that fit and ``next`` is the last
+    version kept: the next poll gets every version after it.
+
+    The person's messages to the agent come first, held to a quarter of the
+    room (``_messages_fitted``), so the entries always have the rest."""
+    room = TRAIL_ROOM if room is None else room
+    page = _messages_fitted(page, room // MESSAGES_SHARE)
+    entries = page.get('entries') or []
+    sizes = [len(_compact(entry)) + 1 for entry in entries]
+    used = len(_compact({**page, 'entries': []}))
+    if used + sum(sizes) <= room or not entries:
+        return page
+    if versions:
+        for over in sorted(range(len(entries)), key=lambda i: _trail_mark(entries[i])):
+            used += sizes[over]
+            if used > room:
+                break
+        cut = _trail_mark(entries[over])  # the lowest version left out
+        kept = [entry for entry in entries if _trail_mark(entry) < cut]
+        if kept:
+            return {**page, 'entries': kept, 'next': cut - 1}
+        # One entry alone outgrows the frame: it comes shortened, and the next poll goes on after it.
+        return {**page, 'entries': _shortened(page, [entries[over]], room), 'next': cut}
+    for over in range(len(entries)) if polling else range(len(entries) - 1, -1, -1):
+        used += sizes[over]
+        if used > room:
+            break
+    cut = _trail_mark(entries[over])  # the first line left out
+    line = [entry for entry in entries if _trail_mark(entry) == cut]
+    if polling:
+        if cut > page['start']:
+            return {**page, 'entries': [entry for entry in entries if _trail_mark(entry) < cut], 'next': cut}
+        # The first line alone outgrows the frame: it comes shortened, and the next poll reads from the line after it.
+        after = min((mark for mark in map(_trail_mark, entries) if mark > cut), default=page['next'])
+        return {**page, 'entries': _shortened(page, line, room), 'next': after}
+    kept = [entry for entry in entries if _trail_mark(entry) > cut]
+    if kept:
+        return {**page, 'entries': kept, 'start': _trail_mark(kept[0]), 'more_before': True}
+    # The newest line alone outgrows the frame: it comes shortened, and loading earlier ends where it begins.
+    return {**page, 'entries': _shortened(page, line, room), 'start': cut,
+            'more_before': bool(page.get('more_before')) or len(line) < len(entries)}
+
+
+MESSAGES_SHARE = 4  # the person's messages take at most a quarter of a trail page's room
+
+
+def _messages_fitted(page: dict, room: int) -> dict:
+    """``page`` with the person's newest messages to the agent that fit
+    ``room``, and how many older ones were left out in ``messages_left_out``.
+    Its device keeps up to 200 messages of up to 4,000 characters each, which
+    can outgrow a frame on their own once escaped; ordinary ones (about 4 KB
+    each) all fit. The same messages are left out on every poll, so the panel
+    shows a steady list, and its own device's panel shows them all."""
+    sent = page.get('messages') or []
+    used, kept = 0, 0
+    for message in reversed(sent):
+        used += len(_compact(message)) + 1
+        if used > room:
+            break
+        kept += 1
+    if kept == len(sent):
+        return page
+    return {**page, 'messages': sent[len(sent) - kept:], 'messages_left_out': len(sent) - kept}
+
+
+CUT_NOTE = '\n\n… (cut here: too long to send over the live link)'
+
+
+def _shortened(page: dict, entries: list[dict], room: int) -> list[dict]:
+    """``entries`` (one transcript line's, or one hosted entry) with their
+    longest texts cut, each marked where it was cut, until ``page`` holding
+    only them fits ``room``. A line too long for one frame on its own is the
+    rare case of many long, non-ASCII blocks written at once; cutting it
+    keeps the panel's paging moving, where sending it whole would fail on
+    every poll. The agent's own device shows it whole."""
+    entries = [dict(entry) for entry in entries]
+    sizes = [len(_compact(entry)) + 1 for entry in entries]
+    used = len(_compact({**page, 'entries': []}))
+    while used + sum(sizes) > room:
+        longest = max(((len(entry[key]), i, key) for i, entry in enumerate(entries) for key in ('text', 'input')
+                       if isinstance(entry.get(key), str)), default=None)
+        if longest is None or longest[0] <= 2 * len(CUT_NOTE):
+            break  # nothing long is left to cut: the page goes as it is, to fail as too large
+        length, i, key = longest
+        text = entries[i][key]
+        if text.endswith(CUT_NOTE):
+            text = text[:-len(CUT_NOTE)]
+        entries[i][key] = text[:len(text) // 2] + CUT_NOTE
+        sizes[i] = len(_compact(entries[i])) + 1
+    return entries
 
 
 # ── One link ─────────────────────────────────────────────────────
@@ -466,6 +653,8 @@ class Link:
             try:
                 if op == 'live' and reply['ok']:
                     await self._send_report(reply)
+                elif op == 'trail' and reply['ok']:
+                    await self._send_trail(reply)
                 else:
                     await self._send(reply)
             except FrameTooLarge:
@@ -483,6 +672,24 @@ class Link:
             # Scope, serialize and seal without yielding before the socket write.
             report = shared(message['body'], self.workspaces)
             await self._write_bytes(_compact({**message, 'body': report}).encode())
+
+    async def _send_trail(self, message: dict) -> None:
+        """Write a trail answer, or the not-shared refusal, under the send lock.
+
+        The handler already checked shares before reading the transcript; a
+        workspace paused while that read (or while this reply waits for the
+        lock) must not still go out, the same as a Live report (ADR 0251).
+        """
+        async with self._send_lock:
+            body = dict(message.get('body') or {})
+            workspace = body.pop(_TRAIL_WORKSPACE, None)
+            if workspace not in self.workspaces:
+                await self._write_bytes(_compact({
+                    'id': message['id'], 'ok': False,
+                    'error': 'That agent is not shared with this device',
+                }).encode())
+                return
+            await self._write_bytes(_compact({**message, 'body': body}).encode())
 
     async def _send_bytes(self, data: bytes, *, checked: bool = True) -> None:
         async with self._send_lock:  # sealing counts frames: seal and send in one order
@@ -538,7 +745,7 @@ class Link:
         finally:
             self._pending.pop(ask, None)
         if reply.get('ok') is not True:
-            raise LinkError(sync_ws._printable(reply.get('error') or 'refused', 240))
+            raise Refused(sync_ws._printable(reply.get('error') or 'refused', 240))
         answer = reply.get('body')
         if op == 'live' and isinstance(answer, dict) and isinstance(answer.get('agents'), list):
             answer = self._taken(answer)  # as a push is kept

@@ -117,8 +117,16 @@ The part of Imprint on one device that takes Board Tasks through the roles the p
 _Avoid_: loop agent, orchestrator, scheduler, runner
 
 **Role** (of a Dispatcher):
-One kind of work a device's Dispatcher takes on for a workspace. Refine prepares Backlog Tasks, Work takes Stale and Ready Tasks, Review checks finished work and judges hand-backs, and Land brings reviewed work onto its base.
+One kind of work a device's Dispatcher takes on for a workspace. Refine prepares Backlog Tasks, Work takes Stale and Ready Tasks, Review checks finished work and judges hand-backs, Land brings reviewed work onto its base, and Mend diagnoses and frees work the flow has stopped moving.
 _Avoid_: mode, job type, capability
+
+**Mend**:
+The Role whose Dispatched sessions diagnose why the flow has stopped moving a Task or a device, and free it where a repair is proven safe. It wakes on symptoms or on the person's request, never on a schedule. It keeps running when the failure limit switches the other Roles off, and never switches them back on.
+_Avoid_: medic, doctor, janitor, watchdog
+
+**Symptom**:
+A sign, checked by the Dispatcher without an agent, that the flow has stopped moving a Task or a device: a Task passed over for the same reason too long, failed runs in a row, a switch-off, Done work not landed, repeated deploy conflicts, or a failed CI run on the base. A symptom wakes Mend.
+_Avoid_: alert, alarm, incident, stuck signal
 
 **Dispatched session**:
 An Agent session the Dispatcher started without the person to work, review or refine one Task.

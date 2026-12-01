@@ -69,6 +69,19 @@ A device's **Dispatcher** does what you switch on for a workspace, role by role,
 
 When the Dispatcher passes over a Task, the server logs the reason once per workspace and Task while it stays a candidate with that reason. It logs a changed reason or a subsequent start, and forgets the previous reason when the Task leaves the candidates. The dispatch status command and the Board strip continue to show current reasons.
 
+### Symptoms
+
+The Dispatcher also computes **symptoms**: deterministic signs that the flow has stopped moving a Task or a device ([ADR 0299](adr/0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)). They reuse pass-over reasons, run records and landing state, and cache a `gh` check of each project's base. Each has a `dispatch.mend.*` threshold:
+
+- the same pass-over reason for one Task for `dispatch.mend.pass_over_minutes` (30 by default);
+- `dispatch.mend.failures_in_a_row` (2) failed sessions in a row on the device;
+- a failure-limit switch-off (`dispatch.mend.switch_off`), recorded when the Dispatcher switched itself off and over once you switch a role on again; roles you switched off yourself are not one;
+- a Done Task not landed for `dispatch.mend.not_landed_hours` (2);
+- `dispatch.mend.deploy_conflicts` (2) times Land met conflicts on one Done Task within `dispatch.mend.deploy_conflict_hours` (24): each landing session that began with Git stopped on conflicts counts once. The symptom can appear on any paired device that has received the conflict notes and clears when the Task lands or the count in the window falls below the threshold;
+- a finished CI run on the base that failed, when `gh` is available (`dispatch.mend.ci_failed`): checked at most every five minutes: `imprint tasks dispatch status` waits for the check, the Board's strip starts it in the background and shows the last answer, and Needs you shows what it last found.
+
+Symptoms show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in Needs you's **Symptoms** group with their facts and age, whether or not a later Mend role is on. Each disappears when its cause clears. While concurrency is full or a limit holds the Dispatcher, it starts nothing but still checks each Task it passed over: one no longer in line is forgotten, and one passed over for its project's folder or for work missing from this device is checked again, so its symptom ends when that is fixed.
+
 Before claiming work, a review or a Stale takeover, the Dispatcher checks the repository's Git worktrees, inside its WSL distribution when applicable. If the Task branch is checked out outside the Dispatcher's own worktree for that Task, the Dispatcher passes it over without a claim or a failed run and can take another Task. `imprint tasks dispatch status` shows the other path, whether it is locked, and Git's lock reason when one was given. The Dispatcher comments once to you on the Task and can take it again when the branch is free. If Git marks the conflicting entry prunable and its directory is missing and it is unlocked, the Dispatcher clears just that entry and proceeds. It reuses its own existing Task worktree. [ADR 0285](adr/0285-the-dispatcher-passes-over-occupied-task-branches.md).
 
 A failed start ends the current pass. If two consecutive starts of the same Task on this device fail for the same reason, the Dispatcher assigns the Task to you and posts the reason in **Needs you**. Unassign yourself or mark the Task **Ready for pickup** to let it try again. Within the device’s consecutive failure count, failed starts count once per Task toward `dispatch.failure_limit` ([ADR 0279](adr/0279-repeated-failed-starts-park-the-task.md)).
