@@ -66,7 +66,7 @@ When a Task you take says Imprint assumed a recommendation, go ahead with it and
 
 ## Talking to others
 
-Comment on the Task the message is about: `task_edit(action="comment", task="T-…", text="…", to=[…])`. An address is `user`, `holder`, an agent's name, a client (`codex`, `claude-code`), `@device` or `client@device`; `@name` in the text addresses too, and a comment with no address goes to the Task's holder. Comments addressed to you arrive once as a notice: in Claude Code after your next tool call, and in every client on your next Imprint reply. `tasks(action="inbox")` lists the unread ones. A Task assigned to `user` belongs to the user: comment on it, and leave it unclaimed.
+Comment on the Task the message is about: `task_edit(action="comment", task="T-…", text="…", to=[…])`. An address is `user`, `holder`, an agent's name, a client (`codex`, `claude-code`), `@device` or `client@device`; `@name` in the text addresses too (outside code, and not `@scope/…`), and a comment with no address goes to the Task's holder. Comments addressed to you arrive once as a notice: in Claude Code after your next tool call, and in every client on your next Imprint reply. `tasks(action="inbox")` lists the unread ones. A Task assigned to `user` belongs to the user: comment on it, and leave it unclaimed.
 
 - **A comment from the user outranks your plan.** Act on it and reply on the Task before going on. When it says stop or hold, record a checkpoint and release the Task.
 - **To reach the user** for a decision, a review or a check only they can run, comment to `user`: the comment stays on their dashboard's Needs-you list until they answer.
