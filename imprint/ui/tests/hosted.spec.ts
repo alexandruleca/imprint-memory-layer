@@ -37,7 +37,9 @@ const entries = [
   { kind: 'permission', id: 'a5', n: 5, at: now - 20, text: 'You chose Allow once', detail: 'ls', decision: 'allowed', call: 't3' },
 ];
 
-async function mockHosted(page: Page, { running = 0, max = 4, existing = null as Record<string, unknown> | null } = {}) {
+async function mockHosted(page: Page, {
+  running = 0, max = 4, existing = null as Record<string, unknown> | null, holdMessages,
+}: { running?: number; max?: number; existing?: Record<string, unknown> | null; holdMessages?: Promise<void> } = {}) {
   const asked: { method: string; path: string; body: unknown }[] = [];
   let started = false;
   let answered = false;
@@ -93,6 +95,7 @@ async function mockHosted(page: Page, { running = 0, max = 4, existing = null as
       return route.fulfill({ json: { session: shown, entries: after ? [] : entries, version: 5 } });
     }
     if (path.endsWith('/messages')) {
+      await holdMessages;
       return route.fulfill({ json: { message: { id: 'q2', text: body.text, sent_at: now, state: 'waiting' } } });
     }
     if (path.endsWith('/stop')) return route.fulfill({ json: { session: session({ state: 'ended', outcome: 'stopped' }) } });
@@ -105,7 +108,8 @@ for (const width of [1280, 390]) {
   test(`at ${width}px: New Cursor session starts one and its panel answers, queues and stops (ADR 0278)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'advanced', tutorials: false });
-    const asked = await mockHosted(page);
+    const firstSend = Promise.withResolvers<void>();
+    const asked = await mockHosted(page, { holdMessages: firstSend.promise });
     await page.goto('/agents/#live');
     const strip = page.getByRole('region', { name: 'Hosted Cursor sessions' });
     await strip.getByRole('button', { name: 'New Cursor session' }).click();
@@ -149,14 +153,20 @@ for (const width of [1280, 390]) {
     // While a turn runs a message waits; Stop and send now cancels the turn.
     const box = panel.getByLabel('Message to Cursor');
     await box.fill('Then run the linter');
-    await panel.getByRole('button', { name: 'Send', exact: true }).click();
+    const send = panel.getByRole('button', { name: 'Send', exact: true });
+    await send.click();
     await expect.poll(() => asked.filter(a => a.path.endsWith('/h1/messages')).map(a => a.body))
       .toEqual([{ text: 'Then run the linter', now: false }]);
-    await expect(panel.getByRole('list', { name: 'Waiting to be sent' })).toContainText('Then run the linter');
+    await expect(send).toBeDisabled();
     await box.fill('Stop, use the new table');
+    firstSend.resolve();
+    await expect(send).toBeEnabled();
+    await expect(box).toHaveValue('Stop, use the new table');
+    await expect(panel.getByRole('list', { name: 'Waiting to be sent' })).toContainText('Then run the linter');
     await panel.getByRole('button', { name: 'Stop and send now' }).click();
     await expect.poll(() => asked.filter(a => a.path.endsWith('/h1/messages')).map(a => a.body).at(-1))
       .toEqual({ text: 'Stop, use the new table', now: true });
+    await expect(box).toHaveValue('');
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);
 

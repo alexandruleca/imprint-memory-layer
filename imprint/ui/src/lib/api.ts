@@ -1326,13 +1326,26 @@ export function getConversation(sessionId: string, at: { after?: number; before?
 }
 export type LiveOther = { name: string | null; client: string | null; device: string | null; task: string; title: string;
   project: string; status: TaskStatus; next: string | null; progress_at: number | null; stalling: boolean };
+/** A device this one keeps a live link with (ADR 0251): online or not, and its agents in Live's own shape as its
+ * last report carried them, while the Agents page watches. None while it is offline or before its first report. */
+export type LiveDevice = {
+  fingerprint: string; name: string; online: boolean; since: number | null; seen_at: number | null;
+  /** When its report came; null until one has. */
+  report_at: number | null; agents: LiveAgent[];
+  counts: { needs_answer: number; waiting: number; working: number; idle: number };
+  /** Agents its report left out to fit a frame. */
+  truncated: number; error: string | null;
+};
 export type LiveReport = {
   now: number; device: string; agents: LiveAgent[]; others: LiveOther[];
+  /** Board holders shown as a linked device's agents are not in `others`; `counts.others` counts both. */
   counts: { needs_answer?: number; working: number; waiting: number; idle: number; others: number };
   today: { client: string; new_input: number; cached_input: number; output: number }[];
+  /** Linked devices (ADR 0251); absent from an older server. */
+  devices?: LiveDevice[];
 };
 
-/** This device's running agents and what each is doing (ADR 0233). */
+/** This device's running agents and what each is doing (ADR 0233), with linked devices' (ADR 0251). */
 export function getLive() {
   return fetchAPI<LiveReport>("/api/agents/live");
 }

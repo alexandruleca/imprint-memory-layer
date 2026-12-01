@@ -1,5 +1,5 @@
 ---
-title: ADR 0295 — Each Dispatcher role may pin its own client
+title: ADR 0296 — Each Dispatcher role may pin its own client
 description: Each session-starting Dispatcher role on a device and workspace may pin one client (or Any for Rotation); selection is assignee, then the role pin, then dispatch.default_client, then Rotation, with Review independence and an unavailable-pin fallback.
 ---
 

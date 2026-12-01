@@ -172,7 +172,7 @@ def body(state: dict, history: list[dict], *, into: str, head: str, branch: str 
     the commits it brings and, from a stacked branch, what it leaves out and why."""
     task = state['id']
     lines = [f"Imprint's Dispatcher opened this pull request for **{task} · {state['title']}**, a Task of the "
-             f"project {state['project']} that a Dispatched review passed. Merging it lands the Task in `{into}`; "
+             f"project {state['project']} approved for landing. Merging it lands the Task in `{into}`; "
              'Imprint notes the merge on the Task.', '',
              f'Board: [{task}]({BOARD.format(task)}) (on a device running Imprint\'s dashboard).', '']
     passed, said = _review(history)
