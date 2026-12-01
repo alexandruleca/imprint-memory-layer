@@ -197,7 +197,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
                          commit=git('rev-parse', 'HEAD'), actor=me)
         tasks.move(task, 'review', actor=me)
         if mode == 'commit-then-hang':
-            # Stays up so the person can move the Task on before the run is recorded (ADR 0295).
+            # Stays up so the person can move the Task on before the run is recorded (ADR 0296).
             open(os.environ['FAKE_RECORD'] + '.reviewed', 'w').write('1')
             time.sleep(600)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Moved it to Review'}}))

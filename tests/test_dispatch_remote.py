@@ -77,7 +77,7 @@ class PushTests(RemoteCase):
 
 class ReviewThenMovedTests(RemoteCase):
     """A work run that reached Review still finishes as review and is pushed
-    when the Task has left Review by the time the run ends (ADR 0295)."""
+    when the Task has left Review by the time the run ends (ADR 0296)."""
 
     def _after_review(self, then_status: str) -> dict:
         marker = Path(str(self.record) + '.reviewed')
