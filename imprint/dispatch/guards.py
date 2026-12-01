@@ -681,7 +681,11 @@ def reviewer(state: dict, choices: list[str], workspace: str, place: str | None 
 
 def after_review(run: dict, outcome: str) -> None:
     """A Task sent back by ``dispatch.review_rounds`` reviews, counted on
-    every paired device, goes to the person (ADRs 0221, 0234, 0255)."""
+    every paired device, goes to the person (ADRs 0221, 0234, 0255).
+
+    A late-recorded return still writes its round note and counts; the
+    automatic hand-off is skipped when another session already holds the
+    Task or it has left Ready (ADR 0302)."""
     if outcome != 'returned':
         return
     returned = sum(1 for end in run_ends(run['task'], run['workspace']).values()
@@ -689,9 +693,10 @@ def after_review(run: dict, outcome: str) -> None:
     if returned < max(1, limit('dispatch.review_rounds')):
         return
     state = tasks.get(run['task'], workspace=run['workspace'])
-    if 'user' not in state['assignees']:
-        tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'])
-        tasks.comment(run['task'], f'Dispatched reviews sent this Task back {returned} times, so the Dispatcher leaves '
-                      'it to you: the reviews above say what they found. Mark it ready for pickup, or unassign yourself, '
-                      'to let agents take it again.',
-                      to=['user'], actor=SYSTEM, workspace=run['workspace'])
+    if 'user' in state['assignees'] or state.get('holder') or state['status'] != 'ready':
+        return
+    tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'])
+    tasks.comment(run['task'], f'Dispatched reviews sent this Task back {returned} times, so the Dispatcher leaves '
+                  'it to you: the reviews above say what they found. Mark it ready for pickup, or unassign yourself, '
+                  'to let agents take it again.',
+                  to=['user'], actor=SYSTEM, workspace=run['workspace'])

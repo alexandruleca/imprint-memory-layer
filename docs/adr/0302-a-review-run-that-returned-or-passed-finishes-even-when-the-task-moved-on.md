@@ -27,7 +27,9 @@ A Dispatched review run counts as decided when its own session moved the Task to
 
 On that outcome Imprint writes the same notes as today (ready to merge, or sent back to Ready with the structured tag every device counts). It releases only a claim that is still this run's; a claim another session has taken is left alone. Such a run counts toward neither `dispatch.failure_limit` nor the per-Task failure count, and does not assign the Task to the person by itself.
 
-Only the review run's own decision in history takes precedence over the mid-run claim-loss check. A review without its own decision still checks for claim loss before falling back to the Task's current status. Hand-back runs use their separate verdict path and still check for claim loss.
+Only the review run's own decision in history takes precedence over claim loss, including a periodic check that already set `lost=` while the client was still alive, and over the mid-run claim-loss check when the process exited first. A review without its own decision still records claim loss before falling back to the Task's current status. Hand-back runs use their separate verdict path and still check for claim loss.
+
+Releasing after a return uses `tasks.release(..., expected_session=…)` so a claim taken while the return note is written is left alone. `guards.after_review` still counts the returned round from that note, but does not assign the Task to the person when another session already holds it or the Task has left Ready.
 
 ## Rejected alternatives
 
@@ -39,9 +41,12 @@ Only the review run's own decision in history takes precedence over the mid-run 
 
 - A fast claim after a returned review no longer burns failure budgets, skips the round note, or assigns the Task to the person while another session holds it.
 - A person move off Done after a pass no longer turns a passed review into a failure or a false return.
+- A periodic claim check that sees another holder after this run's own pass or return no longer records `lost` instead of the decision.
+- A claim taken during the return note's write is not released; the return still records and counts.
+- Hitting `dispatch.review_rounds` on a late-recorded return does not hand the Task to the person when another session already holds it or it has left Ready.
 - `finish` reads history for ordinary reviews eligible to finish with a decision, including when the Task is already Done or Ready.
 - An undecided review whose claim was taken by another session remains `lost` even if that session moved the Task to Done or Ready. It adds neither a review note nor a counted failure.
-- Review-round and failure guards keep using the same notes and tags; only when they are written changes.
+- Review-round and failure guards keep using the same notes and tags; only when the round note is written, and when the person hand-off is skipped, change.
 
 ## Invalidation conditions
 
@@ -54,6 +59,9 @@ T-86z9f, 2026-12-01, `tests/test_dispatch_reviews.py` `DecidedReviewThenMovedTes
 
 - a fake reviewer that returns and hangs, then another session claims after the process ends, ends as `returned` with the "sent this Task back" note, `failures_in_a_row` stays 0, the other claim is held, and the person is not assigned;
 - a fake reviewer that passes and hangs, then the person moves the Task to Ready, ends as `passed` with the ready-to-merge note and no failure count;
+- a fake reviewer that passes and hangs, then the person moves to Ready and another agent claims while the process is still alive so the watcher's claim check sets `lost=`, still ends as `passed` with the ready-to-merge note and the other claim held;
+- a return whose system note is interleaved with another agent's claim still ends as `returned` and leaves that claim held;
+- a return at `dispatch.review_rounds` while another agent holds the Task still writes the structured return note and counts the round, but does not assign the person;
 - a reviewer that never moves the Task is still `failed` with a failure count of 1 when the Task stays in Review;
 - a reviewer that never moves the Task and whose Stale claim is taken by another session ends as `lost` after that session moves it to Ready or Done, with no review note or counted failure.
 

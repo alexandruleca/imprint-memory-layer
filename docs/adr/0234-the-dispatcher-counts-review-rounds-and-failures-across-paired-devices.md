@@ -10,7 +10,7 @@ description: Imprint's note at the end of each Dispatched run carries a structur
   - [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) — its "Second failed review": the review rounds are counted on every paired device
 - Amended by:
   - [ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md) — what counts: a failure outside the Task is tagged `counted: false` and not counted
-  - [ADR 0302](0302-a-review-run-that-returned-or-passed-finishes-even-when-the-task-moved-on.md) — its "A returned review" note: written when the session moved the Task to Ready during the run, even if status has changed by record time
+  - [ADR 0302](0302-a-review-run-that-returned-or-passed-finishes-even-when-the-task-moved-on.md) — its "A returned review" note: written when the session moved the Task to Ready during the run, even if status has changed by record time; the person hand-off after enough rounds is skipped when another session already holds the Task or it has left Ready
 - Related: [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (the Board's history and its sync), [ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md) (failed starts are not the Task's), [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) (claims across devices)
 
 ## Context
