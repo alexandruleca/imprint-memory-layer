@@ -896,6 +896,67 @@ def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take th
     return False, handoff
 
 
+# What the one comment and the Needs-you row of a quiet holder's Task say (ADR 0311).
+QUIET_WORK = 'exists only on this device'
+
+
+def quiet_work(state: dict, workspace: str | None, *, memo: dict | None = None) -> str | None:
+    """The commit of a Stale Task's work when it exists only on this device:
+    the Handoff's last commit, else the tip of its branch here, on no
+    remote-tracking branch of the project's repository (ADR 0311). None when
+    the project has no folder here, the work is on a remote-tracking branch,
+    there is neither a commit nor a local branch, or the commit is not here
+    (``takeover``'s rule then applies). Local reads only, never a fetch."""
+    from . import folders, git
+    memo = {} if memo is None else memo
+    folder = _once(memo, ('folder', state['project'], workspace), lambda: folders.resolve(state['project'], workspace))
+    if not folder['ok']:
+        return None
+    handoff = tasks.handoff(state['id'], workspace=workspace)
+    commit, branch = handoff.get('commit'), handoff.get('branch')
+    try:
+        with git.local_reads(git.TIMEOUT):
+            work = git.tip_of(folder['path'], commit) if commit else \
+                git.tip_of(folder['path'], f'refs/heads/{branch}') if branch else None
+            if not work:
+                return None
+            code, out, _ = git.result(folder['path'], 'for-each-ref', '--count=1', f'--contains={work}',
+                                      '--format=%(refname)', 'refs/remotes')
+    except git.GitError:
+        return None
+    return work if code == 0 and not out else None
+
+
+def quiet_said(state: dict, workspace: str | None) -> bool:
+    """Whether the Task has its one comment for its current Stale claim (ADR 0311)."""
+    since = (state.get('previous_holder') or {}).get('since') or 0
+    return any(e['kind'] == 'comment' and e['actor'] == 'system' and e['recorded_at'] >= since
+               and QUIET_WORK in e['data'].get('text', '') for e in tasks.history(state['id'], workspace=workspace))
+
+
+def leave_quiet_holder(state: dict, workspace: str | None, *, memo: dict | None = None) -> bool:
+    """Whether agents taking work unasked leave a Stale Task to the person
+    (ADR 0311): its holder runs on this device (the caller checks its
+    lease) and its work exists only here. The Task then gets one comment
+    to the person for this Stale claim, which Needs you shows."""
+    work = quiet_work(state, workspace, memo=memo)
+    if not work:
+        return False
+    if not quiet_said(state, workspace):
+        holder = state.get('previous_holder') or {}
+        branch = tasks.handoff(state['id'], workspace=workspace).get('branch') or 'no branch'
+        try:
+            tasks.comment(state['id'], f"{tasks.label(holder) if holder else 'Its holder'} still holds this Task in a "
+                          f'session running on this device, quiet long enough for its claim to go Stale. Its work '
+                          f'({branch} @ {work[:12]}) {QUIET_WORK}: no remote-tracking branch has it. Agents taking '
+                          'work unasked leave it until that session pushes it or releases the Task, or you mark '
+                          'the Task Ready for pickup; an agent you ask can still claim it.',
+                          to=['user'], actor=SYSTEM, workspace=workspace)
+        except (LookupError, PermissionError, ValueError):
+            pass  # The Task changed meanwhile: it is still left alone this time.
+    return True
+
+
 def worker_client(state: dict, workspace: str) -> str | None:
     """The client of the session that did the Task's work."""
     worked_by = state.get('worked_by')

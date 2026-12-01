@@ -296,11 +296,14 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
              and (_standalone(view, s) or (features and _dispatched_feature(view, s)))
              and _for_agent(s['assignees'], client, device) and _takeable(view, s, ready=mode == 'ready')
              and not kept_away(s, kept, here)]
-    shown = [view.public(s) for s in sorted(found, key=_order)]
+    from ..dispatch.guards import leave_quiet_holder, unlanded_blockers
+    memo: dict = {}  # one read asks git each question once
+    # A quiet holder still running here keeps work that exists only here (ADR 0311).
+    quiet = {s['uid'] for s in found if view.claim(s)[1] and view.holder_alive_here(s)}
+    shown = [view.public(s) for s in sorted(found, key=_order)
+             if s['uid'] not in quiet or not leave_quiet_holder(view.public(s), workspace, memo=memo)]
     if not check_base:
         return shown
-    from ..dispatch.guards import unlanded_blockers
-    memo: dict = {}  # one read asks git each question once
     return [s for s in shown if not unlanded_blockers(s, workspace, memo=memo)]
 
 
