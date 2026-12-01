@@ -126,6 +126,45 @@ def _commit_of(folder, rev='HEAD'):
                           check=True).stdout.strip()
 
 
+class ReuseTests(FolderCase):
+    """A read that only shows where projects live reuses a young resolution (T-r2w21)."""
+
+    def setUp(self):
+        super().setUp()
+        folders.forget()
+        self.addCleanup(folders.forget)
+        self.repo = _repository(self.root / 'elsewhere' / 'shop')
+        workspace_policy.map_project('shop', str(self.repo))
+
+    def test_within_reuse_a_resolution_asks_git_once_and_outside_it_every_time(self):
+        with patch.object(git, 'run', wraps=git.run) as asked:
+            with folders.reuse(30):
+                first = folders.resolve('shop')
+                again = folders.resolve('shop')
+            self.assertEqual(first, again)
+            self.assertEqual(asked.call_count, 1)
+            folders.resolve('shop')  # a start: always asks
+            self.assertEqual(asked.call_count, 2)
+            with folders.reuse(30):
+                folders.resolve('shop')  # the start's answer is young enough
+            self.assertEqual(asked.call_count, 2)
+
+    def test_an_answer_older_than_reuse_allows_is_asked_again(self):
+        with folders.reuse(30):
+            folders.resolve('shop')
+        with patch.object(git, 'run', wraps=git.run) as asked, \
+                patch.object(folders.time, 'monotonic', return_value=folders.time.monotonic() + 31):
+            with folders.reuse(30):
+                folders.resolve('shop')
+        self.assertEqual(asked.call_count, 1)
+
+    def test_a_session_folders_project_is_named_once_while_it_is_young(self):
+        with patch.object(folders, 'derive_project', return_value='shop') as named:
+            for _ in range(3):
+                self.assertEqual(folders._session_project(str(self.repo)), 'shop')
+        self.assertEqual(named.call_count, 1)
+
+
 class LinkedWorktreeTests(FolderCase):
     """A project's folder is its repository's main checkout, never an agent's worktree (ADR 0268)."""
 

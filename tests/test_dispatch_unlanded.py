@@ -123,6 +123,18 @@ class UnlandedNoticeTests(NeedsYouCase):
         self.addCleanup(landing.reset)
         config_schema.set_value('dispatch.unlanded_limit', '2')
 
+    def test_the_status_asks_git_nothing_about_done_tasks(self):
+        """The strip's status serves the landing answers this device has and leaves
+        the rest to the background refresh: no git per Done Task on the request (T-r2w21)."""
+        status.set_roles('default', {'work', 'review'})
+        for n in range(3):
+            _finish_done(f'Done {n}')  # no answers yet: a read would compute them
+        with patch.object(landing, '_compute_one') as computed, patch.object(landing, '_refresh_later') as later:
+            found = status.status('default', projects=False)
+        computed.assert_not_called()
+        later.assert_called_with('default')
+        self.assertEqual(found['paused'], [])  # what this device cannot tell yet pauses nothing
+
     def test_strip_status_and_needs_you_show_the_pause_and_lift(self):
         status.set_roles('default', {'work', 'review'})
         done = [_finish_done(f'Done {n}') for n in range(2)]

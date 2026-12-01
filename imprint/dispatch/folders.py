@@ -27,8 +27,11 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 
-from .. import agent_activity, workspace_policy
+from .. import agent_activity, config, workspace_policy
 from ..cli_conversations import derive_project
 from ..wsl_paths import linux_to_windows, windows_to_linux
 from . import git
@@ -38,14 +41,65 @@ RECENT_FOLDERS = 200
 OPEN_STATUSES = ('ready', 'in_progress', 'review')
 
 
+# How long the project a session folder is named after is kept: naming it reads the folder's
+# manifests, through \\wsl.localhost for a WSL folder, for up to RECENT_FOLDERS folders (T-r2w21).
+SESSION_PROJECT_TTL = 600.0
+_session_projects: dict[tuple[str, str], tuple[float, str]] = {}
+
+
 def _session_project(directory: str) -> str:
     """The project the Board gives a session working in ``directory``: named
     from the folder as the session's client sees it, so a WSL session's
-    folder is taken as its Linux path."""
+    folder is taken as its Linux path. Kept for ``SESSION_PROJECT_TTL``."""
+    key = (str(config.get_data_dir()), directory)
+    held = _session_projects.get(key)
+    if held and time.monotonic() - held[0] < SESSION_PROJECT_TTL:
+        return held[1]
     located = windows_to_linux(directory)
-    if located:
-        return derive_project(located[1]) or derive_project(directory)
-    return derive_project(directory)
+    found = (derive_project(located[1]) or derive_project(directory)) if located else derive_project(directory)
+    if len(_session_projects) >= 4 * RECENT_FOLDERS:
+        _session_projects.clear()
+    _session_projects[key] = (time.monotonic(), found)
+    return found
+
+
+# A read that only shows where projects live and what is checked out there (the Dispatcher's
+# status) may take a resolution or worktree listing this many seconds old; a start never does.
+_reuse: ContextVar[float] = ContextVar('folders_reuse', default=0.0)
+_kept: dict[tuple, tuple[float, object]] = {}
+
+
+@contextmanager
+def reuse(seconds: float):
+    """Within this block, ``resolve`` and ``worktrees.listing`` answer from
+    one at most ``seconds`` old, from this block or any other caller
+    (T-r2w21)."""
+    token = _reuse.set(seconds)
+    try:
+        yield
+    finally:
+        _reuse.reset(token)
+
+
+def kept(key: tuple, compute):
+    """``compute()``, or within ``reuse`` its answer for ``key`` when it is
+    young enough; every answer is kept for the next ``reuse`` read."""
+    key = (str(config.get_data_dir()), *key)
+    age = _reuse.get()
+    held = _kept.get(key)
+    if age > 0 and held and time.monotonic() - held[0] < age:
+        return held[1]
+    found = compute()
+    if len(_kept) >= 500:
+        _kept.clear()
+    _kept[key] = (time.monotonic(), found)
+    return found
+
+
+def forget() -> None:
+    """Drop what ``kept`` and ``_session_project`` hold (tests)."""
+    _kept.clear()
+    _session_projects.clear()
 
 
 # Where agents keep worktrees of a project: the Dispatcher's (ADR 0223) and Claude Code's subagents'.
@@ -82,6 +136,12 @@ def _unavailable(project: str, reason: str, path: str | None = None, source: str
 
 
 def resolve(project: str, workspace: str | None = None) -> dict:
+    """Where ``project`` lives on this device (``_resolve``); within
+    ``reuse``, a resolution young enough stands."""
+    return dict(kept(('resolve', project, workspace), lambda: _resolve(project, workspace)))
+
+
+def _resolve(project: str, workspace: str | None = None) -> dict:
     """Where ``project`` lives on this device.
 
     Available: ``{'project', 'ok': True, 'path', 'source', 'distro',
