@@ -8,6 +8,7 @@ two threads) hit on a cold data dir.
 
 from __future__ import annotations
 
+import gc
 import os
 import sqlite3
 import tempfile
@@ -70,6 +71,10 @@ def _cleanup_pools():
     imprint_graph._close_all()
     imprint_graph._conns.clear()
     agent_activity.close()
+    # Race opens can leave a connection the pool never held; sqlite3.Connection
+    # sits in a reference cycle, so only the collector closes it. Without this,
+    # Windows TemporaryDirectory cleanup raises WinError 32 on the .sqlite3 file.
+    gc.collect()
 
 
 STORES = (
