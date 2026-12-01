@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import {
-  ArrowLeft, Ban, Circle, Forward, GitBranch, Link2, Pencil, Plus, RotateCcw, Send, Trash2, Unlock, UserMinus, X,
+  ArrowLeft, Ban, Circle, Forward, GitBranch, Link2, Pencil, Plus, RotateCcw, Send, SquareTerminal, Trash2, Unlock, UserMinus, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Markdown } from "@/components/markdown";
@@ -28,6 +28,7 @@ import {
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "../status";
+import { canWorkInCursor, workOnInCursor } from "../hosted";
 import { FEATURE_HINTS, PRIORITY_LABELS, STATUS_HINTS, STATUS_LABELS, STATUS_MARKS, ago, who } from "./format";
 import { CopyId, TaskRefs, copyTask, remarkTaskLinks, taskLinkRenderer } from "./links";
 import { lines } from "./new-task-dialog";
@@ -152,6 +153,14 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
         <SheetDescription className="text-xs">
           {task.project}{feature ? <> · a Feature of {task.tasks.length ? `${task.tasks.length} ${task.tasks.length === 1 ? "task" : "tasks"}` : "no tasks yet"}</> : null}
         </SheetDescription>
+        {/* A Cursor session Imprint hosts, on this Task (ADR 0297): the drawer closes for its start form and panel. */}
+        {canWorkInCursor(task) && (
+          <div>
+            <Button variant="outline" size="xs" onClick={() => { onClose(); workOnInCursor(task); }}>
+              <SquareTerminal aria-hidden /> Work on this in Cursor
+            </Button>
+          </div>
+        )}
       </SheetHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
         <div className="grid gap-3 sm:grid-cols-2">
@@ -181,6 +190,20 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
               ? <>{FEATURE_HINTS[task.status]}. A Feature is Done once every task of it that was not cancelled is Done.</>
               : <>{STATUS_LABELS[task.status]}: {STATUS_HINTS[task.status].toLowerCase()}.</>}
           </p>
+          {!feature && task.status === "done" && task.landing && (
+            <p className="-mt-1 text-xs sm:col-span-2" data-testid="landing-status">
+              <span className={task.landing.landed ? "text-muted-foreground" : task.landing.escalated ? "text-destructive" : "text-amber-700 dark:text-amber-300"}>
+                {task.landing.label}
+              </span>
+              {!task.landing.landed && task.landing.action && (
+                <span className="text-muted-foreground"> · {task.landing.action}</span>
+              )}
+              {task.landing.links?.map((link) => (
+                <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer"
+                  className="ml-2 text-primary underline-offset-2 hover:underline">{link.label}</a>
+              ))}
+            </p>
+          )}
         </div>
 
         {feature && task.tasks.length > 0 && <FeatureProgress task={task} />}

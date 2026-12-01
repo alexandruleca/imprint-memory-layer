@@ -135,8 +135,15 @@ What the runs showed:
 - `tests/test_dispatch_run.py`: on Linux, a child a session starts in a session of its own ends with the session, whether it is stopped or ends by itself.
 - `tests/test_hooks.py` and `tests/test_qdrant_security.py`: the learner and the Qdrant daemon are started without the run's marker, and the learner keeps the session's workspace.
 
+**Dispatcher-driven run (2026-11-30).** The Dispatcher started Cursor CLI 2026.11.22-e9042b2 in Ubuntu-26.04 for Board Task T-gep6e (runtime on Windows, project in that distribution, run id `1517c0f35f1b`). The session took the claim over with the Dispatcher's token, merged the base into its Task branch and committed as the person alone (Alexandru Leca; no Cursor co-author trailer). Observed in that session:
+
+- `IMPRINT_DISPATCH_RUN` and `IMPRINT_WORKSPACE` in the shell; `CURSOR_CONFIG_DIR` on the Windows data drive with `attribution.attributeCommitsToAgent` / `attributePRsToAgent` false while the person's `~/.cursor/cli-config.json` still has them true; `CURSOR_SANDBOX_LANDLOCK_STATUS=fully_enforced`.
+- A write under `/home/alexa` outside the worktree was refused (`Permission denied`); the worktree and `/tmp` stayed writable.
+- Imprint's MCP tools answered (claim, checkpoint, comment), with the user `~/.cursor/mcp.json` enrolled for Cursor in the distribution.
+- The CLI's refuse helper, with this session's `IMPRINT_DISPATCH_RUN` set, raises `PermissionError`: `` `imprint tasks dispatch on` is refused inside a Dispatched session `` (ADR 0229). Launching the Windows `imprint.exe` (or `cmd.exe` / `powershell.exe`) from the sandboxed Cursor session fails at WSL interop (`UtilConnectUnix`) before that helper runs, so the refusal was checked through the same code path the CLI uses, not by finishing the shell command.
+
 **Not run.**
 
-- A Dispatcher-driven run of a Ready Task assigned to `cursor` through `imprint tasks dispatch run` in a throwaway workspace. A Dispatched session may not start Dispatched sessions (ADR 0229).
-- `imprint tasks dispatch on` from inside a Cursor session. This session's client refused to have another agent run it.
-- Cursor CLI on macOS and Windows.
+- A person-driven `imprint tasks dispatch stop` of a live Cursor session on this device after the 2026-11-28 stop check through `wsl.launch` + `dispatched.kill` (1.8 s). A Dispatched session cannot stop itself and finish the Task.
+- A `--minutes 1` Dispatcher failure whose Board comment carries the last stream-json message from a real Cursor log (covered by the fake Cursor session test).
+- Cursor CLI on macOS and native Windows.

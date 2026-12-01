@@ -121,6 +121,195 @@ class ResolveTests(FolderCase):
         self.assertIn('not in a git repository', found['reason'])
 
 
+def _commit_of(folder, rev='HEAD'):
+    return subprocess.run(['git', '-C', str(folder), 'rev-parse', rev], capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+class LinkedWorktreeTests(FolderCase):
+    """A project's folder is its repository's main checkout, never an agent's worktree (ADR 0268)."""
+
+    def setUp(self):
+        super().setUp()
+        self.main = _repository(self.root / 'home' / 'me' / 'code' / 'shop', branch='dev')
+        self.named = {}
+        derive = patch.object(folders, 'derive_project', side_effect=lambda cwd: self.named.get(cwd, 'other'))
+        derive.start()
+        self.addCleanup(derive.stop)
+
+    def _worktree(self, path, branch):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _git(self.main, 'worktree', 'add', '-q', '-b', branch, str(path))
+        (path / 'task.txt').write_text('task\n')
+        _git(path, 'add', 'task.txt')
+        _git(path, 'commit', '-q', '-m', 'task work')
+        return path
+
+    def _session(self, folder):
+        self.named[str(folder)] = 'shop'
+        agent_activity.start_session(str(folder), 'default')
+
+    def assert_main_checkout(self, found, path=None, subfolder=''):
+        self.assertTrue(found['ok'], found)
+        self.assertEqual(Path(found['path']).resolve(), (path or self.main).resolve())
+        self.assertEqual(Path(found['repository']).resolve(), self.main.resolve())
+        self.assertEqual((found['branch'], found['commit'], found['subfolder'], found['distro']),
+                         ('dev', _commit_of(self.main), subfolder, None))
+
+    def test_a_dispatcher_worktree_session_gives_the_main_checkout(self):
+        worktree = self._worktree(self.root / 'home' / 'me' / '.imprint' / 'worktrees' / 'shop' / 'T-mefdy',
+                                  'task/mefdy-banner')
+        self._session(worktree)
+
+        found = folders.resolve('shop')
+
+        self.assertEqual(found['source'], 'session')
+        self.assert_main_checkout(found)
+
+    def test_a_claude_code_subagent_worktree_session_gives_the_main_checkout(self):
+        worktree = self._worktree(self.main / '.claude' / 'worktrees' / 'agent-1', 'worktree-agent-1')
+        self._session(worktree)
+
+        self.assert_main_checkout(folders.resolve('shop'))
+
+    def test_an_older_session_in_the_project_wins_over_a_newer_agent_worktree(self):
+        other = _repository(self.root / 'elsewhere' / 'shop-copy')
+        self._session(other)
+        self._session(self._worktree(self.root / 'home' / 'me' / '.imprint' / 'worktrees' / 'shop' / 'T-one',
+                                     'task/one-x'))
+        self._session(self._worktree(self.main / '.claude' / 'worktrees' / 'agent-2', 'worktree-agent-2'))
+
+        found = folders.resolve('shop')
+
+        # The repository as git reports it: forward slashes on Windows, the real path on macOS.
+        self.assertEqual((found['path'], found['source'], Path(found['repository']).resolve()),
+                         (str(other), 'session', other.resolve()))
+
+    def test_a_mapped_linked_worktree_gives_the_main_checkout_at_the_same_subfolder(self):
+        package = self.main / 'packages' / 'api'
+        package.mkdir(parents=True)
+        (package / 'api.txt').write_text('api\n')
+        _git(self.main, 'add', '.')
+        _git(self.main, 'commit', '-q', '-m', 'api')
+        worktree = self._worktree(self.root / 'linked' / 'shop-feature', 'feature')
+        workspace_policy.map_project('shop', str(worktree / 'packages' / 'api'))
+
+        found = folders.resolve('shop')
+
+        self.assertEqual(found['source'], 'mapping')
+        self.assert_main_checkout(found, path=package, subfolder='packages/api')
+
+    def test_a_plain_checkout_is_unchanged(self):
+        self._session(self.main)
+
+        found = folders.resolve('shop')
+
+        self.assertEqual(found['path'], str(self.main))
+        self.assert_main_checkout(found)
+
+    def test_a_linked_worktree_whose_main_worktree_is_gone_resolves_as_before(self):
+        git_dir = self.root / 'git-store' / 'gone.git'
+        main = self.root / 'gone-main'
+        main.mkdir()
+        git_dir.parent.mkdir()
+        _git(main, 'init', '-q', '-b', 'dev', f'--separate-git-dir={git_dir}')
+        (main / 'README.md').write_text('x\n')
+        _git(main, 'add', 'README.md')
+        _git(main, 'commit', '-q', '-m', 'first')
+        worktree = self.root / 'home' / 'me' / '.imprint' / 'worktrees' / 'gone' / 'T-gone1'
+        worktree.parent.mkdir(parents=True)
+        _git(main, 'worktree', 'add', '-q', '-b', 'task/gone1-x', str(worktree))
+        for item in sorted(main.rglob('*'), reverse=True):
+            item.rmdir() if item.is_dir() else item.unlink()
+        main.rmdir()
+        self.named[str(worktree)] = 'gone'
+        agent_activity.start_session(str(worktree), 'default')
+
+        found = folders.resolve('gone')
+
+        self.assertTrue(found['ok'], found)
+        self.assertEqual((found['path'], found['branch'], found['commit']),
+                         (str(worktree), 'task/gone1-x', _commit_of(worktree)))
+        self.assertEqual(Path(found['repository']).resolve(), worktree.resolve())
+
+    def test_a_worktree_of_a_bare_repository_resolves_as_before(self):
+        bare = self.root / 'bare.git'
+        _git(self.main, 'clone', '-q', '--bare', str(self.main), str(bare))
+        worktree = self.root / 'from-bare'
+        _git(bare, 'worktree', 'add', '-q', str(worktree), 'dev')
+        workspace_policy.map_project('bare', str(worktree))
+
+        found = folders.resolve('bare')
+
+        self.assertTrue(found['ok'], found)
+        self.assertEqual((Path(found['path']).resolve(), found['branch']), (worktree.resolve(), 'dev'))
+
+    def test_agent_worktree_folders_are_recognised_with_either_separator(self):
+        for folder in ('/home/me/.imprint/worktrees/shop/T-abcde',
+                       '\\\\wsl.localhost\\Ubuntu\\home\\me\\.imprint\\worktrees\\shop\\T-abcde.refine',
+                       'C:\\Users\\me\\.imprint\\worktrees\\shop\\T-abcde',
+                       '/home/me/code/shop/.claude/worktrees/agent-1/packages/api'):
+            self.assertTrue(folders._agent_worktree(folder), folder)
+        for folder in ('/home/me/code/shop', '/home/me/.imprint/projects/shop', '/home/me/worktrees/shop',
+                       'C:\\Users\\me\\.claude\\projects'):
+            self.assertFalse(folders._agent_worktree(folder), folder)
+
+
+class WslLinkedWorktreeTests(unittest.TestCase):
+    """On a Windows runtime, a WSL worktree's main checkout is found by the distribution's git."""
+
+    WORKTREE = '\\\\wsl.localhost\\Ubuntu-26.04\\home\\alexa\\.imprint\\worktrees\\gdpr-web-compliance\\T-mefdy'
+    MAIN = '\\\\wsl.localhost\\Ubuntu-26.04\\home\\alexa\\code\\gdpr-web-compliance'
+
+    def test_a_wsl_dispatcher_worktree_gives_the_main_checkout_as_its_unc_path(self):
+        answers = {
+            'rev-parse': '\n'.join([
+                '/home/alexa/.imprint/worktrees/gdpr-web-compliance/T-mefdy', '',
+                '/home/alexa/code/gdpr-web-compliance/.git/worktrees/T-mefdy',
+                '/home/alexa/code/gdpr-web-compliance/.git',
+                'a' * 40, 'task/mefdy-decide-should-the-banner-run-under']),
+            'worktree': '\n'.join([
+                'worktree /home/alexa/code/gdpr-web-compliance', 'HEAD ' + 'b' * 40, 'branch refs/heads/main', '',
+                'worktree /home/alexa/.imprint/worktrees/gdpr-web-compliance/T-mefdy', 'HEAD ' + 'a' * 40,
+                'branch refs/heads/task/mefdy-decide-should-the-banner-run-under', '']),
+        }
+        calls = []
+
+        def run(path, *args, **_):
+            calls.append((path, args[0]))
+            return answers[args[0]]
+
+        with patch.object(sys, 'platform', 'win32'), \
+             patch.object(workspace_policy, 'project_root', return_value=None), \
+             patch.object(folders, '_from_sessions', return_value=self.WORKTREE), \
+             patch.object(folders.os.path, 'isdir', side_effect=lambda p: p in (self.WORKTREE, self.MAIN)), \
+             patch.object(git, 'run', side_effect=run):
+            found = folders.resolve('gdpr-web-compliance')
+
+        self.assertEqual(found, {'project': 'gdpr-web-compliance', 'ok': True, 'path': self.MAIN, 'source': 'session',
+                                 'distro': 'Ubuntu-26.04', 'repository': '/home/alexa/code/gdpr-web-compliance',
+                                 'subfolder': '', 'branch': 'main', 'commit': 'b' * 40})
+        # git.run runs both inside the distribution: see GitWhereTheFolderLivesTests.
+        self.assertEqual(calls, [(self.WORKTREE, 'rev-parse'), (self.WORKTREE, 'worktree')])
+
+    def test_a_wsl_main_checkout_this_runtime_cannot_open_keeps_the_worktree(self):
+        answers = {
+            'rev-parse': '\n'.join([
+                '/home/alexa/.imprint/worktrees/gdpr-web-compliance/T-mefdy', '',
+                '/home/alexa/code/gdpr-web-compliance/.git/worktrees/T-mefdy',
+                '/home/alexa/code/gdpr-web-compliance/.git', 'a' * 40, 'task/mefdy-x']),
+            'worktree': 'worktree /home/alexa/code/gdpr-web-compliance\nHEAD ' + 'b' * 40 + '\nbranch refs/heads/main\n',
+        }
+        with patch.object(sys, 'platform', 'win32'), \
+             patch.object(workspace_policy, 'project_root', return_value=self.WORKTREE), \
+             patch.object(folders.os.path, 'isdir', side_effect=lambda p: p == self.WORKTREE), \
+             patch.object(git, 'run', side_effect=lambda path, *args, **_: answers[args[0]]):
+            found = folders.resolve('gdpr-web-compliance')
+
+        self.assertEqual((found['ok'], found['path'], found['source'], found['branch'], found['commit']),
+                         (True, self.WORKTREE, 'mapping', 'task/mefdy-x', 'a' * 40))
+
+
 class OpenProjectsTests(FolderCase):
     def test_projects_of_open_tasks_are_listed_with_their_folders(self):
         repo = _repository(self.root / 'shop')

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import tasks, workspace_policy
-from imprint.dispatch import clients, dispatched, folders, runners, store, worktrees, wsl
+from imprint.dispatch import clients, dispatched, folders, git, runners, store, worktrees, wsl
 
 from test_dispatch_run import DispatchCase
 
@@ -56,6 +56,24 @@ class WslCommandTests(DispatchCase):
         self.assertEqual([argv[:6] for argv in seen[:2]], [['wsl.exe', '-d', DISTRO, '--cd', worktree, '--exec']] * 2)
         self.assertEqual([argv[6] for argv in seen[:2]], ['sh', '/usr/bin/codex'])
         self.assertEqual(seen[2], ['wsl.exe', '-d', DISTRO, '--exec', 'true'])  # a call without a folder, as before
+
+    def test_local_git_reads_share_the_deadline_inside_wsl(self):
+        with patch.object(git.sys, 'platform', 'win32'), \
+                patch.object(git.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True), \
+                patch.object(git.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'', b'')) as ran, \
+                patch.object(git, 'time') as clock:
+            clock.monotonic.side_effect = [10.0, 10.5, 12.0, 13.0]
+            with git.local_reads(3):
+                git.run(FOLDER['path'], 'rev-parse', 'HEAD')
+                git.branches(FOLDER['path'])
+                with self.assertRaises(git.GitError):
+                    git.run(FOLDER['path'], 'remote')
+
+        self.assertEqual(len(ran.call_args_list), 2)
+        for call, remaining in zip(ran.call_args_list, (2.5, 1.0)):
+            self.assertEqual(call.args[0][:10], ['wsl.exe', '-d', DISTRO, '--exec', 'env',
+                             'GIT_NO_LAZY_FETCH=1', 'GIT_ALLOW_PROTOCOL=', 'git', '-C', FOLDER['repository']])
+            self.assertEqual(call.kwargs['timeout'], remaining)
 
     def test_a_worktree_goes_under_the_distributions_home(self):
         with patch.object(wsl, 'home', return_value='/home/me'):
@@ -243,6 +261,7 @@ class WslStartTests(DispatchCase):
                               **{**options, 'cwd': None})
 
         with patch.object(folders, 'resolve', return_value=FOLDER), \
+             patch.object(worktrees.git, 'run', return_value='') as git_run, \
              patch.object(worktrees, 'prepare', return_value=worktree), \
              patch.object(clients, 'allowed', return_value=['claude-code']), \
              patch.object(clients, 'detected', return_value=[{'client': 'claude-code', 'available': True}]), \
@@ -257,6 +276,7 @@ class WslStartTests(DispatchCase):
             session.stop('was stopped by the person')
             ended = session.step()
 
+        git_run.assert_called_once_with(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')
         self.assertEqual(started['argv'][:7], ['wsl.exe', '-d', DISTRO, '--cd', worktree['cwd'], '--exec', 'setsid'])
         self.assertIn('/home/me/bin/claude', started['argv'])
         self.assertIn('--session-id', started['argv'])
@@ -291,6 +311,7 @@ class WslStartTests(DispatchCase):
                               **{**options, 'cwd': None})
 
         with patch.object(folders, 'resolve', return_value=FOLDER), \
+             patch.object(worktrees.git, 'run', return_value='') as git_run, \
              patch.object(worktrees, 'prepare', return_value=worktree), \
              patch.object(clients, 'detected', return_value=[{'client': 'cursor', 'available': True}]), \
              patch.object(clients, 'binary', return_value='/home/me/.local/bin/agent'), \
@@ -307,6 +328,7 @@ class WslStartTests(DispatchCase):
             session.stop('was stopped by the person')
             session.step()
 
+        git_run.assert_called_once_with(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')
         self.assertEqual(started['argv'][-7:], ['/home/me/.local/bin/agent', '-p', '--output-format', 'stream-json',
                                                 '--sandbox', 'enabled', '--trust'])
         self.assertEqual(started['env']['CURSOR_CONFIG_DIR'], '/mnt/c/data/dispatch/r.client')

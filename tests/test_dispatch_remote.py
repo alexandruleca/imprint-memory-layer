@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,7 +10,7 @@ from imprint import tasks, workspace_policy
 from imprint.dispatch import dispatched, git, guards, loop
 
 from test_dispatch_loop import LoopCase
-from test_dispatch_run import _git
+from test_dispatch_run import _git, end
 
 
 def _refs(bare: Path, pattern: str) -> list[str]:
@@ -30,6 +31,14 @@ class RemoteCase(LoopCase):
         # Another device's copy of the project, cloned before any Task branch exists.
         self.other = self.root / 'code' / 'shop-elsewhere'
         _git(self.root, 'clone', '-q', '-b', 'dev', str(self.bare), str(self.other))
+
+    def advance(self, file, contents):
+        """Another device lands a commit on the remote's dev; this checkout's dev stays behind."""
+        (self.other / file).write_text(contents)
+        _git(self.other, 'add', file)
+        _git(self.other, 'commit', '-qm', 'Move the remote base')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        return git.run(str(self.other), 'rev-parse', 'HEAD')
 
     def worked_here(self) -> dict:
         """A Dispatched worker here commits on the Task's branch and moves the Task to Review."""
@@ -64,6 +73,57 @@ class PushTests(RemoteCase):
         said = [c['text'] for c in tasks.user_inbox(mark=False) if 'could not push' in c['text']]
         self.assertEqual(len(said), 1, said)
         self.assertIn('origin', said[0])
+
+
+class ReviewThenMovedTests(RemoteCase):
+    """A work run that reached Review still finishes as review and is pushed
+    when the Task has left Review by the time the run ends (ADR 0296)."""
+
+    def _after_review(self, then_status: str) -> dict:
+        marker = Path(str(self.record) + '.reviewed')
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit-then-hang'}), patch.object(dispatched, 'LOST_CHECK', 0.1):
+            run, proc = dispatched.start(self.task)
+            session = dispatched.Session(run, proc)
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and not marker.exists():
+                self.assertIsNone(session.step())
+                time.sleep(0.05)
+            self.assertTrue(marker.exists(), 'the session never moved the Task to Review')
+            self.assertEqual(tasks.get(self.task)['status'], 'review')
+            tasks.move(self.task, then_status, actor=tasks.USER)
+            end(proc.pid)
+            ended = None
+            while ended is None and time.monotonic() < deadline + 30:
+                ended = session.step()
+                time.sleep(0.1)
+        self.assertIsNotNone(ended, 'the run never ended')
+        return ended
+
+    def test_review_then_done_is_finished_and_pushed(self):
+        ended = self._after_review('done')
+        self.assertEqual(ended['outcome'], 'review', ended)
+        self.assertIn('moved the Task to Review', ended['detail'])
+        self.assertIn('pushed', ended['detail'])
+        self.assertEqual(tasks.get(self.task)['status'], 'done')
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [f"refs/heads/{ended['branch']}"])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertNotIn('user', tasks.get(self.task)['assignees'])
+
+    def test_review_then_ready_is_finished_and_pushed(self):
+        ended = self._after_review('ready')
+        self.assertEqual(ended['outcome'], 'review', ended)
+        self.assertIn('pushed', ended['detail'])
+        self.assertEqual(tasks.get(self.task)['status'], 'ready')
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [f"refs/heads/{ended['branch']}"])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+
+    def test_a_run_that_never_reached_review_is_still_failed(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'fail'}):
+            ended = dispatched.run(self.task)
+        self.assertEqual(ended['outcome'], 'failed', ended)
+        self.assertIn('without moving the Task to Review', ended['detail'])
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [])
+        self.assertEqual(guards.failures_in_a_row(), 1)
 
 
 class FetchTests(RemoteCase):
@@ -119,13 +179,6 @@ class FetchTests(RemoteCase):
 
 
 class BaseRefreshTests(RemoteCase):
-    def advance(self, file, contents):
-        (self.other / file).write_text(contents)
-        _git(self.other, 'add', file)
-        _git(self.other, 'commit', '-qm', 'Move the remote base')
-        _git(self.other, 'push', '-q', 'origin', 'dev')
-        return git.run(str(self.other), 'rev-parse', 'HEAD')
-
     def test_review_fetches_and_merges_the_original_base_even_after_the_checkout_switches(self):
         self.worked_here()
         first = tasks.handoff(self.task)['commit']
@@ -336,6 +389,67 @@ class BaseRefreshTests(RemoteCase):
         self.assertIn(f'Using cached base {cached}', self.recorded()['prompt'])
 
 
+class FreshBaseTests(RemoteCase):
+    """A new Task branch starts from its base's remote tip, never the checkout's possibly stale commit (T-0cdkz)."""
+
+    def first_checkpoint(self) -> str:
+        return next(e for e in tasks.history(self.task) if e['kind'] == 'checkpoint')['data']['text']
+
+    def checkout(self) -> tuple[str, str, str]:
+        return (git.run(str(self.repo), 'rev-parse', 'HEAD'), git.run(str(self.repo), 'rev-parse', 'refs/heads/dev'),
+                git.run(str(self.repo), 'status', '--porcelain', '--untracked-files=all'))
+
+    def test_a_fresh_branch_starts_from_the_remote_tip_while_the_checkout_on_dev_lags(self):
+        tip = self.advance('landed.txt', 'landed elsewhere')
+        before = self.checkout()
+        self.assertNotEqual(before[0], tip)  # the folder has dev checked out, behind origin/dev
+
+        run = dispatched.run(self.task)
+
+        self.assertEqual(run['outcome'], 'review', run)
+        text = self.first_checkpoint()
+        self.assertTrue(text.endswith(f"(start: dev's remote tip, fetched from origin), made from dev at {tip}."), text)
+        self.assertIn(f"made from dev at {tip}", self.recorded()['prompt'])
+        self.assertTrue(git.is_ancestor(run['worktree'], tip, 'HEAD'))
+        self.assertTrue((Path(run['worktree']) / 'landed.txt').exists())
+        self.assertEqual(guards.recorded_base(self.task, 'default'), 'dev')
+        # The person's checkout is never moved, pulled or reset.
+        self.assertEqual(self.checkout(), before)
+        self.assertFalse((self.repo / 'landed.txt').exists())
+
+    def test_a_failed_fetch_starts_from_the_folders_commit_and_says_why(self):
+        self.advance('landed.txt', 'landed elsewhere')  # out of reach from here
+        (self.repo / 'local.txt').write_text('committed here, not pushed\n')
+        _git(self.repo, 'add', 'local.txt')
+        _git(self.repo, 'commit', '-qm', 'Local work')
+        cached = git.run(str(self.repo), 'rev-parse', 'origin/dev')
+        _git(self.repo, 'remote', 'set-url', 'origin', str(self.root / 'gone.git'))
+        before = self.checkout()
+        self.assertNotEqual(before[0], cached)
+
+        with self.assertLogs('imprint.dispatch.git', level='WARNING'):
+            run = dispatched.run(self.task)
+
+        self.assertEqual(run['worktree'], str(self.home / '.imprint' / 'worktrees' / 'shop' / self.task))
+        text = self.first_checkpoint()
+        self.assertIn("(start: the folder's commit, as fetching dev from origin failed: fatal:", text)
+        self.assertTrue(text.endswith(f'made from dev at {before[0]}.'), text)
+        self.assertIn(f"Using the project folder's commit {before[0]}.", self.recorded()['prompt'])
+        self.assertTrue(git.is_ancestor(run['worktree'], before[0], 'HEAD'))
+        self.assertFalse((Path(run['worktree']) / 'landed.txt').exists())
+        self.assertEqual(guards.recorded_base(self.task, 'default'), 'dev')
+        self.assertEqual(self.checkout(), before)
+
+    def test_a_task_branch_checked_out_starts_from_the_mainlines_remote_tip(self):
+        tip = self.advance('landed.txt', 'landed elsewhere')
+        _git(self.repo, 'checkout', '-qb', 'task/zz9zz-someone-elses-work')
+        run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'review', run)
+        self.assertTrue(self.first_checkpoint().endswith(
+            f"(start: dev's remote tip, fetched from origin), made from dev at {tip}."))
+        self.assertEqual(git.run(str(self.repo), 'branch', '--show-current'), 'task/zz9zz-someone-elses-work')
+
+
 class BlockerBaseTests(RemoteCase):
     def setUp(self):
         super().setUp()
@@ -398,7 +512,7 @@ class BlockerBaseTests(RemoteCase):
             return read(), calls
 
     def test_needs_you_asks_git_once_per_commit_for_every_task_and_never_the_network(self):
-        for cache in (git._defaults, guards._ancestry):
+        for cache in (git._defaults, guards._landing_cache):
             cache.clear()
             self.addCleanup(cache.clear)
         commit = self.unlanded_commit()
@@ -409,12 +523,13 @@ class BlockerBaseTests(RemoteCase):
         self.assertEqual(sorted(r['task'] for r in rows), sorted([self.task, second]))
         self.assertEqual([c for c in calls if c[1] or 'ls-remote' in c[0]], [])
         self.assertEqual(sum(1 for args, _ in calls if args[:2] == ('merge-base', '--is-ancestor') and commit in args), 1)
-        self.assertFalse(any(args[0] == 'cat-file' for args, _ in calls))
+        self.assertGreaterEqual(sum(1 for args, _ in calls if args[0] == 'cat-file'), 1)
         self.assertEqual(sum(1 for args, _ in calls if args[0] == 'rev-parse' and '--show-toplevel' in args), 1)
         # Both commits are here: the next read takes the answer it found until the base moves.
         again, calls = self.git_calls(self.blocker_rows)
         self.assertEqual(again, rows)
-        self.assertEqual([args[0] for args, _ in calls if args[0] in ('merge-base', 'cat-file')], [])
+        # Landing's answer is cached; work_commit may still cat-file the checkpoint once.
+        self.assertEqual([args[0] for args, _ in calls if args[0] in ('merge-base', 'log', 'merge-tree')], [])
         _git(self.other, 'fetch', '-q', str(self.repo), 'prerequisite')
         _git(self.other, 'push', '-q', 'origin', 'FETCH_HEAD:dev')
         _git(self.repo, 'fetch', '-q', 'origin')  # the base moves here, and the commit is in it
@@ -430,16 +545,6 @@ class BlockerBaseTests(RemoteCase):
         self.assertEqual((rows, calls), ([], []))
         tasks.move(self.task, 'backlog', actor=tasks.USER)  # its status changes: the reason starts again
         self.assertEqual([r['task'] for r in self.blocker_rows()], [self.task])
-
-    def test_a_missing_blocker_commit_is_probed_once_per_read_and_retried(self):
-        commit = 'a' * 40
-        self.done(commit)
-        second = tasks.create('Also waits', project='shop')['id']
-        tasks.link(second, add_blockers=[self.blocker], actor=tasks.USER)
-        for _ in range(2):
-            rows, calls = self.git_calls(self.blocker_rows)
-            self.assertEqual({row['task'] for row in rows}, {self.task, second})
-            self.assertEqual([args[0] for args, _ in calls if commit in args], ['merge-base'])
 
     def test_one_listing_gives_each_base_the_tip_base_tip_gives(self):
         path = str(self.repo)

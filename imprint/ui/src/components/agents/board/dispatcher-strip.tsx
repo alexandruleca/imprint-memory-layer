@@ -25,6 +25,7 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
   lost: { label: "another device took it", tone: "text-muted-foreground" },
   refused: { label: "not started", tone: "text-muted-foreground" },
   deployed: { label: "deployed", tone: "text-emerald-700 dark:text-emerald-300" },
+  "pull-request": { label: "pull request for you to merge", tone: "text-emerald-700 dark:text-emerald-300" },
   conflict: { label: "conflicts: back to Ready", tone: "text-amber-700 dark:text-amber-300" },
   "handed-back": { label: "handed back to agents", tone: "text-emerald-700 dark:text-emerald-300" },
   kept: { label: "needs you", tone: "text-amber-700 dark:text-amber-300" },
@@ -32,16 +33,14 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
 
 /** The roles a device's Dispatcher can take on, each its own checkbox (ADR 0237), in the order a pass takes them. */
 const ROLES: { role: DispatchRole; label: string; doing: string; hint: string }[] = [
-  { role: "review", label: "Review", doing: "reviews tasks in Review",
-    hint: "Reviews tasks in Review, with another client than the one that did the work where one is available." },
+  { role: "review", label: "Review", doing: "reviews tasks in Review and judges review-round handoffs",
+    hint: "Reviews tasks in Review, with another client than the one that did the work where one is available. It can also hand tasks stopped by the review-round limit back to agents." },
   { role: "work", label: "Work", doing: "takes over Stale tasks and starts Ready ones",
     hint: "Takes over Stale tasks and starts Ready ones while nobody works on them, each in a worktree of its own." },
   { role: "refine", label: "Refine Backlog", doing: "refines Backlog tasks when nothing else waits",
     hint: "When nothing waits for review or work, an agent adds acceptance criteria and detail to Backlog tasks that have none. They stay in Backlog for you to move." },
-  { role: "deploy", label: "Deploy", doing: "merges and pushes each task a review passed",
-    hint: "Merges each task a Dispatched review passed into the branch its work started from and pushes it, never with force and never to the remote's default branch unless Settings lists it. No agent runs for this." },
-  { role: "shepherd", label: "Shepherd", doing: "merges approved work into dev and hands back tasks stopped only by review rounds",
-    hint: "Merges tasks whose review passed or whose GitHub pull request is approved into their branch, never into main: those wait for you on Needs you with a link. An agent also reads each task the review-round limit gave you and hands it back to agents unless it needs your input." },
+  { role: "land", label: "Land", doing: "lands reviewed work on its base",
+    hint: "Merges reviewed work and approved pull requests where this device may push. For a protected base it opens a GitHub pull request when gh is available. The remote’s default branch must be listed in Settings for Land to merge into it." },
 ];
 
 /** The roles on, from an API that may predate them (ADR 0237): its on switch meant Work and Review. */
@@ -56,7 +55,7 @@ function summary(roles: DispatchRole[], autonomy: DispatchStatus["autonomy"]): s
   const doing = ROLES.filter((r) => roles.includes(r.role)).map((r) => r.doing);
   const said = doing.length > 1 ? `${doing.slice(0, -1).join(", ")} and ${doing[doing.length - 1]}` : doing[0];
   const note = roles.includes("work") && autonomy === "off" ? " Agents take nothing unasked in this workspace, so Work starts nothing." : "";
-  const worktree = roles.some((r) => r !== "deploy") ? ", each in a worktree of its own" : "";
+  const worktree = roles.some((r) => r !== "land") ? ", each in a worktree of its own" : "";
   return `On for this device: ${said}${worktree}.${note}`;
 }
 
@@ -198,9 +197,12 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         <Bot aria-hidden className="size-4 text-muted-foreground" />
         <span id="dispatcher-title" className="font-medium">Dispatcher</span>
         <div role="group" aria-labelledby="dispatcher-title" className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          {/* Each checkbox takes its name from the label around it (Base UI points aria-labelledby at it):
+              an aria-label of its own would join the label's text and name it twice, "Land Land". */}
           {ROLES.map((r) => (
+            // The label names the checkbox: an aria-label as well would say it twice ("Work Work").
             <label key={r.role} className="inline-flex items-center gap-1.5" title={r.hint}>
-              <Checkbox aria-label={r.label} checked={roles.includes(r.role)} disabled={saving}
+              <Checkbox checked={roles.includes(r.role)} disabled={saving}
                 onCheckedChange={(on) => void toggleRole(r.role, on === true)} />
               {r.label}
             </label>
@@ -208,7 +210,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
           {data.keep !== undefined && (
             <label className="inline-flex items-center gap-1.5 border-l border-border pl-3"
               title="Takes only tasks made on this device, for every role and for agents taking work unasked here, and paired devices leave this device's tasks alone. An agent you ask can still take any task.">
-              <Checkbox aria-label="Keep to this device" checked={data.keep} disabled={saving}
+              <Checkbox checked={data.keep} disabled={saving}
                 onCheckedChange={(on) => void toggleKeep(on === true)} />
               Keep to this device
             </label>
@@ -263,12 +265,35 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         <p className="text-xs text-amber-700 dark:text-amber-300">Starting nothing now: {data.held}.</p>
       )}
 
+      {roles.includes("work") && (data.paused ?? []).length > 0 && (
+        <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Work paused while reviewed Tasks wait to land">
+          {(data.paused ?? []).map((p) => (
+            <li key={p.project}>
+              {p.message}.{" "}
+              <Link href="/agents/?needs=landing#needs-you" className="underline underline-offset-2">Waiting to land</Link>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {roles.length > 0 && !data.held && data.running.length === 0 && (
         <p className="text-xs text-muted-foreground">
           {data.next.length > 0
-            ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "deploy" ? "to deploy" : <>{data.next[0].role === "refine" ? "to refine with" : data.next[0].role === "shepherd" ? "to judge with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
+            ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "land" ? "to land" : <>{data.next[0].role === "refine" ? "to refine with" : data.next[0].handback ? "to judge with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
             : "Nothing to take for its roles right now."}
         </p>
+      )}
+
+      {roles.length > 0 && (data.waiting ?? []).length > 0 && (
+        <ul className="grid gap-1 text-xs text-muted-foreground" aria-label="Tasks waiting for their Blockers to land">
+          {(data.waiting ?? []).map((s) => (
+            <li key={s.id} className="flex flex-wrap items-center gap-x-2">
+              <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(s.id)}>{s.id}</Button>
+              <span className="min-w-0 truncate text-foreground">{s.title}</span>
+              <span>{s.waits}</span>
+            </li>
+          ))}
+        </ul>
       )}
 
       {ended.length > 0 && (

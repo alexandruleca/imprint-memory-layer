@@ -40,6 +40,7 @@ ROUNDING = 60.0           # a finished session's evidence may be timed this long
 _FOLDER = re.compile(r'[^A-Za-z0-9]')
 _projects: dict[str, str] = {}
 _found: dict[str, str] = {}        # session id → its transcript (a Cursor session's is reconsidered on every read)
+_cursor_owners: dict[str, str] = {}  # hook conversation → session id
 _looked: dict[str, float] = {}     # session id → when its transcript was last looked for
 _firsts: dict[str, tuple[float | None, str | None]] = {}  # transcript → its first record's time and folder
 
@@ -214,6 +215,7 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
     directories (Needs you)."""
     from .tasks.sessions import conversation_id
     found: dict[str, str] = {}
+    taken = set(taken)
     cursor = [s for s in sessions if _client(s.get('client')) == 'cursor']
     others = [s for s in sessions if _client(s.get('client')) != 'cursor']
     for session in others:
@@ -222,9 +224,11 @@ def _resolve(sessions: list[dict], recorded: dict[str, dict], hooks: list[dict],
         if not path and conversation:
             path = recorded[conversation]['path'] if conversation in recorded else (
                 _claude_path(session.get('directory'), conversation) if _client(session.get('client')) == 'claude-code' else None)
-        if path:
+        if path in taken:
+            _found.pop(session['id'], None)
+        elif path:
             found[session['id']] = _found[session['id']] = path
-    taken = set(taken) | set(found.values())
+    taken.update(found.values())
     pairs = []
     for session in others:
         if session['id'] in found:
@@ -283,21 +287,30 @@ def _match_cursor(sessions: list[dict], known: list[dict], hooks: list[dict], fo
        recorded, whose session is matched by that record. Only ``sessions``
        look; ``known`` ones keep what they took.
 
-    Every match is provisional: the pairs are made again on every call, and
-    a transcript taken by its first prompt is let go once a record names its
-    conversation or the session pairs with a record. A process Cursor
-    started only to list Imprint's tools takes none."""
+    Each call considers new hook evidence. A match by first prompt gives
+    way to a hook record, and a closer new record can replace a session's
+    current pair. A handshake alone cannot take another session's paired
+    record. A process Cursor started only to list Imprint's tools takes none."""
     sessions = [s for s in sessions if not _probe(s)]
     targets = {s['id'] for s in sessions}
     everyone = sessions + [s for s in known if s['id'] not in targets and not _probe(s)]
     rows = {t['conversation']: t for t in hooks if t.get('client') == 'cursor' and t.get('conversation')}
-    options = sorted((abs(t['recorded_at'] - s['started_at']), s['id'], conversation)
-                     for s in everyone for conversation, t in rows.items()
-                     if t.get('cwd') == s.get('directory') and s['started_at'] - MATCH <= t['recorded_at'] <= _until(s))
+    options = [(abs(t['recorded_at'] - s['started_at']), s['id'], conversation)
+               for s in everyone for conversation, t in rows.items()
+               if t.get('cwd') == s.get('directory') and s['started_at'] - MATCH <= t['recorded_at'] <= _until(s)]
+    owners = {conversation: session_id for _, session_id, conversation in options
+              if _cursor_owners.get(conversation) == session_id}
     paired: dict[str, str] = {}
-    for _, session_id, conversation in options:
-        if session_id not in paired and conversation not in paired.values():
+    used: set[str] = set()
+    for _, session_id, conversation in sorted(options):
+        if conversation in owners and owners[conversation] != session_id:
+            continue
+        if session_id not in paired and conversation not in used:
             paired[session_id] = conversation
+            used.add(conversation)
+    for conversation in rows:
+        _cursor_owners.pop(conversation, None)
+    _cursor_owners.update((conversation, session_id) for session_id, conversation in paired.items())
 
     def keep(session_id: str, path: str | None) -> bool:
         if not path or path in taken:
@@ -318,7 +331,10 @@ def _match_cursor(sessions: list[dict], known: list[dict], hooks: list[dict], fo
         if session['id'] in paired:
             continue
         path = _found.get(session['id'])  # taken by its first prompt, while no record names its conversation
-        if not keep(session['id'], None if path and _stem(path) in rows else path) and session['id'] in targets:
+        if path and (_stem(path) in rows or
+                     (not session['connected'] and (_cursor_first(path) or float('inf')) > _until(session))):
+            path = None
+        if not keep(session['id'], path) and session['id'] in targets:
             looking.append(session)
     if not discover:
         return
@@ -364,13 +380,15 @@ def _imprint_activity(tool: str | None) -> dict:
 ANSWER_HINTS = {'choice': 'Answer it in its terminal', 'permission': 'May be waiting for your permission in its terminal',
                 'question': 'Asked you something'}
 PROMPT_FIELDS = ('id', 'tool', 'kind', 'description', 'preview', 'questions', 'suggestions', 'created_at', 'expires_at',
-                 'answered')
+                 'answered', 'client', 'terminal_allow', 'hosted', 'project', 'allowlist', 'options')
 
 
 def prompts() -> list[dict]:
     """Claude Code's permission prompts and questions waiting on this
-    device, as its PermissionRequest hook recorded them (ADR 0249); those
-    whose hook has gone are dropped."""
+    device, as its PermissionRequest hook recorded them (ADR 0249), with
+    Cursor CLI's (ADR 0277) and those of the sessions this device hosts (ADR
+    0281); those whose hook or server has gone are dropped. A hosted one
+    matches no session's card: Live shows it on its hosted session's row."""
     from . import config, permission_prompts, processes
     try:
         return permission_prompts.pending(config.get_data_dir(), alive=processes.is_alive)
@@ -398,7 +416,11 @@ def _prompted(current: dict, prompt: dict) -> tuple[str, dict]:
         said = prompt.get('description') or prompt.get('preview') or prompt['tool']
         state, doing = _needs_answer(current, prompt['created_at'], 'permission', f"{prompt['tool']}: {said}")
         doing['label'] = 'Asks your permission'
-    doing.update(hint='Answer it here or in its terminal', prompt=_prompt_view(prompt), long=False)
+    # Cursor's gate takes no approval from a hook: Deny here, Allow in its terminal (ADR 0277).
+    hint = 'Deny it here, or allow it in its terminal' if prompt.get('terminal_allow') else 'Answer it here or in its terminal'
+    if prompt.get('hosted'):
+        hint = 'Answer it here'
+    doing.update(hint=hint, prompt=_prompt_view(prompt), long=False)
     return state, doing
 
 
@@ -519,35 +541,45 @@ def _calls(session_ids: list[str]) -> dict[str, float]:
     return {row['session_id']: row['at'] for row in rows}
 
 
-def _today(now: float) -> tuple[float, list[dict], list[dict]]:
-    """When today began, today's sessions as Live shows them, one per
-    conversation, and the Cursor sessions that ended today, which Live
-    leaves out but whose evidence stays theirs (ADR 0262)."""
+def _today(now: float, *, earliest: float | None = None) -> tuple[float, list[dict], list[dict]]:
+    """The hook matching cutoff, today's sessions as Live shows them, one per
+    conversation, and ended Cursor sessions whose hook records are still
+    considered for matching (ADR 0262)."""
     day_start = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+    matching_since = min(day_start, earliest) - 86400 if earliest is not None else day_start - 86400
+    ended = []
     # One card per conversation: a client that restarted its Imprint server keeps its newest process.
     newest: dict[str, dict] = {}
-    for session in agent_activity.connected_sessions(seen_since=day_start):
+    for session in agent_activity.connected_sessions(seen_since=matching_since - ROUNDING):
+        # Hosted Cursor's MCP bridge and its History row are not Live cards of
+        # their own: the hosted session's stream card is (ADR 0283).
+        if session.get('hosted_run') or session.get('hosted_id') or session.get('client') == 'cursor-hosted':
+            continue
+        if not session['connected']:
+            if _client(session.get('client')) in TOKENLESS:
+                ended.append(session)
+                continue
+            if session['last_seen'] < day_start:
+                continue
         key = session.get('board_session') or session['id']
         if key not in newest or session['last_seen'] > newest[key]['last_seen']:
             newest[key] = session
-    shown, ended = [], []
+    shown = []
     for session in newest.values():
         # A session that never used the Board would claim as its process (tasks_tool.session).
         session['board_session'] = session.get('board_session') or f"process:{session['id']}"
-        # An ended Cursor session counts no tokens today, and has no card (ADR 0262).
-        (shown if session['connected'] or _client(session.get('client')) not in TOKENLESS else ended).append(session)
-    return day_start, shown, ended
+        shown.append(session)
+    return matching_since, shown, ended
 
 
-def _paths(sessions: list[dict], ended: list[dict], day_start: float, now: float, *,
-          discover: bool = True) -> dict[str, str]:
+def _paths(sessions: list[dict], ended: list[dict], hooks: list[dict], now: float, *,
+           discover: bool = True) -> dict[str, str]:
     """The transcripts of ``sessions``, as Live finds them (:func:`_resolve`).
     With discovery off, reuse known matches and identified paths only."""
     from .tasks.sessions import conversation_id
     conversations = [c for c in (conversation_id(s.get('board_session')) for s in sessions) if c]
     recorded = {t['conversation']: t for t in agent_activity.transcripts(conversations)}
-    return _resolve(sessions, recorded, agent_activity.transcripts(since=day_start - 86400), now,
-                    known=ended, discover=discover)
+    return _resolve(sessions, recorded, hooks, now, known=ended, discover=discover)
 
 
 def live(now: float | None = None, *, tokens: bool = True) -> dict:
@@ -571,12 +603,15 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
     now = now if now is not None else time.time()
     from .tasks import actors
     from .tasks.sessions import conversation_id
-    day_start, sessions, ended = _today(now)
+    matching_since, sessions, ended = _today(now)
     if not answers_only:
         ids = {s['id'] for s in (*sessions, *ended)}
         for cache in (_found, _looked):
             for key in [k for k in list(cache) if k not in ids]:  # History may match at the same time
                 cache.pop(key, None)
+        for conversation, owner in list(_cursor_owners.items()):
+            if owner not in ids:
+                _cursor_owners.pop(conversation, None)
         if len(_firsts) > 5000:
             _firsts.clear()
     if not tokens:
@@ -586,7 +621,7 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
     matched: set[str] = set()
     for session in sessions:
         session['last_call_at'] = calls.get(session['id'])
-    paths = _paths(sessions, ended, day_start, now, discover=not answers_only)
+    paths = _paths(sessions, ended, agent_activity.transcripts(since=matching_since), now, discover=not answers_only)
     workspaces = {s['workspace'] for s in sessions if s.get('workspace')} | {_active_workspace()}
     boards = {} if answers_only else _boards(workspaces)
     held = {t['holder'].get('session'): t for tasks_ in boards.values() for t in tasks_}
@@ -599,9 +634,11 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
         client = _client(session.get('client'))
         path = paths.get(session['id'])
         conversation = conversation_id(session.get('board_session'))
-        # Its client's own prompts, recorded by the PermissionRequest hook, come first (ADR 0249).
-        own = [p for p in waiting_prompts if session['connected'] and p['id'] not in matched
-               and ((conversation and p.get('session') == conversation) or _same_path(p.get('transcript'), path))]
+        # Its client's own prompts, recorded by the PermissionRequest hook, come first (ADR 0249);
+        # a Cursor call names its conversation, which is its transcript's name (ADR 0277).
+        own = [p for p in waiting_prompts if session['connected'] and p['id'] not in matched and not p.get('hosted')
+               and ((conversation and p.get('session') == conversation) or _same_path(p.get('transcript'), path)
+                    or (client == 'cursor' and p.get('client') == 'cursor' and path and _stem(path) == p.get('session')))]
         matched.update(p['id'] for p in own)
         state = live_transcripts.read(path, _reader(client)) if path and not (answers_only and own) else None
         if state is not None and tokens and client not in TOKENLESS:
@@ -645,16 +682,32 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
             'messages': [{key: m[key] for key in ('id', 'text', 'sent_at', 'state', 'via', 'delivered_at', 'note', 'task')}
                          for m in sent.get(session['board_session'], [])],
         })
+    # Hosted Cursor sessions: Live cards from Imprint's stream record, not from
+    # transcript matching (ADR 0283). Their MCP bridges were left out above.
+    try:
+        from . import hosted
+        hosted_cards = hosted.cards(now)
+        for card in hosted_cards:
+            own = [p for p in waiting_prompts if p.get('hosted') == card['id']]
+            if own:
+                state, doing = _prompted(card['activity'], own[0])
+                card.update(state=state, activity=doing, question=doing['question'], since=doing['since'],
+                            prompts=[_prompt_view(p) for p in own])
+                matched.update(p['id'] for p in own)
+        agents.extend(card for card in hosted_cards if not answers_only or card['state'] == 'needs_answer')
+    except Exception:  # noqa: BLE001 - Live shows terminal sessions rather than nothing
+        pass
     # Prompts of sessions Live does not show (no Imprint server of theirs runs), for Needs you.
     unmatched = [dict(_prompt_view(p), session=p.get('session'), cwd=p.get('cwd'))
                  for p in waiting_prompts if p['id'] not in matched]
     order = {'needs_answer': 0, 'waiting': 1, 'working': 2, 'idle': 3}
     agents.sort(key=lambda a: (a['project'] or '~', order[a['state']], -(a['activity'].get('since') or 0)))
     if answers_only:
-        if agents:
+        bare = [agent for agent in agents if 'task' not in agent]  # hosted cards come with theirs
+        if bare:
             held = {t['holder'].get('session'): t for tasks_ in _boards(workspaces).values() for t in tasks_}
-            for agent in agents:
-                agent['task'] = _task(held.get(agent['board_session']), None)
+            for agent in bare:
+                agent['task'] = _task(held.get(agent.get('board_session')), None)
         return {'agents': agents, 'prompts': unmatched}
     device = actors._device()
     others = [{'name': t['holder'].get('name'), 'client': t['holder'].get('client'), 'device': t['holder'].get('device'),
@@ -666,6 +719,124 @@ def _live_report(now: float | None, *, tokens: bool, answers_only: bool) -> dict
     return {'now': now, 'device': device, 'agents': agents, 'others': others, 'prompts': unmatched,
             'counts': {**counts, 'others': len(others)},
             'today': [{'client': client, **totals} for client, totals in sorted(day_tokens.items())]}
+
+
+# ── Paired devices' agents (ADR 0251) ─────────────────────────────
+
+_ROLE_NAMES = frozenset(_ROLES.values())
+_STATE_ORDER = ('needs_answer', 'waiting', 'working', 'idle')
+REPORT_FRESH = 30.0  # seconds a linked device's last push shows its agents; it pushes every 3 while watched
+
+
+def with_devices(report: dict, peers: list[dict] | None = None, now: float | None = None) -> dict:
+    """Live's report with ``devices``: each device this one keeps a live link
+    with (ADR 0251), online or not, with its name, when it was last heard and
+    the agents of its last pushed report, in Live's own shape. A device whose
+    report has not come yet or is older than REPORT_FRESH, or that is
+    offline, has none.
+
+    A Board holder the device's report shows as an agent leaves ``others``,
+    where the rest stay: those of offline, unlinked or not yet reported
+    devices, and those in workspaces the link does not share.
+    ``counts.others`` counts both, as the "on other devices" chip does."""
+    if peers is None:
+        from . import live_link
+        peers = live_link.peers()
+    now = time.time() if now is None else now
+    devices = []
+    for peer in peers:
+        fingerprint = peer.get('fingerprint')
+        if not isinstance(fingerprint, str) or not fingerprint:
+            continue
+        pushed, at = peer.get('report') if peer.get('online') else None, _number(peer.get('report_at'))
+        pushed = pushed if isinstance(pushed, dict) and at is not None and now - at < REPORT_FRESH else None
+        agents = [a for a in (_remote_agent(one) for one in (pushed or {}).get('agents') or []) if a is not None]
+        devices.append({
+            'fingerprint': fingerprint, 'name': _short(peer.get('name'), 128) or fingerprint,
+            'online': bool(peer.get('online')), 'since': _number(peer.get('since')), 'seen_at': _number(peer.get('seen_at')),
+            'report_at': at if pushed is not None else None,
+            'agents': agents, 'counts': {state: sum(1 for a in agents if a['state'] == state) for state in _STATE_ORDER},
+            'truncated': pushed.get('truncated') if pushed is not None and _count(pushed.get('truncated')) else 0,
+            'error': _short(peer.get('error'), 240) or None,
+        })
+    devices.sort(key=lambda d: (d['name'].lower(), d['fingerprint']))
+    shown = {(d['fingerprint'], a['task']['id']) for d in devices for a in d['agents'] if a['task']}
+    others = [o for o in report.get('others') or [] if (o.get('device'), o.get('task')) not in shown]
+    remote = sum(len(d['agents']) for d in devices)
+    return {**report, 'others': others, 'devices': devices,
+            'counts': {**report.get('counts', {}), 'others': len(others) + remote}}
+
+
+
+def _number(value) -> float | None:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def _count(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _short(value, limit: int = 2000) -> str | None:
+    return value[:limit] if isinstance(value, str) else None
+
+
+def _texts(value, limit: int = 40) -> list[str]:
+    return [v[:300] for v in value[:limit] if isinstance(v, str)] if isinstance(value, list) else []
+
+
+def _records(value, limit: int = 50) -> list[dict]:
+    return [v for v in value[:limit] if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def _remote_agent(agent) -> dict | None:
+    """One agent of a linked device's report, as far as Live can show it.
+    Another release may send fields this one does not know or lacks some:
+    an agent without an id, a known state or an activity is left out, and a
+    field of another type is emptied, so another device never breaks the page."""
+    if not isinstance(agent, dict) or not isinstance(agent.get('id'), str) or not 0 < len(agent['id']) <= 200:
+        return None
+    activity = agent.get('activity')
+    if agent.get('state') not in _STATE_ORDER or not isinstance(activity, dict) or _number(activity.get('since')) is None:
+        return None
+    since = activity['since']
+    doing = {**activity, 'kind': _short(activity.get('kind'), 40) or 'other',
+             'label': _short(activity.get('label'), 300) or 'Working', 'detail': _short(activity.get('detail'), 2000) or '',
+             'long': activity.get('long') is True}
+    if 'options' in activity:
+        doing['options'] = _texts(activity['options'])
+    for key in ('question', 'hint', 'rule'):
+        if key in activity:
+            doing[key] = _short(activity[key], 2000)
+    if not isinstance(doing.get('prompt'), dict):
+        doing.pop('prompt', None)
+    task = agent.get('task')
+    if not (isinstance(task, dict) and isinstance(task.get('id'), str) and isinstance(task.get('title'), str)
+            and isinstance(task.get('role'), str) and task['role'] in _ROLE_NAMES):
+        task = None
+    else:
+        task = {**task, 'next': _short(task.get('next')), 'stalling': task.get('stalling') is True}
+    actions = [{**a, 'kind': _short(a.get('kind'), 40) or 'other', 'label': _short(a.get('label'), 300) or '',
+                'detail': _short(a.get('detail')) or '', 'at': _number(a.get('at')), 'running': a.get('running') is True}
+               for a in _records(agent.get('actions'), 10)]
+    tokens = agent.get('tokens')
+    if isinstance(tokens, dict) and all(_number(tokens.get(k)) is not None
+                                        for k in ('context', 'new_input', 'cached_input', 'output', 'thinking')):
+        tokens = {**tokens, 'window': _number(tokens.get('window')) or None, 'cache_share': _number(tokens.get('cache_share')),
+                  'partial': tokens.get('partial') is True, 'rate_limit': None}  # the rate limit is the other account's
+    else:
+        tokens = None
+    messages = [m for m in _records(agent.get('messages'))
+                if isinstance(m.get('id'), str) and isinstance(m.get('text'), str) and _number(m.get('sent_at')) is not None]
+    dispatched = agent.get('dispatched')
+    started = _number(agent.get('started_at'))
+    return {**agent,
+            'name': _short(agent.get('name'), 64), 'client': _short(agent.get('client'), 40) or 'unknown',
+            'model': _short(agent.get('model'), 120), 'directory': _short(agent.get('directory'), 1000),
+            'project': _short(agent.get('project'), 200) or '', 'started_at': since if started is None else started,
+            'activity': doing, 'question': _short(agent.get('question')), 'task': task,
+            'dispatched': dispatched if isinstance(dispatched, dict) else None, 'actions': actions, 'tokens': tokens,
+            'transcript': agent.get('transcript') is not False, 'messages': messages,
+            'prompts': _records(agent.get('prompts'))}
 
 
 def waiting(now: float | None = None, *, report: dict | None = None) -> dict:
@@ -743,28 +914,40 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
     if pending:
         ids = {s['id'] for s in pending}
         # The running sessions' transcripts first, as Live finds them: they stay theirs.
-        day_start, today, ended = _today(now)
-        running = _paths(today, ended, day_start, now)
-        reserved = {running[s['id']] for s in today
-                    if s['connected'] and s['id'] in running and _client(s.get('client')) != 'cursor'}
-        known = [s for s in (*today, *ended) if s['id'] not in ids and _client(s.get('client')) == 'cursor']
+        matching_since, today, ended = _today(now, earliest=min(s['started_at'] for s in pending))
+        active = [s for s in today if s['connected']]
+        hooks = agent_activity.transcripts(since=matching_since)
+        for session in active:
+            _looked.pop(session['id'], None)
+        running = _paths(active, ended, hooks, now)
+        # Cursor's running sessions participate in the next pass as known owners.
+        taken = {running[s['id']] for s in active if s['id'] in running and _client(s.get('client')) != 'cursor'}
+        reserved = set(running.values())
+        known = [s for s in (*active, *ended) if s['id'] not in ids and _client(s.get('client')) == 'cursor']
         recorded = {t['conversation']: t for t in agent_activity.transcripts([c for c in (conversations[s['id']] for s in pending) if c])}
-        hooks = agent_activity.transcripts(since=min(day_start, *(s['started_at'] for s in pending)) - 86400)
         for session in pending:
             session['board_session'] = boards[session['id']]
             _looked.pop(session['id'], None)  # its totals are saved once: look for its transcript now
-        paths = _resolve(pending, recorded, hooks, now, known=known, taken=reserved)
+            if _client(session.get('client')) != 'cursor' and not conversations[session['id']]:
+                _found.pop(session['id'], None)  # recheck inferred evidence against its end and the active reservations
+        paths = _resolve(pending, recorded, hooks, now, known=known, taken=taken)
         for session in pending:
             path = paths.get(session['id'])
             client = _client(session.get('client'))
-            state = live_transcripts.summarize(path, _reader(client)) if path else None
+            state = live_transcripts.summarize(path, _reader(client)) if path and path not in reserved else None
             figures = state.tokens() if state and client not in TOKENLESS else None
             agent_activity.save_totals(session['id'], model=state.model if state else None, transcript=path if state else None,
                                        tokens=figures)
             session.update(model=state.model if state else None, transcript=path if state else None, totals_at=now,
                            tokens_new=(figures or {}).get('new_input'), tokens_cached=(figures or {}).get('cached_input'),
                            tokens_out=(figures or {}).get('output'))
-    keys = {s['id']: _source_key(s.get('transcript') or _found.get(s['id']), conversations[s['id']]) for s in sessions}
+    keys = {}
+    for s in sessions:
+        if s.get('hosted_id') or s.get('client') == 'cursor-hosted':
+            from .hosted import learn as hosted_learn
+            keys[s['id']] = hosted_learn.source_key(s.get('hosted_id') or s['id'])
+        else:
+            keys[s['id']] = _source_key(s.get('transcript') or _found.get(s['id']), conversations[s['id']])
     learned: dict[str, str] = {}
     for workspace in {s.get('workspace') or _active_workspace() for s in sessions}:
         try:
@@ -775,11 +958,21 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         board = boards[session['id']]
         run = next((r for r in runs if (conversations[session['id']] and r.get('conversation') == conversations[session['id']])
                     or r.get('session') == board), None)
-        session['project'] = _project(session.get('directory'))
+        hosted = bool(session.get('hosted_id') or session.get('client') == 'cursor-hosted')
+        session['hosted'] = hosted
+        session['project'] = session.get('project') or _project(session.get('directory'))
         session['tasks'] = claims.get(board, [])
         session['outcome'] = (run or {}).get('outcome')
         session['dispatched_role'] = (run or {}).get('role')
-        if session.get('connected') and session['id'] in _found:  # running: Live's tail, never saved
+        if hosted:
+            # History opens the panel from Imprint's record; no transcript totals.
+            session['tokens'] = None
+            if not session.get('project'):
+                meta = _hosted_meta(session['id'])
+                if meta and meta.get('project'):
+                    session['project'] = meta['project']
+            session['reopenable'] = _hosted_reopenable(session['id'])
+        elif session.get('connected') and session['id'] in _found:  # running: Live's tail, never saved
             client = _client(session.get('client'))
             state = live_transcripts.read(_found[session['id']], _reader(client))
             figures = state.tokens() if client not in TOKENLESS else None
@@ -792,6 +985,20 @@ def history(sessions: list[dict], now: float | None = None) -> list[dict]:
         key = keys[session['id']]
         session['conversation'] = {'source': key, 'project': learned[key]} if key in learned else None
     return sessions
+
+
+def _hosted_meta(session_id: str) -> dict | None:
+    from .hosted import sessions as hosted_sessions
+    try:
+        return hosted_sessions._read(hosted_sessions.folder() / f'{session_id}.json')
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _hosted_reopenable(session_id: str) -> bool:
+    """Whether History can reopen this ended hosted session (ADR 0283)."""
+    meta = _hosted_meta(session_id)
+    return bool(meta and meta.get('ended_at') and isinstance(meta.get('acp_session'), str) and meta.get('acp_session'))
 
 
 def _active_workspace() -> str:

@@ -97,12 +97,12 @@ platform-specific package pins remain required. See
 
 ## Release workflow
 
-`release.yml` runs on pushes to `main` and `dev`. It selects a version and calls `build-release.yml`, the same build for both branches. Conventional commits retain the existing bump rules: `feat` minor, `fix`/`perf` patch, breaking changes major; documentation-only changes do not release. A manual run can force a bump.
+`release.yml` runs on every push to `main`. For `dev` it runs only by hand, on the dev branch, once CI has passed on that commit: `gh workflow run release.yml --ref dev`, or Actions → Release → Run workflow on `dev` ([ADR 0293](adr/0293-dev-prereleases-are-published-on-demand.md)). It selects a version and calls `build-release.yml`, the same build for both branches. Conventional commits retain the existing bump rules: `feat` minor, `fix`/`perf` patch, breaking changes major; documentation-only changes do not release. A manual run can force a bump.
 
 - **main** publishes the stable release `vX.Y.Z`.
-- **dev** publishes the prerelease `vX.Y.Z-dev.N`: the version main would release from the same commits, numbered from 1 for each new `vX.Y.Z`. A dev head that main already holds is not built again. That covers the fast-forward after a main release and main pushed first. A newer dev push cancels a dev build in progress; a stable release always finishes. See [ADR 0066](adr/0066-dev-prereleases-from-the-dev-branch.md), which amends [ADR 0014](adr/0014-main-only-release-packaging.md).
+- **dev** publishes the prerelease `vX.Y.Z-dev.N`: the version main would release from the same commits, numbered from 1 for each new `vX.Y.Z`. A dev head that main already holds is not built again. That covers the fast-forward after a main release and main pushed first. A newer manual dev run cancels a dev build in progress; a stable release always finishes. See [ADR 0066](adr/0066-dev-prereleases-from-the-dev-branch.md), which amends [ADR 0014](adr/0014-main-only-release-packaging.md).
 
-Pushing one commit to `dev` and then straight away to `main` builds it twice. Push `main` once the dev prerelease has been tried.
+Building a dev prerelease and then pushing the same commit to `main` builds it twice. Push `main` once the dev prerelease has been tried.
 
 Analysis reads every commit since the last stable tag with Git's NUL record delimiter. A later fix or documentation commit cannot hide an earlier feature/breaking change. `scripts/test-release-versioning.py` exercises the actual workflow script against disposable Git histories: precedence, a forced bump, the first release, dev prerelease numbering, the dev skip rules, and the branch policy that admits only `main` and `dev` to packaging.
 
@@ -117,9 +117,11 @@ writes a `.zip.sha256` sidecar. See [ADR 0030](adr/0030-chrome-extension-release
 
 Use the **Build release artifacts** manual workflow on main or dev for a build-only validation run. It does not publish. A branch-policy job rejects any other source ref before packaging starts. Native checks run on the owner's runners ([CI runners](ci-runners.md)): Linux x64 and emulated ARM64 and the Windows VMs on bedrock, and Apple silicon jobs on the laptop; local verification results and outstanding platform checks are in [platform validation](platform-validation.md).
 
-Branch push and PR CI run Go checks, Python dependency/unit/runtime checks on five native targets, dashboard lint/production build/Playwright, Electron navigation/service/lifecycle tests and workflow linting. Electron packaging/archive-content checks belong to the release workflow on main and dev; container builds/smoke run only on main. Superseded compile/test runs are cancelled per branch. Signing/notarization and interactive GUI/tray checks remain separate release requirements; see [installer limitations](../installers/README.md).
+Branch push and PR CI run Go checks, Python dependency/unit/runtime checks on five native targets, dashboard lint/production build/Playwright, Electron navigation/service/lifecycle tests and workflow linting. Electron packaging/archive-content checks belong to the release workflow on main and dev; container builds/smoke run only on main. A pull request's newer push cancels its older CI run. Signing/notarization and interactive GUI/tray checks remain separate release requirements; see [installer limitations](../installers/README.md).
 
-CI jobs have explicit deadlines: 60 minutes each, and 90 for jobs emulating arm64 (see [CI runners](ci-runners.md)). On the Linux runners, Playwright installs Chromium and its system libraries with `npx playwright install --with-deps chromium`. Browser tests still launch Chromium and fail if required runtime libraries are missing.
+A started CI run for a push to `dev` or `main` is not cancelled by a newer push: GitHub keeps one running and one pending run per branch, and a newer push replaces the pending one, so each finished run is a verdict on everything merged up to its commit ([ADR 0294](adr/0294-ci-on-dev-and-main-runs-to-completion.md)). A commit whose pending run was replaced gets no verdict of its own; on `main`, that commit's release gate can still fail until CI is rerun for it.
+
+CI jobs have explicit deadlines: 60 minutes each, 90 for the native test jobs, and 150 for the one emulating arm64 (see [CI runners](ci-runners.md)). On the Linux runners, Playwright installs Chromium and its system libraries with `npx playwright install --with-deps chromium`. Browser tests still launch Chromium and fail if required runtime libraries are missing.
 
 The separate [nightly Trivy security scan](security-scanning.md) checks source, dependency locks, configuration and secrets daily at 01:23 UTC, publishes reports and fails on high/critical findings. It also has a manual trigger.
 

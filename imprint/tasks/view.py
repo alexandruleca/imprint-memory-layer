@@ -20,7 +20,14 @@ def _order(state: dict) -> tuple:
 
 
 def _archived(state: dict, now: float) -> bool:
-    return state['ended_at'] is not None and now - state['ended_at'] > ARCHIVE_DAYS * 86400
+    ended = state['ended_at']
+    if ended is None or now - ended <= ARCHIVE_DAYS * 86400:
+        return False
+    if state['status'] == 'done':
+        since = max(ended, state.get('_landing_at', 0))
+        if any(q.get('landing') and q['at'] > since for q in state.get('questions', ())):
+            return False  # keep the landing Question and its resumption available past the archive date
+    return True
 
 
 def _minutes(key: str) -> float:
@@ -110,7 +117,7 @@ class _View:
         return state['id'] if state else None
 
     def public(self, state: dict) -> dict:
-        shown = {key: value for key, value in state.items() if key not in ('uid', 'appended')}
+        shown = {key: value for key, value in state.items() if key not in ('uid', 'appended', '_landing_at')}
         shown['description'] = '\n\n'.join(part for part in [state['description'], *state['appended']] if part)
         shown['feature'] = self.id(state['feature'])
         shown['feature_title'] = self.by_uid[state['feature']]['title'] if shown['feature'] else None
@@ -120,6 +127,9 @@ class _View:
         children = self.tasks_of.get(state['uid'], [])
         feature = state['uid'] in self.features
         shown['kind'] = 'feature' if feature else 'task'
+        mark = shown.pop('ready_to_go', None)
+        if mark and not feature:
+            shown['ready_at'] = mark['at']
         # Whether the person lets the Dispatcher work it, on a Feature only (ADR 0258).
         shown.pop('dispatch', None)
         if feature:
@@ -134,6 +144,8 @@ class _View:
         holder = state.get('holder')
         shown['stalling'], shown['stale'] = stalling, stale
         shown['holder'] = None if stale or not holder else {**_short(holder), 'progress_at': holder['progress_at']}
+        if shown['holder'] and holder.get('landing'):
+            shown['holder']['landing'] = True
         if stale:
             shown['previous_holder'] = _short(holder)
         shown.pop('lost_claims', None)

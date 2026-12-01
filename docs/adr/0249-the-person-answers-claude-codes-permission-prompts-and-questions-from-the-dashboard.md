@@ -3,8 +3,11 @@ title: ADR 0249 — The person answers Claude Code's permission prompts and ques
 description: A PermissionRequest hook records each prompt Claude Code shows and waits beside its terminal dialog for an answer file the dashboard writes; the first answer, in the terminal or the dashboard, settles it, and Dispatched or print-mode sessions keep their behaviour.
 ---
 
-- Status: Proposed
+- Status: Amended
 - Date: 2026-11-29
+- Amended by:
+  - [ADR 0277](0277-the-dashboard-denies-a-cursor-cli-call-before-cursor-asks-in-its-terminal.md) — Cursor CLI's shell and MCP calls use this store and these controls, Deny only, for a 10 s wait before Cursor's own prompt
+  - [ADR 0281](0281-a-hosted-sessions-requests-and-questions-wait-in-the-prompt-store-with-cursors-own-choices.md) — hosted Cursor sessions' requests and questions are records the dashboard server holds, without expiry, with Cursor's own choices; a later answer is told the first won after the record is gone
 - Related: [ADR 0246](0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md) (Live's rules for a session that needs the person's answer: for a Claude Code prompt the hook recorded, this record makes the state exact and answers it on the dashboard instead of pointing to the terminal), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (the Needs-you list, whose rows now answer), [ADR 0244](0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md) (the conversation panel), [ADR 0236](0236-cursor-gets-imprints-hooks-wherever-it-runs-and-one-hook-answers-each-event.md) (Cursor runs Claude Code's hooks too), [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (Dispatched runs and their permission checks)
 
 ## Context

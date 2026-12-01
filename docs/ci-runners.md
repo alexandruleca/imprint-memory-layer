@@ -73,7 +73,7 @@ macOS jobs run in throwaway Tart VMs that a LaunchAgent starts one per job; see
 
 ## Known gaps
 
-- Emulated arm64 jobs are several times slower than native ones, so they get 90 minutes instead of 60.
+- The native test jobs run the whole suite and get 90 minutes; the emulated arm64 one is several times slower and gets 150.
 - Every other job and step gets 60 minutes. The runners share one host, and while it is busy, for example installing a Windows VM, jobs take several times longer than on hosted runners; the limits catch hangs, not slow runs.
 - The runner images are not GitHub's hosted images. A job that relies on a preinstalled tool needs a setup step or the tool added to the image. Chromium's system libraries, for example, come from `npx playwright install --with-deps`.
 - The trusted runners use the host's Docker through its socket, so a path inside the job's workspace does not exist for `docker run -v`. Copy files in and out with `docker cp`, as the Linux voice-engine build does.

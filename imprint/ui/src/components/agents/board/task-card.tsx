@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRightLeft, Copy, CornerDownRight, Link2, MessageSquare, MoreHorizontal } from "lucide-react";
+import { ArrowRightLeft, Copy, CornerDownRight, Link2, MessageSquare, MoreHorizontal, SquareTerminal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { StatusDot } from "../status";
 import { STATUS_LABELS, ago, trouble, who } from "./format";
 import { clientName } from "../format";
+import { canWorkInCursor, workOnInCursor } from "../hosted";
 import { CopyId, copyTask } from "./links";
 import { ProgressBar } from "./progress";
 
@@ -29,7 +30,7 @@ const TONE: Record<string, string> = {
 /** One Task on the Board: what it is, who holds it, and what holds it up.
  * The title opens the Task, and so does a click anywhere else on the card
  * (its overlay); the id copies itself, the Feature line opens the Feature,
- * and the menu moves the Task without dragging. */
+ * and the menu moves the Task without dragging or starts a Cursor session on it. */
 export function TaskCard({ task, now, simple, dragging, showProject = true, showFeature = true, onOpen, onOpenTask, onMove, onDragStart, onDragEnd, onDragOver, onDrop }: {
   task: BoardTask; now: Date; simple: boolean; dragging: boolean;
   /** Off when every Task on the Board has one project, or the column groups by project. */
@@ -58,6 +59,13 @@ export function TaskCard({ task, now, simple, dragging, showProject = true, show
         className="mt-1 block w-full text-left text-sm leading-snug font-medium break-words outline-none after:absolute after:inset-0 after:rounded-lg focus-visible:after:ring-3 focus-visible:after:ring-ring/50">
         {task.title}
       </button>
+      {task.ready_at !== undefined && (
+        <div className="mt-1 text-xs text-muted-foreground">
+          Ready to go · Moves to Ready <time dateTime={new Date(task.ready_at * 1000).toISOString()}>
+            {new Date(task.ready_at * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+          </time>
+        </div>
+      )}
       {showFeature && task.feature && task.feature_title && (
         <button type="button" onClick={() => onOpenTask(task.feature!)} title={`Open the Feature ${task.feature}`}
           className="relative z-10 mt-1 flex max-w-full items-center gap-1 rounded text-left text-xs text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring/50">
@@ -125,6 +133,13 @@ export function TaskCard({ task, now, simple, dragging, showProject = true, show
               <DropdownMenuItem onClick={() => onOpenTask(task.feature!)}><CornerDownRight aria-hidden /> Open its Feature</DropdownMenuItem>
             )}
           </DropdownMenuGroup>
+          {/* A Cursor session Imprint hosts, started with this Task as its first message (ADR 0297). */}
+          {canWorkInCursor(task) && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => workOnInCursor(task)}><SquareTerminal aria-hidden /> Work on this in Cursor</DropdownMenuItem>
+            </>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuLabel className="flex items-center gap-1.5"><ArrowRightLeft className="size-3.5" aria-hidden /> Move to</DropdownMenuLabel>

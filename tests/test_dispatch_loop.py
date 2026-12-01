@@ -8,11 +8,11 @@ import subprocess
 import sys
 import time
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from imprint import cli_tasks, processes, tasks
-from imprint.dispatch import dispatched, loop, store
+from imprint.dispatch import dispatched, loop, setup, store
 
 from test_dispatch_run import DispatchCase
 
@@ -113,6 +113,39 @@ class SwitchTests(LoopCase):
         self.assertEqual(run['task'], self.task)
         self.assertIn('imprint workspace map nowhere', self.dispatcher.skipped['nowhere'])
         self.settle()
+
+    def test_pass_over_is_logged_once_until_the_reason_changes_or_the_task_starts(self):
+        store.switch('default', True)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            with patch.object(dispatched, 'start', side_effect=ValueError('waiting for the first Blocker')) as start:
+                for _ in range(3):
+                    self.assertIsNone(self.dispatcher.dispatch())
+                self.assertEqual(start.call_count, 3)
+                self.assertEqual(err.getvalue().splitlines(), [
+                    f'[imprint] dispatcher passed over {self.task}: waiting for the first Blocker',
+                ])
+                start.side_effect = ValueError('waiting for the second Blocker')
+                self.assertIsNone(self.dispatcher.dispatch())
+                self.assertIsNone(self.dispatcher.dispatch())
+            self.assertEqual(err.getvalue().splitlines()[1:], [
+                f'[imprint] dispatcher passed over {self.task}: waiting for the second Blocker',
+            ])
+            run = self.dispatcher.dispatch()
+        self.assertEqual(run['task'], self.task)
+        self.assertEqual(err.getvalue().splitlines()[-1], f'[imprint] dispatcher started {self.task}')
+        self.settle()
+
+    def test_pass_over_is_logged_again_after_the_task_leaves_the_candidates(self):
+        store.switch('default', True)
+        err = io.StringIO()
+        with redirect_stderr(err), patch.object(dispatched, 'start', side_effect=ValueError('waiting')):
+            self.assertIsNone(self.dispatcher.dispatch())
+            tasks.move(self.task, 'backlog')
+            self.assertIsNone(self.dispatcher.dispatch())
+            tasks.move(self.task, 'ready')
+            self.assertIsNone(self.dispatcher.dispatch())
+        self.assertEqual(err.getvalue().splitlines(), [f'[imprint] dispatcher passed over {self.task}: waiting'] * 2)
 
     def test_concurrency_zero_starts_none(self):
         store.switch('default', True)
@@ -338,6 +371,11 @@ class GoneTaskTests(LoopCase):
         _dead_run('elsewhere', self.task, workspace='gone')
         tasks.delete(self.task, actor=tasks.USER)
         fresh = loop.Dispatcher(interval=0, poll=0.05)
+        # Its first pass starts the project setup thread, which no stop waits for: it
+        # would open the next test's store as that test begins, or hold this one's open.
+        quiet = patch.object(setup, 'start')
+        quiet.start()
+        self.addCleanup(quiet.stop)
         with patch.object(loop.clients, 'detected'):  # its background check would outlive the test
             fresh.start()
             self.addCleanup(fresh.stop)

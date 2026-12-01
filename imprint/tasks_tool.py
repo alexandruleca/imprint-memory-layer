@@ -450,8 +450,13 @@ def line(state: dict) -> str:
         text += f" [stale: {tasks.label(state['previous_holder'])} stopped]"
     if state.get('blocked'):
         text += ' [blocked]'
+    if state.get('ready_at') is not None:
+        text += f" [ready to go: moves to Ready at {_when(state['ready_at'])}]"
     if state.get('open_blockers'):
         text += f" [waits on {', '.join(state['open_blockers'])}]"
+    landing = state.get('landing')
+    if landing and state.get('status') == 'done':
+        text += f" [{landing.get('label') or ('landed' if landing.get('landed') else 'not landed')}]"
     return text
 
 
@@ -489,6 +494,8 @@ def generation_text(generation: int) -> str:
 def detail(state: dict) -> str:
     lines = [f"{state['id']} · {state['title']}",
              f"Status: {STATUS_LABELS[state['status']]} · Priority: {state['priority']} · Project: {state['project']}"]
+    if state.get('ready_at') is not None:
+        lines.append(f"Ready to go: moves to Ready at {_when(state['ready_at'])}")
     if state.get('feature'):
         lines.append(f"Feature: {state['feature']} {state.get('feature_title') or ''}".rstrip())
     if state.get('kind') == 'feature':
@@ -505,6 +512,11 @@ def detail(state: dict) -> str:
                                                 for b in state['blockers']))
     if state.get('blocking'):
         lines.append('Blocks: ' + ', '.join(state['blocking']))
+    landing = state.get('landing')
+    if landing and state.get('status') == 'done':
+        lines.append(f"Landing: {landing.get('label') or ('landed' if landing.get('landed') else 'not landed')}")
+        if landing.get('action') and not landing.get('landed'):
+            lines.append(f"Next: {landing['action']}")
     asked = tasks.pending_question(state)
     if asked:
         lines.extend(question_lines(asked))
@@ -559,6 +571,9 @@ def board_text(board: dict, project: str | None = None) -> str:
     if not total and not board.get('features'):
         return (f"No tasks yet on workspace {board['workspace']}'s Board{scope}. "
                 'Create one with task_edit(action="create", title="...").')
+    from . import landing
+    for column in board['columns'].values():
+        landing.attach(column, board.get('workspace'))
     lines = [f"Board of workspace {board['workspace']}{scope}: {total} tasks"]
     for status, column in board['columns'].items():
         lines.append(f'{STATUS_LABELS[status]} ({len(column)})')
@@ -718,11 +733,17 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
     if action == 'board':
         return board_text(tasks.board(workspace=workspace, **found), found.get('project'))
     if action == 'list':
-        return list_text(tasks.listing(archived=archived, workspace=workspace, **found))
+        states = tasks.listing(archived=archived, workspace=workspace, **found)
+        from . import landing
+        landing.attach(states, workspace)
+        return list_text(states)
     if not task:
         raise ValueError(f'Name the task: task="T-…"')
     if action == 'get':
-        return detail({**tasks.get(task, workspace=workspace), 'generation': tasks.generation(task, workspace=workspace)})
+        state = {**tasks.get(task, workspace=workspace), 'generation': tasks.generation(task, workspace=workspace)}
+        from . import landing
+        landing.attach([state], workspace)
+        return detail(state)
     if action == 'history':
         return history_text(tasks.history(task, workspace=workspace))
     if action == 'handoff':
@@ -783,7 +804,16 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
         return told + detail(state)
     if action == 'checkpoint':
         state = tasks.checkpoint(task, text, branch=branch or None, commit=commit or None, files=files or (),
-                                 next_step=next_step or None, **where)
+                                 next_step=next_step or None, check_git=True, **where)
+        if (state.get('holder') or {}).get('landing'):
+            return 'Recorded landing checkpoint.\n' + detail(state)
+        checkpoint = state['last_checkpoint']
+        warnings = []
+        if checkpoint.get('pushed') is False:
+            warnings.append(f"Warning: not pushed. Push {checkpoint['branch']} so others and Deploy can see it.")
+        if stacked_on := checkpoint.get('stacked_on'):
+            warnings.append(f"Warning: stacked on {', '.join(stacked_on)}. Land that work in the base first.")
+        return '\n'.join([*warnings, detail(state)])
     elif action == 'release':
         state = tasks.release(task, status=tasks.status_ref(status) if status else None, **where)
     elif action == 'edit':

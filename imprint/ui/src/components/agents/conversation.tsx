@@ -20,7 +20,7 @@ import { PromptAnswer } from "./prompt-answer";
 /** How often an open panel asks for what was written since. */
 const POLL_MS = 2500;
 
-type Row =
+export type Row =
   | { type: "entry"; at: number; entry: ConversationEntry; result?: ConversationEntry }
   | { type: "message"; at: number; message: AgentMessage };
 
@@ -29,7 +29,7 @@ type Row =
  * entry without a time (most of Cursor's, ADR 0276) takes the one before it,
  * and no entry sorts before an earlier one: Cursor's prompt times are only
  * to the minute. */
-function rows(entries: ConversationEntry[], messages: AgentMessage[]): Row[] {
+export function rows(entries: ConversationEntry[], messages: AgentMessage[]): Row[] {
   const results = new Map(entries.filter((e) => e.kind === "result" && e.call).map((e) => [e.call!, e]));
   const shown: Row[] = [];
   let last = 0;
@@ -153,10 +153,30 @@ function When({ at, now }: { at: number | null; now: Date }) {
   return at ? <Timestamp seconds={at} now={now} className="text-[11px] text-muted-foreground" /> : null;
 }
 
-function EntryRow({ entry, result, client, now }: { entry: ConversationEntry; result?: ConversationEntry; client: string; now: Date }) {
+export function EntryRow({ entry, result, client, now }: { entry: ConversationEntry; result?: ConversationEntry; client: string; now: Date }) {
+  if (entry.kind === "permission") {
+    // The person's answer to a hosted session's permission request (ADR 0278).
+    return (
+      <p className={cn("flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground",
+        entry.decision === "rejected" && "text-amber-700 dark:text-amber-300")}>
+        <span className="shrink-0">{entry.text}</span>
+        {entry.detail && <span className="min-w-0 truncate font-mono">{entry.detail}</span>}
+        <span className="ml-auto shrink-0"><When at={entry.at} now={now} /></span>
+      </p>
+    );
+  }
+  if (entry.kind === "notice") {
+    return (
+      <p role={entry.error ? "alert" : undefined} className={cn("flex items-start gap-1.5 rounded-lg bg-muted/60 px-2.5 py-1.5 text-xs",
+        entry.error && "bg-destructive/10 text-destructive")}>
+        {entry.error && <CircleAlert className="mt-0.5 size-3 shrink-0" aria-hidden />}
+        <span className="min-w-0 break-words whitespace-pre-wrap">{entry.text}</span>
+      </p>
+    );
+  }
   if (entry.kind === "turn") {
-    // The end of a Cursor turn, between one prompt's work and the next (ADR 0276).
-    const said = entry.error ? `Turn ended: ${entry.status}` : "Turn ended";
+    // The end of a turn, between one prompt's work and the next (ADRs 0276, 0278).
+    const said = entry.status === "cancelled" ? "Turn stopped" : entry.error ? `Turn ended: ${entry.status}` : "Turn ended";
     return (
       <div role="separator" aria-label={said}
         className={cn("flex items-center gap-2 text-[11px] text-muted-foreground", entry.error && "text-destructive")}>
@@ -179,7 +199,10 @@ function EntryRow({ entry, result, client, now }: { entry: ConversationEntry; re
   if (entry.kind === "reply") {
     return (
       <article className="mr-6 grid gap-1 sm:mr-16" aria-label="Reply">
-        <p className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground"><Bot className="size-3" aria-hidden /> Reply <When at={entry.at} now={now} /></p>
+        <p className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+          <Bot className="size-3" aria-hidden /> Reply <When at={entry.at} now={now} />
+          {entry.open && <span className="animate-pulse text-emerald-700 dark:text-emerald-300">writing</span>}
+        </p>
         <Markdown text={entry.text ?? ""} className="text-sm break-words" />
       </article>
     );

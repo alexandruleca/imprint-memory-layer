@@ -202,6 +202,148 @@ test('Live says when nothing runs and fits a phone in the dark', async ({ page }
   await expect(page.getByText('No agents are running on this device.')).toBeVisible();
 });
 
+// Linked devices (ADR 0251, T-gcx0k): an online device's agents under its name, with the same cards and rows;
+// an offline or not yet reported one keeps the Board-derived line, which the server already left out of what it shows.
+const remoteTask = { id: 'T-cccc3', title: 'Upload retries', status: 'in_progress', role: 'working', stalling: false,
+  next: 'Retry on 503', checkpoint_at: now - 300 };
+
+function remoteAgents() {
+  return [
+    agent({ id: 'r1', name: 'anvil', client: 'codex', model: 'gpt-6.2-sol', directory: '/home/hunter/code/shop', task: remoteTask,
+      dispatched: { run: 'run7', role: 'work' } }),
+    agent({ id: 'r2', name: 'tinker', directory: '/home/hunter/code/shop', state: 'needs_answer', prompts: [permission],
+      question: 'Bash: Run the tests', since: now - 20, tokens: null,
+      activity: { kind: 'testing', label: 'Asks your permission', detail: '', since: now - 20, long: false, rule: 'permission',
+        question: 'Bash: Run the tests', options: [], hint: 'Answer it here or in its terminal', prompt: permission } }),
+  ];
+}
+
+function device(over: Record<string, unknown> = {}) {
+  return { fingerprint: 'bbbbbbbb', name: 'bedrock', online: true, since: now - 3600, seen_at: now - 1, report_at: now - 2,
+    agents: remoteAgents(), counts: { needs_answer: 1, waiting: 0, working: 1, idle: 0 }, truncated: 0, error: null, ...over };
+}
+
+function linked(devices = [device(), device({ fingerprint: 'cccccccc', name: 'anvil-box', report_at: null, agents: [] }),
+  device({ fingerprint: 'dddddddd', name: 'attic', online: false, report_at: null, agents: [], seen_at: now - 900, error: 'The link closed' })]) {
+  // The holder of T-cccc3 shows as bedrock's agent, so the server listed only anvil-box's, still to report.
+  const others = [{ name: 'quill', client: 'codex', device: 'cccccccc', task: 'T-dddd4', title: 'Dark mode', project: 'site',
+    status: 'in_progress', next: null, progress_at: now - 600, stalling: false }];
+  return { ...report(agents(), others), devices };
+}
+
+test("Live shows a linked device's agents under its name, counted and filtered with this device's (ADR 0251)", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockLive(page, linked());
+  await page.goto('/agents/#live');
+  const strip = page.getByRole('group', { name: 'Agents right now' });
+  await expect(strip).toContainText('1 need your answer');
+  await expect(strip).toContainText('2 working');
+  await expect(strip).toContainText('1 waiting for you');
+  await expect(strip).toContainText('3 on other devices');  // bedrock's two agents and anvil-box's holder
+  const bedrock = page.getByRole('region', { name: 'On bedrock, 2 agents' });
+  await expect(bedrock.getByRole('heading', { name: /On bedrock/ })).toBeVisible();
+  const shop = bedrock.getByRole('region', { name: 'shop on bedrock, 2 agents' });
+  await expect(shop.locator('li[data-agent]').first()).toHaveAttribute('data-agent', 'r2');  // needs your answer first
+  await expect(shop.locator('li[data-agent="r1"]')).toContainText('Working on');
+  await expect(shop.locator('li[data-agent="r1"]')).toContainText('Upload retries');
+  await expect(page.getByRole('region', { name: 'shop, 2 agents' }).locator('li[data-agent]')).toHaveCount(2);  // this device's own
+  // Not reported yet and offline: no section, the Board-derived line, under the device's name.
+  await expect(page.getByRole('region', { name: /^On anvil-box/ })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: /^On attic/ })).toHaveCount(0);
+  const others = page.getByRole('region', { name: 'On other devices' });
+  await expect(others).toContainText('Dark mode');
+  await expect(others).toContainText('Codex · anvil-box');
+  await expect(others.getByRole('list', { name: 'Linked devices offline' })).toContainText('attic is offline (last heard 15 min ago)');
+
+  await strip.getByRole('button', { name: '1 need your answer' }).click();
+  await expect(page.locator('li[data-agent]')).toHaveCount(1);
+  await expect(page.getByRole('region', { name: 'On bedrock, 1 agent' }).locator('li[data-agent="r2"]')).toBeVisible();
+  await expect(others).toHaveCount(0);
+  await strip.getByRole('button', { name: '2 working' }).click();
+  await expect(page.locator('li[data-agent]')).toHaveCount(2);
+  await expect(page.locator('li[data-agent="w1"]')).toBeVisible();
+  await expect(page.locator('li[data-agent="r1"]')).toBeVisible();
+  await strip.getByRole('button', { name: '3 on other devices' }).click();
+  await expect(page.locator('li[data-agent]')).toHaveCount(2);  // bedrock's, not this device's
+  await expect(bedrock.locator('li[data-agent]')).toHaveCount(2);
+  await expect(others).toContainText('Dark mode');
+  await strip.getByRole('button', { name: 'Show every agent' }).click();
+
+  // List: the same rows as this device's, under the device.
+  await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: 'List' }).click();
+  const row = bedrock.locator('li[data-agent="r1"]');
+  await expect(row).toContainText('Testing');
+  await expect(row).toContainText('T-cccc3');
+  await expect(row.getByRole('button', { name: 'Message' })).toBeDisabled();
+  await expect(row.getByRole('button', { name: 'Stop' })).toBeDisabled();
+  await expect(bedrock.locator('li[data-agent="r2"]')).toContainText('Answer it on bedrock.');
+  await expect(page.getByText('linked devices send what they share over their end-to-end encrypted link')).toBeVisible();
+});
+
+test("a linked device's agent is not messaged, stopped or answered from here, says why, and opens its Task", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const asked = await mockLive(page, linked());
+  const answered = await mockAnswers(page);
+  await page.goto('/agents/#live');
+  const working = page.locator('li[data-agent="r1"]');
+  for (const [name, why] of [['Message', 'message it there'], ['Conversation', 'its conversation shows there'], ['Stop', 'stop it there']]) {
+    const button = working.getByRole('button', { name, exact: true });
+    await expect(button).toBeDisabled();
+    await button.hover();
+    await expect(page.getByText(`Runs on bedrock: ${why}`)).toBeVisible();
+    await button.click({ force: true });
+  }
+  await expect(working.getByLabel('Message to anvil')).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);  // no conversation panel
+  // Its prompt shows what it asks and where to answer, with no way to answer here.
+  const asking = page.locator('li[data-agent="r2"]');
+  await expect(asking).toContainText('Bash: Run the tests');
+  await expect(asking.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
+  await expect(asking.getByRole('button', { name: 'Deny' })).toHaveCount(0);
+  const answer = asking.getByRole('button', { name: 'Answer' });
+  await expect(answer).toBeDisabled();
+  await answer.hover();
+  await expect(page.getByText('Runs on bedrock: answer it there')).toBeVisible();
+  await expect(asking.getByRole('button', { name: 'More for tinker' })).toHaveCount(0);  // no Task, and no History here
+  // Its Task opens, since the Board syncs; History is this device's only.
+  await working.getByRole('button', { name: 'More for anvil' }).click();
+  await expect(page.getByRole('menuitem', { name: 'History' })).toHaveCount(0);
+  await page.getByRole('menuitem', { name: 'Open Task' }).click();
+  await expect(page).toHaveURL(/\?task=T-cccc3#board$/);
+  expect(asked.filter(a => a.method === 'POST')).toEqual([]);
+  expect(answered).toEqual([]);
+});
+
+test("a linked device's agents fit a phone, and one that goes offline leaves for the Board's line", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await base(page, { mode: 'simple', tutorials: false });
+  let data = linked();
+  await mockLive(page, data);
+  await page.unroute('**/api/agents/live');  // what each poll reads, changed below
+  await page.route('**/api/agents/live', route => route.fulfill({ json: data }));
+  await page.goto('/agents/#live');
+  const bedrock = page.getByRole('region', { name: 'On bedrock, 2 agents' });
+  await expect(bedrock.locator('li[data-agent="r1"]')).toBeVisible();
+  await expect(bedrock.locator('li[data-agent="r1"]').getByRole('button', { name: 'Message' })).toBeDisabled();
+  for (const layout of ['Cards', 'List']) {
+    await page.getByRole('group', { name: 'Show agents as' }).getByRole('button', { name: layout }).click();
+    await expect(bedrock.locator('li[data-agent="r2"]')).toContainText('Answer it on bedrock.');
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(overflow, layout).toBeLessThanOrEqual(1);
+  }
+  // bedrock goes offline: its section leaves within a poll, and its holder is back on the Board-derived line.
+  const holder = { name: 'anvil', client: 'codex', device: 'bbbbbbbb', task: 'T-cccc3', title: 'Upload retries', project: 'shop',
+    status: 'in_progress', next: 'Retry on 503', progress_at: now - 300, stalling: false };
+  data = { ...linked([device({ online: false, report_at: null, agents: [] })]), others: [holder] };
+  await expect(bedrock).toHaveCount(0);
+  const others = page.getByRole('region', { name: 'On other devices' });
+  await expect(others).toContainText('Upload retries');
+  await expect(others).toContainText('Codex · bedrock');
+  await expect(others).toContainText('bedrock is offline');
+  await expect(page.locator('li[data-agent="r1"]')).toHaveCount(0);
+});
+
 test("a card shows the person's last messages and how far each got (ADR 0245)", async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   const list: { state: unknown; [key: string]: unknown }[] = agents();
@@ -418,6 +560,34 @@ test('Live answers a permission prompt and a question on the card', async ({ pag
   await answer.click();
   await expect(choosing.getByTestId('prompt-answered')).toBeVisible();
   expect(answered[1]).toEqual({ id: question.id, body: { decision: 'answer', answers: [{ options: [1] }, { options: [0, 1], text: 'Lint' }] } });
+});
+
+// A Cursor CLI call about to be asked in its terminal: Deny here, Allow there (ADR 0277).
+const cursorCall = { id: 'cccc000011112222', tool: 'Shell', kind: 'permission', description: null, preview: 'touch notes.txt',
+  questions: [], suggestions: [], created_at: now - 2, expires_at: now + 8, client: 'cursor', terminal_allow: true };
+
+test('a Cursor CLI call on the card is denied here or sent to its terminal, never allowed here', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const cursorAgent = (id: string, call: typeof cursorCall) => agent({
+    id, name: id, client: 'cursor', state: 'needs_answer', prompts: [call],
+    activity: { kind: 'running', label: 'Asks your permission', detail: '', since: call.created_at, long: false, rule: 'permission',
+      question: 'Shell: touch notes.txt', options: [], hint: 'Deny it here, or allow it in its terminal', prompt: call } });
+  await mockLive(page, report([cursorAgent('c1', cursorCall), cursorAgent('c2', { ...cursorCall, id: 'dddd000011112222' })]));
+  const answered = await mockAnswers(page);
+  await page.goto('/agents/#live');
+  const asking = page.locator('li[data-agent="c1"]');
+  await expect(asking).toContainText('touch notes.txt');
+  await expect(asking).toContainText('Allow it in its terminal');
+  await expect(asking.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(0);
+  await asking.getByRole('button', { name: 'Deny' }).click();
+  await asking.getByLabel('Why (optional)').fill('Not in this folder');
+  await asking.getByRole('button', { name: 'Deny' }).click();
+  await expect(asking.getByTestId('prompt-answered')).toContainText('waiting for Cursor');
+  expect(answered[0]).toEqual({ id: cursorCall.id, body: { decision: 'deny', message: 'Not in this folder' } });
+  const other = page.locator('li[data-agent="c2"]');
+  await other.getByRole('button', { name: 'Ask in the terminal now' }).click();
+  await expect(other.getByTestId('prompt-answered')).toBeVisible();
+  expect(answered[1]).toEqual({ id: 'dddd000011112222', body: { decision: 'terminal' } });
 });
 
 test('Allow always applies Claude Code\'s suggestion, and a failed answer says why', async ({ page }) => {
