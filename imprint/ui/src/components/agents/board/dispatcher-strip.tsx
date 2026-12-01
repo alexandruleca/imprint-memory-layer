@@ -165,6 +165,21 @@ function StatusPill({ data, roles }: { data: DispatchStatus; roles: DispatchRole
   );
 }
 
+/** What Stop and its toast name: the Task id, or the symptom title when the run has none. */
+function runSubject(run: DispatchRun): string {
+  return run.task || run.title;
+}
+
+/** A run's Task link, omitted for a device mending that has no Task (ADR 0299 / Mend). */
+function RunTask({ run, onOpen }: { run: DispatchRun; onOpen: (task: string) => void }) {
+  if (!run.task) return null;
+  return (
+    <Button variant="link" size="sm" className="h-auto shrink-0 px-0 font-mono text-xs" onClick={() => onOpen(run.task)}>
+      {run.task}
+    </Button>
+  );
+}
+
 /** What the Dispatcher would take next, in a sentence, or why it takes nothing. */
 function NextLine({ data, roles, onOpen }: { data: DispatchStatus; roles: DispatchRole[]; onOpen: (task: string) => void }) {
   if (roles.length === 0) return <>Off. Switch on a role to let this device take the Board&apos;s tasks while nobody works on them.</>;
@@ -358,7 +373,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     try {
       await stopDispatched(run.id);
       void status.refresh();
-      toast.success(`Stopped the session on ${run.task}`);
+      toast.success(`Stopped the session on ${runSubject(run)}`);
     } catch (e) {
       toast.error("Not stopped", { description: e instanceof Error ? e.message : String(e) });
     }
@@ -416,12 +431,13 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
               <Pulse />
               <span className="min-w-0 truncate">
                 <span className="text-muted-foreground">{ROLES.find((r) => r.role === first.role)?.verb ?? capital(first.role)} </span>
-                <Button variant="link" size="sm" className="h-auto px-0 font-mono text-xs" onClick={() => onOpen(first.task)}>{first.task}</Button>{" "}
+                <RunTask run={first} onOpen={onOpen} />
+                {first.task ? " " : null}
                 <span className="font-medium">{first.title}</span>
                 <span className="text-muted-foreground"> · {clientLabel(data, first.client)} · <Timestamp seconds={first.started_at} now={now} /></span>
               </span>
               {data.running.length > 1 && <Badge variant="secondary" className="shrink-0">+{data.running.length - 1}</Badge>}
-              <Button variant="ghost" size="icon-xs" className="shrink-0" onClick={() => void stop(first)} aria-label={`Stop the session on ${first.task}`} title="Stop">
+              <Button variant="ghost" size="icon-xs" className="shrink-0" onClick={() => void stop(first)} aria-label={`Stop the session on ${runSubject(first)}`} title="Stop">
                 <Square aria-hidden />
               </Button>
             </> : (
@@ -508,14 +524,14 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                   <Pulse />
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-2">
-                      <Button variant="link" size="sm" className="h-auto shrink-0 px-0 font-mono text-xs" onClick={() => onOpen(run.task)}>{run.task}</Button>
+                      <RunTask run={run} onOpen={onOpen} />
                       <span className="truncate font-medium" title={run.title}>{run.title}</span>
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {capital(run.role)} with {clientLabel(data, run.client)} · started <Timestamp seconds={run.started_at} now={now} />
                     </div>
                   </div>
-                  <Button variant="outline" size="xs" onClick={() => void stop(run)} aria-label={`Stop the session on ${run.task}`}>
+                  <Button variant="outline" size="xs" onClick={() => void stop(run)} aria-label={`Stop the session on ${runSubject(run)}`}>
                     <Square aria-hidden /> Stop
                   </Button>
                 </div>
@@ -626,7 +642,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                       const outcome = OUTCOMES[run.outcome ?? ""] ?? { label: run.outcome ?? "ended", tone: "" };
                       return (
                         <li key={run.id} className="flex flex-wrap items-center gap-x-2">
-                          <Button variant="link" size="sm" className="h-auto px-0 font-mono text-xs" onClick={() => onOpen(run.task)}>{run.task}</Button>
+                          <RunTask run={run} onOpen={onOpen} />
                           <span className="min-w-0 flex-1 truncate" title={run.title}>{run.title}</span>
                           <Badge variant="outline" className="font-normal">{run.role === "land" ? "land" : clientLabel(data, run.client)}</Badge>
                           <span className={cn("font-medium", outcome.tone)} title={run.detail ?? undefined}>{outcome.label}</span>
