@@ -324,7 +324,7 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
         return _answer(landed=False, reason=NO_FOLDER, since=since)
 
     work = guards.work_commit(path, commit, branch, remote=remote, fetch=False)
-    if not work:
+    if not work and not state.get('landing_commit'):
         # Missing tip: treat as not pushed when a branch was named, else no folder/remote.
         if branch or commit:
             return _answer(landed=False, reason=NOT_PUSHED, since=since,
@@ -343,7 +343,8 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
         code, out, _ = git.result(path, 'remote', 'get-url', remote)
         url = out.strip() if code == 0 else ''
 
-    if guards.landed(path, state, work, tip, branch=branch, remote_url=url or None):
+    if guards.recorded_landing(path, state, commit, tip) or (
+            work and guards.landed(path, state, work, tip, branch=branch, remote_url=url or None)):
         return _answer(landed=True, since=since)
 
     note = _refusal_note(state)
@@ -352,7 +353,7 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
         return _pull_request_answer(note, since)
 
     # Not landed: exactly one reason, most blocking first.
-    if _not_pushed(path, work, branch, last):
+    if not work or _not_pushed(path, work, branch, last):
         return _answer(landed=False, reason=NOT_PUSHED, since=since)
 
     stacked_on = _stacked(state, workspace, last)

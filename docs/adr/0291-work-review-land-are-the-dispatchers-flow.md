@@ -3,13 +3,14 @@ title: ADR 0291 — Work, Review and Land are the Dispatcher's flow
 description: Land owns reviewed work through landing and Review judges hand-backs from the review-round limit.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-30
 - Supersedes: [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) — the role list only
 - Amends:
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — Land owns the merge and push pass
   - [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — Land also takes approved pull requests
   - [ADR 0271](0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md) — Review owns the read-only judgment
+- Amended by: [ADR 0292](0292-land-prepares-stacked-and-conflicting-work-in-a-dispatched-session.md) — Dispatched landing sessions
 - Related: [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md), [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md), [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md), [the Board](../tasks.md)
 
 ## Context

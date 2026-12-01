@@ -199,9 +199,11 @@ def after_failure(run: dict) -> None:
     if 'user' in state['assignees']:
         return
     tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'])
+    advice = ('Unassign yourself to let Land try again.' if run.get('role') == store.LANDING_ROLE else
+              'Mark it ready for pickup, or unassign yourself, to let agents take it again.')
     tasks.comment(run['task'], f'Dispatched sessions failed on this Task {failed} times, so the Dispatcher leaves it '
-                  'to you: their comments above say where each stopped. Mark it ready for pickup, or unassign '
-                  'yourself, to let agents take it again.', to=['user'], actor=SYSTEM, workspace=run['workspace'])
+                  f'to you: their comments above say where each stopped. {advice}',
+                  to=['user'], actor=SYSTEM, workspace=run['workspace'])
 
 
 def switch_off_after_failures(run: dict) -> bool:
@@ -363,7 +365,8 @@ def _blocker_landed(path: str, blocker: str, commit: str, target: str, *,
     branch = (state.get('last_checkpoint') or {}).get('branch')
     work = work_commit(path, commit, branch, remote=remote, fetch=fetch) or commit
     for tip in dict.fromkeys(t for t in (target, project_target) if t):
-        if landing(path, state, work, tip, branch=branch, remote_url=None) is not None:
+        if recorded_landing(path, state, commit, tip) or landing(
+                path, state, work, tip, branch=branch, remote_url=None) is not None:
             return True
     return False
 
@@ -509,6 +512,22 @@ def _merge_evidence(path: str, task_id: str, base: str, *, branch: str | None,
     return None
 
 
+def recorded_landing(path: str, task: dict, reviewed: str | None, target: str) -> str | None:
+    """The recorded landing of this reviewed revision, when it is on this target.
+
+    The reviewed commit itself may be absent here after isolation and branch
+    removal. The system's landing note proves which revision it integrated.
+    """
+    from . import git
+    record = task.get('landing_commit') or {}
+    source, landed = record.get('reviewed'), record.get('commit')
+    if (reviewed and isinstance(source, str)
+            and (source == reviewed or (len(reviewed) >= 7 and source.startswith(reviewed)))
+            and isinstance(landed, str) and git.has_commit(path, landed) and git.is_ancestor(path, landed, target)):
+        return landed
+    return None
+
+
 def landing(path: str, task: str | dict, work: str, base: str, *,
             branch: str | None = None, created_at: float | None = None,
             remote_url: str | None = None) -> tuple[str, str] | None:
@@ -525,6 +544,8 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
     if not isinstance(task, str):
         branch = branch or (task.get('last_checkpoint') or {}).get('branch')
         created_at = created_at if created_at is not None else task.get('created_at')
+        if landed := recorded_landing(path, task, work, base):
+            return 'ancestor', landed
     if not work or not base:
         return None
     # Key by the tip OID, never a symbolic ref name: Deploy passes

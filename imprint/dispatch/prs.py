@@ -21,7 +21,7 @@ from . import git
 # remembered on the Task until it changes (deploy._settled_prs, ADR 0280).
 TTL = 300.0
 _FAILING = {'FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'}
-_FIELDS = 'number,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,statusCheckRollup,mergeCommit,body'
+_FIELDS = 'number,url,state,isDraft,isCrossRepository,reviewDecision,baseRefName,headRefName,headRefOid,statusCheckRollup,mergeCommit,body'
 _cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
 _unanswered: dict[tuple[str, str], float] = {}  # lookups gh could not answer, for pull_request alone
 

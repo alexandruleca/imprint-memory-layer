@@ -16,7 +16,8 @@ from .. import config
 
 # What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0291).
 ROLES = ('refine', 'work', 'review', 'land')
-LAND_ROLES = ('deploy', 'land')  # old run records are still counted as landings
+LAND_ROLES = ('deploy', 'land')  # Git-only operations, including the old role's records
+LANDING_ROLE = 'landing'  # a session started by Land
 LEGACY_ROLES = {'deploy', 'shepherd'}
 # The old single switch meant both of these (ADR 0220).
 SWITCH_ROLES = ('work', 'review')
@@ -27,7 +28,7 @@ COLUMNS = ('id', 'workspace', 'task', 'title', 'project', 'client', 'role', 'ses
 # Columns later Tasks of the Dispatcher added to a store that existed before them. ``pid_started``
 # and ``watcher_started`` identify the processes behind ``pid`` and ``watcher`` (processes.started),
 # so a pid the system gave to another process later is never taken for them. ``refs``: where a failed
-# deploy's branch and base stood, as JSON, so the Task waits until one of them moves (ADR 0274).
+# deploy's branch and base stood, or the landing session's plan and validated result, as JSON.
 _ADDED = {'watcher': 'INTEGER', 'stop_reason': 'TEXT', 'distro': 'TEXT', 'cleaned': 'REAL', 'pid_started': 'TEXT',
           'watcher_started': 'TEXT', 'refs': 'TEXT', 'handback': 'INTEGER'}
 
@@ -292,14 +293,17 @@ def unfinished() -> list[dict]:
 
 def uncleaned(known_workspaces: set[str]) -> list[dict]:
     """Ended runs awaiting cleanup, newest first. In existing workspaces
-    the latest run determines cleanup for the Task's shared worktree."""
+    the latest run determines cleanup for the Task's shared worktree. Landing
+    sessions each have an independent worktree."""
     with closing(_connect()) as conn:
         rows = conn.execute('SELECT * FROM runs WHERE ended_at IS NOT NULL AND cleaned IS NULL AND worktree IS NOT NULL '
                             'ORDER BY started_at DESC').fetchall()
     seen, found = set(), []
     for row in rows:
         key = (row['workspace'], row['task'])
-        if row['workspace'] not in known_workspaces or key not in seen:
+        if row['role'] == LANDING_ROLE:
+            found.append(dict(row))
+        elif row['workspace'] not in known_workspaces or key not in seen:
             seen.add(key)
             found.append(dict(row))
     return found
@@ -307,8 +311,8 @@ def uncleaned(known_workspaces: set[str]) -> list[dict]:
 
 def mark_cleaned(workspace: str, task: str) -> None:
     with closing(_connect()) as conn, conn:
-        conn.execute('UPDATE runs SET cleaned = ? WHERE workspace = ? AND task = ? AND cleaned IS NULL',
-                     (time.time(), workspace, task))
+        conn.execute('UPDATE runs SET cleaned = ? WHERE workspace = ? AND task = ? AND cleaned IS NULL AND role != ?',
+                     (time.time(), workspace, task, LANDING_ROLE))
 
 
 def recent(limit: int = 20) -> list[dict]:

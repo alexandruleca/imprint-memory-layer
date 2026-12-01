@@ -211,6 +211,9 @@ def move(task: str, status: str, *, position: float | None = None, actor: dict |
             if status != 'cancelled' and state['status'] != 'cancelled':
                 raise ValueError(_following(conn, uid))
             return
+        if actor['kind'] == 'agent' and (state['holder'] or {}).get('landing') \
+                and state['holder']['session'] == actor['session']:
+            raise PermissionError('A landing session hands its result to Land in a checkpoint')
         if status == 'ready' and not state['acceptance']:
             raise ValueError('A task moves to ready only with at least one acceptance criterion')
         if status == 'done' and actor['kind'] == 'agent':

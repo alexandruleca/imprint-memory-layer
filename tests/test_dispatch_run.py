@@ -79,6 +79,29 @@ FAKE_CLAUDE = textwrap.dedent('''\
         open(os.environ['FAKE_RECORD'] + '.took', 'w').write('1')
         time.sleep(600)
     tasks.claim(task, actor=me, token=token)
+    if '- Your role: landing.' in prompt and mode != 'ask':
+        import subprocess
+        files = subprocess.check_output(['git', 'diff', '--name-only', '--diff-filter=U'], text=True).splitlines()
+        if files:
+            for file in files:
+                with open(file, 'w') as stream:
+                    stream.write('resolved base and task\\n')
+            subprocess.run(['git', 'add', '--', *files], check=True)
+            cherry = subprocess.run(['git', 'rev-parse', '--verify', 'CHERRY_PICK_HEAD'],
+                                    capture_output=True, text=True)
+            if cherry.returncode:
+                subprocess.run(['git', 'commit', '--no-edit'], check=True)
+            else:
+                subprocess.run(['git', 'commit', '-m',
+                                'Resolve conflict\\n\\n(cherry picked from commit ' + cherry.stdout.strip() + ')'], check=True)
+            tasks.checkpoint(task, 'Resolved the integrated changes', files=files, actor=me)
+        if mode == 'landing-extra-commit':
+            subprocess.run(['git', 'commit', '--allow-empty', '-m', 'Out of scope'], check=True)
+        branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()
+        tip = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+        tasks.checkpoint(task, 'Checked the integrated tree', branch=branch, commit=tip,
+                         next_step='Ready for Land', actor=me)
+        sys.exit(0)
     if mode == 'ask':
         # Needs the person's decision: asks a Question with its recommendation and ends (ADR 0256).
         tasks.block(task, 'Which tax table applies?', options=['2025', '2026'], recommendation='2026',

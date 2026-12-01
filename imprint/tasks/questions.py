@@ -21,7 +21,7 @@ import time
 from .actors import SYSTEM, _actor
 from .changes import create
 from .comments import _poke
-from .store import _append, _project, _reading, _state, _states, _uid, _writing
+from .store import _append, _events, _project, _reading, _state, _states, _uid, _writing
 from .validation import QUESTION_CHARS, TITLE_CHARS, _redacted, _text, option_index
 from .view import _view
 
@@ -130,7 +130,11 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
             said += (f' (Imprint had assumed "{held["text"]}"' +
                      ('; change what was done on that assumption)' if acted else ')'))
         _append(conn, uid, 'comment', {'text': said, 'to': ['holder']}, actor)
-        open_work = acted and state['status'] not in ('done', 'cancelled')
+        landed = any(e['kind'] == 'comment' and e['actor'] == 'system'
+                     and (e['data'].get('dispatch') or {}).get('outcome') == 'deployed'
+                     and e['recorded_at'] >= asked['at'] for e in _events(conn, uid)) if asked.get('landing') else True
+        open_work = acted and (state['status'] not in ('done', 'cancelled')
+                               or (state['status'] == 'done' and not landed))
         back = open_work and state['status'] in ('in_progress', 'review') and bool(state['acceptance']) \
             and uid not in _view(conn).features
         holder = state['holder'] if open_work else None
@@ -151,7 +155,7 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
         reopened = bool(back or holder) and shown['status'] == 'ready'
     _poke(shown, ['holder'], workspace)
     follow_up = None
-    if acted and state['status'] == 'done':
+    if acted and state['status'] == 'done' and landed:
         title = _text(f'Change "{_short(held["text"])}" to "{_short(reply)}"'[:TITLE_CHARS], 'title', TITLE_CHARS)
         made = create(
             title, project=state['project'], status='ready', priority=state['priority'],
@@ -166,7 +170,8 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
     return {'task': shown, 'reopened': reopened, 'follow_up': follow_up}
 
 
-def due(workspace: str | None = None, *, hours: float | None = None, now: float | None = None) -> list[str]:
+def due(workspace: str | None = None, *, hours: float | None = None, now: float | None = None,
+        landing_only: bool = False) -> list[str]:
     """The Tasks whose ``decision`` Question waited longer than the wait,
     by id: read without the write lock, so a Dispatcher pass with nothing
     due writes nothing."""
@@ -178,15 +183,17 @@ def due(workspace: str | None = None, *, hours: float | None = None, now: float 
         states = _states(conn)
     found = []
     for state in states:
-        if state.get('deleted') or state.get('status') in ('done', 'cancelled'):
+        if state.get('deleted') or state.get('status') == 'cancelled':
             continue
         asked = pending(state)
-        if asked and asked.get('category') == ASSUMABLE and now - asked['at'] >= hours * 3600:
+        if (asked and (asked.get('landing') or (not landing_only and state['status'] != 'done'))
+                and asked.get('category') == ASSUMABLE and now - asked['at'] >= hours * 3600):
             found.append(state['id'])
     return found
 
 
-def assume_due(workspace: str | None = None, *, hours: float | None = None, now: float | None = None) -> list[str]:
+def assume_due(workspace: str | None = None, *, hours: float | None = None, now: float | None = None,
+               landing_only: bool = False) -> list[str]:
     """Answer every ``decision`` Question nobody answered within the wait by
     its recommendation, as Imprint: the Task is unblocked for the next
     session, which goes ahead and records the Assumption. Questions of other
@@ -194,12 +201,14 @@ def assume_due(workspace: str | None = None, *, hours: float | None = None, now:
     hours = wait_hours() if hours is None else float(hours)
     now = time.time() if now is None else now
     assumed, system = [], _actor(SYSTEM)
-    for task in due(workspace, hours=hours, now=now):
+    for task in due(workspace, hours=hours, now=now, landing_only=landing_only):
         with _writing(workspace) as conn:
             uid = _uid(conn, task)
             state = _state(conn, uid)
             asked = pending(state)
-            if not asked or asked.get('category') != ASSUMABLE or now - asked['at'] < hours * 3600:
+            if (not asked or (landing_only and not asked.get('landing')) or state['status'] == 'cancelled'
+                    or (state['status'] == 'done' and not asked.get('landing'))
+                    or asked.get('category') != ASSUMABLE or now - asked['at'] < hours * 3600):
                 continue  # answered, or asked again, since it was read
             choice = recommended(asked)
             _append(conn, uid, 'answered', {'question': asked['id'], 'answer': choice,

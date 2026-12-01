@@ -8,10 +8,8 @@ Its head is the Task's own branch, unless that branch is stacked: made from
 another Task's branch, or carrying another Task's last checkpoint commit
 that the base does not have. Then the head is ``land/<task-id>-<slug>``,
 cut from the base, with only the commits naming the Task cherry-picked onto
-it (``-x``). When they do not apply cleanly, no pull request is opened and
-the Task says which files conflict with the base, on Needs you. A branch
-that is not stacked but conflicts with the base goes back to Ready as a
-Deploy conflict does.
+it (``-x``). Stacked and conflicting reviewed work is prepared in a
+Dispatched landing session before Land opens its pull request (ADR 0292).
 
 One pull request per Task, found by its head. An open one is left alone
 until the Task changes (a checkpoint, a move, the person); then the Task's
@@ -41,8 +39,8 @@ UNNAMED = 'none of its own commits name'
 MARKERS = (WAITS, CLOSED, CONFLICTS, UNNAMED)
 LASTING = (CLOSED, CONFLICTS, UNNAMED)
 _HEAD = re.compile(r'\(head (\S+)\)')
+_PREPARED = re.compile(r'\(prepared ([0-9a-f]{40,64})\)')
 _NUMBER = re.compile(r'pull request #(\d+)')
-_PICKED = re.compile(r'\(cherry picked from commit ([0-9a-f]{40,64})\)')
 # The dashboard's address on the device that wrote the note (cli_viz.DEFAULT_PORT).
 BOARD = 'http://127.0.0.1:8420/agents/?task={}#board'
 SHOWN_COMMITS = 30
@@ -117,37 +115,6 @@ def conflicts(path: str, target: str, work: str) -> list[str]:
     if code == 1:
         return [line for line in out.splitlines()[1:] if line.strip()] or ['(unknown files)']
     raise git.GitError(git.diagnostic(out, err, f'git merge-tree exited with {code}'))
-
-
-def _picked(path: str, target: str, tip: str) -> set[str]:
-    """The commits already cherry-picked onto a land branch, by the ``-x`` lines of its own commits."""
-    return set(_PICKED.findall(git.run(path, 'log', '--format=%B', f'{target}..{tip}')))
-
-
-def _pick(folder: dict, task_id: str, start: str, picks: list[dict]) -> tuple[str, str, list[str]]:
-    """Cherry-pick ``picks`` onto ``start`` in a throwaway detached worktree:
-    ('picked', the new tip, []) or ('conflict', the commit that did not
-    apply, its conflicted files)."""
-    from . import deploy
-    path = folder['path']
-    worktree = worktrees.location(folder, task_id) + '.land'
-    if worktrees._exists(folder, worktree):
-        deploy._remove(folder, worktree)
-    worktrees._make_parent(folder, worktree)
-    git.run(path, 'worktree', 'add', '--detach', worktree, start)
-    where = worktrees.wsl_native(folder, worktree)
-    try:
-        for commit in picks:
-            code, out, err = git.result(where, 'cherry-pick', '-x', '--keep-redundant-commits', commit['sha'])
-            if code:
-                _, conflicted, _ = git.result(where, 'diff', '--name-only', '--diff-filter=U')
-                git.result(where, 'cherry-pick', '--abort')
-                if conflicted:
-                    return ('conflict', commit['sha'], conflicted.split())
-                raise git.GitError(git.diagnostic(out, err, f'git cherry-pick exited with {code}'))
-        return ('picked', git.run(where, 'rev-parse', 'HEAD'), [])
-    finally:
-        deploy._remove(folder, worktree)
 
 
 def _remote_tip(path: str, remote: str, branch: str) -> str | None:
@@ -266,6 +233,14 @@ def noted_head(history: list[dict]) -> tuple[dict, str] | None:
     return (note, found.group(1)) if found else None
 
 
+def prepared_head(noted: tuple[dict, str] | None, head: str) -> str | None:
+    if noted and noted[1] == head:
+        found = _PREPARED.search(noted[0]['data']['text'])
+        if found:
+            return found.group(1)
+    return None
+
+
 def merged(path: str, remote_url: str | None, history: list[dict], target: str) -> dict | None:
     """The Task's own pull request, as Imprint noted it, when it is merged
     with its merge commit in ``target``: ``{number, url, merge}``."""
@@ -300,26 +275,28 @@ def _comment(task: str, workspace: str, text: str) -> None:
 
 
 def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remote: str, remote_url: str,
-         into: str, target: str, base: str, branch: str | None, work: str) -> dict | None:
+         into: str, target: str, base: str, branch: str | None, work: str,
+         prepared: dict | None = None) -> dict | None:
     """Open, update or settle the Task's pull request into ``into``: a run
-    record when Imprint opened, updated or saw it merged (or sent the Task
-    back for a conflict), None when there was nothing to do now or the
-    person was told why not. GitError or ``prs.GitHubError`` when git or
+    record when Imprint opened, updated or saw it merged, or None when
+    there was nothing to do now. GitError or ``prs.GitHubError`` when git or
     GitHub failed, for ``deploy`` to record."""
     from . import deploy
     path, task = folder['path'], state['id']
     stacked = stacked_on(path, state, workspace, base, work, target)
-    head = land_branch(task, branch, state['title']) if stacked or not branch else branch
+    existing_head = (prepared or {}).get('pr_head')
+    head = existing_head or (land_branch(task, branch, state['title']) if prepared or stacked or not branch else branch)
     every = commits(path, target, work)
     own, rest = naming(every, task, branch) if stacked else (every, [])
-    pr = prs.find(remote_url, head)
-    covered: list[dict] = []
+    pr = prs.find(remote_url, head, refresh=bool(existing_head))
+    if existing_head and (not pr or pr.get('isCrossRepository')
+                          or pr.get('baseRefName') != into
+                          or pr.get('headRefOid') not in (prepared['pr_tip'], prepared['tip'])):
+        return None  # this result belongs to the pinned PR head and base
     if pr and pr.get('state') == 'MERGED':
         merge = _merge_commit(path, pr, target)
-        if stacked and merge and _covers(pr, own):
+        if (stacked or prepared) and merge and _covers(pr, own):
             return _deployed(folder, state, workspace, remote, into, branch, head, work, pr, merge)
-        if stacked and merge:
-            covered = [c for c in own if f"`{c['sha'][:12]}`" in (pr.get('body') or '')]
         pr = None  # merged before the Task's newest commits: those get a pull request of their own
     if pr and pr.get('state') == 'CLOSED':
         said = _said(history, CLOSED, pr.get('number'))
@@ -333,64 +310,38 @@ def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remo
             return None
         pr = None  # the person acted since: a new one
     started, run_id = time.time(), uuid.uuid4().hex[:12]
-    if not stacked:
-        clash = conflicts(path, target, work)
-        if clash:
-            return deploy._conflict(state, workspace, run_id, started, branch, into, remote, clash)
-        _push(path, remote, work, head)
-        brought, left = every, []
-    else:
-        todo = [c for c in own if c not in covered]
-        if pr and pr.get('state') == 'OPEN':
-            tip = _remote_tip(path, remote, head)
-            done = _picked(path, target, tip) if tip else set()
-            todo = [c for c in todo if c['sha'] not in done]
-            start = tip or target
-        else:
-            start, tip = target, None
-        if not own:
-            said = _said(history, UNNAMED)
-            if said is None or deploy._changed_since(history, said['recorded_at']):
-                _comment(task, workspace, f"Imprint cannot open a pull request for this Task into {remote}/{into}: "
-                         f"{branch or 'its branch'} is stacked on {', '.join(stacked)}, and {UNNAMED} {task}, so "
-                         "Imprint cannot tell its work from the rest. Bring it onto "
-                         f"{into} yourself and record the landing commit in a checkpoint, or name {task} in its "
-                         'commits and move it to Review again.')
-            return None
-        if todo:
-            outcome, tip_or_sha, files = _pick(folder, task, start, todo)
-            if outcome == 'conflict':
-                shown = ', '.join(files[:8]) + (f' and {len(files) - 8} more' if len(files) > 8 else '')
-                _comment(task, workspace, f"Imprint cannot {'update' if pr else 'open'} a pull request for this Task: "
-                         f"what it brings {CONFLICTS}, {remote}/{into}, in {shown} (cherry-picking "
-                         f"{tip_or_sha[:12]} from {branch or 'its branch'}, which is stacked on "
-                         f"{', '.join(stacked)}). Bring its commits onto {into} yourself, or act on the Task to "
-                         'have Land try again.')
-                return None
-            new_tip = tip_or_sha
-        else:
-            new_tip = tip or target
-        if pr is None and git.tree_id(path, new_tip) == git.tree_id(path, target):
-            return _deployed(folder, state, workspace, remote, into, branch, None, work, None, None,
-                             how=f'its own commits ({len(own)}) were already in {remote}/{into}')
-        if new_tip != target:
-            _push(path, remote, new_tip, head, replace_spent=pr is None)
-        brought, left = own, rest
-    text = body(state, history, into=into, head=head, branch=branch, brought=brought, left=left, stacked=stacked)
+    if not prepared and (stacked or conflicts(path, target, work)):
+        return None  # preflight must prepare these through a landing session
+    if prepared and pr is None and git.tree_id(path, prepared['tip']) == git.tree_id(path, target):
+        return _deployed(folder, state, workspace, remote, into, branch, None, work, None, target,
+                         how=f'its own commits ({len(own)}) were already in {remote}/{into}')
+    _push(path, remote, prepared['tip'] if prepared else work, head,
+          replace_spent=bool(prepared and pr is None and not existing_head))
+    text = body(state, history, into=into, head=head, branch=branch, brought=own, left=rest, stacked=stacked)
+    prepared_note = ''
+    if prepared:
+        prepared_note = f" (prepared {prepared['tip']})"
+        heading = '\n## Landing resolutions and checks\n\n'
+        resolutions = '\n'.join('> ' + line for note in prepared['resolutions'] for line in note.splitlines())
+        if existing_head and pr and pr.get('headRefOid') != prepared['tip']:
+            previous = (pr.get('body') or '').partition(heading)[2].strip()
+            if previous:
+                resolutions = previous + '\n>\n' + resolutions
+        text += heading + resolutions[:16000] + '\n'
     stamp = deploy._task_stamp(history)
     if pr and pr.get('state') == 'OPEN':
-        if all(f"`{c['sha'][:12]}`" in (pr.get('body') or '') for c in brought):
+        if (pr.get('body') or '').strip() == text.strip():
             _checked[task] = stamp  # up to date: held until the Task changes again
             return None
         prs.edit(remote_url, pr['number'], head=head, body=text)
         _comment(task, workspace, f"Imprint updated pull request #{pr['number']} for this Task into {remote}/{into} "
-                 f"(head {head}) with its new commits; it {WAITS}: {pr.get('url') or ''}".rstrip())
+                 f"(head {head}){prepared_note} with its new commits; it {WAITS}: {pr.get('url') or ''}".rstrip())
         detail = f"updated pull request #{pr['number']} into {remote}/{into}"
     else:
         pr = prs.create(remote_url, base=into, head=head, title=f"{task}: {state['title']}", body=text)
         why = f" It brings only the Task's own commits: {branch} is stacked on {', '.join(stacked)}." if stacked else ''
         _comment(task, workspace, f"Imprint opened pull request #{pr.get('number')} for this Task into {remote}/{into} "
-                 f"(head {head}), since Land must use a pull request there.{why} It {WAITS}: {pr.get('url') or ''}".rstrip())
+                 f"(head {head}){prepared_note}, since Land must use a pull request there.{why} It {WAITS}: {pr.get('url') or ''}".rstrip())
         detail = f"opened pull request #{pr.get('number')} into {remote}/{into}"
     _checked[task] = deploy._task_stamp(tasks.history(task, workspace=workspace))
     return deploy._record(run_id, state, workspace, started, 'pull-request', detail, branch, into)
@@ -406,7 +357,8 @@ def _deployed(folder: dict, state: dict, workspace: str, remote: str, into: str,
         how = f"pull request #{pr.get('number')} merged as {merge[:12]}" + (f" ({pr['url']})" if pr.get('url') else '')
     for spent in dict.fromkeys(b for b in (head, branch) if b and b != into and b.startswith(('task/', LAND))):
         git.result(path, 'push', '--quiet', remote, '--delete', spent, timeout=git.NETWORK_TIMEOUT, network=True)
-    deploy._note(task, workspace, run_id, 'deployed', f'Deployed {work[:12]} to {remote}/{into}: {how}.')
+    deploy._note(task, workspace, run_id, 'deployed', f'Deployed {work[:12]} to {remote}/{into}: {how}.',
+                 reviewed=work, landed=merge)
     return deploy._record(run_id, state, workspace, started, 'deployed', f'{how}; {remote}/{into}',
                           branch, into)
 
