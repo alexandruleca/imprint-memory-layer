@@ -1,6 +1,6 @@
 ---
 title: ADR 0303 — A read asks git one question about a Done Task's work, and the Blocker check shares only answers about its own ref
-description: On a Board or Needs-you read, landing and the Blocker check name a work commit in one git call, the ancestry probe that also says whether the commit is here, and leave an answer that needs a second question to the background; the Blocker check takes a landing answer only when landing compared the work with the ref the check reads, so a base tracking a differently named upstream shows no false Blocker row.
+description: On a Needs-you read, landing and the Blocker check name a Blocker's commit in one git call, the ancestry probe that also says whether the commit is here, and leave an answer that needs a second question to the background; the Blocker check takes a landing answer only when landing compared the work with the ref the check reads, so a base tracking a differently named upstream shows no false Blocker row.
 ---
 
 - Status: Accepted
@@ -20,7 +20,7 @@ T-9chy8's review (basalt-review on c926da55, 2026-12-01) left two findings open 
 
 **One question about the work on a read.** Whether a commit is in a base's history is asked as `git merge-base --is-ancestor <commit> <tip>` (`guards.in_history`), and its exit code also says whether the commit is here: 0 in the history, 1 here but not in it, 128 not here. A yes or no is kept for the process by folder, commit and tip commit, since it never changes for those two commits; "not here" is not kept, so a fetch that brings the commit is seen at the next read. `work_commit`, `guards.landing` and `recorded_landing` take it when they are given the base's commit, so landing's answer and the Blocker check of one read, and later reads, share one call. Deploy's own calls, which pass a ref name, check presence as before.
 
-A read (an answer computed within `READ_BUDGET`) asks git nothing further about that commit. An answer that needs a second question about it, whether its branch was pushed somewhere that holds it, whether it conflicts with the base, or whether a commit naming the Task brought its content (a squash), is left to the background refresh, as when the read's time runs out: the read serves the answer it held, this device's stored one, or **unknown here**. Conflict answers are kept for the process by folder, base commit and work commit, so the next read takes the background's answer without git.
+On a Needs-you read, which checks Blockers after computing landing within `READ_BUDGET`, landing asks git nothing further about a commit the read's Blocker checks name. An answer that needs a second question about it, whether its branch was pushed somewhere that holds it, whether it conflicts with the base, or whether a commit naming the Task brought its content (a squash), is left to the background refresh, as when the read's time runs out: the read serves the answer it held, this device's stored one, or **unknown here**. Other Done Tasks, and reads that check no Blockers (the Board, Dispatcher passes), compute their whole answer within the budget as before. Conflict answers are kept for the process by folder, base commit and work commit, so the next read takes the background's answer without git.
 
 **The Blocker check shares only answers about its own ref.** A landing answer records `as_guard`: whether the ref it took the base's commit from (`<remote>/<base>` when present, else the local branch) is the ref the Blocker check reads for that base (`git.upstream_ref`, from the read's one listing of the repository's branches). `landing.settled` passes on only such answers. Where they differ, a base tracking a differently named upstream, or no upstream while the folder's branch tracks one, the Blocker check asks git itself. The background refresh re-evaluates `as_guard` for each landed answer it keeps, from the same listing, and stores it when it changed.
 
@@ -37,7 +37,8 @@ Landing's own answer is unchanged: it still compares the work with the ref Deplo
 ## Consequences
 
 - A cold Needs-you read names each Blocker commit in one git call per repository and base; warm reads name it in none.
-- On a fast machine, a Task new to Done whose answer is not landed now shows its stored answer, or **unknown here**, until the background refresh answers, usually within seconds; before, a read computed it when git was fast enough for `READ_BUDGET`. Landed answers are still computed on the read.
+- On a fast machine, a Blocker new to Done whose answer is not landed shows its stored answer, or **unknown here**, in Needs you's Waiting to land until the background refresh answers, usually within seconds; before, the read computed it when git was fast enough for `READ_BUDGET`. Landed answers, and every other Done Task's answer, are still computed on the read.
+- Every caller that passes the base's commit asks one `merge-base` where it asked `cat-file` and then `merge-base`.
 - In a repository whose base tracks a differently named upstream, Needs you's Blocker rows cost the Blocker check's own git calls on each read until a Blocker's work reaches that upstream (ADR 0302's kept Blockers).
 - Stored landing answers written before this record carry no `as_guard`: until the first background refresh after the update re-evaluates them, the Blocker check asks git about their Blockers, and that refresh rewrites each landed setting once.
 
@@ -53,4 +54,17 @@ T-2s6s3, 2026-12-01, on Linux (WSL Ubuntu-26.04, Python 3.12):
 
 - `tests/test_landing.py` `LandingFollowsItsBase.test_a_base_tracking_a_differently_named_upstream_shows_no_false_blocker_row`, over real repositories, fails on 3fbb3230 with the false Blocker row and passes here; `test_a_kept_landed_answer_stops_counting_once_its_base_tracks_another_upstream` covers the background's re-evaluation, and `OneQuestionAboutTheWork` the probe's three answers and the deferred conflict probe.
 - `tests/test_dispatch_remote.py` `BlockerBaseTests.test_needs_you_asks_git_once_per_commit_for_every_task_and_never_the_network` counts every git call on the read's thread whose arguments name the Blocker's commit: four on 3fbb3230 (two `cat-file -e`, `merge-base --is-ancestor`, `merge-tree --write-tree`), one here (`merge-base --is-ancestor`), and none on the next read.
+- `test_dispatch_shepherd` and `test_needs_you` pass: a Done Task that is no Blocker still shows its reason on the first read.
 - 205 tests across `test_dispatch_deploy`, `test_dispatch_landed`, `test_landing`, `test_needs_you`, `test_dispatch_remote`, `test_dispatch_unlanded`, `test_dispatch_pull_requests` and `test_dispatch_guards` pass.
+
+Natively on Northrend (Windows 11, the installed runtime's Python 3.13 venv, projects in WSL Ubuntu-26.04), as ADR 0302's Validation did: a read-only SQLite backup of the live data taken at 15:42, a copy of it for each code version, the live transcripts and project repositories; `GET /api/tasks/needs-you` through FastAPI's test client; git subprocesses counted on the read's thread, not the background refresh's:
+
+| Read | dev 3fbb3230 | this record (8dcf2ac0) |
+|---|---|---|
+| First read in a process | 35.0 s, 119 git calls; background 287 s | 24.7 s, 71 git calls; background 168 s |
+| Warm (three reads) | 1.38-1.86 s, 2 git calls each | 1.18-2.02 s, 2 git calls each, while dev's run used WSL alongside; alone 0.97-1.36 s |
+| Cache older than its TTL | 1.67 s; background 53 s | 1.70 s (alone 1.50 s); background 23 s |
+| After a restart (stored answers) | not measured | 9.8 s, 27 git calls; background 44 s |
+
+- The warm reads listed the same 85 rows on dev and here, identical row ids. After the restart there were 84: the missing row was an agent waiting for an answer, which comes from live sessions, not landing.
+- Not verified: the desktop app over HTTP, and a repository whose base tracks a differently named upstream on Northrend's data (whether any of its projects does was not checked); the tests above cover that case on Linux.
