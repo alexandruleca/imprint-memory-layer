@@ -1,0 +1,56 @@
+---
+title: ADR 0299 — A read answers landing from what it knows and refreshes the rest in the background
+description: A landed answer stays for the same work without asking git; a read computes only the answers it has none for, within one second, serves the rest as they stand, and leaves every answer not landed to one background refresh, so Needs you, Board reads and Dispatcher passes no longer wait for git on every Done Task.
+---
+
+- Status: Accepted
+- Date: 2026-12-01
+- Amends:
+  - [ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md) — how the cached answers are kept and refreshed: a read no longer recomputes every Done Task when the cache is a few minutes old
+- Related: [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you), [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) (the `landed` check), [ADR 0289](0289-work-starts-no-new-task-in-a-project-while-its-reviewed-tasks-wait-to-land.md) (Dispatcher passes read the same counts)
+
+## Context
+
+T-9chy8 set Needs you a target of two seconds on Northrend, where projects live in WSL and every git call goes through `wsl.exe`, about a quarter of a second each. ADR 0288's landing cache kept its answers for 180 seconds, then a read recomputed every Done Task. On a snapshot of Northrend's data on 2026-12-01 that came to 187 Done Tasks, 157 of them landed, and about 13 git calls each:
+
+- one Needs-you read on dev's code took 630 seconds and made 2,509 git calls;
+- the cache was stamped when the computation started, so after 630 seconds it was already older than 180 and the next read started again.
+
+Board reads (`attach`) and every Dispatcher pass with Work on (`paused`) call the same refresh, so they stalled the same way. The installed release (v0.68.0-dev.1) predates landing and answered Needs you in 1.5 to 2.5 seconds.
+
+## Decision
+
+**A landed answer stays for the same work.** An answer records what it was computed from: the Task's checkpoint commit and branch and its recorded landing (ADR 0286). While those are unchanged, a landed answer is reused without git, from memory or, after a restart, from this device's `landing:<task>` setting, which now carries them as `inputs`. Work that reached its base does not leave it.
+
+**A read spends at most one second of git.** When the cache is not fresh:
+
+- an answer that is only old (the cache expired, nothing else changed) is served as it stands;
+- an answer the read has none for (a Task new to Done, every answer after a restart, or every one not landed after Deploy was switched on or off) is computed within `READ_BUDGET` (one second), with git's reads kept local and bounded by what is left of it ([`git.local_reads`](../../imprint/dispatch/git.py));
+- an answer the time ran out for keeps this device's last stored answer, or shows **unknown here** until one exists.
+
+**One background refresh computes the rest.** What a read left goes to one thread per workspace, which computes every answer not landed without a budget and replaces the cache when it finishes. A read that ran meanwhile keeps the background's newer answers. `force` still computes every answer at once.
+
+**Unchanged answers are not written again.** A setting is written only when its answer or inputs changed, so 187 Done Tasks do not rewrite and sync 187 settings every few minutes.
+
+## Rejected alternatives
+
+- **A longer TTL.** It would postpone the same ten minutes, and a stale-at-birth stamp would still restart it.
+- **Batching the git calls** (one `rev-list` of the base, one `cat-file --batch-check`). It would cut the cost of each refresh but not take it off the request path; most of the 2,509 calls were for Tasks whose answer could not change.
+- **Computing landing only in the background, with reads never asking git.** A read after a Task moved to Done, or after Deploy was switched, would show a stale or unknown answer even where git answers in milliseconds. The budget keeps inline answers where git is fast (Linux, macOS, the tests) and caps them where it is not.
+- **Trusting another device's landed answer.** It is shown for projects this device has no folder for, as before, but only this device's own answers are reused without asking git.
+
+## Consequences
+
+- Needs you, Board reads and Dispatcher passes pay at most one second for landing; on Northrend they no longer wait minutes.
+- After a restart, or after Deploy is switched, some not-landed answers can show their last stored answer, or unknown here, until the background refresh finishes.
+- A base whose history is rewritten so that landed work leaves it keeps showing that work as landed until the Task's checkpoint or recorded landing changes.
+
+## Invalidation conditions
+
+- If landed work leaving a base becomes a real case (force-pushed bases), add the base's tip to the inputs of a landed answer.
+- If one second is too little for the reads where git is fast, or too much for the dashboard, change `READ_BUDGET`.
+- If a background refresh itself takes longer than the TTL routinely, batch its git calls (the rejected alternative above).
+
+## Validation
+
+Pending.

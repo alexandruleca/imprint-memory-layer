@@ -408,25 +408,39 @@ def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None =
             memo, ('base', path, folder['project'], workspace),
             lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
         target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
-        project_target = None
+        project_target = main = None
         if is_task_branch(base):
             try:
                 main = _once(memo, ('project_base', path, folder['project'], workspace),
                              lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
                 project_target = _once(memo, ('tip', path, main), lambda: _tip(memo, path, main))
             except (git.GitError, ValueError):
-                project_target = None
+                project_target = main = None
         remote = remote_of(folder, None if is_task_branch(base) else base)
         missing = []
         for blocker, commit in commits.items():
+            settled = (path, blocker, commit, base, main)
+            if settled in _blockers_landed:
+                continue  # its work reached this base once, and stays there (ADR 0299)
             key = ('landed', path, blocker, commit, target, project_target)
-            if not _once(memo, key, lambda b=blocker, c=commit: _blocker_landed(
+            if _once(memo, key, lambda b=blocker, c=commit: _blocker_landed(
                     path, b, c, target, workspace=workspace, known=None,
                     remote=remote, fetch=False, project_target=project_target)):
+                if len(_blockers_landed) >= LANDING_KEPT:
+                    _blockers_landed.clear()
+                _blockers_landed.add(settled)
+            else:
                 missing.append(blocker)
         return missing
     except git.GitError:
         return list(commits)
+
+
+# Blockers whose work reached a base, by (folder, Blocker, its commit, the
+# base's name, the project's base when that is another Task's branch). Work
+# that reached a base stays in it, so a read asks git only about the rest:
+# through WSL every Blocker cost three to five calls on every read (ADR 0299).
+_blockers_landed: set[tuple] = set()
 
 
 def _listing(memo: dict, path: str) -> dict | None:

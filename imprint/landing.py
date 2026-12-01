@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 
 from . import config, tasks
@@ -57,12 +58,22 @@ ACTIONS = {
 
 SETTING = 'landing:'
 _LINK = re.compile(r'https?://[^\s)>\]]+')
-_cache: dict[str, dict] = {}  # workspace -> {'at': float, 'by_id': {task_id: answer}}
+# workspace -> {'at': when computed, 'by_id': {task_id: answer}, 'deploy_on': bool,
+#               'inputs': {task_id: what its answer was computed from}}
+_cache: dict[str, dict] = {}
+_lock = threading.Lock()
+_refreshing: set[str] = set()  # workspaces a background refresh is computing
+
+# Seconds of git one read may spend computing answers it has none for. Through
+# WSL each git call takes about a quarter of a second, and one Task takes about
+# a dozen; whatever a read leaves goes on in the background.
+READ_BUDGET = 1.0
 
 
 def reset() -> None:
     """Forget cached answers (tests)."""
-    _cache.clear()
+    with _lock:
+        _cache.clear()
 
 
 def label(reason: str | None) -> str:
@@ -132,8 +143,9 @@ def _read_setting(task_id: str, workspace: str) -> dict | None:
     )
 
 
-def _write_setting(task_id: str, answer: dict, workspace: str) -> None:
-    """Persist so paired devices without the folder can show the answer."""
+def _write_setting(task_id: str, answer: dict, workspace: str, *, inputs: str | None = None) -> None:
+    """Persist so paired devices without the folder can show the answer, and
+    this device keeps a landed answer for the same ``inputs`` after a restart."""
     payload = {
         'landed': answer['landed'],
         'reason': answer.get('reason'),
@@ -143,6 +155,8 @@ def _write_setting(task_id: str, answer: dict, workspace: str) -> None:
         'device': answer.get('device'),
         'unknown': answer.get('unknown'),
     }
+    if inputs is not None:
+        payload['inputs'] = inputs
     value = json.dumps(payload, separators=(',', ':'))
     at = float(answer.get('computed_at') or time.time())
     with _writing(workspace) as conn:
@@ -392,41 +406,168 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     return _answer(landed=False, reason=WAITING_MERGE, since=since, action=action, links=links)
 
 
+def _inputs(state: dict) -> str:
+    """What a Done Task's answer rests on besides git: its work and any
+    recorded landing. A landed answer for the same inputs stays landed."""
+    last = state.get('last_checkpoint') or {}
+    return json.dumps([last.get('commit'), last.get('branch'), state.get('landing_commit')],
+                      sort_keys=True, default=str)
+
+
+def _stored(workspace: str) -> dict[str, dict]:
+    """This device's persisted answers by Task id, each with the inputs it was
+    computed from, in one read of the Board's settings."""
+    here = actors._device() or tasks.device_name()  # noqa: SLF001
+    found: dict[str, dict] = {}
+    with _reading(workspace) as conn:
+        if conn is None:
+            return found
+        rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (f'{SETTING}%',)).fetchall()
+    for row in rows:
+        try:
+            value = json.loads(row['value'])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(value, dict) and value.get('device') == here:
+            found[row['key'][len(SETTING):]] = value
+    return found
+
+
+def _compute_safely(state: dict, workspace: str, memo: dict) -> dict:
+    try:
+        return _compute_one(state, workspace, memo=memo)
+    except Exception as error:  # a broken repo must not empty the Board
+        print(f'[imprint] landing could not check {state["id"]}: {error}', flush=True)
+        return _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
+
+
+def _compute_within(state: dict, workspace: str, memo: dict, deadline: float | None) -> dict | None:
+    """``state``'s answer, or None when the read's time runs out first: an
+    answer git's budget cut short is not trusted and is computed later."""
+    if deadline is None:
+        return _compute_safely(state, workspace, memo)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return None
+    with git.local_reads(left):
+        answer = _compute_safely(state, workspace, memo)
+    return answer if time.monotonic() < deadline else None
+
+
 def refresh(workspace: str | None = None, *, force: bool = False,
             memo: dict | None = None) -> dict[str, dict]:
-    """Recompute landing for every Done Task of ``workspace`` when the cache
-    is stale (or ``force``). Returns the by-id map.
+    """Landing for every Done Task of ``workspace``, by id (ADR 0288).
+
+    A cache that covers every Done Task, computed under the current Deploy
+    role within TTL_SEC, is served as it is. Otherwise a landed answer stays
+    for the same work without asking git, and the rest are answered within
+    READ_BUDGET: a read computes the answers it has none for (a Task new to
+    Done, every one after a restart or after Deploy was switched on or off),
+    serves an answer that is only old as it stands, and leaves what it has
+    no time for to one refresh in the background, which computes every
+    answer not landed (ADR 0299). ``force`` computes every answer now.
 
     ``memo``: optional shared answers for this read (folder, branch listing),
     so a Needs-you pass that also checks Blockers asks git each question once.
     """
     active = workspace or config.get_active_workspace()
+    return _refresh(active, memo=memo, fresh_ok=not force, reuse=not force,
+                    budget=None if force else READ_BUDGET)
+
+
+def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
+             budget: float | None) -> dict[str, dict]:
+    started = time.time()
     done = [s for s in tasks.listing(status='done', workspace=active) if s.get('kind') != 'feature']
     done_ids = {s['id'] for s in done}
     deploy_on = 'land' in store.roles(active) and not store.pr_only(active)
-    held = _cache.get(active)
-    now = time.time()
+    with _lock:
+        held = _cache.get(active)
     # Warm cache only when it still covers every current Done Task and Deploy
     # has not flipped (a new review pass or role change must not wait for TTL).
-    if (held and not force and now - held['at'] < TTL_SEC
+    if (held and fresh_ok and started - held['at'] < TTL_SEC
             and held.get('deploy_on') == deploy_on
             and done_ids <= set(held['by_id'])):
         return {task_id: held['by_id'][task_id] for task_id in done_ids}
+    previous = dict(held['by_id']) if held else {}
+    before = dict(held.get('inputs') or {}) if held else {}
+    old_only = held is not None and held.get('deploy_on') == deploy_on  # held answers are current but for time
+    stored = _stored(active)
     shared = {} if memo is None else memo
+    deadline = None if budget is None else time.monotonic() + budget
     by_id: dict[str, dict] = {}
+    inputs: dict[str, str | None] = {}
+    later: list[str] = []
     for state in done:
-        try:
-            answer = _compute_one(state, active, memo=shared)
-        except Exception as error:  # a broken repo must not empty the Board
-            print(f'[imprint] landing could not check {state["id"]}: {error}', flush=True)
-            answer = _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
-        by_id[state['id']] = answer
-        try:
-            _write_setting(state['id'], answer, active)
-        except Exception:
-            pass
-    _cache[active] = {'at': now, 'by_id': by_id, 'deploy_on': deploy_on}
+        task_id, key = state['id'], _inputs(state)
+        known, kept = previous.get(task_id), stored.get(task_id)
+        if reuse and known and known.get('landed') and before.get(task_id) == key:
+            by_id[task_id], inputs[task_id] = known, key  # landed stays landed for the same work
+            continue
+        if reuse and kept and kept.get('landed') is True and kept.get('inputs') == key:
+            by_id[task_id] = known if known and known.get('landed') else _answer(
+                landed=True, since=kept.get('since') or _since(state), device=kept.get('device'))
+            inputs[task_id] = key
+            continue
+        if budget is not None and known is not None and old_only:
+            by_id[task_id], inputs[task_id] = known, before.get(task_id)  # only old: served while refreshed
+            later.append(task_id)
+            continue
+        answer = _compute_within(state, active, shared, deadline)
+        if answer is None:  # no time left in this read
+            by_id[task_id] = known or (_read_setting(task_id, active) if task_id in stored else None) or _answer(
+                landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
+            inputs[task_id] = before.get(task_id) if known else None
+            later.append(task_id)
+            continue
+        by_id[task_id], inputs[task_id] = answer, key
+        if _changed(kept, answer, key):
+            try:
+                _write_setting(task_id, answer, active, inputs=key)
+            except Exception:
+                pass
+    with _lock:
+        current = _cache.get(active)
+        if later and current and current['at'] > started:
+            # A background refresh finished while this read ran: its answers are newer.
+            for task_id in [t for t in later if t in current['by_id']]:
+                by_id[task_id] = current['by_id'][task_id]
+                inputs[task_id] = (current.get('inputs') or {}).get(task_id)
+                later.remove(task_id)
+        _cache[active] = {'at': time.time(), 'by_id': by_id, 'deploy_on': deploy_on, 'inputs': inputs}
+    if later:
+        _refresh_later(active)
     return by_id
+
+
+def _changed(kept: dict | None, answer: dict, inputs: str) -> bool:
+    """Whether ``answer`` differs from this device's persisted one, so
+    unchanged answers are not written (and synced) again every refresh."""
+    if kept is None:
+        return True
+    shown = ('landed', 'reason', 'action', 'since', 'unknown')
+    return (any(kept.get(k) != answer.get(k) for k in shown) or (kept.get('links') or []) != (answer.get('links') or [])
+            or kept.get('inputs') != inputs)
+
+
+def _refresh_later(active: str) -> None:
+    """Compute, in one background thread per workspace, the answers a read
+    left: every answer not landed, without a time budget (ADR 0299)."""
+    with _lock:
+        if active in _refreshing:
+            return
+        _refreshing.add(active)
+
+    def run() -> None:
+        try:
+            _refresh(active, memo=None, fresh_ok=False, reuse=True, budget=None)
+        except Exception as error:  # noqa: BLE001 - reads keep the answers they have
+            print(f'[imprint] landing could not refresh {active}: {error}', flush=True)
+        finally:
+            with _lock:
+                _refreshing.discard(active)
+
+    threading.Thread(target=run, name=f'landing-{active}', daemon=True).start()
 
 
 def _served(answer: dict) -> dict:

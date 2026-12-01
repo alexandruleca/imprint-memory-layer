@@ -512,7 +512,7 @@ class BlockerBaseTests(RemoteCase):
             return read(), calls
 
     def test_needs_you_asks_git_once_per_commit_for_every_task_and_never_the_network(self):
-        for cache in (git._defaults, guards._landing_cache):
+        for cache in (git._defaults, guards._landing_cache, guards._blockers_landed):
             cache.clear()
             self.addCleanup(cache.clear)
         commit = self.unlanded_commit()
@@ -534,6 +534,15 @@ class BlockerBaseTests(RemoteCase):
         _git(self.other, 'push', '-q', 'origin', 'FETCH_HEAD:dev')
         _git(self.repo, 'fetch', '-q', 'origin')  # the base moves here, and the commit is in it
         self.assertEqual(self.blocker_rows(), [])
+        # Its work reached the base, and stays there: later reads ask git nothing about it,
+        # even once the base moves on (T-9chy8, ADR 0299).
+        tree = git.run(str(self.repo), 'rev-parse', 'origin/dev^{tree}')
+        later_work = git.run(str(self.repo), 'commit-tree', tree, '-p', 'origin/dev', '-m', 'Later work')
+        _git(self.repo, 'push', '-q', 'origin', f'{later_work}:refs/heads/dev')
+        _git(self.repo, 'fetch', '-q', 'origin')
+        later, calls = self.git_calls(self.blocker_rows)
+        self.assertEqual(later, [])
+        self.assertEqual([args[0] for args, _ in calls if args[0] in ('cat-file', 'merge-base', 'log', 'merge-tree')], [])
 
     def test_a_dismissed_blocker_row_asks_git_nothing_until_its_reason_starts_again(self):
         from imprint import needs_you
