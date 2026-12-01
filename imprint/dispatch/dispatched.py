@@ -1195,7 +1195,7 @@ def _shepherd_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
     either mark the Task ready for pickup as Imprint, or tell the person what
     it needs from them. No verdict changes nothing and counts as failed."""
     task, workspace = run['task'], run['workspace']
-    verdict = shepherd_verdict(log_tail(store.log_path(run['id']), limit=4000))
+    verdict = shepherd_verdict(log_tail(store.log_path(run['id']), limit=4000, client=run['client']))
     holder = state.get('holder') or (state.get('previous_holder') if state.get('stale') else None)
     if holder and holder['session'] in _our_sessions(task, run['id'], workspace):
         tasks.release(task, status='ready' if state['acceptance'] else 'backlog', actor=SYSTEM, workspace=workspace)
