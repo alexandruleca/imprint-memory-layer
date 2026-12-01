@@ -217,9 +217,13 @@ def after_failure(run: dict) -> None:
 def switch_off_after_failures(run: dict) -> bool:
     """Switch every role of every workspace's Dispatcher on this device off
     after ``dispatch.failure_limit`` failures in a row (ADR 0237), and tell
-    the person once, on the last failed Task. True when it switched off."""
+    the person once, on the last failed Task. True when it switched off.
+
+    A run outside the row (``outside_failure_row``: a mending, whose device
+    symptoms have no Task, or a deploy, ADR 0274) never trips it, even when
+    the row already meets the limit (ADR 0311)."""
     limit = _setting('dispatch.failure_limit')
-    if limit <= 0 or failures_in_a_row() < limit:
+    if outside_failure_row(run) or limit <= 0 or failures_in_a_row() < limit:
         return False
     from . import status
     failures = failures_in_a_row()

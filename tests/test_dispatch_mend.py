@@ -531,6 +531,36 @@ class RunTests(LoopCase):
         self.assertEqual([entry['kind'] for entry in log], [symptoms.FAILURES])
         self.assertIn('Blocker already landed', log[0]['diagnosis'])  # from its MEND: line
 
+    def test_a_failed_device_mending_at_the_failure_limit_keeps_watching(self):
+        # The streak already meets the limit; the device mending (no Task) fails.
+        self._failed_runs('T-a', 'T-b')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_FAILURE_LIMIT': '2', 'FAKE_MODE': 'signed-out'}), \
+             patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]):
+            run = self.dispatcher.dispatch()
+            self.assertEqual((run['role'], run['task']), ('mend', ''))
+            self.settle()  # watch() must not raise on the Task-less run
+        self.assertEqual(store.get(run['id'])['outcome'], 'failed')
+        self.assertEqual(store.roles('default'), {'mend'})  # a mending never trips the switch-off
+        self.assertFalse([c for c in tasks.user_inbox() if 'switched itself off' in c['text']])
+
+    def test_runs_outside_the_failure_row_never_switch_off(self):
+        self._failed_runs('T-a', 'T-b')
+        later = time.time() + 1
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_FAILURE_LIMIT': '2'}):
+            for n, (role, task) in enumerate((('mend', ''), ('mend', self.task), ('deploy', self.task))):
+                store.add({'id': f'out{n}', 'workspace': 'default', 'task': task, 'title': 't',
+                           'project': 'shop', 'client': 'claude-code', 'role': role,
+                           'started_at': later + n, 'ended_at': later + n + 0.5, 'outcome': 'failed',
+                           'pid': 80 + n})
+                self.assertFalse(guards.switch_off_after_failures(store.get(f'out{n}')))
+            self.assertEqual(store.roles('default'), {'mend'})
+            store.add({'id': 'work', 'workspace': 'default', 'task': self.task, 'title': 't',
+                       'project': 'shop', 'client': 'claude-code', 'role': 'work',
+                       'started_at': later + 5, 'ended_at': later + 5.5, 'outcome': 'failed', 'pid': 89})
+            self.assertTrue(guards.switch_off_after_failures(store.get('work')))  # a work run still does
+            self.assertEqual(store.roles('default'), set())
+
     def test_mend_and_deploy_runs_leave_the_failures_facts_alone(self):
         self._failed_runs('T-a', 'T-b')
         before = self._failures()
