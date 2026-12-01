@@ -59,7 +59,7 @@ def _observe(state: dict, head: str, verdict: str, detail: str) -> None:
         state.update(head=head, since=time.time(), verdict='pending', notice='')
     if verdict == 'green':
         state.pop('failure', None)
-        state.update(green=head, merges=[], notice='', unavailable_reason='')
+        state.update(checked_at=time.time(), merges=[], notice='', unavailable_reason='')
     elif verdict == 'red':
         failure = state.get('failure') or {'since': time.time()}
         state['failure'] = {**failure, 'head': head, 'url': detail}
@@ -172,7 +172,9 @@ def permits(workspace: str, project: str, path: str, remote: str, url: str, base
             if not failure:
                 return True
         else:
-            if state['verdict'] == 'unavailable':
+            stale_green = (state['verdict'] == 'green'
+                           and time.time() - state.get('checked_at', 0) >= PROBE_EVERY)
+            if state['verdict'] == 'unavailable' or stale_green:
                 _observe(state, head, 'pending', '')
             _probe(state, path)
         if not failure and state['verdict'] == 'green':

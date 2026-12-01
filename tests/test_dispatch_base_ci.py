@@ -275,3 +275,15 @@ class BaseCITests(DeployCase):
         self.assertIsNone(self.tick())
         self.assertEqual(store.base_ci(REPO, 'dev')['head'], moved)
         self.assertEqual(self.remote('dev'), moved)
+
+    def test_an_expired_green_verdict_is_refreshed_before_landing(self):
+        self.person_done()
+        self.answers[self.initial] = {'conclusion': 'success'}
+        self.assertIsNone(self.tick())
+        self.assertEqual(store.base_ci(REPO, 'dev')['verdict'], 'green')
+
+        self.advance()
+        self.answers[self.initial] = {'conclusion': 'failure'}
+        self.assertIsNone(self.tick())
+        self.assertEqual(self.remote('dev'), self.initial)
+        self.assertEqual(len(self.ci_rows()), 1)
