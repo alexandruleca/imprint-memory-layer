@@ -3,11 +3,13 @@ title: ADR 0286 — Squash-merged, cherry-picked and PR-merged work counts as la
 description: Deploy and Blocker checks treat a Task's work as in a base when the checkpoint commit is an ancestor, when a recorded landing commit is, or when merge evidence and a no-op merge-tree -Xours agree that bringing the work in would change nothing.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-01
 - Amends:
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — its "already in the base": ancestry alone is replaced by one `landed` check that also recognises squash, cherry-pick and pull-request merges
   - [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) — its Blocker rule: a Done Blocker's work counts once `landed` is true for the Task's base (and the project's main base when the recorded base is another Task's branch)
+- Amended by:
+  - [ADR 0305](0305-landing-judges-a-tasks-own-changes-and-only-a-fresh-copy-says-what-waits.md) — work outside the base's history is judged by the Task's own changes since its branch was made, a naming commit counts back to the newest revert, and the same changes or the same subjects after a rebase count too
 - Related: [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) (never deploy into a Task's branch), [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md) (Task-branch bases wait for the person), [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) (lasting Task-base refusals; a Dispatcher pass re-checks them for an already-in landing), [ADR 0282](0282-deploy-waits-for-a-tasks-blockers-to-land.md) (Deploy and the Shepherd wait for Blockers to land, by this same check)
 
 ## Context
