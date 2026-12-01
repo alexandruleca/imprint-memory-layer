@@ -2,6 +2,7 @@
 numbered after the base's as it lands, and the index merges by record."""
 
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -208,6 +209,33 @@ class LandTests(LandingCase):
         self.commit('Code')
         self.assertIsNone(adr_landing.land(str(self.root), self.start, self.head(), 'Merge'))
         self.git('checkout', '-q', 'dev')
+
+
+class ByHandTests(LandingCase):
+    SCRIPT = Path(__file__).resolve().parent.parent / 'scripts' / 'land-adrs.py'
+
+    def script(self, *args) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(self.SCRIPT), *args], cwd=self.root, capture_output=True, text=True)
+
+    def test_the_script_merges_a_second_branch_as_land_does(self):
+        one = self.branch('task/one', 3, 'one', 'One')
+        self.branch('task/two', 3, 'two', 'Two')
+        self.git('merge', '-q', '--ff-only', one)
+        done = self.script('task/two')
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn('docs/adr/0003-two.md lands as docs/adr/0004-two.md', done.stdout)
+        self.assertEqual(self.git('rev-parse', 'HEAD^1'), one)
+        self.assert_consistent('HEAD')
+        self.assertEqual(self.script('--index').returncode, 0)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+
+    def test_the_index_mode_rebuilds_the_log_and_names_what_the_index_misses(self):
+        self.write('docs/adr/0003-third.md', record(3, 'Third'))
+        done = self.script('--index')
+        self.assertEqual(done.returncode, 1)
+        self.assertIn('Current decisions misses ADR 0003', done.stdout)
+        self.assertIn('| [0003](0003-third.md) | 2026-12-01 | Accepted | Third |',
+                      (self.root / 'docs/adr/README.md').read_text())
 
 
 class RewriteTests(unittest.TestCase):
