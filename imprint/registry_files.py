@@ -362,9 +362,10 @@ def _fork(kind: str, name: str, files: dict[str, str], at: float, report: dict, 
 
 def apply(clients: list[dict] | None = None) -> dict:
     """Write the registry into the clients' folders and take back what was
-    changed there. Returns what it did, and the folders it left alone and
-    why (``problems``). When the clients cannot be listed it raises, and
-    nothing is written or removed."""
+    changed there. Returns what it did, the folders it left alone and why
+    (``problems``), and those that wait for their WSL distribution to run
+    (``waiting``). When the clients cannot be listed it raises, and nothing
+    is written or removed."""
     with _LOCK, _FileLock():
         clients = expand(_clients() if clients is None else clients)
         targets = plan(clients)
