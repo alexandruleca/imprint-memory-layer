@@ -142,6 +142,9 @@ FAKE_CLAUDE = textwrap.dedent('''\
         sys.exit(0)
     if '- Your role: review' in prompt:
         verdict = os.environ.get('FAKE_REVIEW', 'pass')
+        hang = verdict.endswith('-then-hang')
+        if hang:
+            verdict = verdict[:-len('-then-hang')]
         if verdict == 'resolve':
             import subprocess
             open('done.txt', 'w').write('resolved by review')
@@ -159,9 +162,16 @@ FAKE_CLAUDE = textwrap.dedent('''\
                 tasks.checkpoint(task, 'Reviewed the integrated branch', branch=branch, commit=tip, actor=me)
             tasks.comment(task, 'Checked both criteria: they hold', actor=me)
             tasks.move(task, 'done', actor=me)
-        elif verdict == 'return':
+        elif verdict in ('return', 'return-twice'):
             tasks.comment(task, 'done.txt is empty: write the word done in it', to=['holder'], actor=me)
             tasks.move(task, 'ready', actor=me)
+            if verdict == 'return-twice':
+                # Same-status Ready move: status_at stays on the first placement (ADR 0304).
+                tasks.move(task, 'ready', actor=me)
+        if hang:
+            # Stays up so another session or the person can move the Task on before the run is recorded (ADR 0304).
+            open(os.environ['FAKE_RECORD'] + '.decided', 'w').write(verdict)
+            time.sleep(600)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Reviewed: ' + verdict}}))
         sys.exit(0)
     if '- Your role: refine' in prompt:

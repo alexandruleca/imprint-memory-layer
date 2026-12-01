@@ -4,13 +4,14 @@ import json
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from imprint import landing, needs_you, tasks
-from imprint.dispatch import folders, guards, status, store
+from imprint.dispatch import folders, git, guards, status, store
 
 from test_needs_you import NeedsYouCase
 
@@ -148,7 +149,16 @@ class LandingNeedsYou(NeedsYouCase):
         super().setUp()
         landing.reset()
         self.addCleanup(landing.reset)
+        # A read may start a background refresh that writes to this test's data folder:
+        # wait for it before the folder is removed (macOS: "Directory not empty").
+        self.addCleanup(self.settled)
         status.set_roles('default', {'review'})  # quiet Review column
+
+    def settled(self, timeout: float = 10.0) -> None:
+        end = time.time() + timeout
+        while landing._refreshing and time.time() < end:
+            time.sleep(0.01)
+        self.assertFalse(landing._refreshing)
 
     def _done(self, title='Done work', **landing_answer):
         agent = tasks.agent('conversation:worker', name='anvil', client='codex')
@@ -283,3 +293,348 @@ class LandingNeedsYou(NeedsYouCase):
         }
         [shown] = landing.attach([{'id': task, 'status': 'done', 'kind': 'task'}], 'default')
         self.assertTrue(shown['landing']['escalated'])
+
+
+class LandingRefreshCost(NeedsYouCase):
+    """What a read pays for landing (T-9chy8): through WSL each git call takes
+    about a quarter of a second, so a read must not ask git for every Done
+    Task. A landed answer stays for the same work, an answer that is only old
+    is refreshed in the background, and a read spends at most READ_BUDGET."""
+
+    def setUp(self):
+        super().setUp()
+        landing.reset()
+        self.addCleanup(landing.reset)
+        self.addCleanup(self.settled)
+        status.set_roles('default', {'review'})
+
+    def settled(self, timeout: float = 10.0) -> None:
+        """Wait for the background refresh, which writes to this test's Board."""
+        end = time.time() + timeout
+        while landing._refreshing and time.time() < end:
+            time.sleep(0.01)
+        self.assertFalse(landing._refreshing)
+
+    def done(self, title: str, commit: str) -> str:
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        task = tasks.create(title, project='shop', acceptance=['ok'], status='ready')['id']
+        tasks.claim(task, actor=agent)
+        tasks.checkpoint(task, 'worked', branch=f'task/{commit[:5]}-work', commit=commit, actor=agent)
+        tasks.move(task, 'review', actor=agent)
+        tasks.move(task, 'done')
+        return task
+
+    def expire(self) -> None:
+        landing._cache['default']['at'] = 0.0
+
+    def test_a_landed_answer_stays_while_its_work_and_target_are_unchanged(self):
+        task = self.done('Shipped', 'a' * 40)
+        landed = {**landing._answer(landed=True, since=time.time() - 50), 'target': '["/repo", "dev"]'}
+        target = ['["/repo", "dev"]']
+        with patch.object(landing, '_compute_one', return_value=landed) as compute, \
+                patch.object(landing, '_target_now', side_effect=lambda state, workspace, memo: (target[0], True)):
+            self.assertTrue(landing.refresh('default')[task]['landed'])
+            self.expire()  # old in memory: served, and checked in the background
+            self.assertTrue(landing.refresh('default')[task]['landed'])
+            self.settled()
+            landing.reset()  # a restart: only the Board's setting is left
+            self.assertTrue(landing.refresh('default')[task]['landed'])
+            self.settled()
+            self.assertEqual(compute.call_count, 1)
+            # The setting records what the answer was computed from, and where it landed.
+            stored = landing._stored('default')[task]
+            self.assertEqual((stored['inputs'], stored['target']), (landing._inputs(tasks.get(task)), target[0]))
+            # The project's base changes (dev to main): the background asks again (T-9chy8 review).
+            target[0] = '["/repo", "main"]'
+            self.expire()
+            landing.refresh('default')
+            self.settled()
+            self.assertEqual(compute.call_count, 2)
+            landing.refresh('default', force=True)  # asked for: computed again
+            self.assertEqual(compute.call_count, 3)
+
+    def test_a_read_serves_an_old_answer_and_refreshes_it_in_the_background(self):
+        task = self.done('Waiting', 'b' * 40)
+        waiting = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time() - 50)
+        with patch.object(landing, '_compute_one', return_value=waiting):
+            landing.refresh('default')
+        self.expire()
+        merged = landing._answer(landed=True, since=time.time() - 50)
+        threads = []
+
+        def compute(state, workspace, memo=None):
+            threads.append(threading.current_thread().name)
+            return merged
+
+        with patch.object(landing, '_compute_one', side_effect=compute):
+            served = landing.refresh('default')[task]
+            self.assertFalse(served['landed'])  # the old answer, at once
+            self.settled()
+        self.assertEqual(threads, ['landing-default'])  # computed in the background only
+        self.assertTrue(landing.refresh('default')[task]['landed'])
+
+    def test_a_read_that_runs_out_of_time_leaves_the_rest_to_the_background(self):
+        first, second = self.done('One', 'c' * 40), self.done('Two', 'd' * 40)
+        landing.reset()
+        waiting = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time() - 50)
+
+        def slow(state, workspace, memo=None):
+            time.sleep(0.06)
+            return waiting
+
+        with patch.object(landing, 'READ_BUDGET', 0.05), patch.object(landing, '_compute_one', side_effect=slow):
+            started = time.monotonic()
+            served = landing.refresh('default')
+            self.assertLess(time.monotonic() - started, 0.5)
+            self.assertTrue(served[first]['unknown'] and served[second]['unknown'])  # not yet known here
+            self.settled()
+        held = landing.refresh('default')
+        self.assertEqual((held[first]['reason'], held[second]['reason']), (landing.WAITING_MERGE,) * 2)
+
+    def test_an_unchanged_answer_is_not_written_again(self):
+        task = self.done('Waiting', 'e' * 40)
+        waiting = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time() - 50)
+        with patch.object(landing, '_compute_one', return_value=waiting), \
+                patch.object(landing, '_write_setting', wraps=landing._write_setting) as write:
+            landing.refresh('default')
+            landing.reset()
+            landing.refresh('default')
+        self.assertEqual([c.args[0] for c in write.call_args_list], [task])
+
+
+class BlockersTakeLandingAnswers(unittest.TestCase):
+    """A Blocker check takes a Done Task's landing answer about the project's
+    own base instead of asking git (T-9chy8, ADR 0302), only where it is the
+    same question: a Task on the project's base takes both answers, a Task
+    on another Task's branch only the landed ones, and a Task on any other
+    base asks git."""
+
+    commits = {'T-a': 'a' * 40, 'T-b': 'b' * 40, 'T-c': 'c' * 40}
+    settled = {'T-a': True, 'T-b': False}  # T-c: no answer here
+
+    def check(self, recorded):
+        state = {'id': 'T-dep', 'project': 'shop'}
+        with patch.object(guards, 'recorded_base', return_value=recorded), \
+                patch.object(guards, '_unlanded_by_git', side_effect=lambda s, w, m, asked: sorted(asked)) as by_git:
+            missing = guards.unlanded_blockers(state, 'default', commits=dict(self.commits), settled=self.settled)
+        asked = by_git.call_args.args[3] if by_git.called else {}
+        return sorted(missing), sorted(asked)
+
+    def test_a_task_on_the_project_base_takes_both_answers(self):
+        self.assertEqual(self.check(None), (['T-b', 'T-c'], ['T-c']))
+
+    def test_a_task_on_another_tasks_branch_takes_only_landed(self):
+        # The branch may already hold a not-landed Blocker's work: git answers that.
+        self.assertEqual(self.check('task/x1y2z-work'), (['T-b', 'T-c'], ['T-b', 'T-c']))
+
+    def test_a_task_on_another_base_asks_git(self):
+        self.assertEqual(self.check('release'), (['T-a', 'T-b', 'T-c'], ['T-a', 'T-b', 'T-c']))
+
+    def test_settled_keeps_this_devices_answers_about_the_project_base(self):
+        here = landing.actors._device() or tasks.device_name()
+        by_id = {
+            'T-a': {**landing._answer(landed=True, device=here), 'into_project': True, 'as_guard': True},
+            'T-b': {**landing._answer(landed=False, reason=landing.NOT_PUSHED, device=here), 'into_project': True,
+                    'as_guard': True},
+            'T-c': {**landing._answer(landed=True, device='another'), 'into_project': True, 'as_guard': True},
+            'T-d': {**landing._answer(landed=True, device=here), 'into_project': False, 'as_guard': True},
+            'T-e': {**landing._answer(landed=False, reason=landing.UNKNOWN, device=here, unknown=True),
+                    'into_project': True, 'as_guard': True},
+            # Compared with another ref than the Blocker check reads, such as origin/dev while dev
+            # tracks origin/integration (T-2s6s3, ADR 0303).
+            'T-f': {**landing._answer(landed=True, device=here), 'into_project': True, 'as_guard': False},
+            'T-g': {**landing._answer(landed=False, reason=landing.NOT_PUSHED, device=here), 'into_project': True},
+        }
+        self.assertEqual(landing.settled(by_id), {'T-a': True, 'T-b': False})
+
+
+class LandingFollowsItsBase(NeedsYouCase):
+    """The T-9chy8 review's repros, over real repositories: a landed answer and
+    a landed Blocker stop counting once the project's base changes, and a
+    repository with no upstream keeps its Blocker rows to what git says."""
+
+    def setUp(self):
+        super().setUp()
+        landing.reset()
+        guards._landing_cache.clear()
+        guards._blockers_landed.clear()
+        landing._recorded.clear()
+        for clear in (landing.reset, guards._landing_cache.clear, guards._blockers_landed.clear, landing._recorded.clear):
+            self.addCleanup(clear)
+        self.addCleanup(self.settled)
+        status.set_roles('default', {'review'})
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.repo = self.root / 'repo'
+        self.repo.mkdir()
+        _git(self.repo, 'init', '-q', '-b', 'dev')
+        _git(self.repo, 'config', 'user.name', 'Alex Example')
+        _git(self.repo, 'config', 'user.email', 'alex@example.test')
+        self.base = _commit(self.repo, 'README.md', 'start\n', 'start')
+        self.branch = 'dev'
+
+    def settled(self, timeout: float = 10.0) -> None:
+        end = time.time() + timeout
+        while landing._refreshing and time.time() < end:
+            time.sleep(0.01)
+
+    def upstream(self) -> None:
+        _git(self.root, 'init', '-q', '--bare', 'remote.git')
+        _git(self.repo, 'remote', 'add', 'origin', str(self.root / 'remote.git'))
+        _git(self.repo, 'push', '-q', '-u', 'origin', 'dev')
+        _git(self.repo, 'branch', '-q', 'main', self.base)
+        _git(self.repo, 'push', '-q', '-u', 'origin', 'main')
+
+    def folder(self, project, workspace=None) -> dict:
+        return {'ok': True, 'path': str(self.repo), 'project': 'shop', 'branch': self.branch,
+                'commit': _git(self.repo, 'rev-parse', 'HEAD')}
+
+    def landed_blocker(self, *, push: bool) -> tuple[str, str]:
+        """A Done Blocker whose work is merged into dev, and an open Task waiting on it."""
+        _git(self.repo, 'checkout', '-qb', 'task/blk01-work')
+        work = _commit(self.repo, 'feature.py', 'feature\n', 'Work on the Blocker')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _git(self.repo, 'merge', '-q', '--no-ff', '-m', 'Merge the Blocker', 'task/blk01-work')
+        if push:
+            _git(self.repo, 'push', '-q', 'origin', 'dev')
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        blocker = tasks.create('The Blocker', project='shop', acceptance=['ok'], status='ready')['id']
+        tasks.claim(blocker, actor=agent)
+        tasks.checkpoint(blocker, 'worked', branch='task/blk01-work', commit=work, actor=agent)
+        tasks.move(blocker, 'review', actor=agent)
+        tasks.move(blocker, 'done')
+        waiting = tasks.create('Waits on it', project='shop', acceptance=['ok'], status='ready', blockers=[blocker])['id']
+        return blocker, waiting
+
+    def blocker_rows(self) -> list[dict]:
+        return [r for r in needs_you._task_rows('default') if r['kind'] == 'blocker']
+
+    def naming(self, read, commit: str) -> tuple:
+        """``read()``'s answer and the git commands on its thread that name ``commit``."""
+        calls, real, reading = [], git.result, threading.current_thread()
+
+        def counted(path, *args, **options):
+            if threading.current_thread() is reading and any(commit in arg for arg in args):
+                calls.append(args)
+            return real(path, *args, **options)
+        with patch.object(git, 'result', side_effect=counted):
+            return read(), calls
+
+    def test_a_landed_answer_and_a_landed_blocker_stop_counting_when_the_base_changes(self):
+        self.upstream()
+        blocker, waiting = self.landed_blocker(push=True)
+        with patch.object(folders, 'resolve', side_effect=self.folder):
+            self.assertTrue(landing.refresh('default')[blocker]['landed'])
+            self.assertEqual(guards.unlanded_blockers(tasks.get(waiting), 'default'), [])
+            self.assertEqual(self.blocker_rows(), [])
+            # The project's folder moves to main, which never took the Blocker's work.
+            self.branch = 'main'
+            _git(self.repo, 'checkout', '-q', 'main')
+            self.assertEqual(guards.unlanded_blockers(tasks.get(waiting), 'default'), [blocker])
+            landing._cache['default']['at'] = 0.0
+            landing.refresh('default')  # served as it stands, checked in the background
+            self.settled()
+            self.assertFalse(landing.refresh('default')[blocker]['landed'])
+            self.assertEqual([r['task'] for r in self.blocker_rows()], [waiting])
+
+    def test_a_repository_without_an_upstream_shows_no_false_blocker_row(self):
+        blocker, _ = self.landed_blocker(push=False)
+        with patch.object(folders, 'resolve', side_effect=self.folder):
+            answer = landing.refresh('default')[blocker]
+            self.assertEqual((answer['landed'], answer['reason']), (False, landing.NO_FOLDER))
+            self.assertNotIn(blocker, landing.settled(landing.refresh('default')))
+            self.assertEqual(self.blocker_rows(), [])  # git's own check: its work is in local dev
+
+    def test_a_base_tracking_a_differently_named_upstream_shows_no_false_blocker_row(self):
+        """Local dev tracks origin/integration, which holds the Blocker's work while
+        origin/dev does not (basalt-review on T-9chy8, T-2s6s3): landing compares with
+        origin/dev, the Blocker check with dev's upstream, so it takes no landing answer."""
+        self.upstream()
+        blocker, waiting = self.landed_blocker(push=False)
+        _git(self.repo, 'push', '-q', 'origin', 'dev:integration')
+        _git(self.repo, 'branch', '-q', '--set-upstream-to=origin/integration', 'dev')
+        work = tasks.get(blocker)['last_checkpoint']['commit']
+        integration = _git(self.repo, 'rev-parse', 'origin/integration')
+        with patch.object(folders, 'resolve', side_effect=self.folder):
+            # Cold, before anything asked git: one question names the Blocker's commit, the
+            # Blocker check's at dev's upstream; landing's, at origin/dev, waits for the
+            # background (landing-blocker-review on T-2s6s3, ADR 0303).
+            rows, calls = self.naming(self.blocker_rows, work)
+            self.assertEqual(rows, [])
+            self.assertEqual(calls, [('merge-base', '--is-ancestor', work, integration)])
+            self.settled()
+            guards._blockers_landed.clear()
+            self.assertEqual(guards.unlanded_blockers(tasks.get(waiting), 'default'), [])  # the guard alone agrees
+            self.assertEqual(self.blocker_rows(), [])
+            answer = landing.refresh('default')[blocker]
+            self.assertFalse(answer['landed'])  # not in origin/dev, where Deploy would push it
+            self.assertFalse(answer.get('as_guard'))
+            self.assertNotIn(blocker, landing.settled(landing.refresh('default')))
+            self.settled()
+            landing.refresh('default', force=True)  # every answer computed in full
+            self.assertEqual(self.blocker_rows(), [])
+            # Tracking origin/dev again, the two agree: the Blocker check takes landing's answer.
+            _git(self.repo, 'branch', '-q', '--set-upstream-to=origin/dev', 'dev')
+            answer = landing.refresh('default', force=True)[blocker]
+            self.assertTrue(answer['as_guard'])
+            self.assertEqual(landing.settled(landing.refresh('default')), {blocker: False})
+            self.assertEqual([r['task'] for r in self.blocker_rows()], [waiting])
+
+    def test_a_kept_landed_answer_stops_counting_once_its_base_tracks_another_upstream(self):
+        self.upstream()
+        blocker, waiting = self.landed_blocker(push=True)
+        with patch.object(folders, 'resolve', side_effect=self.folder):
+            self.assertEqual(landing.settled(landing.refresh('default')), {blocker: True})
+            stored = landing._stored('default')[blocker]
+            self.assertTrue(stored['as_guard'])
+            # dev now integrates through origin/integration, which never took the Blocker's work.
+            _git(self.repo, 'push', '-q', 'origin', f'{self.base}:refs/heads/integration')
+            _git(self.repo, 'branch', '-q', '--set-upstream-to=origin/integration', 'dev')
+            landing._cache['default']['at'] = 0.0
+            landing.refresh('default')  # served as it stands, checked in the background
+            self.settled()
+            answer = landing.refresh('default')[blocker]
+            self.assertTrue(answer['landed'])  # still in origin/dev: the kept answer stands
+            self.assertFalse(answer['as_guard'])
+            self.assertFalse(landing._stored('default')[blocker].get('as_guard'))
+            self.assertEqual(landing.settled(landing.refresh('default')), {})
+            self.assertEqual([r['task'] for r in self.blocker_rows()], [waiting])
+
+
+class OneQuestionAboutTheWork(unittest.TestCase):
+    """A read asks git one question about a Task's work, whether it is in the
+    base, and leaves answers that need another to the background (T-2s6s3, ADR
+    0303); the shared probe also says whether the commit is here."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root, True)
+        for clear in (guards._ancestry.clear, guards._landing_cache.clear, landing._conflicting.clear):
+            clear()
+            self.addCleanup(clear)
+        self.repo = self.root / 'repo'
+        self.repo.mkdir()
+        _git(self.repo, 'init', '-q', '-b', 'dev')
+        _git(self.repo, 'config', 'user.name', 'Alex Example')
+        _git(self.repo, 'config', 'user.email', 'alex@example.test')
+        self.base = _commit(self.repo, 'README.md', 'start\n', 'start')
+
+    def test_the_ancestry_probe_says_whether_the_commit_is_here(self):
+        path = str(self.repo)
+        _git(self.repo, 'checkout', '-qb', 'work')
+        work = _commit(self.repo, 'feature.py', 'feature\n', 'Work')
+        self.assertIs(guards.in_history(path, self.base, work), True)
+        self.assertIs(guards.in_history(path, work, self.base), False)
+        self.assertIsNone(guards.in_history(path, 'f' * 40, self.base))
+        self.assertNotIn((path, 'f' * 40, self.base), guards._ancestry)  # asked again next time
+        self.assertEqual(guards.work_commit(path, work, None, tip=self.base), work)
+        self.assertEqual(guards.work_commit(path, 'f' * 40, 'work', tip=self.base), work)  # the branch's tip
+
+    def test_a_second_question_about_the_work_is_deferred_on_a_read(self):
+        path = str(self.repo)
+        _git(self.repo, 'checkout', '-qb', 'work')
+        work = _commit(self.repo, 'README.md', 'from work\n', 'Work')
+        with self.assertRaises(guards.Deferred):
+            landing._conflicts(path, self.base, work, once=True)
+        self.assertFalse(landing._conflicts(path, self.base, work))  # computed in the background
+        self.assertFalse(landing._conflicts(path, self.base, work, once=True))  # then kept

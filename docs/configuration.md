@@ -201,7 +201,7 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `dispatch.deploy_branches` | empty | Comma-separated branches the Land role may push to although they are the remote's default branch (usually `main`); other branches are eligible for direct landing. Migrated Shepherd-only workspaces land through approved pull requests into non-default branches. Env `IMPRINT_DISPATCH_DEPLOY_BRANCHES` ([ADR 0239](adr/0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)) |
 | `dispatch.excluded_clients` | empty | Comma-separated clients the Dispatcher never starts here though available; the Board's strip unticks them. Env `IMPRINT_DISPATCH_EXCLUDED_CLIENTS` ([ADR 0222](adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)) |
 | **Hosted sessions** (dashboard: Settings, Hosted sessions) | | |
-| `agents.hosted_max` | `4` | Cursor sessions started from the Agents page (**New Cursor session**) that may run at once on this device, `0` to `16`; `0` starts none. The start form says when the limit is reached; the Dispatcher's limits do not count these sessions, nor these sessions the Dispatcher's. They find Cursor CLI's binary as the Dispatcher does, so `dispatch.cursor.command` names it for them too. Env `IMPRINT_AGENTS_HOSTED_MAX` ([ADR 0278](adr/0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md)) |
+| `agents.hosted_max` | `4` | Hosted Cursor sessions that may run at once on this device, including **New Cursor session** on Agents or the simple Tasks page and **Work on this in Cursor** on the Board, `0` to `16`; `0` starts none. The start form says when the limit is reached; the Dispatcher's limits do not count these sessions, nor these sessions the Dispatcher's. They find Cursor CLI's binary as the Dispatcher does, so `dispatch.cursor.command` names it for them too. Env `IMPRINT_AGENTS_HOSTED_MAX` ([ADR 0278](adr/0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md)) |
 | **Upkeep** | | |
 | `instructions.full_rules` | empty | Comma-separated clients that get the full Imprint rules block instead of the short one. Claude Code, Codex, Cursor, Copilot and OpenCode load skills, so setup writes them four lines pointing to the built-in `imprint` skill; Cline and the desktop apps always get the full guidance. Takes effect when setup or `imprint connect` next runs for the client. Env `IMPRINT_INSTRUCTIONS_FULL_RULES` ([ADR 0214](adr/0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md)) |
 | `upkeep.background` | `true` | Bring what is stored up to date when the queue is idle, after tagging and Organize: synced memories dated back to when they were first stored, this device's data files kept whole without a refresh. A piece at a time at background priority, at most 10 minutes a run; `imprint upkeep` does it in the foreground. Env `IMPRINT_UPKEEP_BACKGROUND` ([ADR 0201](adr/0201-upkeep-brings-what-is-stored-up-to-date-in-the-idle-slot.md)) |
@@ -245,6 +245,10 @@ old config entries stay on disk but do not appear in Settings or cut research
 off at six or twelve rounds. See [ADR 0102](adr/0102-chat-research-follows-progress-and-resource-budgets.md).
 
 Each setting also has an env var, `IMPRINT_*` except `HF_TOKEN` (shown via `imprint config get <key>`). Env vars still work and take priority over config.json.
+
+## Hosted Cursor access on paired devices
+
+For a shared workspace, the host's **Let `<device>` answer my agents** switch controls whether that paired device can answer hosted Cursor prompts. It defaults to off and is available on Live and on Sync under **Paired devices**. [ADR 0252](adr/0252-a-device-lets-a-paired-device-answer-its-agents-only-when-the-person-allows-it.md)
 
 ## Recall
 

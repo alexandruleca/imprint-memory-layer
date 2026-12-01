@@ -85,7 +85,7 @@ class PullRequestCase(DeployCase):
     def waiting_rows(self) -> list[dict]:
         """The Task's entries under Needs you's Waiting to land (ADR 0288), computed afresh."""
         landing.reset()
-        with patch('imprint.agents_live.live', return_value={'agents': []}):
+        with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
             return [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing' and r['task'] == self.task]
 
     def merge_on_github(self, number: int) -> str:

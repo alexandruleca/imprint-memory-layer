@@ -248,6 +248,22 @@ def listed_remote(listing: dict, branch: str | None) -> str | None:
     return remote if remote and remote != '.' else None
 
 
+def upstream_ref(listing: dict, base: str) -> str | None:
+    """The ref ``base_tip(refresh=False)`` reads for ``base``, from a
+    ``branches`` listing: the remote-tracking branch its ``branch.<base>.merge``
+    names when it tracks a remote, whatever that branch is called, else the
+    local branch itself; None when ``base`` is not a local branch or its
+    upstream names no branch."""
+    if base not in listing['heads']:
+        return None
+    _, remote, merge = listing['heads'][base]
+    if not remote or remote == '.':
+        return f'refs/heads/{base}'
+    if not merge.startswith('refs/heads/'):
+        return None
+    return f"refs/remotes/{remote}/{merge.removeprefix('refs/heads/')}"
+
+
 def listed_tip(listing: dict, base: str) -> str | None:
     """``base_tip(refresh=False)``'s commit, read from a ``branches`` listing:
     the upstream's commit for a local branch that tracks a remote, else the
@@ -255,14 +271,14 @@ def listed_tip(listing: dict, base: str) -> str | None:
     branch); GitError where ``base_tip`` raises it."""
     if base not in listing['heads']:
         return None
-    commit, remote, merge = listing['heads'][base]
-    if not remote or remote == '.':
-        return commit
-    if not merge.startswith('refs/heads/'):
+    ref = upstream_ref(listing, base)
+    if ref is None:
         raise GitError(f'Cannot determine the upstream branch for {base}')
-    found = listing['remotes'].get(f"refs/remotes/{remote}/{merge.removeprefix('refs/heads/')}")
+    if ref.startswith('refs/heads/'):
+        return listing['heads'][base][0]
+    found = listing['remotes'].get(ref)
     if not found:
-        raise GitError(f'{remote}/{merge.removeprefix("refs/heads/")} is not here')
+        raise GitError(f"{ref.removeprefix('refs/remotes/')} is not here")
     return found
 
 

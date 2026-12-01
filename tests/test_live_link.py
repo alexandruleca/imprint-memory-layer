@@ -1010,7 +1010,7 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
 
 
 DEVICE = '''
-import asyncio, json, subprocess, sys, time
+import asyncio, contextlib, json, subprocess, sys, time
 sys.path.insert(0, sys.argv[1])
 from imprint import live_link
 mode, peer, shown = sys.argv[2], sys.argv[3], json.loads(sys.argv[4])
@@ -1036,6 +1036,29 @@ def ids(report):
 
 
 async def main():
+    if mode == 'serve_hosted':
+        from imprint.hosted import clients, sessions
+
+        class ACP:
+            def respond(self, request, result):
+                say(event='acp', request=request, result=result)
+
+        session = sessions.Session(clients.CURSOR, 'fixture', 'default', None, None)
+        session.conn = ACP()
+        sessions._sessions[session.id] = session
+        session.record.prompt('Open the hosted record')
+        session._permission('permission', {
+            'toolCall': {'title': 'Read fixture', 'kind': 'read'},
+            'options': [{'optionId': 'read-once', 'name': 'Allow once', 'kind': 'allow_once'}],
+        })
+        session._question('question', {'questions': [
+            {'id': 'colour', 'prompt': 'Which colour?', 'options': [
+                {'id': 'blue', 'label': 'Blue'}, {'id': 'green', 'label': 'Green'},
+            ]},
+        ]})
+        say(event='fixture', agent=session.id)
+        await live_link.run()  # the dashboard server's real Live report
+        return
     if mode == 'serve_control':
         from imprint import agent_activity, config, permission_prompts, processes, tasks
         from imprint.dispatch import store
@@ -1084,6 +1107,22 @@ async def main():
 
     await until(lambda: state().get('online'))
     say(event='online', name=state()['name'])
+    if mode == 'dashboard':
+        from fastapi.testclient import TestClient
+        from imprint.api import app
+
+        # manage() is already running on this device; leave app lifespan off.
+        with contextlib.closing(TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))) as api:
+            while line := await asyncio.to_thread(sys.stdin.readline):
+                op, body = json.loads(line)
+                base = f"/api/agents/remote/{peer}/{body.pop('agent')}"
+                if op == 'answer':
+                    response = await asyncio.to_thread(api.post, f'{base}/actions/answer', json=body)
+                else:
+                    path = '/api/agents/live' if op == 'live' else f'{base}/conversation'
+                    response = await asyncio.to_thread(api.get, path, params=body)
+                say(event='reply', status=response.status_code, body=response.json())
+        return
     if mode == 'control':
         while True:
             line = await asyncio.to_thread(sys.stdin.readline)
@@ -1131,8 +1170,14 @@ P1, P2 = '1f' * 16, '3a' * 16
 
 class TwoDeviceTests(unittest.TestCase):
     def setUp(self):
+        from imprint import agent_activity
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        # agent_activity keeps one process-wide connection, opened on the first device's
+        # data folder this test touches: close it before the folder goes (Windows cannot
+        # delete an open database), and drop any earlier test's.
+        agent_activity.close()
+        self.addCleanup(agent_activity.close)
         root = Path(temp.name)
         self.relay = self._relay()
         self.env = {}
@@ -1189,6 +1234,64 @@ class TwoDeviceTests(unittest.TestCase):
             self.assertTrue(line, proc.stderr.read() if proc.poll() is not None else 'no output')
             events.append(json.loads(line))
         return events
+
+    def test_remote_live_and_answers_for_a_hosted_cursor_session(self):
+        from imprint import config, permission_prompts
+
+        server = self._start(A, 'serve_hosted', B, {})
+        sid = self._events(server, 'fixture')[-1]['agent']
+        viewer = self._start(B, 'dashboard', A, {})
+        self._events(viewer, 'online')
+
+        def request(op, body=None, *, status=200):
+            viewer.stdin.write(json.dumps([op, {'agent': sid, **(body or {})}]) + '\n')
+            viewer.stdin.flush()
+            reply = self._events(viewer, 'reply')[-1]
+            self.assertEqual(reply['status'], status, reply['body'])
+            return reply['body']
+
+        deadline = time.monotonic() + slack(15)
+        while True:
+            [device] = request('live')['devices']
+            if device['agents']:
+                break
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.05)
+        self.assertEqual(device['fingerprint'], A)
+        self.assertEqual(device['answer_workspaces'], [])
+        [card] = device['agents']
+        self.assertEqual((card['id'], card['client'], card['state']), (sid, 'cursor-hosted', 'needs_answer'))
+        self.assertTrue(card['hosted'])
+        prompts = {p['kind']: p for p in card['prompts']}
+        permission, question = prompts['permission']['id'], prompts['question']['id']
+        self.assertEqual(prompts['permission']['options'][0]['name'], 'Allow once')
+        self.assertEqual(prompts['question']['questions'][0]['question'], 'Which colour?')
+        trail = request('trail')
+        self.assertEqual(trail['entries'][0]['text'], 'Open the hosted record')
+
+        allow = {'prompt': permission, 'answer': {'decision': 'allow'}}
+        choose = {'prompt': question, 'answer': {'decision': 'answer', 'answers': [{'options': [1]}]}}
+        for action in (allow, choose):
+            self.assertIn("doesn't let device-b answer", request('answer', action, status=409)['error'])
+        with self._as(A):
+            self.assertEqual({p['id'] for p in permission_prompts.pending(config.get_data_dir()) if not p.get('answered')},
+                             {permission, question})
+            sync_pairs.set_lets_peer_answer(P1, True)
+
+        self.assertEqual(request('answer', allow)['state'], 'delivered')
+        approval = self._events(server, 'acp')[-1]
+        self.assertEqual(approval['result'], {'outcome': {'outcome': 'selected', 'optionId': 'read-once'}})
+        self.assertEqual(request('answer', choose)['state'], 'delivered')
+        choice = self._events(server, 'acp')[-1]
+        self.assertEqual(choice['result'], {'outcome': {'outcome': 'answered', 'answers': [
+            {'questionId': 'colour', 'selectedOptionIds': ['green']},
+        ]}})
+        self.assertIn('no longer pending', request('answer', choose, status=409)['error'])
+        with self._as(A), self.assertRaisesRegex(LookupError, 'answered already'):
+            permission_prompts.answer(config.get_data_dir(), permission, {'decision': 'deny'})
+        changed = request('trail', {'after': trail['next']})['entries']
+        self.assertEqual([entry['text'] for entry in changed if entry['kind'] == 'permission'],
+                         ['You chose Allow once from device-b', 'You answered: Green from device-b'])
 
     def test_remote_actions_require_the_matching_local_pair_grant_and_record_the_asking_device(self):
         from imprint import agent_messages, config, permission_prompts, tasks

@@ -163,7 +163,9 @@ jobs:
 
   build-release:
     needs: analyze
-    if: needs.analyze.outputs.version != ''
+    # !cancelled(): without a status function GitHub adds success(), which is false
+    # when the ci gate was skipped, as it always is on a manual dispatch (T-zqnmh).
+    if: ${{ !cancelled() && needs.analyze.result == 'success' && needs.analyze.outputs.version != '' }}
     uses: ./.github/workflows/build-release.yml
     permissions:
       contents: write

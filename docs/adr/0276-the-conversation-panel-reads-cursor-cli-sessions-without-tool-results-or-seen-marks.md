@@ -35,7 +35,7 @@ A Cursor CLI session on Live opens the same panel as Claude Code and Codex. `age
 2. **Replies and tool calls.** Each text block is a reply, in full.
    - Each `tool_use` is a tool row labelled by Live's rules. A `CallDynamicTool` call shows as `mcp__<namespace>__<toolName>` with its arguments ([ADR 0262](0262-live-reads-cursor-transcripts-by-when-their-steps-were-written.md)).
    - The row carries `no_result`. It is never shown as running, and when opened it says Cursor records no tool results.
-3. **Turn ends.** `turn_ended` is a `turn` entry: a line reading "Turn ended", or "Turn ended: <status>" in red for any status other than `success`.
+3. **Turn ends.** `turn_ended` is a `turn` entry: a line reading "Turn ended", or "Turn ended: `<status>`" in red for any status other than `success`.
 4. **Times.** Times come from three places:
    - a prompt is timed by its `<timestamp>`, to the minute;
    - lines a poll reads as new while the panel is open are timed by the file's last write, no later than now, as Live times Cursor's records;
