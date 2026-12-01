@@ -1,0 +1,229 @@
+"""The merge path owns ADR landing (ADR 0305): a branch's new records are
+numbered after the base's as it lands, and the index merges by record."""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+from imprint import adr_landing
+
+README = """---
+title: Architecture decision records
+description: The index.
+---
+
+## Current decisions
+
+### Process
+
+{current}
+## Open proposals
+
+Under consideration.
+
+{proposed}
+## Decision log
+
+| ADR | Date | Status | Title |
+| --- | --- | --- | --- |
+{log}
+## How to write and maintain ADRs
+
+Rules.
+"""
+
+
+def record(number: int, title: str, status: str = 'Accepted', extra: str = '', body: str = '') -> str:
+    return (f'---\ntitle: ADR {number:04d} — {title}\ndescription: {title}.\n---\n\n'
+            f'- Status: {status}\n- Date: 2026-12-01\n{extra}\n## Context\n\n{body or title}\n')
+
+
+def name(number: int, slug: str) -> str:
+    return f'{number:04d}-{slug}.md'
+
+
+def entry(number: int, slug: str, text: str) -> str:
+    return f'- [ADR {number:04d}]({name(number, slug)}) **{text}.** One line.'
+
+
+def row(number: int, slug: str, title: str, status: str = 'Accepted') -> str:
+    return f'| [{number:04d}]({name(number, slug)}) | 2026-12-01 | {status} | {title} |'
+
+
+class LandingCase(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ['rm', '-rf', str(self.root)])
+        self.git('init', '-q', '-b', 'dev')
+        self.git('config', 'user.name', 'Alex Example')
+        self.git('config', 'user.email', 'alex@example.test')
+        self.records = {1: ('first', 'First'), 2: ('second', 'Second')}
+        self.write_index(self.records, current=[1, 2])
+        for number, (slug, title) in self.records.items():
+            self.write(f'docs/adr/{name(number, slug)}', record(number, title))
+        self.write('docs/notes.md', 'Notes.\n')
+        self.commit('Start')
+        self.start = self.head()
+
+    def git(self, *args) -> str:
+        return subprocess.run(['git', '-C', str(self.root), *args], capture_output=True, text=True,
+                              check=True).stdout.strip()
+
+    def head(self) -> str:
+        return self.git('rev-parse', 'HEAD')
+
+    def write(self, path: str, text: str):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def commit(self, message: str):
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', message)
+
+    def write_index(self, records: dict, current: list[int], proposed=(), statuses=None):
+        statuses = statuses or {}
+        self.write('docs/adr/README.md', README.format(
+            current='\n'.join(entry(n, records[n][0], records[n][1]) for n in current) + '\n',
+            proposed='\n'.join(entry(n, records[n][0], records[n][1]) for n in proposed) + '\n',
+            log='\n'.join(row(n, *records[n], status=statuses.get(n, 'Accepted')) for n in sorted(records))))
+
+    def branch(self, branch: str, number: int, slug: str, title: str, mention: bool = True) -> str:
+        """A branch from the start adding one record, its index entries and a mention elsewhere."""
+        self.git('checkout', '-q', '-b', branch, self.start)
+        records = {**self.records, number: (slug, title)}
+        self.write_index(records, current=sorted(records))
+        self.write(f'docs/adr/{name(number, slug)}', record(number, title, body=f'See [ADR {number:04d}]({name(number, slug)}).'))
+        if mention:
+            self.write(f'docs/{slug}.md', f'{title} (ADR {number:04d}).\n')
+        self.commit(f'Record {title}')
+        tip = self.head()
+        self.git('checkout', '-q', 'dev')
+        return tip
+
+    def tree_files(self, commit: str) -> list[str]:
+        return self.git('ls-tree', '--name-only', f'{commit}:docs/adr').split('\n')
+
+    def show(self, commit: str, path: str) -> str:
+        return self.git('show', f'{commit}:{path}')
+
+    def assert_consistent(self, commit: str):
+        """What tests/test_adr_records.py checks of the index, on ``commit``."""
+        names = [n for n in self.tree_files(commit) if adr_landing.RECORD.match(n)]
+        self.assertEqual([int(n[:4]) for n in sorted(names)], list(range(1, len(names) + 1)))
+        texts = {n: self.show(commit, f'docs/adr/{n}') + '\n' for n in names}
+        for n, text in texts.items():
+            self.assertTrue(text.startswith(f'---\ntitle: ADR {n[:4]} — '), n)
+        index = self.show(commit, 'docs/adr/README.md') + '\n'
+        self.assertEqual(adr_landing.mismatches(index, texts), [])
+        rows = adr_landing._log_rows(index)
+        self.assertEqual(len(rows), len(names))
+        for row_text, n in zip(rows, sorted(names)):
+            self.assertTrue(adr_landing._matches(row_text, n, adr_landing.parse(texts[n])), row_text)
+
+
+class LandTests(LandingCase):
+    def test_two_branches_that_took_the_same_number_both_land_and_the_second_is_renumbered(self):
+        one = self.branch('task/one', 3, 'one', 'One')
+        two = self.branch('task/two', 3, 'two', 'Two')
+        first = adr_landing.land(str(self.root), self.start, one, 'Merge task/one')
+        self.assertEqual(first.renumbered, {})
+        self.assertIsNotNone(first.commit)
+        dev = first.commit
+        second = adr_landing.land(str(self.root), dev, two, 'Merge task/two')
+        self.assertEqual(second.renumbered, {'0003-two.md': '0004-two.md'})
+        self.assertEqual(second.conflicts, [])
+        landed = second.commit
+        self.assertEqual(self.git('rev-list', '--parents', '-n', '1', landed).split()[1:], [dev, second.source])
+        self.assertEqual(self.git('rev-parse', f'{second.source}^'), two)  # the branch's own work is in
+        self.assertIn('0003-one.md', self.tree_files(landed))  # the published record never changes
+        self.assertEqual(self.show(landed, 'docs/adr/0003-one.md'), self.show(dev, 'docs/adr/0003-one.md'))
+        moved = self.show(landed, 'docs/adr/0004-two.md')
+        self.assertTrue(moved.startswith('---\ntitle: ADR 0004 — Two'))
+        self.assertIn('See [ADR 0004](0004-two.md).', moved)
+        self.assertNotIn('0003-two.md', self.tree_files(landed))
+        self.assertEqual(self.show(landed, 'docs/two.md'), 'Two (ADR 0004).')
+        self.assertEqual(self.show(landed, 'docs/one.md'), 'One (ADR 0003).')  # the base's own mention stays
+        self.assert_consistent(landed)
+
+    def test_an_index_conflict_alone_is_resolved_without_renumbering(self):
+        one = self.branch('task/one', 3, 'one', 'One', mention=False)
+        two = self.branch('task/two', 4, 'two', 'Two', mention=False)  # numbered ahead by hand
+        dev = adr_landing.land(str(self.root), self.start, one, 'Merge task/one').commit
+        code = subprocess.run(['git', '-C', str(self.root), 'merge-tree', '--write-tree', dev, two],
+                              capture_output=True).returncode
+        self.assertEqual(code, 1, 'a plain merge conflicts on the index')
+        landed = adr_landing.land(str(self.root), dev, two, 'Merge task/two')
+        self.assertEqual((landed.renumbered, landed.conflicts), ({}, []))
+        self.assertEqual(landed.source, two)
+        self.assert_consistent(landed.commit)
+        current = adr_landing._sections(self.show(landed.commit, 'docs/adr/README.md'))
+        self.assertTrue(current)
+
+    def test_a_gap_left_by_a_reserved_number_is_closed(self):
+        two = self.branch('task/two', 5, 'two', 'Two')
+        landed = adr_landing.land(str(self.root), self.start, two, 'Merge task/two')
+        self.assertEqual(landed.renumbered, {'0005-two.md': '0003-two.md'})
+        self.assert_consistent(landed.commit)
+
+    def test_another_conflict_is_left_with_the_records_numbered(self):
+        one = self.branch('task/one', 3, 'one', 'One')
+        two = self.branch('task/two', 3, 'two', 'Two')
+        for tip in (one, two):
+            self.git('checkout', '-q', tip)
+            self.write('docs/notes.md', f'Notes from {tip}.\n')
+            self.commit('Notes')
+            if tip == one:
+                one = self.head()
+            else:
+                two = self.head()
+        self.git('checkout', '-q', 'dev')
+        dev = adr_landing.land(str(self.root), self.start, one, 'Merge task/one').commit
+        landed = adr_landing.land(str(self.root), dev, two, 'Merge task/two')
+        self.assertIsNone(landed.commit)
+        self.assertEqual(landed.conflicts, ['docs/adr/README.md', 'docs/notes.md'])
+        self.assertIn('0004-two.md', self.tree_files(landed.source))
+        self.assertIsNone(landed.index)  # the merged records cannot be read while another file conflicts
+
+    def test_both_sides_changing_one_entry_differently_is_left_to_a_person(self):
+        self.git('checkout', '-q', '-b', 'task/one', self.start)
+        self.write('docs/adr/README.md', self.show(self.start, 'docs/adr/README.md').replace(
+            '**First.** One line.', '**First.** Changed here.') + '\n')
+        self.commit('Reword First here')
+        one = self.head()
+        self.git('checkout', '-q', '-b', 'task/two', self.start)
+        self.write('docs/adr/README.md', self.show(self.start, 'docs/adr/README.md').replace(
+            '**First.** One line.', '**First.** Changed there.') + '\n')
+        self.commit('Reword First there')
+        two = self.head()
+        self.git('checkout', '-q', 'dev')
+        dev = adr_landing.land(str(self.root), self.start, one, 'Merge task/one').commit
+        landed = adr_landing.land(str(self.root), dev, two, 'Merge task/two')
+        self.assertEqual((landed.commit, landed.conflicts), (None, ['docs/adr/README.md']))
+
+    def test_a_base_without_an_index_or_a_branch_without_records_merges_as_usual(self):
+        self.git('checkout', '-q', '-b', 'task/code', self.start)
+        self.write('code.py', 'print(1)\n')
+        self.commit('Code')
+        self.assertIsNone(adr_landing.land(str(self.root), self.start, self.head(), 'Merge'))
+        self.git('checkout', '-q', 'dev')
+
+
+class RewriteTests(unittest.TestCase):
+    def test_filenames_and_mentions_of_renumbered_records_change_and_nothing_else(self):
+        moved = {'0305-a.md': '0307-a.md', '0306-b.md': '0308-b.md'}
+        text = ('[ADR 0305](0305-a.md), ADRs 0305-0306, ADRs 0303, 0305 and 0306; ADR 0303 stays; '
+                'port 0305 stays; docs/adr/0306-b.md; title: ADR 0306 — B; 10305-a.md stays')
+        self.assertEqual(adr_landing.rewrite(text, moved),
+                         '[ADR 0307](0307-a.md), ADRs 0307-0308, ADRs 0303, 0307 and 0308; ADR 0303 stays; '
+                         'port 0305 stays; docs/adr/0308-b.md; title: ADR 0308 — B; 10305-a.md stays')
+
+    def test_numbers_swap_in_one_pass(self):
+        moved = {'0001-a.md': '0002-a.md', '0002-b.md': '0003-b.md'}
+        self.assertEqual(adr_landing.rewrite('ADR 0001, ADR 0002, 0001-a.md, 0002-b.md', moved),
+                         'ADR 0002, ADR 0003, 0002-a.md, 0003-b.md')
+
+
+if __name__ == '__main__':
+    unittest.main()
