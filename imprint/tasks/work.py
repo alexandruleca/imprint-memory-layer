@@ -48,7 +48,7 @@ _ROLE = re.compile(r'[a-z]{1,16}')
 
 
 def announce_dispatching(device: str, name: str, on: bool, workspace: str | None = None,
-                         roles=None) -> None:
+                         roles=None, *, review_branches: bool = True) -> None:
     """Tell paired devices whether this device's Dispatcher is switched on
     for this workspace (ADR 0220), and with which roles (ADR 0237). The
     switches stay on the device; this copy travels with the Board only so
@@ -56,6 +56,8 @@ def announce_dispatching(device: str, name: str, on: bool, workspace: str | None
     value = {'on': bool(on), 'name': str(name)[:64]}
     if roles is not None:
         value['roles'] = sorted({str(role) for role in roles if _ROLE.fullmatch(str(role))})
+    if not review_branches:
+        value['review_branches'] = False
     value = json.dumps(value)
     with _writing(workspace) as conn:
         conn.execute('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
@@ -80,7 +82,8 @@ def dispatching(workspace: str | None = None) -> list[dict]:
             roles = sorted({r for r in roles if isinstance(r, str) and _ROLE.fullmatch(r)}) \
                 if isinstance(roles, list) else (list(_SWITCH_ROLES) if on else [])
             found.append({'device': row['key'][len(DISPATCHING):], 'name': str(value['name']), 'on': on,
-                          'roles': roles, 'at': float(row['updated_at'])})
+                          'roles': roles, 'at': float(row['updated_at']),
+                          'review_branches': value.get('review_branches') is not False})
         except (ValueError, KeyError, TypeError):
             continue
     return sorted(found, key=lambda d: d['name'].lower())

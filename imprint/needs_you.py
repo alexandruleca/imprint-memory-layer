@@ -58,9 +58,10 @@ def _reviewed_somewhere(workspace: str) -> bool:
     """Whether a device's Dispatcher, this one or a paired one, reviews this
     workspace's Tasks (ADR 0237); an earlier release's ``on`` counts."""
     from .dispatch import store
-    if 'review' in store.roles(workspace):
+    if 'review' in store.roles(workspace) and store.review_branches(workspace):
         return True
-    return any(d['on'] and 'review' in (d.get('roles') or []) for d in tasks.dispatching(workspace))
+    return any(d['on'] and d.get('review_branches', True) and 'review' in (d.get('roles') or [])
+               for d in tasks.dispatching(workspace))
 
 
 def _versioned(kind: str, state: dict, version=None) -> str:
@@ -222,9 +223,9 @@ PASSED_NOTE = 'is ready to merge.'
 def _merged_somewhere(workspace: str) -> bool:
     """Whether a device's Dispatcher, this one or a paired one, deploys or shepherds this workspace's Tasks."""
     from .dispatch import store
-    if store.roles(workspace) & {'deploy', 'shepherd'}:
+    if 'land' in store.roles(workspace):
         return True
-    return any(d['on'] and {'deploy', 'shepherd'} & set(d.get('roles') or []) for d in tasks.dispatching(workspace))
+    return any(d['on'] and {'land', 'deploy', 'shepherd'} & set(d.get('roles') or []) for d in tasks.dispatching(workspace))
 
 
 def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
@@ -250,7 +251,7 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
         if note is None:
             continue
         if PASSED_NOTE in note['text']:
-            reason = f"{note['text']} No device's Deploy or Shepherd merges it: merge it yourself."
+            reason = f"{note['text']} No device has Land on: merge it yourself."
         else:
             reason = 'Reviewed and ready to merge, but Imprint ' + note['text'].replace('The Dispatcher on this device ', '', 1)
         row = _row('merge', f"merge:{state['id']}:{note['id']}", state['id'], state['title'], _short(reason),

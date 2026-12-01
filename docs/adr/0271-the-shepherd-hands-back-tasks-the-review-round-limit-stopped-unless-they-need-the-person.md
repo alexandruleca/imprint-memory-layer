@@ -3,11 +3,12 @@ title: ADR 0271 — The Shepherd hands back Tasks the review-round limit stopped
 description: With the Shepherd role on, a Dispatched session reads each Ready Task the review-round limit handed to the person and decides whether it needs new input from the person; when it does not, Imprint marks it Ready for pickup, at most twice per Task, and the Dispatcher's counts start again.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-30
 - Amends:
   - [ADR 0266](0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md) — who marks a Task ready for pickup: also Imprint, on a Shepherd session's verdict, and its unassignment restarts the counts too
   - [ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md) — what the review-round limit's hand-off means: with the Shepherd on, it is judged before it waits for the person
+- Amended by: [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md) — the hand-back judgment moves into Review
 - Related: [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md) (Questions to the person, which a hand-back never clears), [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) (the Shepherd role and its merge pass), [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md) (a read-only Dispatched session)
 
 ## Context

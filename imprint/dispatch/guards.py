@@ -75,7 +75,7 @@ def failures_in_a_row() -> int:
     count = 0
     failed_starts = set()
     for run in store.recent(100):
-        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused') or run['role'] == 'deploy':
+        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused') or run['role'] in store.LAND_ROLES:
             continue
         if run['started_at'] < since or run['outcome'] != 'failed':
             break
@@ -168,7 +168,7 @@ def _after_failed_start(run: dict) -> None:
     task, workspace = run['task'], run['workspace']
     since = handed_back_at(tasks.history(task, workspace=workspace))
     previous = next((r for r in store.runs_of(task)
-                     if r['workspace'] == workspace and r['role'] != 'deploy'
+                     if r['workspace'] == workspace and r['role'] not in store.LAND_ROLES
                      and r['id'] != run['id'] and r['ended_at'] is not None
                      and since < r['ended_at'] <= run['ended_at']), None)
     if not previous or previous['outcome'] != 'failed' or previous['pid'] is not None \

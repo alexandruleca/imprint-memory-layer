@@ -142,9 +142,10 @@ class ReasonTests(NeedsYouCase):
             tasks.assign(task, add=['user'], actor=SYSTEM)
         tasks.move(self.task, 'done')
         tasks.move(other, 'cancelled')
-        # Comments and assignments end with the Task; a Done Task may still
-        # wait under Waiting to land (ADR 0288), which is not this check.
+        # Comments and assignments of Done/Cancelled do not wait (ADR 0265). A Done
+        # Task may still wait under Waiting to land until its work lands (ADR 0288).
         self.assertEqual([r for r in self.rows() if r['kind'] != 'landing'], [])
+        self.assertEqual([r['task'] for r in self.rows('landing')], [self.task])
         self.assertEqual(tasks.user_inbox(mark=False), [])
         self.assertEqual(self.api.get('/api/tasks/inbox').json()['comments'], [])  # the toasts and the drawer
         tasks.move(other, 'ready')  # reopened: what was written to the person waits again
