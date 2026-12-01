@@ -54,4 +54,4 @@ A Task assigned to no client goes to `dispatch.default_client`, else to the firs
   - a started run moving the Rotation on, so the next candidate goes to the next client, and the strip's status naming it.
 - `test_dispatch_*` passes on Linux.
 - The dashboard's TypeScript checks and ESLint pass for the strip's "In turn" choice.
-- **Not run:** the Rotation over a day of real runs, and a review taken by Cursor CLI.
+- **Seen on real devices, 2026-11-28 to 2026-12-01** (T-r86rp, T-g4kmb): Northrend's Dispatched starts went to Claude Code 147, Codex 142 and Cursor CLI 76 (Outland.local's 89 and bedrock's 66 used all three too). Its Work starts on 2026-12-01 took the clients in turn (Claude Code, Cursor CLI, Codex, …), and its Rotation record names the last client it started. Cursor CLI took reviews, e.g. T-z9c79's on 2026-11-30 at 23:10.

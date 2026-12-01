@@ -68,3 +68,7 @@ Until then the Task waits, and the Needs-you entry says which Blocker's work has
 ## Validation
 
 The Dispatcher tests use disposable repositories and local remotes to cover base updates, merge parents and author identity, review diffs, conflict handoff, interrupted worktree recovery, cached upstream fallback, and Blocker ancestry. The same tests run in the native Linux and Windows CI matrix. The original remote and merge regression suite passed on Linux and native Windows. The follow-up handoff publication and interactive review regressions passed on Linux, including abbreviated Handoffs with conflicts, rejected pushes at a passing verdict, and prior Task history beyond the ten most recent checkpoints. Native Windows execution of those follow-up cases remains unverified because this session could not launch a Windows process from WSL. The full Linux suite stalled in the FastAPI TestClient on both the base revision and this branch.
+
+- **Seen on real devices, 2026-11-29 to 2026-12-01** (T-r86rp, T-g4kmb): dev holds 83 `Merge base dev` commits, the message the Dispatcher writes when it takes a Task branch's base in before a run (`worktrees.prepare`).
+- **Not run:** a Blocker's work reaching the base and so releasing the Task that waited on it, checked on a device.
+

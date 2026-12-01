@@ -80,4 +80,5 @@ Recording and setting up run every five minutes, on a thread of their own, so a 
   - a project without a recorded source, and a clone that fails, show why and back off;
   - `dispatch.setup_projects` false sets nothing up;
   - a Windows device whose projects all live in one running distribution sets up there, and on Windows when one project lives on Windows; the clone inside a distribution runs through `wsl.exe` with the prompts off and the protocols limited.
-- **Not run:** a real clone on bedrock or Outland.local from the remote Northrend records, and a clone inside a distribution on a Windows device. These are Task T-jzp7p's two-device check.
+- **Seen on real devices, 2026-11-29 to 2026-12-01** (T-r86rp, T-g4kmb): Northrend recorded both projects' sources on the Board as git URLs with their bases (`project:imprint-memory-layer` → `dev`, `project:gdpr-web-compliance` → `main`). Outland.local then ran 89 Dispatched sessions (87 in imprint-memory-layer, 2 in gdpr-web-compliance) and bedrock 66 (25 in imprint-memory-layer, 41 in gdpr-web-compliance), each in its own `~/.imprint/worktrees/<project>`.
+- **Not run:** confirming from those devices that their project folders were Imprint's clones (`~/.imprint/projects/<project>`, kept device-local) rather than earlier checkouts, and a clone inside a distribution on a Windows device.

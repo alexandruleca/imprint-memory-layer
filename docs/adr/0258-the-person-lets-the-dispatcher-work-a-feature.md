@@ -50,4 +50,4 @@ Interactive agents still take a Feature's Tasks only when the person asks them (
   - a Dispatched session works a Task of a switched-on Feature to Review;
   - `imprint tasks dispatch feature <id> on|off` switches it, and switching it on is refused inside a Dispatched session.
 - The dashboard's TypeScript checks and ESLint pass for the Features tab's switch.
-- **Not run:** a real Feature worked through by the Dispatcher across devices.
+- **Seen on real devices, 2026-11-29 to 2026-12-01** (T-r86rp, T-g4kmb): the person switched 12 Features on (11 on 2026-11-29, T-ner81 on 2026-11-30) and 8 of them off again on 2026-11-30. While they were on, the three devices started Dispatched sessions on their Tasks: T-vhdhg 78 (Northrend 50, bedrock 28), T-gx3ck 43 (Northrend 27, Outland.local 10, bedrock 6), T-ner81 38 (Northrend 26, Outland.local 12), T-mnaf8 14 (all three), and a few more on T-p8tpj, T-zrcx5, T-15jdy, T-sw7t1, T-q75ey and T-jrg9a.
