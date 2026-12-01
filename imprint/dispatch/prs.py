@@ -24,6 +24,7 @@ TTL = 300.0
 _FAILING = {'FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'}
 _FIELDS = 'number,url,state,isDraft,reviewDecision,baseRefName,headRefName,statusCheckRollup,mergeCommit,body'
 _cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
+_unanswered: dict[tuple[str, str], float] = {}  # lookups gh could not answer, for pull_request alone
 
 
 class GitHubError(RuntimeError):
@@ -92,13 +93,21 @@ def pull_request(remote_url: str, branch: str | None) -> dict | None:
     state, isDraft, reviewDecision, baseRefName, headRefName,
     statusCheckRollup, mergeCommit, body}``; None when there is none or it
     cannot be asked (that answer is kept for ``TTL`` too)."""
+    repo = github_repo(remote_url)
+    key = (repo or '', branch or '')
+    if time.monotonic() - _unanswered.get(key, float('-inf')) < TTL:
+        return None
     try:
         return find(remote_url, branch)
     except GitHubError:
-        repo = github_repo(remote_url)
-        if repo and branch:
-            _cache[(repo, branch)] = (time.monotonic(), None)
+        _unanswered[key] = time.monotonic()
         return None
+
+
+def unanswered(remote_url: str, branch: str | None) -> bool:
+    """Whether ``pull_request`` last found that gh could not answer for ``branch`` (within ``TTL``)."""
+    key = (github_repo(remote_url) or '', branch or '')
+    return time.monotonic() - _unanswered.get(key, float('-inf')) < TTL
 
 
 def create(remote_url: str, *, base: str, head: str, title: str, body: str) -> dict:
@@ -133,6 +142,7 @@ def forget(remote_url: str, branch: str) -> None:
     repo = github_repo(remote_url)
     if repo:
         _cache.pop((repo, branch), None)
+        _unanswered.pop((repo, branch), None)
 
 
 def approved(pr: dict | None) -> bool:
@@ -154,3 +164,4 @@ def compare_url(remote_url: str, base: str, branch: str | None) -> str | None:
 def reset() -> None:
     """Forget the answers (tests)."""
     _cache.clear()
+    _unanswered.clear()

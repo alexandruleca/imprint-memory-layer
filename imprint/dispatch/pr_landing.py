@@ -284,7 +284,7 @@ def held(state: dict, history: list[dict], remote_url: str | None, stamp: float)
     """Whether the Task waits on its open pull request and nothing changed:
     Imprint's note says one waits for the person, the Task did not change
     since (or Deploy found it up to date at this change), and GitHub, asked
-    at most every ``prs.TTL``, still has it open."""
+    at most every ``prs.TTL``, still has it open, or could not be asked."""
     noted = noted_head(history)
     if noted is None or not remote_url:
         return False
@@ -293,6 +293,8 @@ def held(state: dict, history: list[dict], remote_url: str | None, stamp: float)
     if _changed_since(history, note['recorded_at']) and _checked.get(state['id']) != stamp:
         return False
     pr = prs.pull_request(remote_url, head)
+    if pr is None and prs.unanswered(remote_url, head):
+        return True  # gh could not say: asked again after prs.TTL
     return bool(pr) and pr.get('state') == 'OPEN'
 
 

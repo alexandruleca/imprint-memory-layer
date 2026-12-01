@@ -267,6 +267,27 @@ class LifecycleTests(PullRequestCase):
         self.assertEqual(self.github.calls, [])
 
 
+class GitHubFailureTests(PullRequestCase):
+    def test_gh_failing_holds_an_open_pull_request_and_a_failed_open_is_told_once(self):
+        self.passed()
+        self.dispatcher.deploy()
+        prs.reset()
+        with patch.object(prs, 'TTL', 300.0), \
+                patch.object(prs, '_gh', side_effect=prs.GitHubError('gh: HTTP 502')) as asked:
+            self.assertEqual(self.ids(), [])  # GitHub could not say: still held
+            self.assertEqual(self.ids(), [])
+            self.assertEqual(asked.call_count, 1)  # and asked again only after prs.TTL
+        self.github.prs.clear()
+        prs.reset()
+        with patch.object(prs, '_gh', side_effect=prs.GitHubError('gh: not logged in')):
+            run = self.dispatcher.deploy()
+            self.assertEqual(run['outcome'], 'failed')
+            self.assertIn('gh: not logged in', run['detail'])
+            self.assertIsNone(self.dispatcher.deploy())  # held until the branch, the base or the Task moves
+        [note] = self.notes(deploy.FAILED)
+        self.assertIn('could not deploy it to origin/main: gh: not logged in', note)
+
+
 class StackedTests(PullRequestCase):
     def test_a_stacked_branch_brings_only_the_commits_naming_the_task(self):
         work = self.stacked()
