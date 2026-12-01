@@ -402,6 +402,29 @@ class BaseRefreshTests(RemoteCase):
         self.assertTrue(git.is_ancestor(review['worktree'], child, 'HEAD'))
         self.assertTrue(git.is_ancestor(review['worktree'], child, tasks.handoff(self.task)['commit']))
 
+    def test_a_review_soon_after_another_fetches_a_commit_pushed_between(self):
+        """The first review's refresh of the Task branch does not stop the next
+        one from fetching its Handoff, pushed in the same minute (T-ef2d4)."""
+        branch = self.worked_here()['branch']
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
+            self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'returned')
+        _git(self.other, 'fetch', '-q', 'origin', f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
+        _git(self.other, 'checkout', '-q', '-B', branch, f'origin/{branch}')
+        (self.other / 'more.txt').write_text('more')
+        _git(self.other, 'add', 'more.txt')
+        _git(self.other, 'commit', '-qm', 'More from elsewhere')
+        _git(self.other, 'push', '-q', 'origin', branch)
+        commit = git.run(str(self.other), 'rev-parse', 'HEAD')
+        self.assertFalse(git.has_commit(str(self.repo), commit))
+        holder = tasks.agent('conversation:elsewhere', client='codex')
+        tasks.claim(self.task, actor=holder)
+        tasks.checkpoint(self.task, 'More', branch=branch, commit=commit, actor=holder)
+        tasks.move(self.task, 'review', actor=holder)
+
+        review = dispatched.run(self.task, role='review')
+        self.assertEqual(review['outcome'], 'passed', review)
+        self.assertTrue(git.is_ancestor(review['worktree'], commit, 'HEAD'))
+
     def test_review_never_merges_back_a_commit_amended_away(self):
         """A later checkpoint that diverges from an earlier one wins (T-ef2d4 review)."""
         first = self.worked_here()

@@ -734,16 +734,7 @@ def _published_task_tip(task: str, folder: dict, workspace: str) -> tuple[str | 
         return None, None
     remote = guards.remote_of(folder, guards.recorded_base(task, workspace))
     if remote:
-        # Refresh even when the checkpoint commit is already here: the remote
-        # tip can be ahead of every Board event this device has (T-cyhks).
-        key, now = (path, branch), time.monotonic()
-        if key not in guards._fetched or now - guards._fetched[key] >= guards.FETCH_EVERY:
-            try:
-                git.fetch_branch(path, remote, branch)
-                guards._fetched[key] = now
-            except git.GitError as error:
-                print(f'[imprint] dispatcher could not fetch {branch} from {remote}: {error}',
-                      file=sys.stderr, flush=True)
+        guards.refresh_branch(path, remote, branch)
         published = git.tip_of(path, f'refs/remotes/{remote}/{branch}')
         if published:
             tip = _newer_tip(path, tip, published)
