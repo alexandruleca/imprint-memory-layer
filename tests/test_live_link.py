@@ -1170,8 +1170,14 @@ P1, P2 = '1f' * 16, '3a' * 16
 
 class TwoDeviceTests(unittest.TestCase):
     def setUp(self):
+        from imprint import agent_activity
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        # agent_activity keeps one process-wide connection, opened on the first device's
+        # data folder this test touches: close it before the folder goes (Windows cannot
+        # delete an open database), and drop any earlier test's.
+        agent_activity.close()
+        self.addCleanup(agent_activity.close)
         root = Path(temp.name)
         self.relay = self._relay()
         self.env = {}

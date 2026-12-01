@@ -800,6 +800,31 @@ class LiveTests(LiveCase):
         self.assertEqual([a['name'] for a in found['agents']], ['quill'])
         self.assertIn(ended, agents_live._found)  # a full Live later need not look for it again
 
+    def test_needs_you_reuses_live_paths_without_looking_for_unmatched_sessions(self):
+        from imprint import needs_you
+
+        now = time.time()
+        folder = '/home/alex/code/shop'
+        unresolved = self.session('claude-code', folder, started=now - 100)
+        projects = self.home / '.claude' / 'projects' / '-home-alex-code-shop'
+        path = self.transcript(projects / 'unrecorded.jsonl',
+                               [prompt('Go', now - 100), NeedsAnswerTests.said(None, 'Ship it?', now - 90)])
+
+        with patch.object(agents_live, '_candidates', side_effect=AssertionError('transcript discovery')):
+            self.assertEqual(needs_you._answers('default'), [])
+        self.assertNotIn(unresolved, agents_live._looked)
+
+        full = agents_live.live(now)
+        expected = needs_you._answers('default', full)
+        self.assertEqual(len(expected), 1)
+        self.assertEqual(agents_live._found[unresolved], str(path))
+        with patch.object(agents_live, '_candidates', side_effect=AssertionError('transcript discovery')), \
+                patch.object(agents_live, '_runs', side_effect=AssertionError('dispatcher runs')):
+            self.assertEqual(needs_you._answers('default'), expected)
+            with path.open('a', encoding='utf-8') as transcript:
+                transcript.write(json.dumps(prompt('Yes', now)) + '\n')
+            self.assertEqual(needs_you._answers('default'), [])
+
     def test_live_calls_no_model(self):
         with patch('imprint.tagger.build_payload_tags', side_effect=AssertionError('model')), \
                 patch('imprint.embeddings.embed_document', side_effect=AssertionError('model')), \
