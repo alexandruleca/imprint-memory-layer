@@ -217,6 +217,18 @@ class OpenTests(PullRequestCase):
                                                  'request #1'), row['reason'])
         self.assertEqual(row['links'], [{'label': 'Pull request', 'url': pr['url']}])
 
+    def test_a_person_done_task_gets_one_pull_request_on_a_protected_base(self):
+        handoff = self.person_done()
+        before = self.remote('refs/heads/main')
+        run = self.dispatcher.land()
+        self.assertEqual((run['role'], run['outcome']), ('land', 'pull-request'))
+        self.assertEqual(self.remote('refs/heads/main'), before)
+        [pr] = self.github.prs
+        self.assertEqual((pr['headRefName'], pr['baseRefName'], pr['state']), (handoff['branch'], 'main', 'OPEN'))
+        self.assertTrue(pr['title'].startswith(f'{self.task}:'))
+        self.assertIn(pr_landing.WAITS, self.notes(pr_landing.WAITS)[0])
+        self.assertEqual(self.ids(), [])
+
     def test_a_second_pass_finds_the_pull_request_and_opens_no_other(self):
         self.passed()
         self.dispatcher.land()
