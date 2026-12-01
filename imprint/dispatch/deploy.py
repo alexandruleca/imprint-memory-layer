@@ -53,9 +53,12 @@ import sys
 import time
 import uuid
 
-from .. import tasks
+from .. import adr_landing, tasks
 from ..tasks.actors import SYSTEM
 from . import folders, git, guards, landing_session, pr_landing, prs, store, worktrees
+
+# A branch's ADRs are numbered, and the index merged, as Land merges it (ADR 0305).
+adr_landing.configure(git.command, git.GitError)
 
 NO_REMOTE = 'cannot deploy it: its base branch tracks no remote here'
 PR_ONLY_REFUSED = 'will not land it without an approved pull request'
@@ -562,7 +565,7 @@ def _remove(folder: dict, path: str) -> None:
 
 def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, target: str, work: str,
                   stacked: list[str], own: list[dict], branch: str | None,
-                  pr_remote: tuple[str, str] | None = None) -> dict:
+                  pr_remote: tuple[str, str] | None = None, merge: str | None = None) -> dict:
     """Retain an existing PR's head when its commits are an exact prefix of this plan."""
     if pr_remote and (noted := pr_landing.noted_head(history)):
         remote, url = pr_remote
@@ -578,7 +581,26 @@ def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, tar
                     if sources and sources == [commit['sha'] for commit in own[:len(sources)]]:
                         return landing_session.plan(into, target, work, stacked, own, pr_head=head, pr_tip=tip,
                                                     prefix=len(sources))
-    return landing_session.plan(into, target, work, stacked, own)
+    return landing_session.plan(into, target, work, stacked, own, merge=merge)
+
+
+def _conflicts(path: str, task: str, branch: str, target: str, work: str) -> tuple[list[str], str | None]:
+    """The files merging ``work`` into ``target`` leaves for a person or a
+    landing session, and the commit to merge in its place: its ADRs numbered
+    for the base, when the base keeps an ADR index (ADR 0305)."""
+    landed = adr_landing.land(path, target, work, _message(branch, task))
+    if landed is None:
+        return pr_landing.conflicts(path, target, work), None
+    return landed.conflicts, landed.source if landed.renumbered else None
+
+
+def _message(branch: str, task: str) -> str:
+    return f'Merge {branch} ({task})'
+
+
+def _numbered(renumbered: dict[str, str]) -> str:
+    return '; its ADRs numbered as they landed: ' + ', '.join(
+        f'{old[:4]} → {new[:4]}' for old, new in renumbered.items()) if renumbered else ''
 
 
 def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=None) -> dict | None:
@@ -675,7 +697,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 found = 'evidence', prepared['tip']
             elif not prepared and not pr_work:
                 stacked = pr_landing.stacked_on(path, state, workspace, base, work, target)
-                if stacked or pr_landing.conflicts(path, target, work):
+                conflicted, merge = ([], None) if stacked else _conflicts(path, task, branch or work[:12], target, work)
+                if stacked or conflicted:
                     own, _ = pr_landing.naming(pr_landing.commits(path, target, work), task, branch) if stacked else ([], [])
                     if stacked and not own:
                         if guards.is_task_branch(base):
@@ -689,7 +712,8 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                     if start_landing:
                         return start_landing(_landing_plan(
                             path, state, history, into=into, target=target, work=work, stacked=stacked,
-                            own=own, branch=branch, pr_remote=(remote, remote_url) if can_open_pr else None))
+                            own=own, branch=branch, pr_remote=(remote, remote_url) if can_open_pr else None,
+                            merge=merge))
                     return None
         if found:
             kind, through = found
@@ -811,8 +835,12 @@ def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: s
     try:
         if git.is_ancestor(path, target, commit):
             how, pushed = f'a fast-forward of {remote}/{base}', commit
+        elif landed := adr_landing.land(path, target, commit, _message(branch, task)):
+            if not landed.commit:
+                return ('conflict', landed.conflicts)
+            how, pushed = f'merged into {remote}/{base}' + _numbered(landed.renumbered), landed.commit
         else:
-            code, _, err = git.result(where, 'merge', '--no-ff', '--no-edit', '-m', f'Merge {branch} ({task})', commit)
+            code, _, err = git.result(where, 'merge', '--no-ff', '--no-edit', '-m', _message(branch, task), commit)
             if code:
                 _, conflicted, _ = git.result(where, 'diff', '--name-only', '--diff-filter=U')
                 git.result(where, 'merge', '--abort')
