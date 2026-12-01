@@ -107,10 +107,10 @@ Store cross-project findings with `type: "pattern"`.
   See the [desktop app](docs/dashboard.md#desktop-app) and [Echo's floating companion](docs/live-voice.md#floating-companion-and-3d-asset).
 
 - **Agents page and window** display sessions and Tasks through [`agents_live.py`](imprint/agents_live.py) and [`main.js`](ui-electron/main.js).
-  See [Agents](docs/dashboard.md#agents) and the [desktop app](docs/dashboard.md#desktop-app).
+  See [Agents](docs/dashboard.md#agents), [Live](docs/agents/live.md), [the Board](docs/agents/board.md) and the [desktop app](docs/dashboard.md#desktop-app).
 
 - **Hosted Cursor sessions** use ACP through [`imprint/hosted/`](imprint/hosted/__init__.py).
-  See [Agents](docs/dashboard.md#agents) for starting and managing those sessions.
+  See [Hosted Cursor sessions](docs/agents/hosted-cursor.md) for starting and managing those sessions.
 
 - **Requests run to completion** in [`chat_replies.py`](imprint/chat_replies.py) and [`voice_api.py`](imprint/voice_api.py) across window and connection changes.
   See [Chat](docs/dashboard.md#chat), the [Chat API](docs/api.md#chat) and [Echo's conversation controls](docs/live-voice.md#talk-wait-and-stop).

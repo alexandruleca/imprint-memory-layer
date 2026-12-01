@@ -6,12 +6,15 @@ and refuses a pull request whose head is not on the remote. A merge "on
 GitHub" is a merge commit pushed to the bare remote by another copy.
 """
 
+import contextlib
 import json
 import os
+import threading
+import time
 from unittest.mock import patch
 
 from imprint import config_schema, landing, needs_you, tasks
-from imprint.dispatch import deploy, dispatched, guards, pr_landing, prs, status, store
+from imprint.dispatch import deploy, dispatched, git, guards, pr_landing, prs, status, store
 
 from test_dispatch_deploy import DeployCase, _out
 from test_dispatch_run import _git
@@ -457,6 +460,116 @@ class StackedTests(PullRequestCase):
         self.assertEqual(_out('--git-dir', str(self.bare), 'show', f'{land}:a.txt'), 'resolved base and task')
         self.assertIn(f"(cherry picked from commit {work['b']})",
                       _out('--git-dir', str(self.bare), 'log', '-1', '--format=%B', land))
+
+    def blocked_by_this(self) -> str:
+        """A Ready Task of the project that this Task blocks."""
+        tasks.set_autonomy('ready', workspace='default')
+        later = tasks.create('Builds on this work', project='shop', status='ready', acceptance=['ok'])['id']
+        tasks.link(later, add_blockers=[self.task], actor=tasks.USER)
+        return later
+
+    def holds(self, later: str) -> dict:
+        """What each Blocker check (ADR 0254) says of ``later``: the Board's reads (the check
+        itself, Ready work and Needs you), each a ``board_read``, and the Blockers Deploy
+        (ADR 0282) waits for."""
+        landing.reset()
+        found = {'unlanded': self.board_read(lambda: guards.unlanded_blockers(tasks.get(later), 'default')),
+                 'takeable': self.board_read(lambda: later in [
+                     s['id'] for s in tasks.takeable(projects={'shop'}, workspace='default')]),
+                 'needs_you': self.board_read(lambda: [r['reason'] for r in needs_you._task_rows('default')
+                                                       if r['kind'] == 'blocker' and r['task'] == later])}
+        end_by = time.time() + 10  # landing's background refresh the read started, done before the test goes on
+        while landing._refreshing and time.time() < end_by:
+            time.sleep(0.01)
+        self.assertFalse(landing._refreshing)
+        found['deploy'] = deploy.unlanded(tasks.get(later), 'default')
+        return found
+
+    def board_read(self, read):
+        """``read()``'s answer, checked on its own thread (a background refresh it starts
+        runs on another) to reach no network, and its Blocker check to read this Task's
+        events, the Blocker's history, at most once: the landing note's commit comes from
+        the Board's projection. (Needs you's Waiting to land reads this Done Task's history
+        for its own landing answer, whether or not a Task waits for it.)"""
+        from imprint.tasks import questions, refinement, view, work
+        uid, reading = tasks.history(self.task)[0]['task'], threading.current_thread()
+        histories, network, checking = [], [], []
+        real_result, real_check = git.result, guards.unlanded_blockers
+
+        def counted_git(path, *args, **options):
+            if threading.current_thread() is reading and (options.get('network') or {'fetch', 'ls-remote'} & set(args)):
+                network.append(args)
+            return real_result(path, *args, **options)
+
+        def check(*args, **options):
+            checking.append(True)
+            try:
+                return real_check(*args, **options)
+            finally:
+                checking.pop()
+        stubs = [patch.object(git, 'result', side_effect=counted_git),
+                 patch.object(guards, 'unlanded_blockers', side_effect=check)]
+        for module in (questions, refinement, view, work):
+            def counted_events(conn, task, real=module._events):
+                if task == uid and checking and threading.current_thread() is reading:
+                    histories.append(task)
+                return real(conn, task)
+            stubs.append(patch.object(module, '_events', side_effect=counted_events))
+        with contextlib.ExitStack() as stack:
+            for stub in stubs:
+                stack.enter_context(stub)
+            answer = read()
+        self.assertEqual(network, [])
+        self.assertLessEqual(len(histories), 1)
+        return answer
+
+    def test_a_stacked_blocker_landed_through_its_pull_request_lets_the_task_it_blocks_deploy_and_start(self):
+        later = self.blocked_by_this()
+        work = self.stacked()
+        self.prepare_landing()
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        waiting = self.holds(later)
+        self.assertEqual((waiting['unlanded'], waiting['takeable'], waiting['deploy']), ([self.task], False, [self.task]))
+        self.assertEqual(len(waiting['needs_you']), 1)
+        merge = self.merge_on_github(1)
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        self.assertEqual(tasks.get(self.task)['landing_commit'], {'reviewed': work['b'], 'commit': merge})
+        # Its last checkpoint is still the tip of its stacked branch, which carries the earlier
+        # Task's work that main does not have: only the note's merge commit says it landed.
+        _git(self.repo, 'fetch', '-q', 'origin')
+        main = _out('-C', str(self.repo), 'rev-parse', 'origin/main')
+        self.assertFalse(git.is_ancestor(str(self.repo), work['b'], main))
+        self.assertFalse(git.is_ancestor(str(self.repo), work['a'], main))
+        self.assertEqual(guards.missing_from_base(str(self.repo), 'refs/remotes/origin/main', {self.task: work['b']},
+                                                  workspace='default'), [])
+        self.assertEqual(self.holds(later), {'unlanded': [], 'takeable': True, 'needs_you': [], 'deploy': []})
+        # The Dispatcher's start check lets it run, and Deploy opens its pull request.
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+            self.assertEqual(dispatched.run(later)['outcome'], 'review')
+        self.assertEqual(dispatched.run(later, role='review')['outcome'], 'passed')
+        run = self.dispatcher.land()
+        self.assertEqual((run['task'], run['outcome']), (later, 'pull-request'))
+
+    def test_a_landing_note_citing_a_commit_not_in_the_base_still_holds_the_task_it_blocks(self):
+        later = self.blocked_by_this()
+        work = self.stacked()
+        self.prepare_landing()
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        # A Deploy note whose merge commit never reached main: the land branch's own tip.
+        unmerged = self.remote(f"refs/heads/{work['land']}")
+        self.assertTrue(git.has_commit(str(self.repo), unmerged))
+        deploy._note(self.task, 'default', 'elsewhere1', 'deployed',
+                     f"Deployed {work['b'][:12]} to origin/main: pull request #1 merged as {unmerged[:12]}.",
+                     reviewed=work['b'], landed=unmerged)
+        self.assertEqual(tasks.get(self.task)['landing_commit'], {'reviewed': work['b'], 'commit': unmerged})
+        self.assertEqual(guards.missing_from_base(str(self.repo), 'refs/remotes/origin/main', {self.task: work['b']},
+                                                  workspace='default'), [self.task])
+        held = self.holds(later)
+        self.assertEqual((held['unlanded'], held['takeable'], held['deploy']), ([self.task], False, [self.task]))
+        self.assertEqual(len(held['needs_you']), 1)
+        self.assertIn(self.task, held['needs_you'][0])
+        with self.assertRaisesRegex(ValueError, f'{later} is waiting for {self.task}'):
+            dispatched.run(later)
 
     def test_a_stacked_task_whose_own_commits_are_on_main_already_is_noted_landed(self):
         work = self.stacked()

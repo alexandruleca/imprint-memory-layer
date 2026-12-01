@@ -1,4 +1,4 @@
-"""Keep prose lines in agent instructions and the Board and Dispatcher guides small enough to edit."""
+"""Keep prose lines in agent instructions and the Board, Dispatcher and dashboard guides small enough to edit."""
 
 import re
 import unittest
@@ -9,7 +9,9 @@ PAGES = (
     ROOT / "AGENTS.md",
     ROOT / "CLAUDE.md",
     ROOT / "docs/tasks.md",
+    ROOT / "docs/dashboard.md",
     *sorted((ROOT / "docs/dispatcher").glob("*.md")),
+    *sorted((ROOT / "docs/agents").glob("*.md")),
 )
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
 
