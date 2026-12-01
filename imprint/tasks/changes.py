@@ -234,12 +234,21 @@ def tag(task: str, *, add=(), remove=(), actor: dict | None = None, workspace: s
                    lambda conn, uid, state: _limit(len(_set_changes(state['tags'], data)), TAGS, 'tags'))
 
 
-def assign(task: str, *, add=(), remove=(), actor: dict | None = None, workspace: str | None = None) -> dict:
+def assign(task: str, *, add=(), remove=(), actor: dict | None = None, workspace: str | None = None,
+           check=None) -> dict:
+    """Change assignees. ``check(conn, uid, state)`` runs in the same write
+    as the assignment and may refuse it (for example the review-round
+    hand-off that must see Ready and no holder, ADR 0303)."""
     data = {'add': _assignees(add), 'remove': _assignees(remove)}
     if not data['add'] and not data['remove']:
         raise ValueError('Name assignees to add or remove')
-    return _change(task, 'assigned', data, actor, workspace,
-                   lambda conn, uid, state: _limit(len(_set_changes(state['assignees'], data)), ASSIGNEES, 'assignees'))
+
+    def gates(conn, uid, state):
+        _limit(len(_set_changes(state['assignees'], data)), ASSIGNEES, 'assignees')
+        if check:
+            check(conn, uid, state)
+
+    return _change(task, 'assigned', data, actor, workspace, gates)
 
 
 def link(task: str, *, feature=_UNSET, add_blockers=(), remove_blockers=(), actor: dict | None = None,

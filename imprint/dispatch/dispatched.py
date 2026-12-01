@@ -12,7 +12,7 @@ the run is recorded; a claim lost mid-run is ``lost`` even when the
 periodic check never saw it (ADR 0296). A review that moved the Task to
 Done or Ready during the run still finishes as ``passed`` or
 ``returned`` even when another session has claimed or moved the Task
-before the run is recorded (ADR 0302).
+before the run is recorded (ADR 0303).
 """
 
 from __future__ import annotations
@@ -313,7 +313,7 @@ def moved_to_review_in_run(run: dict) -> bool:
 
 def review_decision_in_run(run: dict) -> str | None:
     """The review outcome this run's session already decided during the run
-    (``passed`` or ``returned``), or None (ADR 0302). Another session may
+    (``passed`` or ``returned``), or None (ADR 0303). Another session may
     have claimed or moved the Task before finish records the run, so
     current status alone is not enough. The last Done or Ready move by
     this run's sessions wins."""
@@ -1251,8 +1251,9 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     Review during the run succeeded (ADR 0296), even when the Task has left
     Review by the time this is recorded; a review whose session moved the
     Task to Done or Ready during the run is ``passed`` or ``returned``
-    (ADR 0302), even when another session has claimed or moved the Task
-    first — including when the periodic claim check already set ``lost=``.
+    (ADR 0303), even when another session has claimed or moved the Task
+    first — including when the periodic claim check already set ``lost=``
+    or stopped the session because the claim ended (ENDED).
     Any other end releases the claim this run holds, with a comment.
     A session stopped by the person or the server's shutdown is ``stopped``,
     one whose claim another device won is ``lost`` (ADR 0224), including
@@ -1268,19 +1269,22 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         reason, stopped = run['stop_reason'], True
     state = _state_or_none(task, workspace)
     # An ordinary review's own Done/Ready move is recognised before a claim-loss
-    # outcome from the periodic check (ADR 0302): another claim after a return or
-    # pass must not erase the decision. Undecided reviews and hand-backs keep loss.
-    if lost:
-        decided_before_loss = (
+    # or claim-ended stop from the periodic check (ADR 0303): another claim, or a
+    # person move that ends the claim (ENDED), after a return or pass must not
+    # erase the decision. Undecided reviews and hand-backs keep loss/stop. An
+    # explicit request_stop (store stop_reason) still stops.
+    if (lost or (stopped and reason)) and not run.get('stop_reason'):
+        decided_before_stop = (
             review_decision_in_run(run)
             if state is not None and run['role'] == 'review' and not is_handback(run)
                and state.get('kind') != 'feature'
             else None)
-        if not decided_before_loss:
+        if decided_before_stop:
+            lost, reason, stopped = None, None, False
+        elif lost:
             detail = _lost(run, lost, started)
             store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome='lost', detail=detail)
             return store.get(run_id)
-        lost, reason, stopped = None, None, False
     if state is not None and state.get('kind') == 'feature' and not stopped:
         # A Feature's status follows its Tasks (ADR 0242), never the run's decision: a run that ended before
         # its next check, at its time limit or unwatched once its Task became one is stopped too (ADR 0250).
@@ -1296,12 +1300,12 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     reached_review = (state is not None and run['role'] == 'work' and state.get('kind') != 'feature'
                       and ((not reason and state['status'] == 'review') or moved_to_review_in_run(run)))
     # Prefer the session's own Done/Ready move over current status: a person
-    # move off Done must not turn a pass into a return (ADR 0302).
+    # move off Done must not turn a pass into a return (ADR 0303).
     review_can_finish = (state is not None and not reason and not stopped and run['role'] == 'review'
                          and not is_handback(run) and state.get('kind') != 'feature')
     own_review_decision = review_decision_in_run(run) if review_can_finish else None
     # A session that lost its claim and exited before the periodic check still ends as lost (ADR 0296),
-    # unless this run already decided the review (ADR 0302): another claim after a return is left alone.
+    # unless this run already decided the review (ADR 0303): another claim after a return is left alone.
     if state is not None and not reached_review and not own_review_decision:
         verdict, who = claimcheck.standing(task, workspace, session_of(run_id))
         if verdict == claimcheck.LOST:
@@ -1335,7 +1339,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             # Every paired device counts the rounds from this note (ADR 0234).
             tasks.comment(task, f'A Dispatched review ({label}) sent this Task back to Ready.', actor=SYSTEM,
                           workspace=workspace, dispatch=_tag(run, outcome))
-            # Release only a claim that is still this run's: never someone else's (ADR 0302).
+            # Release only a claim that is still this run's: never someone else's (ADR 0303).
             # Re-read after the note: a claim taken during the write must not be released.
             current = _state_or_none(task, workspace) or state
             holder = current.get('holder') or (current.get('previous_holder') if current.get('stale') else None)

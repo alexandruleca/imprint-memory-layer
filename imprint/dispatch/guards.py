@@ -726,17 +726,25 @@ def after_review(run: dict, outcome: str) -> None:
 
     A late-recorded return still writes its round note and counts; the
     automatic hand-off is skipped when another session already holds the
-    Task or it has left Ready (ADR 0302)."""
+    Task or it has left Ready (ADR 0303). Ready and no live holder are
+    checked in the same write as the assignment, so a claim that lands
+    between the count and the assign cannot still hand the Task over."""
     if outcome != 'returned':
         return
     returned = sum(1 for end in run_ends(run['task'], run['workspace']).values()
                    if end['role'] == 'review' and end['outcome'] == 'returned')
     if returned < max(1, limit('dispatch.review_rounds')):
         return
-    state = tasks.get(run['task'], workspace=run['workspace'])
-    if 'user' in state['assignees'] or state.get('holder') or state['status'] != 'ready':
+
+    def still_ready_unheld(_conn, _uid, state):
+        if 'user' in state['assignees'] or state.get('holder') or state['status'] != 'ready':
+            raise PermissionError(f"{state['id']} is no longer Ready and free for the person hand-off")
+
+    try:
+        tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'],
+                     check=still_ready_unheld)
+    except PermissionError:
         return
-    tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'])
     tasks.comment(run['task'], f'Dispatched reviews sent this Task back {returned} times, so the Dispatcher leaves '
                   'it to you: the reviews above say what they found. Mark it ready for pickup, or unassign yourself, '
                   'to let agents take it again.',
