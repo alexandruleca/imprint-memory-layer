@@ -1344,7 +1344,7 @@ export type HostedState = "starting" | "working" | "waiting" | "idle" | "stoppin
 export type HostedSession = {
   id: string; client: string; label: string; project: string; workspace: string; folder: string | null; distro: string | null;
   model: string | null; mode: "agent" | "plan" | "ask"; title: string | null;
-  /** The Task it was started to work on (ADR 0295); an older server omits it. */
+  /** The Task it was started to work on (ADR 0296); an older server omits it. */
   task?: { id: string; title: string } | null;
   state: HostedState; turn_at: number | null;
   started_at: number; ended_at: number | null; outcome: string | null; detail: string | null; last_at: number | null;

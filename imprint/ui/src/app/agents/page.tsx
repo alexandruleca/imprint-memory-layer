@@ -114,7 +114,7 @@ export default function AgentsPage() {
         <TabsContent value="features"><FeaturesView /></TabsContent>
         {!simple && <TabsContent value="history"><SessionsView /></TabsContent>}
       </Tabs>
-      {/* Work on this in Cursor from any Task card or drawer on the page (ADR 0295). */}
+      {/* Work on this in Cursor from any Task card or drawer on the page (ADR 0296). */}
       <HostedTaskLauncher />
     </div>
   );
