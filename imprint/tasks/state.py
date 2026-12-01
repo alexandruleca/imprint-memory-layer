@@ -150,7 +150,8 @@ def _unblocked(state: dict, event: dict) -> dict:
 
 def _claimed(state: dict, event: dict) -> dict:
     """A claim takes a free Task, or replaces the claim it names (a Stale
-    holder's, or its own after a restart). Any other claim lost: of two
+    holder's, which is then told, or its own after a restart, which is not).
+    Any other claim lost: of two
     made on two devices before they synced, the earlier one holds."""
     data, holder = event['data'], state['holder']
     if holder and data.get('replaces') != holder['claim']:
@@ -160,6 +161,12 @@ def _claimed(state: dict, event: dict) -> dict:
         return state
     if holder:
         state['previous_holder'] = _short(holder)
+        if data.get('token_hash') != holder.get('token_hash') and event['session'] != holder['session']:
+            # Another session took a Stale claim over: its holder is told (ADR 0311).
+            state.setdefault('taken_over', []).append({
+                'claim': holder['claim'], 'session': holder['session'], 'at': event['recorded_at'],
+                'why': data.get('stale'), 'by': {'session': event['session'], 'name': event['agent'],
+                                                 'client': event['client'], 'device': event['device']}})
     state['holder'] = {'claim': event['id'], 'session': event['session'], 'name': event['agent'],
                        'client': event['client'], 'device': event['device'], 'since': event['recorded_at'],
                        'token_hash': data.get('token_hash'), 'progress_at': event['recorded_at']}

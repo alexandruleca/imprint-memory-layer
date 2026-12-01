@@ -178,6 +178,22 @@ class PromptNoticeTests(unittest.TestCase):
         self.assertFalse(tasks_tool.poked())
         self.assertIn('Stop and check the tax table', self.hook(event='PostToolUse').stdout)
 
+    def test_a_stale_takeover_pokes_the_replaced_conversation(self):
+        """ADR 0311: an idle session hears that its Stale claim was taken over on its person's next prompt."""
+        tasks.claim(self.task, actor=tasks_tool.actor('claude-code'), workspace='default')
+        tasks_tool.refresh_prompt_notices(client='claude-code')
+        self.assertFalse(tasks_tool.poked())
+        time.sleep(0.05)
+        other = tasks.agent('conversation:other', name='quill', client='codex')
+        with patch.object(time, 'time', return_value=time.time() + 121 * 60):
+            tasks.claim(self.task, actor=other, workspace='default')
+            self.assertTrue(tasks_tool.poked())
+            tasks_tool.refresh_prompt_notices(client='claude-code')
+        self.assertFalse(tasks_tool.poked())
+        said = self.hook(event='UserPromptSubmit').stdout
+        self.assertIn(f'took over your claim on {self.task}', said)
+        self.assertEqual(self.hook(event='UserPromptSubmit').stdout, '')
+
     def test_codex_claim_and_hook_share_the_mcp_session_id(self):
         from fastmcp.server.middleware import MiddlewareContext
         from mcp.types import CallToolRequestParams, Implementation
