@@ -167,7 +167,7 @@ export function ConversationPanel({ agent, now, remote, onChanged }: {
         <SheetDescription className="text-xs">
           {clientName(agent.client)}{agent.task ? ` · ${agent.task.id} ${agent.task.title}` : ""}.
           {remote
-            ? ` Read from its transcript on ${remote.name} while this is open; thinking is left out and secrets are redacted there.`
+            ? ` Read from ${agent.hosted || agent.client === "cursor-hosted" ? "Imprint's session record" : "its transcript"} on ${remote.name} while this is open; thinking is left out and secrets are redacted there.`
             : " Read from its transcript on this device while this is open; thinking is left out and secrets are redacted."}
         </SheetDescription>
         {remote && agent.dispatched && (
@@ -208,8 +208,9 @@ export function ConversationPanel({ agent, now, remote, onChanged }: {
           <p className="text-xs font-medium text-rose-800 dark:text-rose-200">
             {agent.prompts[0].kind === "question" ? "It asks you to choose" : "It asks your permission"}
           </p>
-          {refusal ? <Button size="xs" variant="outline" disabled focusableWhenDisabled title={refusal}>Answer</Button>
-            : agent.prompts.map((p) => <PromptAnswer key={p.id} prompt={p} onAnswered={onChanged}
+          {refusal && !agent.prompts.some((p) => p.hosted)
+            ? <Button size="xs" variant="outline" disabled focusableWhenDisabled title={refusal}>Answer</Button>
+            : agent.prompts.map((p) => <PromptAnswer key={p.id} prompt={p} onAnswered={onChanged} refusal={refusal}
               remote={fingerprint ? { fingerprint, agent: agent.id } : undefined} />)}
         </section>
       )}
