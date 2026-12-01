@@ -1,4 +1,4 @@
-"""A Task branch already checked out elsewhere passes over a dispatch (ADR 0283)."""
+"""A Task branch already checked out elsewhere passes over a dispatch (ADR 0285)."""
 
 import shutil
 
@@ -94,6 +94,14 @@ class WorktreePreflightTests(TakeoverCase):
         run = self.dispatcher.dispatch()
         self.assertEqual((run['worktree'], run['branch']), (prepared['path'], prepared['branch']))
         self.settle()
+
+    def test_own_worktree_off_the_task_branch_does_not_hide_the_other_checkout(self):
+        folder = folders.resolve('shop', 'default')
+        own = worktrees.location(folder, self.task)
+        _git(self.repo, 'worktree', 'add', '--detach', own)
+        path, branch = self.occupied(self.task, locked=True)
+        status.set_roles('default', {'work'})
+        self.assert_passed_over(self.task, path, branch, locked=True)
 
     def test_review_passes_over_the_branch_checked_out_elsewhere(self):
         worked = dispatched.run(self.task)

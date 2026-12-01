@@ -1,5 +1,5 @@
 ---
-title: ADR 0283 — The Dispatcher passes over occupied Task branches
+title: ADR 0285 — The Dispatcher passes over occupied Task branches
 description: The Dispatcher checks for an existing checkout of the Task branch before it claims work or a review.
 ---
 
@@ -14,7 +14,7 @@ The Dispatcher tried to resume T-z9c79 while an interactive agent held its branc
 
 ## Decision
 
-Before claiming work, a review or a Stale takeover, ask Git for the repository's worktrees, inside the project's WSL distribution when applicable. Reuse the Dispatcher's own worktree as before. If the branch the Dispatcher would use is checked out elsewhere, pass over the Task before recording a run or a claim. Show the path and lock state in Dispatcher status, including Git's lock reason when given. Tell the person once on the Task. A later pass can take the Task as soon as the branch is free.
+Before claiming work, a review or a Stale takeover, ask Git for the repository's worktrees, inside the project's WSL distribution when applicable. Reuse the Dispatcher's own worktree as before when it is on one of the Task's branches; its path alone, detached or on another branch, does not hide a checkout of the branch elsewhere. If the branch the Dispatcher would use is checked out elsewhere, pass over the Task before recording a run or a claim. Show the path and lock state in Dispatcher status, including Git's lock reason when given. Tell the person once on the Task. A later pass can take the Task as soon as the branch is free.
 
 An unlocked, Git-prunable entry whose directory is missing can be cleared with a targeted, non-forced Git removal. Leave existing checkouts and locked entries alone. Status only reads Git's state.
 
@@ -32,4 +32,4 @@ If Git no longer requires exclusive checkout of a Task branch across worktrees, 
 
 ## Validation
 
-Seven real-Git regression tests passed on Ubuntu WSL with Python 3.12. They cover clean and locked worktrees, status and deduplication, retry after release, targeted pruning, an existing directory marked prunable, worktree reuse, Review and Stale takeover. The Windows-host-to-WSL path uses the existing Git runner. Native Windows and macOS execution were not exercised.
+Eight real-Git regression tests passed on Ubuntu WSL with Python 3.12. They cover clean and locked worktrees, status and deduplication, retry after release, targeted pruning, an existing directory marked prunable, worktree reuse, the Dispatcher's own path off the Task's branch while the branch is locked elsewhere, Review and Stale takeover. The Windows-host-to-WSL path uses the existing Git runner. Native Windows and macOS execution were not exercised.

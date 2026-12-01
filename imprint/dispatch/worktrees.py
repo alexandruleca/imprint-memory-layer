@@ -104,8 +104,8 @@ def occupied(folder: dict, task_id: str, title: str, *, prior_branch: str | None
     if not matching:
         return None
     path = location(folder, task_id)
-    if any(_same(folder, other, path) for other in listed):
-        return None  # prepare will reuse (or validate) the Dispatcher's own worktree
+    if any(_same(folder, other, path) for other, _ in matching):
+        return None  # prepare will reuse the Dispatcher's own worktree, already on a Task branch
     branch = _task_branch(folder, task_id) or prior_branch or branch_name(task_id, title)
     for other, fields in matching:
         if fields['branch'] != f'refs/heads/{branch}':
