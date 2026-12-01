@@ -1683,6 +1683,8 @@ export type DispatchStatus = {
   symptoms?: {
     kind: string; id: string; task?: string | null; title: string; facts: string; reason?: string;
     since?: number | null; age?: number; workspace: string; project?: string | null; device?: string | null;
+    /** A not-landed Task's reason and what to do about it; the strip groups symptoms alike in both. */
+    cause?: string | null; action?: string | null;
   }[];
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */

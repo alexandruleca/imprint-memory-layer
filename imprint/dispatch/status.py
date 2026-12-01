@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from .. import landing, tasks
 from ..device import current
-from . import clients, folders, git, guards, loop, setup, store, symptoms, worktrees
+from . import base_ci, clients, folders, git, guards, loop, setup, store, symptoms, worktrees
 
 
 def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False) -> set[str]:
@@ -177,6 +177,7 @@ def _status(workspace: str, *, projects: bool, refresh: bool) -> dict:
         'skipped': skipped,
         # Reviewed Tasks Land leaves until their Blockers land (ADR 0282).
         'waiting': waiting,
+        'base_ci_notes': base_ci.status_notes(workspace),
         # Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289).
         'paused': (landing.paused(workspace) if 'work' in roles else []),
         'devices': [{**d, 'roles': _display_roles(d), 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)

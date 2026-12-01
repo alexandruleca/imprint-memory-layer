@@ -1,4 +1,4 @@
-"""Mend role: starts a mending that diagnoses a symptom (Mend 2 / ADR 0308)."""
+"""Mend role: starts a mending that diagnoses a symptom (Mend 2 / ADR 0310)."""
 
 import io
 import json

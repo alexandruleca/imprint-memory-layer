@@ -390,7 +390,7 @@ class Dispatcher:
 
     def dispatch(self) -> dict | None:
         """Start one Dispatched session when there is room and work: a due
-        mending first when Mend is on (ADR 0308), then landing (not held by the
+        mending first when Mend is on (ADR 0310), then landing (not held by the
         session concurrency gate, ADR 0239), then Reviews where the Review role
         is on, then Stale and Ready Tasks where Work is on; only when none of
         them started, a Backlog refinement where Refine is on (ADRs 0230, 0237)."""
@@ -406,7 +406,7 @@ class Dispatcher:
         self._retain_workspaces(workspaces)
         room = (len(running_runs()) < max(0, guards.limit('dispatch.concurrency'))
                 and not guards.held())
-        # Mend first among session starts when there is room (Mend 2 / ADR 0308).
+        # Mend first among session starts when there is room (Mend 2 / ADR 0310).
         if room:
             mended = self.mend()
             if mended is not None:
@@ -574,8 +574,12 @@ class Dispatcher:
 
     def land(self) -> dict | None:
         """Land one Task in a workspace with Land on, returning its run record."""
-        from . import deploy
-        for workspace in store.workspaces_with('land'):
+        from . import base_ci, deploy
+        ci_deferred: set[tuple[str, str, str]] = set()
+        workspaces = list(store.workspaces_with('land'))
+        for workspace in workspaces:
+            base_ci.refresh(workspace)
+        for workspace in workspaces:
             pr_only = store.pr_only(workspace)
             for state in deploy.candidates(workspace, pull_requests=True, probe=True):
                 if self._stopping.is_set():
@@ -583,7 +587,7 @@ class Dispatcher:
                 if state['id'] in _under_way(workspace):
                     continue
                 try:
-                    run = deploy.deploy(state, workspace, pr_only=pr_only,
+                    run = deploy.deploy(state, workspace, pr_only=pr_only, ci_deferred=ci_deferred,
                                         start_landing=lambda plan: self._start_landing(state, workspace, plan))
                 except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
                     print(f"[imprint] dispatcher did not deploy {state['id']}: {error}", file=sys.stderr, flush=True)
