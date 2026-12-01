@@ -62,7 +62,7 @@ A missing or wrong secret is `403` with "Only the person's dashboard may do this
 
 - An agent-style loopback `curl` without the secret cannot answer prompts, start hosted sessions, switch the Dispatcher, Ready-for-pickup, or remote-stop / remote-message a paired device's agents over HTTP.
 - The dashboard UI must POST `/api/ui/dashboard` (or already hold the secret) before those writes succeed; a page that never received a local Origin gets no secret and those actions fail closed.
-- Other local writes (config, Board comments, autonomy, answering a Board Question via `POST /api/tasks/{id}/answer` including `security`/`data-loss`/`spending`/`access` Questions from [ADR 0256](0256-an-agent-that-needs-the-persons-choice-blocks-its-task-with-a-question.md), agent messages that are not prompt answers) remain reachable without the secret; extending the list is a new decision.
+- Other local writes (config, Board comments, autonomy, answering a Board Question via `POST /api/tasks/{id}/answer` including `security`/`data-loss`/`spending`/`access` Questions from [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), agent messages that are not prompt answers) remain reachable without the secret; extending the list is a new decision.
 - [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)'s claim that the loopback API is open to every local process no longer holds for the person-acting routes listed here.
 
 ## Invalidation conditions
