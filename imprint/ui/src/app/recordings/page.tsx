@@ -122,11 +122,11 @@ function Start({ projects, defaultProject }: { projects: string[]; defaultProjec
           <datalist id="recording-projects">{projects.map((p) => <option key={p} value={p} />)}</datalist>
         </div>
         <label className="flex items-center gap-2 text-sm">
-          <Switch aria-label="Include the computer's audio" checked={others} onCheckedChange={setOthers} />
+          <Switch checked={others} onCheckedChange={setOthers} />
           Include what this computer plays (the other people on the call)
         </label>
         <label className="flex items-start gap-2 text-sm">
-          <Checkbox aria-label="Everyone knows it is being recorded" checked={consent} onCheckedChange={(v) => setConsent(v === true)} className="mt-0.5" />
+          <Checkbox checked={consent} onCheckedChange={(v) => setConsent(v === true)} className="mt-0.5" />
           Everyone on this call knows it is being recorded. Recording people without their consent is illegal in many places.
         </label>
         {recorder.error && <p role="alert" className="text-sm text-destructive">{recorder.error}</p>}
