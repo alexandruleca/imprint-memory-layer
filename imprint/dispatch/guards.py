@@ -341,10 +341,31 @@ def blocker_commits(state: dict, workspace: str | None, known: dict[str, dict] |
     return commits
 
 
-def missing_from_base(path: str, target: str, commits: dict[str, str]) -> list[str]:
-    from . import git
+def missing_from_base(path: str, target: str, commits: dict[str, str], *,
+                      workspace: str | None = None, known: dict[str, dict] | None = None,
+                      remote: str | None = None, fetch: bool = False,
+                      project_target: str | None = None) -> list[str]:
+    """Done Blockers whose work is not yet in ``target`` (ADR 0254 as amended
+    by ADR 0286). ``project_target``: also accept landing in the project's
+    base when the Task's recorded base is another Task's branch."""
     return [blocker for blocker, commit in commits.items()
-            if not git.has_commit(path, commit) or not git.is_ancestor(path, commit, target)]
+            if not _blocker_landed(path, blocker, commit, target, workspace=workspace, known=known,
+                                   remote=remote, fetch=fetch, project_target=project_target)]
+
+
+def _blocker_landed(path: str, blocker: str, commit: str, target: str, *,
+                    workspace: str | None, known: dict[str, dict] | None,
+                    remote: str | None, fetch: bool, project_target: str | None) -> bool:
+    try:
+        state = (known or {}).get(blocker) or tasks.get(blocker, workspace=workspace)
+    except LookupError:
+        state = {'id': blocker, 'created_at': None, 'last_checkpoint': {'commit': commit}}
+    branch = (state.get('last_checkpoint') or {}).get('branch')
+    work = work_commit(path, commit, branch, remote=remote, fetch=fetch) or commit
+    for tip in dict.fromkeys(t for t in (target, project_target) if t):
+        if landing(path, state, work, tip, branch=branch, remote_url=None) is not None:
+            return True
+    return False
 
 
 def _once(memo: dict, key: tuple, compute):
@@ -364,12 +385,12 @@ def _once(memo: dict, key: tuple, compute):
 
 def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None = None,
                       commits: dict[str, str] | None = None) -> list[str]:
-    """Done Blockers whose commits this device cannot verify in the Task base.
-    Board reads use local refs and never reach the network; dispatch
-    refreshes the upstream before a run. ``memo``: one read's answers,
-    shared by its calls, so a read of every open Task (Needs you) runs git
-    once per folder, base and commit. ``commits``: only these of the Task's
-    Blockers (``blocker_commits``) are checked."""
+    """Done Blockers whose work this device cannot verify in the Task base
+    (ADR 0254 / 0286). Board reads use local refs and never reach the
+    network; dispatch refreshes the upstream before a run. ``memo``: one
+    read's answers, shared by its calls, so a read of every open Task
+    (Needs you) runs git once per folder, base and commit. ``commits``:
+    only these of the Task's Blockers (``blocker_commits``) are checked."""
     from . import folders, git
     commits = blocker_commits(state, workspace) if commits is None else commits
     if not commits:
@@ -384,7 +405,23 @@ def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None =
             memo, ('base', path, folder['project'], workspace),
             lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
         target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
-        return [blocker for blocker, commit in commits.items() if not _landed(memo, path, commit, target)]
+        project_target = None
+        if is_task_branch(base):
+            try:
+                main = _once(memo, ('project_base', path, folder['project'], workspace),
+                             lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
+                project_target = _once(memo, ('tip', path, main), lambda: _tip(memo, path, main))
+            except (git.GitError, ValueError):
+                project_target = None
+        remote = remote_of(folder, None if is_task_branch(base) else base)
+        missing = []
+        for blocker, commit in commits.items():
+            key = ('landed', path, blocker, commit, target, project_target)
+            if not _once(memo, key, lambda b=blocker, c=commit: _blocker_landed(
+                    path, b, c, target, workspace=workspace, known=None,
+                    remote=remote, fetch=False, project_target=project_target)):
+                missing.append(blocker)
+        return missing
     except git.GitError:
         return list(commits)
 
@@ -409,23 +446,117 @@ def _tip(memo: dict, path: str, base: str) -> str:
     return found if found is not None else git.base_tip(path, base, refresh=False)[0]
 
 
-# Whether a commit is in a base's history, by (folder, commit, the base tip's
-# commit): once both commits are here the answer never changes, so it is
-# kept for the process, and a read asks git again only when the base moves.
-_ancestry: dict[tuple[str, str, str], bool] = {}
-ANCESTRY_KEPT = 5000
+# Whether work is in a base tip, by (folder, work commit, tip, task id): once
+# both commits are here the answer never changes for that tip, so it is kept
+# for the process, and a read asks git again only when the base moves.
+_landing_cache: dict[tuple[str, str, str, str], tuple[str, str] | None] = {}
+LANDING_KEPT = 5000
 
 
-def _landed(memo: dict, path: str, commit: str, target: str) -> bool:
+def work_commit(path: str, commit: str | None, branch: str | None, *,
+                remote: str | None = None, fetch: bool = False) -> str | None:
+    """The commit to treat as the Task's work: ``commit`` when it is in this
+    repository, else the tip of ``branch`` (fetched from ``remote`` when
+    ``fetch``) so a rewritten or squash-merged history still has a tip to
+    compare (ADR 0286)."""
     from . import git
-    key = (path, commit, target)
-    if key not in _ancestry:
-        if not _once(memo, ('here', path, commit), lambda: git.has_commit(path, commit)):
-            return False  # not on this device yet: a fetch may bring it, so asked again next read
-        if len(_ancestry) >= ANCESTRY_KEPT:
-            _ancestry.clear()
-        _ancestry[key] = git.is_ancestor(path, commit, target)
-    return _ancestry[key]
+    if commit and git.has_commit(path, commit):
+        return commit
+    if not branch:
+        return None
+    if fetch and remote:
+        try:
+            git.fetch_branch(path, remote, branch)
+        except git.GitError:
+            pass
+    for ref in ((f'refs/remotes/{remote}/{branch}', f'refs/heads/{branch}') if remote
+                else (f'refs/heads/{branch}',)):
+        tip = git.tip_of(path, ref)
+        if tip:
+            return tip
+    return None
+
+
+def _evidence_needles(task_id: str, branch: str | None) -> list[str]:
+    """Strings a landing commit's message may carry: the Task id, its branch,
+    and the ``Task/<id>`` form GitHub squash titles use."""
+    needles = [task_id]
+    if branch:
+        needles.append(branch)
+    short = task_id[2:] if task_id.startswith('T-') else task_id
+    if short:
+        needles.append(f'Task/{short}')
+        needles.append(f'task/{short}')
+    return needles
+
+
+def _merge_evidence(path: str, task_id: str, base: str, *, branch: str | None,
+                    created_at: float | None, remote_url: str | None) -> str | None:
+    """A commit in ``base`` that names the Task or is a merged GitHub PR's
+    merge commit for its branch; None when there is no such evidence."""
+    from . import git, prs
+    named = git.commits_naming(path, base, _evidence_needles(task_id, branch), since=created_at)
+    if named:
+        return named[0]
+    if not remote_url or not branch or not prs.available():
+        return None
+    pr = prs.pull_request(remote_url, branch)
+    if not pr or pr.get('state') != 'MERGED':
+        return None
+    oid = (pr.get('mergeCommit') or {}).get('oid') if isinstance(pr.get('mergeCommit'), dict) else None
+    if oid and git.has_commit(path, oid) and git.is_ancestor(path, oid, base):
+        return oid
+    return None
+
+
+def landing(path: str, task: str | dict, work: str, base: str, *,
+            branch: str | None = None, created_at: float | None = None,
+            remote_url: str | None = None) -> tuple[str, str] | None:
+    """How ``work`` of ``task`` is already in ``base``, or None (ADR 0286).
+
+    Returns ``(kind, through)``: ``kind`` is ``ancestor`` when ``work`` (or a
+    recorded landing commit) is in ``base``'s history, or ``evidence`` when a
+    commit naming the Task (or its merged PR) is in ``base`` and
+    ``merge-tree -Xours`` leaves ``base``'s tree unchanged. ``through`` is the
+    commit the note can cite.
+    """
+    from . import git
+    task_id = task if isinstance(task, str) else task.get('id') or ''
+    if not isinstance(task, str):
+        branch = branch or (task.get('last_checkpoint') or {}).get('branch')
+        created_at = created_at if created_at is not None else task.get('created_at')
+    if not work or not base:
+        return None
+    # Key by the tip OID, never a symbolic ref name: Deploy passes
+    # refs/remotes/<remote>/<into>, and a later fetch that advances that tip
+    # must recompute (ADR 0286). Caching None against the ref name stuck.
+    tip = git.tip_of(path, base)
+    if not tip or not git.has_commit(path, work):
+        return None  # not cached: a fetch may bring them, so asked again next read
+    key = (path, work, tip, task_id)
+    if key in _landing_cache:
+        return _landing_cache[key]
+    found: tuple[str, str] | None = None
+    if git.is_ancestor(path, work, tip):
+        found = ('ancestor', work)
+    else:
+        evidence = _merge_evidence(path, task_id, tip, branch=branch, created_at=created_at,
+                                   remote_url=remote_url)
+        if evidence and git.content_noop(path, tip, work):
+            found = ('evidence', evidence)
+    if len(_landing_cache) >= LANDING_KEPT:
+        _landing_cache.clear()
+    _landing_cache[key] = found
+    return found
+
+
+def landed(path: str, task: str | dict, work: str, base: str, *,
+           branch: str | None = None, created_at: float | None = None,
+           remote_url: str | None = None) -> bool:
+    """Whether a Task's work is in ``base``: ancestry, a recorded landing
+    commit, or merge evidence plus a no-op ``merge-tree -Xours`` (ADR 0286)."""
+    return landing(path, task, work, base, branch=branch, created_at=created_at,
+                   remote_url=remote_url) is not None
 
 
 def remote_of(folder: dict, base: str | None = None) -> str | None:

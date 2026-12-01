@@ -3,12 +3,14 @@ title: ADR 0254 — A Task's branch takes in its base before each run, and a Blo
 description: Before every work or review run, Imprint merges the Task's freshly fetched base into its branch and leaves any conflict for the session to resolve, and a Task blocked by another becomes takeable only once that Blocker's work is in the base.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-29
 - Amends:
   - [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — Imprint takes in the base and the session may finish that merge
   - [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) — Done Blockers in the same project with checkpoint commits must be in the base
   - [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) — Imprint also publishes automatic integrations before launching the session
+- Amended by:
+  - [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) — its Blocker rule: a Done Blocker's work counts once `landed` is true (ancestry, recorded landing, or evidence plus no-op content), including in the project's main base when the recorded base is a Task branch
 - Related: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy merges a reviewed Task into its base)
 
 ## Context
