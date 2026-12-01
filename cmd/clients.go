@@ -63,6 +63,9 @@ type clientStatus struct {
 	Skills        []string `json:"skills,omitempty"`
 	Personas      []string `json:"personas,omitempty"`
 	PersonaFormat string   `json:"persona_format,omitempty"`
+	// RequireSkills are always written when the client is connected, beside
+	// the fewest-folders plan (Cursor's own folder; ADR 0298).
+	RequireSkills []string `json:"require_skills,omitempty"`
 	// WSL are the WSL profiles this installation registered the client in,
 	// each with the same folders in that profile's home (ADR 0299).
 	WSL []wslFolders `json:"wsl,omitempty"`
@@ -71,10 +74,11 @@ type clientStatus struct {
 // wslFolders are a client's skill and persona folders in one registered WSL
 // profile, as \\wsl.localhost paths this runtime reads and writes.
 type wslFolders struct {
-	Distribution string   `json:"distribution"`
-	Label        string   `json:"label"`
-	Skills       []string `json:"skills,omitempty"`
-	Personas     []string `json:"personas,omitempty"`
+	Distribution  string   `json:"distribution"`
+	Label         string   `json:"label"`
+	Skills        []string `json:"skills,omitempty"`
+	Personas      []string `json:"personas,omitempty"`
+	RequireSkills []string `json:"require_skills,omitempty"`
 }
 
 // wslClientFolders lists, for each registration recorded for the client, its
@@ -109,6 +113,9 @@ func wslClientFolders(c client, records []wslRegistration) []wslFolders {
 		if c.wslPersonas != nil {
 			f.Personas = unc(f.Distribution, c.wslPersonas(r.Profile))
 		}
+		if c.wslRequireSkills != nil {
+			f.RequireSkills = unc(f.Distribution, c.wslRequireSkills(r.Profile))
+		}
 		key := strings.Join(append(append([]string{f.Distribution}, f.Skills...), f.Personas...), "\x00")
 		if (len(f.Skills) == 0 && len(f.Personas) == 0) || seen[key] {
 			continue
@@ -127,9 +134,13 @@ func Clients(args []string) {
 		output.Fail("Usage: imprint clients [--json]")
 	}
 	project := platform.FindProjectDir()
-	// Recorded only on a Windows runtime (imprint wsl); unreadable, the
-	// WSL homes are left out and the local folders still listed.
-	records, _ := readWSLRegistrations(project)
+	// Recorded only on a Windows runtime (imprint wsl). A missing journal is
+	// fine (no WSL homes); an unreadable or malformed one must fail so apply
+	// does not treat known WSL folders as disconnected and remove them.
+	records, err := readWSLRegistrations(project)
+	if err != nil {
+		output.Fail("Could not read WSL client registrations: " + err.Error())
+	}
 	list := make([]clientStatus, 0, len(clients))
 	for _, c := range clients {
 		connected, err := isConnected(c, project)
@@ -143,6 +154,9 @@ func Clients(args []string) {
 		if c.personas != nil {
 			status.Personas = c.personas()
 			status.PersonaFormat = c.personaFormat
+		}
+		if c.requireSkills != nil {
+			status.RequireSkills = c.requireSkills()
 		}
 		status.WSL = wslClientFolders(c, records)
 		list = append(list, status)

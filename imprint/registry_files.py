@@ -6,8 +6,10 @@ hold one (``imprint clients --json``: ``skills``, ``personas`` and
 ``persona_format``). ``apply`` writes every active item into the fewest
 folders that reach every connected client: a client that already reads a
 chosen folder gets nothing more, so an item shows up once in it wherever
-possible. A persona sits in Codex's folder as a TOML agent file and
-everywhere else as it is kept (``registry_formats``).
+possible. Folders listed as ``require_skills`` (Cursor's own) are written
+too, even when another chosen folder already reaches that client. A persona
+sits in Codex's folder as a TOML agent file and everywhere else as it is
+kept (``registry_formats``).
 
 A folder Imprint writes into holds ``.imprint-managed.json``: the items it
 wrote there, by name, with the content hash of what it wrote, and
@@ -99,7 +101,8 @@ def plan(clients: list[dict]) -> dict[str, list[str]]:
     """The folders to write each kind into, for the connected clients.
 
     Clients that read the fewest folders choose first; a client that reads a
-    folder already chosen adds none, and otherwise its preferred one."""
+    folder already chosen adds none, and otherwise its preferred one. Folders
+    in ``require_skills`` are always added too (Cursor's own; ADR 0298)."""
     connected = [c for c in clients if c.get('connected')]
     targets: dict[str, list[str]] = {}
     for kind in registry.KINDS:
@@ -108,6 +111,13 @@ def plan(clients: list[dict]) -> dict[str, list[str]]:
             keys = {_key(folder) for folder in chosen}
             if not any(_key(folder) in keys for folder in _folders(kind, client)):
                 chosen.append(_folders(kind, client)[0])
+        if kind == 'skill':
+            keys = {_key(folder) for folder in chosen}
+            for client in connected:
+                for folder in client.get('require_skills') or []:
+                    if folder and _key(folder) not in keys:
+                        chosen.append(folder)
+                        keys.add(_key(folder))
         targets[kind] = chosen
     return targets
 
@@ -134,6 +144,7 @@ def expand(clients: list[dict]) -> list[dict]:
                              'label': profile.get('label') or f"{client.get('label') or client.get('name')} "
                                                                f'in WSL {distribution}',
                              'skills': profile.get('skills') or [], 'personas': profile.get('personas') or [],
+                             'require_skills': profile.get('require_skills') or [],
                              'persona_format': client.get('persona_format') or ''})
     return expanded
 

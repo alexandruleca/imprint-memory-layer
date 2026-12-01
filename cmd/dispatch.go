@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -51,11 +52,15 @@ type client struct {
 	skills        func() []string
 	personas      func() []string
 	personaFormat string
+	// requireSkills are skill folders always written when the client is
+	// connected, beside the fewest-folders plan (Cursor's own; ADR 0298).
+	requireSkills func() []string
 	// wslSkills and wslPersonas are the same folders in a WSL profile
 	// registered for the client, as Linux paths in that profile's homes: the
 	// registry writes into them too while the distribution runs (ADR 0299).
-	wslSkills   func(wslProfile) []string
-	wslPersonas func(wslProfile) []string
+	wslSkills        func(wslProfile) []string
+	wslPersonas      func(wslProfile) []string
+	wslRequireSkills func(wslProfile) []string
 }
 
 // wslUnder is a folder under one of a WSL profile's homes; none when the
@@ -81,7 +86,12 @@ var clients = []client{
 		wslHome: func(p wslProfile) string { return p.CursorHome },
 		store:   platform.CursorConfigDir, wslStore: func(p wslProfile) string { return p.CursorHome },
 		skills: platform.CursorSkillsDirs, personas: platform.CursorAgentsDirs,
-		wslSkills: func(p wslProfile) []string { return wslUnder(p.CursorHome, "skills") },
+		requireSkills: func() []string { return []string{filepath.Join(platform.CursorConfigDir(), "skills")} },
+		wslSkills: func(p wslProfile) []string {
+			return append(append(append(wslUnder(p.Home, ".agents", "skills"), wslUnder(p.CursorHome, "skills")...),
+				wslUnder(p.Home, ".claude", "skills")...), wslUnder(p.Home, ".codex", "skills")...)
+		},
+		wslRequireSkills: func(p wslProfile) []string { return wslUnder(p.CursorHome, "skills") },
 		wslPersonas: func(p wslProfile) []string {
 			return append(wslUnder(p.CursorHome, "agents"), wslUnder(p.Home, ".claude", "agents")...)
 		}},

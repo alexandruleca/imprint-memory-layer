@@ -15,13 +15,13 @@ Each client reads skills and personas from its own folders. Imprint writes each 
 | --- | --- | --- |
 | Claude Code | `~/.claude/skills` | `~/.claude/agents/<name>.md` |
 | Codex | `~/.agents/skills` | `~/.codex/agents/<name>.toml` (under `CODEX_HOME` when set) |
-| Cursor | `~/.cursor/skills` | `~/.cursor/agents/<name>.md`, `~/.claude/agents/<name>.md` |
+| Cursor | `~/.agents/skills`, `~/.cursor/skills`, `~/.claude/skills`, `~/.codex/skills` | `~/.cursor/agents/<name>.md`, `~/.claude/agents/<name>.md` |
 | GitHub Copilot | `~/.agents/skills`, `~/.copilot/skills` | — |
 | OpenCode | `~/.agents/skills`, `~/.config/opencode/skills`, `~/.claude/skills` | — |
 
 With Claude Code and Codex connected, skills go to `~/.claude/skills` and `~/.agents/skills`, and personas to `~/.claude/agents` and `~/.codex/agents`; Copilot and OpenCode already read one of those skill folders, and Cursor reads Claude Code's agents. Cline, Claude Desktop, ChatGPT Desktop and OpenClaw read no such folders: they reach your items [through Imprint's MCP server](#through-imprints-mcp-server). The Skills page shows the folders in use and which clients read each.
 
-Cursor also reads `~/.agents/skills` and, depending on the surface and a setting, `~/.claude/skills` and `~/.codex/skills`, but only its own `~/.cursor/skills` reaches it everywhere. So wherever Cursor is connected, every skill goes into `~/.cursor/skills` too; Cursor lists a name it finds in several folders once, preferring its own copy ([ADR 0298](adr/0298-cursors-skills-go-into-its-own-folder.md)). Skills you already keep there stay as they are and show up for adoption.
+Cursor's coverage list still feeds the fewest-folders plan, and wherever Cursor is connected every skill also goes into its own `~/.cursor/skills` as a required target, because only that folder reaches every Cursor surface ([ADR 0298](adr/0298-cursors-skills-go-into-its-own-folder.md)). Cursor lists a name it finds in several folders once, preferring its own copy. Skills you already keep there stay as they are and show up for adoption.
 
 ### In WSL
 

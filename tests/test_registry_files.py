@@ -38,9 +38,12 @@ class RegistryFilesTests(unittest.TestCase):
                        'skills': [str(self.claude_skills)], 'personas': [str(self.claude_agents)]}
         self.codex = {'name': 'codex', 'label': 'Codex', 'connected': True, 'skills': [str(self.shared)],
                       'personas': [str(self.codex_agents)], 'persona_format': 'codex'}
-        # Imprint counts only on Cursor's own skills folder (ADR 0298).
+        # Cursor's coverage list stays the fewest-folders input; its own folder
+        # is also required wherever it is connected (ADR 0298).
         self.cursor = {'name': 'cursor', 'label': 'Cursor', 'connected': True,
-                       'skills': [str(self.cursor_skills)],
+                       'skills': [str(self.shared), str(self.cursor_skills), str(self.claude_skills),
+                                  str(self.home / '.codex' / 'skills')],
+                       'require_skills': [str(self.cursor_skills)],
                        'personas': [str(self.cursor_agents), str(self.claude_agents)]}
         self.clients = [self.claude, self.codex, self.cursor]
 
@@ -55,16 +58,17 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertEqual(plan(self.clients), {'skill': [str(self.claude_skills), str(self.shared),
                                                         str(self.cursor_skills)],
                                               'persona': [str(self.claude_agents), str(self.codex_agents)]})
-        # Cursor's skills go into its own folder, alone or beside the others (ADR 0298).
-        self.assertEqual(plan([self.cursor])['skill'], [str(self.cursor_skills)])
-        self.assertEqual(plan([self.cursor, self.claude])['skill'], [str(self.cursor_skills), str(self.claude_skills)])
+        # Cursor alone keeps today's ~/.agents/skills and always gets its own (ADR 0298).
+        self.assertEqual(plan([self.cursor])['skill'], [str(self.shared), str(self.cursor_skills)])
+        self.assertEqual(plan([self.cursor, self.claude])['skill'],
+                         [str(self.claude_skills), str(self.cursor_skills)])
         # Personas the same way: Cursor reads Claude Code's agents, not Codex's TOML.
         self.assertEqual(plan([self.cursor])['persona'], [str(self.cursor_agents)])
         self.assertEqual(plan([self.cursor, self.claude])['persona'], [str(self.claude_agents)])
         self.assertEqual(plan([self.cursor, self.codex])['persona'], [str(self.codex_agents), str(self.cursor_agents)])
         self.assertEqual(plan([{**self.claude, 'connected': False}, self.codex]),
                          {'skill': [str(self.shared)], 'persona': [str(self.codex_agents)]})
-        self.assertEqual(registry_files.readers('skill', self.shared, self.clients), ['Codex'])
+        self.assertEqual(registry_files.readers('skill', self.shared, self.clients), ['Codex', 'Cursor'])
         self.assertEqual(registry_files.readers('skill', self.cursor_skills, self.clients), ['Cursor'])
         self.assertEqual(registry_files.readers('persona', self.claude_agents, self.clients), ['Claude Code', 'Cursor'])
         # A CLI that gave one folder as a string; a format this runtime does not know reads none.
@@ -202,10 +206,18 @@ class RegistryFilesTests(unittest.TestCase):
     def test_nothing_is_written_or_removed_when_the_clients_cannot_be_listed(self):
         registry.create('skill', skill())
         self.apply()
-        with patch.object(registry_files, '_clients', side_effect=RuntimeError('imprint clients failed')):
-            with self.assertRaises(RuntimeError):
-                registry_files.apply()
-            self.assertIsNone(registry_files.apply_quietly())
+        # A failed WSL registrations read makes imprint clients --json exit
+        # nonzero; apply must leave known folders alone, WSL ones included.
+        clients = self.wsl_clients()
+        with patch.object(registry_files, '_running', return_value=['Ubuntu']):
+            self.apply(clients)
+            wsl_skill = self.wsl['cursor'] / 'deploy' / 'SKILL.md'
+            self.assertTrue(wsl_skill.is_file())
+            with patch.object(registry_files, '_clients', side_effect=RuntimeError('imprint clients failed')):
+                with self.assertRaises(RuntimeError):
+                    registry_files.apply()
+                self.assertIsNone(registry_files.apply_quietly())
+            self.assertTrue(wsl_skill.is_file())
         self.assertTrue((self.claude_skills / 'deploy' / 'SKILL.md').is_file())
 
     def test_a_folder_another_installation_manages_is_left_to_it(self):
@@ -244,7 +256,8 @@ class RegistryFilesTests(unittest.TestCase):
         registry.create('skill', skill(name='lint', description='Lint it'))
         report = self.apply([self.claude, self.cursor])
         self.assertEqual([(f['folder'], f['clients']) for f in report['folders'] if f['kind'] == 'skill'],
-                         [(str(self.claude_skills), ['Claude Code']), (str(self.cursor_skills), ['Cursor'])])
+                         [(str(self.claude_skills), ['Claude Code', 'Cursor']),
+                          (str(self.cursor_skills), ['Cursor'])])
         self.assertTrue((self.cursor_skills / 'deploy' / 'SKILL.md').is_file())
         self.assertEqual(set(self.manifest(self.cursor_skills)), {'deploy'})
         self.assertIn('Their lint', (clash / 'SKILL.md').read_text())
@@ -261,6 +274,21 @@ class RegistryFilesTests(unittest.TestCase):
         self.assertIn('Edited in Cursor', registry.get(item['id'])['files']['SKILL.md'])
         self.assertIn('Edited in Cursor', (self.claude_skills / 'deploy' / 'SKILL.md').read_text())
 
+    def test_a_cursor_only_upgrade_keeps_todays_folder_and_adds_its_own(self):
+        # Before ADR 0298, Cursor alone wrote ~/.agents/skills. The required
+        # ~/.cursor/skills target must not retire that managed destination.
+        legacy = {**self.cursor, 'skills': [str(self.shared)], 'require_skills': []}
+        item = registry.create('skill', skill())
+        self.apply([legacy])
+        self.assertTrue((self.shared / 'deploy' / 'SKILL.md').is_file())
+        self.assertFalse(self.cursor_skills.exists())
+        report = self.apply([self.cursor])
+        self.assertTrue((self.shared / 'deploy' / 'SKILL.md').is_file())
+        self.assertTrue((self.cursor_skills / 'deploy' / 'SKILL.md').is_file())
+        self.assertNotIn(str(self.shared / 'deploy'), report['removed'])
+        self.assertEqual(self.manifest(self.shared)['deploy']['id'], item['id'])
+        self.assertEqual(self.manifest(self.cursor_skills)['deploy']['id'], item['id'])
+
     # ── WSL profiles' homes (ADR 0299) ─────────────────────────────
 
     def wsl_clients(self, distribution='Ubuntu'):
@@ -270,15 +298,22 @@ class RegistryFilesTests(unittest.TestCase):
         home = self.home.parent / 'wsl' / distribution / 'home' / 'alex'
         self.wsl = {'cursor': home / '.cursor' / 'skills', 'claude': home / '.claude' / 'skills',
                     'shared': home / '.agents' / 'skills', 'claude_agents': home / '.claude' / 'agents',
-                    'cursor_agents': home / '.cursor' / 'agents', 'codex_agents': home / '.codex' / 'agents'}
+                    'cursor_agents': home / '.cursor' / 'agents', 'codex_agents': home / '.codex' / 'agents',
+                    'codex_skills': home / '.codex' / 'skills'}
 
-        def profile(label, skills, personas):
-            return [{'distribution': distribution, 'label': f'{label} in WSL {distribution}',
-                     'skills': [str(f) for f in skills], 'personas': [str(f) for f in personas]}]
+        def profile(label, skills, personas, require_skills=None):
+            entry = {'distribution': distribution, 'label': f'{label} in WSL {distribution}',
+                     'skills': [str(f) for f in skills], 'personas': [str(f) for f in personas]}
+            if require_skills:
+                entry['require_skills'] = [str(f) for f in require_skills]
+            return [entry]
         return [{**self.claude, 'wsl': profile('Claude Code', [self.wsl['claude']], [self.wsl['claude_agents']])},
                 {**self.codex, 'wsl': profile('Codex', [self.wsl['shared']], [self.wsl['codex_agents']])},
-                {**self.cursor, 'connected': False,
-                 'wsl': profile('Cursor', [self.wsl['cursor']], [self.wsl['cursor_agents'], self.wsl['claude_agents']])}]
+                {**self.cursor, 'connected': False, 'require_skills': [],
+                 'wsl': profile('Cursor', [self.wsl['shared'], self.wsl['cursor'], self.wsl['claude'],
+                                          self.wsl['codex_skills']],
+                               [self.wsl['cursor_agents'], self.wsl['claude_agents']],
+                               require_skills=[self.wsl['cursor']])}]
 
     def test_a_wsl_profiles_home_is_written_through_the_windows_runtime(self):
         clients = self.wsl_clients()
@@ -319,7 +354,8 @@ class RegistryFilesTests(unittest.TestCase):
             self.assertEqual([p['path'] for p in report['problems']], [str(theirs)])
             self.assertNotIn('lint', self.manifest(self.wsl['claude']))
             found = {(f['name'], f['folder'], tuple(f['clients'])) for f in registry_files.found(clients)}
-            self.assertEqual(found, {('lint', str(self.wsl['claude']), ('Claude Code in WSL Ubuntu',))})
+            self.assertEqual(found, {('lint', str(self.wsl['claude']),
+                                      ('Claude Code in WSL Ubuntu', 'Cursor in WSL Ubuntu'))})
             edited = self.wsl['cursor'] / 'deploy' / 'SKILL.md'
             edited.write_text(skill(body='Edited in Cursor in WSL')['SKILL.md'])
             future = time.time() + 60

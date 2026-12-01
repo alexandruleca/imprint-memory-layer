@@ -238,8 +238,9 @@ func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("COPILOT_HOME", "")
 	shared := filepath.Join(home, ".agents", "skills")
+	cursorOwn := filepath.Join(home, ".cursor", "skills")
 	want := map[string]string{"claude-code": filepath.Join(home, ".claude", "skills"), "codex": shared,
-		"cursor": filepath.Join(home, ".cursor", "skills"), "copilot": shared, "opencode": shared}
+		"cursor": shared, "copilot": shared, "opencode": shared}
 	for _, c := range clients {
 		first, ok := want[c.name]
 		if !ok {
@@ -251,6 +252,13 @@ func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 		if c.skills == nil || len(c.skills()) == 0 || c.skills()[0] != first {
 			t.Errorf("%s does not read skills first from %s", c.name, first)
 		}
+	}
+	cursor := clientNamed(t, "cursor")
+	if cursor.requireSkills == nil || !slices.Equal(cursor.requireSkills(), []string{cursorOwn}) {
+		t.Errorf("cursor require_skills = %v, want [%s]", cursor.requireSkills(), cursorOwn)
+	}
+	if got := cursor.skills(); !slices.Contains(got, cursorOwn) {
+		t.Errorf("cursor skills %v omit its own folder", got)
 	}
 	// Personas (ADR 0171): Markdown for Claude Code and Cursor, which also
 	// reads Claude Code's folder; TOML for Codex. No other client's
@@ -294,8 +302,10 @@ func TestClientsListTheirFoldersInRecordedWSLProfiles(t *testing.T) {
 	unc := func(p string) string { return `\\wsl.localhost\Ubuntu-26.04` + strings.ReplaceAll(p, "/", `\`) }
 	want := map[string]wslFolders{
 		"cursor": {Distribution: "Ubuntu-26.04", Label: "Cursor in WSL Ubuntu-26.04",
-			Skills:   []string{unc("/home/alex/.cursor/skills")},
-			Personas: []string{unc("/home/alex/.cursor/agents"), unc("/home/alex/.claude/agents")}},
+			Skills: []string{unc("/home/alex/.agents/skills"), unc("/home/alex/.cursor/skills"),
+				unc("/home/alex/.claude/skills"), unc("/home/alex/.codex/skills")},
+			RequireSkills: []string{unc("/home/alex/.cursor/skills")},
+			Personas:      []string{unc("/home/alex/.cursor/agents"), unc("/home/alex/.claude/agents")}},
 		"claude-code": {Distribution: "Ubuntu-26.04", Label: "Claude Code in WSL Ubuntu-26.04",
 			Skills: []string{unc("/home/alex/.claude/skills")}, Personas: []string{unc("/home/alex/.claude/agents")}},
 		"codex": {Distribution: "Ubuntu-26.04", Label: "Codex in WSL Ubuntu-26.04",
@@ -314,16 +324,42 @@ func TestClientsListTheirFoldersInRecordedWSLProfiles(t *testing.T) {
 			t.Errorf("%s WSL folders = %+v, want %+v", c.name, got, expected)
 		}
 	}
-	// A custom user is named; a home the probe did not find gives no folder.
+	// A custom user is named; a Cursor home the probe did not find drops only
+	// that folder from skills and require_skills, not the others under Home.
 	custom := profile
 	custom.CursorHome = ""
 	got := wslClientFolders(clientNamed(t, "cursor"), []wslRegistration{{Profile: custom, User: "bob", Target: "cursor"}})
-	if len(got) != 1 || got[0].Label != "Cursor in WSL Ubuntu-26.04 (bob)" || len(got[0].Skills) != 0 ||
+	if len(got) != 1 || got[0].Label != "Cursor in WSL Ubuntu-26.04 (bob)" ||
+		!slices.Equal(got[0].Skills, []string{unc("/home/alex/.agents/skills"), unc("/home/alex/.claude/skills"),
+			unc("/home/alex/.codex/skills")}) || len(got[0].RequireSkills) != 0 ||
 		!slices.Equal(got[0].Personas, []string{unc("/home/alex/.claude/agents")}) {
 		t.Errorf("custom profile = %+v", got)
 	}
 	if got := wslClientFolders(clientNamed(t, "codex"), nil); got != nil {
 		t.Errorf("no records gave %v", got)
+	}
+}
+
+// A missing registrations journal is an empty list; a malformed one is an
+// error Clients must surface so apply does not clean known WSL folders.
+func TestWSLRegistrationDiscoveryErrors(t *testing.T) {
+	project := t.TempDir()
+	records, err := readWSLRegistrations(project)
+	if err != nil || records != nil {
+		t.Fatalf("missing journal: records=%v err=%v", records, err)
+	}
+	if err := os.WriteFile(wslRegistrationFile(project), []byte("[]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	records, err = readWSLRegistrations(project)
+	if err != nil || len(records) != 0 {
+		t.Fatalf("empty journal: records=%v err=%v", records, err)
+	}
+	if err := os.WriteFile(wslRegistrationFile(project), []byte("{not-json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readWSLRegistrations(project); err == nil {
+		t.Fatal("malformed journal returned no error")
 	}
 }
 
