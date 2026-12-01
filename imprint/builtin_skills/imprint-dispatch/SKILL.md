@@ -66,8 +66,8 @@ When your prompt says you are to **mend**, Imprint started you for a **symptom**
 3. **Diagnose.** Say what stopped the flow, with evidence (pass-over reason, failed run, missing commit, Blocker already landed, stale base, CI failure). Prefer causes the Dispatcher or Board already recorded over guesses.
 4. **Write it down.**
    - On a Task: leave a diagnosis comment. When a live interactive session holds it, comment **to holder only**.
-   - On a device symptom with no Task: end your last message with exactly `MEND: diagnosis — <one sentence>`.
-   - Imprint records a Mend log entry from your diagnosis when the run ends.
+   - Always end your last message with exactly `MEND: diagnosis — <one sentence>`, with or without a Task.
+   - Imprint records a Mend log entry from your diagnosis when the run ends: your own comment on the Task, else that line. Without either, the mending is recorded as failed.
 5. **File follow-ups in Backlog only**, with evidence in the description: a systemic cause (code or process that keeps producing the symptom), or a lesson about how agents should work (a skill-change Task). Never create them in Ready.
 6. **A choice only the person can make:** ask a Question (see Rules). Do not invent a repair that moves Board links or claims yourself.
 7. **Never edit the repository.** End once the diagnosis (and any Backlog Tasks) are recorded.

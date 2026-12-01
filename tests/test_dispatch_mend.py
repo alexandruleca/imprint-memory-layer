@@ -394,6 +394,63 @@ class RunTests(LoopCase):
                    'started_at': now + 6, 'ended_at': now + 7, 'outcome': 'failed', 'pid': 4})
         self.assertEqual(guards.failures_in_a_row(), 3)
 
+    def _failed_runs(self, *tasks_failed):
+        store.set_roles('default', {'mend'})
+        time.sleep(0.05)  # the runs start after the switch-on
+        now = time.time()
+        for n, task in enumerate(tasks_failed):
+            store.add({'id': f'f{n}', 'workspace': 'default', 'task': task, 'title': 't',
+                       'project': 'shop', 'client': 'claude-code', 'role': 'work',
+                       'started_at': now + 0.01 * n, 'ended_at': now + 0.01 * n + 0.005,
+                       'outcome': 'failed', 'pid': 10 + n})
+
+    def _failures(self):
+        return [s for s in symptoms.compute('default') if s['kind'] == symptoms.FAILURES]
+
+    def test_a_failure_streak_is_mended_once_end_to_end(self):
+        self._failed_runs('T-a', 'T-b')
+        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]):
+            run = self.dispatcher.dispatch()
+            self.assertIsNotNone(run)
+            self.assertEqual((run['role'], run['task']), ('mend', ''))
+            self.settle()
+            self.assertEqual(store.get(run['id'])['outcome'], 'mended')
+            # The mending's own run changed nothing about the streak: not due again.
+            self.assertIsNone(self.dispatcher.dispatch())
+        log = mending.list_log(workspace='default')
+        self.assertEqual([entry['kind'] for entry in log], [symptoms.FAILURES])
+        self.assertIn('Blocker already landed', log[0]['diagnosis'])  # from its MEND: line
+
+    def test_mend_and_deploy_runs_leave_the_failures_facts_alone(self):
+        self._failed_runs('T-a', 'T-b')
+        before = self._failures()
+        self.assertEqual(len(before), 1)
+        self.assertIn('(latest: T-b)', before[0]['facts'])
+        later = time.time() + 1
+        for n, (role, outcome) in enumerate((('mend', 'mended'), ('mend', 'failed'), ('deploy', 'deployed'))):
+            store.add({'id': f'other{n}', 'workspace': 'default', 'task': '', 'title': 'failures',
+                       'project': 'shop', 'client': 'claude-code', 'role': role,
+                       'started_at': later + 2 * n, 'ended_at': later + 2 * n + 1, 'outcome': outcome, 'pid': 90 + n})
+            after = self._failures()
+            self.assertEqual([(s['id'], s['facts']) for s in after], [(before[0]['id'], before[0]['facts'])])
+            self.assertEqual(mending.attempt_key(after[0]), mending.attempt_key(before[0]))
+
+    def test_only_the_mendings_own_sessions_give_its_diagnosis(self):
+        run = store.add({'id': 'mx', 'workspace': 'default', 'task': self.task, 'title': 't',
+                         'project': 'shop', 'client': 'claude-code', 'role': 'mend',
+                         'session': dispatched.session_of('mx'), 'conversation': 'conv-mx',
+                         'started_at': time.time() - 1, 'pid': 5,
+                         'refs': json.dumps({'symptom': {'kind': 'pass_over'}, 'skip_claim': True})})
+        holder = tasks.agent('conversation:live-holder', client='codex')
+        tasks.comment(self.task, 'My own progress note', actor=holder)
+        self.assertEqual(mending.diagnosis_from(store.get(run['id']), tasks.get(self.task)), '')
+        ours = tasks.agent('conversation:conv-mx', client='claude-code')
+        tasks.comment(self.task, 'The Blocker already landed.', to=['holder'], actor=ours)
+        tasks.comment(self.task, 'Another note of the holder', actor=holder)
+        self.assertEqual(mending.diagnosis_from(store.get(run['id']), tasks.get(self.task)),
+                         'The Blocker already landed.')
+
 
 class PromptTests(LoopCase):
     def test_prompt_carries_symptom_facts(self):

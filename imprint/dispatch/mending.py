@@ -228,11 +228,6 @@ def project_for(symptom: dict, workspace: str) -> dict | None:
     for folder in folders.open_projects(workspace):
         if folder.get('ok'):
             return folder
-    # Last resort: any mapped project with a folder, even without open Tasks.
-    from .. import workspace_policy
-    for root in workspace_policy.mapped_roots(workspace) or []:
-        # Prefer not inventing a project name; open_projects already covers Board work.
-        break
     return None
 
 
@@ -308,28 +303,39 @@ def symptom_of(run: dict) -> dict | None:
     return data.get('symptom') if 'symptom' in data else data if data.get('kind') else None
 
 
+def run_sessions(run: dict) -> set[str]:
+    """The Board sessions a mending on a Task comments as: those that hold
+    its claim (``dispatched._our_sessions``), and its client's own session,
+    which a mending that skipped the claim (a live holder, a Done Task)
+    comments as. Only Claude Code is given that session (``--session-id``);
+    Codex and Cursor name their own, so without a claim their diagnosis is
+    read from the ``MEND:`` line of their last message."""
+    from . import dispatched
+    ours = dispatched._our_sessions(run['task'], run['id'], run['workspace'])
+    if run.get('conversation'):
+        ours.add(tasks.sessions.conversation(run['conversation']))
+    return ours
+
+
 def diagnosis_from(run: dict, state: dict | None) -> str:
-    """Diagnosis from the session's own Task comment or its ``MEND: diagnosis`` line only."""
+    """Diagnosis from the session's own Task comment or its ``MEND: diagnosis`` line only:
+    never another session's comment, such as the live holder's own note."""
     from . import dispatched
     workspace = run['workspace']
     task = run.get('task')
     texts = []
     if task and state is not None:
-        ours = dispatched._our_sessions(task, run['id'], workspace)
+        ours = run_sessions(run)
         for event in tasks.history(task, workspace=workspace):
-            if event['kind'] != 'comment' or event['recorded_at'] < run['started_at']:
+            if (event['kind'] != 'comment' or event['recorded_at'] < run['started_at']
+                    or event.get('session') not in ours):
                 continue
-            # Comments from this run's sessions, or any agent comment while a live-holder
-            # mending skipped the claim (the fake client and real ones comment as conversation:…).
-            text = (event.get('data') or {}).get('text') or ''
-            if text.startswith('The Dispatched') or text.startswith(MEND_MARK):
-                continue
-            if event.get('session') in ours or event.get('actor') not in ('system', 'user', None):
-                if text.strip():
-                    texts.append(text.strip())
+            text = ((event.get('data') or {}).get('text') or '').strip()
+            if text and not text.startswith(('The Dispatched', MEND_MARK)):
+                texts.append(text)
     if texts:
         return texts[-1]
-    tail = dispatched.log_tail(store.log_path(run['id']), limit=4000)
+    tail = dispatched.log_tail(store.log_path(run['id']), limit=4000, client=run.get('client') or '')
     found = list(_DIAGNOSIS.finditer(tail or ''))
     if found:
         return found[-1].group(1).strip()[:2000]

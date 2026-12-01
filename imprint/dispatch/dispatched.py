@@ -413,7 +413,9 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            *([f"- Live holder: {tasks.label(live_holder)} holds this Task. Do not claim it. "
               "Diagnose and comment to holder only; do not ask a Question or file a repair."]
              if live_holder else []),
-           *([] if state.get('id') else
+           *(['- Leave the diagnosis on the Task as a comment, and end your last message with '
+              '`MEND: diagnosis — <one sentence>` too, so Imprint records it in the Mend log.']
+             if state.get('id') else
              ['- No Board Task: leave the diagnosis as your last line '
               '`MEND: diagnosis — <one sentence>` so Imprint records it in the Mend log.']),
            ] if role == 'mend' else []),
@@ -1148,14 +1150,20 @@ def request_stop(run_id: str, reason: str = 'was stopped by the person') -> dict
     return store.get(run_id)
 
 
+def scratch_of(run: dict) -> str:
+    """The name of a read-only run's throwaway copy: its Task's id, or for a
+    mending the one it recorded (``mend-<kind>`` for a device symptom)."""
+    if run.get('role') == 'mend':
+        from . import mending
+        return mending._refs(run).get('scratch_id') or run['task'] or f"mend-{run['id']}"
+    return run['task']
+
+
 def _remove_scratch(run: dict) -> None:
     """A refinement or mending's throwaway copy goes as soon as it ends; cleanup tries again when it is in use."""
     try:
-        from . import mending
         folder = folders.resolve(run['project'], run['workspace'])
-        scratch_id = run['task']
-        if run.get('role') == mending.ROLE:
-            scratch_id = mending._refs(run).get('scratch_id') or run['task'] or f"mend-{run['id']}"
+        scratch_id = scratch_of(run)
         if folder['ok'] and scratch_id:
             worktrees.remove_scratch(folder, scratch_id)
         store.mark_run_cleaned(run['id'])

@@ -260,8 +260,9 @@ def cleanup() -> int:
         if dispatched.read_only(run):  # its throwaway copy goes whatever the Task's status (ADR 0230)
             try:
                 folder = folders.resolve(run['project'], run['workspace'])
-                if folder['ok']:
-                    worktrees.remove_scratch(folder, run['task'])
+                scratch_id = dispatched.scratch_of(run)
+                if folder['ok'] and scratch_id:
+                    worktrees.remove_scratch(folder, scratch_id)
                 store.mark_run_cleaned(run['id'])
                 removed += 1
             except Exception as error:
