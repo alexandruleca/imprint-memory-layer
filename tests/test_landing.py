@@ -63,7 +63,7 @@ class LandingReasons(unittest.TestCase):
         }
 
     def compute(self, state, *, deploy_on=False, roles=None):
-        roles = set(roles or ()) | ({'deploy'} if deploy_on else set())
+        roles = set(roles or ()) | ({'land'} if deploy_on else set())
         with patch.object(folders, 'resolve', return_value=self.folder()), \
                 patch.object(store, 'roles', return_value=roles), \
                 patch.object(guards, 'recorded_base', return_value=None), \
@@ -167,7 +167,7 @@ class LandingNeedsYou(NeedsYouCase):
         # deploy_on must match store.roles or refresh() treats the entry as stale.
         landing._cache['default'] = {
             'at': time.time(), 'by_id': {task: answer},
-            'deploy_on': 'deploy' in store.roles('default'),
+            'deploy_on': 'land' in store.roles('default'),
         }
         return task, answer
 
@@ -196,7 +196,7 @@ class LandingNeedsYou(NeedsYouCase):
         # Rebuild cache with both.
         landing._cache['default'] = {
             'at': time.time(),
-            'deploy_on': 'deploy' in store.roles('default'),
+            'deploy_on': 'land' in store.roles('default'),
             'by_id': {
                 fresh: landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time() - 60),
                 old: landing._answer(landed=False, reason=landing.WAITING_MERGE,
@@ -232,7 +232,7 @@ class LandingNeedsYou(NeedsYouCase):
         # Cache still only knows about old (TTL warm).
         landing._cache['default'] = {
             'at': time.time(),
-            'deploy_on': 'deploy' in store.roles('default'),
+            'deploy_on': 'land' in store.roles('default'),
             'by_id': {old: old_answer},
         }
         fresh = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time() - 50)
@@ -278,7 +278,7 @@ class LandingNeedsYou(NeedsYouCase):
         stale['escalated'] = False
         landing._cache['default'] = {
             'at': time.time(),
-            'deploy_on': 'deploy' in store.roles('default'),
+            'deploy_on': 'land' in store.roles('default'),
             'by_id': {task: stale},
         }
         [shown] = landing.attach([{'id': task, 'status': 'done', 'kind': 'task'}], 'default')

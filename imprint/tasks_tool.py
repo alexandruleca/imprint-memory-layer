@@ -805,6 +805,8 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
     if action == 'checkpoint':
         state = tasks.checkpoint(task, text, branch=branch or None, commit=commit or None, files=files or (),
                                  next_step=next_step or None, check_git=True, **where)
+        if (state.get('holder') or {}).get('landing'):
+            return 'Recorded landing checkpoint.\n' + detail(state)
         checkpoint = state['last_checkpoint']
         warnings = []
         if checkpoint.get('pushed') is False:
