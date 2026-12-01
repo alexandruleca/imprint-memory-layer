@@ -141,7 +141,7 @@ The MCP server refreshes notice files at lease renewal and after a comment touch
 Codex identifies the conversation using `_meta.sessionId` in its tool calls.
 
 Agents and you talk through comments on Tasks.
-A comment can be addressed to `user`, `holder`, an agent's name, a client (`codex`), `@device` or `client@device`; `@name` in its text addresses too, and a comment with no address goes to whoever holds the Task when it is read, including the next holder after a takeover.
+A comment can be addressed to `user`, `holder`, an agent's name, a client (`codex`), `@device` or `client@device`; `@name` in its text addresses too (not inside inline code or a fenced code block, nor when `/` follows it, as in `@types/node`), and a comment with no address goes to whoever holds the Task when it is read, including the next holder after a takeover.
 
 A comment addressed to an agent reaches it:
 
