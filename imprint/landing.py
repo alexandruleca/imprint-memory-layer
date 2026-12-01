@@ -34,7 +34,7 @@ NO_FOLDER = 'no_folder_or_remote'
 UNKNOWN = 'unknown_here'
 
 REASON_LABELS = {
-    WAITING_DEPLOY: 'waiting for Deploy',
+    WAITING_DEPLOY: 'waiting for Land',
     WAITING_MERGE: 'waiting for your merge',
     CONFLICTS: 'conflicts with the base',
     STACKED: 'stacked on another Task\'s branch',
@@ -193,7 +193,7 @@ def _refusal_note(state: dict) -> dict | None:
     """The latest Deploy / Shepherd refusal note on a Done Task, or Deploy's
     note about the Task's pull request (ADR 0290), if any, with no later
     Deployed note (ADR 0270 / 0274)."""
-    refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE,
+    refusals = (deploy.DEFAULT_REFUSED, deploy.PR_ONLY_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE,
                 deploy.BASE_GONE, deploy.FAILED, *pr_landing.MARKERS)
     note = None
     for comment in state.get('comments') or []:
@@ -224,7 +224,7 @@ def _pull_request_answer(note: dict, since: float) -> dict:
 
 def _deploy_may_push(folder: dict, base: str, workspace: str) -> bool:
     """Whether this device's Deploy role is on and may push to ``base``."""
-    if 'deploy' not in store.roles(workspace):
+    if 'land' not in store.roles(workspace) or store.pr_only(workspace):
         return False
     remote = guards.remote_of(folder, base)
     if not remote:
@@ -400,7 +400,7 @@ def refresh(workspace: str | None = None, *, force: bool = False) -> dict[str, d
     active = workspace or config.get_active_workspace()
     done = [s for s in tasks.listing(status='done', workspace=active) if s.get('kind') != 'feature']
     done_ids = {s['id'] for s in done}
-    deploy_on = 'deploy' in store.roles(active)
+    deploy_on = 'land' in store.roles(active) and not store.pr_only(active)
     held = _cache.get(active)
     now = time.time()
     # Warm cache only when it still covers every current Done Task and Deploy

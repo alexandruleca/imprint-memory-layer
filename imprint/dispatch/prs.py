@@ -1,9 +1,8 @@
-"""GitHub pull requests of Task branches, for the Shepherd (ADR 0270) and
-Deploy's pull request per reviewed Task (ADR 0290).
+"""GitHub pull requests of Task branches for Land (ADRs 0270, 0290, 0291).
 
 The device's own ``gh``, signed in by the person, finds the pull request of
 a Task's branch by the repository its remote names, and opens or edits the
-one Deploy keeps for a Task it may not push. Nothing else reads GitHub:
+one Land keeps when it cannot push directly. Nothing else reads GitHub:
 without ``gh``, or for another host, there is no pull request and only
 Dispatched reviews count.
 """
@@ -22,7 +21,7 @@ from . import git
 # remembered on the Task until it changes (deploy._settled_prs, ADR 0280).
 TTL = 300.0
 _FAILING = {'FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'}
-_FIELDS = 'number,url,state,isDraft,reviewDecision,baseRefName,headRefName,statusCheckRollup,mergeCommit,body'
+_FIELDS = 'number,url,state,isDraft,reviewDecision,baseRefName,headRefName,headRefOid,statusCheckRollup,mergeCommit,body'
 _cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
 _unanswered: dict[tuple[str, str], float] = {}  # lookups gh could not answer, for pull_request alone
 
@@ -67,7 +66,7 @@ def _chosen(listed: list[dict]) -> dict | None:
     return None
 
 
-def find(remote_url: str, branch: str | None) -> dict | None:
+def find(remote_url: str, branch: str | None, *, refresh: bool = False) -> dict | None:
     """``pull_request``, but a lookup ``gh`` could not answer raises
     GitHubError instead of reading as no pull request, and is not kept."""
     repo = github_repo(remote_url)
@@ -75,7 +74,7 @@ def find(remote_url: str, branch: str | None) -> dict | None:
         return None
     key = (repo, branch)
     held = _cache.get(key)
-    if held and time.monotonic() - held[0] < TTL:
+    if not refresh and held and time.monotonic() - held[0] < TTL:
         return held[1]
     try:
         listed = json.loads(_gh('pr', 'list', '--repo', repo, '--head', branch, '--state', 'all', '--limit', '5',
@@ -87,7 +86,7 @@ def find(remote_url: str, branch: str | None) -> dict | None:
     return found
 
 
-def pull_request(remote_url: str, branch: str | None) -> dict | None:
+def pull_request(remote_url: str, branch: str | None, *, refresh: bool = False) -> dict | None:
     """The pull request of ``branch`` on its GitHub repository: the open one,
     else the last merged one, else the last closed one, as ``{number, url,
     state, isDraft, reviewDecision, baseRefName, headRefName,
@@ -95,10 +94,10 @@ def pull_request(remote_url: str, branch: str | None) -> dict | None:
     cannot be asked (that answer is kept for ``TTL`` too)."""
     repo = github_repo(remote_url)
     key = (repo or '', branch or '')
-    if time.monotonic() - _unanswered.get(key, float('-inf')) < TTL:
+    if not refresh and time.monotonic() - _unanswered.get(key, float('-inf')) < TTL:
         return None
     try:
-        return find(remote_url, branch)
+        return find(remote_url, branch, refresh=refresh)
     except GitHubError:
         _unanswered[key] = time.monotonic()
         return None

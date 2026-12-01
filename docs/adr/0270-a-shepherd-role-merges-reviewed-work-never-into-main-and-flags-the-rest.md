@@ -10,6 +10,7 @@ description: A fifth Dispatcher role, Shepherd, off by default, merges Tasks who
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — its "When it cannot": a Task deploy may not merge is a Needs-you entry with links, not only a comment
   - [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md) — what waits: a Done Task waiting for the person to merge it is a reason of its own, as its invalidation condition foresaw
 - Amended by:
+  - [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md) — approved pull requests move into Land
   - [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) — pull-request lookups once per project per pass; settled PRs until the Task changes
   - [ADR 0282](0282-deploy-waits-for-a-tasks-blockers-to-land.md) — its merge: a Task whose pull request is approved waits for its Blockers to land
   - [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) — its "What it flags": a reviewed Task whose base is the remote's default branch also gets one GitHub pull request for the person to merge

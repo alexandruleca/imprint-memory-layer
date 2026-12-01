@@ -27,12 +27,13 @@ from . import folders, git, guards, runners, store, worktrees
 DISPATCH = 'dispatch:'
 # How the Dispatcher's checkpoint starts when it starts a refinement: a refinement since the person's last change (ADR 0230).
 REFINE_MARK = 'Dispatched to refine'
-# A Shepherd judging whether a Task the review-round limit stopped needs the person (ADR 0271).
-SHEPHERD_MARK = 'Dispatched to shepherd'
+# A Review judging whether a Task the review-round limit stopped needs the person (ADR 0271).
+HANDBACK_MARK = 'Dispatched to review a hand-back'
 # Roles whose session reads a throwaway copy and changes no code: no Task branch, no base merge.
 READ_ONLY_ROLES = ('refine', 'shepherd')
-# The verdict line a Shepherd session ends its last message with (ADR 0271).
-_VERDICT = re.compile(r'^\W*SHEPHERD:\s*(hand back|needs you)\s*(?:[-—–:]+\s*(.*))?$', re.I | re.M)
+
+# The last line of a hand-back review, accepting earlier skills’ verdict format (ADR 0271).
+_VERDICT = re.compile(r'^\W*(?:SHEPHERD|REVIEW):\s*(hand back|needs you)\s*(?:[-—–:]+\s*(.*))?$', re.I | re.M)
 SKILL = 'imprint-dispatch'
 WORKABLE = ('backlog', 'ready', 'in_progress')
 BASE_UPDATED = 'taking in the Task base'
@@ -76,6 +77,14 @@ def session_of(run_id: str) -> str:
 def _workspace(workspace: str | None) -> str:
     from ..workspace_policy import workspace_name
     return workspace_name(workspace)
+
+
+def is_handback(run: dict) -> bool:
+    return bool(run.get('handback')) or run['role'] == 'shepherd'
+
+
+def read_only(run: dict) -> bool:
+    return is_handback(run) or run['role'] == 'refine'
 
 
 def instructions() -> str:
@@ -197,7 +206,7 @@ def landability_lines(worktree: dict, handoff: dict | None = None) -> list[str]:
     last = (handoff or {}).get('last_checkpoint') or {}
     if last.get('pushed') is False:
         branch = _line(last.get('branch') or worktree.get('branch') or 'the Task branch')
-        lines.append(f'- Landability: not pushed — push {branch} so others and Deploy can see it. '
+        lines.append(f'- Landability: not pushed — push {branch} so others and Land can see it. '
                      "An interactive worker's unpushed checkpoint is a finding that sends the Task back.")
     stacked = last.get('stacked_on') or ()
     if stacked:
@@ -310,7 +319,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
         *(landability_lines(worktree, handoff) if role == 'review' else []),
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
-        *(['- Your role: shepherd. Follow the "Shepherding" part of the instructions below, and end your last '
+        *(['- Your role: review (hand-back). Follow the hand-back instructions below (called "Shepherding" in older skills), and end your last '
            'message with its verdict line.'] if role == 'shepherd' else []),
         *handoff_lines(handoff, state['project']),
         *(assumption_lines(state) if role == 'work' else []),
@@ -612,7 +621,7 @@ def _our_sessions(task: str, run_id: str, workspace: str) -> set[str]:
 
 
 def start(task: str, *, workspace: str | None = None, client: str | None = None,
-          role: str = 'work', on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
+          role: str = 'work', handback: bool = False, on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
     """Claim ``task`` and start a Dispatched session of ``client`` on it
     (by default, the client the Task is assigned to, else the next in the
     device's Rotation, ADR 0261): (the run's record, the client's process).
@@ -621,6 +630,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     starts, and an answer raises ``Cancelled``."""
     workspace = _workspace(workspace)
     state = tasks.get(task, workspace=workspace)
+    if role == 'review' and handback:
+        role = 'shepherd'  # use the existing read-only session path
     if role == 'work' and state['status'] not in WORKABLE:
         raise ValueError(f"{state['id']} is {tasks.STATUS_LABELS.get(state['status'], state['status'])}: "
                          'a Dispatched session works on Backlog, Ready or Stale Tasks')
@@ -721,7 +732,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         last_message = wsl.linux_path(distro, last_message)
     actor = tasks.agent(session_of(run_id), client=runner.client)
     run = store.add({'id': run_id, 'workspace': workspace, 'task': state['id'], 'title': state['title'],
-                     'project': state['project'], 'client': runner.client, 'role': role,
+                     'project': state['project'], 'client': runner.client,
+                     'role': 'review' if role == 'shepherd' else role, 'handback': role == 'shepherd',
                      'session': session_of(run_id), 'conversation': conversation, 'started_at': time.time(),
                      'watcher': os.getpid(), 'watcher_started': processes.started(os.getpid()), 'distro': distro})
     store.rotated(workspace, distro or '', runner.client)  # the next unassigned Task goes to the next client (ADR 0261)
@@ -774,7 +786,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         store.update(run_id, **fields)
         run.update(fields)
         if role in READ_ONLY_ROLES:
-            text = (f"{REFINE_MARK if role == 'refine' else SHEPHERD_MARK} with {runner.label} on this device{where}: "
+            text = (f"{REFINE_MARK if role == 'refine' else HANDBACK_MARK} with {runner.label} on this device{where}: "
                     f"a read-only copy at {worktree['path']} of {worktree['base']} at {worktree['base_commit']}.")
             branch = commit = None
         else:
@@ -959,7 +971,7 @@ def _tag(run: dict, outcome: str, counted: bool = True) -> dict:
     """The tag on Imprint's note at a run's end, which every paired device
     counts toward handing a Task to the person (ADR 0234); ``counted`` is
     False for a failure outside the Task (ADR 0255)."""
-    tag = {'run': run['id'], 'role': run['role'], 'outcome': outcome, 'started': bool(run.get('pid'))}
+    tag = {'run': run['id'], 'role': 'shepherd' if is_handback(run) else run['role'], 'outcome': outcome, 'started': bool(run.get('pid'))}
     if not counted:
         tag['counted'] = False
     return tag
@@ -1030,7 +1042,7 @@ def _shepherd_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
     if holder and holder['session'] in _our_sessions(task, run['id'], workspace):
         tasks.release(task, status='ready' if state['acceptance'] else 'backlog', actor=SYSTEM, workspace=workspace)
     if verdict is None:
-        tasks.comment(task, f'The Dispatched Shepherd ({label}) ended without a verdict, so the Task stays with you.',
+        tasks.comment(task, f'The Dispatched hand-back review ({label}) ended without a verdict, so the Task stays with you.',
                       actor=SYSTEM, workspace=workspace, dispatch=_tag(run, 'failed'))
         return 'failed', 'ended without a verdict'
     kind, why = verdict
@@ -1041,7 +1053,7 @@ def _shepherd_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
         except (ValueError, PermissionError, LookupError) as error:
             kind, why = 'needs you', f'it could not be handed back: {error}'
         else:
-            tasks.comment(task, f'The Dispatched Shepherd ({label}) found nothing here that needs you, so Imprint '
+            tasks.comment(task, f'The Dispatched hand-back review ({label}) found nothing here that needs you, so Imprint '
                           f'marked it ready for pickup and the review rounds count from zero again'
                           + (f': {why}' if why else '.'), actor=SYSTEM, workspace=workspace,
                           dispatch=_tag(run, 'handed-back'))
@@ -1049,7 +1061,7 @@ def _shepherd_ended(run: dict, state: dict, label: str) -> tuple[str, str]:
     if kind == 'hand back':
         why = (f'it was handed back {guards.SHEPHERD_HANDBACKS} times already, so it stays with you'
                + (f' ({why})' if why else ''))
-    tasks.comment(task, f'The Dispatched Shepherd ({label}) found that this Task needs you'
+    tasks.comment(task, f'The Dispatched hand-back review ({label}) found that this Task needs you'
                   + (f': {why}' if why else '.'), to=['user'], actor=SYSTEM, workspace=workspace,
                   dispatch=_tag(run, 'kept'))
     return 'kept', 'left the Task with the person'
@@ -1060,7 +1072,7 @@ def _lost(run: dict, winner: str, started: bool) -> str:
     (ADR 0224): its worktree goes, its commits stay on the branch."""
     detail = (f'lost its claim to {winner} and was stopped' if started else
               f'was not started: {winner} claimed the Task first')
-    if started and run['role'] in READ_ONLY_ROLES:
+    if started and read_only(run):
         _remove_scratch(run)
     elif started:
         try:
@@ -1131,6 +1143,8 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         _, pushed = _push(run)  # so another device can review it (ADR 0238)
         if pushed:
             detail = f'{detail}; {pushed}'
+    elif not reason and is_handback(run):
+        outcome, detail = _shepherd_ended(run, state, label)
     elif not reason and run['role'] == 'review' and state['status'] in ('done', 'ready'):
         # A review may have taken in a new base or finished its merge.
         _, pushed = _push(run) if run['detail'] == BASE_UPDATED else (None, '')
@@ -1153,8 +1167,6 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         return store.get(run_id)
     elif not reason and run['role'] == 'refine':
         outcome, detail = _refinement_ended(run, state, label, exit_code)
-    elif not reason and run['role'] == 'shepherd':
-        outcome, detail = _shepherd_ended(run, state, label)
     else:
         if not stopped and not reason and run['role'] == 'work' and _released_at_persons_word(run):
             stopped, reason = True, "released its claim at the person's word"
@@ -1194,7 +1206,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             text += f'\n\nThe end of its log:\n\n{tail}'
         tasks.comment(task, text, actor=SYSTEM, workspace=workspace, dispatch=_tag(run, outcome, not uncounted))
     store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
-    if run['role'] in READ_ONLY_ROLES:
+    if read_only(run):
         _remove_scratch(run)
     if run.get('distro'):
         from . import wsl
@@ -1209,10 +1221,10 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
 
 
 def run(task: str, *, workspace: str | None = None, client: str | None = None, minutes: float | None = None,
-        on_start=None, role: str = 'work') -> dict:
+        on_start=None, role: str = 'work', handback: bool = False) -> dict:
     """Dispatch ``task`` now, to work on it or (``role='review'``) to review
     it, and wait for its session to end: the run's record."""
-    started, proc = start(task, workspace=workspace, client=client, role=role)
+    started, proc = start(task, workspace=workspace, client=client, role=role, handback=handback)
     if on_start:
         on_start(started)
     return watch(started, proc, minutes=minutes)
