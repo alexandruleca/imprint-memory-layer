@@ -426,6 +426,34 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many Done Tasks of one project may wait to land on its base before Work starts no new Ready Task in that project. Review, Land, landing rework (a Task sent back after Done) and other projects keep running. The Board's strip and Needs you say when Work is paused. 5 by default; 0 never pauses Work.",
         "example": "3: to pause new work in a project sooner when reviewed Tasks pile up off its base.",
     },
+    "dispatch.mend.pass_over_minutes": {
+        "help": "How long the Dispatcher may pass over one Task for the same reason before that is a symptom on the Board's strip, in imprint tasks dispatch status, and in Needs you's Symptoms group, whether or not Mend is on. 30 minutes by default; 0 turns the check off.",
+        "example": "15: to hear sooner when a Task is stuck behind the same pass-over reason.",
+    },
+    "dispatch.mend.failures_in_a_row": {
+        "help": "How many Dispatched sessions may fail in a row on this device before that streak is a symptom, short of the failure limit that switches roles off. 2 by default; 0 turns the check off.",
+        "example": "1: to see the first failure as a symptom at once.",
+    },
+    "dispatch.mend.switch_off": {
+        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom. On by default.",
+        "example": "false: when the existing Needs you Dispatcher row is enough and you want no Symptoms entry for it.",
+    },
+    "dispatch.mend.not_landed_hours": {
+        "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Waiting to land still lists every not-landed Done Task. 2 hours by default; 0 turns the check off.",
+        "example": "6: to treat a shorter wait as ordinary Landing work.",
+    },
+    "dispatch.mend.deploy_conflicts": {
+        "help": "How many times Land may send one Task back for deploy conflicts within dispatch.mend.deploy_conflict_hours before that is a symptom. 2 by default; 0 turns the check off.",
+        "example": "3: to wait for a third conflict before calling it a symptom.",
+    },
+    "dispatch.mend.deploy_conflict_hours": {
+        "help": "The window, in hours, over which deploy conflicts on one Task are counted for a symptom. 24 by default; 0 turns the check off.",
+        "example": "12: to count only conflicts from the last half day.",
+    },
+    "dispatch.mend.ci_failed": {
+        "help": "Whether the latest finished CI run on a project's base that failed is a symptom when gh is available. The answer is cached for a few minutes so a Dispatcher pass stays cheap. On by default.",
+        "example": "false: when this device has no GitHub access or you do not want CI red as a symptom.",
+    },
     "dispatch.setup_projects": {
         "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Imprint never deletes a clone. On by default.",
         "example": "false: to keep this device to the projects you set up yourself.",

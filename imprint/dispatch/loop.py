@@ -283,7 +283,8 @@ class Dispatcher:
         self.interval, self.poll = interval, poll
         self.sessions: dict[str, dispatched.Session] = {}
         self.skipped: dict[str, str] = {}  # project -> why it was passed over on the last pass
-        self._pass_over_reasons: dict[tuple[str, str], tuple[str, str]] = {}
+        # (workspace, task) -> (role, reason, since): same reason kept until it changes (ADR 0295).
+        self._pass_over_reasons: dict[tuple[str, str], tuple[str, str, float]] = {}
         self._stopping, self._wake = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
         self._next_pass = self._next_cleanup = self._next_setup = 0.0
@@ -427,9 +428,20 @@ class Dispatcher:
     def _forget_departed(self, workspace: str, role: str, states: list[dict]) -> None:
         # A pass may end early. Only prune roles whose candidate lists were checked.
         candidates = {state['id'] for state in states}
-        for key, (last_role, _) in list(self._pass_over_reasons.items()):
+        for key, (last_role, _, _) in list(self._pass_over_reasons.items()):
             if key[0] == workspace and last_role == role and key[1] not in candidates:
                 del self._pass_over_reasons[key]
+
+    def _remember_pass_over(self, workspace: str, state: dict, reason: str, *, handback: bool = False) -> None:
+        """Keep the first time ``state`` was passed over for ``reason`` (ADR 0295)."""
+        key = workspace, state['id']
+        role = 'handback' if handback else state['role']
+        previous = self._pass_over_reasons.get(key)
+        if previous is not None and reason == previous[1]:
+            self._pass_over_reasons[key] = role, reason, previous[2]
+            return
+        print(f"[imprint] dispatcher passed over {state['id']}: {reason}", file=sys.stderr, flush=True)
+        self._pass_over_reasons[key] = role, reason, time.time()
 
     def land(self) -> dict | None:
         """Land one Task in a workspace with Land on, returning its run record."""
@@ -461,18 +473,32 @@ class Dispatcher:
     def _start(self, state: dict, workspace: str):
         """Start a session for ``state``: its run; None when the pass must
         end (a failed start, ADR 0228); ``_PASSED`` when it was passed over."""
+        handback = state.get('handback', False)
         if not state.get('landing') and state['project'] in self.skipped:
+            self._remember_pass_over(workspace, state, self.skipped[state['project']], handback=handback)
             return _PASSED
         folder = folders.resolve(state['project'], workspace)
         if not folder['ok']:
             self.skipped[state['project']] = folder['reason']
+            self._remember_pass_over(workspace, state, folder['reason'], handback=handback)
             return _PASSED
-        if state['role'] == 'review' and not state.get('handback') and not guards.takeover(state, folder, workspace, doing='review this Task')[0]:
-            return _PASSED
-        if state.get('stale') and not guards.takeover(state, folder, workspace)[0]:
-            return _PASSED
+        if state['role'] == 'review' and not state.get('handback'):
+            ok, handoff = guards.takeover(state, folder, workspace, doing='review this Task')
+            if not ok:
+                commit = (handoff.get('commit') or '')[:12]
+                reason = (f"{commit} {guards.MISSING_WORK}" if commit
+                          else "its last commit is not on this device")
+                self._remember_pass_over(workspace, state, reason, handback=handback)
+                return _PASSED
+        if state.get('stale'):
+            ok, handoff = guards.takeover(state, folder, workspace)
+            if not ok:
+                commit = (handoff.get('commit') or '')[:12]
+                reason = (f"{commit} {guards.MISSING_WORK}" if commit
+                          else "its last commit is not on this device")
+                self._remember_pass_over(workspace, state, reason, handback=handback)
+                return _PASSED
         key = workspace, state['id']
-        handback = state.get('handback', False)
         try:
             run, proc = dispatched.start(state['id'], workspace=workspace, client=state['client'],
                                          role=state['role'], **({'handback': True} if handback else {}),
@@ -491,11 +517,7 @@ class Dispatcher:
             guards.switch_off_after_failures(failed.run)
             return failed.run if state['role'] == landing_session.ROLE else None
         except (LookupError, PermissionError, ValueError, OSError, RuntimeError) as error:
-            reason = str(error)
-            previous = self._pass_over_reasons.get(key)
-            if previous is None or reason != previous[1]:
-                print(f"[imprint] dispatcher passed over {state['id']}: {reason}", file=sys.stderr, flush=True)
-            self._pass_over_reasons[key] = ('handback' if handback else state['role']), reason
+            self._remember_pass_over(workspace, state, str(error), handback=handback)
             return _PASSED
         self.sessions[run['id']] = dispatched.Session({**run, 'watcher': os.getpid()}, proc)
         if self._pass_over_reasons.pop(key, None) is not None:
@@ -552,3 +574,19 @@ def busy() -> bool:
     """Whether Dispatched sessions this server watches still run: an
     auto-shutdown server waits for them."""
     return _dispatcher is not None and _dispatcher.busy()
+
+
+def pass_overs(workspace: str | None = None) -> list[dict]:
+    """Tasks the running Dispatcher has been passing over, each with its
+    reason and when that reason started (ADR 0295). Empty when no Dispatcher
+    thread runs in this process."""
+    if _dispatcher is None:
+        return []
+    found = []
+    with _dispatcher._lock:
+        items = list(_dispatcher._pass_over_reasons.items())
+    for (ws, task), (role, reason, since) in items:
+        if workspace is not None and ws != workspace:
+            continue
+        found.append({'workspace': ws, 'task': task, 'role': role, 'reason': reason, 'since': since})
+    return found

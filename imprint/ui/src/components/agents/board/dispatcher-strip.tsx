@@ -273,6 +273,22 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         </ul>
       )}
 
+      {(data.symptoms ?? []).length > 0 && (
+        <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Dispatcher symptoms">
+          {(data.symptoms ?? []).map((s) => (
+            <li key={s.id} className="flex flex-wrap items-center gap-x-2">
+              {s.task ? (
+                <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(s.task!)}>{s.task}</Button>
+              ) : (
+                <span className="font-medium text-foreground">{s.title}</span>
+              )}
+              <span className="min-w-0">{s.facts || s.reason}</span>
+              {s.since != null && <Timestamp seconds={s.since} now={now} className="text-muted-foreground" />}
+            </li>
+          ))}
+        </ul>
+      )}
+
       {roles.length > 0 && !data.held && data.running.length === 0 && (
         <p className="text-xs text-muted-foreground">
           {data.next.length > 0

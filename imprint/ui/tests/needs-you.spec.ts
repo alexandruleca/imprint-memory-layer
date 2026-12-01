@@ -174,6 +174,25 @@ test('Waiting to land lists a Done Task with its reason and link (ADR 0288)', as
   await expect(page.locator('body')).not.toHaveCSS('overflow-x', 'scroll');
 });
 
+test('the Symptoms group shows facts and age at phone and desktop widths (ADR 0295)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockNeedsYou(page, [row({
+    kind: 'symptom', id: 'symptom:pass_over:default:T-stuck:1', task: 'T-stuck',
+    title: 'Unblock the remote agents',
+    reason: 'Passed over for the same reason for 30+ minutes: waiting for T-byg45 to reach dev.',
+    since: now - 3 * 3600,
+  })]);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/agents/#needs-you');
+  const entry = page.getByRole('list', { name: 'What needs you' }).locator('li[data-entry="T-stuck"]');
+  await expect(entry).toContainText('waiting for T-byg45 to reach dev');
+  await expect(page.getByRole('group', { name: 'Reason' }).getByRole('button', { name: /Symptoms/ })).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(entry).toBeVisible();
+  await expect(page.locator('body')).not.toHaveCSS('overflow-x', 'scroll');
+});
+
 test('a refused pickup keeps the entry and says why', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockNeedsYou(page);

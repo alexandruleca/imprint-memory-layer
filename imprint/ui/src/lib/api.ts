@@ -1493,7 +1493,7 @@ export type TaskQuestion = {
   assumed: string | null; assumed_at: number | null; until: number | null;
 };
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
@@ -1619,6 +1619,11 @@ export type DispatchStatus = {
   keep?: boolean;
   /** Paired devices, by id, that keep to themselves. */
   keeping?: string[];
+  /** Deterministic flow-health signs, shown whether or not Mend is on (ADR 0295). */
+  symptoms?: {
+    kind: string; id: string; task?: string | null; title: string; facts: string; reason?: string;
+    since?: number | null; age?: number; workspace: string; project?: string | null; device?: string | null;
+  }[];
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */
 export function getDispatch(refresh = false) {

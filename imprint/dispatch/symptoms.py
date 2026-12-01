@@ -1,0 +1,332 @@
+"""Deterministic Dispatcher symptoms, shown whether or not Mend is on (ADR 0295).
+
+The Dispatcher computes these without an agent from the state it already
+keeps: pass-over reasons, run records, landing answers, and a cached ``gh``
+check of each project's base. Each symptom has a ``dispatch.mend.*``
+threshold. They clear themselves when their cause ends.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+
+from .. import config, landing, tasks
+from ..device import current
+from . import folders, guards, loop, prs, store
+
+# Symptom kinds, stable ids for Needs you and the strip.
+PASS_OVER = 'pass_over'
+FAILURES = 'failures'
+SWITCH_OFF = 'switch_off'
+NOT_LANDED = 'not_landed'
+DEPLOY_CONFLICTS = 'deploy_conflicts'
+CI_FAILED = 'ci_failed'
+
+KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED)
+
+# Defaults match the Mend grill of 2026-12-01; 0 / false turns a check off.
+DEFAULTS = {
+    'dispatch.mend.pass_over_minutes': 30,
+    'dispatch.mend.failures_in_a_row': 2,
+    'dispatch.mend.switch_off': True,
+    'dispatch.mend.not_landed_hours': 2,
+    'dispatch.mend.deploy_conflicts': 2,
+    'dispatch.mend.deploy_conflict_hours': 24,
+    'dispatch.mend.ci_failed': True,
+}
+
+CI_TTL = 300.0  # seconds a finished-base CI answer is kept
+_ci_cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
+LAND_ROLES = store.LAND_ROLES
+
+
+def _setting(key: str):
+    from ..config_schema import resolve
+    try:
+        return resolve(key)[0]
+    except (ValueError, TypeError, KeyError):
+        return DEFAULTS[key]
+
+
+def reset() -> None:
+    """Forget the CI cache (tests)."""
+    _ci_cache.clear()
+
+
+def _row(*, kind: str, key: str, title: str, facts: str, since: float | None,
+         workspace: str, task: str | None = None, project: str | None = None,
+         device: str | None = None, now: float | None = None) -> dict:
+    at = now if now is not None else time.time()
+    age = max(0.0, at - since) if since else 0.0
+    return {
+        'kind': kind, 'id': key, 'task': task, 'title': title, 'facts': facts,
+        'reason': facts,  # Needs you reads reason; strip and status prefer facts
+        'since': since, 'age': age, 'workspace': workspace, 'project': project,
+        'device': device or current().get('id'),
+    }
+
+
+def _pass_overs(workspace: str, *, now: float) -> list[dict]:
+    minutes = int(_setting('dispatch.mend.pass_over_minutes'))
+    if minutes <= 0:
+        return []
+    threshold = minutes * 60.0
+    found = []
+    for entry in loop.pass_overs(workspace):
+        since = entry['since']
+        if now - since < threshold:
+            continue
+        task = entry['task']
+        try:
+            state = tasks.get(task, workspace=workspace)
+            title = state['title']
+            project = state.get('project')
+        except LookupError:
+            title, project = task, None
+        facts = (f"Passed over for the same reason for {minutes}+ minutes: {entry['reason']}")
+        found.append(_row(kind=PASS_OVER, key=f'symptom:pass_over:{workspace}:{task}:{since:.3f}',
+                          title=title, facts=facts, since=since, workspace=workspace,
+                          task=task, project=project, now=now))
+    return found
+
+
+def _failures(*, now: float, workspace: str) -> list[dict]:
+    threshold = int(_setting('dispatch.mend.failures_in_a_row'))
+    if threshold <= 0:
+        return []
+    count = guards.failures_in_a_row()
+    if count < threshold:
+        return []
+    recent = [r for r in store.recent(100) if r.get('outcome') == 'failed' and r.get('ended_at')]
+    since = recent[0]['ended_at'] if recent else now
+    # The streak's oldest failure among the consecutive ones.
+    streak = []
+    for run in store.recent(100):
+        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused'):
+            continue
+        if run['started_at'] < store.last_switched_on() or run['outcome'] != 'failed':
+            break
+        streak.append(run)
+    if streak:
+        since = min(r['ended_at'] or r['started_at'] for r in streak)
+    device = current()
+    latest = ''
+    if streak:
+        latest = f" (latest: {streak[0].get('task') or 'a Task'})"
+    facts = f"{count} Dispatched sessions failed in a row on this device{latest}."
+    return [_row(kind=FAILURES, key=f'symptom:failures:{device["id"]}:{since:.3f}',
+                 title=f"{device.get('name') or 'This device'}'s Dispatcher",
+                 facts=facts, since=since, workspace=workspace, device=device['id'], now=now)]
+
+
+def _switch_off(*, now: float, workspace: str) -> list[dict]:
+    if not _setting('dispatch.mend.switch_off'):
+        return []
+    limit = guards.limit('dispatch.failure_limit')
+    if limit <= 0 or store.roles(workspace) or guards.failures_in_a_row() < limit:
+        return []
+    last = store.recent(1)
+    since = (last[0].get('ended_at') or last[0]['started_at']) if last else now
+    device = current()
+    facts = (f"Switched itself off after {limit} Dispatched sessions failed in a row; "
+             'tick its roles again when that is fixed.')
+    return [_row(kind=SWITCH_OFF, key=f'symptom:switch_off:{workspace}:{since:.3f}',
+                 title=f"{device.get('name') or 'This device'}'s Dispatcher",
+                 facts=facts, since=since, workspace=workspace, device=device['id'], now=now)]
+
+
+def _not_landed(workspace: str, *, now: float) -> list[dict]:
+    hours = float(_setting('dispatch.mend.not_landed_hours'))
+    if hours <= 0:
+        return []
+    threshold = hours * 3600.0
+    by_id = landing.refresh(workspace)
+    found = []
+    for state in tasks.listing(status='done', workspace=workspace):
+        if state.get('kind') == 'feature':
+            continue
+        answer = by_id.get(state['id'])
+        if not answer or answer.get('landed'):
+            continue
+        since = answer.get('since') or state.get('status_at') or state.get('updated_at') or now
+        if now - since < threshold:
+            continue
+        reason = landing.label(answer.get('reason'))
+        facts = (f"Done but not landed for {hours:g}+ hours: {reason}."
+                 + (f" {answer.get('action')}" if answer.get('action') else ''))
+        found.append(_row(kind=NOT_LANDED,
+                          key=f'symptom:not_landed:{state["id"]}:{since:.3f}',
+                          title=state['title'], facts=facts.strip(), since=since,
+                          workspace=workspace, task=state['id'],
+                          project=state.get('project'), now=now))
+    return found
+
+
+def _conflict_times(task: str, workspace: str) -> list[float]:
+    """When each deploy/land conflict on ``task`` ended, newest first."""
+    times = []
+    for run in store.runs_of(task):
+        if (run.get('workspace') == workspace and run.get('outcome') == 'conflict'
+                and run.get('ended_at') and run.get('role') in LAND_ROLES):
+            times.append(float(run['ended_at']))
+    try:
+        history = tasks.history(task, workspace=workspace)
+    except LookupError:
+        history = []
+    since_handback = guards.handed_back_at(history)
+    for event in history:
+        if event['recorded_at'] <= since_handback:
+            continue
+        tag = event['data'].get('dispatch') if event['kind'] == 'comment' and event['actor'] == 'system' else None
+        if isinstance(tag, dict) and tag.get('outcome') == 'conflict' and tag.get('role') in LAND_ROLES:
+            times.append(float(event['recorded_at']))
+    times.sort(reverse=True)
+    # One conflict once: prefer run records, drop near-duplicate history tags.
+    unique = []
+    for at in times:
+        if not unique or abs(unique[-1] - at) > 1.0:
+            unique.append(at)
+    return unique
+
+
+def _deploy_conflicts(workspace: str, *, now: float) -> list[dict]:
+    count_needed = int(_setting('dispatch.mend.deploy_conflicts'))
+    window_hours = float(_setting('dispatch.mend.deploy_conflict_hours'))
+    if count_needed <= 0 or window_hours <= 0:
+        return []
+    window = window_hours * 3600.0
+    # Start from this device's conflict runs; paired devices' tags join in _conflict_times.
+    candidates = {run['task'] for run in store.recent(200)
+                  if run.get('workspace') == workspace and run.get('outcome') == 'conflict'
+                  and run.get('role') in LAND_ROLES and run.get('ended_at')
+                  and now - run['ended_at'] <= window}
+    found = []
+    for task_id in candidates:
+        times = [at for at in _conflict_times(task_id, workspace) if now - at <= window]
+        if len(times) < count_needed:
+            continue
+        since = times[count_needed - 1]  # when the threshold was crossed
+        try:
+            state = tasks.get(task_id, workspace=workspace)
+            title, project = state['title'], state.get('project')
+        except LookupError:
+            title, project = task_id, None
+        facts = (f"Sent back for deploy conflicts {len(times)} times in the last "
+                 f"{window_hours:g} hours.")
+        found.append(_row(kind=DEPLOY_CONFLICTS,
+                          key=f'symptom:deploy_conflicts:{task_id}:{since:.3f}',
+                          title=title, facts=facts, since=since,
+                          workspace=workspace, task=task_id, project=project, now=now))
+    return found
+
+
+def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict | None:
+    """The latest finished workflow run on ``branch``, or None when unknown."""
+    key = (repo, branch)
+    held = _ci_cache.get(key)
+    if not refresh and held and time.monotonic() - held[0] < CI_TTL:
+        return held[1]
+    if not prs.available():
+        _ci_cache[key] = (time.monotonic(), None)
+        return None
+    try:
+        raw = prs._gh(  # noqa: SLF001 — shared gh runner
+            'run', 'list', '--repo', repo, '--branch', branch,
+            '--status', 'completed', '--limit', '1',
+            '--json', 'conclusion,url,databaseId,displayTitle,headBranch,updatedAt,workflowName')
+        listed = json.loads(raw or '[]')
+    except (prs.GitHubError, ValueError, TypeError) as error:
+        print(f'[imprint] mend could not read CI for {repo}@{branch}: {error}', file=sys.stderr, flush=True)
+        _ci_cache[key] = (time.monotonic(), None)
+        return None
+    answer = listed[0] if listed else None
+    _ci_cache[key] = (time.monotonic(), answer)
+    return answer
+
+
+def _ci_failed(workspace: str, *, now: float) -> list[dict]:
+    if not _setting('dispatch.mend.ci_failed') or not prs.available():
+        return []
+    found, seen = [], set()
+    for project in folders.open_projects(workspace):
+        if not project.get('ok'):
+            continue
+        path = project['path']
+        from . import git, guards as g
+        try:
+            base = g.project_base(project, workspace)
+        except (ValueError, OSError):
+            continue
+        remote = g.remote_of(project, base) or 'origin'
+        try:
+            url = git.run(path, 'remote', 'get-url', remote)
+        except git.GitError:
+            continue
+        repo = prs.github_repo(url)
+        if not repo or (repo, base) in seen:
+            continue
+        seen.add((repo, base))
+        run = _ci_answer(repo, base)
+        if not run or (run.get('conclusion') or '').lower() != 'failure':
+            continue
+        updated = run.get('updatedAt')
+        try:
+            # gh returns RFC3339; fall back to now when unparseable.
+            from datetime import datetime
+            since = datetime.fromisoformat(updated.replace('Z', '+00:00')).timestamp() if updated else now
+        except (TypeError, ValueError, AttributeError):
+            since = now
+        title = run.get('workflowName') or run.get('displayTitle') or f'{repo} CI'
+        detail = f" ({run['displayTitle']})" if run.get('displayTitle') else ''
+        facts = f"The latest finished CI run on {base} failed{detail}."
+        if run.get('url'):
+            facts = f"{facts} {run['url']}"
+        run_id = run.get('databaseId') or int(since)
+        found.append(_row(kind=CI_FAILED,
+                          key=f'symptom:ci_failed:{repo}:{base}:{run_id}',
+                          title=title, facts=facts, since=since, workspace=workspace,
+                          project=project.get('project'), now=now))
+    return found
+
+
+def compute(workspace: str | None = None, *, now: float | None = None) -> list[dict]:
+    """Active symptoms for ``workspace`` on this device, newest first.
+
+    Shown whether or not the Mend role is on. Each entry names its Task or
+    device and the facts that make it a symptom.
+    """
+    active = workspace or config.get_active_workspace()
+    at = now if now is not None else time.time()
+    found = [
+        *_pass_overs(active, now=at),
+        *_failures(now=at, workspace=active),
+        *_switch_off(now=at, workspace=active),
+        *_not_landed(active, now=at),
+        *_deploy_conflicts(active, now=at),
+        *_ci_failed(active, now=at),
+    ]
+    found.sort(key=lambda row: -(row['since'] or 0))
+    return found
+
+
+def needs_you_rows(workspace: str, *, now: float | None = None) -> list[dict]:
+    """Needs-you rows for the Symptoms group (kind ``symptom``)."""
+    rows = []
+    for item in compute(workspace, now=now):
+        rows.append({
+            'kind': 'symptom',
+            'id': item['id'],
+            'task': item.get('task'),
+            'title': item['title'],
+            'reason': item['facts'],
+            'since': item.get('since'),
+            'workspace': workspace,
+            'project': item.get('project'),
+            'symptom': item['kind'],
+            'facts': item['facts'],
+            'age': item.get('age'),
+            'device': item.get('device'),
+        })
+    return rows

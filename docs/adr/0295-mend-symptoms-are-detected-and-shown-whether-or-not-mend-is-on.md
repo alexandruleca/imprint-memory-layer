@@ -1,0 +1,51 @@
+---
+title: ADR 0295 — Mend symptoms are detected and shown, whether or not Mend is on
+description: The Dispatcher computes six deterministic symptoms from state it already keeps and shows them on the strip, in status and in Needs you, independent of the Mend role.
+---
+
+- Status: Accepted
+- Date: 2026-12-01
+- Amends: [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) — Needs you gains a Symptoms group for Dispatcher flow-health signs
+- Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md), [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md), [ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md), [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md), [the Board](../tasks.md)
+
+## Context
+
+On 2026-11-30/12-01 an interactive session had to diagnose a failure-limit switch-off by hand and free Tasks the Dispatcher had passed over for hours: stale Blockers whose work had squash-landed, a handoff naming a commit only another device had, a stale base. Alex and a Dispatched session designed **Mend**, a fifth Dispatcher Role, in a grill on 2026-12-01. Alex accepted every recommendation. This record covers the symptoms that wake Mend and that the person sees even when Mend is off; Mend's sessions and repairs are later Tasks.
+
+## Decision
+
+**Mend** is a Role, off by default, switched per device and workspace. Its job is the health of the flow. It wakes on **symptoms** or on the person's request, never on a schedule.
+
+**Symptoms** are deterministic signs the Dispatcher computes without an agent, each with a `dispatch.mend.*` setting:
+
+- the same pass-over reason for one Task for `dispatch.mend.pass_over_minutes` (30);
+- `dispatch.mend.failures_in_a_row` (2) failed runs in a row on the device;
+- a failure-limit switch-off (`dispatch.mend.switch_off`);
+- Done but not landed for `dispatch.mend.not_landed_hours` (2);
+- `dispatch.mend.deploy_conflicts` (2) deploy conflicts within `dispatch.mend.deploy_conflict_hours` (24);
+- a finished CI run on the base that failed (`dispatch.mend.ci_failed`), when `gh` is available.
+
+Each symptom names its Task or device and its facts. They show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in one Needs-you **Symptoms** group with facts and age, whether or not Mend is on. Each disappears when its cause clears.
+
+Computing them reuses the Dispatcher's pass-over reasons (with the time a reason started), run records, and landing state, and caches the CI check so a pass is not noticeably slower.
+
+The rest of the Mend design this record commits to for later work: a mending is a Dispatched session on a throwaway read-only copy, first in a pass, one at a time per device, one mending per symptom and Task until its facts change, with `dispatch.mend.daily_limit` (6), counting toward concurrency and the daily limit. The session diagnoses and asks; Imprint's own code re-checks and performs only five repairs (remove a Blocker proven landed, repoint a handoff to the pushed tip, release a Stale claim whose process is gone, re-run a CI job once, comment instructions). Anything else becomes a Question ([ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md)) or a Backlog Task. A mending never merges or pushes code, deletes, moves statuses, changes settings, edits skills, or touches the person's checkout. On a Task a live interactive session holds, it comments only. It keeps running when the failure limit switches the other Roles off, never re-enables them ([ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)), and its own failures do not count toward the limit. Two failed mendings on one symptom go to the person. Task symptoms go to whichever device claims first; device symptoms are mended only on that device. "Mend this Task" is person-only. Output is a diagnosis comment, a Mend log, one Needs-you digest a day, and Backlog Tasks for systemic fixes and skill lessons.
+
+## Rejected alternatives
+
+- **A periodic sweep.** Costs a session when nothing is wrong; symptoms wake Mend only when something is.
+- **Folding Mend into Review or Land.** Its job cuts across both; a fifth Role keeps the flow Work → Review → Land and adds health separately.
+- **Letting the session change Board links and claims itself.** Repairs must rest on Imprint's own checks, and Codex's sandbox has loopback-only network ([ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md)).
+- **Ready for the Tasks Mend files.** An unattended Mend could feed itself; Backlog waits for the person.
+
+## Consequences
+
+Symptoms appear even on devices that never switch Mend on, so a stuck Task is visible without waiting for a mending. Thresholds are configurable per device. Pass-over reasons keep a start time in the Dispatcher's process memory; a dashboard restart clears that streak. CI checks need `gh` and are skipped quietly when it is missing. Mend's sessions, repairs, switch-off exemption and digest are not in this change.
+
+## Invalidation conditions
+
+If computing symptoms makes a Dispatcher pass noticeably slower on a typical Board, narrow what is checked per pass or lengthen the CI cache before shipping. If a symptom cannot clear when its cause ends, fix that before treating Mend as reliable. If Alex chooses that symptoms should appear only when Mend is on, amend this record.
+
+## Validation
+
+Python tests cover each of the six symptoms appearing and clearing. A Playwright test covers the Needs-you Symptoms group at phone and desktop widths. ADR structure checks and the dashboard TypeScript check are run on the change. Native measurement that a pass is not noticeably slower on Northrend remains for a device that runs the live Dispatcher there.

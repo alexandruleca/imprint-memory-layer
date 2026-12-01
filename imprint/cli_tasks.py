@@ -212,6 +212,11 @@ def _dispatch_status_text(status: dict) -> str:
     if status.get('waiting'):
         lines.append('Waiting to land:')
         lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
+    if status.get('symptoms'):
+        lines.append('Symptoms:')
+        for s in status['symptoms']:
+            who = s.get('task') or s.get('title') or s.get('kind')
+            lines.append(f"  {who}: {s.get('facts') or s.get('reason')}")
     projects = status.get('projects')
     if projects is not None:
         lines.append('Projects with open Tasks:' if projects else 'Projects with open Tasks: none')

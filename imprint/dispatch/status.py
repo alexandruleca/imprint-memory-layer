@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from .. import landing, tasks
 from ..device import current
-from . import clients, folders, git, guards, loop, setup, store, worktrees
+from . import clients, folders, git, guards, loop, setup, store, symptoms, worktrees
 
 
 def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False) -> set[str]:
@@ -131,6 +131,8 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         # Whether this device keeps to itself, and the paired devices that do (ADR 0272).
         'keep': here in kept,
         'keeping': sorted(kept - {here}),
+        # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0295).
+        'symptoms': symptoms.compute(workspace),
     }
     if projects:
         found['projects'] = folders.open_projects(workspace)
