@@ -30,3 +30,11 @@ Explored designs, kept because decisions cite them. They describe what was tried
 Use the [ADR index and process](adr/README.md) for significant decisions. Update the relevant operational docs and ADR index in the same pull request. An implemented decision is recorded as accepted; a proposal is not current behavior.
 
 Validation results belong in the change description and, for release/platform milestones, in [platform validation](platform-validation.md). Never turn an unexecuted checklist into a passing result.
+
+## Documentation layout
+
+Write prose one sentence per line.
+Break sentences over 600 characters after a semicolon or comma, indent list continuation lines under their item, and avoid trailing double spaces.
+Give growing topics their own pages and link to them from an overview.
+Keep a short summary in `CLAUDE.md` for each area with a link to its page and omit running ADR-number lists.
+[ADR 0310](adr/0310-documentation-uses-topic-pages-and-sentence-lines.md) records the decision.

@@ -29,6 +29,7 @@ The records in force, by area. An amended record is listed with the records that
 ### Process and evidence
 
 - [ADR 0001](0001-record-significant-decisions.md) **Record significant decisions.** Repository documentation and ADRs are the durable engineering record.
+- [ADR 0310](0310-documentation-uses-topic-pages-and-sentence-lines.md) **Documentation uses topic pages and sentence lines.** Separate growing topics and write prose one sentence per line to reduce Deploy conflicts.
 - [ADR 0019](0019-reproducible-benchmark-evidence.md) **Reproducible benchmark evidence.** Frozen public corpora, paired trials, visible failures and auditable JSON statistics for benchmark claims.
 - [ADR 0031](0031-website-analytics-and-public-relay-status.md) **Website analytics events and public relay status.** GA4 events for website actions, a live public-relay status from a CORS-readable `/health`, and opt-in analytics on the relay page. Amended by [ADR 0194](0194-website-and-relay-analytics-load-only-after-consent.md) (analytics only after consent).
 - [ADR 0194](0194-website-and-relay-analytics-load-only-after-consent.md) **Website and relay analytics load only after consent.** Google Analytics loads only after the visitor accepts a banner; no answer, declining or Global Privacy Control loads nothing, and withdrawing deletes its cookies. Amended by [ADR 0231](0231-the-website-asks-for-consent-with-volenti.md) (the website asks with Volenti).
@@ -690,6 +691,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0307](0307-the-dispatchers-status-answers-from-what-the-device-knows.md) | 2026-12-01 | Accepted | The Dispatcher's status answers from what the device knows |
 | [0308](0308-land-waits-for-the-remote-bases-ci.md) | 2026-12-01 | Accepted | Land waits for the remote base's CI |
 | [0309](0309-needs-you-shows-a-dispatcher-switch-off-once.md) | 2026-12-01 | Accepted | Needs you shows a Dispatcher switch-off once |
+| [0310](0310-documentation-uses-topic-pages-and-sentence-lines.md) | 2026-12-01 | Accepted | Documentation uses topic pages and sentence lines |
 
 ## How to write and maintain ADRs
 
