@@ -337,9 +337,13 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
             'as_guard': bool(where.get('as_guard'))}
 
 
-# Set while a read computes answers: each asks git one question about a Task's
-# work, and leaves an answer that needs more to the background (ADR 0303).
+# Set while a read computes answers within its budget (ADR 0302).
 _one_question: ContextVar[bool] = ContextVar('landing_one_question', default=False)
+# A read's ``memo`` key: the commits of Done Blockers the same read checks
+# (Needs you). Landing asks git one question about each, whether it is in the
+# base, which the Blocker check shares, and leaves an answer that needs another
+# to the background (ADR 0303).
+BLOCKER_COMMITS = 'blocker_commits'
 
 
 def _compared_ref(listing: dict | None, into: str, remote: str | None) -> str | None:
@@ -432,7 +436,7 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         code, out, _ = git.result(path, 'remote', 'get-url', remote)
         url = out.strip() if code == 0 else ''
 
-    once = _one_question.get()
+    once = _one_question.get() and bool(commit) and work == commit and commit in memo.get(BLOCKER_COMMITS, ())
     if guards.recorded_landing(path, state, commit, tip) or (
             work and guards.landing(path, state, work, tip, branch=branch, remote_url=url or None,
                                     once=once) is not None):
@@ -581,10 +585,10 @@ def _compute_safely(state: dict, workspace: str, memo: dict, deadline: float | N
 def _compute_within(state: dict, workspace: str, memo: dict, deadline: float | None) -> dict | None:
     """``state``'s answer, or None when the read's time runs out first: an
     answer git's budget cut short is not trusted and is computed later. A
-    read asks git one question about the Task's work, whether it is in the
-    base; an answer that needs another (whether it was pushed, conflicts,
-    or a squash's content) is None too, and the background computes it
-    (ADR 0303)."""
+    read that also checks Blockers asks git one question about a Blocker's
+    commit, whether it is in the base; an answer that needs another (whether
+    it was pushed, conflicts, or a squash's content) is None too, and the
+    background computes it (ADR 0303)."""
     if deadline is None:
         return _compute_safely(state, workspace, memo)
     left = deadline - time.monotonic()

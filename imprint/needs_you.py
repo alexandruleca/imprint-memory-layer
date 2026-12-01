@@ -179,10 +179,15 @@ def _task_rows(workspace: str) -> list[dict]:
     # branch listing) is resolved once per Needs-you read, never twice.
     git_memo: dict = {}
     from . import landing
+    known = {s['id']: s for s in states}
+    # The Blocker checks below ask about these commits: landing asks git one question about
+    # each, which they share, and leaves the rest of its answer to the background (ADR 0303).
+    git_memo[landing.BLOCKER_COMMITS] = {commit for s in open_states if s.get('kind') != 'feature'
+                                         for commit in guards.blocker_commits(s, workspace, known).values()}
     # Done Blockers' landing answers, kept and refreshed in the background (ADR 0302):
     # a Blocker check takes them instead of asking git on every read.
     settled = landing.settled(landing.refresh(workspace, memo=git_memo))
-    found += _blocker_rows(workspace, open_states, {s['id']: s for s in states}, memo=git_memo, settled=settled)
+    found += _blocker_rows(workspace, open_states, known, memo=git_memo, settled=settled)
     # Review-status merge refusals only; Done Tasks wait under Waiting to land (ADR 0288).
     found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
     found += landing.rows(workspace, memo=git_memo)
