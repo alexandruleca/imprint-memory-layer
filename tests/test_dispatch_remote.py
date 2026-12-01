@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import landing, tasks, workspace_policy
-from imprint.dispatch import dispatched, git, guards, loop
+from imprint.dispatch import dispatched, folders, git, guards, loop
 
 from test_dispatch_loop import LoopCase
 from test_dispatch_run import _git, end
@@ -401,6 +401,40 @@ class BaseRefreshTests(RemoteCase):
         self.assertIn(f'continuing at {child}', self.recorded()['prompt'])
         self.assertTrue(git.is_ancestor(review['worktree'], child, 'HEAD'))
         self.assertTrue(git.is_ancestor(review['worktree'], child, tasks.handoff(self.task)['commit']))
+
+    def test_review_never_merges_back_a_commit_amended_away(self):
+        """A later checkpoint that diverges from an earlier one wins (T-ef2d4 review)."""
+        first = self.worked_here()
+        branch, where = first['branch'], Path(first['worktree'])
+        holder = tasks.agent('conversation:worker', client='codex')
+        tasks.move(self.task, 'ready', actor=tasks.USER)
+        tasks.claim(self.task, actor=holder)
+        (where / 'fix.txt').write_text('fix')
+        (where / 'secret.txt').write_text('oops')
+        _git(where, 'add', 'fix.txt', 'secret.txt')
+        _git(where, 'commit', '-qm', 'Fix (with an accident)')
+        accident = git.run(str(where), 'rev-parse', 'HEAD')
+        tasks.checkpoint(self.task, 'Fixed', branch=branch, commit=accident, actor=holder)
+        # The worker amends the accidental file away before any push; the old
+        # commit stays an object on this device.
+        _git(where, 'rm', '-q', '--cached', 'secret.txt')
+        os.remove(where / 'secret.txt')
+        _git(where, 'commit', '-q', '--amend', '-m', 'Fix')
+        amended = git.run(str(where), 'rev-parse', 'HEAD')
+        tasks.checkpoint(self.task, 'Fixed, amended', branch=branch, commit=amended, actor=holder)
+        _git(where, 'push', '-q', 'origin', branch)
+        tasks.move(self.task, 'review', actor=holder)
+        self.assertEqual(tasks.handoff(self.task)['commit'], amended)
+        workspace = dispatched._workspace(None)
+        folder = folders.resolve('shop', workspace)
+        self.assertEqual(dispatched._published_task_tip(self.task, folder, workspace), (branch, amended))
+
+        review = dispatched.run(self.task, role='review')
+        self.assertEqual(review['outcome'], 'passed', review)
+        self.assertEqual(git.run(review['worktree'], 'rev-parse', 'HEAD'), amended)
+        self.assertFalse(git.is_ancestor(review['worktree'], accident, 'HEAD'), 'amended-away commit merged back')
+        self.assertFalse((Path(review['worktree']) / 'secret.txt').exists())
+        self.assertEqual(git.run(str(self.bare), 'rev-parse', branch), amended)
 
     def test_review_of_an_untracked_base_does_not_push_via_another_checkout(self):
         _git(self.repo, 'branch', '--unset-upstream', 'dev')

@@ -707,13 +707,15 @@ def _newer_tip(path: str, tip: str | None, candidate: str) -> str:
 
 def _published_task_tip(task: str, folder: dict, workspace: str) -> tuple[str | None, str | None]:
     """The newest Task-branch commit among its checkpoints and, when fetched,
-    its remote-tracking tip (T-ef2d4, T-cyhks). Ancestry, not Board event
-    order, decides: a Dispatcher's later "continuing at" parent does not
-    beat a worker's earlier child. ``(branch, commit)`` or ``(None, None)``."""
+    its remote-tracking tip (T-ef2d4, T-cyhks). A later checkpoint wins, as
+    the Handoff does, unless the tip already chosen holds it: a Dispatcher's
+    later "continuing at" parent does not beat a worker's earlier child, and
+    a commit amended or reset away is never brought back by an older
+    checkpoint or the remote. ``(branch, commit)`` or ``(None, None)``."""
     path, prefix = folder['path'], worktrees.branch_prefix(task)
     branch = tip = None
     for event in tasks.history(task, workspace=workspace):
-        if event['kind'] != 'checkpoint':
+        if event['kind'] != 'checkpoint' or event['data'].get('landing'):
             continue
         data = event['data']
         name, commit = (data.get('branch') or ''), data.get('commit')
@@ -726,12 +728,8 @@ def _published_task_tip(task: str, folder: dict, workspace: str) -> tuple[str | 
             commit = git.run(path, 'rev-parse', '--verify', '--end-of-options', f'{commit}^{{commit}}')
         except git.GitError:
             continue
-        if tip is None or git.is_ancestor(path, tip, commit):
+        if tip is None or not git.is_ancestor(path, commit, tip):
             branch, tip = name, commit
-        elif not git.is_ancestor(path, commit, tip):
-            # Diverged Task-branch checkpoints: keep the one already chosen;
-            # prepare merges a separate prior when the caller still passes it.
-            pass
     if not branch:
         return None, None
     remote = guards.remote_of(folder, guards.recorded_base(task, workspace))
@@ -849,14 +847,17 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     # Newest Task-branch tip among checkpoints and the fetched remote (T-ef2d4,
     # T-cyhks): never an older "Dispatched … continuing at" that outranked a
     # worker's later commit as the Handoff's last event.
-    prior_branch, prior_tip = _published_task_tip(state['id'], folder, workspace)
+    prior_branch = prior_tip = None
+    if not landing and role not in READ_ONLY_ROLES:
+        prior_branch, prior_tip = _published_task_tip(state['id'], folder, workspace)
     if prior_tip and on_branch.startswith(prefix):
-        # Task-branch review or takeover: continue from that tip when it is ahead
-        # of the Handoff; when they diverge, leave prior_* for prepare to merge.
+        # Task-branch review or takeover: the Handoff is the last checkpoint, so
+        # the tip is the Handoff or holds it (a worker's commit that a later
+        # "continuing at" parent outranked, or the remote ahead). Start there;
+        # nothing is left to merge.
         if not start_at or git.is_ancestor(folder['path'], start_at, prior_tip):
-            start_at, prior_branch, prior_tip = prior_tip, None, None
-        elif git.is_ancestor(folder['path'], prior_tip, start_at):
-            prior_branch = prior_tip = None
+            start_at = prior_tip
+        prior_branch = prior_tip = None
     elif not (role == 'review' and start_at and not on_branch.startswith(prefix)):
         prior_branch = prior_tip = None  # only interactive reviews seed from prior_*
     if role not in READ_ONLY_ROLES and not landing:
