@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import {
-  ArrowLeft, Ban, Circle, Forward, GitBranch, Link2, Pencil, Plus, RotateCcw, Send, Trash2, Unlock, UserMinus, X,
+  ArrowLeft, Ban, Circle, Forward, GitBranch, Link2, Pencil, Plus, RotateCcw, Send, SquareTerminal, Trash2, Unlock, UserMinus, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Markdown } from "@/components/markdown";
@@ -28,6 +28,7 @@ import {
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "../status";
+import { canWorkInCursor, workOnInCursor } from "../hosted";
 import { FEATURE_HINTS, PRIORITY_LABELS, STATUS_HINTS, STATUS_LABELS, STATUS_MARKS, ago, who } from "./format";
 import { CopyId, TaskRefs, copyTask, remarkTaskLinks, taskLinkRenderer } from "./links";
 import { lines } from "./new-task-dialog";
@@ -152,6 +153,14 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
         <SheetDescription className="text-xs">
           {task.project}{feature ? <> · a Feature of {task.tasks.length ? `${task.tasks.length} ${task.tasks.length === 1 ? "task" : "tasks"}` : "no tasks yet"}</> : null}
         </SheetDescription>
+        {/* A Cursor session Imprint hosts, on this Task (ADR 0297): the drawer closes for its start form and panel. */}
+        {canWorkInCursor(task) && (
+          <div>
+            <Button variant="outline" size="xs" onClick={() => { onClose(); workOnInCursor(task); }}>
+              <SquareTerminal aria-hidden /> Work on this in Cursor
+            </Button>
+          </div>
+        )}
       </SheetHeader>
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
         <div className="grid gap-3 sm:grid-cols-2">

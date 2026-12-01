@@ -1330,13 +1330,26 @@ export function getConversation(sessionId: string, at: { after?: number; before?
 }
 export type LiveOther = { name: string | null; client: string | null; device: string | null; task: string; title: string;
   project: string; status: TaskStatus; next: string | null; progress_at: number | null; stalling: boolean };
+/** A device this one keeps a live link with (ADR 0251): online or not, and its agents in Live's own shape as its
+ * last report carried them, while the Agents page watches. None while it is offline or before its first report. */
+export type LiveDevice = {
+  fingerprint: string; name: string; online: boolean; since: number | null; seen_at: number | null;
+  /** When its report came; null until one has. */
+  report_at: number | null; agents: LiveAgent[];
+  counts: { needs_answer: number; waiting: number; working: number; idle: number };
+  /** Agents its report left out to fit a frame. */
+  truncated: number; error: string | null;
+};
 export type LiveReport = {
   now: number; device: string; agents: LiveAgent[]; others: LiveOther[];
+  /** Board holders shown as a linked device's agents are not in `others`; `counts.others` counts both. */
   counts: { needs_answer?: number; working: number; waiting: number; idle: number; others: number };
   today: { client: string; new_input: number; cached_input: number; output: number }[];
+  /** Linked devices (ADR 0251); absent from an older server. */
+  devices?: LiveDevice[];
 };
 
-/** This device's running agents and what each is doing (ADR 0233). */
+/** This device's running agents and what each is doing (ADR 0233), with linked devices' (ADR 0251). */
 export function getLive() {
   return fetchAPI<LiveReport>("/api/agents/live");
 }
@@ -1347,7 +1360,10 @@ export type HostedState = "starting" | "working" | "waiting" | "idle" | "stoppin
 /** A Cursor session Imprint hosts over ACP: started, talked to and stopped from the dashboard. */
 export type HostedSession = {
   id: string; client: string; label: string; project: string; workspace: string; folder: string | null; distro: string | null;
-  model: string | null; mode: "agent" | "plan" | "ask"; title: string | null; state: HostedState; turn_at: number | null;
+  model: string | null; mode: "agent" | "plan" | "ask"; title: string | null;
+  /** The Task it was started to work on (ADR 0297); an older server omits it. */
+  task?: { id: string; title: string } | null;
+  state: HostedState; turn_at: number | null;
   started_at: number; ended_at: number | null; outcome: string | null; detail: string | null; last_at: number | null;
   active_at?: number | null; sandbox: boolean; notice: string; hosted?: boolean; reopenable?: boolean;
   queue: { id: string; text: string; sent_at: number }[];
@@ -1356,7 +1372,7 @@ export type HostedSession = {
 };
 export type HostedEntry = ConversationEntry & { n: number; v?: number };
 export type HostedList = { sessions: HostedSession[]; max: number; running: number; notice: string };
-export type HostedProject = { project: string; path: string; distro: string | null; cwd: string; available: boolean; reason: string | null };
+export type HostedProject = { project: string; path: string | null; distro: string | null; cwd: string | null; available: boolean; reason: string | null };
 export type HostedOptions = {
   client: string; label: string; workspace: string; projects: HostedProject[]; modes: string[]; max: number; running: number; notice: string;
 };
@@ -1366,15 +1382,19 @@ export type HostedConversation = { session: HostedSession; entries: HostedEntry[
 export function getHostedSessions() {
   return fetchAPI<HostedList>("/api/agents/hosted");
 }
-/** What the start form offers: the projects with a folder here, the modes and the cap. */
-export function getHostedOptions() {
-  return fetchAPI<HostedOptions>("/api/agents/hosted/options");
+/** What the start form offers: the projects with a folder here, the modes and the cap; `project` (a Task's) is
+ * among them, unavailable with its reason when it cannot run here. */
+export function getHostedOptions(project?: string) {
+  return fetchAPI<HostedOptions>(`/api/agents/hosted/options${project ? `?${new URLSearchParams({ project })}` : ""}`);
 }
 /** Cursor's models where the project's session would run. */
 export function getHostedModels(project: string) {
   return fetchAPI<{ models: HostedModel[] }>(`/api/agents/hosted/models?${new URLSearchParams({ project })}`);
 }
-export function startHosted(body: { project: string; text: string; model?: string | null; mode?: string }) {
+/** A session in `project` with `text` first; or, with `task`, one on that Task in its project, `text` a note after it. */
+export function startHosted(body: ({ project: string; task?: never } | { task: string; project?: never }) & {
+  text: string; model?: string | null; mode?: string;
+}) {
   return fetchAPI<{ session: HostedSession }>("/api/agents/hosted", { method: "POST", body: JSON.stringify(body) });
 }
 /** The session and the entries of its record changed after `after` (0: all of it). */
@@ -1582,10 +1602,10 @@ export function setAutonomy(value: Autonomy) {
 export type DispatchRun = {
   id: string; workspace: string; task: string; title: string; project: string; client: string; role: string;
   pid: number | null; worktree: string | null; branch: string | null; base: string | null; started_at: number;
-  ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "conflict" | null; detail: string | null;
+  ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "pull-request" | "conflict" | null; detail: string | null;
 };
 /** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
-export type DispatchRole = "work" | "review" | "refine" | "deploy" | "shepherd";
+export type DispatchRole = "work" | "review" | "refine" | "land";
 /** This device's Dispatcher for the active workspace: the Board's strip. */
 export type DispatchStatus = {
   workspace: string; on: boolean; server: boolean; autonomy: Autonomy; running: DispatchRun[]; recent: DispatchRun[];
@@ -1599,8 +1619,8 @@ export type DispatchStatus = {
   limits?: { today: number; daily: number; concurrency: number };
   /** The clients the person unticked (dispatch.excluded_clients), also those this device cannot start right now. */
   excluded?: string[];
-  next: { id: string; title: string; project: string; client: string; role: DispatchRole }[];
-  /** Reviewed Tasks Deploy or the Shepherd leaves until their Blockers land (ADR 0282), with what it says of
+  next: { id: string; title: string; project: string; client: string; role: DispatchRole; handback?: boolean }[];
+  /** Reviewed Tasks Land leaves until their Blockers land (ADR 0282), with what it says of
    * each ("waits for T-… to land"): a wait, not a failure. An older API omits it. */
   waiting?: { id: string; title: string; project: string; role: DispatchRole; waits_for: string[]; waits: string }[];
   /** Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289); an older API omits it. */
