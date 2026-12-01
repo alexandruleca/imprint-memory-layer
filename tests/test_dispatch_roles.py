@@ -97,6 +97,49 @@ class StoreTests(LoopCase):
         self.assertEqual(errors, [])
         self.assertEqual(store.roles('default'), {'work', 'review'})
 
+    def test_a_first_connection_waits_while_another_creates_the_store(self):
+        """Switching a new file to WAL needs its write lock, and while another
+        first connection holds that lock SQLite refuses at once, without the
+        busy timeout: the store waits for the other connection instead."""
+        path = config.get_data_dir() / 'dispatch.sqlite3'
+        for name in (path.name, f'{path.name}-wal', f'{path.name}-shm'):
+            (path.parent / name).unlink(missing_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        other = sqlite3.connect(str(path), isolation_level=None, check_same_thread=False)
+        self.addCleanup(other.close)
+        other.execute('BEGIN IMMEDIATE')  # as the other connection holds it while it makes the file WAL
+        release = threading.Timer(0.3, other.execute, ('COMMIT',))
+        self.addCleanup(release.cancel)
+        release.start()
+        with closing(store._connect()) as conn:
+            self.assertEqual(conn.execute('PRAGMA journal_mode').fetchone()[0], 'wal')
+        self.assertEqual(store.roles('default'), set())
+
+    def test_two_first_connections_to_an_absent_store_both_open(self):
+        """A device's first Dispatcher tick and its project setup thread open a
+        store that does not exist yet at the same moment, and neither raises.
+        Each round races once, so it repeats on fresh data dirs."""
+        errors = []
+
+        def first_connection(start):
+            try:
+                start.wait()
+                store._connect().close()
+            except Exception as error:
+                errors.append(error)
+        for attempt in range(40):
+            data = config.get_data_dir() / f'fresh-{attempt}'
+            with patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(data)}):
+                start = threading.Barrier(2, timeout=10)
+                threads = [threading.Thread(target=first_connection, args=(start,)) for _ in range(2)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(30)
+                    self.assertFalse(thread.is_alive())
+                self.assertEqual(errors, [], f'round {attempt}')
+                self.assertEqual(store.roles('default'), set())
+
     def test_legacy_landing_modes_are_migrated_per_workspace_and_survive_downgrade(self):
         with closing(store._connect()) as conn, conn:
             conn.executemany("INSERT INTO roles VALUES (?, ?, ?, 1.0)", [
