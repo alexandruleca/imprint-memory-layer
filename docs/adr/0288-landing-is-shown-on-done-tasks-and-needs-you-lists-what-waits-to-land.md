@@ -18,7 +18,7 @@ Alex decided (2026-11-30, about 23:20): **"Needs you + badge"**. Done keeps its 
 
 ## Decision
 
-**Landed is a Board concept, computed per device.** A Done Task's work has **landed** when `guards.landed` says so against the project's base ([ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md)). The answer is never a Board event: each device computes it for the projects it has a folder for, caches it for a few minutes, and refreshes on Needs you and when the Board's cache is cold. A project this device has no folder for shows the last answer a paired device synced (a `landing:<task>` Board setting) or **unknown here**.
+**Landed is a Board concept, computed per device.** A Done Task's work has **landed** when `guards.landed` says so against the project's base ([ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md)). The answer is never a Board event: each device computes it for the projects it has a folder for, caches it for a few minutes, and refreshes on Needs you, Board attach, Done-set growth and Deploy-role flips (a warm cache that still covers every Done Task early-returns without git). Age and the 24-hour escalation are recomputed when the answer is served, so crossing a day does not wait for TTL. A project this device has no folder for shows the last answer a paired device synced (a `landing:<task>` Board setting) or **unknown here**.
 
 **One reason when not landed.** Exactly one of: waiting for Deploy (Deploy is on and may push to the base); waiting for your merge (Deploy may not, or is off; a PR or compare link when known); conflicts with the base; stacked on another Task's branch (Landing 4's checkpoint flags, or a recorded Task-branch base); not pushed; base CI red (once that check exists); no folder or remote. Each reason carries one next action.
 
@@ -49,5 +49,5 @@ Alex decided (2026-11-30, about 23:20): **"Needs you + badge"**. Done keeps its 
 
 T-8df1b, 2026-12-01:
 
-- **Python:** `tests/test_landing.py` covers landed, not pushed, stacked, conflicts, waiting for Deploy, waiting for your merge (Deploy off / may not push), unknown here without a folder, Needs you's Waiting to land group, escalation onto the orb count, and the peer setting shape.
+- **Python:** `tests/test_landing.py` covers landed, not pushed, stacked, conflicts, waiting for Deploy, waiting for your merge (Deploy off / may not push), unknown here without a folder, Needs you's Waiting to land group, escalation onto the orb count, attach invalidation on Done-set growth and Deploy flip, serve-time escalation across the 24h boundary, and the peer setting shape.
 - **Browser:** Playwright covers the Done badge on the Board card and drawer, and the Waiting to land Needs-you group with its link, at desktop and phone widths.

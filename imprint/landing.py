@@ -406,6 +406,16 @@ def refresh(workspace: str | None = None, *, force: bool = False) -> dict[str, d
     return by_id
 
 
+def _served(answer: dict) -> dict:
+    """Age and escalated at serve time so the 24h boundary does not wait for TTL."""
+    out = dict(answer)
+    since = out.get('since')
+    age = max(0.0, time.time() - since) if since else 0.0
+    out['age'] = age
+    out['escalated'] = (not out.get('landed')) and age >= ESCALATE_AFTER
+    return out
+
+
 def of(state: dict, workspace: str | None = None, *, refresh_cache: bool = False) -> dict | None:
     """Landing for one Task: None when it is not Done. Uses the cache; pass
     ``refresh_cache`` to recompute first."""
@@ -415,28 +425,28 @@ def of(state: dict, workspace: str | None = None, *, refresh_cache: bool = False
     by_id = refresh(active, force=refresh_cache)
     found = by_id.get(state['id'])
     if found is not None:
-        return found
+        return _served(found)
     # Done after the last refresh, or a peer-only answer.
     peer = _read_setting(state['id'], active)
     if peer:
-        return peer
+        return _served(peer)
     return _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
 
 
 def attach(states: list[dict], workspace: str | None = None) -> list[dict]:
     """Add a ``landing`` field to Done Tasks from the cache (no git on a warm
-    cache), so the Board stays fast."""
+    cache), so the Board stays fast.
+
+    Goes through ``refresh`` so Done-set growth and Deploy-role flips invalidate
+    immediately; a warm cache that still covers every Done Task early-returns.
+    """
     active = workspace or config.get_active_workspace()
-    held = _cache.get(active)
-    if not held or time.time() - held['at'] >= TTL_SEC:
-        # Stale or empty: recompute now so badges are not blank after a restart.
-        by_id = refresh(active)
-    else:
-        by_id = held['by_id']
+    by_id = refresh(active)
     for state in states:
         if state.get('status') == 'done' and state.get('kind') != 'feature':
             answer = by_id.get(state['id']) or _read_setting(state['id'], active)
             if answer:
+                answer = _served(answer)
                 state['landing'] = {
                     'landed': answer['landed'],
                     'reason': answer.get('reason'),
@@ -466,6 +476,7 @@ def rows(workspace: str) -> list[dict]:
         answer = by_id.get(state['id'])
         if not answer or answer.get('landed'):
             continue
+        answer = _served(answer)
         reason = answer.get('reason') or UNKNOWN
         text = f"Waiting to land: {label(reason)}. {answer.get('action') or ACTIONS.get(reason, '')}".strip()
         since = answer.get('since') or _since(state)

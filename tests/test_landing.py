@@ -218,3 +218,68 @@ class LandingNeedsYou(NeedsYouCase):
             'landed': False, 'reason': 'not_pushed', 'action': 'Push it.', 'links': [],
             'since': 1.0, 'device': 'other', 'unknown': False})))
         self.assertFalse(landing.setting_ok('landing:T-abc12', 'nope'))
+
+    def test_attach_invalidates_when_done_set_grows(self):
+        # Warm cache with one Done Task; a later Done Task must get a badge
+        # without waiting for TTL (attach goes through refresh).
+        old, old_answer = self._done('Old')
+        new = tasks.create('New', project='shop', acceptance=['ok'], status='ready')['id']
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        tasks.claim(new, actor=agent)
+        tasks.checkpoint(new, 'worked', branch='task/y-work', commit='b' * 40, actor=agent)
+        tasks.move(new, 'review', actor=agent)
+        tasks.move(new, 'done')
+        # Cache still only knows about old (TTL warm).
+        landing._cache['default'] = {
+            'at': time.time(),
+            'deploy_on': 'deploy' in store.roles('default'),
+            'by_id': {old: old_answer},
+        }
+        fresh = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time() - 50)
+
+        def compute(state, workspace, memo=None):
+            return old_answer if state['id'] == old else fresh
+
+        with patch.object(landing, '_compute_one', side_effect=compute):
+            shown = landing.attach([
+                {'id': old, 'status': 'done', 'kind': 'task'},
+                {'id': new, 'status': 'done', 'kind': 'task'},
+            ], 'default')
+        by_id = {s['id']: s for s in shown}
+        self.assertIn('landing', by_id[old])
+        self.assertIn('landing', by_id[new])
+        self.assertFalse(by_id[new]['landing']['landed'])
+        self.assertEqual(by_id[new]['landing']['reason'], landing.WAITING_MERGE)
+
+    def test_attach_invalidates_when_deploy_flips(self):
+        task, _ = self._done('Deploy flip', reason=landing.WAITING_DEPLOY)
+        # Warm cache recorded while Deploy was on; role is now off.
+        landing._cache['default'] = {
+            'at': time.time(),
+            'deploy_on': True,
+            'by_id': {task: landing._answer(
+                landed=False, reason=landing.WAITING_DEPLOY, since=time.time() - 100)},
+        }
+        status.set_roles('default', {'review'})  # Deploy off
+        updated = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time() - 100)
+        with patch.object(landing, '_compute_one', return_value=updated):
+            [shown] = landing.attach([{'id': task, 'status': 'done', 'kind': 'task'}], 'default')
+        self.assertEqual(shown['landing']['reason'], landing.WAITING_MERGE)
+        self.assertIn('your merge', shown['landing']['label'])
+
+    def test_attach_recomputes_escalated_at_serve_time(self):
+        # Baked escalated=False from when the answer was computed; since then
+        # the Task crossed 24h — serve must escalate without waiting for TTL.
+        since = time.time() - landing.ESCALATE_AFTER - 30
+        task, answer = self._done('Crossing', since=since, reason=landing.WAITING_MERGE)
+        # Force a not-yet-escalated answer into the warm cache.
+        stale = dict(answer)
+        stale['age'] = 60.0
+        stale['escalated'] = False
+        landing._cache['default'] = {
+            'at': time.time(),
+            'deploy_on': 'deploy' in store.roles('default'),
+            'by_id': {task: stale},
+        }
+        [shown] = landing.attach([{'id': task, 'status': 'done', 'kind': 'task'}], 'default')
+        self.assertTrue(shown['landing']['escalated'])
