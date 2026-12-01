@@ -1,5 +1,5 @@
 ---
-title: ADR 0300 — A read answers landing from what it knows and refreshes the rest in the background
+title: ADR 0302 — A read answers landing from what it knows and refreshes the rest in the background
 description: A landed answer stays for the same work without asking git; a read computes only the answers it has none for, within one second, serves the rest as they stand, and leaves every answer not landed to one background refresh; Needs you's Blocker rows take these answers; so Needs you, Board reads and Dispatcher passes no longer wait for git on every Done Task.
 ---
 

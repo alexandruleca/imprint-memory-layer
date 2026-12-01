@@ -300,7 +300,7 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     """Compute landing for one Done Task. ``memo`` shares folder/base lookups.
     ``into_project``: whether the answer is about the project's own base (the
     Task recorded no base, or another Task's branch), so a Blocker check of a
-    Task on that base can take it as its own (ADR 0300)."""
+    Task on that base can take it as its own (ADR 0302)."""
     where: dict = {}
     answer = _landing_of(state, workspace, memo, where)
     return {**answer, 'into_project': bool(where.get('into_project')), 'target': where.get('target')}
@@ -537,7 +537,7 @@ def refresh(workspace: str | None = None, *, force: bool = False,
     serves the answers it has as they stand, and leaves the rest to one
     refresh in the background, which keeps a landed answer while its work
     and the repository and base it landed in are unchanged and computes
-    every other answer (ADR 0300). ``force`` computes every answer now.
+    every other answer (ADR 0302). ``force`` computes every answer now.
 
     ``memo``: optional shared answers for this read (folder, branch listing),
     so a Needs-you pass that also checks Blockers asks git each question once.
@@ -588,7 +588,7 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
                 continue
         elif landed_known or landed_kept:
             # The background keeps a landed answer only while its work and the repository and base
-            # it landed in are what they were (ADR 0300): a project whose base changed asks again.
+            # it landed in are what they were (ADR 0302): a project whose base changed asks again.
             target = (known if landed_known else kept).get('target')
             if target and target == _target_now(state, active, shared):
                 by_id[task_id] = known if landed_known else _from_stored(kept, state, active)
@@ -635,7 +635,7 @@ def _changed(kept: dict | None, answer: dict, inputs: str) -> bool:
 def _refresh_later(active: str) -> None:
     """Compute, in one background thread per workspace, the answers a read
     left, without a time budget: a landed answer is kept while its target is unchanged, the rest
-    are computed (ADR 0300)."""
+    are computed (ADR 0302)."""
     with _lock:
         if active in _refreshing:
             return
@@ -662,7 +662,7 @@ NOT_IN_BASE = frozenset({WAITING_DEPLOY, WAITING_MERGE, CONFLICTS, STACKED, NOT_
 def settled(by_id: dict[str, dict]) -> dict[str, bool]:
     """Done Tasks this device answered about the project's own base, by id,
     with whether their work landed there: what a Blocker check of a Task on
-    that base takes without asking git (ADR 0300). A not-landed answer counts
+    that base takes without asking git (ADR 0302). A not-landed answer counts
     only when its reason shows the work missing from that base."""
     here = actors._device() or tasks.device_name()  # noqa: SLF001
     return {task_id: bool(answer.get('landed')) for task_id, answer in by_id.items()

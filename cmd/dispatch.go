@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"fmt"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -50,29 +52,63 @@ type client struct {
 	skills        func() []string
 	personas      func() []string
 	personaFormat string
+	// requireSkills are skill folders always written when the client is
+	// connected, beside the fewest-folders plan (Cursor's own; ADR 0300).
+	requireSkills func() []string
+	// wslSkills and wslPersonas are the same folders in a WSL profile
+	// registered for the client, as Linux paths in that profile's homes: the
+	// registry writes into them too while the distribution runs (ADR 0301).
+	wslSkills        func(wslProfile) []string
+	wslPersonas      func(wslProfile) []string
+	wslRequireSkills func(wslProfile) []string
+}
+
+// wslUnder is a folder under one of a WSL profile's homes; none when the
+// probe found no such home.
+func wslUnder(home string, parts ...string) []string {
+	if home == "" {
+		return nil
+	}
+	return []string{path.Join(append([]string{home}, parts...)...)}
 }
 
 var clients = []client{
 	{name: "claude-code", label: "Claude Code", aliases: []string{"claude"}, connect: SetupClaudeCode, registrations: claudeCodeRegistrations,
 		wslHome: func(p wslProfile) string { return p.ClaudeHome },
 		store:   platform.ClaudeConfigDir, wslStore: func(p wslProfile) string { return p.ClaudeHome },
-		skills:   func() []string { return []string{platform.ClaudeSkillsDir()} },
-		personas: func() []string { return []string{platform.ClaudeAgentsDir()} }},
+		skills:      func() []string { return []string{platform.ClaudeSkillsDir()} },
+		personas:    func() []string { return []string{platform.ClaudeAgentsDir()} },
+		wslSkills:   func(p wslProfile) []string { return wslUnder(p.ClaudeHome, "skills") },
+		wslPersonas: func(p wslProfile) []string { return wslUnder(p.ClaudeHome, "agents") }},
 	{name: "claude-desktop", label: "Claude Desktop", connect: SetupClaudeDesktop, registrations: claudeDesktopRegistrations},
 	{name: "chatgpt-desktop", label: "ChatGPT Desktop", aliases: []string{"chatgpt"}, connect: SetupChatGPTDesktop, registrations: chatGPTDesktopRegistrations},
 	{name: "cursor", label: "Cursor", connect: SetupCursor, registrations: cursorRegistrations,
 		wslHome: func(p wslProfile) string { return p.CursorHome },
 		store:   platform.CursorConfigDir, wslStore: func(p wslProfile) string { return p.CursorHome },
-		skills: platform.CursorSkillsDirs, personas: platform.CursorAgentsDirs},
+		skills: platform.CursorSkillsDirs, personas: platform.CursorAgentsDirs,
+		requireSkills: func() []string { return []string{filepath.Join(platform.CursorConfigDir(), "skills")} },
+		wslSkills: func(p wslProfile) []string {
+			return append(append(append(wslUnder(p.Home, ".agents", "skills"), wslUnder(p.CursorHome, "skills")...),
+				wslUnder(p.Home, ".claude", "skills")...), wslUnder(p.Home, ".codex", "skills")...)
+		},
+		wslRequireSkills: func(p wslProfile) []string { return wslUnder(p.CursorHome, "skills") },
+		wslPersonas: func(p wslProfile) []string {
+			return append(wslUnder(p.CursorHome, "agents"), wslUnder(p.Home, ".claude", "agents")...)
+		}},
 	{name: "codex", label: "Codex", connect: SetupCodex, registrations: codexRegistrations,
 		wslHome: func(p wslProfile) string { return p.CodexHome },
 		store:   platform.CodexHome, wslStore: func(p wslProfile) string { return p.CodexHome },
 		skills:   func() []string { return []string{platform.AgentsSkillsDir()} },
-		personas: func() []string { return []string{platform.CodexAgentsDir()} }, personaFormat: "codex"},
+		personas: func() []string { return []string{platform.CodexAgentsDir()} }, personaFormat: "codex",
+		wslSkills:   func(p wslProfile) []string { return wslUnder(p.Home, ".agents", "skills") },
+		wslPersonas: func(p wslProfile) []string { return wslUnder(p.CodexHome, "agents") }},
 	{name: "copilot", label: "GitHub Copilot", connect: SetupCopilot, registrations: copilotRegistrations,
 		wslHome: func(p wslProfile) string { return p.CopilotHome },
 		store:   platform.CopilotHome, wslStore: func(p wslProfile) string { return p.CopilotHome },
-		skills: platform.CopilotSkillsDirs},
+		skills: platform.CopilotSkillsDirs,
+		wslSkills: func(p wslProfile) []string {
+			return append(wslUnder(p.Home, ".agents", "skills"), wslUnder(p.CopilotHome, "skills")...)
+		}},
 	// Cline keeps sessions in its data directory. Its environment overrides
 	// count on this computer; a WSL profile's are not read (ADR 0026), so
 	// there they are in the default place under the probed Cline directory.

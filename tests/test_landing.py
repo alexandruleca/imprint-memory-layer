@@ -395,7 +395,7 @@ class LandingRefreshCost(NeedsYouCase):
 
 class BlockersTakeLandingAnswers(unittest.TestCase):
     """A Blocker check takes a Done Task's landing answer about the project's
-    own base instead of asking git (T-9chy8, ADR 0300), only where it is the
+    own base instead of asking git (T-9chy8, ADR 0302), only where it is the
     same question: a Task on the project's base takes both answers, a Task
     on another Task's branch only the landed ones, and a Task on any other
     base asks git."""

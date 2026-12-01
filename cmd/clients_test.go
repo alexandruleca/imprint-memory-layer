@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -228,8 +229,8 @@ func TestStaleRegistrationIsNotConnectedButIsCleaned(t *testing.T) {
 }
 
 // The clients table says where each client reads skills and personas
-// (ADRs 0169, 0171): Claude Code its own folders, the others ~/.agents/skills
-// first.
+// (ADRs 0169, 0171): Claude Code and Cursor their own folders (ADR 0300), the
+// others ~/.agents/skills first.
 func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -237,6 +238,7 @@ func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("COPILOT_HOME", "")
 	shared := filepath.Join(home, ".agents", "skills")
+	cursorOwn := filepath.Join(home, ".cursor", "skills")
 	want := map[string]string{"claude-code": filepath.Join(home, ".claude", "skills"), "codex": shared,
 		"cursor": shared, "copilot": shared, "opencode": shared}
 	for _, c := range clients {
@@ -250,6 +252,13 @@ func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 		if c.skills == nil || len(c.skills()) == 0 || c.skills()[0] != first {
 			t.Errorf("%s does not read skills first from %s", c.name, first)
 		}
+	}
+	cursor := clientNamed(t, "cursor")
+	if cursor.requireSkills == nil || !slices.Equal(cursor.requireSkills(), []string{cursorOwn}) {
+		t.Errorf("cursor require_skills = %v, want [%s]", cursor.requireSkills(), cursorOwn)
+	}
+	if got := cursor.skills(); !slices.Contains(got, cursorOwn) {
+		t.Errorf("cursor skills %v omit its own folder", got)
 	}
 	// Personas (ADR 0171): Markdown for Claude Code and Cursor, which also
 	// reads Claude Code's folder; TOML for Codex. No other client's
@@ -279,4 +288,97 @@ func TestClientsListTheFoldersTheyReadSkillsFrom(t *testing.T) {
 			t.Errorf("%s persona format = %q, want %q", c.name, c.personaFormat, formats[c.name])
 		}
 	}
+}
+
+// A client registered in a WSL profile reads the same folders in that
+// profile's home, which imprint clients --json reports as \\wsl.localhost
+// paths for the registry to write into (ADR 0301).
+func TestClientsListTheirFoldersInRecordedWSLProfiles(t *testing.T) {
+	profile := wslProfile{Distribution: "Ubuntu-26.04", Home: "/home/alex", ClaudeHome: "/home/alex/.claude",
+		CodexHome: "/home/alex/.codex", CursorHome: "/home/alex/.cursor", CopilotHome: "/home/alex/.copilot"}
+	records := []wslRegistration{{Profile: profile, Target: "cursor"}, {Profile: profile, Target: "claude-code"},
+		{Profile: profile, Target: "codex"}, {Profile: profile, Target: "cline"},
+		{Profile: profile, Target: "cursor"}} // A duplicate record lists the profile once.
+	unc := func(p string) string { return `\\wsl.localhost\Ubuntu-26.04` + strings.ReplaceAll(p, "/", `\`) }
+	want := map[string]wslFolders{
+		"cursor": {Distribution: "Ubuntu-26.04", Label: "Cursor in WSL Ubuntu-26.04",
+			Skills: []string{unc("/home/alex/.agents/skills"), unc("/home/alex/.cursor/skills"),
+				unc("/home/alex/.claude/skills"), unc("/home/alex/.codex/skills")},
+			RequireSkills: []string{unc("/home/alex/.cursor/skills")},
+			Personas:      []string{unc("/home/alex/.cursor/agents"), unc("/home/alex/.claude/agents")}},
+		"claude-code": {Distribution: "Ubuntu-26.04", Label: "Claude Code in WSL Ubuntu-26.04",
+			Skills: []string{unc("/home/alex/.claude/skills")}, Personas: []string{unc("/home/alex/.claude/agents")}},
+		"codex": {Distribution: "Ubuntu-26.04", Label: "Codex in WSL Ubuntu-26.04",
+			Skills: []string{unc("/home/alex/.agents/skills")}, Personas: []string{unc("/home/alex/.codex/agents")}},
+	}
+	for _, c := range clients {
+		got := wslClientFolders(c, records)
+		expected, ok := want[c.name]
+		if !ok {
+			if len(got) != 0 {
+				t.Errorf("%s lists WSL folders: %v", c.name, got)
+			}
+			continue
+		}
+		if len(got) != 1 || !reflect.DeepEqual(got[0], expected) {
+			t.Errorf("%s WSL folders = %+v, want %+v", c.name, got, expected)
+		}
+	}
+	// A custom user is named; a Cursor home the probe did not find drops only
+	// that folder from skills and require_skills, not the others under Home.
+	custom := profile
+	custom.CursorHome = ""
+	got := wslClientFolders(clientNamed(t, "cursor"), []wslRegistration{{Profile: custom, User: "bob", Target: "cursor"}})
+	if len(got) != 1 || got[0].User != "bob" || got[0].Label != "Cursor in WSL Ubuntu-26.04 (bob)" ||
+		!slices.Equal(got[0].Skills, []string{unc("/home/alex/.agents/skills"), unc("/home/alex/.claude/skills"),
+			unc("/home/alex/.codex/skills")}) || len(got[0].RequireSkills) != 0 ||
+		!slices.Equal(got[0].Personas, []string{unc("/home/alex/.claude/agents")}) {
+		t.Errorf("custom profile = %+v", got)
+	}
+	// Two users in one distribution are distinct destinations, even when a
+	// probe left them with the same folder list.
+	same := wslClientFolders(clientNamed(t, "codex"), []wslRegistration{
+		{Profile: profile, Target: "codex"},
+		{Profile: profile, User: "bob", Target: "codex"},
+	})
+	if len(same) != 2 || same[0].User != "" || same[1].User != "bob" {
+		t.Errorf("default and bob should both list: %+v", same)
+	}
+	if got := wslClientFolders(clientNamed(t, "codex"), nil); got != nil {
+		t.Errorf("no records gave %v", got)
+	}
+}
+
+// A missing registrations journal is an empty list; a malformed one is an
+// error Clients must surface so apply does not clean known WSL folders.
+func TestWSLRegistrationDiscoveryErrors(t *testing.T) {
+	project := t.TempDir()
+	records, err := readWSLRegistrations(project)
+	if err != nil || records != nil {
+		t.Fatalf("missing journal: records=%v err=%v", records, err)
+	}
+	if err := os.WriteFile(wslRegistrationFile(project), []byte("[]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	records, err = readWSLRegistrations(project)
+	if err != nil || len(records) != 0 {
+		t.Fatalf("empty journal: records=%v err=%v", records, err)
+	}
+	if err := os.WriteFile(wslRegistrationFile(project), []byte("{not-json\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readWSLRegistrations(project); err == nil {
+		t.Fatal("malformed journal returned no error")
+	}
+}
+
+func clientNamed(t *testing.T, name string) client {
+	t.Helper()
+	for _, c := range clients {
+		if c.name == name {
+			return c
+		}
+	}
+	t.Fatalf("no client %s", name)
+	return client{}
 }

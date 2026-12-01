@@ -179,7 +179,7 @@ def _task_rows(workspace: str) -> list[dict]:
     # branch listing) is resolved once per Needs-you read, never twice.
     git_memo: dict = {}
     from . import landing
-    # Done Blockers' landing answers, kept and refreshed in the background (ADR 0300):
+    # Done Blockers' landing answers, kept and refreshed in the background (ADR 0302):
     # a Blocker check takes them instead of asking git on every read.
     settled = landing.settled(landing.refresh(workspace, memo=git_memo))
     found += _blocker_rows(workspace, open_states, {s['id']: s for s in states}, memo=git_memo, settled=settled)

@@ -400,7 +400,7 @@ def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None =
     ``settled``: whether Done Tasks' work landed on the project's own base,
     as this device's landing answers say (``landing.settled``): a Task on
     that base takes them without git, and a Task on another Task's branch
-    takes the landed ones (ADR 0300)."""
+    takes the landed ones (ADR 0302)."""
     commits = blocker_commits(state, workspace) if commits is None else commits
     if not commits:
         return []
@@ -444,7 +444,7 @@ def _unlanded_by_git(state: dict, workspace: str | None, memo: dict | None, comm
         commits = {blocker: commit for blocker, commit in commits.items()
                    if (path, blocker, commit, base, main) not in _blockers_landed}
         if not commits:
-            return []  # each one's work reached this base once, and stays there (ADR 0300)
+            return []  # each one's work reached this base once, and stays there (ADR 0302)
         target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
         project_target = _once(memo, ('tip', path, main), lambda: _tip(memo, path, main)) if main else None
         into = None if is_task_branch(base) else base
@@ -469,7 +469,7 @@ def _unlanded_by_git(state: dict, workspace: str | None, memo: dict | None, comm
 # the base's name, the project's base when that is another Task's branch).
 # Work that reached a base stays in it, so a read asks git only about the
 # rest; a project whose base changes (dev to main) asks again. Through WSL
-# each Blocker cost three to five git calls on every read (ADR 0300).
+# each Blocker cost three to five git calls on every read (ADR 0302).
 _blockers_landed: set[tuple] = set()
 
 
