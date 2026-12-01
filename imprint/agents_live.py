@@ -552,9 +552,9 @@ def _calls(session_ids: list[str]) -> dict[str, float]:
     if not session_ids:
         return {}
     try:
-        conn = agent_activity._connect()
-        rows = conn.execute(f"SELECT session_id, MAX(started_at) AS at FROM agent_calls WHERE session_id IN "
-                            f"({','.join('?' * len(session_ids))}) GROUP BY session_id", session_ids).fetchall()
+        with agent_activity.connection() as conn:
+            rows = conn.execute(f"SELECT session_id, MAX(started_at) AS at FROM agent_calls WHERE session_id IN "
+                                f"({','.join('?' * len(session_ids))}) GROUP BY session_id", session_ids).fetchall()
     except Exception:  # noqa: BLE001
         return {}
     return {row['session_id']: row['at'] for row in rows}

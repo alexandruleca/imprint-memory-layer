@@ -2,8 +2,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -11,8 +13,11 @@ from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from mcp.types import Implementation
 
+from emulation import slack
 from imprint import agent_activity as aa
 from imprint import server
+
+REPO = Path(__file__).resolve().parents[1]
 
 
 def listed() -> list[dict]:
@@ -99,9 +104,8 @@ class RecordingTests(AgentActivityCase):
     def test_old_sessions_are_pruned_when_a_session_starts(self):
         old = aa.start_session('/old', 'default')
         aa.record_call('search', time.time(), 1, ok=True)
-        aa._connect().execute('UPDATE agent_sessions SET last_seen = ? WHERE id = ?',
-                              (time.time() - (aa.RETENTION_DAYS + 1) * 86400, old))
-        aa._connect().commit()
+        aa._write('UPDATE agent_sessions SET last_seen = ? WHERE id = ?',
+                  (time.time() - (aa.RETENTION_DAYS + 1) * 86400, old))
         new = aa.start_session('/new', 'default')
         self.assertEqual([s['id'] for s in listed()], [new])
         self.assertEqual(aa.session_calls(old), [])
@@ -132,15 +136,101 @@ class RecordingTests(AgentActivityCase):
         self.assertFalse(aa._db_path().exists())
 
 
+# Threads that write and read History through the shared connection while
+# the main thread keeps closing it, as a hosted session's thread does while
+# the dashboard (or a test's cleanup) closes agent_activity. Run in a child,
+# so a crash fails one test instead of ending the run.
+CLOSE_UNDER_USE = """
+import os, sys, threading, time
+from imprint import agent_activity as aa
+
+errors, stop = [], threading.Event()
+
+def use(n):
+    i = 0
+    while not stop.is_set():
+        i += 1
+        sid = f'{n}-{i % 4}'
+        try:
+            aa.upsert_hosted(sid, pid=os.getpid(), directory='/code/shop', workspace='default', model=None,
+                             started_at=time.time(), run_id=f'run-{n}')
+            aa.bridge_of(f'run-{n}')
+            aa.end_hosted(sid)
+            aa.connected_sessions(seen_since=0)
+            aa.page_sessions(20)
+            with aa.connection() as conn:
+                conn.execute('SELECT COUNT(*) FROM agent_sessions').fetchone()
+        except Exception as error:
+            errors.append(repr(error))
+
+threads = [threading.Thread(target=use, args=(n,)) for n in range(3)]
+for thread in threads:
+    thread.start()
+closes, until = 0, time.monotonic() + float(sys.argv[1])
+while time.monotonic() < until:
+    aa.close()
+    closes += 1
+    time.sleep(0.0005)
+stop.set()
+for thread in threads:
+    thread.join()
+aa.close()
+print(closes, len(errors), sorted(set(errors))[:3])
+"""
+
+
+class SharedConnectionTests(AgentActivityCase):
+    """One connection serves every thread of a process; closing it while a
+    thread was inside a call on it crashed the interpreter (T-shabc)."""
+
+    def test_closing_while_threads_use_the_connection_neither_crashes_nor_fails_a_call(self):
+        env = {**os.environ, 'PYTHONPATH': str(REPO)}
+        env.pop('IMPRINT_DISPATCH_RUN', None)
+        child = subprocess.run([sys.executable, '-X', 'faulthandler', '-c', CLOSE_UNDER_USE, '2'], cwd=REPO, env=env,
+                               capture_output=True, text=True, timeout=slack(60))
+        self.assertEqual(child.returncode, 0, child.stderr[-3000:])
+        closes, errors, kinds = child.stdout.split(' ', 2)
+        self.assertGreater(int(closes), 100)
+        self.assertEqual(int(errors), 0, kinds)
+
+    def test_close_waits_for_a_block_under_way_and_the_next_use_opens_it_again(self):
+        aa._write('INSERT INTO agent_transcripts (conversation, path, recorded_at) VALUES (?, ?, ?)', ('c', '/t', 1.0))
+        inside, release, seen = threading.Event(), threading.Event(), []
+
+        def use():
+            with aa.connection() as conn:
+                inside.set()
+                release.wait(slack(10))
+                seen.append(conn.execute('SELECT path FROM agent_transcripts').fetchone()['path'])
+
+        user = threading.Thread(target=use)
+        user.start()
+        self.assertTrue(inside.wait(slack(10)))
+        closer = threading.Thread(target=aa.close)
+        closer.start()
+        closer.join(0.3)
+        self.assertTrue(closer.is_alive(), 'close() went ahead while a thread was using the connection')
+        release.set()
+        user.join(slack(10))
+        closer.join(slack(10))
+        self.assertFalse(closer.is_alive())
+        self.assertEqual(seen, ['/t'])
+        self.assertIsNone(aa._conn)
+        self.assertEqual([t['path'] for t in aa.transcripts(['c'])], ['/t'])
+
+    def test_the_connection_is_taken_only_inside_a_block(self):
+        with self.assertRaises(RuntimeError):
+            aa._connect()
+        with aa.connection() as conn, aa.connection() as again:  # a block may call what takes it again
+            self.assertIs(conn, again)
+
+
 def finished(sid: str, last_seen: float, client: str | None = 'claude-code', directory: str = '/code/app',
              workspace: str = 'default', lasted: float = 60) -> None:
     """A session that ended at ``last_seen``, written as a finished process leaves it."""
-    conn = aa._connect()
-    conn.execute(
-        'INSERT INTO agent_sessions (id, pid, client, directory, workspace, started_at, last_seen, ended_at)'
-        ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        (sid, 999999, client, directory, workspace, last_seen - lasted, last_seen, last_seen))
-    conn.commit()
+    aa._write('INSERT INTO agent_sessions (id, pid, client, directory, workspace, started_at, last_seen, ended_at)'
+              ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+              (sid, 999999, client, directory, workspace, last_seen - lasted, last_seen, last_seen))
 
 
 class PagingTests(AgentActivityCase):
@@ -199,10 +289,10 @@ class PagingTests(AgentActivityCase):
         finished('called', now - 2, lasted=0.5)
         finished('named', now - 3, lasted=0.5)
         finished('hook', now - 4, client=None, lasted=0.5)  # a process that started the server and left
-        conn = aa._connect()
-        conn.execute("INSERT INTO agent_calls (session_id, tool, started_at, duration_ms, ok) VALUES ('called', 'search', 0, 1, 1)")
-        conn.execute("UPDATE agent_sessions SET agent_name = 'anvil' WHERE id = 'named'")
-        conn.commit()
+        with aa.connection() as conn:
+            conn.execute("INSERT INTO agent_calls (session_id, tool, started_at, duration_ms, ok) VALUES ('called', 'search', 0, 1, 1)")
+            conn.execute("UPDATE agent_sessions SET agent_name = 'anvil' WHERE id = 'named'")
+            conn.commit()
         live = aa.start_session('/live', 'default')  # just started, nothing called yet: still running
         page = aa.page_sessions(substantial=True)
         self.assertEqual([s['id'] for s in page['running']], [live])
@@ -220,8 +310,7 @@ class PagingTests(AgentActivityCase):
         now = time.time()
         for i in range(5):
             finished(f'f{i}', now - i)
-        aa._connect().execute("INSERT INTO agent_calls (session_id, tool, started_at, duration_ms, ok) VALUES ('f4', 'search', 0, 1, 0)")
-        aa._connect().commit()
+        aa._write("INSERT INTO agent_calls (session_id, tool, started_at, duration_ms, ok) VALUES ('f4', 'search', 0, 1, 0)", ())
         aa.page_sessions(2)
         [totals] = aa.client_totals()
         self.assertEqual((totals['client'], totals['sessions'], totals['calls'], totals['errors'], totals['connected']),
