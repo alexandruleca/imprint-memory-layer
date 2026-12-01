@@ -92,6 +92,21 @@ class UnlandedGateTests(LoopCase):
         ids = {state['id'] for state in loop.candidates('default')}
         self.assertIn(self.task, ids)
 
+    def test_answers_this_device_could_not_settle_never_pause_work(self):
+        """'Unknown here' (no folder of the project and no paired device's
+        answer, or a read out of time) says nothing about the work: it neither
+        pauses Work nor lists the Task as waiting to land (T-99bj7)."""
+        done = [_finish_done(f'Done {n}') for n in range(4)]
+        by_id = _seed_unlanded(done)
+        for task_id in done[:3]:
+            by_id[task_id] = landing._answer(landed=False, reason=landing.UNKNOWN, since=time.time() - 100,
+                                             unknown=True)
+        by_id[done[3]] = landing._answer(landed=False, reason=landing.NOT_PUSHED, since=time.time() - 100)
+        self.assertEqual(landing.unlanded_counts('default')['shop']['count'], 1)
+        self.assertEqual(landing.paused('default'), [])
+        self.assertIn(self.task, {state['id'] for state in loop.candidates('default')})
+        self.assertEqual([row['task'] for row in landing.rows('default')], [done[3]])
+
     def test_zero_switches_the_gate_off(self):
         done = [_finish_done(f'Done {n}') for n in range(5)]
         _seed_unlanded(done)

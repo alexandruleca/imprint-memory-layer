@@ -834,6 +834,15 @@ def _short_reason(text: str, limit: int = 240) -> str:
     return text if len(text) <= limit else text[:limit - 1] + '…'
 
 
+def waits(answer: dict | None) -> bool:
+    """Whether an answer says a Task's work waits to land: a known "not
+    landed". An answer this device could not settle (``unknown_here``: no
+    folder of the project here and no paired device's answer, or a read's time
+    ran out) says nothing about the work, so it neither pauses Work nor lists
+    the Task as waiting (T-99bj7)."""
+    return bool(answer) and not answer.get('landed') and not answer.get('unknown')
+
+
 def rows(workspace: str, *, memo: dict | None = None) -> list[dict]:
     """Needs-you rows for not-landed Done Tasks (kind ``landing``). Escalated
     ones (>24 h) sort first; the orb counts only those.
@@ -846,7 +855,7 @@ def rows(workspace: str, *, memo: dict | None = None) -> list[dict]:
         if state.get('kind') == 'feature':
             continue
         answer = by_id.get(state['id'])
-        if not answer or answer.get('landed'):
+        if not waits(answer):
             continue
         answer = _served(answer)
         reason = answer.get('reason') or UNKNOWN
@@ -883,7 +892,7 @@ def unlanded_counts(workspace: str | None = None) -> dict[str, dict]:
         if state.get('kind') == 'feature':
             continue
         answer = by_id.get(state['id'])
-        if not answer or answer.get('landed'):
+        if not waits(answer):
             continue
         answer = _served(answer)
         project = state.get('project') or ''
