@@ -221,7 +221,7 @@ export function LiveView() {
       )}
       <Sheet open={!!open} onOpenChange={(o) => { if (!o) setTalking(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
-          {open && (open.hosted || open.client === "cursor-hosted"
+          {open && ((open.hosted || open.client === "cursor-hosted") && !talking?.remote
             ? <HostedPanel key={open.id} id={open.id} now={now} onChanged={() => void live.refresh()} />
             : <ConversationPanel key={`${talking?.remote?.fingerprint ?? "local"}:${open.id}`}
               agent={open} now={now} remote={talking?.remote} />)}

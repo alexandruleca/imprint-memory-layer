@@ -246,11 +246,17 @@ def _trail_page(value) -> int | None:
     return value
 
 
+# Carried on a trail answer until ``_send_trail`` checks it under the send lock,
+# then stripped before the frame is written (never on the wire).
+_TRAIL_WORKSPACE = '_workspace'
+
+
 @handler('trail')
 async def _trail(link: 'Link', body: dict):
     """``{agent, after?, before?}``: one page of an agent's conversation on this
     device, as its own panel reads it (ADR 0244), only when the agent is shared
-    with the other device (ADR 0251)."""
+    with the other device (ADR 0251). A hosted Cursor session uses this device's
+    hosted record reader (ADR 0278), not a terminal transcript."""
     from . import agents_live
     agent_id = body.get('agent')
     if not isinstance(agent_id, str) or not agent_id or len(agent_id) > 200:
@@ -262,13 +268,50 @@ async def _trail(link: 'Link', body: dict):
     if agent is None or not link.shares(agent):
         raise LinkError('That agent is not shared with this device')
     try:
-        page = await asyncio.to_thread(agents_live.conversation, agent_id, after=after, before=before)
+        if agent.get('hosted') or agent.get('client') == 'cursor-hosted':
+            page = await asyncio.to_thread(_hosted_trail, agent_id, after, before)
+        else:
+            page = await asyncio.to_thread(agents_live.conversation, agent_id, after=after, before=before)
+            page = _fitted(page, polling=after is not None)
     except OSError as error:
         raise LinkError(f'Its transcript could not be read: {error}') from error
-    return _fitted(page, polling=after is not None)
+    except LookupError as error:
+        raise LinkError('That agent is not shared with this device') from error
+    return {_TRAIL_WORKSPACE: agent.get('workspace'), **page}
+
+
+def _hosted_trail(agent_id: str, after: int | None, before: int | None) -> dict:
+    """One page of a hosted session's record in the trail panel's shape."""
+    from . import hosted
+    if before is not None:
+        # Hosted records have no earlier-page walk; the panel only polls forward.
+        return {'client': 'cursor', 'entries': [], 'start': before, 'next': before,
+                'size': before, 'more_before': False, 'messages': [], 'transcript': True}
+    part = hosted.conversation(agent_id, after=after or 0)
+    version = int(part.get('version') or 0)
+    page = {'client': 'cursor', 'entries': list(part.get('entries') or []),
+            'start': after or 0, 'next': version, 'size': version, 'more_before': False,
+            'messages': [], 'transcript': True}
+    return _fitted(page, polling=True)
 
 
 TRAIL_ROOM = FRAME_LIMIT - 64 * 1024  # what one trail page may take of its answer's frame
+
+
+def _trail_mark(entry: dict) -> int:
+    """Where a trail entry sits for paging: a transcript line's byte offset, or
+    a hosted entry's version (then its order ``n``)."""
+    entry_id = entry.get('id') if isinstance(entry, dict) else None
+    if isinstance(entry_id, str) and ':' in entry_id:
+        try:
+            return int(entry_id.split(':', 1)[0])
+        except ValueError:
+            pass
+    for key in ('v', 'n'):
+        value = entry.get(key) if isinstance(entry, dict) else None
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+    return 0
 
 
 def _fitted(page: dict, *, polling: bool, room: int | None = None) -> dict:
@@ -278,7 +321,6 @@ def _fitted(page: dict, *, polling: bool, room: int | None = None) -> dict:
     ``next`` points at the rest, which the next poll reads; the tail or an
     earlier part keeps its last lines and ``start`` points before them, so
     loading earlier reaches the rest. A line's entries stay together."""
-    from .agent_conversation import line_of
     room = TRAIL_ROOM if room is None else room
     entries = page.get('entries') or []
     sizes = [len(_compact(entry)) + 1 for entry in entries]
@@ -289,12 +331,12 @@ def _fitted(page: dict, *, polling: bool, room: int | None = None) -> dict:
         used += sizes[over]
         if used > room:
             break
-    cut = line_of(entries[over])  # the first line left out
+    cut = _trail_mark(entries[over])  # the first line left out
     if polling:
-        kept = [entry for entry in entries if line_of(entry) < cut]
+        kept = [entry for entry in entries if _trail_mark(entry) < cut]
         return {**page, 'entries': kept, 'next': cut} if cut > page['start'] else page
-    kept = [entry for entry in entries if line_of(entry) > cut]
-    return {**page, 'entries': kept, 'start': line_of(kept[0]), 'more_before': True} if kept else page
+    kept = [entry for entry in entries if _trail_mark(entry) > cut]
+    return {**page, 'entries': kept, 'start': _trail_mark(kept[0]), 'more_before': True} if kept else page
 
 
 # ── One link ─────────────────────────────────────────────────────
@@ -532,6 +574,8 @@ class Link:
             try:
                 if op == 'live' and reply['ok']:
                     await self._send_report(reply)
+                elif op == 'trail' and reply['ok']:
+                    await self._send_trail(reply)
                 else:
                     await self._send(reply)
             except FrameTooLarge:
@@ -549,6 +593,24 @@ class Link:
             # Scope, serialize and seal without yielding before the socket write.
             report = shared(message['body'], self.workspaces)
             await self._write_bytes(_compact({**message, 'body': report}).encode())
+
+    async def _send_trail(self, message: dict) -> None:
+        """Write a trail answer, or the not-shared refusal, under the send lock.
+
+        The handler already checked shares before reading the transcript; a
+        workspace paused while that read (or while this reply waits for the
+        lock) must not still go out, the same as a Live report (ADR 0251).
+        """
+        async with self._send_lock:
+            body = dict(message.get('body') or {})
+            workspace = body.pop(_TRAIL_WORKSPACE, None)
+            if workspace not in self.workspaces:
+                await self._write_bytes(_compact({
+                    'id': message['id'], 'ok': False,
+                    'error': 'That agent is not shared with this device',
+                }).encode())
+                return
+            await self._write_bytes(_compact({**message, 'body': body}).encode())
 
     async def _send_bytes(self, data: bytes, *, checked: bool = True) -> None:
         async with self._send_lock:  # sealing counts frames: seal and send in one order

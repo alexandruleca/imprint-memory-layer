@@ -119,6 +119,57 @@ class SendingTests(unittest.IsolatedAsyncioTestCase):
                         link._down()
                         await asyncio.gather(*tasks, return_exceptions=True)
 
+    async def test_a_queued_trail_answer_refuses_when_the_scope_is_revoked(self):
+        """A trail reply waiting on the send lock must not send transcript data
+        after the agent's workspace leaves the pair (T-z5222)."""
+        from imprint.sync_crypto import Cipher
+
+        part = {'client': 'claude', 'entries': [{'kind': 'prompt', 'id': '0:p', 'at': 1.0, 'text': 'secret'}],
+                'start': 0, 'next': 10, 'size': 10, 'more_before': False, 'messages': [], 'transcript': True}
+        for changed_by in ('local', 'peer'):
+            with self.subTest(changed_by=changed_by):
+                frames, queued = [], asyncio.Event()
+                receiver = Cipher(b'b' * 32, b'a' * 32)
+
+                class Wire:
+                    async def send(self, frame):
+                        frames.append(json.loads(receiver.open(frame)))
+
+                class SendLock(asyncio.Lock):
+                    async def acquire(self):
+                        if self.locked():
+                            queued.set()
+                        return await super().acquire()
+
+                # Agent b2 is in private; BOTH shares it until the pause drops private.
+                plan = Plan(A, 'live_test', SECRET, 'ws://127.0.0.1', False, 'device-a')
+                link = Link(plan, BOTH, identity(B), report=lambda: REPORT_B)
+                link.online = True
+                link.theirs = live_link._their_pairs(BOTH.told())
+                link._told = BOTH.told()
+                link._channel = live_link.sync_ws._Channel(Wire(), Cipher(b'a' * 32, b'b' * 32))
+                link._send_lock = SendLock()
+                try:
+                    with patch('imprint.agents_live.conversation', return_value=part):
+                        async with link._send_lock:
+                            await link._dispatch({'id': 'trail-q', 'op': 'trail', 'body': {'agent': 'b2'}})
+                            await asyncio.wait_for(queued.wait(), slack(10))
+                            self.assertEqual(frames, [])
+                            if changed_by == 'local':
+                                link.set_scope(ONE)
+                            else:
+                                await link._dispatch({'pairs': ONE.told()})
+                            self.assertEqual(link.workspaces, {'default'})
+                        self.assertTrue(await until(lambda: frames))
+                    sent = next(frame for frame in frames if frame.get('id') == 'trail-q')
+                    self.assertEqual(sent, {'id': 'trail-q', 'ok': False,
+                                            'error': 'That agent is not shared with this device'})
+                    self.assertFalse(any('secret' in json.dumps(frame) for frame in frames))
+                finally:
+                    tasks = list(link._tasks)
+                    link._down()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+
 
 class DroppingRelay(Relay):
     """Frees a room once its peers left, as cmd/relay.go does, and can drop
@@ -235,6 +286,32 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(live_link.Refused):
             await a.request('trail', {'agent': 'nobody'})
         self.assertTrue(a.online and b.online)
+
+    async def test_trail_reads_a_hosted_agents_record(self):
+        """A shared hosted Cursor card's trail uses the hosted reader, not a
+        terminal transcript (T-z5222)."""
+        hosted = {**agent('h1', 'default'), 'hosted': True, 'client': 'cursor-hosted', 'name': 'forge'}
+        a, b = self.link(A, B, REPORT_A, ONE), self.link(B, A, report(B, [hosted]), ONE)
+        self.assertTrue(await until(lambda: a.online and b.online), (a.error, b.error))
+        hosted_part = {'session': {'id': 'h1', 'state': 'working'}, 'entries': [
+            {'kind': 'prompt', 'id': 'p1', 'n': 1, 'v': 1, 'at': 1.0, 'text': 'Ship it'},
+            {'kind': 'reply', 'id': 'r2', 'n': 2, 'v': 2, 'at': 2.0, 'text': 'On it.'},
+        ], 'version': 2}
+        with patch('imprint.hosted.conversation', return_value=hosted_part) as read, \
+                patch('imprint.agents_live.conversation') as terminal:
+            page = await a.request('trail', {'agent': 'h1'})
+            read.assert_called_with('h1', after=0)
+            terminal.assert_not_called()
+        self.assertEqual(page['client'], 'cursor')
+        self.assertEqual([e['id'] for e in page['entries']], ['p1', 'r2'])
+        self.assertEqual((page['start'], page['next'], page['size'], page['more_before']),
+                         (0, 2, 2, False))
+        self.assertEqual(page['messages'], [])
+        self.assertTrue(page['transcript'])
+        with patch('imprint.hosted.conversation', return_value={**hosted_part, 'entries': [], 'version': 4}) as read:
+            polled = await a.request('trail', {'agent': 'h1', 'after': 2})
+            read.assert_called_with('h1', after=2)
+        self.assertEqual((polled['entries'], polled['next']), ([], 4))
 
     async def test_a_trail_page_larger_than_a_frame_is_split_by_lines(self):
         """A page of long non-ASCII prose outgrows a frame once escaped: it

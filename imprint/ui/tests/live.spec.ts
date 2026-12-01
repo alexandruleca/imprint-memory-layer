@@ -376,6 +376,61 @@ test("a linked device's Conversation opens its trail over the link, keeps it whe
   expect(polls.length).toBe(beforeClose);
 });
 
+test("a linked device's hosted Cursor Conversation opens the peer trail, not this device's hosted panel (ADR 0251)", async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  const hosted = agent({
+    id: 'h9', name: 'forge', client: 'cursor-hosted', hosted: true, title: 'Land the retry',
+    directory: '/home/hunter/code/shop', project: 'shop', workspace: 'default',
+    activity: { kind: 'thinking', label: 'Working', detail: '', since: now - 20, long: false },
+  });
+  let data = linked([device({ agents: [hosted], counts: { needs_answer: 0, waiting: 0, working: 1, idle: 0 } })]);
+  await mockLive(page, data);
+  await page.unroute('**/api/agents/live');
+  await page.route('**/api/agents/live', route => route.fulfill({ json: data }));
+  const remotePolls: string[] = [];
+  const localHosted: string[] = [];
+  await page.route(/\/api\/agents\/remote\/bbbbbbbb\/h9\/conversation/, route => {
+    const url = new URL(route.request().url());
+    remotePolls.push(url.searchParams.get('after') ?? 'first');
+    if (remotePolls.length >= 3) {
+      return route.fulfill({ status: 503, json: { error: 'bedrock is offline', offline: true } });
+    }
+    const after = url.searchParams.get('after');
+    if (after === null) {
+      return route.fulfill({ json: { client: 'cursor', entries: [
+        { kind: 'prompt', id: 'p1', n: 1, v: 1, at: now - 40, text: 'Open the hosted trail' },
+        { kind: 'reply', id: 'r2', n: 2, v: 2, at: now - 30, text: 'Reading the **record** on bedrock.' },
+      ], start: 0, next: 2, size: 2, more_before: false, messages: [], transcript: true } });
+    }
+    return route.fulfill({ json: { client: 'cursor', entries: [
+      { kind: 'reply', id: 'r3', n: 3, v: 3, at: now - 5, text: 'Still writing.' },
+    ], start: Number(after), next: 3, size: 3, more_before: false, messages: [], transcript: true } });
+  });
+  await page.route(/\/api\/agents\/hosted\//, route => {
+    localHosted.push(route.request().url());
+    return route.fulfill({ status: 404, json: { error: 'No such hosted session on this device' } });
+  });
+  await page.goto('/agents/#live');
+  await page.locator('li[data-agent="h9"]').getByRole('button', { name: 'Conversation' }).click();
+  const panel = page.getByRole('dialog', { name: 'forge' });
+  const trail = panel.getByRole('log', { name: 'Conversation with forge' });
+  await expect(trail.getByRole('article', { name: 'Prompt' })).toContainText('Open the hosted trail');
+  await expect(trail.getByRole('article', { name: 'Reply' }).first()).toContainText('Reading the record on bedrock.');
+  await expect(trail.getByText('Still writing.')).toBeVisible();
+  await expect(panel.getByLabel('Message to forge')).toBeDisabled();
+  await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
+  expect(localHosted).toEqual([]);
+  expect(remotePolls.length).toBeGreaterThanOrEqual(2);
+  // Offline keeps the panel and what it loaded; the local hosted endpoint stays unused.
+  data = linked([device({ online: false, report_at: null, agents: [] })]);
+  await expect(page.locator('li[data-agent="h9"]')).toHaveCount(0);
+  await expect(panel.getByText('bedrock is offline')).toBeVisible();
+  await page.waitForTimeout(3500);
+  await expect(panel).toBeVisible();
+  await expect(trail.getByText('Reading the record on bedrock.')).toBeVisible();
+  expect(localHosted).toEqual([]);
+});
+
 test("a linked device's agents fit a phone, and one that goes offline leaves for the Board's line", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await base(page, { mode: 'simple', tutorials: false });
