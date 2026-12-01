@@ -1599,6 +1599,8 @@ export type DispatchStatus = {
   /** Reviewed Tasks Deploy or the Shepherd leaves until their Blockers land (ADR 0282), with what it says of
    * each ("waits for T-… to land"): a wait, not a failure. An older API omits it. */
   waiting?: { id: string; title: string; project: string; role: DispatchRole; waits_for: string[]; waits: string }[];
+  /** Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289); an older API omits it. */
+  paused?: { project: string; count: number; since?: number | null; message: string }[];
   /** The clients it can start here (ADR 0222): available ones with a version, the rest with the reason. */
   clients: { client: string; label: string; available: boolean; version: string | null; reason: string | null;
     allowed: boolean; default: boolean;

@@ -492,3 +492,80 @@ def rows(workspace: str) -> list[dict]:
     # Escalated first, then newest among each group.
     found.sort(key=lambda r: (0 if r.get('escalated') else 1, -(r['since'] or 0)))
     return found
+
+
+def unlanded_limit() -> int:
+    """``dispatch.unlanded_limit``: how many not-landed Done Tasks per project
+    pause new Work, or 0 when the gate is off (ADR 0289)."""
+    from .dispatch import guards
+    return max(0, guards.limit('dispatch.unlanded_limit'))
+
+
+def unlanded_counts(workspace: str | None = None) -> dict[str, dict]:
+    """Per-project count of Done Tasks that have not landed, with the oldest
+    wait. Values are ``{count, since}`` keyed by project name."""
+    active = workspace or config.get_active_workspace()
+    by_id = refresh(active)
+    found: dict[str, dict] = {}
+    for state in tasks.listing(status='done', workspace=active):
+        if state.get('kind') == 'feature':
+            continue
+        answer = by_id.get(state['id'])
+        if not answer or answer.get('landed'):
+            continue
+        answer = _served(answer)
+        project = state.get('project') or ''
+        since = answer.get('since') or _since(state) or 0.0
+        held = found.get(project)
+        if held is None:
+            found[project] = {'count': 1, 'since': since}
+        else:
+            held['count'] += 1
+            if since and (not held['since'] or since < held['since']):
+                held['since'] = since
+    return found
+
+
+def paused(workspace: str | None = None) -> list[dict]:
+    """Projects where Work starts no new Ready Task because too many reviewed
+    Tasks wait to land: ``[{project, count, since, message}]`` (ADR 0289)."""
+    limit = unlanded_limit()
+    if limit <= 0:
+        return []
+    found = []
+    for project, held in sorted(unlanded_counts(workspace).items()):
+        count = held['count']
+        if count < limit:
+            continue
+        found.append({
+            'project': project,
+            'count': count,
+            'since': held.get('since'),
+            'message': f'Work paused in {project}: {count} reviewed Tasks wait to land',
+        })
+    return found
+
+
+def is_landing_rework(task: str | dict, workspace: str | None = None) -> bool:
+    """Whether a Ready Task was previously Done (sent back for conflicts or
+    other landing fixes), so Work may still start it while its project is
+    gated (ADR 0289)."""
+    task_id = task if isinstance(task, str) else task['id']
+    active = workspace or config.get_active_workspace()
+    return any(event['kind'] == 'moved' and event['data'].get('status') == 'done'
+               for event in tasks.history(task_id, workspace=active))
+
+
+def work_gated(state: dict, workspace: str | None = None,
+               paused_projects: dict[str, dict] | None = None) -> bool:
+    """Whether Work must not start this Ready Task because its project is
+    over ``dispatch.unlanded_limit``. Stale takeovers and landing rework are
+    never gated; Reviews, Deploy, Shepherd and Refine never call this."""
+    if state.get('stale') or state.get('status') != 'ready':
+        return False
+    held = paused_projects if paused_projects is not None else {
+        entry['project']: entry for entry in paused(workspace)
+    }
+    if state.get('project') not in held:
+        return False
+    return not is_landing_rework(state, workspace)

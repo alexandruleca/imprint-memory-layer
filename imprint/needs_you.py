@@ -162,6 +162,16 @@ def _task_rows(workspace: str) -> list[dict]:
     found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
     from . import landing
     found += landing.rows(workspace)
+    # Work paused while reviewed Tasks wait to land (ADR 0289): one row per gated
+    # project, linking the person to Waiting to land; gone once the count drops.
+    if 'work' in store.roles(workspace):
+        for pause in landing.paused(workspace):
+            since = pause.get('since') or 0.0
+            row = _row('dispatcher', f"unlanded:{workspace}:{pause['project']}:{pause['count']}",
+                       None, pause['project'], pause['message'], since, workspace, pause['project'])
+            # Needs-you filter `?needs=landing` shows the Waiting to land group.
+            row['links'] = [{'label': 'Waiting to land', 'url': '/agents/?needs=landing#needs-you'}]
+            found.append(row)
     limit = guards.limit('dispatch.failure_limit')
     if limit > 0 and not store.roles(workspace) and guards.failures_in_a_row() >= limit:
         last = store.recent(1)
