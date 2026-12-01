@@ -19,7 +19,7 @@ Today the only choices are `dispatch.default_client` for unassigned work and Rot
 
 ## Decision
 
-**Pins per session-starting role.** On each device and workspace, every role that starts agent sessions may pin one client, or stay on **Any (Rotation)**. The list of such roles is `CLIENT_ROLES` in [`store.py`](../../imprint/dispatch/store.py): `work`, `review`, `refine`, and `land` and `mend` so those roles pick the pin up when they exist. **Deploy** never pins a client (it starts no agent). Pins live in `data/dispatch.sqlite3` (`role_clients`), like the role switches, and are not synced.
+**Pins per session-starting role.** On each device and workspace, every role that starts agent sessions may pin one client, or stay on **Any (Rotation)**. The list of such roles is `CLIENT_ROLES` in [`store.py`](../../imprint/dispatch/store.py): `work`, `review`, `refine`, `land` for Land's landing sessions, and `mend` for when Mend starts sessions. Pins live in `data/dispatch.sqlite3` (`role_clients`), like the role switches, and are not synced.
 
 **Who sets them.** Only the person: a select next to each session-starting role on the Board's Dispatcher strip, or `imprint tasks dispatch client <role> <client|any>`. The CLI refuses Dispatched sessions ([ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)). The Board's `PUT /api/tasks/dispatch` accepts `role_clients`.
 
@@ -50,11 +50,11 @@ Today the only choices are `dispatch.default_client` for unassigned work and Rot
 ## Invalidation conditions
 
 - If pins should sync across paired devices, they move to a Board setting and this record is amended.
-- If Deploy ever starts an agent session, it joins `CLIENT_ROLES`.
+- If another Dispatcher role starts an agent session, it joins `CLIENT_ROLES`.
 
 ## Validation
 
-- `tests/test_dispatch_clients.py` `RoleClientTests`: precedence (assignee → role → default → Rotation), unavailable pin → Rotation with a strip note, Review independence with a strip note, Land/Mend pins before those roles exist, status reporting pins.
+- `tests/test_dispatch_clients.py` `RoleClientTests`: precedence (assignee → role → default → Rotation), unavailable pin → Rotation with a strip note, Review independence with a strip note, Land/Mend pin storage, a landing start using the Land pin, and status reporting pins.
 - `tests/test_dispatch_roles.py`: `imprint tasks dispatch client` and its refusal inside a Dispatched session.
 - `tests/test_dispatch_api.py`: `PUT /api/tasks/dispatch` with `role_clients`.
 - Dashboard TypeScript types and the strip's selects compile with the project's checks.

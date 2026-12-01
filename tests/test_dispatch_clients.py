@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import tasks
-from imprint.dispatch import clients, dispatched, loop, runners, status, store
+from imprint.dispatch import clients, dispatched, landing_session, loop, runners, status, store
 
 from test_dispatch_run import DispatchCase, REPO, executable
 
@@ -407,7 +407,7 @@ class RoleClientTests(RoleClientCase):
     def test_an_unavailable_role_pin_falls_back_to_rotation(self):
         store.rotated('default', '', 'claude-code')
         store.set_role_client('default', 'work', 'cursor')
-        with patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'claude-code'}):
             # cursor is not in the choices: Rotation, not default_client.
             self.assertEqual(clients.for_task({'assignees': []}, ['claude-code', 'codex'], 'here',
                                               workspace='default', role='work'), 'codex')
@@ -431,7 +431,7 @@ class RoleClientTests(RoleClientCase):
         self.assertEqual([n['kind'] for n in notes], ['independence'])
         self.assertIn('T-rev01', notes[0]['text'])
 
-    def test_land_and_mend_accept_a_pin_before_their_roles_exist(self):
+    def test_land_and_mend_accept_pins(self):
         store.set_role_client('default', 'land', 'cursor')
         store.set_role_client('default', 'mend', 'codex')
         pins = store.role_clients('default')
@@ -439,6 +439,21 @@ class RoleClientTests(RoleClientCase):
         self.assertEqual(pins['mend'], 'codex')
         self.assertEqual(clients.for_task({'assignees': []}, self.THREE, 'here',
                                           workspace='default', role='land'), 'cursor')
+
+    def test_landing_start_uses_the_land_pin(self):
+        state = {'id': 'T-land1', 'status': 'done', 'project': 'example', 'assignees': []}
+        store.set_role_client('default', 'land', 'cursor')
+        with patch.object(tasks, 'get', return_value=state), \
+             patch.object(dispatched.folders, 'resolve', return_value={'ok': True}), \
+             patch.object(clients, 'allowed', return_value=self.THREE), \
+             patch.object(clients, 'detected', return_value=[]), \
+             patch.object(runners, 'get', wraps=runners.get) as runner, \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            # Stop at the availability check, before claiming or launching a client.
+            with self.assertRaisesRegex(LookupError, 'is not available'):
+                dispatched.start(state['id'], workspace='default', role=landing_session.ROLE,
+                                 landing={'mode': 'merge'})
+        runner.assert_called_once_with('cursor')
 
     def test_status_reports_pins(self):
         store.set_role_client('default', 'review', 'cursor')

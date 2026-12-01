@@ -152,6 +152,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   if (!data) return null;
 
   const roles = rolesOf(data);
+  const roleClients = data.role_clients;
 
   async function toggleRole(role: DispatchRole, on: boolean) {
     setSaving(true);
@@ -170,7 +171,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
 
   async function pinRoleClient(role: DispatchRole, next: string) {
     const pinned = next === ANY_CLIENT ? "" : next;
-    const current = data.role_clients?.[role as keyof typeof data.role_clients] ?? "";
+    const current = roleClients?.[role] ?? "";
     if (pinned === current) return;
     setSaving(true);
     const label = ROLES.find((r) => r.role === role)?.label ?? role;
@@ -221,7 +222,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         <span id="dispatcher-title" className="font-medium">Dispatcher</span>
         <div role="group" aria-labelledby="dispatcher-title" className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           {ROLES.map((r) => {
-            const pin = data.role_clients?.[r.role as keyof typeof data.role_clients] ?? "";
+            const pin = roleClients?.[r.role] ?? "";
             const choice = pin || ANY_CLIENT;
             // Keep a pinned-but-unavailable client in the list so the strip still shows the pin.
             const choices = [

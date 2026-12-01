@@ -653,8 +653,8 @@ def _our_sessions(task: str, run_id: str, workspace: str) -> set[str]:
 def start(task: str, *, workspace: str | None = None, client: str | None = None,
           role: str = 'work', handback: bool = False, landing: dict | None = None, on_wait=None, cancelled=None) -> tuple[dict, subprocess.Popen]:
     """Claim ``task`` and start a Dispatched session of ``client`` on it
-    (by default, the client the Task is assigned to, else the next in the
-    device's Rotation, ADR 0261): (the run's record, the client's process).
+    (by default, choose by assignment, role pin, device default and
+    Rotation, ADRs 0261 and 0296): (the run's record, the client's process).
     ``cancelled`` says why the run must not start after all, or None; it
     is asked while the claim travels and once more before the client
     starts, and an answer raises ``Cancelled``."""
@@ -687,9 +687,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     where = f' in {distro}' if distro else ''
     if client is None:
         choices = clients.allowed(where=distro)
+        pin_role = 'land' if role == landing_session.ROLE else role
         client = (guards.reviewer(state, choices, workspace, distro) if role == 'review'
                   else clients.for_task(state, choices, tasks.device_name(), workspace=workspace, place=distro,
-                                       role=role if role in store.CLIENT_ROLES else None))
+                                       role=pin_role))
         if client is None:
             raise LookupError(f"No client this device may start for {state['id']}{where}: "
                               '`imprint tasks dispatch status` says which are available')
