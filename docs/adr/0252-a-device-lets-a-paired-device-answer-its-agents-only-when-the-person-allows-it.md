@@ -22,16 +22,16 @@ In the question round, the owner chose "opt-in per device" over three other opti
 
 ## Decision
 
-- **A switch per paired device, on the agent's side.** Each device's pair record has "Let <device> answer my agents". It is off by default, and the person sets it only on this device: on the Devices page, or on the Agents page under that device's name. It is not synced, and nothing a peer sends can turn it on.
+- **A switch per paired device, on the agent's side.** Each device's pair record has "Let `<device>` answer my agents". It is off by default, and the person sets it only on this device: on the Devices page, or on the Agents page under that device's name. It is not synced, and nothing a peer sends can turn it on.
 - **It covers every action on this device's agents from that device:**
   - answering a permission prompt (Allow, Allow always, Deny);
   - answering a choice question or a plan;
   - sending the agent a message;
   - stopping a Dispatched run.
 
-  With the switch off, the link refuses each such request and says why. The asking device's page then shows those actions disabled, with "<device> doesn't let this device answer its agents".
+  With the switch off, the link refuses each such request and says why. The asking device's page then shows those actions disabled, with "`<device>` doesn't let this device answer its agents".
 - **This device checks every request itself.** It checks the switch, that the pair is still active, and that the agent and prompt exist. Only then does it act, through the same code as its own dashboard ([ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md)). The asking device's checks are only for its display.
-- **Every remote action names its device.** The answer or message carries the asking device's name. The agent's conversation shows "from <device>", and a Board comment written for a message says the device too. The agent's own dashboard shows the prompt as answered from that device.
+- **Every remote action names its device.** The answer or message carries the asking device's name. The agent's conversation shows "from `<device>`", and a Board comment written for a message says the device too. The agent's own dashboard shows the prompt as answered from that device.
 - **Viewing is not covered by the switch.** A device shares the Live reports and conversations of its agents in the workspaces it sends to a paired device, through pairs both devices have on, over the link with it ([ADR 0251](0251-paired-devices-show-each-others-agents-over-a-live-link.md), which opens one only between devices that send to each other), as it already shares learned conversations through sync.
 
 The grant is attached to the local pairing record for one workspace. If two devices share more than one workspace, a pair's grant covers only the agents shared through that pair. The link advertises grants with its pair ids. Before acting, the receiving device reads its current pair records and verifies the target against its own Live agents. The authenticated pair supplies the source name. A terminal session's taken remote prompt answers are shown in its trail for up to 24 hours. Hosted sessions keep this attribution in their own conversation record. The Dispatcher's existing stop reason includes the source and appears in the trail and the Task's end-of-run note.
