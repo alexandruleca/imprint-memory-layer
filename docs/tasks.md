@@ -89,7 +89,7 @@ You, or a different agent session that reviewed it, move it to **Done**; the ses
 Your move to **Done** is an approval to land the Task's branch: with Land on, Imprint merges it, opens a pull request where it may not push, or starts a landing session, the same way it does after a Dispatched review passes ([ADR 0295](adr/0295-the-persons-done-means-land-it.md)).
 Releasing a claim without finishing puts the Task back in Ready (Backlog without acceptance criteria); `imprint tasks release T-…` ends any agent's claim.
 
-**Work on this in Cursor**, on a Board card's menu and in a Task's drawer on the dashboard, hands a Task to a Cursor session Imprint hosts in the Task's project ([ADR 0297](adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md), [dashboard](dashboard.md#agents)).
+**Work on this in Cursor**, on a Board card's menu and in a Task's drawer on the dashboard, hands a Task to a Cursor session Imprint hosts in the Task's project ([ADR 0297](adr/0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md), [Hosted Cursor sessions](agents/hosted-cursor.md)).
 The session gets the Task's id, title and criteria as its first message and claims it itself, like any agent; Imprint claims nothing for it.
 It is offered only for a Task no running agent holds that is neither a Feature nor Done or Cancelled, and a Task assigned to you is taken off you once Cursor's session opens, just before it gets the Task, since agents do not claim yours: a session that cannot start leaves it yours.
 
@@ -168,7 +168,7 @@ You can also message any agent running on this device from the Agents page's Liv
 A Claude Code session that gave Imprint its cross-session inbox, and whose transcript Imprint finds to confirm by, gets the message there within seconds, even idle at its prompt; any other session, a Claude Code session without an inbox or a transcript, and a message Claude Code held or that could not be sent within 30 seconds, hears it once through the same notices as comments: on its next Imprint tool reply, and in Claude Code after its next tool call or on its next prompt, so an idle one hears it only once someone types there.
 When the agent holds a Task, the message is also on the Task as your comment to its holder, already told, so the agent hears it once.
 The agent's **Conversation** panel shows its whole conversation from its transcript with your messages in it and how far each got ([ADR 0244](adr/0244-an-agents-whole-conversation-shows-in-a-side-panel-while-it-is-open.md)), and Live puts agents that need your answer first: a pending choice question, a turn that ended on a question, or a call that may wait for your permission ([ADR 0246](adr/0246-live-tells-which-agents-need-the-persons-answer-by-three-rules.md)).
-See [the dashboard](dashboard.md#agents).
+See [Live](agents/live.md).
 
 ## On the dashboard
 
@@ -182,7 +182,7 @@ A landed answer stays for the same work, and the rest are refreshed in the backg
 A dismissed entry comes back only when its reason starts again, such as being assigned to you again, and a dismissal or a read comment holds on every paired device ([ADR 0265](adr/0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md)).
 **Ready for pickup**, on an entry, in the Task's drawer or `imprint tasks pickup T-…`, hands a Task back to agents in one step: it takes you off it, marks its comments to you read, clears its block, releases a Stale claim and moves it to Ready (a Task in Review stays there for an agent to review).
 The failed sessions, review rounds and deploy conflicts that hand a Task to you count again from zero after you hand it back, this way or by unassigning yourself ([ADR 0266](adr/0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md)).
-See [the dashboard](dashboard.md#agents).
+See [Board](agents/board.md) and [Needs you](agents/needs-you.md).
 
 ## Questions
 
