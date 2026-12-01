@@ -77,12 +77,26 @@ def _display_run(run: dict) -> dict:
     return {**run, 'role': role}
 
 
+# How old a project's folder resolution or worktree listing the status may show (T-r2w21).
+REUSE_FOR = folders.RUNNING_TTL
+
+
 def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> dict:
     """This device's Dispatcher for ``workspace``: whether it is on, whether
     the dashboard server that runs it is up, the sessions running and the
     last results, the Tasks it would take next, the other devices whose
     Dispatcher is on, and (with ``projects``) where each project with open
-    Tasks lives here."""
+    Tasks lives here.
+
+    It asks git nothing about Done Tasks: landing answers come from what
+    this device already knows, the rest from the background refresh; and,
+    unless ``refresh``, a project's folder and worktrees as resolved within
+    ``REUSE_FOR`` seconds (T-r2w21)."""
+    with folders.reuse(0.0 if refresh else REUSE_FOR), landing.cached_only():
+        return _status(workspace, projects=projects, refresh=refresh)
+
+
+def _status(workspace: str, *, projects: bool, refresh: bool) -> dict:
     here = current()['id']
     kept = tasks.keeping(workspace)
     roles = store.roles(workspace)

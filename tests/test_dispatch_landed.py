@@ -73,7 +73,7 @@ class LandedCase(unittest.TestCase):
         base = _git(self.repo, 'rev-parse', 'HEAD')
         self.assertFalse(git.is_ancestor(self.path(), work, base))
         found = guards.landing(self.path(), self.task, work, base, branch='task/abc12-work')
-        self.assertEqual(found[0], 'evidence')
+        self.assertEqual(found, ('evidence', base))
         self.assertTrue(guards.landed(self.path(), self.task, work, base, branch='task/abc12-work'))
 
     def test_rebase_merge_is_landed(self):
@@ -163,6 +163,105 @@ class LandedCase(unittest.TestCase):
         landing = _git(self.repo, 'rev-parse', 'HEAD')
         found = guards.landing(self.path(), self.task, work, base_ref, branch='task/abc12-work')
         self.assertEqual(found, ('evidence', landing))
+
+
+class OwnChangesCase(LandedCase):
+    """Judged by the Task's own changes since its branch was made (ADR 0306)."""
+
+    def squash(self, branch: str, message: str, *, rename: dict | None = None) -> str:
+        """Squash ``branch`` onto dev as one commit, files moved as ``rename`` says."""
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _git(self.repo, 'merge', '--squash', '-q', branch)
+        for old, new in (rename or {}).items():
+            _git(self.repo, 'mv', old, new)
+        _git(self.repo, 'commit', '-qm', message)
+        return _git(self.repo, 'rev-parse', 'HEAD')
+
+    def test_a_stacked_task_squashed_without_its_parent_is_landed_by_its_own_changes(self):
+        _git(self.repo, 'checkout', '-qb', 'task/par01-parent')
+        parent = _commit(self.repo, 'parent.py', 'parent\n', 'feat: the parent Task (T-par01)')
+        _git(self.repo, 'checkout', '-qb', 'task/abc12-work')
+        work = _commit(self.repo, 'child.py', 'child\n', 'feat: the stacked Task (T-abc12)')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        (self.repo / 'child.py').write_text('child\n')
+        _git(self.repo, 'add', 'child.py')
+        _git(self.repo, 'commit', '-qm', 'feat: the stacked Task (T-abc12) (#7)')
+        squash = _git(self.repo, 'rev-parse', 'HEAD')
+        self.assertFalse(git.content_noop(self.path(), squash, work))  # the full merge base brings the parent too
+        self.assertIsNone(guards.landing(self.path(), self.task, work, squash, branch='task/abc12-work'))
+        guards._landing_cache.clear()
+        self.assertEqual(guards.landing(self.path(), self.task, work, squash, branch='task/abc12-work', made=parent),
+                         ('evidence', squash))
+
+    def test_a_rebased_task_whose_lines_changed_later_is_landed_by_its_subjects(self):
+        work = self.branch_work(file='README.md', text='start\nfrom the Task\n',
+                                message='fix(shop): keep the cart when the session ends')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _commit(self.repo, 'other.md', 'meanwhile\n', 'docs: something else meanwhile')
+        _git(self.repo, 'cherry-pick', work)
+        rebased = _git(self.repo, 'rev-parse', 'HEAD')
+        _commit(self.repo, 'README.md', 'start\nfrom the Task, reworded\n', 'docs: reword the cart line')
+        tip = _git(self.repo, 'rev-parse', 'HEAD')
+        self.assertEqual(guards.landing(self.path(), self.task, work, tip, branch='task/abc12-work'),
+                         ('rebased', rebased))
+
+    def test_a_short_subject_proves_no_rebase(self):
+        work = self.branch_work(file='README.md', text='start\nmine\n', message='wip')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _commit(self.repo, 'README.md', 'start\ntheirs\n', 'wip')
+        tip = _git(self.repo, 'rev-parse', 'HEAD')
+        self.assertIsNone(guards.landing(self.path(), self.task, work, tip, branch='task/abc12-work'))
+
+    def test_squashed_work_whose_code_later_moved_is_landed_at_the_naming_commit(self):
+        work = self.branch_work(file='a.py', text='def helper():\n    return 1\n', message='feat: add a helper')
+        squash = self.squash('task/abc12-work', 'feat: add a helper (T-abc12) (#9)')
+        (self.repo / 'a.py').unlink()
+        (self.repo / 'b.py').write_text('def helper():\n    return 1\n\n\ndef other():\n    return 2\n')
+        _git(self.repo, 'add', '-A')
+        _git(self.repo, 'commit', '-qm', 'refactor: gather the helpers in b.py')
+        tip = _git(self.repo, 'rev-parse', 'HEAD')
+        self.assertEqual(guards.landing(self.path(), self.task, work, tip, branch='task/abc12-work'),
+                         ('evidence', squash))
+
+    def test_squashed_work_reverted_later_is_not_landed(self):
+        work = self.branch_work(file='a.py', text='feature\n', message='feat: add a feature')
+        squash = self.squash('task/abc12-work', 'feat: add a feature (T-abc12) (#10)')
+        _git(self.repo, 'revert', '--no-edit', squash)
+        _git(self.repo, 'commit', '--amend', '-qm', 'revert(shop): leave the feature out of this batch (T-abc12)')
+        tip = _git(self.repo, 'rev-parse', 'HEAD')
+        self.assertIsNone(guards.landing(self.path(), self.task, work, tip, branch='task/abc12-work'))
+        # Landed again after the revert: the newer naming commit counts.
+        again = self.squash('task/abc12-work', 'feat: add the feature again (T-abc12) (#11)')
+        self.assertEqual(guards.landing(self.path(), self.task, work, again, branch='task/abc12-work'),
+                         ('evidence', again))
+
+    def test_a_file_renamed_as_it_landed_counts_as_there(self):
+        _git(self.repo, 'checkout', '-qb', 'task/abc12-work')
+        _commit(self.repo, 'sql/0025_move.sql', 'ALTER TABLE a ADD b;\n', 'feat: move it')
+        work = _commit(self.repo, 'move.go', 'package move\n', 'feat: the code that moves it')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _commit(self.repo, 'sql/0025_other.sql', 'CREATE TABLE c;\n', 'feat: another migration took 0025')
+        squash = self.squash('task/abc12-work', 'feat: move it (T-abc12) (#12)',
+                             rename={'sql/0025_move.sql': 'sql/0026_move.sql'})
+        self.assertEqual(guards.landing(self.path(), self.task, work, squash, branch='task/abc12-work'),
+                         ('evidence', squash))
+
+    def test_an_added_file_found_elsewhere_proves_nothing_without_a_naming_commit(self):
+        work = self.branch_work(file='copy.txt', text='start\n', message='feat: copy the readme')
+        self.assertIsNone(guards.landing(self.path(), self.task, work, self.base, branch='task/abc12-work'))
+
+    def test_the_same_changes_made_on_the_base_are_landed(self):
+        work = self.branch_work(text='same\n', message='feat: one thing')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _commit(self.repo, 'other.md', 'meanwhile\n', 'docs: meanwhile')
+        tip = _commit(self.repo, 'feature.py', 'same\n', 'feat: the same thing, written again')
+        self.assertEqual(guards.landing(self.path(), self.task, work, tip, branch='task/abc12-work'),
+                         ('content', tip))
+
+    def test_a_board_read_asks_only_about_ancestry(self):
+        work = self.branch_work(text='same\n', message='feat: one thing')
+        with self.assertRaises(guards.Deferred):
+            guards.landing(self.path(), self.task, work, self.base, branch='task/abc12-work', once=True)
 
 
 if __name__ == '__main__':

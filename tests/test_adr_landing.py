@@ -168,6 +168,19 @@ class LandTests(LandingCase):
         self.assertEqual(landed.renumbered, {'0005-two.md': '0003-two.md'})
         self.assert_consistent(landed.commit)
 
+    def test_the_index_merges_in_a_linked_worktree_as_land_merges_there(self):
+        """``git merge-file --object-id`` aborts in a linked worktree on git 2.53 (T-03cb9)."""
+        one = self.branch('task/one', 3, 'one', 'One', mention=False)
+        two = self.branch('task/two', 4, 'two', 'Two', mention=False)
+        dev = adr_landing.land(str(self.root), self.start, one, 'Merge task/one').commit
+        worktree = Path(tempfile.mkdtemp()) / 'land'
+        self.addCleanup(subprocess.run, ['rm', '-rf', str(worktree.parent)])
+        self.git('worktree', 'add', '-q', '--detach', str(worktree), dev)
+        self.addCleanup(self.git, 'worktree', 'prune')
+        landed = adr_landing.land(str(worktree), dev, two, 'Merge task/two')
+        self.assertEqual((landed.renumbered, landed.conflicts), ({}, []))
+        self.assert_consistent(landed.commit)
+
     def test_another_conflict_is_left_with_the_records_numbered(self):
         one = self.branch('task/one', 3, 'one', 'One')
         two = self.branch('task/two', 3, 'two', 'Two')
