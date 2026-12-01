@@ -468,8 +468,10 @@ def question_lines(asked: dict) -> list[str]:
     return lines
 
 
-def question_note(state: dict) -> str:
-    """What happens to a Question just asked: assumed after the wait, or never."""
+def question_note(state: dict, workspace: str | None = None) -> str:
+    """What happens to a Question just asked: assumed after the wait, which
+    only a device whose Dispatcher has Work on does (Land too, for a landing
+    Question; ADR 0256), or never."""
     asked = tasks.pending_question(state) or {}
     if asked.get('category') != 'decision':
         return (f"A {asked.get('category')} Question waits for the person's answer however long it takes; "
@@ -478,6 +480,10 @@ def question_note(state: dict) -> str:
     hours = questions.wait_hours()
     if hours <= 0:
         return "It waits for the person's answer: this device assumes no recommendation."
+    if not questions.assumed_here(workspace, asked):
+        roles = ' or '.join(sorted(role.capitalize() for role in questions.assumers(asked)))
+        return (f"It waits for the person's answer: no device's Dispatcher has {roles} on in this workspace, so "
+                'nothing assumes your recommendation. End your run, or work on what does not depend on it.')
     return (f'If nobody answers within {hours:g} hours, Imprint assumes your recommendation and offers the Task '
             'again; the session that takes it goes ahead and records it as an Assumption.')
 
@@ -843,7 +849,7 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
         if options or recommendation or category:
             state = tasks.block(task, text, options=options or [], recommendation=recommendation, category=category,
                                 **where)
-            return f"Asked the person. {question_note(state)}\n{detail(state)}"
+            return f"Asked the person. {question_note(state, workspace or None)}\n{detail(state)}"
         state = tasks.block(task, text, **where)
     elif action == 'unblock':
         state = tasks.unblock(task, **where)

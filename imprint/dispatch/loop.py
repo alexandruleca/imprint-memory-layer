@@ -107,7 +107,7 @@ def candidates(workspace: str, *, choices: list[str] | None = None) -> list[dict
         if landing.work_gated(state, workspace, paused_projects=gated):
             continue
         here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
-        client = clients.for_task(state, here, device, workspace=workspace, place=place)
+        client = clients.for_task(state, here, device, workspace=workspace, place=place, role='work')
         if client and not guards.waits_for_person(state['id'], generations):
             chosen.append({**state, 'client': client, 'role': 'work'})
     return chosen
@@ -188,7 +188,7 @@ def handbacks(workspace: str, *, choices: list[str] | None = None) -> list[dict]
         if devices and not any(a.split('@', 1)[1].lower() == device for a in devices):
             continue
         here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
-        client = clients.for_task(state, here, device, workspace=workspace, place=place)
+        client = clients.for_task(state, here, device, workspace=workspace, place=place, role='review')
         if client:
             found.append({**state, 'client': client, 'role': 'review', 'handback': True})
     return sorted(found, key=board_order)
@@ -219,7 +219,7 @@ def refinements(workspace: str, *, choices: list[str] | None = None) -> list[dic
         if guards.refined_since_change(state['id'], workspace):
             continue
         here, place = (choices, None) if choices is not None else _choices_where(state['project'], workspace, known)
-        client = clients.for_task(state, here, device, workspace=workspace, place=place)
+        client = clients.for_task(state, here, device, workspace=workspace, place=place, role='refine')
         if client:
             found.append({**state, 'client': client, 'role': 'refine'})
     return sorted(found, key=board_order)

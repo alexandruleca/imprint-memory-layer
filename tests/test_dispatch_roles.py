@@ -288,7 +288,6 @@ class CommandLineTests(LoopCase):
             self.assertEqual(self.cli('roles', 'review')[0], 0)
         self.assertEqual(store.roles('default'), {'review'})
 
-
 class ApiTests(DispatchApiCase):
     def test_the_board_sets_roles_and_shows_them(self):
         shown = self.api.put('/api/tasks/dispatch', json={'roles': ['review']}).json()

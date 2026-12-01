@@ -21,7 +21,7 @@ import time
 from .actors import SYSTEM, _actor
 from .changes import create
 from .comments import _poke
-from .store import _append, _events, _project, _reading, _state, _states, _uid, _writing
+from .store import _append, _events, _project, _reading, _state, _states, _uid, _workspace, _writing
 from .validation import QUESTION_CHARS, TITLE_CHARS, _redacted, _text, option_index
 from .view import _view
 
@@ -80,10 +80,41 @@ def _differs(asked: dict, held: dict, option: int | None, reply: str) -> bool:
     return reply.strip().lower() != str(held.get('text') or '').strip().lower()
 
 
-def _acted_on(conn, uid: str, since: float) -> bool:
-    """Whether a session took the Task after an assumption was made."""
-    return conn.execute("SELECT 1 FROM events WHERE task = ? AND kind = 'claimed' AND recorded_at >= ? LIMIT 1",
-                        (uid, since)).fetchone() is not None
+def _acted_on(conn, uid: str, question: str) -> bool:
+    """Whether a session took the Task after Imprint assumed ``question``'s
+    recommendation, in the Board's order of events (their hybrid logical
+    clock), never by comparing devices' wall clocks: a device that imports
+    the assumption moves its clock past it, so its later claim comes after
+    it however far its own clock runs behind. The assumption that counts is
+    the first, as the fold keeps it."""
+    assumed = False
+    for event in _events(conn, uid):
+        data = event['data']
+        if not assumed:
+            assumed = event['kind'] == 'answered' and data.get('question') == question and data.get('assumed') is True
+        elif event['kind'] == 'claimed':
+            return True
+    return False
+
+
+def assumers(asked: dict | None = None) -> set[str]:
+    """The Dispatcher roles that assume ``asked``'s recommendation: Work any
+    decision's (ADR 0256), Land a landing Question's too."""
+    return {'work', 'land'} if (asked or {}).get('landing') else {'work'}
+
+
+def assumed_here(workspace: str | None = None, asked: dict | None = None) -> bool:
+    """Whether any device's Dispatcher, this one or a paired one, has a role
+    on for the workspace that assumes ``asked``'s recommendation
+    (``assumers``): without one the Question waits for the person, and
+    nothing may promise a deadline. An earlier release's ``on`` counts as
+    Work."""
+    from ..dispatch import store as dispatch_store
+    from .work import dispatching
+    roles = assumers(asked)
+    if roles & dispatch_store.roles(_workspace(workspace)):
+        return True
+    return any(d['on'] and roles & set(d['roles']) for d in dispatching(workspace))
 
 
 def answer(task: str, text: str = '', *, option=None, question: str | None = None,
@@ -124,7 +155,7 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
         _append(conn, uid, 'answered', {'question': asked['id'], 'answer': reply, 'option': picked,
                                         'assumed': False}, actor)
         changed = bool(held) and _differs(asked, held, picked, reply)
-        acted = changed and _acted_on(conn, uid, held['at'])
+        acted = changed and _acted_on(conn, uid, asked['id'])
         said = f'Answer to the Question "{_short(asked["text"])}": {reply}'
         if changed:
             said += (f' (Imprint had assumed "{held["text"]}"' +

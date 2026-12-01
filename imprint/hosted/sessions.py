@@ -45,6 +45,7 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from .. import permission_prompts, processes
@@ -139,10 +140,14 @@ class Session:
     messages waiting for the turn to end and the requests waiting for the person."""
 
     def __init__(self, client: clients.HostedClient, project: str, workspace: str, model: str | None, mode: str,
-                 *, session_id: str | None = None, load_id: str | None = None, started_at: float | None = None,
-                 title: str | None = None):
+                 *, task: dict | None = None, session_id: str | None = None, load_id: str | None = None,
+                 started_at: float | None = None, title: str | None = None):
         self.id = session_id or uuid.uuid4().hex[:12]
         self.client, self.project, self.workspace, self.model, self.mode = client, project, workspace, model, mode
+        self.task = task                # {'id', 'title'}: started from this Task to work on it (ADR 0297)
+        # Called once, holding the lock, when the ACP session has opened and just
+        # before the first message goes out: never when the start fails first.
+        self.before_first: Callable[[], None] | None = None
         self.run_id = f'hosted-{self.id}'
         self.state = 'starting'         # starting, ready, stopping, ended
         self.turn = False               # a prompt is out
@@ -235,6 +240,12 @@ class Session:
                 return
             self.state = 'ready'
             self.active_at = time.time()
+            ready, self.before_first = self.before_first, None
+            if ready:
+                try:
+                    ready()
+                except Exception as error:  # noqa: BLE001 - the session has started; it goes on
+                    print(f'[imprint] hosted session {self.id}: {error}', file=sys.stderr, flush=True)
             self._next()
 
     # ── Turns ─────────────────────────────────────────────────────────
@@ -557,7 +568,7 @@ class Session:
     def meta(self) -> dict:
         return {'id': self.id, 'client': self.client.client, 'project': self.project, 'workspace': self.workspace,
                 'path': self.place.get('path'), 'distro': self.place.get('distro'), 'cwd': self.place.get('cwd'),
-                'model': self.model, 'mode': self.mode, 'title': self.title,
+                'model': self.model, 'mode': self.mode, 'title': self.title, 'task': self.task,
                 'acp_session': self.acp_session or self.load_id,
                 'run_id': self.run_id, 'pid': self.proc.pid if self.proc else None, 'pid_started': self.identity,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail,
@@ -583,7 +594,8 @@ class Session:
             return {
                 'id': self.id, 'client': CLIENT, 'label': f'{self.client.label} (hosted)', 'project': self.project,
                 'workspace': self.workspace, 'folder': self.place.get('cwd'), 'distro': self.place.get('distro'),
-                'model': self.model, 'mode': self.mode, 'title': self.title, 'state': state, 'turn_at': self.turn_at,
+                'model': self.model, 'mode': self.mode, 'title': self.title, 'task': self.task, 'state': state,
+                'turn_at': self.turn_at,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail,
                 'last_at': self.record.last_at(), 'active_at': self.active_at, 'sandbox': False, 'notice': NO_SANDBOX,
                 'hosted': True, 'reopenable': bool(self.acp_session or self.load_id),
@@ -673,10 +685,14 @@ def _idle_loop() -> None:
             print(f'[imprint] hosted idle watcher: {error}', file=sys.stderr, flush=True)
 
 
-def start(project: str, text: str, *, model=None, mode=None, client: str = 'cursor', workspace: str | None = None) -> dict:
+def start(project: str, text: str, *, model=None, mode=None, client: str = 'cursor', workspace: str | None = None,
+          task: dict | None = None, before_first: Callable[[], None] | None = None) -> dict:
     """Start a hosted session in ``project`` with ``text`` as its first
     message; Full when ``agents.hosted_max`` run already, LookupError or
-    ValueError with why it cannot start."""
+    ValueError with why it cannot start. ``task`` names the Task it was
+    started to work on (:mod:`.from_task`); ``before_first`` is called
+    once the session has opened, just before ``text`` is sent, and not at
+    all when it fails or is stopped before."""
     hosted = clients.get(client)
     if not isinstance(project, str) or not project.strip():
         raise ValueError('Choose a project')
@@ -685,7 +701,8 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
     if workspace is None:
         from .. import config
         workspace = config.get_active_workspace()
-    session = Session(hosted, project.strip(), workspace, model, mode)
+    session = Session(hosted, project.strip(), workspace, model, mode, task=task)
+    session.before_first = before_first
     with _lock:
         cap = limit()
         if len([s for s in _sessions.values() if s.state != 'ended']) >= cap:
@@ -734,7 +751,8 @@ def reopen(session_id: str) -> dict:
         workspace = config.get_active_workspace()
     model = meta.get('model') if isinstance(meta.get('model'), str) else None
     mode = meta.get('mode') if meta.get('mode') in clients.MODES else 'agent'
-    session = Session(hosted, project.strip(), workspace, model, mode, session_id=session_id, load_id=acp_id,
+    task = meta.get('task') if isinstance(meta.get('task'), dict) else None
+    session = Session(hosted, project.strip(), workspace, model, mode, task=task, session_id=session_id, load_id=acp_id,
                       started_at=meta.get('started_at') if isinstance(meta.get('started_at'), (int, float)) else None,
                       title=meta.get('title') if isinstance(meta.get('title'), str) else None)
     with _lock:
@@ -796,7 +814,8 @@ def conversation(session_id: str, after: int = 0) -> dict:
     shown = {'id': meta['id'], 'client': CLIENT, 'label': f'{hosted.label} (hosted)' if hosted else 'Cursor (hosted)',
              'project': meta.get('project'), 'workspace': meta.get('workspace'), 'folder': meta.get('cwd'),
              'distro': meta.get('distro'), 'model': meta.get('model'), 'mode': meta.get('mode'), 'title': meta.get('title'),
-             'state': 'ended', 'turn_at': None, 'started_at': meta.get('started_at'), 'ended_at': meta.get('ended_at'),
+             'task': meta.get('task'), 'state': 'ended', 'turn_at': None, 'started_at': meta.get('started_at'),
+             'ended_at': meta.get('ended_at'),
              'outcome': meta.get('outcome'), 'detail': meta.get('detail'), 'last_at': None, 'active_at': meta.get('active_at'),
              'sandbox': False, 'notice': NO_SANDBOX, 'hosted': True,
              'reopenable': isinstance(meta.get('acp_session'), str) and bool(meta.get('acp_session')),
