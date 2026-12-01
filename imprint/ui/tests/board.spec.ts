@@ -613,7 +613,7 @@ test('the drawer hands a Task waiting for the person back to agents (ADR 0266)',
   await expect(drawer.getByRole('button', { name: 'Ready for pickup' })).toHaveCount(0);
 });
 
-test('the Dispatcher strip offers the Shepherd role and Keep to this device, off by default (ADRs 0270-0272)', async ({ page }) => {
+test('the Dispatcher strip offers the Land role and Keep to this device, off by default (ADRs 0272 and 0291)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
   const changes: unknown[] = [];
@@ -630,11 +630,14 @@ test('the Dispatcher strip offers the Shepherd role and Keep to this device, off
     return route.fulfill({ json: dispatch });
   });
   await page.goto('/agents/#board');
-  const shepherd = page.getByRole('checkbox', { name: 'Shepherd' });
-  await expect(shepherd).not.toBeChecked();
-  await shepherd.click();
+  for (const role of ['Refine Backlog', 'Work', 'Review', 'Land']) {
+    await expect(page.getByRole('checkbox', { name: role, exact: true })).not.toBeChecked();
+  }
+  const land = page.getByRole('checkbox', { name: 'Land', exact: true });
+  await expect(land).not.toBeChecked();
+  await land.click();
   await expect.poll(() => changes.length).toBe(1);
-  expect(changes[0]).toMatchObject({ roles: ['shepherd'] });
+  expect(changes[0]).toMatchObject({ roles: ['land'] });
   // Keep to this device (ADR 0272): its own switch beside the roles.
   const keep = page.getByRole('checkbox', { name: 'Keep to this device' });
   await expect(keep).not.toBeChecked();

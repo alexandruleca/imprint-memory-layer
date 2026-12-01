@@ -14,7 +14,7 @@ import re
 import time
 
 from . import config, tasks
-from .dispatch import deploy, folders, guards, git, store
+from .dispatch import deploy, folders, guards, git, pr_landing, store
 from .tasks import actors
 from .tasks.store import _reading, _writing
 
@@ -34,7 +34,7 @@ NO_FOLDER = 'no_folder_or_remote'
 UNKNOWN = 'unknown_here'
 
 REASON_LABELS = {
-    WAITING_DEPLOY: 'waiting for Deploy',
+    WAITING_DEPLOY: 'waiting for Land',
     WAITING_MERGE: 'waiting for your merge',
     CONFLICTS: 'conflicts with the base',
     STACKED: 'stacked on another Task\'s branch',
@@ -190,10 +190,11 @@ def _merge_links(folder: dict, remote: str | None, base: str, branch: str | None
 
 
 def _refusal_note(state: dict) -> dict | None:
-    """The latest Deploy / Shepherd refusal note on a Done Task, if any, with
-    no later Deployed note (ADR 0270 / 0274)."""
-    refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE,
-                deploy.BASE_GONE, deploy.FAILED)
+    """The latest Deploy / Shepherd refusal note on a Done Task, or Deploy's
+    note about the Task's pull request (ADR 0290), if any, with no later
+    Deployed note (ADR 0270 / 0274)."""
+    refusals = (deploy.DEFAULT_REFUSED, deploy.PR_ONLY_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE,
+                deploy.BASE_GONE, deploy.FAILED, *pr_landing.MARKERS)
     note = None
     for comment in state.get('comments') or []:
         if (comment.get('by') or {}).get('kind') != 'system':
@@ -206,9 +207,24 @@ def _refusal_note(state: dict) -> dict | None:
     return note
 
 
+def _pull_request_answer(note: dict, since: float) -> dict:
+    """A Done Task waiting on the pull request Deploy opened for it, closed
+    unmerged, or that Deploy could not open for its stacked commits (ADR
+    0290). The note says it all, with the pull request's link."""
+    text = note['text']
+    if pr_landing.CONFLICTS in text:
+        reason = CONFLICTS
+    elif pr_landing.UNNAMED in text:
+        reason = STACKED
+    else:  # it waits for the person's merge on GitHub, or was closed without merging
+        reason = WAITING_MERGE
+    return _answer(landed=False, reason=reason, since=note.get('at') or since, action=text,
+                   links=_links_from_text(text))
+
+
 def _deploy_may_push(folder: dict, base: str, workspace: str) -> bool:
     """Whether this device's Deploy role is on and may push to ``base``."""
-    if 'deploy' not in store.roles(workspace):
+    if 'land' not in store.roles(workspace) or store.pr_only(workspace):
         return False
     remote = guards.remote_of(folder, base)
     if not remote:
@@ -275,10 +291,10 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     branch = handoff.get('branch') or last.get('branch')
     commit = handoff.get('commit') or last.get('commit')
     project = state.get('project') or ''
-    folder = memo.setdefault('folders', {}).get(project)
-    if folder is None:
-        folder = folders.resolve(project, workspace)
-        memo['folders'][project] = folder
+    # Same key as guards.unlanded_blockers so a Needs-you read that also
+    # checks Blockers resolves each project folder once (ADR 0288 / T-9chy8).
+    folder = guards._once(memo, ('folder', project, workspace),  # noqa: SLF001
+                          lambda: folders.resolve(project, workspace))
     if not folder.get('ok'):
         peer = _read_setting(state['id'], workspace)
         here = actors._device() or tasks.device_name()  # noqa: SLF001
@@ -290,10 +306,7 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
 
     path = folder['path']
     try:
-        listing = memo.setdefault('listings', {}).get(path)
-        if listing is None:
-            listing = git.branches(path)
-            memo['listings'][path] = listing
+        listing = guards._listing(memo, path)  # noqa: SLF001
         base = guards.recorded_base(state['id'], workspace) or guards.project_base(
             folder, workspace, network=False, listing=listing)
     except (ValueError, git.GitError):
@@ -311,7 +324,7 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
         return _answer(landed=False, reason=NO_FOLDER, since=since)
 
     work = guards.work_commit(path, commit, branch, remote=remote, fetch=False)
-    if not work:
+    if not work and not state.get('landing_commit'):
         # Missing tip: treat as not pushed when a branch was named, else no folder/remote.
         if branch or commit:
             return _answer(landed=False, reason=NOT_PUSHED, since=since,
@@ -330,11 +343,17 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
         code, out, _ = git.result(path, 'remote', 'get-url', remote)
         url = out.strip() if code == 0 else ''
 
-    if guards.landed(path, state, work, tip, branch=branch, remote_url=url or None):
+    if guards.recorded_landing(path, state, commit, tip) or (
+            work and guards.landed(path, state, work, tip, branch=branch, remote_url=url or None)):
         return _answer(landed=True, since=since)
 
+    note = _refusal_note(state)
+    if note and any(marker in note['text'] for marker in pr_landing.MARKERS):
+        # Its pull request's own branch settles what the checks below ask of the Task branch (ADR 0290).
+        return _pull_request_answer(note, since)
+
     # Not landed: exactly one reason, most blocking first.
-    if _not_pushed(path, work, branch, last):
+    if not work or _not_pushed(path, work, branch, last):
         return _answer(landed=False, reason=NOT_PUSHED, since=since)
 
     stacked_on = _stacked(state, workspace, last)
@@ -351,7 +370,6 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
 
     # base CI red: reserved until T-8qh61 lands a check.
     links = _merge_links(folder, remote, into, branch)
-    note = _refusal_note(state)
     if note:
         text = note['text']
         links = _links_from_text(text) or links
@@ -374,13 +392,18 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     return _answer(landed=False, reason=WAITING_MERGE, since=since, action=action, links=links)
 
 
-def refresh(workspace: str | None = None, *, force: bool = False) -> dict[str, dict]:
+def refresh(workspace: str | None = None, *, force: bool = False,
+            memo: dict | None = None) -> dict[str, dict]:
     """Recompute landing for every Done Task of ``workspace`` when the cache
-    is stale (or ``force``). Returns the by-id map."""
+    is stale (or ``force``). Returns the by-id map.
+
+    ``memo``: optional shared answers for this read (folder, branch listing),
+    so a Needs-you pass that also checks Blockers asks git each question once.
+    """
     active = workspace or config.get_active_workspace()
     done = [s for s in tasks.listing(status='done', workspace=active) if s.get('kind') != 'feature']
     done_ids = {s['id'] for s in done}
-    deploy_on = 'deploy' in store.roles(active)
+    deploy_on = 'land' in store.roles(active) and not store.pr_only(active)
     held = _cache.get(active)
     now = time.time()
     # Warm cache only when it still covers every current Done Task and Deploy
@@ -389,11 +412,11 @@ def refresh(workspace: str | None = None, *, force: bool = False) -> dict[str, d
             and held.get('deploy_on') == deploy_on
             and done_ids <= set(held['by_id'])):
         return {task_id: held['by_id'][task_id] for task_id in done_ids}
-    memo: dict = {}
+    shared = {} if memo is None else memo
     by_id: dict[str, dict] = {}
     for state in done:
         try:
-            answer = _compute_one(state, active, memo=memo)
+            answer = _compute_one(state, active, memo=shared)
         except Exception as error:  # a broken repo must not empty the Board
             print(f'[imprint] landing could not check {state["id"]}: {error}', flush=True)
             answer = _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
@@ -465,10 +488,13 @@ def _short_reason(text: str, limit: int = 240) -> str:
     return text if len(text) <= limit else text[:limit - 1] + '…'
 
 
-def rows(workspace: str) -> list[dict]:
+def rows(workspace: str, *, memo: dict | None = None) -> list[dict]:
     """Needs-you rows for not-landed Done Tasks (kind ``landing``). Escalated
-    ones (>24 h) sort first; the orb counts only those."""
-    by_id = refresh(workspace)
+    ones (>24 h) sort first; the orb counts only those.
+
+    ``memo``: optional shared git answers with the rest of the Needs-you read.
+    """
+    by_id = refresh(workspace, memo=memo)
     found = []
     for state in tasks.listing(status='done', workspace=workspace):
         if state.get('kind') == 'feature':
