@@ -726,9 +726,11 @@ def after_review(run: dict, outcome: str) -> None:
 
     A late-recorded return still writes its round note and counts; the
     automatic hand-off is skipped when another session already holds the
-    Task or it has left Ready (ADR 0303). Ready and no live holder are
-    checked in the same write as the assignment, so a claim that lands
-    between the count and the assign cannot still hand the Task over."""
+    Task, it has left Ready, or the return being recorded is no longer the
+    operative Board move that put it there (ADR 0303). Ready, no live
+    holder, and that operative Ready placement are checked in the same
+    write as the assignment, so a claim or a Done-then-Ready cycle between
+    the count and the assign cannot still hand the Task over."""
     if outcome != 'returned':
         return
     returned = sum(1 for end in run_ends(run['task'], run['workspace']).values()
@@ -736,13 +738,29 @@ def after_review(run: dict, outcome: str) -> None:
     if returned < max(1, limit('dispatch.review_rounds')):
         return
 
-    def still_ready_unheld(_conn, _uid, state):
-        if 'user' in state['assignees'] or state.get('holder') or state['status'] != 'ready':
-            raise PermissionError(f"{state['id']} is no longer Ready and free for the person hand-off")
+    # The Ready placement this return made: later Done→Ready (or any other
+    # status change) updates status_at, so the hand-off must see the same
+    # timestamp that this run's Ready move wrote.
+    from . import claimcheck
+    from .dispatched import session_of
+    history = tasks.history(run['task'], workspace=run['workspace'])
+    ours = claimcheck.holders(history, session_of(run['id']))
+    return_at = None
+    for event in history:
+        if event['recorded_at'] < run['started_at']:
+            continue
+        if (event['kind'] == 'moved' and event.get('session') in ours
+                and event['data'].get('status') == 'ready'):
+            return_at = event['recorded_at']
+
+    def still_operative_return(_conn, _uid, state):
+        if ('user' in state['assignees'] or state.get('holder') or state['status'] != 'ready'
+                or return_at is None or state.get('status_at') != return_at):
+            raise PermissionError(f"{state['id']} is no longer at this return's Ready placement")
 
     try:
         tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'],
-                     check=still_ready_unheld)
+                     check=still_operative_return)
     except PermissionError:
         return
     tasks.comment(run['task'], f'Dispatched reviews sent this Task back {returned} times, so the Dispatcher leaves '

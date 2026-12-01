@@ -1252,8 +1252,9 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     Review by the time this is recorded; a review whose session moved the
     Task to Done or Ready during the run is ``passed`` or ``returned``
     (ADR 0303), even when another session has claimed or moved the Task
-    first — including when the periodic claim check already set ``lost=``
-    or stopped the session because the claim ended (ENDED).
+    first — including when the periodic claim check already set ``lost=``,
+    stopped the session because the claim ended (ENDED), or the session hit
+    its time limit after that decision.
     Any other end releases the claim this run holds, with a comment.
     A session stopped by the person or the server's shutdown is ``stopped``,
     one whose claim another device won is ``lost`` (ADR 0224), including
@@ -1268,12 +1269,13 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     if run.get('stop_reason'):
         reason, stopped = run['stop_reason'], True
     state = _state_or_none(task, workspace)
-    # An ordinary review's own Done/Ready move is recognised before a claim-loss
-    # or claim-ended stop from the periodic check (ADR 0303): another claim, or a
-    # person move that ends the claim (ENDED), after a return or pass must not
-    # erase the decision. Undecided reviews and hand-backs keep loss/stop. An
-    # explicit request_stop (store stop_reason) still stops.
-    if (lost or (stopped and reason)) and not run.get('stop_reason'):
+    # An ordinary review's own Done/Ready move is recognised before a claim-loss,
+    # claim-ended stop, or session time-limit failure (ADR 0303): another claim,
+    # a person move that ends the claim (ENDED), or a timeout while the reviewer
+    # is still alive after a return or pass must not erase the decision.
+    # Undecided reviews and hand-backs keep loss/stop/timeout. An explicit
+    # request_stop (store stop_reason) still stops.
+    if (lost or reason) and not run.get('stop_reason'):
         decided_before_stop = (
             review_decision_in_run(run)
             if state is not None and run['role'] == 'review' and not is_handback(run)
