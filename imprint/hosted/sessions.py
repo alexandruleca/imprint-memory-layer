@@ -173,6 +173,9 @@ class Session:
         self.record = Record.reopened(path) if load_id and path.is_file() else Record(path)
         self._lock = threading.RLock()
         self._learned = False
+        # Set once its end is recorded: the notice, History's rows and its learning.
+        # The state says ended before then, so a stop waits on this (stop_all).
+        self.finished = threading.Event()
 
     # ── Starting ──────────────────────────────────────────────────────
 
@@ -487,15 +490,18 @@ class Session:
             self.outcome, self.detail = outcome, detail
             dropped = len(self.queue)
             self.queue.clear()
-        note = detail or 'The session ended.'
-        if dropped:
-            note += f" {dropped} waiting message{'s were' if dropped > 1 else ' was'} not sent."
-        self.record.notice(note, error=outcome in ('failed', 'exited'))
-        self.record.close()
-        self._save()
-        self._ledger(ended=False)   # ensure History has a row before marking it ended
-        self._ledger(ended=True)
-        self._learn()
+        try:
+            note = detail or 'The session ended.'
+            if dropped:
+                note += f" {dropped} waiting message{'s were' if dropped > 1 else ' was'} not sent."
+            self.record.notice(note, error=outcome in ('failed', 'exited'))
+            self.record.close()
+            self._save()
+            self._ledger(ended=False)   # ensure History has a row before marking it ended
+            self._ledger(ended=True)
+            self._learn()
+        finally:
+            self.finished.set()
 
     def _kill(self) -> None:
         if self.proc is None:
@@ -830,12 +836,19 @@ def stop(session_id: str) -> dict:
 
 
 def stop_all(why: str = 'The dashboard server stopped, which ends its hosted sessions.') -> None:
-    """End every running session, at once: the server is stopping."""
-    threads = [threading.Thread(target=s.stop, args=(why,), daemon=True) for s in running()]
+    """End every running session, at once: the server is stopping. Returns
+    once each end, these and any already under way, is recorded, or after
+    the stops' grace, so no end is cut off while it writes History."""
+    with _lock:
+        every = list(_sessions.values())
+    threads = [threading.Thread(target=s.stop, args=(why,), daemon=True) for s in every if s.state != 'ended']
     for thread in threads:
         thread.start()
+    deadline = time.monotonic() + STOP_GRACE * 4 + 10
     for thread in threads:
-        thread.join(STOP_GRACE * 4 + 10)
+        thread.join(max(0.0, deadline - time.monotonic()))
+    for session in every:
+        session.finished.wait(max(0.0, deadline - time.monotonic()))
 
 
 def sweep() -> list[str]:
