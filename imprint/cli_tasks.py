@@ -191,6 +191,20 @@ def _filters(args) -> dict:
                               priority=args.priority, assignee=args.assignee, holder=args.holder, text=args.text)
 
 
+def _age(seconds: float) -> str:
+    """How long a symptom has lasted, in the largest two units (ADR 0299)."""
+    minutes = int(max(0.0, seconds) // 60)
+    if minutes < 1:
+        return 'under a minute'
+    if minutes < 60:
+        return f'{minutes} min'
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f'{hours} h {minutes} min' if minutes else f'{hours} h'
+    days, hours = divmod(hours, 24)
+    return f'{days} d {hours} h' if hours else f'{days} d'
+
+
 def _dispatch_status_text(status: dict) -> str:
     roles = status.get('roles') or []
     lines = [f"Dispatcher for {status['workspace']} on this device: {', '.join(roles) if roles else 'off'}"
@@ -224,6 +238,16 @@ def _dispatch_status_text(status: dict) -> str:
     if status.get('waiting'):
         lines.append('Waiting to land:')
         lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
+    if status.get('symptoms'):
+        lines.append('Symptoms:')
+        for s in status['symptoms']:
+            who = s.get('task') or s.get('title') or s.get('kind')
+            since = s.get('since')
+            when = ''
+            if since:
+                shape = '%H:%M' if (s.get('age') or 0) < 86400 else '%Y-%m-%d %H:%M'
+                when = f" (for {_age(s.get('age') or 0)}, since {time.strftime(shape, time.localtime(since))})"
+            lines.append(f"  {who}: {s.get('facts') or s.get('reason')}{when}")
     projects = status.get('projects')
     if projects is not None:
         lines.append('Projects with open Tasks:' if projects else 'Projects with open Tasks: none')

@@ -533,7 +533,7 @@ class BlockerBaseTests(RemoteCase):
         _git(self.other, 'fetch', '-q', str(self.repo), 'prerequisite')
         _git(self.other, 'push', '-q', 'origin', 'FETCH_HEAD:dev')
         _git(self.repo, 'fetch', '-q', 'origin')  # the base moves here, and the commit is in it
-        # The rows take the Blocker's landing answer (ADR 0299): it stays until landing refreshes
+        # The rows take the Blocker's landing answer (ADR 0300): it stays until landing refreshes
         # it, which a read starts in the background once the answer is old; then the rows end.
         self.assertEqual(len(self.blocker_rows()), 2)
         landing._cache['default']['at'] = 0.0
@@ -543,7 +543,7 @@ class BlockerBaseTests(RemoteCase):
             time.sleep(0.01)
         self.assertEqual(self.blocker_rows(), [])
         # Its work reached the base, and stays there: later reads ask git nothing about it,
-        # even once the base moves on (T-9chy8, ADR 0299).
+        # even once the base moves on (T-9chy8, ADR 0300).
         tree = git.run(str(self.repo), 'rev-parse', 'origin/dev^{tree}')
         later_work = git.run(str(self.repo), 'commit-tree', tree, '-p', 'origin/dev', '-m', 'Later work')
         _git(self.repo, 'push', '-q', 'origin', f'{later_work}:refs/heads/dev')

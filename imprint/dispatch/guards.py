@@ -214,8 +214,11 @@ def switch_off_after_failures(run: dict) -> bool:
     if limit <= 0 or failures_in_a_row() < limit:
         return False
     from . import status
+    failures = failures_in_a_row()
     for workspace in store.switched_on_workspaces():
         status.set_roles(workspace, set())
+        # What tells this switch-off from the person's own (ADR 0299).
+        store.record_switch_off(workspace, failure_limit=limit, failures=failures, task=run.get('task'))
     tasks.comment(run['task'], f'The Dispatcher on this device switched itself off, every role, after {limit} '
                   'Dispatched sessions failed in a row; the comments on their Tasks say why. Switch its roles on '
                   'again from the Board when that is fixed.', to=['user'], actor=SYSTEM, workspace=run['workspace'])
@@ -397,7 +400,7 @@ def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None =
     ``settled``: whether Done Tasks' work landed on the project's own base,
     as this device's landing answers say (``landing.settled``): a Task on
     that base takes them without git, and a Task on another Task's branch
-    takes the landed ones (ADR 0299)."""
+    takes the landed ones (ADR 0300)."""
     commits = blocker_commits(state, workspace) if commits is None else commits
     if not commits:
         return []
@@ -427,7 +430,7 @@ def _unlanded_by_git(state: dict, workspace: str | None, memo: dict | None, comm
     commits = {blocker: commit for blocker, commit in commits.items()
                if (state['project'], workspace, blocker, commit, recorded) not in _blockers_landed}
     if not commits:
-        return []  # each one's work reached this base once, and stays there (ADR 0299)
+        return []  # each one's work reached this base once, and stays there (ADR 0300)
     folder = _once(memo, ('folder', state['project'], workspace), lambda: folders.resolve(state['project'], workspace))
     if not folder['ok']:
         return list(commits)
@@ -467,7 +470,7 @@ def _unlanded_by_git(state: dict, workspace: str | None, memo: dict | None, comm
 # its commit, the base the Task recorded or None for the project's). Work that
 # reached a base stays in it, so a read asks git only about the rest, before
 # it resolves a folder: through WSL each Blocker cost three to five git calls
-# on every read (ADR 0299).
+# on every read (ADR 0300).
 _blockers_landed: set[tuple] = set()
 
 

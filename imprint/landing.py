@@ -298,7 +298,7 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     """Compute landing for one Done Task. ``memo`` shares folder/base lookups.
     ``into_project``: whether the answer is about the project's own base (the
     Task recorded no base, or another Task's branch), so a Blocker check of a
-    Task on that base can take it as its own (ADR 0299)."""
+    Task on that base can take it as its own (ADR 0300)."""
     where: dict = {}
     answer = _landing_of(state, workspace, memo, where)
     return {**answer, 'into_project': bool(where.get('into_project'))}
@@ -486,7 +486,7 @@ def refresh(workspace: str | None = None, *, force: bool = False,
     Done, every one after a restart or after Deploy was switched on or off),
     serves an answer that is only old as it stands, and leaves what it has
     no time for to one refresh in the background, which computes every
-    answer not landed (ADR 0299). ``force`` computes every answer now.
+    answer not landed (ADR 0300). ``force`` computes every answer now.
 
     ``memo``: optional shared answers for this read (folder, branch listing),
     so a Needs-you pass that also checks Blockers asks git each question once.
@@ -574,7 +574,7 @@ def _changed(kept: dict | None, answer: dict, inputs: str) -> bool:
 
 def _refresh_later(active: str) -> None:
     """Compute, in one background thread per workspace, the answers a read
-    left: every answer not landed, without a time budget (ADR 0299)."""
+    left: every answer not landed, without a time budget (ADR 0300)."""
     with _lock:
         if active in _refreshing:
             return
@@ -595,7 +595,7 @@ def _refresh_later(active: str) -> None:
 def settled(by_id: dict[str, dict]) -> dict[str, bool]:
     """Done Tasks this device answered about the project's own base, by id,
     with whether their work landed there: what a Blocker check of a Task on
-    that base takes without asking git (ADR 0299)."""
+    that base takes without asking git (ADR 0300)."""
     here = actors._device() or tasks.device_name()  # noqa: SLF001
     return {task_id: bool(answer.get('landed')) for task_id, answer in by_id.items()
             if answer.get('into_project') and not answer.get('unknown') and answer.get('device') == here}

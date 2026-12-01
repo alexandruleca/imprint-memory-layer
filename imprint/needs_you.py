@@ -179,7 +179,7 @@ def _task_rows(workspace: str) -> list[dict]:
     # branch listing) is resolved once per Needs-you read, never twice.
     git_memo: dict = {}
     from . import landing
-    # Done Blockers' landing answers, kept and refreshed in the background (ADR 0299):
+    # Done Blockers' landing answers, kept and refreshed in the background (ADR 0300):
     # a Blocker check takes them instead of asking git on every read.
     settled = landing.settled(landing.refresh(workspace, memo=git_memo))
     found += _blocker_rows(workspace, open_states, {s['id']: s for s in states}, memo=git_memo, settled=settled)
@@ -333,7 +333,9 @@ def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     when the caller has just read it (``agents_live.live``)."""
     active = workspace or config.get_active_workspace()
     workspaces = [active, *(w for w in config.get_known_workspaces() if w != active)]
-    found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live)]
+    from .dispatch import symptoms
+    found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live),
+             *symptoms.needs_you_rows(active)]
     dismissed = set(_dismissed([r for r in found if r['kind'] != 'comment'], active))
     found = [r for r in found if r['id'] not in dismissed]
     # Escalated Waiting-to-land first (ADR 0288), then newest.

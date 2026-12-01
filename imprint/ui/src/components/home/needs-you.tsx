@@ -45,6 +45,7 @@ export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: stri
   blocker: { icon: Hand, label: "Waiting for a blocker to land", plural: "Blockers" },
   merge: { icon: GitMerge, label: "Ready to merge", plural: "To merge" },
   landing: { icon: GitMerge, label: "Waiting to land", plural: "Waiting to land" },
+  symptom: { icon: Bot, label: "Symptom", plural: "Symptoms" },
   dispatcher: { icon: Bot, label: "Dispatcher", plural: "Dispatcher" },
 };
 export const KIND_ORDER = Object.keys(KINDS) as Kind[];
