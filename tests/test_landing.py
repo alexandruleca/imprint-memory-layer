@@ -149,7 +149,16 @@ class LandingNeedsYou(NeedsYouCase):
         super().setUp()
         landing.reset()
         self.addCleanup(landing.reset)
+        # A read may start a background refresh that writes to this test's data folder:
+        # wait for it before the folder is removed (macOS: "Directory not empty").
+        self.addCleanup(self.settled)
         status.set_roles('default', {'review'})  # quiet Review column
+
+    def settled(self, timeout: float = 10.0) -> None:
+        end = time.time() + timeout
+        while landing._refreshing and time.time() < end:
+            time.sleep(0.01)
+        self.assertFalse(landing._refreshing)
 
     def _done(self, title='Done work', **landing_answer):
         agent = tasks.agent('conversation:worker', name='anvil', client='codex')
