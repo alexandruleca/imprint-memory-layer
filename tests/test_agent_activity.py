@@ -166,8 +166,8 @@ def use(n):
 threads = [threading.Thread(target=use, args=(n,)) for n in range(3)]
 for thread in threads:
     thread.start()
-closes, until = 0, time.monotonic() + float(sys.argv[1])
-while time.monotonic() < until:
+closes, until, wanted = 0, time.monotonic() + float(sys.argv[1]), int(sys.argv[2])
+while closes < wanted and time.monotonic() < until:  # a count, not a time: slow runners close less often
     aa.close()
     closes += 1
     time.sleep(0.0005)
@@ -186,11 +186,11 @@ class SharedConnectionTests(AgentActivityCase):
     def test_closing_while_threads_use_the_connection_neither_crashes_nor_fails_a_call(self):
         env = {**os.environ, 'PYTHONPATH': str(REPO)}
         env.pop('IMPRINT_DISPATCH_RUN', None)
-        child = subprocess.run([sys.executable, '-X', 'faulthandler', '-c', CLOSE_UNDER_USE, '2'], cwd=REPO, env=env,
-                               capture_output=True, text=True, timeout=slack(60))
+        child = subprocess.run([sys.executable, '-X', 'faulthandler', '-c', CLOSE_UNDER_USE, str(slack(60)), '150'],
+                               cwd=REPO, env=env, capture_output=True, text=True, timeout=slack(120))
         self.assertEqual(child.returncode, 0, child.stderr[-3000:])
         closes, errors, kinds = child.stdout.split(' ', 2)
-        self.assertGreater(int(closes), 100)
+        self.assertEqual(int(closes), 150)  # every close ran while the threads used the connection
         self.assertEqual(int(errors), 0, kinds)
 
     def test_close_waits_for_a_block_under_way_and_the_next_use_opens_it_again(self):
