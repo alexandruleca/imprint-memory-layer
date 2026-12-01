@@ -268,6 +268,9 @@ class NotLandedTests(BoardCase):
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]['task'], self.task)
         self.assertIn('not landed', found[0]['facts'])
+        # The strip groups alike symptoms by these: the reason's label and its action.
+        self.assertEqual(found[0]['cause'], 'waiting for your merge')
+        self.assertEqual(found[0]['action'], landing.ACTIONS[landing.WAITING_MERGE])
 
     def test_landing_clears_the_not_landed_symptom(self):
         self._mark_done()

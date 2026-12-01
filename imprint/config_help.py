@@ -478,6 +478,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with imprint tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",
         "example": "codex: to have Codex work every unassigned Task, and the other clients review it.",
     },
+    "dispatch.ci_wait_minutes": {
+        "help": "Minutes Land waits for an unknown GitHub base CI result before it may push. The wait survives a restart. A known failure always holds that base until its current commit passes CI. The default is 60 minutes.",
+        "example": "90: give CI 90 minutes to report a result before Land may proceed on an unknown verdict.",
+    },
     "dispatch.deploy_branches": {
         "help": "Land pushes to the remote’s default branch (usually main) only if it is listed here. The list is empty by default. A device migrated from Shepherd alone lands only approved pull requests into non-default branches, regardless of this list.",
         "example": "main: when Tasks are worked from main and a passed review should reach it by itself.",
