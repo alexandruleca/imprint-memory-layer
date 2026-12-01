@@ -158,13 +158,17 @@ def _task_rows(workspace: str) -> list[dict]:
             found.append(_row('stale', _versioned('stale', state, claimed), state['id'], state['title'],
                               'Stale, and its last commit is on another device: push it, or take it over there.',
                               state['updated_at'], workspace, state.get('project')))
-    found += _blocker_rows(workspace, open_states, {s['id']: s for s in states})
+    # One memo for Blockers and Waiting-to-land: each project folder (and its
+    # branch listing) is resolved once per Needs-you read, never twice.
+    git_memo: dict = {}
+    found += _blocker_rows(workspace, open_states, {s['id']: s for s in states}, memo=git_memo)
     # Review-status merge refusals only; Done Tasks wait under Waiting to land (ADR 0288).
     found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
     from . import landing
-    found += landing.rows(workspace)
+    found += landing.rows(workspace, memo=git_memo)
     # Work paused while reviewed Tasks wait to land (ADR 0289): one row per gated
     # project, linking the person to Waiting to land; gone once the count drops.
+    # paused → unlanded_counts → refresh hits the cache landing.rows just filled.
     if 'work' in store.roles(workspace):
         for pause in landing.paused(workspace):
             since = pause.get('since') or 0.0
@@ -183,12 +187,13 @@ def _task_rows(workspace: str) -> list[dict]:
     return found
 
 
-def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict]) -> list[dict]:
+def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict],
+                  *, memo: dict | None = None) -> list[dict]:
     """Done Blockers whose work has not reached their Task's base (ADR
     0254). git runs on the device's projects: once per folder, base and
     commit for the whole list, never over the network, and not for a row
     the person dismissed, which stays hidden until its reason starts again
-    (ADR 0265)."""
+    (ADR 0265). ``memo`` is shared with Waiting-to-land in the same read."""
     from .dispatch import guards
     candidates = []
     for state in open_states:
@@ -199,11 +204,11 @@ def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict
             candidates.append((state, commits, {blocker: _versioned(f'blocker:{blocker}', state) for blocker in commits}))
     keys = [f'{DISMISSED}{key}' for _, _, keyed in candidates for key in keyed.values()]
     shown = set(tasks.unseen('user', keys, workspace=workspace)) if keys else set()
-    memo: dict = {}
+    shared = {} if memo is None else memo
     found = []
     for state, commits, keyed in candidates:
         asked = {blocker: commit for blocker, commit in commits.items() if f'{DISMISSED}{keyed[blocker]}' in shown}
-        for blocker in guards.unlanded_blockers(state, workspace, memo=memo, commits=asked):
+        for blocker in guards.unlanded_blockers(state, workspace, memo=shared, commits=asked):
             found.append(_row('blocker', keyed[blocker], state['id'], state['title'],
                               f"Waiting for {blocker}'s work to reach this Task's base.",
                               state['updated_at'], workspace, state.get('project')))
