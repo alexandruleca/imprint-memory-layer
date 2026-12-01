@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import config, tasks
+from imprint import agent_activity, config, tasks
 
 
 class TasksToolTests(unittest.TestCase):
@@ -29,6 +29,10 @@ class TasksToolTests(unittest.TestCase):
                                                      'project': '/home/u/code/imprint'})):
             patcher.start()
             self.addCleanup(patcher.stop)
+        # Checkpoint's folder resolve can open agent_activity's process-wide connection on
+        # this temp data dir; close it before TemporaryDirectory removes the file (Windows).
+        agent_activity.close()
+        self.addCleanup(agent_activity.close)
         # Run from a Dispatched session, the tests' agents are not one: its Tasks would start in Backlog (ADR 0259).
         os.environ.pop('IMPRINT_DISPATCH_RUN', None)  # patch.dict puts it back
 
@@ -545,6 +549,8 @@ class QuestionToolTests(unittest.TestCase):
     call = TasksToolTests.call
 
     def test_an_agent_asks_a_question_and_the_task_shows_its_options(self):
+        from imprint.dispatch import store
+        store.set_roles('default', {'work'})  # this device would assume it (ADR 0256)
         made = tasks.create('Pick a format', project='imprint', status='ready', acceptance=['Picked'],
                             workspace='default')['id']
         _, [(failed, asked), (_, got)] = self.call(
@@ -556,6 +562,23 @@ class QuestionToolTests(unittest.TestCase):
         self.assertIn('If nobody answers within 12 hours, Imprint assumes your recommendation', asked)
         for text in ('Question for the person (decision', 'Which format?', '1. CSV', '2. JSON (recommended)'):
             self.assertIn(text, got)
+
+    def test_a_decision_promises_no_deadline_where_no_device_has_work_on(self):
+        # Only a Dispatcher with the Work role assumes a recommendation (ADR 0256); a
+        # paired device that announces Work counts, one that only reviews does not.
+        tasks.announce_dispatching('device-b', 'Bedrock', True, workspace='default', roles=['review'])
+        asked = []
+        for title in ('Pick a format', 'Pick a name'):
+            made = tasks.create(title, project='imprint', status='ready', acceptance=['Picked'], workspace='default')['id']
+            _, [(failed, said)] = self.call(
+                ('task_edit', {'action': 'block', 'task': made, 'text': 'Which?', 'options': ['CSV', 'JSON'],
+                               'recommendation': 'JSON', 'category': 'decision'}))
+            self.assertFalse(failed, said)
+            asked.append(said)
+            tasks.announce_dispatching('device-b', 'Bedrock', True, workspace='default', roles=['work'])
+        self.assertIn("It waits for the person's answer: no device's Dispatcher has Work on", asked[0])
+        self.assertNotIn('If nobody answers within', asked[0])
+        self.assertIn('If nobody answers within 12 hours, Imprint assumes your recommendation', asked[1])
 
     def test_a_question_that_must_wait_says_so_and_a_bad_one_is_refused(self):
         made = tasks.create('Grant access', project='imprint', workspace='default')['id']

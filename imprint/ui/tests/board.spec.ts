@@ -613,12 +613,14 @@ test('the drawer hands a Task waiting for the person back to agents (ADR 0266)',
   await expect(drawer.getByRole('button', { name: 'Ready for pickup' })).toHaveCount(0);
 });
 
-test('the Dispatcher strip offers the Shepherd role and Keep to this device, off by default (ADRs 0270-0272)', async ({ page }) => {
+test('the Dispatcher strip can switch Land on and pin its landing client independently', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
   const changes: unknown[] = [];
   const dispatch = { workspace: 'default', on: false, server: true, autonomy: 'ready', running: [], recent: [], roles: [] as string[],
-    refine: false, held: null, next: [], clients: [], devices: [], keep: false };
+    refine: false, held: null, next: [], devices: [], keep: false, role_clients: {},
+    clients: [{ client: 'cursor', label: 'Cursor CLI', available: true, allowed: true,
+      version: '1.0', reason: null, default: false, where: null }] };
   await page.route('**/api/tasks/dispatch**', route => {
     if (route.request().method() === 'PUT') {
       const body = JSON.parse(route.request().postData() ?? '{}');
@@ -626,22 +628,38 @@ test('the Dispatcher strip offers the Shepherd role and Keep to this device, off
       dispatch.roles = body.roles ?? dispatch.roles;
       dispatch.on = dispatch.roles.length > 0;
       dispatch.keep = body.keep ?? dispatch.keep;
+      dispatch.role_clients = { ...dispatch.role_clients, ...body.role_clients };
     }
     return route.fulfill({ json: dispatch });
   });
   await page.goto('/agents/#board');
-  const shepherd = page.getByRole('checkbox', { name: 'Shepherd' });
-  await expect(shepherd).not.toBeChecked();
-  await shepherd.click();
+  // Each checkbox is named once, by its visible label: an aria-label of its own made it "Land Land".
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  await expect(strip.getByRole('checkbox')).toHaveCount(5);
+  for (const name of ['Review', 'Work', 'Refine Backlog', 'Land', 'Keep to this device']) {
+    const box = strip.getByRole('checkbox', { name, exact: true });
+    await expect(box).toHaveAccessibleName(name);
+    await expect(box).not.toBeChecked();
+  }
+  const land = page.getByRole('checkbox', { name: 'Land', exact: true });
+  await land.click();
   await expect.poll(() => changes.length).toBe(1);
-  expect(changes[0]).toMatchObject({ roles: ['shepherd'] });
+  expect(changes[0]).toMatchObject({ roles: ['land'] });
+  await expect(land).toBeChecked();
   // Keep to this device (ADR 0272): its own switch beside the roles.
-  const keep = page.getByRole('checkbox', { name: 'Keep to this device' });
-  await expect(keep).not.toBeChecked();
+  const keep = page.getByRole('checkbox', { name: 'Keep to this device', exact: true });
   await keep.click();
   await expect.poll(() => changes.length).toBe(2);
   expect(changes[1]).toEqual({ keep: true });
   await expect(keep).toBeChecked();
+  const landClient = page.getByRole('combobox', { name: 'Client for Land' });
+  await expect(landClient).toHaveText('Any (Rotation)');
+  await landClient.click();
+  await page.getByRole('option', { name: 'Cursor CLI' }).click();
+  await expect.poll(() => changes.length).toBe(3);
+  expect(changes[2]).toEqual({ role_clients: { land: 'cursor' } });
+  await expect(landClient).toHaveText('Cursor CLI');
+  await expect(land).toBeChecked();
 });
 
 test('the Features tab is in the simple dashboard too and fits a phone', async ({ page }) => {

@@ -13,9 +13,13 @@ on:
 permissions:
   contents: read
 
+# A started CI run on dev or main finishes (ADR 0294). GitHub still keeps
+# one running and one pending run per group; a newer push replaces the
+# pending one, so the queue never grows and a waiting SHA may never run.
+# A pull request's newer push still cancels its older run.
 concurrency:
   group: ci-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
 
 jobs:
   dashboard:
@@ -39,7 +43,8 @@ jobs:
   native:
     needs: dashboard
     # arm64 runs under qemu-user emulation, several times slower (ADR 0112).
-    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04-arm' && 90 || 60 }}
+    # The suite grew past 60 minutes on Windows and 90 under qemu: these catch hangs, not slow runs.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04-arm' && 150 || 90 }}
     strategy:
       fail-fast: false
       matrix:

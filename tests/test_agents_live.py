@@ -1007,6 +1007,109 @@ class HookTests(unittest.TestCase):
         self.assertEqual(aa.transcripts(['n1']), [])
 
 
+def remote_agent(id_, state='working', **over):
+    """An agent as a linked device's Live report carries it."""
+    return {'id': id_, 'board_session': f'conversation:{id_}', 'name': 'anvil', 'client': 'codex', 'client_version': '0.9',
+            'model': 'gpt-6.2-sol', 'directory': '/home/hunter/code/shop', 'project': 'shop', 'workspace': 'default', 'pid': 7,
+            'started_at': 1000.0, 'last_seen': 2000.0, 'state': state,
+            'activity': {'kind': 'testing', 'label': 'Testing', 'detail': 'pytest -q', 'since': 1900.0, 'long': False},
+            'question': None, 'since': None, 'task': None, 'dispatched': None, 'actions': [], 'tokens': None, 'transcript': True,
+            'last_call_at': None, 'messages': [], 'prompts': [], **over}
+
+
+class DevicesTests(unittest.TestCase):
+    """Linked devices' agents on Live (ADR 0251, T-gcx0k): what /api/agents/live
+    adds to this device's report from the live link's state."""
+
+    NOW = 5000.0
+
+    @staticmethod
+    def local(others=()):
+        return {'now': DevicesTests.NOW, 'device': 'device-a', 'agents': [], 'others': list(others), 'prompts': [],
+                'counts': {'needs_answer': 0, 'waiting': 0, 'working': 0, 'idle': 0, 'others': len(others)}, 'today': []}
+
+    @staticmethod
+    def holder(device, task, name='anvil'):
+        return {'name': name, 'client': 'codex', 'device': device, 'task': task, 'title': 'Upload retries', 'project': 'shop',
+                'status': 'in_progress', 'next': None, 'progress_at': None, 'stalling': False}
+
+    @staticmethod
+    def peer(fingerprint, name, agents=None, online=True, at=NOW - 2, **over):
+        report = None if agents is None else {'now': at, 'device': fingerprint, 'agents': agents, 'counts': {}}
+        return {'fingerprint': fingerprint, 'name': name, 'online': online, 'since': 100.0, 'seen_at': DevicesTests.NOW - 1,
+                'report': report, 'report_at': None if agents is None else at, 'watched': False, 'version': 1, 'error': '',
+                **over}
+
+    def test_an_online_devices_agents_keep_lives_shape_and_take_their_holders_out_of_others(self):
+        task = {'id': 'T-cccc3', 'title': 'Upload retries', 'status': 'in_progress', 'role': 'working', 'stalling': False,
+                'next': 'Retry on 503', 'checkpoint_at': None}
+        agents = [remote_agent('b1', task=task), remote_agent('b2', 'waiting')]
+        report = self.local([self.holder('bbbbbbbb', 'T-cccc3'), self.holder('bbbbbbbb', 'T-hidden', 'quill'),
+                             self.holder('cccccccc', 'T-dddd4', 'tinker')])
+        out = agents_live.with_devices(report, [self.peer('bbbbbbbb', 'bedrock', agents)], now=self.NOW)
+        [device] = out['devices']
+        self.assertEqual({k: device[k] for k in ('fingerprint', 'name', 'online', 'seen_at', 'report_at', 'truncated', 'error')},
+                         {'fingerprint': 'bbbbbbbb', 'name': 'bedrock', 'online': True, 'seen_at': self.NOW - 1,
+                          'report_at': self.NOW - 2, 'truncated': 0, 'error': None})
+        self.assertEqual(device['agents'], agents)  # Live's own shape, unchanged
+        self.assertEqual(device['counts'], {'needs_answer': 0, 'waiting': 1, 'working': 1, 'idle': 0})
+        # The holder shown as an agent leaves the Board-derived line; one in a workspace the link does not
+        # share, and another device's, stay. "On other devices" counts both.
+        self.assertEqual([o['task'] for o in out['others']], ['T-hidden', 'T-dddd4'])
+        self.assertEqual(out['counts']['others'], 4)
+        self.assertEqual(out['agents'], [])  # this device's own agents are untouched
+
+    def test_an_offline_unreported_or_stale_device_shows_no_agents_and_keeps_its_holders(self):
+        holders = [self.holder('bbbbbbbb', 'T-b'), self.holder('cccccccc', 'T-c'), self.holder('dddddddd', 'T-d')]
+        task = {'id': 'T-b', 'title': 'x', 'status': 'in_progress', 'role': 'working', 'stalling': False, 'next': None,
+                'checkpoint_at': None}
+        peers = [self.peer('bbbbbbbb', 'bedrock', [remote_agent('b1', task=task)], online=False, error='The link closed'),
+                 self.peer('cccccccc', 'anvil-box'),  # online, its first report not here yet
+                 self.peer('dddddddd', 'Attic', [remote_agent('d1', task={**task, 'id': 'T-d'})], at=self.NOW - 60)]
+        out = agents_live.with_devices(self.local(holders), peers, now=self.NOW)
+        self.assertEqual([(d['name'], d['online'], d['agents'], d['report_at']) for d in out['devices']],
+                         [('anvil-box', True, [], None), ('Attic', True, [], None), ('bedrock', False, [], None)])
+        self.assertEqual(out['devices'][2]['error'], 'The link closed')
+        self.assertEqual([o['task'] for o in out['others']], ['T-b', 'T-c', 'T-d'])
+        self.assertEqual(out['counts']['others'], 3)
+        # No linked device at all: Live as before, with an empty list.
+        alone = agents_live.with_devices(self.local(holders), [], now=self.NOW)
+        self.assertEqual((alone['devices'], len(alone['others']), alone['counts']['others']), ([], 3, 3))
+
+    def test_what_another_release_sends_malformed_is_left_out_or_emptied(self):
+        agents = [
+            'not an agent', {'id': ''}, remote_agent('x1', state='sleeping'), remote_agent('x2', activity={'label': 'No since'}),
+            remote_agent('ok', name={'a': 1}, client=None, project=7, started_at='then',
+                         task={'id': 'T-1', 'title': 'Remote Task', 'role': ['working']},
+                         activity={'kind': 3, 'label': ['x'], 'since': 1500.0, 'options': ['Yes', 2], 'question': {'q': 1}},
+                         actions=[{'label': 'Editing', 'at': 'now'}, 'nope'], tokens={'context': 'lots'},
+                         messages=[{'id': 'm1', 'text': 'hi', 'sent_at': 1.0}, {'id': 'm2', 'text': {'t': 1}, 'sent_at': 2.0}],
+                         dispatched='run9', future_field={'kept': True}),
+        ]
+        [device] = agents_live.with_devices(self.local(), [self.peer('bbbbbbbb', 'bedrock', agents)],
+                                            now=self.NOW)['devices']
+        [agent] = device['agents']
+        self.assertEqual((agent['id'], agent['name'], agent['client'], agent['project'], agent['started_at']),
+                         ('ok', None, 'unknown', '', 1500.0))
+        self.assertEqual(agent['activity'], {'kind': 'other', 'label': 'Working', 'detail': '', 'since': 1500.0, 'long': False,
+                                             'options': ['Yes'], 'question': None})
+        self.assertEqual((agent['task'], agent['tokens'], agent['dispatched']), (None, None, None))
+        self.assertEqual(agent['actions'], [{'label': 'Editing', 'kind': 'other', 'detail': '', 'at': None, 'running': False}])
+        self.assertEqual([m['id'] for m in agent['messages']], ['m1'])
+        self.assertEqual(agent['future_field'], {'kept': True})  # what a newer release adds passes through
+        # A rate limit is the other device's account: never counted in this device's summary.
+        tokens = {'context': 1, 'window': 'big', 'new_input': 1, 'cached_input': 1, 'output': 1, 'thinking': 0, 'cache_share': None,
+                  'partial': False, 'rate_limit': {'used_percent': 90, 'window_minutes': 300, 'resets_at': None}}
+        [device] = agents_live.with_devices(self.local(), [self.peer('bbbbbbbb', 'bedrock', [remote_agent('t', tokens=tokens)])],
+                                            now=self.NOW)['devices']
+        self.assertEqual(device['agents'][0]['tokens'], {**tokens, 'window': None, 'rate_limit': None})
+        self.assertEqual(device['truncated'], 0)
+        [device] = agents_live.with_devices(
+            self.local(), [self.peer('bbbbbbbb', 'bedrock', [], report={'agents': [], 'truncated': 12}, report_at=self.NOW)],
+            now=self.NOW)['devices']
+        self.assertEqual(device['truncated'], 12)
+
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -100,6 +100,12 @@ DISPATCH_LIMITS = {
     'dispatch.review_rounds': (1, 20),
     'dispatch.decision_wait_hours': (0, 720),
     'dispatch.unlanded_limit': (0, 100),
+    # Mend symptom thresholds (ADR 0299); 0 turns that check off.
+    'dispatch.mend.pass_over_minutes': (0, 24 * 60),
+    'dispatch.mend.failures_in_a_row': (0, 100),
+    'dispatch.mend.not_landed_hours': (0, 720),
+    'dispatch.mend.deploy_conflicts': (0, 20),
+    'dispatch.mend.deploy_conflict_hours': (0, 720),
 }
 
 
@@ -129,6 +135,34 @@ def dispatch_decision_wait_hours(raw: Any) -> int:
 
 def dispatch_unlanded_limit(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.unlanded_limit'])
+
+
+def dispatch_mend_pass_over_minutes(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.pass_over_minutes'])
+
+
+def dispatch_mend_failures_in_a_row(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.failures_in_a_row'])
+
+
+def dispatch_mend_not_landed_hours(raw: Any) -> float:
+    value = float(raw)
+    low, high = DISPATCH_LIMITS['dispatch.mend.not_landed_hours']
+    if value < low or value > high:
+        raise ValueError(f'must be between {low} and {high}')
+    return value
+
+
+def dispatch_mend_deploy_conflicts(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.deploy_conflicts'])
+
+
+def dispatch_mend_deploy_conflict_hours(raw: Any) -> float:
+    value = float(raw)
+    low, high = DISPATCH_LIMITS['dispatch.mend.deploy_conflict_hours']
+    if value < low or value > high:
+        raise ValueError(f'must be between {low} and {high}')
+    return value
 
 
 def hosted_max(raw: Any) -> int:
@@ -485,7 +519,27 @@ SETTINGS: list[Setting] = [
     Setting("dispatch.excluded_clients",    "IMPRINT_DISPATCH_EXCLUDED_CLIENTS",    "", str,
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,
-            "Comma-separated branches deploy may push to though they are the remote's default (ADR 0239)"),
+            "Comma-separated branches Land may push to though they are the remote's default (ADR 0239)"),
+    # Mend symptoms (ADR 0299): computed and shown whether or not the Mend role is on.
+    Setting("dispatch.mend.pass_over_minutes", "IMPRINT_DISPATCH_MEND_PASS_OVER_MINUTES", 30,
+            dispatch_mend_pass_over_minutes,
+            "Minutes the same pass-over reason for one Task must last before it is a symptom; 0 off"),
+    Setting("dispatch.mend.failures_in_a_row", "IMPRINT_DISPATCH_MEND_FAILURES_IN_A_ROW", 2,
+            dispatch_mend_failures_in_a_row,
+            "Failed Dispatched sessions in a row on this device that make a symptom; 0 off"),
+    Setting("dispatch.mend.switch_off", "IMPRINT_DISPATCH_MEND_SWITCH_OFF", True, bool,
+            "Whether a failure-limit switch-off is shown as a symptom"),
+    Setting("dispatch.mend.not_landed_hours", "IMPRINT_DISPATCH_MEND_NOT_LANDED_HOURS", 2.0,
+            dispatch_mend_not_landed_hours,
+            "Hours a Done Task may wait to land before it is a symptom; 0 off"),
+    Setting("dispatch.mend.deploy_conflicts", "IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICTS", 2,
+            dispatch_mend_deploy_conflicts,
+            "Landing sessions that began with conflicts on one Task within deploy_conflict_hours that make a symptom; 0 off"),
+    Setting("dispatch.mend.deploy_conflict_hours", "IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICT_HOURS", 24.0,
+            dispatch_mend_deploy_conflict_hours,
+            "Hours over which deploy conflicts are counted for a symptom; 0 off"),
+    Setting("dispatch.mend.ci_failed", "IMPRINT_DISPATCH_MEND_CI_FAILED", True, bool,
+            "Whether a finished failing CI run on a project's base is a symptom when gh is available"),
 
     # ── Hosted agent sessions (ADR 0278) ──────────────────────
     # Sessions the person starts and talks to on the Agents page; the

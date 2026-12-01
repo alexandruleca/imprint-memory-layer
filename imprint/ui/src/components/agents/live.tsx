@@ -2,8 +2,8 @@
 
 import { useId, useState } from "react";
 import {
-  Bot, BookOpen, Brain, Clock, Eye, FlaskConical, Globe, Hammer, Hourglass, KanbanSquare, LayoutGrid, Library, List,
-  MessageCircleQuestion, MessageSquare, MessagesSquare, Moon, MoreHorizontal, PencilLine, RotateCw, Send, Split, Square,
+  Bot, BookOpen, Brain, Check, Clock, Eye, FlaskConical, Globe, Hammer, Hourglass, KanbanSquare, LayoutGrid, Library, List,
+  MessageCircleQuestion, MessageSquare, MessagesSquare, Monitor, Moon, MoreHorizontal, PencilLine, RotateCw, Send, Split, Square,
   Terminal, type LucideIcon,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -21,8 +21,11 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Hint } from "@/components/hint";
 import { useNow } from "@/components/timestamp";
-import { getLive, sendAgentMessage, stopDispatched, type AgentMessage, type LiveAgent, type LiveReport, type LiveTokens } from "@/lib/api";
+import {
+  getLive, sendAgentMessage, stopDispatched, type AgentMessage, type LiveAgent, type LiveDevice, type LiveReport, type LiveTokens,
+} from "@/lib/api";
 import { useUiMode } from "@/lib/ui-mode";
 import { useStoredString } from "@/lib/use-stored";
 import { useCached } from "@/lib/use-cached";
@@ -55,6 +58,11 @@ const ROLE_LABELS: Record<NonNullable<LiveAgent["task"]>["role"], string> = {
 const ACTIONS_SHOWN = 3;
 /** What the summary's chips narrow Live to. */
 type LiveFilter = LiveAgent["state"] | "others";
+/** The linked device a remote agent runs on; none for this device's own (ADR 0251). */
+type Remote = { fingerprint: string; name: string };
+/** Which conversation panel is open: this device's agent, or a linked device's, with the card it was opened from so
+ * the panel keeps a remote agent as last seen while its device is offline (ADR 0251). */
+type Talking = { id: string; remote?: Remote; seen: LiveAgent };
 type LiveLayout = "cards" | "list";
 const LAYOUT_KEY = "imprint.live.layout";
 
@@ -127,14 +135,27 @@ function openHistory(id: string) {
   window.dispatchEvent(new Event("imprint:agents-session"));
 }
 
+/** A linked device's agent whose conversation is open: as its device last reported it, so the panel follows its name
+ * and state. A device that reported in full without it means the agent ended, and the panel closes as a local one's
+ * does; offline, not heard from yet, unlinked or with agents left out of its report, the panel keeps the agent as last
+ * seen with what it loaded, and says the device is offline (ADR 0251). */
+function remoteOpen(talking: Talking, devices: LiveDevice[]): LiveAgent | undefined {
+  const device = devices.find((d) => d.fingerprint === talking.remote!.fingerprint);
+  const reported = device?.online && device.report_at !== null ? device : null;
+  const found = reported?.agents.find((a) => a.id === talking.id);
+  if (found) return found;
+  return reported && !reported.truncated ? undefined : talking.seen;
+}
+
 /** Live: who is working on what on this device right now, from local
  * records and the agents' own transcripts, without any model (ADR 0233). */
 export function LiveView() {
   const { simple } = useUiMode();
   const now = useNow(1000);
   const live = useCached<LiveReport>("agents-live", getLive, { refreshInterval: POLL_MS, persist: false });
-  // The session whose conversation is open in the side panel (ADR 0244).
-  const [talking, setTalking] = useState<string | null>(null);
+  // The session whose conversation is open in the side panel (ADR 0244); a remote
+  // one carries its device so the panel asks over the live link (ADR 0251).
+  const [talking, setTalking] = useState<Talking | null>(null);
   const [filter, setFilter] = useState<LiveFilter | null>(null);
   const [layout, setLayout] = useLayout();
   if (!live.data) {
@@ -155,18 +176,31 @@ export function LiveView() {
   // A partial answer (an older server, a proxy) shows as nothing running rather than failing the page.
   const data: LiveReport = { ...live.data, agents: live.data.agents ?? [], others: live.data.others ?? [], today: live.data.today ?? [],
     counts: { working: 0, waiting: 0, idle: 0, others: 0, ...(live.data.counts as Partial<LiveReport["counts"]> | undefined) } };
+  // Linked devices (ADR 0251): one online with a report shows its agents as this device's are shown; one offline or
+  // not heard from yet keeps its Board holders in `others`, which the server leaves there.
+  const devices = live.data.devices ?? [];
+  const reporting = devices.filter((d) => d.online && d.report_at !== null);
+  const remoteAgents = reporting.flatMap((d) => d.agents);
+  const everyone = [...data.agents, ...remoteAgents];
+  const counts: Record<LiveFilter, number> = {
+    needs_answer: 0, waiting: 0, working: 0, idle: 0, others: remoteAgents.length + data.others.length,
+  };
+  for (const agent of everyone) counts[agent.state] += 1;
   // A chip's filter whose count went to nothing lets go, so the page never shows an empty filter it cannot explain.
-  const counted = (key: LiveFilter) => key === "others" ? data.others.length : data.agents.filter((a) => a.state === key).length;
-  const shownFilter = filter && counted(filter) > 0 ? filter : null;
-  const agentsShown = shownFilter === "others" ? [] : shownFilter ? data.agents.filter((a) => a.state === shownFilter) : data.agents;
-  const projects = [...new Set(agentsShown.map((a) => a.project || ""))];
-  const open = talking ? data.agents.find((a) => a.id === talking) ?? null : null;
+  const shownFilter = filter && counts[filter] > 0 ? filter : null;
+  const pick = (agents: LiveAgent[], elsewhere: boolean) => shownFilter === "others" ? (elsewhere ? agents : [])
+    : shownFilter ? agents.filter((a) => a.state === shownFilter) : agents;
+  const agentsShown = pick(data.agents, false);
+  const open = talking ? (talking.remote ? remoteOpen(talking, devices) : data.agents.find((a) => a.id === talking.id)) ?? null : null;
+  const groups = { now, simple, layout, onChanged: () => void live.refresh(),
+    onConversation: (agent: LiveAgent, remote?: Remote) => setTalking({ id: agent.id, remote, seen: agent }) };
   return (
     <div className="space-y-5 px-4 pb-10 sm:px-8">
-      <Summary data={data} simple={simple} filter={shownFilter} onFilter={setFilter} layout={layout} onLayout={setLayout} />
-      {/* Cursor sessions Imprint hosts: started, talked to and stopped here (ADR 0278); the simple dashboard's come with T-pnh71. */}
-      {!simple && <HostedSessions now={now} />}
-      {data.agents.length === 0 ? (
+      <Summary data={data} counts={counts} shown={everyone} simple={simple} filter={shownFilter} onFilter={setFilter} layout={layout}
+        onLayout={setLayout} />
+      {/* Cursor sessions Imprint hosts: started, talked to and stopped here (ADR 0278), in the simple dashboard's Tasks too (ADR 0297). */}
+      <HostedSessions now={now} />
+      {data.agents.length === 0 ? shownFilter !== "others" && (
         <Empty className="border border-border bg-card">
           <EmptyHeader>
             <EmptyMedia variant="icon"><Bot aria-hidden /></EmptyMedia>
@@ -177,63 +211,118 @@ export function LiveView() {
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
-      ) : projects.map((project) => {
-        const agents = agentsShown.filter((a) => (a.project || "") === project)
-          .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.activity.since - a.activity.since);
-        // Agents idle for over 30 minutes (a client left open) fold away, so those at work come first.
-        const quiet = agents.filter((a) => quietFor(a, now));
-        const active = agents.filter((a) => !quietFor(a, now));
-        const card = (agent: LiveAgent) => layout === "list"
-          ? <AgentRow key={agent.id} agent={agent} now={now} onChanged={() => void live.refresh()} onConversation={() => setTalking(agent.id)} />
-          : <AgentCard key={agent.id} agent={agent} now={now} simple={simple} onChanged={() => void live.refresh()}
-            onConversation={() => setTalking(agent.id)} />;
-        const listClass = layout === "list"
-          ? "divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
-          : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
-        return (
-          <section key={project || "none"} aria-label={`${project || "No project"}, ${agents.length} ${agents.length === 1 ? "agent" : "agents"}`} className="space-y-2">
-            <h2 className="flex items-baseline gap-2 text-sm font-semibold">
-              {project || "No project"}
-              <span className="text-xs font-normal text-muted-foreground tabular-nums">{agents.length}</span>
-            </h2>
-            {active.length > 0 && <ul className={listClass}>{active.map(card)}</ul>}
-            {quiet.length > 0 && (
-              <Collapsible>
-                <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" />}>
-                  <Moon aria-hidden /> {quiet.length} idle for over 30 minutes
-                </CollapsibleTrigger>
-                <CollapsibleContent><ul className={cn("mt-2", listClass)}>{quiet.map(card)}</ul></CollapsibleContent>
-              </Collapsible>
-            )}
-          </section>
-        );
+      ) : <AgentGroups agents={agentsShown} {...groups} />}
+      {reporting.map((device) => {
+        const agents = pick(device.agents, true);
+        return (!shownFilter || agents.length > 0) && <DeviceAgents key={device.fingerprint} device={device} agents={agents} {...groups} />;
       })}
-      {data.others.length > 0 && (!shownFilter || shownFilter === "others") && <Others data={data} now={now} />}
+      {(data.others.length > 0 || devices.some((d) => !d.online)) && (!shownFilter || shownFilter === "others") && (
+        <Others data={data} devices={devices} now={now} />
+      )}
       <Sheet open={!!open} onOpenChange={(o) => { if (!o) setTalking(null); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
-          {open && (open.hosted || open.client === "cursor-hosted"
+          {open && ((open.hosted || open.client === "cursor-hosted") && !talking?.remote
             ? <HostedPanel key={open.id} id={open.id} now={now} onChanged={() => void live.refresh()} />
-            : <ConversationPanel key={open.id} agent={open} now={now} />)}
+            : <ConversationPanel key={`${talking?.remote?.fingerprint ?? "local"}:${open.id}`}
+              agent={open} now={now} remote={talking?.remote} />)}
         </SheetContent>
       </Sheet>
       <p className="text-xs text-muted-foreground">
-        Read from each agent&apos;s own transcript while this page is open; nothing is sent anywhere, and no model is asked. Commands and
-        files are shortened and redacted.
+        {devices.length > 0 ? (
+          <>
+            Read from each agent&apos;s own transcript on its own device while this page is open; linked devices send what they share over
+            their end-to-end encrypted link, and no model is asked.
+          </>
+        ) : <>Read from each agent&apos;s own transcript while this page is open; nothing is sent anywhere, and no model is asked.</>}
+        {" "}Commands and files are shortened and redacted.
       </p>
     </div>
   );
 }
 
-function Summary({ data, simple, filter, onFilter, layout, onLayout }: {
-  data: LiveReport; simple: boolean; filter: LiveFilter | null; onFilter: (next: LiveFilter | null) => void;
-  layout: LiveLayout; onLayout: (next: LiveLayout) => void;
+type GroupProps = {
+  now: Date; simple: boolean; layout: LiveLayout; onChanged: () => void;
+  onConversation: (agent: LiveAgent, remote?: Remote) => void;
+};
+
+function agentCount(n: number): string {
+  return `${n} ${n === 1 ? "agent" : "agents"}`;
+}
+
+/** Agents grouped by project, those that need your answer first; those idle for over 30 minutes fold away. */
+function AgentGroups({ agents, remote, now, simple, layout, onChanged, onConversation }: GroupProps & { agents: LiveAgent[]; remote?: Remote }) {
+  const projects = [...new Set(agents.map((a) => a.project || ""))];
+  const Heading = remote ? "h3" : "h2";
+  return projects.map((project) => {
+    const mine = agents.filter((a) => (a.project || "") === project)
+      .sort((a, b) => STATE_ORDER[a.state] - STATE_ORDER[b.state] || b.activity.since - a.activity.since);
+    // Agents idle for over 30 minutes (a client left open) fold away, so those at work come first.
+    const quiet = mine.filter((a) => quietFor(a, now));
+    const active = mine.filter((a) => !quietFor(a, now));
+    const card = (agent: LiveAgent) => layout === "list"
+      ? <AgentRow key={agent.id} agent={agent} now={now} remote={remote} onChanged={onChanged}
+        onConversation={() => onConversation(agent, remote)} />
+      : <AgentCard key={agent.id} agent={agent} now={now} simple={simple} remote={remote} onChanged={onChanged}
+        onConversation={() => onConversation(agent, remote)} />;
+    const listClass = layout === "list"
+      ? "divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
+      : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
+    const name = project || "No project";
+    return (
+      <section key={project || "none"} aria-label={`${name}${remote ? ` on ${remote.name}` : ""}, ${agentCount(mine.length)}`} className="space-y-2">
+        <Heading className={cn("flex items-baseline gap-2 font-semibold", remote ? "text-xs text-muted-foreground" : "text-sm")}>
+          {name}
+          <span className="text-xs font-normal text-muted-foreground tabular-nums">{mine.length}</span>
+        </Heading>
+        {active.length > 0 && <ul className={listClass}>{active.map(card)}</ul>}
+        {quiet.length > 0 && (
+          <Collapsible>
+            <CollapsibleTrigger render={<Button variant="ghost" size="sm" className="-ml-2 text-muted-foreground" />}>
+              <Moon aria-hidden /> {quiet.length} idle for over 30 minutes
+            </CollapsibleTrigger>
+            <CollapsibleContent><ul className={cn("mt-2", listClass)}>{quiet.map(card)}</ul></CollapsibleContent>
+          </Collapsible>
+        )}
+      </section>
+    );
+  });
+}
+
+/** A linked device's agents under its name, with the same cards and rows as this device's, as its last report
+ * carried them (ADR 0251). What needs that device to act waits for it (ADR 0252). */
+function DeviceAgents({ device, agents, ...props }: GroupProps & { device: LiveDevice; agents: LiveAgent[] }) {
+  return (
+    <section aria-label={`On ${device.name}, ${agentCount(agents.length)}`} data-device={device.fingerprint} className="space-y-3">
+      <h2 className="flex items-baseline gap-2 text-sm font-semibold">
+        <Monitor className="size-3.5 shrink-0 self-center text-muted-foreground" aria-hidden />
+        <span className="min-w-0 truncate">On {device.name}</span>
+        <span className="text-xs font-normal text-muted-foreground tabular-nums">{agents.length}</span>
+      </h2>
+      {agents.length === 0
+        ? <p className="text-xs text-muted-foreground">No agents are running on {device.name}.</p>
+        : <AgentGroups agents={agents} remote={{ fingerprint: device.fingerprint, name: device.name }} {...props} />}
+      {device.truncated > 0 && (
+        <p className="text-xs text-muted-foreground">{agentCount(device.truncated)} more did not fit in {device.name}&apos;s report.</p>
+      )}
+    </section>
+  );
+}
+
+/** Classes for an action only the agent's own device takes: dimmed, but its reason still shows on hover and focus. */
+const ELSEWHERE = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
+
+/** The counts, over this device's agents and those of each linked device shown; "on other devices" counts the
+ * linked devices' agents and the Board holders of the rest. Today's tokens and rate limits are this device's. */
+function Summary({ data, counts, shown, simple, filter, onFilter, layout, onLayout }: {
+  data: LiveReport; counts: Record<LiveFilter, number>; shown: LiveAgent[]; simple: boolean; filter: LiveFilter | null;
+  onFilter: (next: LiveFilter | null) => void; layout: LiveLayout; onLayout: (next: LiveLayout) => void;
 }) {
   const chips: { key: LiveFilter; count: number; label: string; tone: string }[] = [
-    { key: "needs_answer", count: data.counts.needs_answer ?? 0, label: "need your answer", tone: "text-rose-700 dark:text-rose-300" },
-    { key: "waiting", count: data.counts.waiting, label: "waiting for you", tone: "text-amber-700 dark:text-amber-300" },
-    { key: "working", count: data.counts.working, label: "working", tone: "text-emerald-700 dark:text-emerald-300" },
-    { key: "idle", count: data.counts.idle, label: "idle", tone: "text-muted-foreground" },
-    { key: "others", count: data.counts.others, label: "on other devices", tone: "text-muted-foreground" },
+    { key: "needs_answer", count: counts.needs_answer, label: "need your answer", tone: "text-rose-700 dark:text-rose-300" },
+    { key: "waiting", count: counts.waiting, label: "waiting for you", tone: "text-amber-700 dark:text-amber-300" },
+    { key: "working", count: counts.working, label: "working", tone: "text-emerald-700 dark:text-emerald-300" },
+    { key: "idle", count: counts.idle, label: "idle", tone: "text-muted-foreground" },
+    { key: "others", count: counts.others, label: "on other devices", tone: "text-muted-foreground" },
   ];
   // Rate limits belong to the account, so they show once per client here, not on every card.
   const limits = rateLimits(data.agents);
@@ -275,7 +364,7 @@ function Summary({ data, simple, filter, onFilter, layout, onLayout }: {
             })}
           </p>
         )}
-        {data.agents.length > 0 && (
+        {shown.length > 0 && (
           <ToggleGroup aria-label="Show agents as" size="sm" spacing={0} variant="outline" value={[layout]}
             onValueChange={(v: string[]) => v[0] && onLayout(v[0] as LiveLayout)}>
             <ToggleGroupItem value="cards" aria-label="Cards" title="Cards"><LayoutGrid aria-hidden /></ToggleGroupItem>
@@ -287,8 +376,8 @@ function Summary({ data, simple, filter, onFilter, layout, onLayout }: {
   );
 }
 
-function AgentCard({ agent, now, simple, onChanged, onConversation }: {
-  agent: LiveAgent; now: Date; simple: boolean; onChanged: () => void; onConversation: () => void;
+function AgentCard({ agent, now, simple, remote, onChanged, onConversation }: {
+  agent: LiveAgent; now: Date; simple: boolean; remote?: Remote; onChanged: () => void; onConversation: () => void;
 }) {
   const seconds = now.getTime() / 1000;
   const Icon = ACTIVITY_ICONS[agent.activity.kind] ?? Bot;
@@ -324,7 +413,7 @@ function AgentCard({ agent, now, simple, onChanged, onConversation }: {
               {agent.state === "idle" ? ` ${lasting(seconds - agent.activity.since)}` : ` · ${lasting(seconds - agent.activity.since)}`}
             </span>
           </p>
-          {agent.state === "needs_answer" ? <NeedsAnswer activity={agent.activity} onAnswered={onChanged} /> : <>
+          {agent.state === "needs_answer" ? <NeedsAnswer activity={agent.activity} remote={remote} onAnswered={onChanged} /> : <>
             {agent.activity.detail && <p className="truncate font-mono text-xs text-muted-foreground" title={agent.activity.detail}>{agent.activity.detail}</p>}
             {agent.activity.long && <p className="text-xs text-amber-800 dark:text-amber-200">No result for a while: it may be waiting for your approval.</p>}
           </>}
@@ -373,30 +462,49 @@ function AgentCard({ agent, now, simple, onChanged, onConversation }: {
         <p className="text-xs text-muted-foreground">Its transcript is not found yet, so only its Imprint calls show.</p>
       )}
 
-      {/* One row: talking to it first, the rest in its menu, Stop apart. */}
-      <div className="mt-auto flex items-center gap-1 border-t border-border pt-2">
-        <Button variant="ghost" size="xs" onClick={() => setMessaging((m) => !m)} aria-expanded={messaging}>
-          <MessageSquare aria-hidden /> Message
-        </Button>
-        <Button variant="ghost" size="xs" onClick={onConversation}><MessagesSquare aria-hidden /> Conversation</Button>
-        <MoreActions agent={agent} />
-        {agent.dispatched && (
-          <Button variant="ghost" size="xs" className="ml-auto text-destructive hover:text-destructive" onClick={() => setStopping(true)}>
-            <Square aria-hidden /> Stop
+      {/* One row: talking to it first, the rest in its menu, Stop apart. Another device's agent: only what this one can do. */}
+      {remote ? (
+        <div className="mt-auto flex items-center gap-1 border-t border-border pt-2">
+          <Hint label={`Runs on ${remote.name}: message it there`}>
+            <Button variant="ghost" size="xs" disabled focusableWhenDisabled className={ELSEWHERE}><MessageSquare aria-hidden /> Message</Button>
+          </Hint>
+          <Button variant="ghost" size="xs" onClick={onConversation}><MessagesSquare aria-hidden /> Conversation</Button>
+          <MoreActions agent={agent} remote={remote} />
+          {agent.dispatched && (
+            <Hint label={`Runs on ${remote.name}: stop it there`}>
+              <Button variant="ghost" size="xs" disabled focusableWhenDisabled className={cn("ml-auto text-destructive", ELSEWHERE)}>
+                <Square aria-hidden /> Stop
+              </Button>
+            </Hint>
+          )}
+        </div>
+      ) : (
+        <div className="mt-auto flex items-center gap-1 border-t border-border pt-2">
+          <Button variant="ghost" size="xs" onClick={() => setMessaging((m) => !m)} aria-expanded={messaging}>
+            <MessageSquare aria-hidden /> Message
           </Button>
-        )}
-      </div>
+          <Button variant="ghost" size="xs" onClick={onConversation}><MessagesSquare aria-hidden /> Conversation</Button>
+          <MoreActions agent={agent} />
+          {agent.dispatched && (
+            <Button variant="ghost" size="xs" className="ml-auto text-destructive hover:text-destructive" onClick={() => setStopping(true)}>
+              <Square aria-hidden /> Stop
+            </Button>
+          )}
+        </div>
+      )}
       {agent.messages && agent.messages.length > 0 && <SentMessages messages={agent.messages} now={now} />}
-      {messaging && (
+      {messaging && !remote && (
         <MessageForm agent={agent} onSent={() => { setMessaging(false); onChanged(); }} onCancel={() => setMessaging(false)} />
       )}
-      {agent.dispatched && <StopDialog agent={agent} name={name} open={stopping} onOpenChange={setStopping} onChanged={onChanged} />}
+      {agent.dispatched && !remote && <StopDialog agent={agent} name={name} open={stopping} onOpenChange={setStopping} onChanged={onChanged} />}
     </li>
   );
 }
 
-/** The rest of an agent's actions: its Task on the Board and its session in History. */
-function MoreActions({ agent }: { agent: LiveAgent }) {
+/** The rest of an agent's actions: its Task on the Board and its session in History. Another device's agent has
+ * its Task, which the Board syncs, but no History here. */
+function MoreActions({ agent, remote }: { agent: LiveAgent; remote?: Remote }) {
+  if (remote && !agent.task) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" aria-label={`More for ${agent.name || clientName(agent.client)}`} />}>
@@ -404,15 +512,15 @@ function MoreActions({ agent }: { agent: LiveAgent }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-44">
         {agent.task && <DropdownMenuItem onClick={() => openTask(agent.task!.id)}><KanbanSquare aria-hidden /> Open Task</DropdownMenuItem>}
-        <DropdownMenuItem onClick={() => openHistory(agent.id)}><Clock aria-hidden /> History</DropdownMenuItem>
+        {!remote && <DropdownMenuItem onClick={() => openHistory(agent.id)}><Clock aria-hidden /> History</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
 /** One agent in a row: for many agents at once. Its question, its message form and its Stop stay with it. */
-function AgentRow({ agent, now, onChanged, onConversation }: {
-  agent: LiveAgent; now: Date; onChanged: () => void; onConversation: () => void;
+function AgentRow({ agent, now, remote, onChanged, onConversation }: {
+  agent: LiveAgent; now: Date; remote?: Remote; onChanged: () => void; onConversation: () => void;
 }) {
   const seconds = now.getTime() / 1000;
   const Icon = ACTIVITY_ICONS[agent.activity.kind] ?? Bot;
@@ -469,30 +577,49 @@ function AgentRow({ agent, now, onChanged, onConversation }: {
           </>
         ) : <span title="Running for"><Clock className="mr-0.5 inline size-3" aria-hidden />{lasting(seconds - agent.started_at)}</span>}
       </div>
-      <div className="flex items-center gap-0.5 md:justify-end">
-        <Button variant="ghost" size="icon-xs" aria-label="Message" title="Message" aria-expanded={messaging} onClick={() => setMessaging((m) => !m)}>
-          <MessageSquare aria-hidden />
-        </Button>
-        <Button variant="ghost" size="icon-xs" aria-label="Conversation" title="Conversation" onClick={onConversation}><MessagesSquare aria-hidden /></Button>
-        <MoreActions agent={agent} />
-        {agent.dispatched && (
-          <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive" aria-label="Stop" title="Stop" onClick={() => setStopping(true)}>
-            <Square aria-hidden />
+      {remote ? (
+        <div className="flex items-center gap-0.5 md:justify-end">
+          <Hint label={`Runs on ${remote.name}: message it there`}>
+            <Button variant="ghost" size="icon-xs" aria-label="Message" disabled focusableWhenDisabled className={ELSEWHERE}><MessageSquare aria-hidden /></Button>
+          </Hint>
+          <Button variant="ghost" size="icon-xs" aria-label="Conversation" title="Conversation" onClick={onConversation}>
+            <MessagesSquare aria-hidden />
           </Button>
-        )}
-      </div>
-      {/* Its client's prompt, answered under the row (ADR 0249). */}
-      {agent.state === "needs_answer" && agent.activity.prompt && (
-        <div className="md:col-span-5">
-          <PromptAnswer key={agent.activity.prompt.id} prompt={agent.activity.prompt} onAnswered={onChanged} />
+          <MoreActions agent={agent} remote={remote} />
+          {agent.dispatched && (
+            <Hint label={`Runs on ${remote.name}: stop it there`}>
+              <Button variant="ghost" size="icon-xs" aria-label="Stop" disabled focusableWhenDisabled className={cn("text-destructive", ELSEWHERE)}>
+                <Square aria-hidden />
+              </Button>
+            </Hint>
+          )}
+        </div>
+      ) : (
+        <div className="flex items-center gap-0.5 md:justify-end">
+          <Button variant="ghost" size="icon-xs" aria-label="Message" title="Message" aria-expanded={messaging} onClick={() => setMessaging((m) => !m)}>
+            <MessageSquare aria-hidden />
+          </Button>
+          <Button variant="ghost" size="icon-xs" aria-label="Conversation" title="Conversation" onClick={onConversation}><MessagesSquare aria-hidden /></Button>
+          <MoreActions agent={agent} />
+          {agent.dispatched && (
+            <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive" aria-label="Stop" title="Stop" onClick={() => setStopping(true)}>
+              <Square aria-hidden />
+            </Button>
+          )}
         </div>
       )}
-      {messaging && (
+      {/* Its client's prompt, answered under the row (ADR 0249); another device's waits for that device. */}
+      {agent.state === "needs_answer" && agent.activity.prompt && (
+        <div className="md:col-span-5">
+          {remote ? <AnswerElsewhere remote={remote} /> : <PromptAnswer key={agent.activity.prompt.id} prompt={agent.activity.prompt} onAnswered={onChanged} />}
+        </div>
+      )}
+      {messaging && !remote && (
         <div className="md:col-span-5">
           <MessageForm agent={agent} onSent={() => { setMessaging(false); onChanged(); }} onCancel={() => setMessaging(false)} />
         </div>
       )}
-      {agent.dispatched && <StopDialog agent={agent} name={name} open={stopping} onOpenChange={setStopping} onChanged={onChanged} />}
+      {agent.dispatched && !remote && <StopDialog agent={agent} name={name} open={stopping} onOpenChange={setStopping} onChanged={onChanged} />}
     </li>
   );
 }
@@ -524,8 +651,21 @@ function StopDialog({ agent, name, open, onOpenChange, onChanged }: {
 }
 
 /** What an agent asks the person, and where to answer (ADR 0246); a prompt
- * its client shows is answered right here (ADR 0249). */
-function NeedsAnswer({ activity, onAnswered }: { activity: LiveAgent["activity"]; onAnswered: () => void }) {
+ * its client shows is answered right here (ADR 0249), on this device's agents. */
+function NeedsAnswer({ activity, remote, onAnswered }: { activity: LiveAgent["activity"]; remote?: Remote; onAnswered: () => void }) {
+  if (remote) {
+    return (
+      <div className="grid gap-1" data-testid="needs-answer">
+        {activity.question && <p className="text-sm break-words whitespace-pre-wrap">{activity.question}</p>}
+        {activity.options && activity.options.length > 0 && (
+          <ul className="flex flex-wrap gap-1" aria-label="Its choices">
+            {activity.options.map((option) => <li key={option}><Badge variant="outline" className="h-5 font-normal">{option}</Badge></li>)}
+          </ul>
+        )}
+        <AnswerElsewhere remote={remote} className="mt-1" />
+      </div>
+    );
+  }
   if (activity.prompt) return <PromptAnswer key={activity.prompt.id} prompt={activity.prompt} onAnswered={onAnswered} className="mt-1" />;
   return (
     <div className="grid gap-1" data-testid="needs-answer">
@@ -537,6 +677,18 @@ function NeedsAnswer({ activity, onAnswered }: { activity: LiveAgent["activity"]
       )}
       {activity.rule !== "question" && activity.hint && <p className="text-xs text-rose-800 dark:text-rose-200">{activity.hint}.</p>}
       {activity.rule === "question" && <p className="text-xs text-muted-foreground">Answer it in its terminal, or send it a message.</p>}
+    </div>
+  );
+}
+
+/** Answering another device's agent waits for that device (ADR 0252): the control is shown, disabled, with why. */
+function AnswerElsewhere({ remote, className }: { remote: Remote; className?: string }) {
+  return (
+    <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
+      <Hint label={`Runs on ${remote.name}: answer it there`}>
+        <Button size="xs" variant="outline" disabled focusableWhenDisabled className={ELSEWHERE}><Check aria-hidden /> Answer</Button>
+      </Hint>
+      <span className="text-xs text-muted-foreground">Answer it on {remote.name}.</span>
     </div>
   );
 }
@@ -611,22 +763,35 @@ function MessageForm({ agent, onSent, onCancel }: { agent: LiveAgent; onSent: ()
   );
 }
 
-function Others({ data, now }: { data: LiveReport; now: Date }) {
+/** Agents on devices whose own report is not here (not linked, offline, not heard from yet, or in a workspace the
+ * link does not share), from the Board; and the linked devices that are offline. */
+function Others({ data, devices, now }: { data: LiveReport; devices: LiveDevice[]; now: Date }) {
+  const names = new Map(devices.map((d) => [d.fingerprint, d.name]));
+  const offline = devices.filter((d) => !d.online);
   return (
     <section aria-label="On other devices" className="space-y-2">
       <h2 className="text-sm font-semibold">On other devices <span className="text-xs font-normal text-muted-foreground">from the Board</span></h2>
-      <ul className="divide-y divide-border rounded-xl border border-border bg-card text-sm">
+      {data.others.length > 0 && <ul className="divide-y divide-border rounded-xl border border-border bg-card text-sm">
         {data.others.map((other) => (
           <li key={`${other.device}-${other.task}`} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-3 py-2">
             <span className="font-medium">{other.name || clientName(other.client)}</span>
-            <span className="text-xs text-muted-foreground">{clientName(other.client)} · {other.device}</span>
+            <span className="text-xs text-muted-foreground">{clientName(other.client)} · {(other.device && names.get(other.device)) || other.device}</span>
             <TaskLink id={other.task} onOpen={openTask} className="text-xs" />
             <span className="min-w-0 flex-1 truncate" title={other.title}>{other.title}</span>
             {other.progress_at && <span className="text-xs text-muted-foreground tabular-nums">{ago(other.progress_at, now)}</span>}
             {other.next && <p className="basis-full truncate text-xs text-muted-foreground">Next: {other.next}</p>}
           </li>
         ))}
-      </ul>
+      </ul>}
+      {offline.length > 0 && (
+        <ul className="grid gap-0.5 text-xs text-muted-foreground" aria-label="Linked devices offline">
+          {offline.map((d) => (
+            <li key={d.fingerprint} title={d.error ?? undefined}>
+              {d.name} is offline{d.seen_at ? ` (last heard ${ago(d.seen_at, now)})` : ""}: its agents show here once it is back.
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
