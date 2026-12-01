@@ -1,6 +1,7 @@
 """Landing status for Done Tasks (ADR 0288)."""
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -142,6 +143,108 @@ class LandingReasons(unittest.TestCase):
         self.assertEqual(landing.shown({'landed': True}), 'landed')
         self.assertEqual(landing.shown({'landed': False, 'reason': landing.NOT_PUSHED}),
                          'not landed: not pushed')
+
+
+class LandingByOwnWork(LandingReasons):
+    """What a device can say of a Done Task's own work, and what it cannot (ADR 0306)."""
+
+    def test_a_task_with_no_commit_has_nothing_to_land_wherever_its_project_lives(self):
+        for branch in (None, 'dev', 'main'):
+            state = self.state(branch=branch)
+            with patch.object(folders, 'resolve', return_value={'ok': False, 'missing': True, 'project': 'shop'}), \
+                    patch.object(tasks, 'handoff', return_value={'branch': branch, 'commit': None}):
+                answer = landing._compute_one(state, 'default', memo={})
+            self.assertTrue(answer['landed'], branch)
+            self.assertFalse(answer['unknown'], branch)
+
+    def test_a_commit_on_the_base_never_takes_the_bases_tip_as_its_work(self):
+        _commit(self.repo, 'local.py', 'local\n', 'feat: committed on dev, never pushed')
+        local = _git(self.repo, 'rev-parse', 'HEAD')
+        answer = self.compute(self.state(branch='dev', commit=local))
+        self.assertEqual(answer['reason'], landing.NOT_PUSHED)
+        _git(self.repo, 'push', '-q', 'origin', 'dev')
+        landing.reset()
+        self.assertTrue(self.compute(self.state(branch='dev', commit=local))['landed'])
+
+    def test_work_whose_commits_are_not_here_is_unknown_not_unpushed(self):
+        answer = self.compute(self.state(commit='a' * 40, branch='task/abc12-elsewhere'))
+        self.assertTrue(answer['unknown'])
+        self.assertEqual(answer['reason'], landing.UNKNOWN)
+        self.assertFalse(landing.waits(answer))
+
+    def test_a_copy_of_the_base_older_than_a_day_says_nothing_of_what_waits(self):
+        work = self.branch_work()
+        logged = self.repo / '.git' / 'logs' / 'refs' / 'remotes' / 'origin' / 'dev'
+        self.assertTrue(logged.exists())  # the push wrote it
+        old = time.time() - landing.FRESH_FOR - 60
+        os.utime(logged, (old, old))
+        stale = self.compute(self.state(commit=work, pushed=False))
+        self.assertTrue(stale['unknown'])
+        self.assertIn('fetched origin/dev over a day ago', stale['action'])
+        os.utime(logged, None)
+        landing.reset()
+        fresh = self.compute(self.state(commit=work, pushed=False))
+        self.assertEqual(fresh['reason'], landing.NOT_PUSHED)
+        self.assertGreater(fresh['fetched'], time.time() - 60)
+
+    def test_the_background_refresh_fetches_a_stale_base_at_most_hourly(self):
+        other = self.root / 'other'
+        _git(self.root, 'clone', '-q', '-b', 'dev', str(self.root / 'remote.git'), str(other))
+        _git(other, 'config', 'user.name', 'Alex Example')
+        _git(other, 'config', 'user.email', 'alex@example.test')
+        moved = _commit(other, 'news.md', 'news\n', 'docs: news')
+        _git(other, 'push', '-q', 'origin', 'dev')
+        logged = self.repo / '.git' / 'logs' / 'refs' / 'remotes' / 'origin' / 'dev'
+        old = time.time() - landing.FETCH_AFTER - 60
+        os.utime(logged, (old, old))
+        done = [self.state(commit=self.base)]
+        with patch.object(folders, 'resolve', return_value=self.folder()):
+            landing._fetch_stale('default', done, {})
+            self.assertEqual(_git(self.repo, 'rev-parse', 'refs/remotes/origin/dev'), moved)
+            with patch.object(git, 'fetch_branch') as again:
+                os.utime(logged, (old, old))
+                landing._fetch_stale('default', done, {})
+        again.assert_not_called()  # tried within the hour already
+
+
+class SyncedAnswers(unittest.TestCase):
+    """Which device's answer stands, and which a device without the folder shows (ADR 0306)."""
+
+    def state(self) -> dict:
+        return {'id': 'T-abc12', 'last_checkpoint': {'commit': 'c' * 40, 'branch': 'task/abc12-work'}}
+
+    def row(self, **over) -> dict:
+        return {'landed': False, 'reason': landing.NOT_PUSHED, 'unknown': False, 'device': 'peer',
+                'inputs': landing._inputs(self.state()), 'computed_at': 1_000_000.0, **over}
+
+    def test_a_device_without_the_folder_shows_only_answers_it_can_trust(self):
+        state = self.state()
+        self.assertFalse(landing._trusted(None, state))
+        self.assertFalse(landing._trusted(self.row(), state))  # says not when it fetched: before ADR 0306, or never
+        self.assertTrue(landing._trusted(self.row(fetched=1_000_000.0 - 3600), state))
+        self.assertFalse(landing._trusted(self.row(fetched=1_000_000.0 - landing.FRESH_FOR - 1), state))
+        self.assertTrue(landing._trusted(self.row(landed=True, reason=None), state))
+        self.assertFalse(landing._trusted(self.row(landed=True, reason=None, inputs='["other"]'), state))
+        self.assertFalse(landing._trusted(self.row(unknown=True, reason=landing.UNKNOWN), state))
+
+    def test_two_devices_never_take_turns_rewriting_one_answer(self):
+        inputs = landing._inputs(self.state())
+        landed = {'landed': True, 'unknown': False, 'fetched': 5.0}
+        waiting = {'landed': False, 'unknown': False, 'fetched': 5.0}
+        unknown = {'landed': False, 'unknown': True}
+        peer_landed = self.row(landed=True, reason=None, fetched=9.0)
+        peer_waiting = self.row(fetched=3.0)
+        self.assertTrue(landing._may_write(None, None, waiting, inputs))
+        self.assertFalse(landing._may_write(None, None, unknown, inputs))
+        self.assertFalse(landing._may_write({'landed': False, 'unknown': False}, None, unknown, inputs))  # keeps the last known
+        self.assertFalse(landing._may_write(None, peer_landed, unknown, inputs))
+        self.assertFalse(landing._may_write(None, peer_landed, waiting, inputs))  # the peer found it in its base
+        self.assertFalse(landing._may_write(None, peer_landed, landed, inputs))  # says the same
+        self.assertTrue(landing._may_write(None, peer_waiting, landed, inputs))
+        self.assertTrue(landing._may_write(None, peer_waiting, waiting, inputs))  # fetched later than the peer
+        self.assertFalse(landing._may_write(None, self.row(fetched=9.0), waiting, inputs))
+        self.assertTrue(landing._may_write(None, self.row(), waiting, inputs))  # the peer says not when it fetched
+        self.assertTrue(landing._may_write(None, {**peer_landed, 'inputs': '["older work"]'}, waiting, inputs))
 
 
 class LandingNeedsYou(NeedsYouCase):
