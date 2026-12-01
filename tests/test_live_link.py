@@ -336,8 +336,11 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((tail['start'], tail['more_before']), (5000, True))
         for part in (polled, tail):
             self.assertLessEqual(len(live_link._compact(part)), room)
-        # A line whose entries alone outgrow the room goes as it was, to fail as too large.
-        self.assertEqual(live_link._fitted({**page, 'entries': entries[:2]}, polling=True, room=1000)['next'], 20000)
+        # A line whose entries alone outgrow the room comes shortened, and the next poll reads after it.
+        alone = live_link._fitted({**page, 'entries': entries[:2]}, polling=True, room=2000)
+        self.assertEqual((ids(alone), alone['next']), (['0:0', '0:1'], 20000))
+        self.assertTrue(all(e['text'].endswith(live_link.CUT_NOTE) for e in alone['entries']))
+        self.assertLessEqual(len(live_link._compact(alone)), 2000)
         # A page that fits goes as it is.
         small = {**page, 'entries': entries[:1]}
         self.assertEqual(live_link._fitted(small, polling=True, room=room), small)
@@ -391,6 +394,74 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
             first = live_link._hosted_trail('h1', None, None)
             rest = live_link._hosted_trail('h1', first['next'], None)
         self.assertEqual((ids(first), first['next'], ids(rest), rest['next']), (['p1', 'p2'], 2, ['p3', 'p4'], 4))
+        # One entry alone too large for the room comes shortened, and the next poll goes on after it.
+        record = Record()
+        record.prompt(big)
+        record.prompt('small')
+        with patch.object(live_link, 'TRAIL_ROOM', 60_000), patch('imprint.hosted.conversation', side_effect=read):
+            first = live_link._hosted_trail('h1', None, None)
+            rest = live_link._hosted_trail('h1', first['next'], None)
+        self.assertEqual((ids(first), first['next'], ids(rest)), (['p1'], 1, ['p2']))
+        self.assertTrue(first['entries'][0]['text'].endswith(live_link.CUT_NOTE))
+        self.assertLessEqual(len(live_link._compact(first)), 60_000)
+
+    async def test_a_transcript_line_too_large_for_a_frame_comes_shortened_and_paging_moves_on(self):
+        """One Claude line of 18 blocks of 20,000 characters outside the BMP is
+        1.4 MB on disk but 4.3 MB once JSON escapes it: more than a frame holds.
+        Over the relay, the first open and every poll get it shortened, marked
+        where cut, and go on after it, never the same too-large page again
+        (T-z5222)."""
+        from imprint import agent_conversation, agent_messages, agents_live
+        from test_agents_live import claude, prompt
+        # cmd/relay.go takes messages up to 80 MiB; websockets' own default stops at 1 MiB.
+        server = await serve(DroppingRelay().handler, '127.0.0.1', 0, max_size=None)
+        self.addAsyncCleanup(server.wait_closed)
+        self.addCleanup(server.close)
+        self.endpoint = f'ws://127.0.0.1:{server.sockets[0].getsockname()[1]}'
+        a, _ = await self.linked()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / 'c.jsonl'
+        blocks = [{'type': 'text', 'text': chr(0x1F600 + n) * 20_000} for n in range(18)]
+        first, huge = prompt('Write it all out', 1_800_000_000.0), claude(
+            'assistant', 1_800_000_010.0, id='m1', model='claude-opus-5-5', stop_reason='end_turn',
+            usage={'input_tokens': 1, 'output_tokens': 1}, content=blocks)
+        path.write_text(json.dumps(first) + '\n' + json.dumps(huge, ensure_ascii=False) + '\n', encoding='utf-8')
+        line_at, end = len(json.dumps(first)) + 1, path.stat().st_size
+        self.assertLess(end, 1_500_000)  # as Claude Code writes it, in UTF-8
+        whole = agent_conversation.read(str(path), 'claude')
+        whole.pop('raw')
+        self.assertGreater(len(live_link._compact(whole)), live_link.FRAME_LIMIT)  # the reader's page would not fit
+
+        def fits(part):
+            self.assertLessEqual(len(live_link._compact(part)), live_link.TRAIL_ROOM)
+
+        ids = lambda part: [e['id'] for e in part['entries']]  # noqa: E731
+        huge_ids = [f'{line_at}:{n}' for n in range(18)]
+        with patch.object(agents_live, 'transcript_for', return_value=(str(path), 'claude')), \
+                patch.object(agent_messages, 'board_session_of', return_value=None):
+            tail = await a.request('trail', {'agent': 'b1'})  # the first open
+            polled = await a.request('trail', {'agent': 'b1', 'after': tail['next']})
+            again = await a.request('trail', {'agent': 'b1', 'after': line_at})  # a poll from the line itself
+            from_start = await a.request('trail', {'agent': 'b1', 'after': 0})
+            earlier = await a.request('trail', {'agent': 'b1', 'before': tail['start']})
+            with path.open('a', encoding='utf-8') as handle:
+                handle.write(json.dumps(prompt('And then?', 1_800_000_020.0)) + '\n')
+            later = await a.request('trail', {'agent': 'b1', 'after': again['next']})
+        # The first open: the newest line shortened, its blocks marked where cut, and earlier ones to load.
+        self.assertEqual(ids(tail), huge_ids)
+        self.assertEqual((tail['start'], tail['next'], tail['more_before']), (line_at, end, True))
+        self.assertTrue(any(e['text'].endswith(live_link.CUT_NOTE) for e in tail['entries']))
+        self.assertTrue(all(e['text'].startswith(chr(0x1F600 + n)) for n, e in enumerate(tail['entries'])))
+        # Polls from its end, or from the line itself, move on instead of failing at the same cursor.
+        self.assertEqual((ids(polled), polled['next']), ([], end))
+        self.assertEqual((ids(again), again['next']), (huge_ids, end))
+        # A poll from the start keeps the prompt and leaves the line to the next poll.
+        self.assertEqual((ids(from_start), from_start['next']), (['0:p'], line_at))
+        self.assertEqual(ids(earlier), ['0:p'])
+        self.assertEqual(ids(later), [f'{end}:p'])
+        for part in (tail, polled, again, from_start, earlier, later):
+            fits(part)
 
     async def test_a_hello_from_another_device_closes_the_link_on_either_side(self):
         # The joining side answers as another device than its pair names.

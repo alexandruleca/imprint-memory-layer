@@ -341,17 +341,55 @@ def _fitted(page: dict, *, polling: bool, room: int | None = None, versions: boo
                 break
         cut = _trail_mark(entries[over])  # the lowest version left out
         kept = [entry for entry in entries if _trail_mark(entry) < cut]
-        return {**page, 'entries': kept, 'next': cut - 1} if kept else page
+        if kept:
+            return {**page, 'entries': kept, 'next': cut - 1}
+        # One entry alone outgrows the frame: it comes shortened, and the next poll goes on after it.
+        return {**page, 'entries': _shortened(page, [entries[over]], room), 'next': cut}
     for over in range(len(entries)) if polling else range(len(entries) - 1, -1, -1):
         used += sizes[over]
         if used > room:
             break
     cut = _trail_mark(entries[over])  # the first line left out
+    line = [entry for entry in entries if _trail_mark(entry) == cut]
     if polling:
-        kept = [entry for entry in entries if _trail_mark(entry) < cut]
-        return {**page, 'entries': kept, 'next': cut} if cut > page['start'] else page
+        if cut > page['start']:
+            return {**page, 'entries': [entry for entry in entries if _trail_mark(entry) < cut], 'next': cut}
+        # The first line alone outgrows the frame: it comes shortened, and the next poll reads from the line after it.
+        after = min((mark for mark in map(_trail_mark, entries) if mark > cut), default=page['next'])
+        return {**page, 'entries': _shortened(page, line, room), 'next': after}
     kept = [entry for entry in entries if _trail_mark(entry) > cut]
-    return {**page, 'entries': kept, 'start': _trail_mark(kept[0]), 'more_before': True} if kept else page
+    if kept:
+        return {**page, 'entries': kept, 'start': _trail_mark(kept[0]), 'more_before': True}
+    # The newest line alone outgrows the frame: it comes shortened, and loading earlier ends where it begins.
+    return {**page, 'entries': _shortened(page, line, room), 'start': cut,
+            'more_before': bool(page.get('more_before')) or len(line) < len(entries)}
+
+
+CUT_NOTE = '\n\n… (cut here: too long to send over the live link)'
+
+
+def _shortened(page: dict, entries: list[dict], room: int) -> list[dict]:
+    """``entries`` (one transcript line's, or one hosted entry) with their
+    longest texts cut, each marked where it was cut, until ``page`` holding
+    only them fits ``room``. A line too long for one frame on its own is the
+    rare case of many long, non-ASCII blocks written at once; cutting it
+    keeps the panel's paging moving, where sending it whole would fail on
+    every poll. The agent's own device shows it whole."""
+    entries = [dict(entry) for entry in entries]
+    sizes = [len(_compact(entry)) + 1 for entry in entries]
+    used = len(_compact({**page, 'entries': []}))
+    while used + sum(sizes) > room:
+        longest = max(((len(entry[key]), i, key) for i, entry in enumerate(entries) for key in ('text', 'input')
+                       if isinstance(entry.get(key), str)), default=None)
+        if longest is None or longest[0] <= 2 * len(CUT_NOTE):
+            break  # nothing long is left to cut: the page goes as it is, to fail as too large
+        length, i, key = longest
+        text = entries[i][key]
+        if text.endswith(CUT_NOTE):
+            text = text[:-len(CUT_NOTE)]
+        entries[i][key] = text[:len(text) // 2] + CUT_NOTE
+        sizes[i] = len(_compact(entries[i])) + 1
+    return entries
 
 
 # ── One link ─────────────────────────────────────────────────────
