@@ -1,6 +1,7 @@
 """A Task branch already checked out elsewhere passes over a dispatch (ADR 0285)."""
 
 import shutil
+from pathlib import Path
 
 from imprint import tasks
 from imprint.cli_tasks import _dispatch_status_text
@@ -35,9 +36,10 @@ class WorktreePreflightTests(TakeoverCase):
         self.assertIn('locked: interactive agent' if locked else 'unlocked', notices[0]['text'])
         shown = status.status('default')
         [skipped] = shown['skipped']
-        self.assertEqual((skipped['id'], skipped['role'], skipped['branch'], skipped['path'],
+        # Git reports the checkout's real path: /private/var/... for macOS's /var/... temp folders.
+        self.assertEqual((skipped['id'], skipped['role'], skipped['branch'], Path(skipped['path']).resolve(),
                           skipped['locked'], skipped['lock_reason']),
-                         (task, role, branch, path.as_posix(), locked, 'interactive agent' if locked else None))
+                         (task, role, branch, path.resolve(), locked, 'interactive agent' if locked else None))
         self.assertEqual(shown['next'], [])
         self.assertIn(f"Passed over {task}: {skipped['reason']}", _dispatch_status_text(shown))
 
