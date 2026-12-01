@@ -74,12 +74,12 @@ The Dispatcher also computes **symptoms**: deterministic signs that the flow has
 
 - the same pass-over reason for one Task for `dispatch.mend.pass_over_minutes` (30 by default);
 - `dispatch.mend.failures_in_a_row` (2) failed sessions in a row on the device;
-- a failure-limit switch-off (`dispatch.mend.switch_off`);
+- a failure-limit switch-off (`dispatch.mend.switch_off`), recorded when the Dispatcher switched itself off and over once you switch a role on again; roles you switched off yourself are not one;
 - a Done Task not landed for `dispatch.mend.not_landed_hours` (2);
-- `dispatch.mend.deploy_conflicts` (2) deploy conflicts within `dispatch.mend.deploy_conflict_hours` (24);
+- `dispatch.mend.deploy_conflicts` (2) times Land met conflicts on one Done Task within `dispatch.mend.deploy_conflict_hours` (24): each landing session it started that began with Git stopped on conflicts counts once, a paired device's too, until the Task lands;
 - a finished CI run on the base that failed, when `gh` is available (`dispatch.mend.ci_failed`).
 
-Symptoms show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in Needs you's **Symptoms** group with their facts and age, whether or not a later Mend role is on. Each disappears when its cause clears.
+Symptoms show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in Needs you's **Symptoms** group with their facts and age, whether or not a later Mend role is on. Each disappears when its cause clears. While concurrency is full or a limit holds the Dispatcher, it starts nothing but still checks each Task it passed over: one no longer in line is forgotten, and one passed over for its project's folder or for work missing from this device is checked again, so its symptom ends when that is fixed.
 
 Before claiming work, a review or a Stale takeover, the Dispatcher checks the repository's Git worktrees, inside its WSL distribution when applicable. If the Task branch is checked out outside the Dispatcher's own worktree for that Task, the Dispatcher passes it over without a claim or a failed run and can take another Task. `imprint tasks dispatch status` shows the other path, whether it is locked, and Git's lock reason when one was given. The Dispatcher comments once to you on the Task and can take it again when the branch is free. If Git marks the conflicting entry prunable and its directory is missing and it is unlocked, the Dispatcher clears just that entry and proceeds. It reuses its own existing Task worktree. [ADR 0285](adr/0285-the-dispatcher-passes-over-occupied-task-branches.md).
 

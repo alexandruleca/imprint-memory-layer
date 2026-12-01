@@ -534,7 +534,7 @@ SETTINGS: list[Setting] = [
             "Hours a Done Task may wait to land before it is a symptom; 0 off"),
     Setting("dispatch.mend.deploy_conflicts", "IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICTS", 2,
             dispatch_mend_deploy_conflicts,
-            "Deploy conflicts on one Task within deploy_conflict_hours that make a symptom; 0 off"),
+            "Landing sessions that began with conflicts on one Task within deploy_conflict_hours that make a symptom; 0 off"),
     Setting("dispatch.mend.deploy_conflict_hours", "IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICT_HOURS", 24.0,
             dispatch_mend_deploy_conflict_hours,
             "Hours over which deploy conflicts are counted for a symptom; 0 off"),

@@ -21,6 +21,20 @@ def plan(base: str, target: str, work: str, stacked: list[str], own: list[dict],
             'prefix': prefix}
 
 
+def conflict_files(run: dict) -> list[str]:
+    """The files Git stopped on when a landing session began; none for a landing that
+    brought stacked work in cleanly, or for another kind of run. Mend counts these
+    (ADR 0298), and each landing's end-of-run note carries them to the paired devices."""
+    if run.get('role') != ROLE:
+        return []
+    try:
+        refs = json.loads(run.get('refs') or 'null')
+    except (TypeError, ValueError):
+        return []
+    files = refs.get('conflicts') if isinstance(refs, dict) else None
+    return [str(name) for name in files] if isinstance(files, list) else []
+
+
 def git_oid(value: str) -> str:
     """Resolve refs before building the plan. Only full object IDs enter the client's instructions."""
     if len(value) not in (40, 64) or any(c not in '0123456789abcdef' for c in value):

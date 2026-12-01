@@ -14,7 +14,7 @@ import time
 
 from .. import config, landing, tasks
 from ..device import current
-from . import folders, guards, loop, prs, store
+from . import folders, guards, landing_session, loop, prs, store
 
 # Symptom kinds, stable ids for Needs you and the strip.
 PASS_OVER = 'pass_over'
@@ -39,7 +39,6 @@ DEFAULTS = {
 
 CI_TTL = 300.0  # seconds a finished-base CI answer is kept
 _ci_cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
-LAND_ROLES = store.LAND_ROLES
 
 
 def _setting(key: str):
@@ -122,27 +121,27 @@ def _failures(*, now: float, workspace: str) -> list[dict]:
 
 
 def _switch_off(*, now: float, workspace: str) -> list[dict]:
+    """The failure limit switched this workspace's Dispatcher off, and no role is on again: only a
+    switch-off the Dispatcher recorded counts, never the person's own off (ADR 0298)."""
     if not _setting('dispatch.mend.switch_off'):
         return []
-    limit = guards.limit('dispatch.failure_limit')
-    if limit <= 0 or store.roles(workspace) or guards.failures_in_a_row() < limit:
+    off = store.switch_off(workspace)
+    if not off or store.roles(workspace):
         return []
-    last = store.recent(1)
-    since = (last[0].get('ended_at') or last[0]['started_at']) if last else now
     device = current()
-    facts = (f"Switched itself off after {limit} Dispatched sessions failed in a row; "
-             'tick its roles again when that is fixed.')
-    return [_row(kind=SWITCH_OFF, key=f'symptom:switch_off:{workspace}:{since:.3f}',
+    last = f" The last was on {off['task']}." if off.get('task') else ''
+    facts = (f"Switched itself off after {off['failures']} Dispatched sessions failed in a row "
+             f"(the limit is {off['failure_limit']}).{last} Tick its roles again when that is fixed.")
+    return [_row(kind=SWITCH_OFF, key=f"symptom:switch_off:{workspace}:{off['at']:.3f}",
                  title=f"{device.get('name') or 'This device'}'s Dispatcher",
-                 facts=facts, since=since, workspace=workspace, device=device['id'], now=now)]
+                 facts=facts, since=off['at'], workspace=workspace, device=device['id'], now=now)]
 
 
-def _not_landed(workspace: str, *, now: float) -> list[dict]:
+def _not_landed(workspace: str, by_id: dict, *, now: float) -> list[dict]:
     hours = float(_setting('dispatch.mend.not_landed_hours'))
     if hours <= 0:
         return []
     threshold = hours * 3600.0
-    by_id = landing.refresh(workspace)
     found = []
     for state in tasks.listing(status='done', workspace=workspace):
         if state.get('kind') == 'feature':
@@ -164,57 +163,63 @@ def _not_landed(workspace: str, *, now: float) -> list[dict]:
     return found
 
 
-def _conflict_times(task: str, workspace: str) -> list[float]:
-    """When each deploy/land conflict on ``task`` ended, newest first."""
-    times = []
-    for run in store.runs_of(task):
-        if (run.get('workspace') == workspace and run.get('outcome') == 'conflict'
-                and run.get('ended_at') and run.get('role') in LAND_ROLES):
-            times.append(float(run['ended_at']))
+def _conflicts_of(task: str, workspace: str) -> list[tuple[float, list[str]]]:
+    """When Land met conflicts on ``task``, newest first, with the files: each landing
+    session that began with Git stopped on conflicts, this device's from its runs and a
+    paired device's from the note at its end, each run once, since the person last took
+    the Task back (ADR 0292)."""
     try:
         history = tasks.history(task, workspace=workspace)
     except LookupError:
-        history = []
-    since_handback = guards.handed_back_at(history)
+        return []
+    after = guards.handed_back_at(history)
+    found, seen = [], set()
+    for run in store.runs_of(task):
+        files = landing_session.conflict_files(run)
+        if run.get('workspace') == workspace and files and run['started_at'] > after:
+            seen.add(run['id'])
+            found.append((float(run['started_at']), files))
     for event in history:
-        if event['recorded_at'] <= since_handback:
-            continue
         tag = event['data'].get('dispatch') if event['kind'] == 'comment' and event['actor'] == 'system' else None
-        if isinstance(tag, dict) and tag.get('outcome') == 'conflict' and tag.get('role') in LAND_ROLES:
-            times.append(float(event['recorded_at']))
-    times.sort(reverse=True)
-    # One conflict once: prefer run records, drop near-duplicate history tags.
-    unique = []
-    for at in times:
-        if not unique or abs(unique[-1] - at) > 1.0:
-            unique.append(at)
-    return unique
+        if (isinstance(tag, dict) and tag.get('role') == store.LANDING_ROLE and tag.get('conflicts')
+                and tag.get('run') not in seen and event['recorded_at'] > after):
+            seen.add(tag.get('run'))
+            found.append((float(event['recorded_at']), [str(name) for name in tag['conflicts']]))
+    return sorted(found, key=lambda pair: -pair[0])
 
 
-def _deploy_conflicts(workspace: str, *, now: float) -> list[dict]:
+def _deploy_conflicts(workspace: str, by_id: dict, *, now: float) -> list[dict]:
+    """A Done Task, not landed, on which Land met conflicts ``dispatch.mend.deploy_conflicts``
+    times within ``deploy_conflict_hours`` (ADR 0298). Under ADR 0292 a conflict starts a
+    landing session and the Task stays Done, so each landing that began with conflicts is
+    one; the symptom ends when the Task lands or the conflicts leave the window."""
     count_needed = int(_setting('dispatch.mend.deploy_conflicts'))
     window_hours = float(_setting('dispatch.mend.deploy_conflict_hours'))
     if count_needed <= 0 or window_hours <= 0:
         return []
     window = window_hours * 3600.0
-    # Start from this device's conflict runs; paired devices' tags join in _conflict_times.
+    # Land on this device met the conflicts; a paired device's notes add theirs to the count.
     candidates = {run['task'] for run in store.recent(200)
-                  if run.get('workspace') == workspace and run.get('outcome') == 'conflict'
-                  and run.get('role') in LAND_ROLES and run.get('ended_at')
-                  and now - run['ended_at'] <= window}
+                  if run.get('workspace') == workspace and now - run['started_at'] <= window
+                  and landing_session.conflict_files(run)}
     found = []
-    for task_id in candidates:
-        times = [at for at in _conflict_times(task_id, workspace) if now - at <= window]
-        if len(times) < count_needed:
+    for task_id in sorted(candidates):
+        answer = by_id.get(task_id)
+        if not answer or answer.get('landed'):
+            continue  # landed, or no longer Done: what the conflicts held up has moved on
+        met = [(at, files) for at, files in _conflicts_of(task_id, workspace) if now - at <= window]
+        if len(met) < count_needed:
             continue
-        since = times[count_needed - 1]  # when the threshold was crossed
+        since = met[count_needed - 1][0]  # when the threshold was crossed
         try:
             state = tasks.get(task_id, workspace=workspace)
             title, project = state['title'], state.get('project')
         except LookupError:
             title, project = task_id, None
-        facts = (f"Sent back for deploy conflicts {len(times)} times in the last "
-                 f"{window_hours:g} hours.")
+        latest = met[0][1]
+        files = ', '.join(latest[:5]) + (f' and {len(latest) - 5} more' if len(latest) > 5 else '')
+        facts = (f"Land met conflicts on it {len(met)} times in the last {window_hours:g} hours, "
+                 f"most recently in {files}.")
         found.append(_row(kind=DEPLOY_CONFLICTS,
                           key=f'symptom:deploy_conflicts:{task_id}:{since:.3f}',
                           title=title, facts=facts, since=since,
@@ -299,12 +304,13 @@ def compute(workspace: str | None = None, *, now: float | None = None) -> list[d
     """
     active = workspace or config.get_active_workspace()
     at = now if now is not None else time.time()
+    by_id = landing.refresh(active)  # the landing state the Board already keeps, cached per device
     found = [
         *_pass_overs(active, now=at),
         *_failures(now=at, workspace=active),
         *_switch_off(now=at, workspace=active),
-        *_not_landed(active, now=at),
-        *_deploy_conflicts(active, now=at),
+        *_not_landed(active, by_id, now=at),
+        *_deploy_conflicts(active, by_id, now=at),
         *_ci_failed(active, now=at),
     ]
     found.sort(key=lambda row: -(row['since'] or 0))

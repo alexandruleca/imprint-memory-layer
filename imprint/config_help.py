@@ -435,7 +435,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "1: to see the first failure as a symptom at once.",
     },
     "dispatch.mend.switch_off": {
-        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom. On by default.",
+        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom, until a role is switched on again. Only a switch-off the Dispatcher recorded counts, never roles you switched off yourself. On by default.",
         "example": "false: when the existing Needs you Dispatcher row is enough and you want no Symptoms entry for it.",
     },
     "dispatch.mend.not_landed_hours": {
@@ -443,7 +443,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "6: to treat a shorter wait as ordinary Landing work.",
     },
     "dispatch.mend.deploy_conflicts": {
-        "help": "How many times Land may send one Task back for deploy conflicts within dispatch.mend.deploy_conflict_hours before that is a symptom. 2 by default; 0 turns the check off.",
+        "help": "How many times Land may meet conflicts on one Done Task within dispatch.mend.deploy_conflict_hours before that is a symptom: each landing session Land starts that begins with Git stopped on conflicts counts once, on this device or a paired one. 2 by default; 0 turns the check off.",
         "example": "3: to wait for a third conflict before calling it a symptom.",
     },
     "dispatch.mend.deploy_conflict_hours": {

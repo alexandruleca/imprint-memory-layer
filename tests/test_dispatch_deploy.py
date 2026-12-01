@@ -1,11 +1,12 @@
 """Deploying the Tasks a Dispatched review passed (ADR 0239)."""
 
+import json
 import os
 import subprocess
 import time
 from unittest.mock import Mock, patch
 
-from imprint import config_schema, needs_you, tasks
+from imprint import config_schema, landing, needs_you, tasks
 from imprint.dispatch import deploy, dispatched, folders, git, guards, prs, status, store
 from imprint.tasks.actors import SYSTEM
 
@@ -733,3 +734,34 @@ class ConflictTests(DeployCase):
         self.settle()
         self.assertEqual(store.get(second['id'])['outcome'], 'prepared')
         self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+
+    def test_two_landing_conflicts_in_a_day_are_a_symptom_until_the_task_lands(self):
+        """Mend's deploy-conflict symptom comes from Land's own landing runs (ADRs 0292, 0298)."""
+        from imprint.dispatch import symptoms
+
+        def conflicts():
+            with patch.object(symptoms.prs, 'available', return_value=False):
+                return [s for s in symptoms.compute('default') if s['kind'] == symptoms.DEPLOY_CONFLICTS]
+
+        self.passed()
+        self.move_base('done.txt', 'first base\n')
+        first = self.dispatcher.land()
+        self.settle()
+        self.assertEqual(json.loads(store.get(first['id'])['refs'])['conflicts'], ['done.txt'])
+        self.assertEqual(conflicts(), [])
+        self.move_base('done.txt', 'second base\n')
+        second = self.dispatcher.land()
+        self.settle()
+        self.assertEqual(store.get(second['id'])['outcome'], 'prepared')
+        [found] = conflicts()
+        self.assertEqual(found['task'], self.task)
+        self.assertIn('2 times', found['facts'])
+        self.assertIn('done.txt', found['facts'])
+        # Each landing's note carries its conflicts, for the paired devices.
+        tags = [e['data']['dispatch'] for e in tasks.history(self.task)
+                if e['kind'] == 'comment' and isinstance(e['data'].get('dispatch'), dict)
+                and e['data']['dispatch'].get('role') == 'landing']
+        self.assertEqual([t.get('conflicts') for t in tags], [['done.txt'], ['done.txt']])
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        landing.reset()  # the landing state's cache, as after its few minutes
+        self.assertEqual(conflicts(), [])

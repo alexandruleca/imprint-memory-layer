@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from imprint import agent_activity, landing, needs_you, tasks, workspace_policy
 from imprint.dispatch import loop, status, store, symptoms
+from imprint.tasks.actors import SYSTEM
 
 
 class BoardCase(unittest.TestCase):
@@ -50,9 +51,10 @@ class BoardCase(unittest.TestCase):
         loop._dispatcher = self.dispatcher
         self.addCleanup(lambda: setattr(loop, '_dispatcher', previous))
 
-    def _seed_pass_over(self, task: str, reason: str, *, since: float, workspace: str = 'default'):
-        self.dispatcher._pass_over_reasons[(workspace, task)] = ('work', reason, since)
-        store.remember_pass_over(workspace, task, 'work', reason, since)
+    def _seed_pass_over(self, task: str, reason: str, *, since: float, workspace: str = 'default',
+                        check: str = loop.START_CHECK):
+        self.dispatcher._pass_over_reasons[(workspace, task)] = ('work', reason, since, check)
+        store.remember_pass_over(workspace, task, 'work', reason, since, check=check)
 
     def _mark_done(self, task: str | None = None) -> str:
         """Move ``task`` through Review to Done without a git worktree."""
@@ -134,6 +136,77 @@ class PassOverTests(BoardCase):
         self.assertEqual(symptoms.compute('default', now=now), [])
 
 
+class HeldPassTests(BoardCase):
+    """A held pass starts nothing, yet keeps what it records true (ADR 0298)."""
+
+    def setUp(self):
+        super().setUp()
+        store.set_roles('default', {'work'})
+        self.state = {**tasks.get(self.task), 'client': 'codex', 'role': 'work', 'stale': True}
+        self.missing = f"{'a' * 12} {loop.guards.MISSING_WORK}"
+        self.folder = {'ok': True, 'path': str(self.root / 'code' / 'shop'), 'project': 'shop'}
+
+    def held_pass(self, *, takeover_ok: bool):
+        with patch.object(loop, 'candidates', return_value=[self.state]), \
+             patch.object(loop, 'reviews', return_value=[]), \
+             patch.object(loop, 'handbacks', return_value=[]), \
+             patch.object(loop, 'refinements', return_value=[]), \
+             patch.object(loop.guards, 'held', return_value='daily limit'), \
+             patch.object(loop, 'running_runs', return_value=[]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder), \
+             patch.object(loop.guards, 'takeover',
+                          return_value=(takeover_ok, {'commit': 'a' * 40})) as takeover, \
+             patch.object(loop.dispatched, 'start', side_effect=AssertionError('a held pass starts nothing')), \
+             patch.object(self.dispatcher, 'land', return_value=None):
+            self.assertIsNone(self.dispatcher.dispatch())
+        return takeover
+
+    def test_a_still_eligible_tasks_cleared_reason_clears_while_held(self):
+        now = time.time()
+        self._seed_pass_over(self.task, self.missing, since=now - 40 * 60, check=loop.GUARD_CHECK)
+        self.assertTrue(symptoms.compute('default', now=now))
+        takeover = self.held_pass(takeover_ok=True)  # the handoff's commit arrived meanwhile
+        takeover.assert_called()
+        self.assertEqual(store.list_pass_overs('default'), [])
+        self.assertEqual(symptoms.compute('default', now=now), [])
+
+    def test_a_reason_that_still_holds_keeps_its_clock_while_held(self):
+        now = time.time()
+        self._seed_pass_over(self.task, self.missing, since=now - 40 * 60, check=loop.GUARD_CHECK)
+        self.held_pass(takeover_ok=False)
+        [kept] = store.list_pass_overs('default')
+        self.assertEqual((kept['reason'], kept['since']), (self.missing, now - 40 * 60))
+        self.assertEqual([s['kind'] for s in symptoms.compute('default', now=now)], [symptoms.PASS_OVER])
+
+    def test_a_reason_only_a_start_can_tell_is_kept_while_held(self):
+        now = time.time()
+        self._seed_pass_over(self.task, 'waiting for T-other to reach dev', since=now - 40 * 60)
+        takeover = self.held_pass(takeover_ok=True)
+        takeover.assert_not_called()
+        self.assertEqual([p['reason'] for p in store.list_pass_overs('default')],
+                         ['waiting for T-other to reach dev'])
+
+
+class SamePassTests(BoardCase):
+    def test_a_task_an_assumed_question_frees_starts_in_the_same_pass(self):
+        """assume_due runs before the pass lines up its Tasks, as before ADR 0298."""
+        store.set_roles('default', {'work'})
+        state = {**tasks.get(self.task), 'client': 'codex', 'role': 'work', 'stale': False}
+        assumed = []
+        run = {'id': 'run1', 'task': self.task, 'role': 'work'}
+        with patch.object(loop, 'assume_due', side_effect=lambda *a, **k: assumed.append(True) or [self.task]), \
+             patch.object(loop, 'candidates', side_effect=lambda ws: [state] if assumed else []), \
+             patch.object(loop, 'reviews', return_value=[]), \
+             patch.object(loop, 'handbacks', return_value=[]), \
+             patch.object(loop, 'refinements', return_value=[]), \
+             patch.object(loop.guards, 'held', return_value=None), \
+             patch.object(loop, 'running_runs', return_value=[]), \
+             patch.object(self.dispatcher, 'land', return_value=None), \
+             patch.object(self.dispatcher, '_start', return_value=run) as start:
+            self.assertEqual(self.dispatcher.dispatch(), run)
+        start.assert_called_once_with(state, 'default')
+
+
 class FailuresAndSwitchOffTests(BoardCase):
     def test_failures_in_a_row_become_a_symptom(self):
         self._failed_runs(2)
@@ -152,15 +225,36 @@ class FailuresAndSwitchOffTests(BoardCase):
         })
         self.assertEqual([s for s in symptoms.compute('default') if s['kind'] == symptoms.FAILURES], [])
 
-    def test_a_failure_limit_switch_off_is_a_symptom(self):
+    def switch_offs(self, workspace: str = 'default') -> list[dict]:
+        return [s for s in symptoms.compute(workspace) if s['kind'] == symptoms.SWITCH_OFF]
+
+    def test_a_failure_limit_switch_off_is_a_symptom_until_a_role_is_on_again(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_FAILURE_LIMIT': '2'}):
+            self._failed_runs(2)
+            self.assertTrue(loop.guards.switch_off_after_failures(store.get('fail1')))
+            self.assertEqual(store.roles('default'), set())
+            [found] = self.switch_offs()
+            self.assertIn('Switched itself off', found['facts'])
+            self.assertIn('2 Dispatched sessions failed', found['facts'])
+            store.set_roles('default', set())  # the person's own off does not end it
+            self.assertEqual(len(self.switch_offs()), 1)
+            store.set_roles('default', {'work'})
+            self.assertEqual(self.switch_offs(), [])
+            store.set_roles('default', set())  # off again by hand: not a switch-off
+            self.assertEqual(self.switch_offs(), [])
+
+    def test_a_manual_off_after_failures_is_not_a_switch_off(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_FAILURE_LIMIT': '2'}):
             self._failed_runs(2)
             store.set_roles('default', set())
-            found = [s for s in symptoms.compute('default') if s['kind'] == symptoms.SWITCH_OFF]
-            self.assertEqual(len(found), 1)
-            self.assertIn('Switched itself off', found[0]['facts'])
-            store.set_roles('default', {'work'})
-            self.assertEqual([s for s in symptoms.compute('default') if s['kind'] == symptoms.SWITCH_OFF], [])
+            self.assertEqual(self.switch_offs(), [])
+
+    def test_a_workspace_never_switched_on_inherits_no_switch_off(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_FAILURE_LIMIT': '2'}):
+            self._failed_runs(2)
+            loop.guards.switch_off_after_failures(store.get('fail1'))
+            self.assertEqual(len(self.switch_offs()), 1)
+            self.assertIsNone(store.switch_off('other'))  # never switched on, so never switched off
 
 
 class NotLandedTests(BoardCase):
@@ -186,30 +280,70 @@ class NotLandedTests(BoardCase):
 
 
 class DeployConflictTests(BoardCase):
-    def test_two_deploy_conflicts_in_the_window_are_a_symptom(self):
+    """Land's landing sessions that met conflicts (ADRs 0292, 0298); Land's
+    own end-to-end case is in test_dispatch_deploy's ConflictTests."""
+
+    def setUp(self):
+        super().setUp()
+        self._mark_done()
+        waiting = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=time.time())
+        patcher = patch.object(landing, 'refresh', return_value={self.task: waiting})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def landing_run(self, run_id: str, at: float, conflicts: list[str], outcome: str = 'failed'):
+        store.add({
+            'id': run_id, 'workspace': 'default', 'task': self.task, 'title': 't',
+            'project': 'shop', 'client': 'codex', 'role': store.LANDING_ROLE,
+            'started_at': at, 'ended_at': at + 60, 'outcome': outcome, 'detail': 'd', 'pid': 7,
+            'refs': json.dumps({'stacked': [], 'conflicts': conflicts}),
+        })
+
+    def conflicts(self, now: float) -> list[dict]:
+        return [s for s in symptoms.compute('default', now=now) if s['kind'] == symptoms.DEPLOY_CONFLICTS]
+
+    def test_two_landing_conflicts_in_the_window_are_a_symptom(self):
         now = time.time()
-        for i, at in enumerate((now - 3600, now - 600)):
-            store.add({
-                'id': f'cfl{i}', 'workspace': 'default', 'task': self.task, 'title': 't',
-                'project': 'shop', 'client': 'imprint', 'role': 'land',
-                'started_at': at - 1, 'ended_at': at, 'outcome': 'conflict',
-                'detail': 'conflicts', 'pid': None,
-            })
-        found = [s for s in symptoms.compute('default', now=now) if s['kind'] == symptoms.DEPLOY_CONFLICTS]
-        self.assertEqual(len(found), 1)
-        self.assertIn('deploy conflicts', found[0]['facts'])
+        self.landing_run('cfl0', now - 3600, ['a.py'])
+        self.assertEqual(self.conflicts(now), [])
+        self.landing_run('cfl1', now - 600, ['a.py', 'b.py'])
+        [found] = self.conflicts(now)
+        self.assertEqual(found['task'], self.task)
+        self.assertIn('2 times', found['facts'])
+        self.assertIn('a.py, b.py', found['facts'])
+
+    def test_a_landing_without_conflicts_is_not_one(self):
+        now = time.time()
+        self.landing_run('stk0', now - 3600, [])
+        self.landing_run('stk1', now - 600, [], outcome='prepared')
+        self.assertEqual(self.conflicts(now), [])
+
+    def test_a_paired_devices_landing_conflict_counts_once(self):
+        now = time.time()
+        self.landing_run('cfl0', now - 3600, ['a.py'])
+        tasks.comment(self.task, 'The Dispatched landing session failed.', actor=SYSTEM,
+                      dispatch={'run': 'cfl0', 'role': 'landing', 'outcome': 'failed', 'started': True,
+                                'conflicts': ['a.py']})  # this device's own note: the same conflict
+        self.assertEqual(self.conflicts(now + 1), [])
+        tasks.comment(self.task, 'The Dispatched landing session failed.', actor=SYSTEM,
+                      dispatch={'run': 'elsewhere', 'role': 'landing', 'outcome': 'failed', 'started': True,
+                                'conflicts': ['c.py']})
+        [found] = self.conflicts(time.time() + 1)
+        self.assertIn('2 times', found['facts'])
 
     def test_conflicts_outside_the_window_clear(self):
         now = time.time()
-        for i, at in enumerate((now - 30 * 3600, now - 25 * 3600)):
-            store.add({
-                'id': f'old{i}', 'workspace': 'default', 'task': self.task, 'title': 't',
-                'project': 'shop', 'client': 'imprint', 'role': 'land',
-                'started_at': at - 1, 'ended_at': at, 'outcome': 'conflict',
-                'detail': 'conflicts', 'pid': None,
-            })
-        self.assertEqual(
-            [s for s in symptoms.compute('default', now=now) if s['kind'] == symptoms.DEPLOY_CONFLICTS], [])
+        self.landing_run('old0', now - 30 * 3600, ['a.py'])
+        self.landing_run('old1', now - 25 * 3600, ['a.py'])
+        self.assertEqual(self.conflicts(now), [])
+
+    def test_a_landed_task_clears_the_symptom(self):
+        now = time.time()
+        self.landing_run('cfl0', now - 3600, ['a.py'])
+        self.landing_run('cfl1', now - 600, ['a.py'])
+        self.assertTrue(self.conflicts(now))
+        with patch.object(landing, 'refresh', return_value={self.task: landing._answer(landed=True, since=now)}):
+            self.assertEqual(self.conflicts(now), [])
 
 
 class CiFailedTests(BoardCase):
@@ -270,3 +404,18 @@ class SurfacesTests(BoardCase):
         self.assertTrue(any(s['kind'] == symptoms.PASS_OVER for s in shown['symptoms']))
         rows = needs_you.rows('default')['rows']
         self.assertTrue(any(r['kind'] == 'symptom' for r in rows))
+
+    def test_cli_status_shows_each_symptoms_age(self):
+        from imprint import cli_tasks
+        now = time.time()
+        self._seed_pass_over(self.task, 'waiting for T-other to reach dev', since=now - 45 * 60)
+        shown = {'workspace': 'default', 'roles': [], 'server': True, 'on': False, 'held': None,
+                 'autonomy': 'ready', 'devices': [], 'clients': [], 'running': [], 'next': [],
+                 'recent': [], 'symptoms': symptoms.compute('default', now=now)}
+        text = cli_tasks._dispatch_status_text(shown)
+        line = next(line for line in text.splitlines() if line.startswith(f'  {self.task}:'))
+        self.assertIn('waiting for T-other to reach dev', line)
+        self.assertIn('for 45 min, since ' + time.strftime('%H:%M', time.localtime(now - 45 * 60)), line)
+        self.assertEqual(cli_tasks._age(30), 'under a minute')
+        self.assertEqual(cli_tasks._age(3 * 3600 + 5 * 60), '3 h 5 min')
+        self.assertEqual(cli_tasks._age(2 * 86400 + 3600), '2 d 1 h')

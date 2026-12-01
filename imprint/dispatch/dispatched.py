@@ -1047,6 +1047,9 @@ def _tag(run: dict, outcome: str, counted: bool = True) -> dict:
     tag = {'run': run['id'], 'role': 'shepherd' if is_handback(run) else run['role'], 'outcome': outcome, 'started': bool(run.get('pid'))}
     if not counted:
         tag['counted'] = False
+    conflicts = landing_session.conflict_files(run)
+    if conflicts:  # a landing that began with conflicts, which every device's Mend counts (ADR 0298)
+        tag['conflicts'] = conflicts[:20]
     return tag
 
 

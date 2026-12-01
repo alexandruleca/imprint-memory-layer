@@ -47,6 +47,11 @@ def server_running() -> bool:
     return processes.is_alive(registered.get('pid'))
 
 
+# What gave a pass-over its reason (ADR 0298): a check made before any start (the project's
+# folder, the work a review or takeover needs), which a held pass makes again, or a start attempt.
+GUARD_CHECK, START_CHECK = 'guard', 'start'
+
+
 def running_runs() -> list[dict]:
     """Runs on this device whose client still runs, whoever started them."""
     return [run for run in store.unfinished() if dispatched.alive(run)]
@@ -283,10 +288,11 @@ class Dispatcher:
         self.interval, self.poll = interval, poll
         self.sessions: dict[str, dispatched.Session] = {}
         self.skipped: dict[str, str] = {}  # project -> why it was passed over on the last pass
-        # (workspace, task) -> (role, reason, since): same reason kept until it changes (ADR 0298).
-        # Loaded from and written through to dispatch.sqlite3 so CLI status shares them.
-        self._pass_over_reasons: dict[tuple[str, str], tuple[str, str, float]] = {
-            (row['workspace'], row['task']): (row['role'], row['reason'], float(row['since']))
+        # (workspace, task) -> (role, reason, since, check): the same reason kept until it changes,
+        # and what gave it (ADR 0298). Loaded from and written through to dispatch.sqlite3 so CLI
+        # status shares them.
+        self._pass_over_reasons: dict[tuple[str, str], tuple[str, str, float, str]] = {
+            (row['workspace'], row['task']): (row['role'], row['reason'], float(row['since']), row['check'])
             for row in store.list_pass_overs()
         }
         self._stopping, self._wake = threading.Event(), threading.Event()
@@ -398,18 +404,18 @@ class Dispatcher:
                 except Exception as error:
                     print(f'[imprint] dispatcher could not move ready-to-go Tasks in {workspace}: {error}',
                           file=sys.stderr, flush=True)
-        # Prune departed pass-overs even when concurrency is full or the daily
-        # limit holds the Dispatcher, so symptoms clear when their cause ends (ADR 0298).
         self.skipped = {}
         self._retain_workspaces(workspaces)
-        lined_up = self._line_up(workspaces)
         if len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held():
+            # Nothing starts, but what the Dispatcher passed over is looked at again (ADR 0298).
+            self._recheck(workspaces)
             return None
         for workspace in workspaces:
             roles = store.roles(workspace)
             if roles & {'work', 'land'}:
                 assume_due(workspace, landing_only='work' not in roles)
-            review_tasks, work_tasks = lined_up[workspace]['review'], lined_up[workspace]['work']
+            # Reviews first (ADR 0221). Build both lists before attempting a start.
+            review_tasks, work_tasks = self._listed(workspace, 'review'), self._listed(workspace, 'work')
             for state in review_tasks + work_tasks:
                 started = self._start(state, workspace)
                 if started is not _PASSED:
@@ -417,43 +423,61 @@ class Dispatcher:
         # Hand-back reviews follow ordinary reviews and work, before refinement (ADR 0271).
         for role in ('handback', 'refine'):
             for workspace in workspaces:
-                for state in lined_up[workspace][role]:
+                for state in self._listed(workspace, role):
                     started = self._start(state, workspace)
                     if started is not _PASSED:
                         return started
         return None
 
+    def _listed(self, workspace: str, role: str) -> list[dict]:
+        """The Tasks ``role`` would take in ``workspace`` now, forgetting the pass-overs of
+        Tasks no longer among them."""
+        roles = store.roles(workspace)
+        if role == 'review':
+            states = reviews(workspace) if 'review' in roles and store.review_branches(workspace) else []
+        elif role == 'work':
+            states = candidates(workspace) if 'work' in roles else []
+        elif role == 'handback':
+            states = handbacks(workspace) if 'review' in roles and store.review_handbacks(workspace) else []
+        else:
+            states = refinements(workspace) if 'refine' in roles else []
+        self._forget_departed(workspace, role, states)
+        return states
+
+    def _recheck(self, workspaces: list[str]) -> None:
+        """While concurrency is full or a limit holds the Dispatcher, a pass starts nothing,
+        but what it recorded as passed over stays true (ADR 0298). A Task its role no longer
+        lists is forgotten. One whose reason came from a check made before any start (its
+        project's folder, or the work a review or takeover needs) has that check made again:
+        gone when it now passes, kept with its clock while the same reason holds. A reason only
+        a start can give waits for the next start. Lists are read only for the roles that
+        have something recorded."""
+        for workspace in workspaces:
+            recorded = {entry[0] for key, entry in self._pass_over_reasons.items() if key[0] == workspace}
+            for role in ('review', 'work', 'handback', 'refine'):
+                if role not in recorded:
+                    continue
+                for state in self._listed(workspace, role):
+                    key = workspace, state['id']
+                    entry = self._pass_over_reasons.get(key)
+                    if entry is None or entry[3] != GUARD_CHECK:
+                        continue
+                    reason, _ = self._preflight(state, workspace)
+                    if reason is None:
+                        self._clear_pass_over(key)
+                    else:
+                        self._remember_pass_over(workspace, state, reason, handback=state.get('handback', False),
+                                                 check=GUARD_CHECK)
+
     def _retain_workspaces(self, workspaces: list[str]) -> None:
         kept = set(workspaces)
-        dropped = [key for key in self._pass_over_reasons if key[0] not in kept]
-        for key in dropped:
+        for key in [key for key in self._pass_over_reasons if key[0] not in kept]:
             self._clear_pass_over(key)
-        store.keep_pass_overs(kept)
-
-    def _line_up(self, workspaces: list[str]) -> dict[str, dict[str, list[dict]]]:
-        """Candidate lists per workspace and role, pruning departed pass-overs as we go."""
-        lined: dict[str, dict[str, list[dict]]] = {}
-        for workspace in workspaces:
-            roles = store.roles(workspace)
-            review_tasks = reviews(workspace) if 'review' in roles and store.review_branches(workspace) else []
-            work_tasks = candidates(workspace) if 'work' in roles else []
-            handback_tasks = (handbacks(workspace)
-                              if 'review' in roles and store.review_handbacks(workspace) else [])
-            refine_tasks = refinements(workspace) if 'refine' in roles else []
-            self._forget_departed(workspace, 'review', review_tasks)
-            self._forget_departed(workspace, 'work', work_tasks)
-            self._forget_departed(workspace, 'handback', handback_tasks)
-            self._forget_departed(workspace, 'refine', refine_tasks)
-            lined[workspace] = {
-                'review': review_tasks, 'work': work_tasks,
-                'handback': handback_tasks, 'refine': refine_tasks,
-            }
-        return lined
 
     def _forget_departed(self, workspace: str, role: str, states: list[dict]) -> None:
         # A pass may end early. Only prune roles whose candidate lists were checked.
         present = {state['id'] for state in states}
-        for key, (last_role, _, _) in list(self._pass_over_reasons.items()):
+        for key, (last_role, *_) in list(self._pass_over_reasons.items()):
             if key[0] == workspace and last_role == role and key[1] not in present:
                 self._clear_pass_over(key)
 
@@ -461,20 +485,25 @@ class Dispatcher:
         if self._pass_over_reasons.pop(key, None) is not None:
             store.forget_pass_over(key[0], key[1])
 
-    def _remember_pass_over(self, workspace: str, state: dict, reason: str, *, handback: bool = False) -> None:
-        """Keep the first time ``state`` was passed over for ``reason`` (ADR 0298)."""
+    def _remember_pass_over(self, workspace: str, state: dict, reason: str, *, handback: bool = False,
+                            check: str = START_CHECK) -> None:
+        """Keep the first time ``state`` was passed over for ``reason``, and what gave it
+        (ADR 0298); written only when it changes. A landing is left out: Land's waits are
+        the not-landed symptom."""
+        if state.get('landing'):
+            return
         key = workspace, state['id']
         role = 'handback' if handback else state['role']
         previous = self._pass_over_reasons.get(key)
-        if previous is not None and reason == previous[1]:
-            entry = role, reason, previous[2]
+        if previous is not None and previous[1] == reason:
+            since = previous[2]
+        else:
+            print(f"[imprint] dispatcher passed over {state['id']}: {reason}", file=sys.stderr, flush=True)
+            since = time.time()
+        entry = role, reason, since, check
+        if entry != previous:
             self._pass_over_reasons[key] = entry
-            store.remember_pass_over(workspace, state['id'], role, reason, previous[2])
-            return
-        print(f"[imprint] dispatcher passed over {state['id']}: {reason}", file=sys.stderr, flush=True)
-        since = time.time()
-        self._pass_over_reasons[key] = role, reason, since
-        store.remember_pass_over(workspace, state['id'], role, reason, since)
+            store.remember_pass_over(workspace, state['id'], role, reason, since, check=check)
 
     def land(self) -> dict | None:
         """Land one Task in a workspace with Land on, returning its run record."""
@@ -503,34 +532,34 @@ class Dispatcher:
         started = self._start({**state, 'role': landing_session.ROLE, 'client': None, 'landing': plan}, workspace)
         return None if started is _PASSED else started
 
+    def _preflight(self, state: dict, workspace: str) -> tuple[str | None, dict | None]:
+        """Why ``state`` cannot start on this device before any session is tried, or None,
+        with its project's folder: the folder (resolved once a pass for a project), then the
+        work a review or a Stale takeover needs (ADRs 0223, 0238). Starts nothing: a held
+        pass makes these checks again (ADR 0298)."""
+        if not state.get('landing') and state['project'] in self.skipped:
+            return self.skipped[state['project']], None
+        folder = folders.resolve(state['project'], workspace)
+        if not folder['ok']:
+            self.skipped[state['project']] = folder['reason']
+            return folder['reason'], folder
+        checks = ([{'doing': 'review this Task'}] if state['role'] == 'review' and not state.get('handback') else []) \
+            + ([{}] if state.get('stale') else [])
+        for extra in checks:
+            ok, handoff = guards.takeover(state, folder, workspace, **extra)
+            if not ok:
+                commit = (handoff.get('commit') or '')[:12]
+                return (f"{commit} {guards.MISSING_WORK}" if commit else "its last commit is not on this device"), folder
+        return None, folder
+
     def _start(self, state: dict, workspace: str):
         """Start a session for ``state``: its run; None when the pass must
         end (a failed start, ADR 0228); ``_PASSED`` when it was passed over."""
         handback = state.get('handback', False)
-        if not state.get('landing') and state['project'] in self.skipped:
-            self._remember_pass_over(workspace, state, self.skipped[state['project']], handback=handback)
+        reason, _ = self._preflight(state, workspace)
+        if reason is not None:
+            self._remember_pass_over(workspace, state, reason, handback=handback, check=GUARD_CHECK)
             return _PASSED
-        folder = folders.resolve(state['project'], workspace)
-        if not folder['ok']:
-            self.skipped[state['project']] = folder['reason']
-            self._remember_pass_over(workspace, state, folder['reason'], handback=handback)
-            return _PASSED
-        if state['role'] == 'review' and not state.get('handback'):
-            ok, handoff = guards.takeover(state, folder, workspace, doing='review this Task')
-            if not ok:
-                commit = (handoff.get('commit') or '')[:12]
-                reason = (f"{commit} {guards.MISSING_WORK}" if commit
-                          else "its last commit is not on this device")
-                self._remember_pass_over(workspace, state, reason, handback=handback)
-                return _PASSED
-        if state.get('stale'):
-            ok, handoff = guards.takeover(state, folder, workspace)
-            if not ok:
-                commit = (handoff.get('commit') or '')[:12]
-                reason = (f"{commit} {guards.MISSING_WORK}" if commit
-                          else "its last commit is not on this device")
-                self._remember_pass_over(workspace, state, reason, handback=handback)
-                return _PASSED
         key = workspace, state['id']
         try:
             run, proc = dispatched.start(state['id'], workspace=workspace, client=state['client'],
