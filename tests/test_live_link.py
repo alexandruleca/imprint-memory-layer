@@ -231,7 +231,39 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
             await a.request('trail', {'agent': 3})
         with self.assertRaisesRegex(LinkError, 'malformed trail request'):
             await a.request('trail', {'agent': 'b1', 'after': -1})
+        # A refusal is the other device's answer, never taken for a link that is down.
+        with self.assertRaises(live_link.Refused):
+            await a.request('trail', {'agent': 'nobody'})
         self.assertTrue(a.online and b.online)
+
+    async def test_a_trail_page_larger_than_a_frame_is_split_by_lines(self):
+        """A page of long non-ASCII prose outgrows a frame once escaped: it
+        comes in parts that keep a line's entries together, and paging
+        reaches the rest (T-z5222)."""
+        a, _ = await self.linked()
+        lines = [0, 5000, 9000, 14000]
+        entries = [{'kind': 'reply', 'id': f'{line}:{n}', 'at': 1.0, 'text': 'ă' * 20_000}
+                   for line in lines for n in range(2)]  # each ~120 KB once escaped
+        page = {'client': 'claude', 'entries': entries, 'start': 0, 'next': 20000, 'size': 20000,
+                'more_before': False, 'messages': [], 'transcript': True}
+        room = 3 * 2 * 120_100 + 1024  # three lines' entries and the rest of the page
+        with patch.object(live_link, 'TRAIL_ROOM', room), patch('imprint.agents_live.conversation', return_value=page):
+            polled = await a.request('trail', {'agent': 'b1', 'after': 0})
+            tail = await a.request('trail', {'agent': 'b1'})
+        ids = lambda part: [e['id'] for e in part['entries']]  # noqa: E731
+        # A poll keeps its first lines, and the next poll starts at the first one left out.
+        self.assertEqual(ids(polled), ids(page)[:6])
+        self.assertEqual(polled['next'], 14000)
+        # The tail keeps its last lines, and loading earlier ends where they begin.
+        self.assertEqual(ids(tail), ids(page)[2:])
+        self.assertEqual((tail['start'], tail['more_before']), (5000, True))
+        for part in (polled, tail):
+            self.assertLessEqual(len(live_link._compact(part)), room)
+        # A line whose entries alone outgrow the room goes as it was, to fail as too large.
+        self.assertEqual(live_link._fitted({**page, 'entries': entries[:2]}, polling=True, room=1000)['next'], 20000)
+        # A page that fits goes as it is.
+        small = {**page, 'entries': entries[:1]}
+        self.assertEqual(live_link._fitted(small, polling=True, room=room), small)
 
     async def test_a_hello_from_another_device_closes_the_link_on_either_side(self):
         # The joining side answers as another device than its pair names.
@@ -626,13 +658,19 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temp.cleanup)
         part = {'client': 'claude', 'entries': [{'kind': 'prompt', 'id': '0:p', 'at': 1.0, 'text': 'hi'}],
                 'start': 0, 'next': 10, 'size': 10, 'more_before': False, 'messages': [], 'transcript': True}
-        theirs = report(B, [agent('b1', 'default'), agent('b2', 'private')])
+        theirs = report(B, [agent('b1', 'default'), agent('b2', 'private'), agent('b3', 'default')])
+
+        def conversation(agent_id, **_):
+            if agent_id == 'b3':
+                raise OSError('I/O operation on closed file')
+            return part
+
         for item in (patch.dict(os.environ, {'IMPRINT_DATA_DIR': temp.name}),
                      patch.object(sync_pairs, 'pairs', return_value=[{**pair('p1', B), 'relay': endpoint}]),
                      patch.object(live_link.sync_ws, 'get_device_identity', return_value=identity(A)),
                      patch.object(live_link, 'PUSH_EVERY', 0.2), patch.object(live_link, 'BACKOFF', (0.1,)),
                      patch.object(live_link, '_wanted_until', 0.0),
-                     patch.object(agents_live, 'conversation', return_value=part)):
+                     patch.object(agents_live, 'conversation', side_effect=conversation)):
             item.start()
             self.addCleanup(item.stop)
         worker = asyncio.create_task(live_link.manage(tick=0.05))
@@ -655,6 +693,11 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('not shared', refused.json()['error'])
         unknown = await asyncio.to_thread(get, f'/api/agents/remote/{B}/nobody/conversation')
         self.assertEqual(unknown.status_code, 404, unknown.text)
+        # That device's own failure is its answer, not an offline device, whatever its words.
+        failed = await asyncio.to_thread(get, f'/api/agents/remote/{B}/b3/conversation')
+        self.assertEqual(failed.status_code, 502, failed.text)
+        self.assertIn('closed file', failed.json()['error'])
+        self.assertNotIn('offline', failed.json())
         running.cancel()
         await asyncio.gather(running, return_exceptions=True)
         self.assertTrue(await until(lambda: live_link.peers() and not live_link.peers()[0]['online']))

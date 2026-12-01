@@ -343,7 +343,10 @@ async function mockRemoteConversation(page: Page) {
 
 test("a linked device's Conversation opens its trail over the link, keeps it when offline, and leaves messaging disabled (ADR 0251)", async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
-  await mockLive(page, linked());
+  let data = linked();
+  await mockLive(page, data);
+  await page.unroute('**/api/agents/live');  // what each poll reads, changed below
+  await page.route('**/api/agents/live', route => route.fulfill({ json: data }));
   const polls = await mockRemoteConversation(page);
   await page.goto('/agents/#live');
   await page.locator('li[data-agent="r1"]').getByRole('button', { name: 'Conversation' }).click();
@@ -356,8 +359,15 @@ test("a linked device's Conversation opens its trail over the link, keeps it whe
   await expect(panel.getByLabel('Message to anvil')).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Send' })).toBeDisabled();
   await expect(panel.getByText(/Messaging from here comes with Task 4/)).toBeVisible();
+  // bedrock goes offline for Live too: the panel stays, says so and keeps what was loaded, past Live's next polls.
+  data = linked([device({ online: false, report_at: null, agents: [] })]);
+  await expect(page.locator('li[data-agent="r1"]')).toHaveCount(0);
   await expect(panel.getByText('bedrock is offline')).toBeVisible();
-  await expect(trail.getByText('Checking the queue first.')).toBeVisible();  // kept what was loaded
+  await page.waitForTimeout(3500);
+  await expect(panel).toBeVisible();
+  await expect(panel.getByText('bedrock is offline')).toBeVisible();
+  await expect(trail.getByText('Checking the queue first.')).toBeVisible();
+  await expect(trail.getByText('Queue is clear.')).toBeVisible();
   // Closing the panel stops further polls.
   const beforeClose = polls.length;
   await page.keyboard.press('Escape');

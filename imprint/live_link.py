@@ -84,6 +84,11 @@ class FrameTooLarge(LinkError):
     pass
 
 
+class Refused(LinkError):
+    """The other device answered, refusing or failing what was asked: its
+    reason, not a link that is down."""
+
+
 # ── Which devices get a link ─────────────────────────────────────
 
 @dataclass(frozen=True)
@@ -257,9 +262,39 @@ async def _trail(link: 'Link', body: dict):
     if agent is None or not link.shares(agent):
         raise LinkError('That agent is not shared with this device')
     try:
-        return await asyncio.to_thread(agents_live.conversation, agent_id, after=after, before=before)
+        page = await asyncio.to_thread(agents_live.conversation, agent_id, after=after, before=before)
     except OSError as error:
         raise LinkError(f'Its transcript could not be read: {error}') from error
+    return _fitted(page, polling=after is not None)
+
+
+TRAIL_ROOM = FRAME_LIMIT - 64 * 1024  # what one trail page may take of its answer's frame
+
+
+def _fitted(page: dict, *, polling: bool, room: int | None = None) -> dict:
+    """A trail page that fits one frame. The reader takes up to 4 MiB of
+    transcript and a frame escapes what is not ASCII, so a page of long
+    non-ASCII prose can outgrow it. A poll then keeps its first lines and
+    ``next`` points at the rest, which the next poll reads; the tail or an
+    earlier part keeps its last lines and ``start`` points before them, so
+    loading earlier reaches the rest. A line's entries stay together."""
+    from .agent_conversation import line_of
+    room = TRAIL_ROOM if room is None else room
+    entries = page.get('entries') or []
+    sizes = [len(_compact(entry)) + 1 for entry in entries]
+    used = len(_compact({**page, 'entries': []}))
+    if used + sum(sizes) <= room:
+        return page
+    for over in range(len(entries)) if polling else range(len(entries) - 1, -1, -1):
+        used += sizes[over]
+        if used > room:
+            break
+    cut = line_of(entries[over])  # the first line left out
+    if polling:
+        kept = [entry for entry in entries if line_of(entry) < cut]
+        return {**page, 'entries': kept, 'next': cut} if cut > page['start'] else page
+    kept = [entry for entry in entries if line_of(entry) > cut]
+    return {**page, 'entries': kept, 'start': line_of(kept[0]), 'more_before': True} if kept else page
 
 
 # ── One link ─────────────────────────────────────────────────────
@@ -569,7 +604,7 @@ class Link:
         finally:
             self._pending.pop(ask, None)
         if reply.get('ok') is not True:
-            raise LinkError(sync_ws._printable(reply.get('error') or 'refused', 240))
+            raise Refused(sync_ws._printable(reply.get('error') or 'refused', 240))
         answer = reply.get('body')
         if op == 'live' and isinstance(answer, dict) and isinstance(answer.get('agents'), list):
             answer = self._taken(answer)  # as a push is kept

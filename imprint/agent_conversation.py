@@ -221,6 +221,12 @@ def read(path: str, client: str, *, after: int | None = None, before: int | None
             'raw': data}
 
 
+def line_of(entry: dict) -> int:
+    """The byte offset of the transcript line an entry was read from: the
+    first part of its id."""
+    return int(entry['id'].split(':', 1)[0])
+
+
 def seen(raw: bytes, messages: list[dict]) -> list[str]:
     """The delivered messages whose text the transcript part ``raw`` shows,
     as the agent saw it in a tool result, a hook's context or its inbox."""

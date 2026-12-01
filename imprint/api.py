@@ -1578,11 +1578,12 @@ def api_remote_agent_conversation(fingerprint: str, session_id: str,
         body["before"] = before
     try:
         return live_link.call(fingerprint, "trail", body)
+    except live_link.Refused as error:  # that device answered: its reason, never "offline"
+        text = str(error)
+        return JSONResponse({"error": text}, status_code=404 if "not shared" in text.lower() else 502)
     except live_link.LinkError as error:
         text = str(error)
         lowered = text.lower()
-        if "not shared" in lowered:
-            return JSONResponse({"error": text}, status_code=404)
         if "offline" in lowered or "closed" in lowered or "no live link" in lowered:
             return JSONResponse({"error": text, "offline": True}, status_code=503)
         return JSONResponse({"error": text}, status_code=502)

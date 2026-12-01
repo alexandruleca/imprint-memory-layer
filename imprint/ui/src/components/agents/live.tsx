@@ -60,8 +60,9 @@ const ACTIONS_SHOWN = 3;
 type LiveFilter = LiveAgent["state"] | "others";
 /** The linked device a remote agent runs on; none for this device's own (ADR 0251). */
 type Remote = { fingerprint: string; name: string };
-/** Which conversation panel is open: this device's agent, or a linked device's. */
-type Talking = { id: string; remote?: Remote };
+/** Which conversation panel is open: this device's agent, or a linked device's, with the card it was opened from so
+ * the panel keeps a remote agent as last seen while its device is offline (ADR 0251). */
+type Talking = { id: string; remote?: Remote; seen: LiveAgent };
 type LiveLayout = "cards" | "list";
 const LAYOUT_KEY = "imprint.live.layout";
 
@@ -134,6 +135,18 @@ function openHistory(id: string) {
   window.dispatchEvent(new Event("imprint:agents-session"));
 }
 
+/** A linked device's agent whose conversation is open: as its device last reported it, so the panel follows its name
+ * and state. A device that reported in full without it means the agent ended, and the panel closes as a local one's
+ * does; offline, not heard from yet, unlinked or with agents left out of its report, the panel keeps the agent as last
+ * seen with what it loaded, and says the device is offline (ADR 0251). */
+function remoteOpen(talking: Talking, devices: LiveDevice[]): LiveAgent | undefined {
+  const device = devices.find((d) => d.fingerprint === talking.remote!.fingerprint);
+  const reported = device?.online && device.report_at !== null ? device : null;
+  const found = reported?.agents.find((a) => a.id === talking.id);
+  if (found) return found;
+  return reported && !reported.truncated ? undefined : talking.seen;
+}
+
 /** Live: who is working on what on this device right now, from local
  * records and the agents' own transcripts, without any model (ADR 0233). */
 export function LiveView() {
@@ -178,13 +191,9 @@ export function LiveView() {
   const pick = (agents: LiveAgent[], elsewhere: boolean) => shownFilter === "others" ? (elsewhere ? agents : [])
     : shownFilter ? agents.filter((a) => a.state === shownFilter) : agents;
   const agentsShown = pick(data.agents, false);
-  const open = talking
-    ? (talking.remote
-      ? reporting.find((d) => d.fingerprint === talking.remote!.fingerprint)?.agents.find((a) => a.id === talking.id)
-      : data.agents.find((a) => a.id === talking.id)) ?? null
-    : null;
+  const open = talking ? (talking.remote ? remoteOpen(talking, devices) : data.agents.find((a) => a.id === talking.id)) ?? null : null;
   const groups = { now, simple, layout, onChanged: () => void live.refresh(),
-    onConversation: (id: string, remote?: Remote) => setTalking({ id, remote }) };
+    onConversation: (agent: LiveAgent, remote?: Remote) => setTalking({ id: agent.id, remote, seen: agent }) };
   return (
     <div className="space-y-5 px-4 pb-10 sm:px-8">
       <Summary data={data} counts={counts} shown={everyone} simple={simple} filter={shownFilter} onFilter={setFilter} layout={layout}
@@ -233,7 +242,7 @@ export function LiveView() {
 
 type GroupProps = {
   now: Date; simple: boolean; layout: LiveLayout; onChanged: () => void;
-  onConversation: (id: string, remote?: Remote) => void;
+  onConversation: (agent: LiveAgent, remote?: Remote) => void;
 };
 
 function agentCount(n: number): string {
@@ -252,9 +261,9 @@ function AgentGroups({ agents, remote, now, simple, layout, onChanged, onConvers
     const active = mine.filter((a) => !quietFor(a, now));
     const card = (agent: LiveAgent) => layout === "list"
       ? <AgentRow key={agent.id} agent={agent} now={now} remote={remote} onChanged={onChanged}
-        onConversation={() => onConversation(agent.id, remote)} />
+        onConversation={() => onConversation(agent, remote)} />
       : <AgentCard key={agent.id} agent={agent} now={now} simple={simple} remote={remote} onChanged={onChanged}
-        onConversation={() => onConversation(agent.id, remote)} />;
+        onConversation={() => onConversation(agent, remote)} />;
     const listClass = layout === "list"
       ? "divide-y divide-border overflow-hidden rounded-xl border border-border bg-card"
       : "grid gap-3 sm:grid-cols-2 xl:grid-cols-3";
