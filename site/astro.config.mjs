@@ -99,6 +99,18 @@ export default defineConfig({
             { label: 'Browser extension (preview)', slug: 'browser-extension' },
             { label: 'Skills and personas', slug: 'skills' },
             { label: 'The Board', slug: 'tasks' },
+            {
+              label: 'Dispatcher',
+              items: [
+                { label: 'Roles', slug: 'dispatcher/roles' },
+                { label: 'Projects, folders and clones', slug: 'dispatcher/projects' },
+                { label: 'Clients and sandboxes', slug: 'dispatcher/clients' },
+                { label: 'Branches, base merges and worktrees', slug: 'dispatcher/worktrees' },
+                { label: 'Pushing, Deploy, Shepherd and Blockers landing', slug: 'dispatcher/landing' },
+                { label: 'Claims, stopping, failures and limits', slug: 'dispatcher/sessions' },
+                { label: 'Refine', slug: 'dispatcher/refine' },
+              ],
+            },
             { label: 'MCP tools', slug: 'mcp' },
             { label: 'HTTP API', slug: 'api' },
           ],
