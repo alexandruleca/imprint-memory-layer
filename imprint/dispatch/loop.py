@@ -283,7 +283,7 @@ class Dispatcher:
         self.interval, self.poll = interval, poll
         self.sessions: dict[str, dispatched.Session] = {}
         self.skipped: dict[str, str] = {}  # project -> why it was passed over on the last pass
-        # (workspace, task) -> (role, reason, since): same reason kept until it changes (ADR 0297).
+        # (workspace, task) -> (role, reason, since): same reason kept until it changes (ADR 0298).
         # Loaded from and written through to dispatch.sqlite3 so CLI status shares them.
         self._pass_over_reasons: dict[tuple[str, str], tuple[str, str, float]] = {
             (row['workspace'], row['task']): (row['role'], row['reason'], float(row['since']))
@@ -399,7 +399,7 @@ class Dispatcher:
                     print(f'[imprint] dispatcher could not move ready-to-go Tasks in {workspace}: {error}',
                           file=sys.stderr, flush=True)
         # Prune departed pass-overs even when concurrency is full or the daily
-        # limit holds the Dispatcher, so symptoms clear when their cause ends (ADR 0297).
+        # limit holds the Dispatcher, so symptoms clear when their cause ends (ADR 0298).
         self.skipped = {}
         self._retain_workspaces(workspaces)
         lined_up = self._line_up(workspaces)
@@ -462,7 +462,7 @@ class Dispatcher:
             store.forget_pass_over(key[0], key[1])
 
     def _remember_pass_over(self, workspace: str, state: dict, reason: str, *, handback: bool = False) -> None:
-        """Keep the first time ``state`` was passed over for ``reason`` (ADR 0297)."""
+        """Keep the first time ``state`` was passed over for ``reason`` (ADR 0298)."""
         key = workspace, state['id']
         role = 'handback' if handback else state['role']
         previous = self._pass_over_reasons.get(key)
@@ -612,7 +612,7 @@ def busy() -> bool:
 
 def pass_overs(workspace: str | None = None) -> list[dict]:
     """Tasks this device's Dispatcher has been passing over, each with its
-    reason and when that reason started (ADR 0297).
+    reason and when that reason started (ADR 0298).
 
     Read from ``dispatch.sqlite3`` so ``imprint tasks dispatch status`` and
     Needs you see them outside the dashboard process. A live Dispatcher keeps

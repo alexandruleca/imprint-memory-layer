@@ -1,4 +1,4 @@
-"""Dispatcher symptoms: appear and clear (ADR 0297).
+"""Dispatcher symptoms: appear and clear (ADR 0298).
 
 These fixtures avoid a real git init so they run in sandboxes that refuse
 writing Git's hooks directory (Cursor CLI's Seatbelt / Landlock).
@@ -107,7 +107,7 @@ class PassOverTests(BoardCase):
         self.assertEqual(symptoms.compute('default', now=now), [])
 
     def test_pass_over_shows_without_a_live_dispatcher(self):
-        """CLI status runs outside the dashboard process (ADR 0297)."""
+        """CLI status runs outside the dashboard process (ADR 0298)."""
         now = time.time()
         store.remember_pass_over('default', self.task, 'work',
                                  'waiting for T-other to reach dev', now - 40 * 60)

@@ -174,7 +174,7 @@ test('Waiting to land lists a Done Task with its reason and link (ADR 0288)', as
   await expect(page.locator('body')).not.toHaveCSS('overflow-x', 'scroll');
 });
 
-test('the Symptoms group shows facts and age at phone and desktop widths (ADR 0295)', async ({ page }) => {
+test('the Symptoms group shows facts and age at phone and desktop widths (ADR 0298)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockNeedsYou(page, [row({
     kind: 'symptom', id: 'symptom:pass_over:default:T-stuck:1', task: 'T-stuck',

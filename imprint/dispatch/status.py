@@ -131,7 +131,7 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
         # Whether this device keeps to itself, and the paired devices that do (ADR 0272).
         'keep': here in kept,
         'keeping': sorted(kept - {here}),
-        # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0295).
+        # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0298).
         'symptoms': symptoms.compute(workspace),
     }
     if projects:

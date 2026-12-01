@@ -197,6 +197,8 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
         <Bot aria-hidden className="size-4 text-muted-foreground" />
         <span id="dispatcher-title" className="font-medium">Dispatcher</span>
         <div role="group" aria-labelledby="dispatcher-title" className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+          {/* Each checkbox takes its name from the label around it (Base UI points aria-labelledby at it):
+              an aria-label of its own would join the label's text and name it twice, "Land Land". */}
           {ROLES.map((r) => (
             // The label names the checkbox: an aria-label as well would say it twice ("Work Work").
             <label key={r.role} className="inline-flex items-center gap-1.5" title={r.hint}>

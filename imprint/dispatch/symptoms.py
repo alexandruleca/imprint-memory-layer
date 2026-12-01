@@ -1,4 +1,4 @@
-"""Deterministic Dispatcher symptoms, shown whether or not Mend is on (ADR 0297).
+"""Deterministic Dispatcher symptoms, shown whether or not Mend is on (ADR 0298).
 
 The Dispatcher computes these without an agent from the state it already
 keeps: pass-over reasons, run records, landing answers, and a cached ``gh``

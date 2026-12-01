@@ -119,7 +119,7 @@ def _connect() -> sqlite3.Connection:
     # The projects this device's Dispatcher cloned because it had no folder for them (ADR 0253).
     conn.execute('CREATE TABLE IF NOT EXISTS clones (workspace TEXT NOT NULL, project TEXT NOT NULL, path TEXT NOT NULL,'
                  ' distro TEXT, remote TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (workspace, project))')
-    # Pass-over reasons the Dispatcher has been holding, with when each reason started (ADR 0297).
+    # Pass-over reasons the Dispatcher has been holding, with when each reason started (ADR 0298).
     # Device-local like the rest of this store, so CLI status and a restarted dashboard share them.
     conn.execute('CREATE TABLE IF NOT EXISTS pass_overs (workspace TEXT NOT NULL, task TEXT NOT NULL,'
                  ' role TEXT NOT NULL, reason TEXT NOT NULL, since REAL NOT NULL,'
