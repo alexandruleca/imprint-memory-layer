@@ -34,7 +34,7 @@ It is the Blocked mark's text with the options, the recommendation and the categ
 **A later answer.** An Assumption stays on Needs you while its Task is open, so the person can still answer it. It was acted on once a session claimed the Task after it was made; an answer before that only replaces it. When the person's answer differs from an Assumption already acted on:
 
 - while the Task is not Done, its claim ends, whatever its status, so the session that was working the assumption cannot submit that work, and In progress or in Review it goes back to Ready with the answer; a Task the person already moved to Ready or Backlog stays there (a Dispatched run stops when the person releases its claim, [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md));
-- once it is Done, Imprint creates a Ready follow-up Task linked to it, "Change <assumption> to <answer>": in the same project and Feature, blocked by the Done Task, tagged `assumption`, with a criterion that the work follows the answer.
+- once it is Done, Imprint creates a Ready follow-up Task linked to it, "Change `<assumption>` to `<answer>`": in the same project and Feature, blocked by the Done Task, tagged `assumption`, with a criterion that the work follows the answer.
 
 ## Rejected alternatives
 
