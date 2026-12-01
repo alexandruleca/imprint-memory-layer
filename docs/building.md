@@ -119,6 +119,8 @@ Use the **Build release artifacts** manual workflow on main or dev for a build-o
 
 Branch push and PR CI run Go checks, Python dependency/unit/runtime checks on five native targets, dashboard lint/production build/Playwright, Electron navigation/service/lifecycle tests and workflow linting. Electron packaging/archive-content checks belong to the release workflow on main and dev; container builds/smoke run only on main. Superseded compile/test runs are cancelled per branch. Signing/notarization and interactive GUI/tray checks remain separate release requirements; see [installer limitations](../installers/README.md).
 
+A run for a push to `dev` or `main` is never cancelled by a newer push: GitHub keeps one running and one pending run per branch, and a newer push replaces the pending one, so each finished run is a verdict on everything merged up to its commit ([ADR 0294](adr/0294-ci-on-dev-and-main-runs-to-completion.md)). A pull request's newer push still cancels its older run.
+
 CI jobs have explicit deadlines: 60 minutes each, and 90 for jobs emulating arm64 (see [CI runners](ci-runners.md)). On the Linux runners, Playwright installs Chromium and its system libraries with `npx playwright install --with-deps chromium`. Browser tests still launch Chromium and fail if required runtime libraries are missing.
 
 The separate [nightly Trivy security scan](security-scanning.md) checks source, dependency locks, configuration and secrets daily at 01:23 UTC, publishes reports and fails on high/critical findings. It also has a manual trigger.

@@ -212,7 +212,7 @@ The default installer resolves `/releases/latest`, which GitHub maps to the most
 | Channel | Tag pattern | Produced by |
 |---|---|---|
 | **stable** | `vX.Y.Z` | conventional-commit release on every merge to `main` |
-| **dev** | `vX.Y.Z-dev.N` | prerelease of the next stable version, built on demand by a manual Release run on `dev` when the commits since the last stable release hold a `feat`, `fix`, `perf` or breaking change; `N` counts the builds of that version |
+| **dev** | `vX.Y.Z-dev.N` | prerelease of the next stable version, built on demand by a manual Release run on `dev` (`gh workflow run release.yml --ref dev`, once CI has passed on that dev commit) when the commits since the last stable release hold a `feat`, `fix`, `perf` or breaking change; `N` counts the builds of that version |
 
 Dev builds go through the same packaging and native checks as stable releases. A dev build ranks below the stable release it leads to: `v0.25.0-dev.3` comes after `v0.24.1` and before `v0.25.0`. The dev channel installs the highest version published, prerelease or stable. Once `dev` has been released as stable, that stable release is also the dev channel's latest build, because no prerelease is built for a commit that `main` holds.
 

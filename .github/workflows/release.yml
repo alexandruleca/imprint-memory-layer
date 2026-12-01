@@ -2,7 +2,8 @@ name: Release
 
 # main publishes a stable release on every push. dev prereleases of the next
 # stable version come from a manual run on dev, through the same build
-# (ADRs 0066, 0293): gh workflow run release.yml --ref dev
+# (ADRs 0066, 0293): gh workflow run release.yml --ref dev, once CI has
+# passed on that dev commit (a manual run is not gated on CI).
 on:
   push:
     branches: [main]
