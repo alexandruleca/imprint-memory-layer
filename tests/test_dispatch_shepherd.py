@@ -2,6 +2,7 @@
 hands back Tasks the review-round limit stopped unless they need the person
 (ADR 0271)."""
 
+import json
 import os
 import time
 from unittest.mock import patch
@@ -264,3 +265,35 @@ class HandBackTests(LoopCase):
         self.assertEqual(dispatched.shepherd_verdict('Read it.\n\nSHEPHERD: hand back — fixed'), ('hand back', 'fixed'))
         self.assertEqual(dispatched.shepherd_verdict('**SHEPHERD: Needs you: pick one**'), ('needs you', 'pick one**'))
         self.assertIsNone(dispatched.shepherd_verdict('I think it is fine.'))
+        # Cursor's result joins assistant texts with no separator, so the verdict
+        # line can stick to earlier narration and no longer match ^SHEPHERD:.
+        self.assertIsNone(dispatched.shepherd_verdict(
+            'I read the history.SHEPHERD: hand back — the fixes landed'))
+
+    def test_a_cursor_shepherds_verdict_is_read_from_its_final_message_not_the_joined_result(self):
+        """Cursor stream-json: narration, then a final assistant whose last (only)
+        line is SHEPHERD:, then a result that joins them with no separator.
+        _shepherd_ended must use the final assistant message (client=cursor)."""
+        self.stopped_by_rounds()
+        narration = 'I read the history.'
+        final = 'SHEPHERD: hand back — the fixes landed'
+        glued = narration + final  # no separator: hides ^SHEPHERD: in the result
+        path = store.log_path('cursor-shepherd-verdict')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('\n'.join(json.dumps(event) for event in [
+            {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': narration}]}},
+            {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': final}]}},
+            {'type': 'result', 'subtype': 'success', 'result': glued},
+        ]), encoding='utf-8')
+        # The joined result hides the verdict; the final assistant message does not.
+        self.assertIsNone(dispatched.shepherd_verdict(dispatched.log_tail(path)))
+        self.assertEqual(
+            dispatched.shepherd_verdict(dispatched.log_tail(path, client='cursor')),
+            ('hand back', 'the fixes landed'))
+        run = {'id': 'cursor-shepherd-verdict', 'task': self.task, 'workspace': 'default',
+               'client': 'cursor', 'role': 'review', 'handback': True}
+        outcome, detail = dispatched._shepherd_ended(run, tasks.get(self.task), 'Cursor CLI')
+        self.assertEqual((outcome, detail), ('handed-back', 'handed the Task back to agents'))
+        state = tasks.get(self.task)
+        self.assertEqual((state['status'], state['assignees'], state['holder']),
+                         ('ready', [], None))
