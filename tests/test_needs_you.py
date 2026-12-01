@@ -142,11 +142,15 @@ class ReasonTests(NeedsYouCase):
             tasks.assign(task, add=['user'], actor=SYSTEM)
         tasks.move(self.task, 'done')
         tasks.move(other, 'cancelled')
-        self.assertEqual(self.rows(), [])
+        # Comments and assignments of Done/Cancelled do not wait (ADR 0265). A Done
+        # Task may still wait under Waiting to land until its work lands (ADR 0288).
+        self.assertEqual([r for r in self.rows() if r['kind'] != 'landing'], [])
+        self.assertEqual([r['task'] for r in self.rows('landing')], [self.task])
         self.assertEqual(tasks.user_inbox(mark=False), [])
         self.assertEqual(self.api.get('/api/tasks/inbox').json()['comments'], [])  # the toasts and the drawer
         tasks.move(other, 'ready')  # reopened: what was written to the person waits again
-        self.assertEqual({r['kind'] for r in self.rows()}, {'comment', 'assigned'})
+        self.assertEqual({r['kind'] for r in self.rows() if r['kind'] != 'landing'},
+                         {'comment', 'assigned'})
 
     def test_every_unread_comment_waits_not_only_the_newest(self):
         agent = tasks.agent('conversation:worker', name='anvil', client='codex')
@@ -235,6 +239,13 @@ class CountTests(NeedsYouCase):
         # The count stays one, and the desktop app learns the Needs-you tab has an entry to open.
         self.assertEqual((found['count'], found['needs_you'], found['needs_you_listed']), (1, 0, 1))
 
+    def test_the_orb_reads_live_once_for_both_counts_without_todays_tokens(self):
+        with patch('imprint.agents_live.live', return_value={'agents': []}) as read:
+            self.api.get('/api/agents/waiting')
+            self.rows()
+        self.assertEqual(read.call_count, 2)  # once for the orb, once for the list on its own
+        self.assertTrue(all(call.kwargs == {'tokens': False} for call in read.call_args_list))
+
     def test_nothing_listed_on_a_quiet_board(self):
         found = self.api.get('/api/agents/waiting').json()
         self.assertEqual((found['count'], found['needs_you'], found['needs_you_listed']), (0, 0, 0))
@@ -256,3 +267,64 @@ class CountTests(NeedsYouCase):
         rows = [{'kind': 'answer', 'id': 'answer:sess-1:5'}, {'kind': 'answer', 'id': 'answer:sess-9:5'},
                 {'kind': 'comment', 'id': 'abc'}]
         self.assertEqual([r['id'] for r in needs_you.beyond(rows, ['sess-1'])], ['answer:sess-9:5', 'abc'])
+
+
+class QuestionTests(NeedsYouCase):
+    """A Question on a Task is answered in the list (ADR 0256)."""
+
+    def ask(self, category='decision'):
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        return tasks.block(self.task, 'Which tax table applies?', options=['2025', '2026'], recommendation='2026',
+                           category=category, actor=agent)
+
+    def test_a_question_is_a_row_with_its_options_and_recommendation(self):
+        self.ask()
+        [row] = self.rows('question')
+        self.assertEqual(row['task'], self.task)
+        self.assertIn('anvil (codex) asks: Which tax table applies?', row['reason'])
+        question = row['question']
+        self.assertEqual((question['options'], question['recommendation'], question['category'], question['assumed']),
+                         (['2025', '2026'], 1, 'decision', None))
+        self.assertGreater(question['until'], time.time())
+
+    def test_a_question_the_person_asked_says_so(self):
+        tasks.block(self.task, 'Which?', options=['a', 'b'], recommendation='a', category='decision')
+        [row] = self.rows('question')
+        self.assertTrue(row['reason'].startswith('You ask: Which?'))
+
+    def test_a_question_that_never_times_out_has_no_deadline(self):
+        self.ask('security')
+        [row] = self.rows('question')
+        self.assertIsNone(row['question']['until'])
+
+    def test_tapping_an_option_answers_it_unblocks_the_task_and_ends_the_row(self):
+        self.ask()
+        [row] = self.rows('question')
+        answered = self.api.post(f'/api/tasks/{self.task}/answer',
+                                 json={'option': 1, 'question': row['question']['id'], 'workspace': 'default'}).json()
+        self.assertIsNone(answered['task']['blocked'])
+        self.assertEqual(answered['task']['questions'][0]['answer']['text'], '2025')
+        self.assertEqual(self.rows('question'), [])
+
+    def test_the_person_may_write_their_own_answer(self):
+        self.ask()
+        answered = self.api.post(f'/api/tasks/{self.task}/answer', json={'text': 'Ask the accountant'}).json()
+        self.assertEqual(answered['task']['questions'][0]['answer']['text'], 'Ask the accountant')
+        refused = self.api.post(f'/api/tasks/{self.task}/answer', json={'text': 'again'})
+        self.assertEqual(refused.status_code, 400)
+
+    def test_an_assumed_question_stays_a_row_the_person_can_still_answer(self):
+        with patch.object(time, 'time', return_value=time.time() - 13 * 3600):
+            self.ask()
+        self.assertEqual(tasks.assume_due('default', hours=12), [self.task])
+        [row] = self.rows('question')
+        self.assertTrue(row['id'].startswith('assumed:'))
+        self.assertEqual(row['question']['assumed'], '2026')
+        self.assertIn('Imprint assumed "2026"', row['reason'])
+        self.api.post(f'/api/tasks/{self.task}/answer', json={'option': 2})
+        self.assertEqual(self.rows('question'), [])
+
+    def test_a_question_can_be_asked_through_the_api(self):
+        asked = self.api.post(f'/api/tasks/{self.task}/block', json={
+            'reason': 'Which?', 'options': ['a', 'b'], 'recommendation': 2, 'category': 'access'}).json()
+        self.assertEqual(asked['task']['questions'][0]['recommendation'], 1)

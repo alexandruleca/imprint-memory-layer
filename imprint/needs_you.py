@@ -6,15 +6,19 @@ Tasks assigned to the person, follow-ups of follow-ups that dispatched
 work fed (Generation 2, ADRs 0227, 0259), Stale
 Tasks whose work is on another device, Blockers whose commits have yet to
 reach the base, a Dispatcher that switched itself
-off, and agents waiting for the person's answer on the Agents page.
+off, agents waiting for the person's answer on the Agents page, and
+Questions agents asked on Tasks, answered right in the list, with those
+Imprint answered by their recommendation, which the person may still
+change (ADR 0256).
 
 A row stays until its reason ends or the person dismisses it, and nothing
-of a Done or Cancelled Task waits (ADR 0265). Dismissing a comment marks it
-read; dismissing any other row records a read mark for the version of its
-reason (since the person was assigned, since it reached Review, the Stale
-claim), so it reaches paired devices (``merge.py`` exchanges the user's
-``read:`` marks) and the row comes back only when that reason starts again,
-not on any other change to its Task.
+of a Cancelled Task waits (ADR 0265). A Done Task waits only while its work
+has not landed: Needs you's Waiting to land group (ADR 0288). Dismissing a
+comment marks it read; dismissing any other row records a read mark for the
+version of its reason (since the person was assigned, since it reached
+Review, the Stale claim, the landing reason), so it reaches paired devices
+(``merge.py`` exchanges the user's ``read:`` marks) and the row comes back
+only when that reason starts again, not on any other change to its Task.
 """
 
 from __future__ import annotations
@@ -54,9 +58,10 @@ def _reviewed_somewhere(workspace: str) -> bool:
     """Whether a device's Dispatcher, this one or a paired one, reviews this
     workspace's Tasks (ADR 0237); an earlier release's ``on`` counts."""
     from .dispatch import store
-    if 'review' in store.roles(workspace):
+    if 'review' in store.roles(workspace) and store.review_branches(workspace):
         return True
-    return any(d['on'] and 'review' in (d.get('roles') or []) for d in tasks.dispatching(workspace))
+    return any(d['on'] and d.get('review_branches', True) and 'review' in (d.get('roles') or [])
+               for d in tasks.dispatching(workspace))
 
 
 def _versioned(kind: str, state: dict, version=None) -> str:
@@ -77,11 +82,52 @@ def _assigned_at(state: dict, workspace: str) -> float:
     return since
 
 
+def _question(asked: dict, hours: float) -> dict:
+    """What the list shows of a Question and offers to answer."""
+    answer = asked.get('answer') or {}
+    waits = hours > 0 and asked.get('category') == 'decision' and not answer
+    return {'id': asked['id'], 'text': asked['text'], 'options': asked['options'],
+            'recommendation': asked.get('recommendation'), 'category': asked.get('category'),
+            'assumed': answer.get('text') if answer.get('assumed') else None,
+            'assumed_at': answer.get('at') if answer.get('assumed') else None,
+            'until': asked['at'] + hours * 3600 if waits else None}
+
+
+def _question_rows(open_states: list[dict], workspace: str) -> list[dict]:
+    """A Question waiting on each Task, and one Imprint assumed that the
+    person has not answered: each is answered in the list (ADR 0256)."""
+    from .tasks import questions
+    try:
+        hours = questions.wait_hours()
+    except Exception:  # a broken setting must not empty the list
+        hours = 0.0
+    found = []
+    for state in open_states:
+        asked = tasks.pending_question(state)
+        assumed = None if asked else tasks.assumption(state)
+        if asked:
+            kind = asked['by'].get('kind')
+            who = tasks.label(asked['by']) if kind == 'agent' else 'You' if kind == 'user' else 'Imprint'
+            row = _row('question', f"question:{state['id']}:{asked['id']}", state['id'], state['title'],
+                       _short(f"{who} {'ask' if who == 'You' else 'asks'}: {asked['text']}"), asked['at'], workspace, state.get('project'))
+            row['question'] = _question(asked, hours)
+            found.append(row)
+        elif assumed:
+            row = _row('question', f"assumed:{state['id']}:{assumed['id']}", state['id'], state['title'],
+                       _short(f"Nobody answered in time, so Imprint assumed \"{assumed['answer']['text']}\" for: "
+                              f"{assumed['text']}"), assumed['answer']['at'], workspace, state.get('project'))
+            row['question'] = _question(assumed, hours)
+            found.append(row)
+    return found
+
+
 def _task_rows(workspace: str) -> list[dict]:
     from .dispatch import guards, store
     states = tasks.listing(workspace=workspace)
     open_states = [s for s in states if s['status'] not in ('done', 'cancelled')]
-    found = []
+    landing_questions = [s for s in states if s['status'] == 'done'
+                         and (tasks.pending_question(s) or tasks.assumption(s) or {}).get('landing')]
+    found = _question_rows(open_states + landing_questions, workspace)
     for state in open_states:
         if 'user' in state['assignees']:
             since = _assigned_at(state, workspace)
@@ -114,15 +160,25 @@ def _task_rows(workspace: str) -> list[dict]:
             found.append(_row('stale', _versioned('stale', state, claimed), state['id'], state['title'],
                               'Stale, and its last commit is on another device: push it, or take it over there.',
                               state['updated_at'], workspace, state.get('project')))
-    for state in open_states:
-        if state.get('kind') == 'feature':
-            continue
-        for blocker in guards.unlanded_blockers(state, workspace):
-            key = _versioned(f'blocker:{blocker}', state)
-            found.append(_row('blocker', key, state['id'], state['title'],
-                              f"Waiting for {blocker}'s work to reach this Task's base.",
-                              state['updated_at'], workspace, state.get('project')))
+    # One memo for Blockers and Waiting-to-land: each project folder (and its
+    # branch listing) is resolved once per Needs-you read, never twice.
+    git_memo: dict = {}
+    found += _blocker_rows(workspace, open_states, {s['id']: s for s in states}, memo=git_memo)
+    # Review-status merge refusals only; Done Tasks wait under Waiting to land (ADR 0288).
     found += _merge_rows(workspace, [s for s in open_states if s['status'] == 'review'])
+    from . import landing
+    found += landing.rows(workspace, memo=git_memo)
+    # Work paused while reviewed Tasks wait to land (ADR 0289): one row per gated
+    # project, linking the person to Waiting to land; gone once the count drops.
+    # paused → unlanded_counts → refresh hits the cache landing.rows just filled.
+    if 'work' in store.roles(workspace):
+        for pause in landing.paused(workspace):
+            since = pause.get('since') or 0.0
+            row = _row('dispatcher', f"unlanded:{workspace}:{pause['project']}:{pause['count']}",
+                       None, pause['project'], pause['message'], since, workspace, pause['project'])
+            # Needs-you filter `?needs=landing` shows the Waiting to land group.
+            row['links'] = [{'label': 'Waiting to land', 'url': '/agents/?needs=landing#needs-you'}]
+            found.append(row)
     limit = guards.limit('dispatch.failure_limit')
     if limit > 0 and not store.roles(workspace) and guards.failures_in_a_row() >= limit:
         last = store.recent(1)
@@ -130,6 +186,34 @@ def _task_rows(workspace: str) -> list[dict]:
         found.append(_row('dispatcher', f'dispatcher:{workspace}:{at or 0:.3f}', None, "This device's Dispatcher",
                           f'It switched itself off after {limit} Dispatched sessions failed in a row: see why on '
                           'their Tasks, then tick its roles again on the Board.', at, workspace))
+    return found
+
+
+def _blocker_rows(workspace: str, open_states: list[dict], known: dict[str, dict],
+                  *, memo: dict | None = None) -> list[dict]:
+    """Done Blockers whose work has not reached their Task's base (ADR
+    0254). git runs on the device's projects: once per folder, base and
+    commit for the whole list, never over the network, and not for a row
+    the person dismissed, which stays hidden until its reason starts again
+    (ADR 0265). ``memo`` is shared with Waiting-to-land in the same read."""
+    from .dispatch import guards
+    candidates = []
+    for state in open_states:
+        if state.get('kind') == 'feature':
+            continue
+        commits = guards.blocker_commits(state, workspace, known)
+        if commits:
+            candidates.append((state, commits, {blocker: _versioned(f'blocker:{blocker}', state) for blocker in commits}))
+    keys = [f'{DISMISSED}{key}' for _, _, keyed in candidates for key in keyed.values()]
+    shown = set(tasks.unseen('user', keys, workspace=workspace)) if keys else set()
+    shared = {} if memo is None else memo
+    found = []
+    for state, commits, keyed in candidates:
+        asked = {blocker: commit for blocker, commit in commits.items() if f'{DISMISSED}{keyed[blocker]}' in shown}
+        for blocker in guards.unlanded_blockers(state, workspace, memo=shared, commits=asked):
+            found.append(_row('blocker', keyed[blocker], state['id'], state['title'],
+                              f"Waiting for {blocker}'s work to reach this Task's base.",
+                              state['updated_at'], workspace, state.get('project')))
     return found
 
 
@@ -141,22 +225,22 @@ PASSED_NOTE = 'is ready to merge.'
 def _merged_somewhere(workspace: str) -> bool:
     """Whether a device's Dispatcher, this one or a paired one, deploys or shepherds this workspace's Tasks."""
     from .dispatch import store
-    if store.roles(workspace) & {'deploy', 'shepherd'}:
+    if 'land' in store.roles(workspace):
         return True
-    return any(d['on'] and {'deploy', 'shepherd'} & set(d.get('roles') or []) for d in tasks.dispatching(workspace))
+    return any(d['on'] and {'land', 'deploy', 'shepherd'} & set(d.get('roles') or []) for d in tasks.dispatching(workspace))
 
 
 def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
-    """Reviewed Tasks Deploy or the Shepherd may not merge, waiting for the
-    person to merge them, with the link Imprint wrote (ADR 0270): from the
-    Task's kept comments, a refusal note with no "Deployed" note after it.
-    A Done Task waits here though its comments do not (ADR 0265)."""
+    """Reviewed Tasks still in Review that Deploy or the Shepherd may not
+    merge, waiting for the person, with the link Imprint wrote (ADR 0270).
+    Done Tasks wait under Waiting to land instead (ADR 0288)."""
     from .dispatch import deploy
-    refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE)
+    refusals = (deploy.DEFAULT_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE, deploy.BASE_GONE,
+                deploy.FAILED)  # ADR 0274: a failed deploy, a Task's branch as base
     # A passed review's note waits too, when no device's Deploy or Shepherd would merge it.
     passed = () if _merged_somewhere(workspace) else (PASSED_NOTE,)
     found = []
-    for state in [*tasks.listing(status='done', workspace=workspace), *in_review]:
+    for state in in_review:
         note = None
         for comment in state.get('comments') or []:
             if (comment.get('by') or {}).get('kind') != 'system':
@@ -169,7 +253,7 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
         if note is None:
             continue
         if PASSED_NOTE in note['text']:
-            reason = f"{note['text']} No device's Deploy or Shepherd merges it: merge it yourself."
+            reason = f"{note['text']} No device has Land on: merge it yourself."
         else:
             reason = 'Reviewed and ready to merge, but Imprint ' + note['text'].replace('The Dispatcher on this device ', '', 1)
         row = _row('merge', f"merge:{state['id']}:{note['id']}", state['id'], state['title'], _short(reason),
@@ -180,12 +264,14 @@ def _merge_rows(workspace: str, in_review: list[dict]) -> list[dict]:
     return found
 
 
-def _answers(workspace: str) -> list[dict]:
+def _answers(workspace: str, report: dict | None = None) -> list[dict]:
     """Agents on this device waiting for the person's answer, from the
-    Agents page's live state when it reports them (``needs_answer``)."""
+    Agents page's live state when it reports them (``needs_answer``):
+    ``report`` when the caller has it, else Live's running sessions alone,
+    without the transcripts of ended ones, read only for today's tokens."""
     try:
         from . import agents_live
-        report = agents_live.live()
+        report = agents_live.live(tokens=False) if report is None else report
     except Exception as error:  # The list must not fail because a transcript could not be read.
         print(f'[imprint] needs-you could not read the live agents: {error}', file=sys.stderr, flush=True)
         return []
@@ -197,42 +283,56 @@ def _answers(workspace: str) -> list[dict]:
         question = agent.get('question') or activity.get('question') or 'It is waiting for your answer.'
         since = agent.get('since') or activity.get('since')
         task = agent.get('task') or {}
+        name = agent.get('name') or agent.get('client') or 'An agent'
+        title = task.get('title') or name
+        if agent.get('hosted'):
+            name = 'Cursor'
+            title = f"Cursor (hosted) in {agent.get('project') or agent.get('directory') or 'a session'}"
         row = _row('answer', f"answer:{agent['id']}:{since or 0}", task.get('id'),
-                   task.get('title') or agent.get('name') or agent.get('client') or 'An agent',
-                   _short(f"{agent.get('name') or agent.get('client') or 'An agent'} asks: {question}"),
+                   title, _short(f"{name} asks: {question}"),
                    since, agent.get('workspace') or workspace, agent.get('project') or task.get('project'))
         if agent.get('prompts'):  # its client's prompt, which the list answers (ADR 0249)
             row['prompt'] = agent['prompts'][0]
         found.append(row)
     for prompt in report.get('prompts') or []:
-        # A Claude Code session without a running Imprint server of its own: the prompt alone.
+        # A Claude Code or Cursor session without a running Imprint server of its own: the prompt alone.
         said = (prompt['questions'][0]['question'] if prompt.get('questions')
                 else f"{prompt['tool']}: {prompt.get('description') or prompt.get('preview') or ''}")
-        row = _row('answer', f"prompt:{prompt['id']}", None, f"Claude Code in {prompt.get('cwd') or 'a session'}",
-                   _short(f'Claude Code asks: {said}'), prompt.get('created_at'), workspace)
+        client = 'Cursor' if prompt.get('client') == 'cursor' else 'Claude Code'
+        if prompt.get('hosted'):  # a session this device hosts, named by its project (ADR 0281)
+            title = f"{client} (hosted) in {prompt.get('project') or prompt.get('cwd') or 'a session'}"
+        else:
+            title = f"{client} in {prompt.get('cwd') or 'a session'}"
+        row = _row('answer', f"prompt:{prompt['id']}", None, title, _short(f'{client} asks: {said}'),
+                   prompt.get('created_at'), workspace, prompt.get('project'))
         row['prompt'] = prompt
         found.append(row)
     return found
 
 
-def rows(workspace: str | None = None) -> dict:
+def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     """Everything waiting for the person, newest first: comments from every
-    workspace, the rest from the workspace on show."""
+    workspace, the rest from the workspace on show. ``live``: Live's report
+    when the caller has just read it (``agents_live.live``)."""
     active = workspace or config.get_active_workspace()
     workspaces = [active, *(w for w in config.get_known_workspaces() if w != active)]
-    found = [*_comments(workspaces), *_task_rows(active), *_answers(active)]
+    found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live)]
     dismissed = set(_dismissed([r for r in found if r['kind'] != 'comment'], active))
     found = [r for r in found if r['id'] not in dismissed]
-    found.sort(key=lambda r: -(r['since'] or 0))
+    # Escalated Waiting-to-land first (ADR 0288), then newest.
+    found.sort(key=lambda r: (0 if r.get('kind') == 'landing' and r.get('escalated') else 1, -(r['since'] or 0)))
     return {'workspace': active, 'rows': found}
 
 
 def beyond(rows_: list[dict], waiting_ids) -> list[dict]:
     """The rows an agents-waiting count does not already hold: an agent
     waiting for the person's answer is one of the waiting agents too, and
-    counts once (ADR 0241)."""
+    counts once (ADR 0241). Waiting-to-land rows under a day old stay on the
+    list but do not count on the orb or tray (ADR 0288)."""
     waiting_ids = set(waiting_ids)
-    return [r for r in rows_ if not (r['kind'] == 'answer' and r['id'].split(':')[1] in waiting_ids)]
+    return [r for r in rows_
+            if not (r['kind'] == 'answer' and r['id'].split(':')[1] in waiting_ids)
+            and not (r['kind'] == 'landing' and not r.get('escalated'))]
 
 
 def entries(rows_: list[dict]) -> int:

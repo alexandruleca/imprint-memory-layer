@@ -3,12 +3,15 @@ title: ADR 0237 — A device's Dispatcher does only the roles the person switche
 description: The Dispatcher's single switch per device and workspace becomes four role switches, Work, Review, Refine and Deploy, each off by default, so a device can, for example, only review and deploy.
 ---
 
-- Status: Amended
+- Status: Superseded
 - Date: 2026-11-28
+- Superseded by: [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md) — the role list only
 - Amends:
   - [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) — its "The switch": four role switches per device and workspace in place of one, `on` and `off` kept as shortcuts
   - [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md) — its switch of its own: refinement becomes the Refine role
-- Amended by: [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — its roles: a fifth, Shepherd
+- Amended by:
+  - [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — its roles: a fifth, Shepherd
+  - [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md) — its "Switching off": only Dispatched sessions count toward `dispatch.failure_limit`, not deploys
 - Related: [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (only the person switches), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (the Deploy role), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Review Tasks no device will review)
 
 ## Context

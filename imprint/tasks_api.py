@@ -63,6 +63,8 @@ def board(project: str = "", feature: str = "", tag: str = "", status: str = "",
         return _refused(error)
     # A Feature's status follows its Tasks, so it has no column: the Features tab shows it (ADR 0242).
     shown = [state for state in shown if state['kind'] != 'feature']
+    from . import landing
+    landing.attach(shown, workspace)  # Done Tasks carry landed / not landed (ADR 0288)
     columns = {name: [] for name in tasks.STATUSES}
     for state in shown:
         columns[state['status']].append(state)
@@ -227,7 +229,10 @@ async def create(request: Request):
 def details(task_id: str):
     """One Task with its Generation (ADR 0259), its history, its handoff and the Tasks it links to."""
     try:
-        return {'task': {**tasks.get(task_id), 'generation': tasks.generation(task_id)}, 'history': tasks.history(task_id),
+        state = {**tasks.get(task_id), 'generation': tasks.generation(task_id)}
+        from . import landing
+        landing.attach([state])
+        return {'task': state, 'history': tasks.history(task_id),
                 'handoff': tasks.handoff(task_id), 'related': tasks.related(task_id)}
     except (ValueError, LookupError) as error:
         return _refused(error)
@@ -243,8 +248,8 @@ def delete(task_id: str):
 
 @router.post("/{task_id}/{action}")
 async def change(task_id: str, action: str, request: Request):
-    """move, edit, append, comment, tags, assignees, link, block, unblock,
-    release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
+    """move, edit, append, comment, tags, assignees, link, block (a Question
+    with ``options``), answer (a Question, ADR 0256), unblock, release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
     0258), as the user."""
     try:
         body = await _body(request) if action not in ('unblock', 'release', 'pickup') else {}
@@ -273,7 +278,18 @@ async def change(task_id: str, action: str, request: Request):
                 links['feature'] = str(body.get('feature') or '')
             state = tasks.link(task_id, **links)
         elif action == 'block':
-            state = tasks.block(task_id, str(body.get('reason') or ''))
+            if body.get('options') is not None:
+                state = tasks.block(task_id, str(body.get('reason') or ''), options=_list(body, 'options'),
+                                    recommendation=body.get('recommendation'), category=str(body.get('category') or ''))
+            else:
+                state = tasks.block(task_id, str(body.get('reason') or ''))
+        elif action == 'answer':
+            # The person's answer to its Question (ADR 0256), from Needs you or the Task.
+            option = body.get('option')
+            done = tasks.answer(task_id, str(body.get('text') or ''), option=option,
+                                question=str(body.get('question') or '') or None,
+                                workspace=str(body.get('workspace') or '') or None)
+            return {'task': done['task'], 'reopened': done['reopened'], 'follow_up': done['follow_up']}
         elif action == 'unblock':
             state = tasks.unblock(task_id)
         elif action == 'release':

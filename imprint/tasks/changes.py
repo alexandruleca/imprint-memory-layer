@@ -9,7 +9,7 @@ import uuid
 from .actors import _actor
 from .state import _set_changes
 from .store import _append, _draw_id, _project, _state, _uid, _writing
-from .validation import ASSIGNEES, CRITERION_CHARS, TAGS, TEXT_CHARS, TITLE_CHARS, _assignees, _criteria, _limit, _priority, _project_name, _redacted, STATUS_LABELS, status_ref, _tags, _text
+from .validation import ASSIGNEES, CRITERION_CHARS, TAGS, TEXT_CHARS, TITLE_CHARS, _assignees, _criteria, _limit, _priority, _project_name, _question, _redacted, STATUS_LABELS, status_ref, _tags, _text
 from .view import _view
 
 
@@ -211,6 +211,9 @@ def move(task: str, status: str, *, position: float | None = None, actor: dict |
             if status != 'cancelled' and state['status'] != 'cancelled':
                 raise ValueError(_following(conn, uid))
             return
+        if actor['kind'] == 'agent' and (state['holder'] or {}).get('landing') \
+                and state['holder']['session'] == actor['session']:
+            raise PermissionError('A landing session hands its result to Land in a checkpoint')
         if status == 'ready' and not state['acceptance']:
             raise ValueError('A task moves to ready only with at least one acceptance criterion')
         if status == 'done' and actor['kind'] == 'agent':
@@ -260,8 +263,14 @@ def link(task: str, *, feature=_UNSET, add_blockers=(), remove_blockers=(), acto
     return _change(task, 'linked', links, actor, workspace)
 
 
-def block(task: str, reason: str, *, actor: dict | None = None, workspace: str | None = None) -> dict:
-    """Mark a Task Blocked; it keeps its status."""
+def block(task: str, reason: str, *, options=None, recommendation=None, category=None,
+          actor: dict | None = None, workspace: str | None = None) -> dict:
+    """Mark a Task Blocked; it keeps its status. With ``options`` the mark
+    is a Question to the person (ADR 0256): the reason is its text, two to
+    four options, the ``recommendation`` (one of them) and a ``category``."""
+    if options is not None or recommendation not in (None, '') or category:
+        text, question = _question(reason, options or [], recommendation, category)
+        return _change(task, 'blocked', {'reason': text, 'question': question}, actor, workspace)
     reason = _redacted([_text(reason, 'reason', CRITERION_CHARS)])[0]
     if not reason:
         raise ValueError('Say why it is blocked: a reason is required')

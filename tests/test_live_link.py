@@ -205,7 +205,8 @@ class LinkTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(b.shares({'workspace': 'private'}))
         # Stopping the watch stops the pushes, and an unwatched device pushes nothing.
         a.want_watch(False)
-        self.assertTrue(await until(lambda: not b.watched))
+        # b stops on the request; a forgets the report once b's answer arrives.
+        self.assertTrue(await until(lambda: not b.watched and a.watching is False))
         self.assertIsNone(a.report)
         self.assertIsNone(b.report)
 

@@ -98,6 +98,8 @@ DISPATCH_LIMITS = {
     'dispatch.session_minutes': (5, 1440),
     'dispatch.failure_limit': (0, 100),
     'dispatch.review_rounds': (1, 20),
+    'dispatch.decision_wait_hours': (0, 720),
+    'dispatch.unlanded_limit': (0, 100),
 }
 
 
@@ -119,6 +121,19 @@ def dispatch_failure_limit(raw: Any) -> int:
 
 def dispatch_review_rounds(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.review_rounds'])
+
+
+def dispatch_decision_wait_hours(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.decision_wait_hours'])
+
+
+def dispatch_unlanded_limit(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.unlanded_limit'])
+
+
+def hosted_max(raw: Any) -> int:
+    """Hosted agent sessions at once on this device (ADR 0278): 0 starts none."""
+    return _bounded_integer(raw, 0, 16)
 
 
 def research_tokens(raw):
@@ -450,10 +465,15 @@ SETTINGS: list[Setting] = [
             "Dispatched sessions the Dispatcher starts a day on this device (0 to 500)"),
     Setting("dispatch.failure_limit",       "IMPRINT_DISPATCH_FAILURE_LIMIT",       3,  dispatch_failure_limit,
             "Failed Dispatched sessions in a row after which the Dispatcher switches itself off; 0 never (up to 100)"),
+    Setting("dispatch.unlanded_limit",      "IMPRINT_DISPATCH_UNLANDED_LIMIT",      5,  dispatch_unlanded_limit,
+            "Done Tasks of one project that may wait to land before Work starts no new Ready Task there; 0 never (up to 100)"),
     Setting("dispatch.setup_projects",      "IMPRINT_DISPATCH_SETUP_PROJECTS",      True, bool,
             "Clone the projects this device's Dispatcher has work for but no folder for"),
     Setting("dispatch.review_rounds",       "IMPRINT_DISPATCH_REVIEW_ROUNDS",       4,  dispatch_review_rounds,
             "Returned Dispatched reviews after which a Task goes to the person (1 to 20)"),
+    Setting("dispatch.decision_wait_hours", "IMPRINT_DISPATCH_DECISION_WAIT_HOURS", 12, dispatch_decision_wait_hours,
+            "Hours to answer a decision Question before its recommendation is assumed, or to object before a Refinement moves to Ready. "
+            "Other Question categories always wait. 0 disables both automatic actions (ADRs 0256 and 0257)"),
     Setting("dispatch.claude_code.command", "IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND", "", str,
             "Claude Code's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.codex.command",       "IMPRINT_DISPATCH_CODEX_COMMAND",       "", str,
@@ -465,7 +485,13 @@ SETTINGS: list[Setting] = [
     Setting("dispatch.excluded_clients",    "IMPRINT_DISPATCH_EXCLUDED_CLIENTS",    "", str,
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,
-            "Comma-separated branches deploy may push to though they are the remote's default (ADR 0239)"),
+            "Comma-separated branches Land may push to though they are the remote's default (ADR 0239)"),
+
+    # ── Hosted agent sessions (ADR 0278) ──────────────────────
+    # Sessions the person starts and talks to on the Agents page; the
+    # Dispatcher's limits do not count them.
+    Setting("agents.hosted_max",            "IMPRINT_AGENTS_HOSTED_MAX",            4,  hosted_max,
+            "Hosted Cursor sessions that may run at once on this device (0 to 16; 0 starts none)"),
 
     # ── Client rules (ADR 0214) ───────────────────────────────
     # Setup gives clients that load skills a short rules block pointing to

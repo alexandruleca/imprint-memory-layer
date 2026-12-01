@@ -17,7 +17,7 @@ class BoundsTests(LoopCase):
     def test_out_of_bounds_and_non_whole_values_are_refused_with_the_bounds(self):
         for key, bad in (('dispatch.concurrency', '9'), ('dispatch.concurrency', '-1'), ('dispatch.concurrency', '1.5'),
                          ('dispatch.daily_limit', '501'), ('dispatch.session_minutes', '4'),
-                         ('dispatch.failure_limit', '101')):
+                         ('dispatch.failure_limit', '101'), ('dispatch.unlanded_limit', '101')):
             with self.subTest(key=key, value=bad), self.assertRaisesRegex(ValueError, 'expected a whole number from'):
                 config_schema.set_value(key, bad)
         self.assertEqual(config_schema.set_value('dispatch.concurrency', '8'), 8)

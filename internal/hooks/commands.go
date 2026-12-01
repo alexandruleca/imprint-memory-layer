@@ -69,6 +69,15 @@ func CursorPreCompactCommand(bp Paths) string   { return powershellCommand(bp, "
 func CursorPostSearchCommand(bp Paths) string   { return powershellCommand(bp, "post-search") }
 func CursorStopCommand(bp Paths) string         { return powershellCommand(bp, "stop") }
 
+// CursorApprovalCommand offers a shell or MCP call Cursor will ask about to
+// the dashboard, which may refuse it, for CursorApprovalTimeout less five
+// seconds before Cursor's own prompt shows (ADR 0277). Cursor's hook gate
+// cannot approve, so Allow stays in the terminal; a hook past its timeout is
+// stopped and Cursor asks as without it.
+func CursorApprovalCommand(bp Paths) string { return powershellCommand(bp, "cursor-approval") }
+
+const CursorApprovalTimeout = 15
+
 // CursorPostReadCommand reminds a Cursor session that reads before searching
 // Imprint, after the read (ADR 0142): Cursor's preToolUse can only allow or deny.
 func CursorPostReadCommand(bp Paths) string { return powershellCommand(bp, "cursor-post-read") }
@@ -89,4 +98,16 @@ func PromptNoticesCommand(bp Paths) string {
 func ToolNoticesCommand(bp Paths) string {
 	return "IMPRINT_PROMPT_DATA=" + quote(filepath.ToSlash(bp.DataDir)) + " IMPRINT_NOTICE_EVENT=PostToolUse . " +
 		quote(filepath.ToSlash(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")))
+}
+
+// CodexNoticesCommand prints the same notice to a Codex session, for event
+// (PostToolUse or UserPromptSubmit), as the WSL bridge does (ADR 0275).
+// Codex runs a hook in the user's login shell ($SHELL -lc), which need not
+// be a POSIX shell, so the script runs in sh rather than being sourced.
+// Empty on native Windows, where Codex runs hooks in cmd.exe.
+func CodexNoticesCommand(bp Paths, event string) string {
+	if runtime.GOOS == "windows" {
+		return ""
+	}
+	return "sh " + quote(filepath.Join(bp.ProjectDir, "imprint", "prompt_notices.sh")) + " " + quote(bp.DataDir) + " " + event
 }

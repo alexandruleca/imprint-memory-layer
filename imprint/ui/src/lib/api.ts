@@ -1200,6 +1200,8 @@ export type AgentSession = {
   project?: string; tasks?: string[]; outcome?: string | null; dispatched_role?: string | null; model?: string | null;
   tokens?: { new_input: number; cached_input: number; output: number } | null;
   conversation?: { source: string; project: string } | null;
+  /** A Cursor session Imprint hosted: History opens its record and can reopen it (ADR 0283). */
+  hosted?: boolean; reopenable?: boolean;
 };
 export type AgentClient = { client: string; sessions: number; connected: number; calls: number; errors: number; last_seen: number };
 export type AgentCall = {
@@ -1226,19 +1228,37 @@ export type LiveActivity = {
   /** The prompt its client shows, which the dashboard can answer (ADR 0249). */
   prompt?: AgentPrompt;
 };
-/** A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249). */
+/**
+ * A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249),
+ * a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277), or the
+ * request or question of a session this device hosts (`hosted`, ADR 0281).
+ */
 export type AgentPrompt = {
   id: string; tool: string; kind: "permission" | "question"; description: string | null; preview: string;
   questions: { question: string; header: string; multi: boolean; options: { label: string; description: string }[] }[];
-  /** What "Allow always" adds, in words: Claude Code's own suggestions. */
-  suggestions: string[]; created_at: number; expires_at: number; answered?: boolean;
+  /** What "Allow always" adds, in words: Claude Code's own suggestions, or for a hosted session Cursor's allowlist entry. */
+  suggestions: string[]; created_at: number;
+  /** When it stops waiting; none for a hosted session's, which waits as long as its turn. */
+  expires_at: number | null; answered?: boolean;
   session?: string; cwd?: string | null;
+  /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`). */
+  client?: "cursor" | null; terminal_allow?: boolean | null;
+  /** The hosted session it belongs to (ADR 0281): answered with its client's own choices, a question with Skip. */
+  hosted?: string | null; project?: string | null;
+  /** The entries Cursor adds to its allowlist when Allow always is chosen, as it names them (`Shell(echo)`). */
+  allowlist?: string[] | null;
+  /** Its client's own choices, by name and kind (`allow_once`, `allow_always`, `reject_once`). */
+  options?: { name: string; kind: string }[] | null;
 };
 export type PromptAnswer =
   | { decision: "allow" | "allow_always" }
   | { decision: "deny"; message?: string }
-  | { decision: "answer"; answers: { options: number[]; text?: string }[] };
-/** Claude Code's prompts waiting on this device. */
+  | { decision: "answer"; answers: { options: number[]; text?: string }[] }
+  /** Cursor's: let its own prompt ask in the terminal at once. */
+  | { decision: "terminal" }
+  /** A hosted session's question, left unanswered: its client goes on without the answers. */
+  | { decision: "skip" };
+/** Claude Code's prompts, Cursor's calls about to be asked and hosted sessions' requests, waiting on this device. */
 export const getAgentPrompts = () => fetchAPI<{ prompts: AgentPrompt[] }>("/api/agents/prompts");
 /** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). 409 when another answer already won or the terminal answered first. */
 export function answerAgentPrompt(id: string, answer: PromptAnswer) {
@@ -1266,6 +1286,8 @@ export type LiveAgent = {
   messages?: AgentMessage[];
   /** Prompts its client shows, which the dashboard can answer (ADR 0249). */
   prompts?: AgentPrompt[];
+  /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0283). */
+  hosted?: boolean; title?: string | null;
 };
 /** One of the person's messages to an agent session, and how far it got (ADR 0245). */
 export type AgentMessage = {
@@ -1281,13 +1303,18 @@ export function sendAgentMessage(sessionId: string, text: string) {
 export function getAgentMessages(sessionId: string) {
   return fetchAPI<{ messages: AgentMessage[] }>(`/api/agents/${encodeURIComponent(sessionId)}/messages`);
 }
-/** One part of a session's conversation, read from its transcript (ADR 0244). */
+/** One part of a session's conversation, read from its transcript (ADR 0244). A Cursor tool call has
+ * `no_result` (Cursor records none), and `turn` is the end of a Cursor turn with its `status` (ADR 0276).
+ * A hosted session's record (ADR 0278) adds `permission` (the person's answer to a request or a question, its
+ * `decision`; ADR 0281), `notice` (what Imprint says: a failed start, a stop) and `open` on a reply still being written. */
 export type ConversationEntry = {
-  kind: "prompt" | "reply" | "tool" | "result" | "context"; id: string; at: number | null;
-  text?: string; call?: string; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
+  kind: "prompt" | "reply" | "tool" | "result" | "context" | "turn" | "permission" | "notice"; id: string; at: number | null;
+  text?: string; call?: string | null; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
+  no_result?: boolean; status?: string | null; open?: boolean;
+  decision?: "allowed" | "rejected" | "unanswered" | "answered" | "skipped";
 };
 export type ConversationPart = {
-  client: "claude" | "codex" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
+  client: "claude" | "codex" | "cursor" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
   messages: AgentMessage[]; transcript: boolean;
 };
 /** A running session's conversation: its end, an earlier part (`before`), or what was written since `after`. */
@@ -1308,6 +1335,59 @@ export type LiveReport = {
 /** This device's running agents and what each is doing (ADR 0233). */
 export function getLive() {
   return fetchAPI<LiveReport>("/api/agents/live");
+}
+
+// ── Hosted sessions (ADR 0278) ─────────────────────────────────
+
+export type HostedState = "starting" | "working" | "waiting" | "idle" | "stopping" | "ended";
+/** A Cursor session Imprint hosts over ACP: started, talked to and stopped from the dashboard. */
+export type HostedSession = {
+  id: string; client: string; label: string; project: string; workspace: string; folder: string | null; distro: string | null;
+  model: string | null; mode: "agent" | "plan" | "ask"; title: string | null; state: HostedState; turn_at: number | null;
+  started_at: number; ended_at: number | null; outcome: string | null; detail: string | null; last_at: number | null;
+  active_at?: number | null; sandbox: boolean; notice: string; hosted?: boolean; reopenable?: boolean;
+  queue: { id: string; text: string; sent_at: number }[];
+  /** Its permission requests and questions, as Live and Needs you show them, answered with `answerAgentPrompt` (ADR 0281). */
+  prompts: AgentPrompt[];
+};
+export type HostedEntry = ConversationEntry & { n: number; v?: number };
+export type HostedList = { sessions: HostedSession[]; max: number; running: number; notice: string };
+export type HostedProject = { project: string; path: string; distro: string | null; cwd: string; available: boolean; reason: string | null };
+export type HostedOptions = {
+  client: string; label: string; workspace: string; projects: HostedProject[]; modes: string[]; max: number; running: number; notice: string;
+};
+export type HostedModel = { id: string; name: string; current: boolean };
+export type HostedConversation = { session: HostedSession; entries: HostedEntry[]; version: number };
+
+export function getHostedSessions() {
+  return fetchAPI<HostedList>("/api/agents/hosted");
+}
+/** What the start form offers: the projects with a folder here, the modes and the cap. */
+export function getHostedOptions() {
+  return fetchAPI<HostedOptions>("/api/agents/hosted/options");
+}
+/** Cursor's models where the project's session would run. */
+export function getHostedModels(project: string) {
+  return fetchAPI<{ models: HostedModel[] }>(`/api/agents/hosted/models?${new URLSearchParams({ project })}`);
+}
+export function startHosted(body: { project: string; text: string; model?: string | null; mode?: string }) {
+  return fetchAPI<{ session: HostedSession }>("/api/agents/hosted", { method: "POST", body: JSON.stringify(body) });
+}
+/** The session and the entries of its record changed after `after` (0: all of it). */
+export function getHostedConversation(id: string, after = 0) {
+  return fetchAPI<HostedConversation>(`/api/agents/hosted/${encodeURIComponent(id)}/conversation?after=${after}`);
+}
+/** Sent at once when no turn runs, else when it ends; `now` cancels the running turn and sends it next. */
+export function sendHostedMessage(id: string, text: string, now = false) {
+  return fetchAPI<{ message: { id: string; text: string; sent_at: number; state: "waiting" | "sent" } }>(
+    `/api/agents/hosted/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text, now }) });
+}
+export function stopHosted(id: string) {
+  return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/stop`, { method: "POST" });
+}
+/** Reopen an ended hosted session: a new process loads Cursor's ACP session (ADR 0283). */
+export function reopenHosted(id: string) {
+  return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/reopen`, { method: "POST" });
 }
 
 export function getAgents({ limit = 50, before, client, q, project, agent, substantial }: {
@@ -1352,11 +1432,17 @@ export type BoardTask = {
   dispatch?: boolean;
   position: number | null; acceptance: string[]; tags: string[]; assignees: string[];
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
+  /** Unix seconds when a ready-to-go Refinement can move to Ready. */
+  ready_at?: number;
   /** The Tasks that wait on this one. */
   blocking: string[];
-  blocked: { reason: string; by: TaskPerson; at: number } | null;
+  /** `question`: the id of the Question the mark asks (ADR 0256). */
+  blocked: { reason: string; by: TaskPerson; at: number; question?: string } | null;
   holder: TaskHolder | null; previous_holder: TaskHolder | null; stalling: boolean; stale: boolean; worked_by: string | null;
   last_checkpoint: TaskCheckpoint | null; checkpoints: number; comments: TaskComment[]; comment_count: number;
+  /** On a Done Task: whether its work is on the project's base (ADR 0288). */
+  landing?: { landed: boolean; reason?: string | null; label: string; action?: string | null;
+    links?: { label: string; url: string }[]; since?: number | null; escalated?: boolean; unknown?: boolean };
   created_at: number; created_by: TaskPerson; updated_at: number; ended_at: number | null; status_at: number;
   /** Ids it had before another device's Task with the same id made it take a new one. */
   former_ids?: string[];
@@ -1399,19 +1485,39 @@ export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assi
 export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: string; title: string; workspace?: string })[]; review: BoardTask[] };
 
 /** One thing waiting for the person, with its reason (ADR 0241). */
+/** A Question an agent asked on a Task (ADR 0256): its options, the recommended one (an index) and its category.
+ * `assumed` is what Imprint took once a decision's wait was over; `until`, when a decision will be assumed. */
+export type TaskQuestion = {
+  id: string; text: string; options: string[]; recommendation: number | null;
+  category: "decision" | "security" | "data-loss" | "spending" | "access";
+  assumed: string | null; assumed_at: number | null; until: number | null;
+};
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
+  /** The Question the row answers (ADR 0256). */
+  question?: TaskQuestion;
   /** Its Task's project; absent from an older API (ADR 0248). */
   project?: string | null;
-  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270). */
+  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270), or a Done Task waiting to land (ADR 0288). */
   links?: { label: string; url: string }[];
+  /** A Waiting-to-land row older than a day, counted on the orb and tray (ADR 0288). */
+  escalated?: boolean;
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
-export function getNeedsYou() {
-  return fetchAPI<NeedsYouList>("/api/tasks/needs-you");
+/** How long the Needs-you list may take before the dashboard says so and offers a retry. */
+export const NEEDS_YOU_TIMEOUT_MS = 30_000;
+export async function getNeedsYou() {
+  try {
+    return await fetchAPI<NeedsYouList>("/api/tasks/needs-you", { signal: AbortSignal.timeout(NEEDS_YOU_TIMEOUT_MS) });
+  } catch (e) {
+    if ((e as { name?: string } | null)?.name === "TimeoutError") {
+      throw new Error(`The list did not answer within ${NEEDS_YOU_TIMEOUT_MS / 1000} seconds.`);
+    }
+    throw e;
+  }
 }
 /** Dismiss one row: a comment is read; another row hides until its reason starts again (ADR 0265). */
 export function dismissNeedsYou(row: Pick<NeedsYouRow, "id" | "workspace">) {
@@ -1450,6 +1556,11 @@ export function changeTask(id: string, action: TaskAction, body: Record<string, 
 export function readyForPickup(id: string) {
   return fetchAPI<{ task: BoardTask; read: number }>(`/api/tasks/${encodeURIComponent(id)}/pickup`, { method: "POST" });
 }
+/** Answer a Task's Question (ADR 0256): an option by its number from 1, or the person's own words. */
+export function answerQuestion(id: string, answer: { option?: number; text?: string; question?: string; workspace?: string }) {
+  return fetchAPI<{ task: BoardTask; reopened: boolean; follow_up: string | null }>(
+    `/api/tasks/${encodeURIComponent(id)}/answer`, { method: "POST", body: JSON.stringify(answer) });
+}
 export function deleteTask(id: string) {
   return fetchAPI<{ id: string; deleted: boolean }>(`/api/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
@@ -1467,10 +1578,10 @@ export function setAutonomy(value: Autonomy) {
 export type DispatchRun = {
   id: string; workspace: string; task: string; title: string; project: string; client: string; role: string;
   pid: number | null; worktree: string | null; branch: string | null; base: string | null; started_at: number;
-  ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "conflict" | null; detail: string | null;
+  ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "pull-request" | "conflict" | null; detail: string | null;
 };
 /** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
-export type DispatchRole = "work" | "review" | "refine" | "deploy" | "shepherd";
+export type DispatchRole = "work" | "review" | "refine" | "land";
 /** This device's Dispatcher for the active workspace: the Board's strip. */
 export type DispatchStatus = {
   workspace: string; on: boolean; server: boolean; autonomy: Autonomy; running: DispatchRun[]; recent: DispatchRun[];
@@ -1484,7 +1595,12 @@ export type DispatchStatus = {
   limits?: { today: number; daily: number; concurrency: number };
   /** The clients the person unticked (dispatch.excluded_clients), also those this device cannot start right now. */
   excluded?: string[];
-  next: { id: string; title: string; project: string; client: string; role: DispatchRole }[];
+  next: { id: string; title: string; project: string; client: string; role: DispatchRole; handback?: boolean }[];
+  /** Reviewed Tasks Land leaves until their Blockers land (ADR 0282), with what it says of
+   * each ("waits for T-… to land"): a wait, not a failure. An older API omits it. */
+  waiting?: { id: string; title: string; project: string; role: DispatchRole; waits_for: string[]; waits: string }[];
+  /** Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289); an older API omits it. */
+  paused?: { project: string; count: number; since?: number | null; message: string }[];
   /** The clients it can start here (ADR 0222): available ones with a version, the rest with the reason. */
   clients: { client: string; label: string; available: boolean; version: string | null; reason: string | null;
     allowed: boolean; default: boolean;

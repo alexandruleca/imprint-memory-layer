@@ -20,12 +20,57 @@ COLUMN_LINES = 20
 
 def session() -> str:
     """The agent session this MCP server serves (ADR 0210): the client's own
-    conversation id where it passes one (Claude Code's), else this process."""
-    conversation = os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION')
+    conversation id where it passes one (Claude Code's in the environment,
+    Codex's in each tool call's ``_meta``, ADR 0275), else this process."""
+    conversation = (os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION')
+                    or _codex_conversation)
     if conversation:
         return tasks.sessions.conversation(conversation)
     from . import agent_activity
     return tasks.sessions.process(agent_activity.current().get('session') or os.getpid())
+
+
+# ── The conversation a client names in its tool calls (ADR 0275) ──
+#
+# Codex gives its MCP servers no conversation id in their environment, but
+# sends its session id (the root thread's id, which its subagents share and
+# its hooks receive as session_id) in every tool call's _meta. The first one
+# a call names is this server's conversation from then on.
+
+META_KEYS = ('sessionId', 'threadId')
+_CONVERSATION = re.compile(r'[A-Za-z0-9-]{8,128}')
+_codex_conversation: str | None = None
+
+
+def conversation_in(meta) -> str | None:
+    """The conversation a tool call's ``_meta`` names: Codex's ``sessionId``,
+    else its ``threadId``; None when it names none that a file name can hold."""
+    if not isinstance(meta, dict):
+        return None
+    for key in META_KEYS:
+        value = meta.get(key)
+        if isinstance(value, str) and _CONVERSATION.fullmatch(value):
+            return value
+    return None
+
+
+def learn_conversation(meta) -> bool:
+    """Take the conversation a tool call names as this server's session, if
+    none is known yet: the environment's comes first, and the first call's
+    stays. Returns whether this call taught it."""
+    global _codex_conversation
+    if _codex_conversation or os.environ.get('CLAUDE_CODE_SESSION_ID') or os.environ.get('IMPRINT_CLIENT_SESSION'):
+        return False
+    conversation = conversation_in(meta)
+    if conversation is None:
+        return False
+    _codex_conversation = conversation
+    try:  # The Agents page finds the session's transcript by it (ADR 0233).
+        from . import agent_activity
+        agent_activity.set_board(tasks.sessions.conversation(conversation))
+    except Exception:
+        pass
+    return True
 
 
 def actor(client: str | None = None, workspace: str = '') -> dict:
@@ -224,10 +269,10 @@ def notices(workspace: str | None = None, client: str | None = None) -> str:
     return text
 
 
-# ── Claude Code's hooks (ADRs 0212, 0240) ────────────────────────
+# ── The clients' notice hooks (ADRs 0212, 0240, 0275) ────────────
 #
-# After each tool call and on each prompt, Claude Code runs a shell script
-# (prompt_notices.sh) that prints `<conversation>.notice` from
+# After each tool call and on each prompt, Claude Code and Codex run a shell
+# script (prompt_notices.sh) that prints `<conversation>.notice` from
 # data/prompt-notices as the hook's reply, without starting Python. This
 # server keeps the file current on each renewal and when poked
 # (imprint/notices.py).
@@ -405,9 +450,36 @@ def line(state: dict) -> str:
         text += f" [stale: {tasks.label(state['previous_holder'])} stopped]"
     if state.get('blocked'):
         text += ' [blocked]'
+    if state.get('ready_at') is not None:
+        text += f" [ready to go: moves to Ready at {_when(state['ready_at'])}]"
     if state.get('open_blockers'):
         text += f" [waits on {', '.join(state['open_blockers'])}]"
+    landing = state.get('landing')
+    if landing and state.get('status') == 'done':
+        text += f" [{landing.get('label') or ('landed' if landing.get('landed') else 'not landed')}]"
     return text
+
+
+def question_lines(asked: dict) -> list[str]:
+    """A Question waiting for the person (ADR 0256), with its options."""
+    lines = [f"Question for the person ({asked.get('category')}, {_who(asked['by'])}): {asked['text']}"]
+    for number, option in enumerate(asked['options'], 1):
+        lines.append(f"  {number}. {option}" + (' (recommended)' if number - 1 == asked.get('recommendation') else ''))
+    return lines
+
+
+def question_note(state: dict) -> str:
+    """What happens to a Question just asked: assumed after the wait, or never."""
+    asked = tasks.pending_question(state) or {}
+    if asked.get('category') != 'decision':
+        return (f"A {asked.get('category')} Question waits for the person's answer however long it takes; "
+                'end your run, or work on what does not depend on it.')
+    from .tasks import questions
+    hours = questions.wait_hours()
+    if hours <= 0:
+        return "It waits for the person's answer: this device assumes no recommendation."
+    return (f'If nobody answers within {hours:g} hours, Imprint assumes your recommendation and offers the Task '
+            'again; the session that takes it goes ahead and records it as an Assumption.')
 
 
 def generation_text(generation: int) -> str:
@@ -422,6 +494,8 @@ def generation_text(generation: int) -> str:
 def detail(state: dict) -> str:
     lines = [f"{state['id']} · {state['title']}",
              f"Status: {STATUS_LABELS[state['status']]} · Priority: {state['priority']} · Project: {state['project']}"]
+    if state.get('ready_at') is not None:
+        lines.append(f"Ready to go: moves to Ready at {_when(state['ready_at'])}")
     if state.get('feature'):
         lines.append(f"Feature: {state['feature']} {state.get('feature_title') or ''}".rstrip())
     if state.get('kind') == 'feature':
@@ -438,8 +512,20 @@ def detail(state: dict) -> str:
                                                 for b in state['blockers']))
     if state.get('blocking'):
         lines.append('Blocks: ' + ', '.join(state['blocking']))
-    if state.get('blocked'):
+    landing = state.get('landing')
+    if landing and state.get('status') == 'done':
+        lines.append(f"Landing: {landing.get('label') or ('landed' if landing.get('landed') else 'not landed')}")
+        if landing.get('action') and not landing.get('landed'):
+            lines.append(f"Next: {landing['action']}")
+    asked = tasks.pending_question(state)
+    if asked:
+        lines.extend(question_lines(asked))
+    elif state.get('blocked'):
         lines.append(f"Blocked: {state['blocked']['reason']} ({_who(state['blocked']['by'])})")
+    assumed = tasks.assumption(state)
+    if assumed and not asked:
+        lines.append(f"Assumption: nobody answered \"{assumed['text']}\" in time, so Imprint assumed "
+                     f"\"{assumed['answer']['text']}\" (the recommendation); the person may still answer")
     if state.get('generation'):
         lines.append(generation_text(state['generation']))
     holder = state.get('holder')
@@ -485,6 +571,9 @@ def board_text(board: dict, project: str | None = None) -> str:
     if not total and not board.get('features'):
         return (f"No tasks yet on workspace {board['workspace']}'s Board{scope}. "
                 'Create one with task_edit(action="create", title="...").')
+    from . import landing
+    for column in board['columns'].values():
+        landing.attach(column, board.get('workspace'))
     lines = [f"Board of workspace {board['workspace']}{scope}: {total} tasks"]
     for status, column in board['columns'].items():
         lines.append(f'{STATUS_LABELS[status]} ({len(column)})')
@@ -644,11 +733,17 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
     if action == 'board':
         return board_text(tasks.board(workspace=workspace, **found), found.get('project'))
     if action == 'list':
-        return list_text(tasks.listing(archived=archived, workspace=workspace, **found))
+        states = tasks.listing(archived=archived, workspace=workspace, **found)
+        from . import landing
+        landing.attach(states, workspace)
+        return list_text(states)
     if not task:
         raise ValueError(f'Name the task: task="T-…"')
     if action == 'get':
-        return detail({**tasks.get(task, workspace=workspace), 'generation': tasks.generation(task, workspace=workspace)})
+        state = {**tasks.get(task, workspace=workspace), 'generation': tasks.generation(task, workspace=workspace)}
+        from . import landing
+        landing.attach([state], workspace)
+        return detail(state)
     if action == 'history':
         return history_text(tasks.history(task, workspace=workspace))
     if action == 'handoff':
@@ -687,7 +782,7 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
 def change(action: str, task: str, *, actor: dict, workspace: str = '', title=None, description=None,
            project=None, status='', priority=None, position=None, acceptance=None, feature=None,
            add=None, remove=None, text='', token='', branch='', commit='', files=None, next_step='', to=None,
-           kind=None) -> str:
+           kind=None, options=None, recommendation='', category='') -> str:
     """Every task_edit action but create, on one existing Task."""
     if not task:
         raise ValueError('Name the task: task="T-…"')
@@ -709,7 +804,16 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
         return told + detail(state)
     if action == 'checkpoint':
         state = tasks.checkpoint(task, text, branch=branch or None, commit=commit or None, files=files or (),
-                                 next_step=next_step or None, **where)
+                                 next_step=next_step or None, check_git=True, **where)
+        if (state.get('holder') or {}).get('landing'):
+            return 'Recorded landing checkpoint.\n' + detail(state)
+        checkpoint = state['last_checkpoint']
+        warnings = []
+        if checkpoint.get('pushed') is False:
+            warnings.append(f"Warning: not pushed. Push {checkpoint['branch']} so others and Deploy can see it.")
+        if stacked_on := checkpoint.get('stacked_on'):
+            warnings.append(f"Warning: stacked on {', '.join(stacked_on)}. Land that work in the base first.")
+        return '\n'.join([*warnings, detail(state)])
     elif action == 'release':
         state = tasks.release(task, status=tasks.status_ref(status) if status else None, **where)
     elif action == 'edit':
@@ -736,6 +840,10 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
             links['feature'] = feature
         state = tasks.link(task, **links, **where)
     elif action == 'block':
+        if options or recommendation or category:
+            state = tasks.block(task, text, options=options or [], recommendation=recommendation, category=category,
+                                **where)
+            return f"Asked the person. {question_note(state)}\n{detail(state)}"
         state = tasks.block(task, text, **where)
     elif action == 'unblock':
         state = tasks.unblock(task, **where)

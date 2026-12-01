@@ -2,8 +2,9 @@
 
 - ``dispatch.daily_limit`` sessions start a day on this device;
 - after ``dispatch.failure_limit`` failures in a row, sessions that failed
-  to start included, the Dispatcher switches itself off and tells the
-  person (ADR 0228);
+  to start counted once per Task, the Dispatcher switches itself off and
+  tells the person (ADR 0228 as amended); a failed deploy does not count
+  (ADR 0274);
 - a Task whose Dispatched sessions fail twice, for reasons of the Task's
   own, goes to the person, as does one returned by
   ``dispatch.review_rounds`` reviews (ADR 0255); each count starts again
@@ -67,16 +68,22 @@ def held() -> str | None:
 
 def failures_in_a_row() -> int:
     """Failed runs since the last success, counting only runs started after
-    the Dispatcher was last switched on; stopped and refused runs do not count."""
+    the Dispatcher was last switched on; stopped and refused runs do not
+    count. A failed start counts once per Task in that row. A deploy
+    neither counts nor ends the row (ADR 0274)."""
     since = store.last_switched_on()
     count = 0
+    failed_starts = set()
     for run in store.recent(100):
-        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused'):
+        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused') or run['role'] in store.LAND_ROLES:
             continue
         if run['started_at'] < since or run['outcome'] != 'failed':
             break
-        count += 1
-    return count
+        if run['pid'] is None:
+            failed_starts.add((run['workspace'], run['task']))
+        else:
+            count += 1
+    return count + len(failed_starts)
 
 
 def _handed_back(event: dict) -> bool:
@@ -106,8 +113,10 @@ def shepherd_handbacks(history: list[dict]) -> int:
 def awaits_shepherd(state: dict, workspace: str | None) -> bool:
     """Whether the Shepherd may judge ``state`` (ADR 0271): Ready, assigned
     to the person by the review-round limit's latest hand-off, not judged by
-    a Shepherd since, and handed back fewer than ``SHEPHERD_HANDBACKS`` times."""
-    if state['status'] != 'ready' or 'user' not in state['assignees'] or state.get('kind') == 'feature':
+    a Shepherd since, handed back fewer than ``SHEPHERD_HANDBACKS`` times,
+    and asking the person no Question (ADR 0256)."""
+    if state['status'] != 'ready' or 'user' not in state['assignees'] or state.get('kind') == 'feature' \
+            or tasks.pending_question(state):
         return False
     try:
         history = tasks.history(state['id'], workspace=workspace)
@@ -154,11 +163,34 @@ def run_ends(task: str, workspace: str) -> dict[str, dict]:
     return ends
 
 
+def _after_failed_start(run: dict) -> None:
+    """Park a Task after consecutive starts fail with the same reason here."""
+    task, workspace = run['task'], run['workspace']
+    since = handed_back_at(tasks.history(task, workspace=workspace))
+    previous = next((r for r in store.runs_of(task)
+                     if r['workspace'] == workspace and r['role'] not in store.LAND_ROLES
+                     and r['id'] != run['id'] and r['ended_at'] is not None
+                     and since < r['ended_at'] <= run['ended_at']), None)
+    if not previous or previous['outcome'] != 'failed' or previous['pid'] is not None \
+            or previous['detail'] != run['detail']:
+        return
+    state = tasks.get(task, workspace=workspace)
+    if 'user' in state['assignees'] or state.get('holder') or state['status'] in ('done', 'cancelled'):
+        return
+    tasks.assign(task, add=['user'], actor=SYSTEM, workspace=workspace)
+    tasks.comment(task, f'Two Dispatched starts on this Task failed for the same reason: {run["detail"]}. '
+                  'The Dispatcher leaves it to you. Mark it ready for pickup, or unassign yourself, '
+                  'to let agents take it again.', to=['user'], actor=SYSTEM, workspace=workspace)
+
+
 def after_failure(run: dict) -> None:
-    """A Task whose Dispatched sessions failed twice goes to the person. A
-    session that never started (no client process) says nothing about the
-    Task and is not counted (ADR 0228), nor is one that failed for a reason
-    outside the Task (ADR 0255)."""
+    """Use separate counts for failed starts and for sessions that ran.
+
+    Sessions that ran count only for failures of the Task's own (ADR 0255).
+    """
+    if run.get('pid') is None and (run.get('detail') or '').startswith('could not start: '):
+        _after_failed_start(run)
+        return
     failed = sum(1 for end in run_ends(run['task'], run['workspace']).values()
                  if end['outcome'] == 'failed' and end['started'] and end['counted'])
     if failed < TASK_FAILURES:
@@ -167,9 +199,11 @@ def after_failure(run: dict) -> None:
     if 'user' in state['assignees']:
         return
     tasks.assign(run['task'], add=['user'], actor=SYSTEM, workspace=run['workspace'])
+    advice = ('Unassign yourself to let Land try again.' if run.get('role') == store.LANDING_ROLE else
+              'Mark it ready for pickup, or unassign yourself, to let agents take it again.')
     tasks.comment(run['task'], f'Dispatched sessions failed on this Task {failed} times, so the Dispatcher leaves it '
-                  'to you: their comments above say where each stopped. Mark it ready for pickup, or unassign '
-                  'yourself, to let agents take it again.', to=['user'], actor=SYSTEM, workspace=run['workspace'])
+                  f'to you: their comments above say where each stopped. {advice}',
+                  to=['user'], actor=SYSTEM, workspace=run['workspace'])
 
 
 def switch_off_after_failures(run: dict) -> bool:
@@ -252,13 +286,15 @@ def _local_branch(path: str, name: str) -> bool:
     return git.result(path, 'rev-parse', '--verify', '--quiet', f'refs/heads/{name}')[0] == 0
 
 
-def project_base(folder: dict, workspace: str | None) -> str:
+def project_base(folder: dict, workspace: str | None, *, network: bool = True, listing: dict | None = None) -> str:
     """The branch a new Task branch starts from (ADR 0268): the branch
     checked out in the project's folder when it is a mainline; else the
     project's base as the Board records it, the remote's default branch, or
     the first mainline, whichever this repository has as a local branch;
     else the checked-out branch, unless it is a Task's own. A detached HEAD
-    gives its commit. ValueError when only a Task branch is there."""
+    gives its commit. ValueError when only a Task branch is there. Without
+    ``network`` (a Board read) the remote is not asked for its default;
+    ``listing`` (``git.branches``) answers what git would be asked here."""
     from . import git
     path, checked = folder['path'], folder.get('branch')
     if checked in MAINLINES:
@@ -267,11 +303,12 @@ def project_base(folder: dict, workspace: str | None) -> str:
     source = tasks.project_source(folder['project'], workspace=workspace) if folder.get('project') else None
     if source:
         candidates.append(source['base'])
-    default = git.default_branch(path, (checked and git.upstream_remote(path, checked)) or 'origin')
+    tracked = git.listed_remote(listing, checked) if listing is not None else git.upstream_remote(path, checked)
+    default = git.default_branch(path, (checked and tracked) or 'origin', network=network, listing=listing)
     if default:
         candidates.append(default)
     for name in dict.fromkeys([*candidates, *MAINLINES]):
-        if not is_task_branch(name) and _local_branch(path, name):
+        if not is_task_branch(name) and (name in listing['heads'] if listing is not None else _local_branch(path, name)):
             return name
     if checked is None:
         return folder['commit']
@@ -287,15 +324,17 @@ def task_base(state: dict, folder: dict, workspace: str | None) -> str:
     return recorded_base(state['id'], workspace) or project_base(folder, workspace)
 
 
-def blocker_commits(state: dict, workspace: str | None) -> dict[str, str]:
-    """The latest checkpoint commits of Done Blockers in this project (ADR 0254)."""
+def blocker_commits(state: dict, workspace: str | None, known: dict[str, dict] | None = None) -> dict[str, str]:
+    """The latest checkpoint commits of Done Blockers in this project (ADR
+    0254). ``known``: Tasks by id the caller has just listed, so a read of
+    many Tasks does not read the Board again for each Blocker."""
     commits = {}
     open_blockers = set(state.get('open_blockers', ()))
     for blocker in state.get('blockers', ()):
         if blocker in open_blockers:
             continue
         try:
-            prerequisite = tasks.get(blocker, workspace=workspace)
+            prerequisite = (known or {}).get(blocker) or tasks.get(blocker, workspace=workspace)
         except LookupError:
             continue  # The Blocker was deleted after this snapshot.
         commit = (prerequisite.get('last_checkpoint') or {}).get('commit')
@@ -304,27 +343,241 @@ def blocker_commits(state: dict, workspace: str | None) -> dict[str, str]:
     return commits
 
 
-def missing_from_base(path: str, target: str, commits: dict[str, str]) -> list[str]:
-    from . import git
+def missing_from_base(path: str, target: str, commits: dict[str, str], *,
+                      workspace: str | None = None, known: dict[str, dict] | None = None,
+                      remote: str | None = None, fetch: bool = False,
+                      project_target: str | None = None) -> list[str]:
+    """Done Blockers whose work is not yet in ``target`` (ADR 0254 as amended
+    by ADR 0286). ``project_target``: also accept landing in the project's
+    base when the Task's recorded base is another Task's branch."""
     return [blocker for blocker, commit in commits.items()
-            if not git.has_commit(path, commit) or not git.is_ancestor(path, commit, target)]
+            if not _blocker_landed(path, blocker, commit, target, workspace=workspace, known=known,
+                                   remote=remote, fetch=fetch, project_target=project_target)]
 
 
-def unlanded_blockers(state: dict, workspace: str | None) -> list[str]:
-    """Done Blockers whose commits this device cannot verify in the Task base.
-    Board reads use local refs; dispatch refreshes the upstream before a run."""
+def _blocker_landed(path: str, blocker: str, commit: str, target: str, *,
+                    workspace: str | None, known: dict[str, dict] | None,
+                    remote: str | None, fetch: bool, project_target: str | None) -> bool:
+    try:
+        state = (known or {}).get(blocker) or tasks.get(blocker, workspace=workspace)
+    except LookupError:
+        state = {'id': blocker, 'created_at': None, 'last_checkpoint': {'commit': commit}}
+    branch = (state.get('last_checkpoint') or {}).get('branch')
+    work = work_commit(path, commit, branch, remote=remote, fetch=fetch) or commit
+    for tip in dict.fromkeys(t for t in (target, project_target) if t):
+        if recorded_landing(path, state, commit, tip) or landing(
+                path, state, work, tip, branch=branch, remote_url=None) is not None:
+            return True
+    return False
+
+
+def _once(memo: dict, key: tuple, compute):
+    """``compute()``'s answer, or the GitError it raised, kept in ``memo``
+    under ``key``: one read of many Tasks asks git each question once."""
+    from . import git
+    if key not in memo:
+        try:
+            memo[key] = (compute(), None)
+        except git.GitError as error:
+            memo[key] = (None, error)
+    found, error = memo[key]
+    if error is not None:
+        raise error
+    return found
+
+
+def unlanded_blockers(state: dict, workspace: str | None, *, memo: dict | None = None,
+                      commits: dict[str, str] | None = None) -> list[str]:
+    """Done Blockers whose work this device cannot verify in the Task base
+    (ADR 0254 / 0286). Board reads use local refs and never reach the
+    network; dispatch refreshes the upstream before a run. ``memo``: one
+    read's answers, shared by its calls, so a read of every open Task
+    (Needs you) runs git once per folder, base and commit. ``commits``:
+    only these of the Task's Blockers (``blocker_commits``) are checked."""
     from . import folders, git
-    commits = blocker_commits(state, workspace)
+    commits = blocker_commits(state, workspace) if commits is None else commits
     if not commits:
         return []
-    folder = folders.resolve(state['project'], workspace)
+    memo = {} if memo is None else memo
+    folder = _once(memo, ('folder', state['project'], workspace), lambda: folders.resolve(state['project'], workspace))
     if not folder['ok']:
         return list(commits)
+    path = folder['path']
     try:
-        target, _ = git.base_tip(folder['path'], task_base(state, folder, workspace), refresh=False)
-        return missing_from_base(folder['path'], target, commits)
+        base = recorded_base(state['id'], workspace) or _once(
+            memo, ('base', path, folder['project'], workspace),
+            lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
+        target = _once(memo, ('tip', path, base), lambda: _tip(memo, path, base))
+        project_target = None
+        if is_task_branch(base):
+            try:
+                main = _once(memo, ('project_base', path, folder['project'], workspace),
+                             lambda: project_base(folder, workspace, network=False, listing=_listing(memo, path)))
+                project_target = _once(memo, ('tip', path, main), lambda: _tip(memo, path, main))
+            except (git.GitError, ValueError):
+                project_target = None
+        remote = remote_of(folder, None if is_task_branch(base) else base)
+        missing = []
+        for blocker, commit in commits.items():
+            key = ('landed', path, blocker, commit, target, project_target)
+            if not _once(memo, key, lambda b=blocker, c=commit: _blocker_landed(
+                    path, b, c, target, workspace=workspace, known=None,
+                    remote=remote, fetch=False, project_target=project_target)):
+                missing.append(blocker)
+        return missing
     except git.GitError:
         return list(commits)
+
+
+def _listing(memo: dict, path: str) -> dict | None:
+    """One listing of the repository's branches (``git.branches``) that a
+    read's Tasks share; None when git cannot give it (an older git without
+    these fields), and each question is then asked as before."""
+    from . import git
+    try:
+        return _once(memo, ('branches', path), lambda: git.branches(path))
+    except git.GitError:
+        return None
+
+
+def _tip(memo: dict, path: str, base: str) -> str:
+    """The base's commit as ``base_tip(refresh=False)`` gives it, read from
+    the read's listing of the repository's branches."""
+    from . import git
+    listing = _listing(memo, path)
+    found = git.listed_tip(listing, base) if listing is not None else None
+    return found if found is not None else git.base_tip(path, base, refresh=False)[0]
+
+
+# Whether work is in a base tip, by (folder, work commit, tip, task id): once
+# both commits are here the answer never changes for that tip, so it is kept
+# for the process, and a read asks git again only when the base moves.
+_landing_cache: dict[tuple[str, str, str, str], tuple[str, str] | None] = {}
+LANDING_KEPT = 5000
+
+
+def work_commit(path: str, commit: str | None, branch: str | None, *,
+                remote: str | None = None, fetch: bool = False) -> str | None:
+    """The commit to treat as the Task's work: ``commit`` when it is in this
+    repository, else the tip of ``branch`` (fetched from ``remote`` when
+    ``fetch``) so a rewritten or squash-merged history still has a tip to
+    compare (ADR 0286)."""
+    from . import git
+    if commit and git.has_commit(path, commit):
+        return commit
+    if not branch:
+        return None
+    if fetch and remote:
+        try:
+            git.fetch_branch(path, remote, branch)
+        except git.GitError:
+            pass
+    for ref in ((f'refs/remotes/{remote}/{branch}', f'refs/heads/{branch}') if remote
+                else (f'refs/heads/{branch}',)):
+        tip = git.tip_of(path, ref)
+        if tip:
+            return tip
+    return None
+
+
+def _evidence_needles(task_id: str, branch: str | None) -> list[str]:
+    """Strings a landing commit's message may carry: the Task id, its branch,
+    and the ``Task/<id>`` form GitHub squash titles use."""
+    needles = [task_id]
+    if branch:
+        needles.append(branch)
+    short = task_id[2:] if task_id.startswith('T-') else task_id
+    if short:
+        needles.append(f'Task/{short}')
+        needles.append(f'task/{short}')
+    return needles
+
+
+def _merge_evidence(path: str, task_id: str, base: str, *, branch: str | None,
+                    created_at: float | None, remote_url: str | None) -> str | None:
+    """A commit in ``base`` that names the Task or is a merged GitHub PR's
+    merge commit for its branch; None when there is no such evidence."""
+    from . import git, prs
+    named = git.commits_naming(path, base, _evidence_needles(task_id, branch), since=created_at)
+    if named:
+        return named[0]
+    if not remote_url or not branch or not prs.available():
+        return None
+    pr = prs.pull_request(remote_url, branch)
+    if not pr or pr.get('state') != 'MERGED':
+        return None
+    oid = (pr.get('mergeCommit') or {}).get('oid') if isinstance(pr.get('mergeCommit'), dict) else None
+    if oid and git.has_commit(path, oid) and git.is_ancestor(path, oid, base):
+        return oid
+    return None
+
+
+def recorded_landing(path: str, task: dict, reviewed: str | None, target: str) -> str | None:
+    """The recorded landing of this reviewed revision, when it is on this target.
+
+    The reviewed commit itself may be absent here after isolation and branch
+    removal. The system's landing note proves which revision it integrated.
+    """
+    from . import git
+    record = task.get('landing_commit') or {}
+    source, landed = record.get('reviewed'), record.get('commit')
+    if (reviewed and isinstance(source, str)
+            and (source == reviewed or (len(reviewed) >= 7 and source.startswith(reviewed)))
+            and isinstance(landed, str) and git.has_commit(path, landed) and git.is_ancestor(path, landed, target)):
+        return landed
+    return None
+
+
+def landing(path: str, task: str | dict, work: str, base: str, *,
+            branch: str | None = None, created_at: float | None = None,
+            remote_url: str | None = None) -> tuple[str, str] | None:
+    """How ``work`` of ``task`` is already in ``base``, or None (ADR 0286).
+
+    Returns ``(kind, through)``: ``kind`` is ``ancestor`` when ``work`` (or a
+    recorded landing commit) is in ``base``'s history, or ``evidence`` when a
+    commit naming the Task (or its merged PR) is in ``base`` and
+    ``merge-tree -Xours`` leaves ``base``'s tree unchanged. ``through`` is the
+    commit the note can cite.
+    """
+    from . import git
+    task_id = task if isinstance(task, str) else task.get('id') or ''
+    if not isinstance(task, str):
+        branch = branch or (task.get('last_checkpoint') or {}).get('branch')
+        created_at = created_at if created_at is not None else task.get('created_at')
+        if landed := recorded_landing(path, task, work, base):
+            return 'ancestor', landed
+    if not work or not base:
+        return None
+    # Key by the tip OID, never a symbolic ref name: Deploy passes
+    # refs/remotes/<remote>/<into>, and a later fetch that advances that tip
+    # must recompute (ADR 0286). Caching None against the ref name stuck.
+    tip = git.tip_of(path, base)
+    if not tip or not git.has_commit(path, work):
+        return None  # not cached: a fetch may bring them, so asked again next read
+    key = (path, work, tip, task_id)
+    if key in _landing_cache:
+        return _landing_cache[key]
+    found: tuple[str, str] | None = None
+    if git.is_ancestor(path, work, tip):
+        found = ('ancestor', work)
+    else:
+        evidence = _merge_evidence(path, task_id, tip, branch=branch, created_at=created_at,
+                                   remote_url=remote_url)
+        if evidence and git.content_noop(path, tip, work):
+            found = ('evidence', evidence)
+    if len(_landing_cache) >= LANDING_KEPT:
+        _landing_cache.clear()
+    _landing_cache[key] = found
+    return found
+
+
+def landed(path: str, task: str | dict, work: str, base: str, *,
+           branch: str | None = None, created_at: float | None = None,
+           remote_url: str | None = None) -> bool:
+    """Whether a Task's work is in ``base``: ancestry, a recorded landing
+    commit, or merge evidence plus a no-op ``merge-tree -Xours`` (ADR 0286)."""
+    return landing(path, task, work, base, branch=branch, created_at=created_at,
+                   remote_url=remote_url) is not None
 
 
 def remote_of(folder: dict, base: str | None = None) -> str | None:

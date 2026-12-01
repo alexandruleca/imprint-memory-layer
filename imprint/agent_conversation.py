@@ -12,16 +12,23 @@ waits for the next read.
 
 Claude Code writes one JSON record per message or content block; Codex
 writes ``response_item`` records for messages, tool calls and their output.
+Cursor CLI writes a step's text and tool calls once its tools have run, and
+``turn_ended`` with its status; it records no tool result, no thinking and
+no time but the ``<timestamp>`` before the person's words (ADR 0262). So a
+Cursor entry has no time, except a prompt's and, while the panel is open,
+that of a line read as new, timed by the file's last write (ADR 0276).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
+import time
 from datetime import datetime
 
 from . import transcripts
-from .live_transcripts import classify
+from .live_transcripts import _cursor_tool, classify, prompt_time
 from .redaction import redact
 
 TAIL_BYTES = 2 * 1024 * 1024   # the first read takes this much from the end
@@ -30,6 +37,8 @@ TEXT_CHARS = 20_000            # a prompt or reply shown in full up to this
 TOOL_CHARS = 2_000             # a tool call's input or result, shortened
 # What Codex puts into a conversation as user messages, not typed by the person.
 _CODEX_CONTEXT = ('<environment_context>', '<user_instructions>', '<turn_aborted>', '# AGENTS.md', '<permissions')
+# What Cursor wraps the person's words in: when they were sent, and the words.
+_CURSOR_WRAPPERS = re.compile(r'<timestamp>.*?</timestamp>|<user_query>.*?</user_query>', re.DOTALL)
 
 
 def _at(record: dict) -> float | None:
@@ -131,12 +140,50 @@ def _codex(record: dict, at, offset: int) -> list[dict]:
     return []
 
 
+def _cursor(record: dict, at, offset: int) -> list[dict]:
+    """A Cursor CLI record: the person's prompt (the ``<user_query>`` text,
+    timed by the ``<timestamp>`` before it), a step's replies and tool
+    calls, or the end of a turn with its status. Cursor records no tool
+    results, so its tool rows say none will come (``no_result``)."""
+    if record.get('type') == 'turn_ended':
+        status = str(record.get('status') or '')
+        return [{'kind': 'turn', 'id': f'{offset}:t', 'status': status or None,
+                 'error': status.lower() not in ('', 'success'), 'at': at}]
+    message = record.get('message') if isinstance(record.get('message'), dict) else {}
+    content = message.get('content')
+    blocks = content if isinstance(content, list) else [{'type': 'text', 'text': content}] if isinstance(content, str) else []
+    found = []
+    if record.get('role') == 'user':
+        text = '\n\n'.join(b['text'] for b in blocks
+                           if isinstance(b, dict) and b.get('type') == 'text' and isinstance(b.get('text'), str))
+        sent = prompt_time(text)
+        when = sent if sent is not None else at
+        typed = transcripts._cursor_query(text)
+        if typed.strip():
+            found.append({'kind': 'prompt', 'id': f'{offset}:p', 'text': _text(typed, TEXT_CHARS), 'at': when})
+        added = _CURSOR_WRAPPERS.sub('', text).strip()
+        if added:  # What Cursor put beside the person's words.
+            found.append({'kind': 'context', 'id': f'{offset}:c', 'text': _text(added, TOOL_CHARS), 'origin': 'client',
+                          'at': when})
+    elif record.get('role') == 'assistant':
+        for n, block in enumerate(blocks):
+            if not isinstance(block, dict):
+                continue
+            if block.get('type') == 'text' and str(block.get('text') or '').strip():
+                found.append({'kind': 'reply', 'id': f'{offset}:{n}', 'text': _text(block['text'], TEXT_CHARS), 'at': at})
+            elif block.get('type') == 'tool_use':
+                name, payload = _cursor_tool(block)
+                found.append({**_tool(str(n), name, payload, at, offset), 'call': None, 'no_result': True})
+    return found
+
+
 def read(path: str, client: str, *, after: int | None = None, before: int | None = None) -> dict:
-    """Entries of the transcript at ``path`` (``client`` is ``claude`` or
-    ``codex``): from byte ``after`` to the last complete line (the panel's
-    poll), else the part that ends at ``before`` (earlier parts), else the
-    end of the file. ``start`` and ``next`` are the byte offsets the
-    entries span; ``more_before`` says whether earlier parts remain."""
+    """Entries of the transcript at ``path`` (``client`` is ``claude``,
+    ``codex`` or ``cursor``): from byte ``after`` to the last complete line
+    (the panel's poll), else the part that ends at ``before`` (earlier
+    parts), else the end of the file. ``start`` and ``next`` are the byte
+    offsets the entries span; ``more_before`` says whether earlier parts
+    remain."""
     size = os.path.getsize(path)
     if after is not None:
         start = min(max(0, after), size)
@@ -152,11 +199,14 @@ def read(path: str, client: str, *, after: int | None = None, before: int | None
             start = handle.tell()
         handle.seek(start)
         data = handle.read(max(0, end - start))
+    # Cursor's records carry no time: the lines a poll reads as new are timed
+    # by the file's last write, which is no later than now (ADR 0276).
+    read_at = min(os.path.getmtime(path), time.time()) if client == 'cursor' and after is not None else None
     if after is not None:
         cut = data.rfind(b'\n')
         data = data[:cut + 1] if cut >= 0 else b''  # A line still being written waits.
     entries, offset = [], start
-    fold = _codex if client == 'codex' else _claude
+    fold = {'codex': _codex, 'cursor': _cursor}.get(client, _claude)
     for line in data.split(b'\n'):
         if line.strip():
             try:
@@ -164,7 +214,8 @@ def read(path: str, client: str, *, after: int | None = None, before: int | None
             except ValueError:
                 record = None
             if isinstance(record, dict):
-                entries.extend(fold(record, _at(record), offset))
+                at = _at(record)
+                entries.extend(fold(record, read_at if at is None else at, offset))
         offset += len(line) + 1
     return {'entries': entries, 'start': start, 'next': start + len(data), 'size': size, 'more_before': start > 0,
             'raw': data}

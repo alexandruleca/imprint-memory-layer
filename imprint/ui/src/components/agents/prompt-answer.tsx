@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState } from "react";
-import { Check, CheckCheck, X } from "lucide-react";
+import { Check, CheckCheck, SquareTerminal, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,9 +14,20 @@ import { cn } from "@/lib/utils";
  * suggestion), Deny with an optional reason; a question's options, several
  * where it allows, or a typed answer. The terminal's dialog stays up: the
  * first answer, there or here, settles it.
+ *
+ * A Cursor CLI call (ADR 0277) waits a few seconds before Cursor asks in its
+ * terminal: Deny refuses it here, with the reason the agent sees; Allow is
+ * given in the terminal, whose prompt "Ask in the terminal now" brings up at once.
+ *
+ * A session Imprint hosts (ADR 0281) has no terminal: its request offers
+ * Cursor's own choices, Allow once, Always allow (labelled with the allowlist
+ * entry Cursor adds for every session) and Reject; its question takes only
+ * its options, or Skip.
  */
-export function PromptAnswer({ prompt, onAnswered, className }: {
+export function PromptAnswer({ prompt, onAnswered, className, quiet = false }: {
   prompt: AgentPrompt; onAnswered?: () => void; className?: string;
+  /** No toast on success: where the answer shows in the conversation, above a message box a toast would cover on a phone. */
+  quiet?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(prompt.answered ?? false);
@@ -25,13 +36,15 @@ export function PromptAnswer({ prompt, onAnswered, className }: {
   const [chosen, setChosen] = useState<number[][]>(() => prompt.questions.map(() => []));
   const [typed, setTyped] = useState<string[]>(() => prompt.questions.map(() => ""));
   const reasonId = useId();
+  const client = prompt.client === "cursor" ? "Cursor" : "Claude Code";
+  const hosted = !!prompt.hosted;
 
   async function send(answer: Answer, said: string) {
     setBusy(true);
     try {
       const { state } = await answerAgentPrompt(prompt.id, answer);
       setDone(true);
-      toast.success(said, { description: state === "delivered" ? "Claude Code has it." : "Claude Code takes it within a moment." });
+      if (!quiet) toast.success(said, { description: state === "delivered" ? `${client} has it.` : `${client} takes it within a moment.` });
       onAnswered?.();
     } catch (e) {
       toast.error("Not answered", { description: e instanceof Error ? e.message : String(e) });
@@ -40,7 +53,7 @@ export function PromptAnswer({ prompt, onAnswered, className }: {
     }
   }
 
-  if (done) return <p className={cn("text-xs text-muted-foreground", className)} data-testid="prompt-answered">Answered; waiting for Claude Code to go on.</p>;
+  if (done) return <p className={cn("text-xs text-muted-foreground", className)} data-testid="prompt-answered">Answered; waiting for {client} to go on.</p>;
 
   const deny = denying ? (
     <form className="flex gap-2" onSubmit={(e) => {
@@ -55,12 +68,14 @@ export function PromptAnswer({ prompt, onAnswered, className }: {
   ) : null;
 
   if (prompt.kind === "question") {
-    const ready = prompt.questions.every((_, i) => chosen[i].length > 0 || typed[i].trim());
+    // A hosted session's client takes only the options it offered (ADR 0281).
+    const ready = prompt.questions.every((q, i) => chosen[i].length > 0 || (!hosted && typed[i].trim()) || (hosted && q.options.length === 0));
     return (
       <form className={cn("grid gap-2.5", className)} data-testid="prompt-answer" aria-label="Answer its question" onSubmit={(e) => {
         e.preventDefault();
         void send({ decision: "answer", answers: prompt.questions.map((_, i) => ({ options: chosen[i], text: typed[i].trim() || undefined })) }, "Answered");
       }}>
+        {hosted && prompt.description && <p className="text-xs font-medium text-muted-foreground">{prompt.description}</p>}
         {prompt.questions.map((question, i) => (
           <fieldset key={i} className="grid gap-1.5">
             <legend className="mb-1 text-sm">
@@ -83,21 +98,102 @@ export function PromptAnswer({ prompt, onAnswered, className }: {
                 );
               })}
             </div>
-            <Input value={typed[i]} aria-label={`Your own answer to: ${question.question}`} placeholder="Or type your own answer" maxLength={2000}
-              className="h-8 text-xs" onChange={(e) => {
-                const value = e.target.value;
-                setTyped((all) => all.map((t, q) => (q === i ? value : t)));
-                if (!question.multi && value) setChosen((all) => all.map((picked, q) => (q === i ? [] : picked)));
-              }} />
+            {!hosted && (
+              <Input value={typed[i]} aria-label={`Your own answer to: ${question.question}`} placeholder="Or type your own answer" maxLength={2000}
+                className="h-8 text-xs" onChange={(e) => {
+                  const value = e.target.value;
+                  setTyped((all) => all.map((t, q) => (q === i ? value : t)));
+                  if (!question.multi && value) setChosen((all) => all.map((picked, q) => (q === i ? [] : picked)));
+                }} />
+            )}
           </fieldset>
         ))}
         <div className="flex flex-wrap items-center gap-1.5">
           <Button type="submit" size="sm" disabled={busy || !ready}><Check aria-hidden /> Answer</Button>
-          {!denying && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setDenying(true)}>Decline</Button>}
-          <span className="text-[11px] text-muted-foreground">Or answer it in its terminal.</span>
+          {hosted ? (
+            <>
+              <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => void send({ decision: "skip" }, "Skipped")}>Skip</Button>
+              <span className="text-[11px] text-muted-foreground">Skip leaves them unanswered; {client} goes on without them.</span>
+            </>
+          ) : (
+            <>
+              {!denying && <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setDenying(true)}>Decline</Button>}
+              <span className="text-[11px] text-muted-foreground">Or answer it in its terminal.</span>
+            </>
+          )}
         </div>
         {deny}
       </form>
+    );
+  }
+
+  if (hosted) {
+    // Cursor's own choices; Allow always says which entry it adds to the allowlist every session reads.
+    const offers = (kind: string) => (prompt.options ?? []).find((o) => o.kind === kind);
+    const once = offers("allow_once");
+    const always = offers("allow_always");
+    const reject = offers("reject_once") ?? offers("reject_always");
+    const entries = prompt.allowlist ?? [];
+    return (
+      <div className={cn("grid gap-2", className)} data-testid="prompt-answer" data-hosted={prompt.hosted}>
+        <div className="grid gap-1">
+          <p className="text-sm break-words"><span className="font-medium">{prompt.tool}</span>{prompt.description ? `: ${prompt.description}` : ""}</p>
+          {prompt.preview && (
+            <pre className="max-h-40 overflow-auto rounded-md bg-muted/70 px-2 py-1.5 font-mono text-xs break-words whitespace-pre-wrap">{prompt.preview}</pre>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {once && <Button size="sm" disabled={busy} onClick={() => void send({ decision: "allow" }, "Allowed once")}><Check aria-hidden /> {once.name}</Button>}
+          {always && entries.length > 0 && (
+            <Button size="sm" variant="outline" disabled={busy} className="h-auto min-h-8 max-w-full py-1 text-left whitespace-normal"
+              onClick={() => void send({ decision: "allow_always" }, "Allowed always")}>
+              <CheckCheck aria-hidden />
+              <span className="min-w-0 break-words">
+                Always allow{entries.map((entry, i) => (
+                  <span key={entry}>{i > 0 ? "," : ""} <code className="font-mono text-xs">{entry}</code></span>
+                ))}{" "}
+                <span className="font-normal text-muted-foreground">
+                  ({entries.length > 1 ? "adds them" : "adds it"} to Cursor&apos;s allowlist for every session)
+                </span>
+              </span>
+            </Button>
+          )}
+          {reject && (
+            <Button size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={busy}
+              onClick={() => void send({ decision: "deny" }, "Rejected")}><X aria-hidden /> {reject.name}</Button>
+          )}
+        </div>
+        {always && entries.length === 0 && (
+          <p className="text-[11px] text-muted-foreground">
+            Always allow is unavailable because the exact Cursor allowlist entries could not be shown.
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (prompt.terminal_allow) {
+    return (
+      <div className={cn("grid gap-2", className)} data-testid="prompt-answer" data-client="cursor">
+        <div className="grid gap-1">
+          <p className="text-sm"><span className="font-medium">{prompt.tool}</span></p>
+          {prompt.preview && (
+            <pre className="max-h-40 overflow-auto rounded-md bg-muted/70 px-2 py-1.5 font-mono text-xs break-words whitespace-pre-wrap">{prompt.preview}</pre>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {!denying && (
+            <Button size="sm" variant="destructive" disabled={busy} onClick={() => setDenying(true)}><X aria-hidden /> Deny</Button>
+          )}
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void send({ decision: "terminal" }, "Asked in the terminal")}>
+            <SquareTerminal aria-hidden /> Ask in the terminal now
+          </Button>
+        </div>
+        {deny}
+        <p className="text-[11px] text-muted-foreground">
+          Allow it in its terminal: Cursor asks there once this closes, within seconds. Only Deny can be given from here.
+        </p>
+      </div>
     );
   }
 
