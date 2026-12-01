@@ -18,7 +18,7 @@ _MENTION = re.compile(r'(?<![\w@])@([A-Za-z0-9][A-Za-z0-9._-]*(?:@[A-Za-z0-9][A-
 
 
 _FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
-_PARAGRAPH_BREAK = re.compile(r'(\n[ \t]*\n)')
+_PARAGRAPH_BREAK = re.compile(r'(\n[ \t\r]*\n)')
 _BACKTICKS = re.compile(r'`+')
 
 

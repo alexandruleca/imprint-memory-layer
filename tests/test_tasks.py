@@ -683,6 +683,12 @@ class CommentTests(TasksTestCase):
         [comment] = tasks.comment(task, '@codex see:\n```\n@dataclass\n', workspace='default')['comments']
         self.assertEqual(comment['to'], ['codex'])
 
+    def test_windows_line_breaks_keep_paragraphs_and_fences_apart(self):
+        task = make()['id']
+        text = 'Run `foo\r\n\r\n@quill, see `this`:\r\n```\r\n@dataclass\r\n```\r\n@codex'
+        [comment] = tasks.comment(task, text, workspace='default')['comments']
+        self.assertEqual(comment['to'], ['quill', 'codex'])
+
     def test_names_that_are_clients_or_addresses_are_refused(self):
         for reserved in ('codex', 'Claude-Code', 'user', 'holder'):
             with self.subTest(name=reserved), self.assertRaisesRegex(ValueError, 'reserved'):
