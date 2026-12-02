@@ -1,0 +1,25 @@
+name: Free runners for CI
+
+# On every push to online, cancel Branch tests that no longer need a trusted
+# runner: tips already on the pushed commit, and every queued Branch tests run
+# while CI for online is waiting. Runs on GitHub-hosted so it never queues
+# behind the pool it frees (ADR 0321 / T-z4zy5).
+on:
+  push:
+    branches: [main, dev]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cancel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cancel obsolete and yielding Branch tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: python3 scripts/ci_branch_tests.py cancel
