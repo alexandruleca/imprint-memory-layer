@@ -402,6 +402,59 @@ class TasksToolTests(unittest.TestCase):
         self.assertIn('quill (codex)', first)
         self.assertNotIn('lost your claim', second)
 
+    def test_a_stale_takeover_is_told_once_to_the_replaced_session(self):
+        """ADR 0317: the session whose Stale claim was taken over hears who took it, when and why."""
+        task = tasks.create('Quiet', project='imprint', acceptance=['x'], status='ready', workspace='default')['id']
+        self.as_session('conv-1', ('task_edit', {'action': 'claim', 'task': task}))
+        later = time.time() + 121 * 60
+        with patch.object(time, 'time', return_value=later):
+            tasks.renew('conversation:conv-1')  # Its server renews the lease; nothing happened for 121 minutes.
+            [(failed, took)] = self.as_session('conv-2', ('task_edit', {'action': 'name', 'name': 'quill'}),
+                                               ('task_edit', {'action': 'claim', 'task': task}))[1:]
+            self.assertFalse(failed, took)
+            [(_, first), (_, second)] = self.as_session('conv-1', ('tasks', {}), ('tasks', {}))
+            [(_, taker)] = self.as_session('conv-2', ('tasks', {}))
+        self.assertIn(f'quill (claude-code) took over your claim on {task} (Quiet)', first)
+        self.assertIn('it was Stale, with no progress from you for tasks.stale_minutes', first)
+        self.assertIn('Stop working on it', first)
+        self.assertNotIn('took over your claim', second)
+        self.assertNotIn('took over your claim', taker)
+
+    def test_a_claim_taken_back_with_its_token_tells_nobody(self):
+        task = tasks.create('Resumed', project='imprint', acceptance=['x'], status='ready', workspace='default')['id']
+        [(_, claimed)] = self.as_session('conv-1', ('task_edit', {'action': 'claim', 'task': task}))
+        token = re.search(r'claim token: (\S+)', claimed).group(1)
+        [(failed, back)] = self.as_session('conv-3', ('task_edit', {'action': 'claim', 'task': task, 'token': token}))
+        self.assertFalse(failed, back)
+        [(_, old)] = self.as_session('conv-1', ('tasks', {}))
+        self.assertNotIn('took over your claim', old)
+        self.assertEqual(tasks.taken_over('conversation:conv-1', workspace='default'), [])
+
+    def test_a_takeover_that_arrives_by_sync_is_told(self):
+        task = tasks.create('Far', project='imprint', acceptance=['x'], status='ready', workspace='default')['id']
+        self.as_session('conv-1', ('task_edit', {'action': 'claim', 'task': task}))
+        mine = [e for e in tasks.history(task, workspace='default') if e['kind'] == 'claimed'][-1]
+        later = f"{int(mine['hlc'].split('.')[0]) + 1000:013d}.0000"  # A second after it, on device-b's clock.
+        tasks.import_events([{'id': 'f' * 32, 'task': mine['task'], 'kind': 'claimed', 'hlc': later,
+                              'device': 'device-b', 'actor': 'agent', 'session': 'conversation:far', 'agent': 'quill',
+                              'client': 'codex', 'recorded_at': time.time(),
+                              'data': {'token_hash': 'x' * 64, 'replaces': mine['id'], 'stale': 'lease'}}],
+                            workspace='default')
+        [(_, told)] = self.as_session('conv-1', ('tasks', {}))
+        self.assertIn(f'quill (codex) took over your claim on {task}', told)
+        self.assertIn('its lease was not renewed for tasks.lease_minutes', told)
+
+    def test_a_holder_reclaiming_its_own_stale_claim_can_checkpoint_at_once(self):
+        task = tasks.create('Back', project='imprint', acceptance=['x'], status='ready', workspace='default')['id']
+        self.as_session('conv-1', ('task_edit', {'action': 'claim', 'task': task}))
+        with patch.object(time, 'time', return_value=time.time() + 121 * 60):
+            self.assertTrue(tasks.get(task, workspace='default')['stale'])
+            [(_, again), (failed, checked)] = self.as_session(
+                'conv-1', ('task_edit', {'action': 'claim', 'task': task}),
+                ('task_edit', {'action': 'checkpoint', 'task': task, 'text': 'Still here.'}))
+            self.assertFalse(failed, checked)
+            self.assertFalse(tasks.get(task, workspace='default')['stale'])
+
     def test_the_server_renews_its_sessions_leases_with_its_latest_activity(self):
         from imprint import tasks_tool
         task = tasks.create('Lease', project='imprint', acceptance=['x'], status='ready', workspace='default')['id']

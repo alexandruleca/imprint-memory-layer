@@ -24,7 +24,7 @@ import time
 from .. import config, processes, tasks
 from ..tasks import refinement
 from ..tasks.view import _order as board_order
-from . import clients, dispatched, folders, guards, landing_session, runners, store, worktrees
+from . import clients, dispatched, folders, guards, landing_session, mending, runners, store, symptoms, worktrees
 
 PASS_SECONDS = 30.0
 CLEANUP_SECONDS = 600.0
@@ -260,8 +260,9 @@ def cleanup() -> int:
         if dispatched.read_only(run):  # its throwaway copy goes whatever the Task's status (ADR 0230)
             try:
                 folder = folders.resolve(run['project'], run['workspace'])
-                if folder['ok']:
-                    worktrees.remove_scratch(folder, run['task'])
+                scratch_id = dispatched.scratch_of(run)
+                if folder['ok'] and scratch_id:
+                    worktrees.remove_scratch(folder, scratch_id)
                 store.mark_run_cleaned(run['id'])
                 removed += 1
             except Exception as error:
@@ -388,14 +389,11 @@ class Dispatcher:
                 guards.switch_off_after_failures(ended)
 
     def dispatch(self) -> dict | None:
-        """Start one Dispatched session when there is room and work: the
-        started run, or None. Reviews where the Review role is on, then Stale
-        and Ready Tasks where the Work role is on; only when none of them
-        started, a Backlog refinement where the Refine role is on (ADRs 0230,
-        0237)."""
-        landing = self.land()
-        if landing and landing['role'] == landing_session.ROLE:
-            return landing
+        """Start one Dispatched session when there is room and work: a due
+        mending first when Mend is on (ADR 0311), then landing (not held by the
+        session concurrency gate, ADR 0239), then Reviews where the Review role
+        is on, then Stale and Ready Tasks where Work is on; only when none of
+        them started, a Backlog refinement where Refine is on (ADRs 0230, 0237)."""
         workspaces = store.switched_on_workspaces()
         for workspace in workspaces:
             if store.roles(workspace) & {'work', 'refine'}:
@@ -406,15 +404,26 @@ class Dispatcher:
                           file=sys.stderr, flush=True)
         self.skipped = {}
         self._retain_workspaces(workspaces)
-        if len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held():
-            # Nothing starts, but what the Dispatcher passed over is looked at again (ADR 0299).
+        room = (len(running_runs()) < max(0, guards.limit('dispatch.concurrency'))
+                and not guards.held())
+        # Mend first among session starts when there is room (Mend 2 / ADR 0311).
+        if room:
+            mended = self.mend()
+            if mended is not None:
+                return mended
+        # Land is not held by the session concurrency/daily gate (ADR 0239); it checks its own.
+        landing = self.land()
+        if landing and landing['role'] == landing_session.ROLE:
+            return landing
+        if not room:
+            # Nothing else starts, but what the Dispatcher passed over is looked at again (ADR 0299).
             self._recheck(workspaces)
             return None
         for workspace in workspaces:
             roles = store.roles(workspace)
             if roles & {'work', 'land'}:
                 assume_due(workspace, landing_only='work' not in roles)
-            # Reviews first (ADR 0221). Build both lists before attempting a start.
+            # Reviews first among the flow roles (ADR 0221). Build both lists before attempting a start.
             review_tasks, work_tasks = self._listed(workspace, 'review'), self._listed(workspace, 'work')
             for state in review_tasks + work_tasks:
                 started = self._start(state, workspace)
@@ -428,6 +437,74 @@ class Dispatcher:
                     if started is not _PASSED:
                         return started
         return None
+
+    def mend(self) -> dict | None:
+        """Start one mending for a due symptom when Mend is on, or None."""
+        if mending.one_at_a_time() or mending.held() or guards.held():
+            return None
+        if len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')):
+            return None
+        candidates = [(workspace, state) for workspace in store.workspaces_with(mending.ROLE)
+                      for state in mending.due(workspace)]
+        candidates.sort(key=lambda entry: entry[1]['symptom']['kind'] != symptoms.SWITCH_OFF)
+        for workspace, state in candidates:
+            started = self._start_mend(state, workspace)
+            if started is not _PASSED:
+                return started
+        return None
+
+    def mend_asked(self, task: str, workspace: str | None = None, *, client: str | None = None) -> dict:
+        """Start the person's mending of ``task`` now (Mend 5, ADR 0314) and
+        watch it with the sessions this Dispatcher started. Between passes, so
+        its limits are read as a pass reads them; switched on or not."""
+        from . import mend_ask
+        with self._lock:
+            run, proc = mend_ask.start(
+                task, workspace, client=client, on_wait=self.watch,
+                cancelled=lambda: 'the dashboard server is stopping' if self._stopping.is_set() else None)
+            self.sessions[run['id']] = dispatched.Session({**run, 'watcher': os.getpid()}, proc)
+        print(f"[imprint] dispatcher started the mending {run['task']} the person asked for",
+              file=sys.stderr, flush=True)
+        return run
+
+    def _start_mend(self, state: dict, workspace: str):
+        """Start a mending for ``state`` (carries ``symptom``); ``_PASSED`` when skipped."""
+        if mending.one_at_a_time() or mending.held():
+            return _PASSED
+        symptom = state['symptom']
+        key = workspace, f"mend:{symptom['id']}"
+        try:
+            run, proc = dispatched.start(
+                state.get('id') or '', workspace=workspace, client=state['client'],
+                role=mending.ROLE, symptom=symptom, live_holder=state.get('live_holder'),
+                folder=state.get('folder'),
+                on_wait=self.watch,
+                cancelled=lambda: self._called_off(workspace, mending.ROLE))
+        except dispatched.Cancelled as called_off:
+            self._clear_pass_over(key)
+            print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {called_off}",
+                  file=sys.stderr, flush=True)
+            return None
+        except dispatched.StartFailed as failed:
+            print(f"[imprint] dispatcher {failed}", file=sys.stderr, flush=True)
+            # Mend failures do not switch roles off (Mend 3); still end the pass on a failed start.
+            return None
+        except (PermissionError, ValueError) as error:
+            print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {error}",
+                  file=sys.stderr, flush=True)
+            return _PASSED
+        except (LookupError, OSError, RuntimeError) as error:
+            # No folder / runtime, or the Task is now left to another device (mending.due skips it from
+            # the next pass): nothing to remember; never record mend:… as a pass-over (not a Task id).
+            print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {error}",
+                  file=sys.stderr, flush=True)
+            return _PASSED
+        self.sessions[run['id']] = dispatched.Session({**run, 'watcher': os.getpid()}, proc)
+        if key in self._pass_over_reasons:
+            self._clear_pass_over(key)
+        print(f"[imprint] dispatcher started mending {symptom.get('task') or symptom['kind']}",
+              file=sys.stderr, flush=True)
+        return run
 
     def _listed(self, workspace: str, role: str) -> list[dict]:
         """The Tasks ``role`` would take in ``workspace`` now, forgetting the pass-overs of
@@ -602,6 +679,8 @@ class Dispatcher:
             return None
         if role == 'refine':
             return 'Backlog refinement was switched off'
+        if role == mending.ROLE:
+            return 'Mend was switched off'
         if not roles:
             return 'the Dispatcher was switched off'
         if handback:
@@ -635,6 +714,14 @@ def stop() -> None:
 def poke() -> None:
     if _dispatcher is not None:
         _dispatcher.poke()
+
+
+def mend_now(task: str, workspace: str | None = None, *, client: str | None = None) -> dict:
+    """The person's "Mend this Task" from the dashboard (ADR 0314): its run,
+    watched by this server's Dispatcher."""
+    if _dispatcher is None:
+        raise RuntimeError('The Dispatcher is not running in this dashboard server: restart it with `imprint ui restart`')
+    return _dispatcher.mend_asked(task, workspace, client=client)
 
 
 def busy() -> bool:

@@ -63,8 +63,10 @@ FAKE_CLAUDE = textwrap.dedent('''\
         if mode.endswith('hang'):
             time.sleep(600)
         sys.exit(0)
-    task = re.search(r'- Task: (T-[0-9a-z]+)', prompt).group(1)
-    token = re.search(r'- Your claim token: (\\S+)', prompt).group(1)
+    task_match = re.search(r'- Task: (T-[0-9a-z]+)', prompt)
+    token_match = re.search(r'- Your claim token: (\\S+)', prompt)
+    task = task_match.group(1) if task_match else ''
+    token = token_match.group(1) if token_match else ''
     me = tasks.agent('conversation:' + session, client='claude-code')
     if mode in ('take-and-hang', 'release-and-hang'):
         # Takes the claim over as a server whose process then ended: the Task is Stale at once.
@@ -78,7 +80,9 @@ FAKE_CLAUDE = textwrap.dedent('''\
             tasks.claim(task, actor=me, token=token, pid=gone.pid)
         open(os.environ['FAKE_RECORD'] + '.took', 'w').write('1')
         time.sleep(600)
-    tasks.claim(task, actor=me, token=token)
+    # Mend comment-only sessions (live holder, Done, device symptom) have no token; do not claim.
+    if token or '- Your role: mend' not in prompt:
+        tasks.claim(task, actor=me, token=token)
     if '- Your role: landing.' in prompt and mode != 'ask':
         import subprocess
         files = subprocess.check_output(['git', 'diff', '--name-only', '--diff-filter=U'], text=True).splitlines()
@@ -187,6 +191,25 @@ FAKE_CLAUDE = textwrap.dedent('''\
         result = 'REFINEMENT: ready to go' if verdict.endswith('ready-to-go') else 'Refined: ' + verdict
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': result}}))
         sys.exit(0)
+    if '- Your role: mend' in prompt:
+        verdict = os.environ.get('FAKE_MEND', 'diagnosis')
+        text = os.environ.get('FAKE_MEND_TEXT',
+                              'The Blocker already landed; the pass-over is a stale link.')
+        live = 'Live holder:' in prompt
+        if os.environ.get('FAKE_MEND_FILE'):  # a systemic cause, filed in Backlog (ADR 0312's digest)
+            project = re.search(r'- Project: (\\S+):', prompt).group(1)
+            tasks.create(os.environ['FAKE_MEND_FILE'], project=project, actor=me)
+        if task and 'No Board Task' not in prompt:
+            if 'No claim token' in prompt or live:
+                tasks.comment(task, text, to=['holder'] if live else ['user'], actor=me)
+            else:
+                tasks.claim(task, actor=me, token=token)
+                tasks.comment(task, text, to=['holder'] if live else ['user'], actor=me)
+            result = 'Mended: ' + verdict
+        else:
+            result = 'MEND: diagnosis — ' + text
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': result}}))
+        sys.exit(0)
     print(json.dumps({{'type': 'assistant', 'message': {{'content': [{{'type': 'text', 'text': 'Working on it'}}]}}}}))
     if mode == 'review':
         open('done.txt', 'w').write('done')
@@ -200,7 +223,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
         open('done.txt', 'w').write('done')
         for name, text in json.loads(os.environ.get('FAKE_WRITE') or '{{}}').items():  # more of its work
             os.makedirs(os.path.dirname(name) or '.', exist_ok=True)
-            open(name, 'w').write(text)
+            open(name, 'w', encoding='utf-8', newline='').write(text)
         who = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
                    GIT_COMMITTER_EMAIL='t@t')
         subprocess.run(['git', 'add', '-A'], check=True, env=who)

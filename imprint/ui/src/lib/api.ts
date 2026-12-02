@@ -51,17 +51,52 @@ export function decideProjectAssociation(body: { workspace: string; source: stri
   return fetchAPI<AssociationReview>("/api/projects/associations", { method: "POST", body: JSON.stringify(body) });
 }
 
+const DASHBOARD_FRAGMENT = "dashboard";
+
+/** Removes the `dashboard=` part from the address's fragment and returns its
+ * value. Every other part, such as a tab (`#board`), stays exactly as written:
+ * rebuilding the fragment with URLSearchParams would turn `board` into `board=`,
+ * which names no tab. */
+function takeSecretFromLocation(): string | null {
+  if (typeof window === "undefined") return null;
+  const parts = window.location.hash.replace(/^#/, "").split("&");
+  const found = parts.find((part) => part.startsWith(`${DASHBOARD_FRAGMENT}=`));
+  if (found === undefined) return null;
+  const rest = parts.filter((part) => part !== found).join("&");
+  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${rest ? `#${rest}` : ""}`);
+  return new URLSearchParams(found).get(DASHBOARD_FRAGMENT) || null;
+}
+
+/** Per-launch secret for routes that act for the person (ADR 0320), from the
+ * URL fragment the desktop app / ``imprint ui open`` set; never fetched over
+ * HTTP. ``null`` when the page was opened without one. */
+let dashboardSecret: string | null | undefined;
+
+function ensureDashboardSecret() {
+  if (dashboardSecret !== undefined || typeof window === "undefined") return;
+  // The layout's head script has usually moved it out of the address already.
+  const early = window as Window & { __imprintDashboard?: string };
+  const moved = early.__imprintDashboard;
+  delete early.__imprintDashboard;
+  dashboardSecret = moved !== undefined ? moved || null : takeSecretFromLocation();
+}
+
 async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
+  ensureDashboardSecret();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(dashboardSecret ? { "X-Imprint-Dashboard": dashboardSecret } : {}),
       ...init?.headers,
     },
   });
   if (!res.ok) {
-    const detail = await res.json().catch(() => ({}));
-    throw new ApiError(typeof detail.detail === "string" ? detail.detail : (detail.error || `Request failed (${res.status})`), detail);
+    const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
+    const message = typeof detail.detail === "string"
+      ? detail.detail
+      : (typeof detail.error === "string" ? detail.error : `Request failed (${res.status})`);
+    throw new ApiError(message, detail);
   }
   return res.json();
 }
@@ -857,7 +892,8 @@ async function readChatEvents(res: Response, onEvent: (ev: ChatEvent) => void) {
 
 // ── Config ──────────────────────────────────────────────────────
 
-/** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183). */
+/** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
+ * The person-acting secret arrives out-of-band in the URL fragment (ADR 0320). */
 export async function getUiState() {
   return fetchAPI<{ mode?: string; tutorials?: boolean }>("/api/ui");
 }
@@ -1543,7 +1579,7 @@ export type TaskQuestion = {
   assumed: string | null; assumed_at: number | null; until: number | null;
 };
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
@@ -1555,6 +1591,13 @@ export type NeedsYouRow = {
   links?: { label: string; url: string }[];
   /** A Waiting-to-land row older than a day, counted on the orb and tray (ADR 0288). */
   escalated?: boolean;
+  /** A day's Mend digest (ADR 0315): its first entries, how many more, and the Tasks Mend filed. */
+  digest?: MendDigest;
+};
+export type MendDigest = {
+  day: string;
+  counts: { mendings: number; diagnosed: number; undiagnosed: number; performed: number; refused: number };
+  entries: MendLogEntry[]; more: number; filed: MendFiled[];
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 /** How long the Needs-you list may take before the dashboard says so and offers a retry. */
@@ -1630,10 +1673,10 @@ export function setAutonomy(value: Autonomy) {
 export type DispatchRun = {
   id: string; workspace: string; task: string; title: string; project: string; client: string; role: string;
   pid: number | null; worktree: string | null; branch: string | null; base: string | null; started_at: number;
-  ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "pull-request" | "conflict" | null; detail: string | null;
+  ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "mended" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "pull-request" | "conflict" | null; detail: string | null;
 };
 /** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
-export type DispatchRole = "work" | "review" | "refine" | "land";
+export type DispatchRole = "work" | "review" | "refine" | "land" | "mend";
 /** Session-starting roles that may pin a client; Land and Mend join when those roles exist. */
 export type DispatchClientRole = "work" | "review" | "refine" | "land" | "mend";
 /** This device's Dispatcher for the active workspace: the Board's strip. */
@@ -1701,6 +1744,30 @@ export function setDispatch(change: {
 }
 export function stopDispatched(id: string) {
   return fetchAPI<{ run: DispatchRun }>(`/api/tasks/dispatch/${encodeURIComponent(id)}/stop`, { method: "POST" });
+}
+/** "Mend this Task" (ADR 0314): a mending of the Task on this device now, with or without a symptom.
+ * The API refuses it with the reason when a limit or another device holds it back. */
+export function mendTask(id: string) {
+  return fetchAPI<{ run: { id: string; task: string; client: string; role: string; started_at: number } }>(
+    `/api/tasks/${encodeURIComponent(id)}/mend`, { method: "POST", body: "{}" });
+}
+/** A Task a mending filed, as the Board knows it now. */
+export type MendFiled = { id: string; title: string | null; status: TaskStatus | null };
+/** One entry of this device's Mend log (ADRs 0311, 0315): a mending's diagnosis, or a repair
+ * Imprint performed or refused (outcome `performed` or `refused`). */
+export type MendLogEntry = {
+  id: string; at: number; kind: string; task: string | null; title: string | null; project: string | null;
+  diagnosis: string; outcome: string | null; detail: string | null; run: string | null; live_holder: boolean;
+  filed: MendFiled[];
+};
+export type MendLogPage = {
+  workspace: string; device: string; total: number; offset: number; entries: MendLogEntry[];
+  /** The offset of the next page, or null at the end. */
+  next: number | null;
+};
+/** This device's Mend log for the workspace on show, newest first, one page at a time. */
+export function getMendLog(offset = 0, limit = 20) {
+  return fetchAPI<MendLogPage>(`/api/tasks/mend-log?offset=${offset}&limit=${limit}`);
 }
 /** Comments agents addressed to the user, unread, and the Tasks waiting in Review. */
 export function getTaskInbox() {

@@ -253,7 +253,7 @@ def assign(task: str, *, add=(), remove=(), actor: dict | None = None, workspace
 
 
 def link(task: str, *, feature=_UNSET, add_blockers=(), remove_blockers=(), actor: dict | None = None,
-         workspace: str | None = None) -> dict:
+         workspace: str | None = None, check=None) -> dict:
     """Put a Task in a Feature (``''`` takes it out) and add or remove the
     Tasks that block it."""
     if feature is _UNSET and not add_blockers and not remove_blockers:
@@ -270,7 +270,7 @@ def link(task: str, *, feature=_UNSET, add_blockers=(), remove_blockers=(), acto
         if remove_blockers:
             data['remove_blockers'] = [_uid(conn, b) for b in remove_blockers]
         return data
-    return _change(task, 'linked', links, actor, workspace)
+    return _change(task, 'linked', links, actor, workspace, check)
 
 
 def block(task: str, reason: str, *, options=None, recommendation=None, category=None,

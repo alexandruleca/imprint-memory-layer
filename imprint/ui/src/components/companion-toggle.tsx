@@ -22,12 +22,14 @@ export function CompanionToggle() {
   }, []);
   if (!available) return null;
   return <div className="app-no-drag flex items-center gap-2 text-xs text-muted-foreground">
-    <label htmlFor="floating-echo-toggle">Floating Echo</label>
-    <Switch id="floating-echo-toggle" aria-label="Floating Echo" checked={open} onCheckedChange={enabled => {
-      setError("");
-      if (enabled) window.dispatchEvent(new Event("imprint:stop-dashboard-voice"));
-      void window.electronAPI?.setCompanionVisible?.(enabled).catch(() => setError("Couldn't change the floating companion. Try again."));
-    }}/>
+    <label className="flex items-center gap-2">
+      <Switch checked={open} onCheckedChange={enabled => {
+        setError("");
+        if (enabled) window.dispatchEvent(new Event("imprint:stop-dashboard-voice"));
+        void window.electronAPI?.setCompanionVisible?.(enabled).catch(() => setError("Couldn't change the floating companion. Try again."));
+      }}/>
+      Floating Echo
+    </label>
     {error && <span role="status">{error}</span>}
   </div>;
 }

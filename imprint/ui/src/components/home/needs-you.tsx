@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Bot, ChevronDown, CircleAlert, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, MessagesSquare, RotateCw, UserRound, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, CircleAlert, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, MessagesSquare, RotateCw, UserRound, Wrench, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +12,8 @@ import { useNow } from "@/components/home/activity";
 import { dismissNeedsYou, dismissNeedsYouRows, getNeedsYou, readyForPickup, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
 import { PromptAnswer } from "@/components/agents/prompt-answer";
 import { QuestionAnswer } from "@/components/agents/question-answer";
+import { MendDigestLines, openMendLog } from "@/components/agents/mend";
+import { useUiMode } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +48,7 @@ export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: stri
   merge: { icon: GitMerge, label: "Ready to merge", plural: "To merge" },
   landing: { icon: GitMerge, label: "Waiting to land", plural: "Waiting to land" },
   symptom: { icon: Bot, label: "Symptom", plural: "Symptoms" },
+  digest: { icon: Wrench, label: "Mend digest", plural: "Mend digests" },
   dispatcher: { icon: Bot, label: "Dispatcher", plural: "Dispatcher" },
 };
 export const KIND_ORDER = Object.keys(KINDS) as Kind[];
@@ -202,6 +205,10 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
   const prompt = entry.rows.find((row) => row.prompt)?.prompt;
   // A Task's Question is answered in the entry too, so its work can go on (ADR 0256).
   const question = entry.rows.find((row) => row.question);
+  // A day's Mend digest is read in the entry; its title opens the Mend log where there is one (ADR 0315).
+  const digest = entry.rows.find((row) => row.digest)?.digest;
+  const { simple } = useUiMode();
+  const openEntry = () => (digest && !simple ? openMendLog() : onOpen(entry.task));
   return (
     <li className={cn("flex items-start gap-2.5 px-3 text-sm", dense ? "py-1.5" : "py-2.5")} data-entry={entry.task ?? first.id}>
       <Icon aria-label={kind.label} className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground", first.kind === "answer" && "text-rose-600 dark:text-rose-400")} />
@@ -213,7 +220,7 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
               <span className="text-xs font-normal text-muted-foreground">(workspace {entry.workspace})</span>
             </span>
           ) : (
-            <button type="button" onClick={() => onOpen(entry.task)}
+            <button type="button" onClick={openEntry}
               className={cn("min-w-0 rounded text-left font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50",
                 dense && "max-w-[60%] shrink-0 truncate")}>
               {entry.task && <span className="mr-1.5 font-mono text-xs text-muted-foreground">{entry.task}</span>}{entry.title}
@@ -234,6 +241,9 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
               </a>
             ))}
           </p>
+        )}
+        {digest && !dense && (
+          <MendDigestLines digest={digest} title={entry.title} onOpenTask={(id) => onOpen(id)} />
         )}
         {prompt && !elsewhere && <PromptAnswer key={prompt.id} prompt={prompt} onAnswered={onAnswered} className="mt-2" />}
         {question?.question && question.task && !elsewhere && (

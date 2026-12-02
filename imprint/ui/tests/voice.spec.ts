@@ -258,7 +258,8 @@ test('dashboard Floating Echo switch reflects native close and stops dashboard v
     });
   });
   await page.goto('/voice/');
-  const toggle = page.getByRole('switch', { name: 'Floating Echo' });
+  const toggle = page.getByRole('switch', { name: 'Floating Echo', exact: true });
+  await expect(toggle).toHaveAccessibleName('Floating Echo');
   await expect(toggle).not.toBeChecked();
   await page.getByRole('button', { name: 'Start conversation' }).click();
   await expect(page.getByRole('button', { name: 'Enable microphone' })).toBeVisible();
@@ -563,7 +564,8 @@ test('an enabled microphone and the talk mode are remembered; clearing the choic
   await page.getByRole('button', { name: 'Start conversation' }).click();
   await expect(page.locator('.voice-listening')).toHaveText(/Listening|Hearing you/);
   await page.getByRole('button', { name: 'Companion settings' }).click();
-  const remember = page.getByRole('checkbox', { name: 'Use microphone for conversations' });
+  const remember = page.getByRole('checkbox', { name: 'Use microphone for conversations', exact: true });
+  await expect(remember).toHaveAccessibleName('Use microphone for conversations');
   await expect(remember).toBeChecked();
   await page.getByText('Use microphone for conversations', { exact: true }).click();
   await expect(remember).not.toBeChecked();
@@ -589,7 +591,8 @@ test('checking the remembered microphone in the companion never drags it; cleari
   await page.getByRole('button', { name: 'Start conversation' }).click();
   await expect(page.getByRole('button', { name: 'Enable microphone' })).toBeVisible();
   await page.getByRole('button', { name: 'Companion settings' }).click();
-  const checkbox = page.getByRole('checkbox', { name: 'Use microphone for conversations' });
+  const checkbox = page.getByRole('checkbox', { name: 'Use microphone for conversations', exact: true });
+  await expect(checkbox).toHaveAccessibleName('Use microphone for conversations');
   await page.getByText('Use microphone for conversations', { exact: true }).click();
   await expect(checkbox).toBeChecked();
   await expect.poll(() => page.evaluate(() => typeof (window as unknown as { resolveConsent: unknown }).resolveConsent)).toBe('function');
@@ -961,7 +964,8 @@ test('Companion settings turn saving in Chat history off; the idle line says whe
   await page.goto('/voice/');
   await expect(page.getByRole('status').filter({ hasText: 'runs locally · saved in Chat' })).toBeVisible();
   await page.getByRole('button', { name: 'Companion settings' }).click();
-  const toggle = page.getByRole('switch', { name: 'Save conversations in Chat history' });
+  const toggle = page.getByRole('switch', { name: 'Save conversations in Chat history', exact: true });
+  await expect(toggle).toHaveAccessibleName('Save conversations in Chat history');
   await expect(toggle).toBeChecked();
   await toggle.click();
   await expect.poll(() => puts).toEqual([{ value: false }]);

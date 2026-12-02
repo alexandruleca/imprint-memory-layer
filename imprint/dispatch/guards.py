@@ -66,16 +66,24 @@ def held() -> str | None:
     return None
 
 
+def outside_failure_row(run: dict) -> bool:
+    """Whether ``run`` neither counts toward nor ends a row of failures: it
+    has not ended, was stopped or refused, is a deploy (ADR 0274) or is a
+    mending (ADR 0311), whose diagnosis must not reset the row or change the
+    facts of the ``failures`` symptom it diagnoses."""
+    return (run['ended_at'] is None or run['outcome'] in ('stopped', 'refused')
+            or run['role'] in store.LAND_ROLES or run['role'] == 'mend')
+
+
 def failures_in_a_row() -> int:
     """Failed runs since the last success, counting only runs started after
-    the Dispatcher was last switched on; stopped and refused runs do not
-    count. A failed start counts once per Task in that row. A deploy
-    neither counts nor ends the row (ADR 0274)."""
+    the Dispatcher was last switched on (``outside_failure_row`` skips the
+    rest). A failed start counts once per Task in that row."""
     since = store.last_switched_on()
     count = 0
     failed_starts = set()
     for run in store.recent(100):
-        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused') or run['role'] in store.LAND_ROLES:
+        if outside_failure_row(run):
             continue
         if run['started_at'] < since or run['outcome'] != 'failed':
             break
@@ -207,20 +215,30 @@ def after_failure(run: dict) -> None:
 
 
 def switch_off_after_failures(run: dict) -> bool:
-    """Switch every role of every workspace's Dispatcher on this device off
+    """Switch the other roles of each workspace's Dispatcher on this device off, preserving Mend,
     after ``dispatch.failure_limit`` failures in a row (ADR 0237), and tell
-    the person once, on the last failed Task. True when it switched off."""
+    the person once, on the last failed Task. True when it switched off.
+
+    A run outside the row (``outside_failure_row``: a mending, whose device
+    symptoms have no Task, or a deploy, ADR 0274) never trips it, even when
+    the row already meets the limit (ADR 0311)."""
     limit = _setting('dispatch.failure_limit')
-    if limit <= 0 or failures_in_a_row() < limit:
+    if outside_failure_row(run) or limit <= 0 or failures_in_a_row() < limit:
         return False
     from . import status
     failures = failures_in_a_row()
+    switched = False
     for workspace in store.switched_on_workspaces():
-        status.set_roles(workspace, set())
-        # What tells this switch-off from the person's own (ADR 0299).
-        store.record_switch_off(workspace, failure_limit=limit, failures=failures, task=run.get('task'))
-    tasks.comment(run['task'], f'The Dispatcher on this device switched itself off, every role, after {limit} '
-                  'Dispatched sessions failed in a row; the comments on their Tasks say why. Switch its roles on '
+        roles = store.roles(workspace)
+        if roles - {'mend'}:
+            status.set_roles(workspace, roles & {'mend'},
+                             failure={'limit': limit, 'count': failures, 'task': run.get('task')})
+            switched = True
+    if not switched:
+        return False
+    tasks.comment(run['task'], f'The Dispatcher on this device switched itself off after {limit} '
+                  'Dispatched sessions failed in a row. It switched off every role except Mend, which stays on if you '
+                  'enabled it. The comments on the failed Tasks say why. Switch the other roles on '
                   'again from the Board when that is fixed.', to=['user'], actor=SYSTEM, workspace=run['workspace'])
     return True
 
@@ -258,7 +276,10 @@ MISSING_WORK = "is not in this device's copy of the repository"
 
 # How often one Task's branch is fetched at most: about once a pass (ADR 0238).
 FETCH_EVERY = 60.0
-_fetched: dict[tuple[str, str], float] = {}
+# By (folder, branch) for fetch_work, and (folder, branch, 'refresh') for
+# refresh_branch, so a refresh never stops fetch_work from fetching a commit
+# pushed since (T-ef2d4).
+_fetched: dict[tuple[str, ...], float] = {}
 NO_UPSTREAM = 'no upstream'
 _BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
 
@@ -643,7 +664,7 @@ def _evidence_needles(task_id: str, branch: str | None) -> list[str]:
     """Strings a landing commit's message may carry: the Task id, its branch,
     and the ``Task/<id>`` form GitHub squash titles use."""
     needles = [task_id]
-    if branch:
+    if branch and branch not in MAINLINES:
         needles.append(branch)
     short = task_id[2:] if task_id.startswith('T-') else task_id
     if short:
@@ -710,8 +731,8 @@ def _already_in(path: str, task_id: str, work: str, tip: str, *, branch: str | N
     ``evidence``, a commit naming the Task (or its merged pull request),
     back to the newest revert, at or after which the own changes keep its
     tree; ``content``, the own changes leave ``tip``'s tree as it is;
-    ``rebased``, every own commit's subject is among ``tip``'s since the Task
-    was made. None when none holds. ``light`` (a Blocker check on a Board
+    ``rebased``, every own commit has a verified match in ``tip``.
+    None when none holds. ``light`` (a Blocker check on a Board
     read): without a naming commit, ask nothing more about the work; the
     background's landing answer settles the rest (ADR 0303)."""
     from . import git
@@ -728,8 +749,10 @@ def _already_in(path: str, task_id: str, work: str, tip: str, *, branch: str | N
             return 'evidence', evidence[0] if at == tip else at
     if any(git.holds_changes(path, tip, work, since=start) for start in starts):
         return 'content', tip
-    rebased = git.rebased_into(path, tip, work, since=created_at)
-    return ('rebased', rebased) if rebased else None
+    needles = _evidence_needles(task_id, branch)
+    if rebased := git.rebased_into(path, tip, work, start=starts[0], needles=needles, since=created_at):
+        return 'rebased', rebased
+    return None
 
 
 def recorded_landing(path: str, task: dict, reviewed: str | None, target: str) -> str | None:
@@ -763,11 +786,11 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
     its merged PR) is in ``base`` and bringing them in with ``-Xours``
     changes nothing there or at that commit, ``content`` when bringing them
     in changes nothing in ``base``, and ``rebased`` when ``base`` holds a
-    commit with each one's subject. ``through`` is the commit the note can
-    cite. ``once`` (a Board read): ask git one question about ``work``, its
-    ancestry, and raise ``Deferred`` rather than a second (ADR 0303).
-    ``light``: judge work outside the history only through a commit naming
-    the Task, and keep no "not landed" found that way.
+    verified match for each own commit. ``through`` is the
+    commit the note can cite. ``once`` (a Board read): ask git one question
+    about ``work``, its ancestry, and raise ``Deferred`` rather than a
+    second (ADR 0303). ``light``: judge work outside the history only through
+    a commit naming the Task, and keep no "not landed" found that way.
     """
     from . import git
     task_id = task if isinstance(task, str) else task.get('id') or ''
@@ -850,6 +873,24 @@ def fetch_work(task: str, folder: dict, workspace: str, handoff: dict) -> str | 
     return None
 
 
+def refresh_branch(path: str, remote: str, branch: str) -> None:
+    """Fetch ``branch`` from ``remote`` even when its known commits are here:
+    its remote tip can be ahead of every checkpoint this device has (T-ef2d4,
+    T-cyhks). At most once a ``FETCH_EVERY`` for a branch, and not right after
+    ``fetch_work`` fetched it. A failed fetch is logged, and the caller goes
+    on with the remote-tracking ref it has."""
+    from . import git
+    now = time.monotonic()
+    own = (path, branch, 'refresh')
+    if any(key in _fetched and now - _fetched[key] < FETCH_EVERY for key in ((path, branch), own)):
+        return
+    _fetched[own] = now
+    try:
+        git.fetch_branch(path, remote, branch)
+    except git.GitError as error:
+        print(f'[imprint] dispatcher could not fetch {branch} from {remote}: {error}', file=sys.stderr, flush=True)
+
+
 def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take this Stale Task over') -> tuple[bool, dict]:
     """Whether this device can take ``state`` over (ADR 0223): it has no
     commit yet, or its Handoff's last commit is here, fetched first from
@@ -873,6 +914,67 @@ def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take th
                       f"the work, or to you once that commit is pushed and fetched here.{unpushed}",
                       actor=SYSTEM, workspace=workspace)
     return False, handoff
+
+
+# What the one comment and the Needs-you row of a quiet holder's Task say (ADR 0316).
+QUIET_WORK = 'exists only on this device'
+
+
+def quiet_work(state: dict, workspace: str | None, *, memo: dict | None = None) -> str | None:
+    """The commit of a Stale Task's work when it exists only on this device:
+    the Handoff's last commit, else the tip of its branch here, on no
+    remote-tracking branch of the project's repository (ADR 0316). None when
+    the project has no folder here, the work is on a remote-tracking branch,
+    there is neither a commit nor a local branch, or the commit is not here
+    (``takeover``'s rule then applies). Local reads only, never a fetch."""
+    from . import folders, git
+    memo = {} if memo is None else memo
+    folder = _once(memo, ('folder', state['project'], workspace), lambda: folders.resolve(state['project'], workspace))
+    if not folder['ok']:
+        return None
+    handoff = tasks.handoff(state['id'], workspace=workspace)
+    commit, branch = handoff.get('commit'), handoff.get('branch')
+    try:
+        with git.local_reads(git.TIMEOUT):
+            work = git.tip_of(folder['path'], commit) if commit else \
+                git.tip_of(folder['path'], f'refs/heads/{branch}') if branch else None
+            if not work:
+                return None
+            code, out, _ = git.result(folder['path'], 'for-each-ref', '--count=1', f'--contains={work}',
+                                      '--format=%(refname)', 'refs/remotes')
+    except git.GitError:
+        return None
+    return work if code == 0 and not out else None
+
+
+def quiet_said(state: dict, workspace: str | None) -> bool:
+    """Whether the Task has its one comment for its current Stale claim (ADR 0316)."""
+    since = (state.get('previous_holder') or {}).get('since') or 0
+    return any(e['kind'] == 'comment' and e['actor'] == 'system' and e['recorded_at'] >= since
+               and QUIET_WORK in e['data'].get('text', '') for e in tasks.history(state['id'], workspace=workspace))
+
+
+def leave_quiet_holder(state: dict, workspace: str | None, *, memo: dict | None = None) -> bool:
+    """Whether agents taking work unasked leave a Stale Task to the person
+    (ADR 0316): its holder runs on this device (the caller checks its
+    lease) and its work exists only here. The Task then gets one comment
+    to the person for this Stale claim, which Needs you shows."""
+    work = quiet_work(state, workspace, memo=memo)
+    if not work:
+        return False
+    if not quiet_said(state, workspace):
+        holder = state.get('previous_holder') or {}
+        branch = tasks.handoff(state['id'], workspace=workspace).get('branch') or 'no branch'
+        try:
+            tasks.comment(state['id'], f"{tasks.label(holder) if holder else 'Its holder'} still holds this Task in a "
+                          f'session running on this device, quiet long enough for its claim to go Stale. Its work '
+                          f'({branch} @ {work[:12]}) {QUIET_WORK}: no remote-tracking branch has it. Agents taking '
+                          'work unasked leave it until that session pushes it or releases the Task, or you mark '
+                          'the Task Ready for pickup; an agent you ask can still claim it.',
+                          to=['user'], actor=SYSTEM, workspace=workspace)
+        except (LookupError, PermissionError, ValueError):
+            pass  # The Task changed meanwhile: it is still left alone this time.
+    return True
 
 
 def worker_client(state: dict, workspace: str) -> str | None:

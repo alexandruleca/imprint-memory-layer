@@ -192,6 +192,13 @@ NOTICE_COMMENTS = 3
 NOTICE_CHARS = 300
 
 
+# Why a claim went Stale, as a takeover notice says it (ADR 0317).
+STALE_WHY = {'idle': 'with no progress from you for tasks.stale_minutes',
+             'lease': 'its lease was not renewed for tasks.lease_minutes',
+             'ended': 'its process had ended',
+             None: 'with no progress from you or no renewal of its lease'}
+
+
 def _pending(me: dict, workspace: str | None) -> tuple[list[str], list[str]]:
     """What this session has not been told yet, without marking it told:
     the keys that settle it and the lines that say it."""
@@ -202,6 +209,14 @@ def _pending(me: dict, workspace: str | None) -> tuple[list[str], list[str]]:
         keys.append(key)
         lines.append(f"You lost your claim on {item['task']} ({item['title']}) to {tasks.label(item['to'])}, "
                      'who claimed it first on another device. Stop working on it.')
+    taken = {f"taken:{item['claim']}": item for item in tasks.taken_over(me['session'], workspace=workspace)}
+    for key in tasks.unseen(me['session'], list(taken), workspace=workspace):
+        item = taken[key]
+        keys.append(key)
+        lines.append(f"{tasks.label(item['by'])} took over your claim on {item['task']} ({item['title']}) "
+                     f"at {time.strftime('%Y-%m-%d %H:%M', time.localtime(item['at']))}: it was Stale, "
+                     f"{STALE_WHY.get(item['why'], STALE_WHY[None])}. Stop working on it; "
+                     'comment on the Task if you still have work there.')
     unread = {f"notified:{item['id']}": item
               for item in tasks.inbox(me['session'], name=me.get('name'), client=me.get('client'),
                                       device=tasks.device_name(), mark=False, workspace=workspace)}
@@ -246,8 +261,8 @@ def _register() -> None:
         registry.register_settler(prefix, _board_settle)
 
 
-# The prefixes of what the Board tells a session: claims it lost, comments, Stalling claims.
-BOARD_KEYS = ('lost', 'notified', 'stalling')
+# The prefixes of what the Board tells a session: claims it lost or that were taken over, comments, Stalling claims.
+BOARD_KEYS = ('lost', 'taken', 'notified', 'stalling')
 _register()
 
 
@@ -782,7 +797,22 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
                         feature=feature or None, blockers=blockers or (), kind=kind or 'task', actor=actor,
                         workspace=workspace or None)
     made['generation'] = tasks.generation(made['id'], workspace=workspace or None)
+    _note_filed(made['id'], workspace)
     return f"{note}Created {made['id']}.\n{detail(made)}"
+
+
+def _note_filed(task: str, workspace: str) -> None:
+    """A mending's Imprint server records the Tasks it files, for the Mend log
+    and its digest (ADR 0315); any other session's call records nothing."""
+    run_id = os.environ.get('IMPRINT_DISPATCH_RUN')
+    if not run_id:
+        return
+    try:
+        from .dispatch import mend_log
+        from .workspace_policy import workspace_name
+        mend_log.note_filed(run_id, task, workspace_name(workspace or None))
+    except Exception:  # the Task is made; the Mend log finds it again when the mending ends
+        pass
 
 
 def change(action: str, task: str, *, actor: dict, workspace: str = '', title=None, description=None,

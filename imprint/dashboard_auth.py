@@ -1,0 +1,74 @@
+"""Per-launch secret for routes that act for the person (ADR 0320).
+
+The dashboard API already refuses remote peers and foreign Origins
+(``reject_remote_origin``). A loopback request with no Origin still reaches
+every handler, so an agent that can ``curl`` 127.0.0.1 could answer its own
+prompts, start a hosted session or switch the Dispatcher. These routes require
+the per-launch secret that only the desktop app or ``imprint ui open`` holds and
+hands to the page out-of-band (URL fragment); no HTTP route issues it.
+Read-only routes stay open.
+"""
+from __future__ import annotations
+
+import hmac
+import os
+import re
+import secrets
+from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
+
+HEADER = "X-Imprint-Dashboard"
+ENV = "IMPRINT_DASHBOARD_SECRET"
+FRAGMENT = "dashboard"
+
+# Person-acting writes named by T-ew8n2 / ADR 0320. Path is matched after the
+# query string is stripped; hosted session ids and prompt ids are opaque.
+# Remote ``message`` and ``stop`` mirror hosted send and Dispatcher stop on a
+# paired device (live_link._act), so they take the same gate as the local routes.
+_PERSON_ACTIONS = (
+    ("PUT", re.compile(r"^/api/tasks/dispatch$")),
+    ("POST", re.compile(r"^/api/tasks/dispatch/[^/]+/stop$")),
+    ("POST", re.compile(r"^/api/tasks/[^/]+/(pickup|dispatch)$")),
+    ("POST", re.compile(r"^/api/agents/prompts/[^/]+/answer$")),
+    ("POST", re.compile(r"^/api/agents/remote/[^/]+/[^/]+/actions/(answer|message|stop)$")),
+    ("POST", re.compile(r"^/api/agents/hosted$")),
+    ("POST", re.compile(r"^/api/agents/hosted/[^/]+/(messages|cancel|stop|reopen)$")),
+)
+
+
+def new_secret() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def consume_launch_secret() -> str:
+    """Take the launcher secret out of the child environment, or mint one."""
+    got = os.environ.pop(ENV, "").strip()
+    return got or new_secret()
+
+
+def open_url(base: str, secret: str) -> str:
+    """``base`` with the secret in the fragment (never sent on HTTP requests)."""
+    parts = urlparse(base)
+    params = parse_qs(parts.fragment, keep_blank_values=True)
+    params[FRAGMENT] = [secret]
+    flat = [(key, value) for key, values in params.items() for value in values]
+    return urlunparse(parts._replace(fragment=urlencode(flat)))
+
+
+def secret_from_fragment(fragment: str) -> str | None:
+    """The secret carried in a location hash, or None."""
+    raw = fragment[1:] if fragment.startswith("#") else fragment
+    if not raw:
+        return None
+    values = parse_qs(raw).get(FRAGMENT) or []
+    got = values[0] if values else ""
+    return got or None
+
+
+def person_action(method: str, path: str) -> bool:
+    path = path.split("?", 1)[0]
+    return any(method == want and pattern.fullmatch(path) for want, pattern in _PERSON_ACTIONS)
+
+
+def authorized(headers, secret: str) -> bool:
+    got = headers.get(HEADER) or headers.get(HEADER.lower())
+    return bool(got and secret and hmac.compare_digest(got, secret))

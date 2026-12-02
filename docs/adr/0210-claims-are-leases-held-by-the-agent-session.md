@@ -5,7 +5,9 @@ description: An agent takes a Task by claiming it; the claim belongs to the agen
 
 - Status: Amended
 - Date: 2026-11-27
-- Amended by: [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) — its "Concurrent claims": a Dispatched session's claim must reach the paired devices before its client starts, and the Dispatcher stops a session whose claim an earlier one beat
+- Amended by:
+  - [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) — its "Concurrent claims": a Dispatched session's claim must reach the paired devices before its client starts, and the Dispatcher stops a session whose claim an earlier one beat
+  - [ADR 0316](0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md) — its "Stale" claims: a Stale claim of a holder still running here, on work that exists only here, is not released to agents taking work unasked
 - Related: [ADR 0208](0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) (the Board), [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (the log that orders claims), [ADR 0117](0117-the-dashboard-shows-each-agent-session-and-its-calls.md) (agent sessions), [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) (who may take a Stale Task)
 
 ## Context

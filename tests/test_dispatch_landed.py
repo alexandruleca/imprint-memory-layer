@@ -193,7 +193,7 @@ class OwnChangesCase(LandedCase):
         self.assertEqual(guards.landing(self.path(), self.task, work, squash, branch='task/abc12-work', made=parent),
                          ('evidence', squash))
 
-    def test_a_rebased_task_whose_lines_changed_later_is_landed_by_its_subjects(self):
+    def test_a_rebased_task_whose_lines_changed_later_is_landed_by_patch_id(self):
         work = self.branch_work(file='README.md', text='start\nfrom the Task\n',
                                 message='fix(shop): keep the cart when the session ends')
         _git(self.repo, 'checkout', '-q', 'dev')
@@ -204,6 +204,55 @@ class OwnChangesCase(LandedCase):
         tip = _git(self.repo, 'rev-parse', 'HEAD')
         self.assertEqual(guards.landing(self.path(), self.task, work, tip, branch='task/abc12-work'),
                          ('rebased', rebased))
+
+    def test_conflict_resolved_rebase_is_verified_at_the_landing_commit(self):
+        subject = 'fix(shop): preserve the cart across sign-in'
+        work = self.branch_work(file='README.md', text='keep cart\n', message=subject)
+        _commit(self.repo, 'README.md', 'new sign-in flow\n', 'feat: change the sign-in flow')
+        picked = subprocess.run(['git', '-C', self.path(), 'cherry-pick', work], capture_output=True)
+        self.assertEqual(picked.returncode, 1)
+        rebased = _commit(self.repo, 'README.md', 'keep cart\n', subject)
+        self.assertTrue(_git(self.repo, 'cherry', rebased, work).startswith('+ '))
+        tip = _commit(self.repo, 'README.md', 'retain basket\n', 'refactor: rename cart')
+        self.assertEqual(guards.landing(self.path(), self.task, work, tip), ('rebased', rebased))
+
+    def test_reverted_patch_equivalent_commit_is_not_landed(self):
+        work = self.branch_work(message='feat(shop): save the cart')
+        _commit(self.repo, 'other.md', 'meanwhile\n', 'docs: meanwhile')
+        _git(self.repo, 'cherry-pick', work)
+        _git(self.repo, 'revert', '--no-edit', 'HEAD')
+        self.assertIsNone(guards.landing(self.path(), self.task, work, _git(self.repo, 'rev-parse', 'HEAD')))
+
+    def test_mainline_messages_do_not_crowd_out_task_evidence(self):
+        work = self.branch_work(file='a.py', text='def helper():\n    return 1\n', message='feat: add a helper')
+        squash = self.squash('task/abc12-work', 'feat: add a helper (T-abc12)')
+        (self.repo / 'a.py').unlink()
+        (self.repo / 'b.py').write_text('def helper():\n    return 1\n\ndef other():\n    return 2\n')
+        _git(self.repo, 'add', '-A')
+        _git(self.repo, 'commit', '-qm', 'refactor: move helpers')
+        for index in range(guards.EVIDENCE_KEPT):
+            _commit(self.repo, 'merge.txt', str(index), 'Merge base dev')
+        tip = _git(self.repo, 'rev-parse', 'HEAD')
+        self.assertEqual(guards.landing(self.path(), self.task, work, tip, branch='dev'),
+                         ('evidence', squash))
+
+    def test_divergent_commits_sharing_a_subject_are_not_rebased(self):
+        """Same subject alone is not evidence: the patches must match (ADR 0319)."""
+        work = self.branch_work(file='feature.py', text='task version\n',
+                                message='feat: add the shopping cart feature')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        tip = _commit(self.repo, 'other.py', 'unrelated version\n',
+                      'feat: add the shopping cart feature')
+        self.assertTrue(subprocess.run(
+            ['git', '-C', self.path(), 'cherry', tip, work],
+            capture_output=True, text=True, check=True).stdout.startswith('+ '))
+        self.assertIsNone(guards.landing(self.path(), self.task, work, tip, branch='task/abc12-work'))
+
+    def test_conflicting_commits_sharing_a_subject_are_not_rebased(self):
+        subject = 'fix(shop): preserve the cart across sign-in'
+        work = self.branch_work(file='README.md', text='keep cart\n', message=subject)
+        tip = _commit(self.repo, 'README.md', 'discard cart\n', subject)
+        self.assertIsNone(guards.landing(self.path(), self.task, work, tip))
 
     def test_a_short_subject_proves_no_rebase(self):
         work = self.branch_work(file='README.md', text='start\nmine\n', message='wip')

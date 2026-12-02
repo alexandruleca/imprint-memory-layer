@@ -92,6 +92,9 @@ def _pass_overs(workspace: str, *, now: float) -> list[dict]:
         if now - since < threshold:
             continue
         task = entry['task']
+        # A refused mending must never become a pass_over symptom (mend:… is not a Task id).
+        if isinstance(task, str) and task.startswith('mend:'):
+            continue
         try:
             state = tasks.get(task, workspace=workspace)
             title = state['title']
@@ -112,14 +115,15 @@ def _failures(*, now: float, workspace: str) -> list[dict]:
     count = guards.failures_in_a_row()
     if count < threshold:
         return []
-    recent = [r for r in store.recent(100) if r.get('outcome') == 'failed' and r.get('ended_at')]
+    runs = [run for run in store.recent(100) if not guards.outside_failure_row(run)]
+    recent = [run for run in runs if run['outcome'] == 'failed']
     since = recent[0]['ended_at'] if recent else now
-    # The streak's oldest failure among the consecutive ones.
+    # The streak's oldest failure among the consecutive ones, read as failures_in_a_row
+    # reads them: a mending of this symptom must not change its facts (ADR 0311).
     streak = []
-    for run in store.recent(100):
-        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused'):
-            continue
-        if run['started_at'] < store.last_switched_on() or run['outcome'] != 'failed':
+    switched_on = store.last_switched_on()
+    for run in runs:
+        if run['started_at'] < switched_on or run['outcome'] != 'failed':
             break
         streak.append(run)
     if streak:
@@ -135,12 +139,12 @@ def _failures(*, now: float, workspace: str) -> list[dict]:
 
 
 def _switch_off(*, now: float, workspace: str) -> list[dict]:
-    """The failure limit switched this workspace's Dispatcher off, and no role is on again: only a
+    """The failure limit switched this workspace's Dispatcher off, and its flow roles are still off: only a
     switch-off the Dispatcher recorded counts, never the person's own off (ADR 0299)."""
     if not _setting('dispatch.mend.switch_off'):
         return []
     off = store.switch_off(workspace)
-    if not off or store.roles(workspace):
+    if not off or store.roles(workspace) - {'mend'}:
         return []
     device = current()
     last = f" The last was on {off['task']}." if off.get('task') else ''
@@ -398,19 +402,29 @@ def compute(workspace: str | None = None, *, now: float | None = None, ci: str =
 def needs_you_rows(workspace: str, *, now: float | None = None) -> list[dict]:
     """Needs-you rows for the Symptoms group (kind ``symptom``). Needs you answers
     in about a second, so its CI symptom is what the strip or status last found."""
+    from . import mending
+
     rows = []
     for item in compute(workspace, now=now, ci=CACHED):
+        diagnoses = mending.failed_diagnoses(item)
+        reason = item['facts']
+        row_id = item['id']
+        if len(diagnoses) >= 2:
+            row_id = f'mend-failed:{item.get("task") or item["device"]}:{mending.board_key(item)}'
+            reason += '\n\nTwo mendings failed. ' + ' '.join(
+                f'Attempt {number}: {diagnosis}' for number, diagnosis in enumerate(diagnoses[:2], 1))
+
         rows.append({
             'kind': 'symptom',
-            'id': item['id'],
+            'id': row_id,
             'task': item.get('task'),
             'title': item['title'],
-            'reason': item['facts'],
+            'reason': reason,
             'since': item.get('since'),
             'workspace': workspace,
             'project': item.get('project'),
             'symptom': item['kind'],
-            'facts': item['facts'],
+            'facts': reason,
             'age': item.get('age'),
             'device': item.get('device'),
             **({'links': item['links']} if item.get('links') else {}),

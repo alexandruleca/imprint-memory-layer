@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import landing, tasks, workspace_policy
-from imprint.dispatch import dispatched, git, guards, loop
+from imprint.dispatch import dispatched, folders, git, guards, loop
 
 from test_dispatch_loop import LoopCase
 from test_dispatch_run import _git, end
@@ -308,6 +308,156 @@ class BaseRefreshTests(RemoteCase):
         self.assertEqual(git.run(str(self.bare), 'rev-parse', review['branch']), head)
         for commit in (merged, tip, target):
             self.assertTrue(git.is_ancestor(review['worktree'], commit, head))
+
+    def _commit_interactive(self, worker, file):
+        _git(self.repo, 'checkout', '-q', 'feature/x')
+        (self.repo / file).write_text(file)
+        _git(self.repo, 'add', file)
+        _git(self.repo, 'commit', '-qm', f'Work on {file}')
+        tip = git.run(str(self.repo), 'rev-parse', 'HEAD')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _git(self.repo, 'push', '-q', 'origin', 'feature/x')
+        tasks.claim(self.task, actor=worker)
+        tasks.checkpoint(self.task, 'Interactive work', branch='feature/x', commit=tip, actor=worker)
+        tasks.move(self.task, 'review', actor=worker)
+        return tip
+
+    def _use_project(self, path, previous_worktree=None):
+        """Point the project mapping at ``path``, as another device's checkout."""
+        _git(path, 'worktree', 'prune')
+        if previous_worktree and os.path.exists(previous_worktree):
+            for repo in (self.repo, self.other):
+                git.result(str(repo), 'worktree', 'remove', '--force', previous_worktree)
+            _git(self.repo, 'worktree', 'prune')
+            _git(self.other, 'worktree', 'prune')
+        workspace_policy.add_root(str(path))
+        workspace_policy.map_project('shop', str(path))
+        _git(path, 'config', 'user.name', 'Alex Example')
+        _git(path, 'config', 'user.email', 'alex@example.test')
+
+    def test_third_interactive_review_back_on_a_stale_local_task_branch(self):
+        """A → B → A reviews: A's stale Task branch takes in B's published merge (T-ef2d4)."""
+        _git(self.repo, 'branch', 'feature/x')
+        worker = tasks.agent('conversation:interactive', client='codex')
+
+        self._commit_interactive(worker, 'one.txt')
+        self.advance('base.txt', 'from dev')
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
+            first = dispatched.run(self.task, role='review')
+        self.assertEqual(first['outcome'], 'returned')
+        m1 = git.run(str(self.bare), 'rev-parse', first['branch'])
+
+        self._commit_interactive(worker, 'two.txt')
+        self._use_project(self.other, first['worktree'])
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
+            second = dispatched.run(self.task, role='review')
+        self.assertEqual(second['outcome'], 'returned')
+        m2 = git.run(str(self.bare), 'rev-parse', second['branch'])
+        self.assertNotEqual(m1, m2)
+
+        self._commit_interactive(worker, 'three.txt')
+        self._use_project(self.repo, second['worktree'])
+        self.assertEqual(git.run(str(self.repo), 'rev-parse', first['branch']), m1)
+
+        third = dispatched.run(self.task, role='review')
+        self.assertEqual(third['outcome'], 'passed', third)
+        head = tasks.handoff(self.task)['commit']
+        remote = git.run(str(self.bare), 'rev-parse', first['branch'])
+        self.assertTrue(git.is_ancestor(third['worktree'], m2, head), 'third review dropped round 2 merge')
+        self.assertEqual(remote, head)
+
+    def test_review_elsewhere_starts_at_worker_commit_after_dispatcher_continuing_at(self):
+        """Worker B after Dispatcher continuing-at A: review elsewhere starts at B (T-cyhks)."""
+        first = self.worked_here()
+        branch = first['branch']
+        parent = tasks.handoff(self.task)['commit']
+        where = Path(first['worktree'])
+        (where / 'fix.txt').write_text('worker fix')
+        _git(where, 'add', 'fix.txt')
+        _git(where, 'commit', '-qm', 'Worker checkpoint B')
+        child = git.run(str(where), 'rev-parse', 'HEAD')
+        _git(where, 'push', '-q', 'origin', branch)
+        holder = tasks.agent('conversation:worker', client='codex')
+        tasks.claim(self.task, actor=holder)
+        # Dispatcher "continuing at" parent, worker child, then another continuing-at
+        # parent last — the Handoff tip that previously started the stale review (T-y91sm).
+        tasks.checkpoint(self.task, f'Dispatched to Codex on this device: continuing at {parent}',
+                         branch=branch, commit=parent, actor=holder)
+        tasks.checkpoint(self.task, 'Worker finished', branch=branch, commit=child, actor=holder)
+        tasks.checkpoint(self.task, f'Dispatched to Claude Code on this device: continuing at {parent}',
+                         branch=branch, commit=parent, actor=holder)
+        tasks.move(self.task, 'review', actor=holder)
+        self.assertEqual(tasks.handoff(self.task)['commit'], parent)
+        self.assertTrue(git.is_ancestor(str(where), parent, child))
+
+        _git(self.repo, 'worktree', 'remove', '--force', str(where))
+        # Leave this device's local Task branch at the parent, as the reviewing device did.
+        _git(self.repo, 'branch', '-f', branch, parent)
+        self._use_project(self.other)
+        self.assertFalse(git.has_commit(str(self.other), child))
+
+        review = dispatched.run(self.task, role='review')
+        self.assertEqual(review['outcome'], 'passed', review)
+        self.assertIn(f'continuing at {child}', self.recorded()['prompt'])
+        self.assertTrue(git.is_ancestor(review['worktree'], child, 'HEAD'))
+        self.assertTrue(git.is_ancestor(review['worktree'], child, tasks.handoff(self.task)['commit']))
+
+    def test_a_review_soon_after_another_fetches_a_commit_pushed_between(self):
+        """The first review's refresh of the Task branch does not stop the next
+        one from fetching its Handoff, pushed in the same minute (T-ef2d4)."""
+        branch = self.worked_here()['branch']
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'return'}):
+            self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'returned')
+        _git(self.other, 'fetch', '-q', 'origin', f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
+        _git(self.other, 'checkout', '-q', '-B', branch, f'origin/{branch}')
+        (self.other / 'more.txt').write_text('more')
+        _git(self.other, 'add', 'more.txt')
+        _git(self.other, 'commit', '-qm', 'More from elsewhere')
+        _git(self.other, 'push', '-q', 'origin', branch)
+        commit = git.run(str(self.other), 'rev-parse', 'HEAD')
+        self.assertFalse(git.has_commit(str(self.repo), commit))
+        holder = tasks.agent('conversation:elsewhere', client='codex')
+        tasks.claim(self.task, actor=holder)
+        tasks.checkpoint(self.task, 'More', branch=branch, commit=commit, actor=holder)
+        tasks.move(self.task, 'review', actor=holder)
+
+        review = dispatched.run(self.task, role='review')
+        self.assertEqual(review['outcome'], 'passed', review)
+        self.assertTrue(git.is_ancestor(review['worktree'], commit, 'HEAD'))
+
+    def test_review_never_merges_back_a_commit_amended_away(self):
+        """A later checkpoint that diverges from an earlier one wins (T-ef2d4 review)."""
+        first = self.worked_here()
+        branch, where = first['branch'], Path(first['worktree'])
+        holder = tasks.agent('conversation:worker', client='codex')
+        tasks.move(self.task, 'ready', actor=tasks.USER)
+        tasks.claim(self.task, actor=holder)
+        (where / 'fix.txt').write_text('fix')
+        (where / 'secret.txt').write_text('oops')
+        _git(where, 'add', 'fix.txt', 'secret.txt')
+        _git(where, 'commit', '-qm', 'Fix (with an accident)')
+        accident = git.run(str(where), 'rev-parse', 'HEAD')
+        tasks.checkpoint(self.task, 'Fixed', branch=branch, commit=accident, actor=holder)
+        # The worker amends the accidental file away before any push; the old
+        # commit stays an object on this device.
+        _git(where, 'rm', '-q', '--cached', 'secret.txt')
+        os.remove(where / 'secret.txt')
+        _git(where, 'commit', '-q', '--amend', '-m', 'Fix')
+        amended = git.run(str(where), 'rev-parse', 'HEAD')
+        tasks.checkpoint(self.task, 'Fixed, amended', branch=branch, commit=amended, actor=holder)
+        _git(where, 'push', '-q', 'origin', branch)
+        tasks.move(self.task, 'review', actor=holder)
+        self.assertEqual(tasks.handoff(self.task)['commit'], amended)
+        workspace = dispatched._workspace(None)
+        folder = folders.resolve('shop', workspace)
+        self.assertEqual(dispatched._published_task_tip(self.task, folder, workspace), (branch, amended))
+
+        review = dispatched.run(self.task, role='review')
+        self.assertEqual(review['outcome'], 'passed', review)
+        self.assertEqual(git.run(review['worktree'], 'rev-parse', 'HEAD'), amended)
+        self.assertFalse(git.is_ancestor(review['worktree'], accident, 'HEAD'), 'amended-away commit merged back')
+        self.assertFalse((Path(review['worktree']) / 'secret.txt').exists())
+        self.assertEqual(git.run(str(self.bare), 'rev-parse', branch), amended)
 
     def test_review_of_an_untracked_base_does_not_push_via_another_checkout(self):
         _git(self.repo, 'branch', '--unset-upstream', 'dev')

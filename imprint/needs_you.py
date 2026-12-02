@@ -5,7 +5,8 @@ Imprint) addressed to the person, Tasks no paired device will review,
 Tasks assigned to the person, follow-ups of follow-ups that dispatched
 work fed (Generation 2, ADRs 0227, 0259), Stale
 Tasks whose work is on another device, Blockers whose commits have yet to
-reach the base, Symptoms such as a recorded Dispatcher switch-off, agents
+reach the base, Symptoms such as a recorded Dispatcher switch-off, the
+Mend digest of each ended day (ADR 0315), agents
 waiting for the person's answer on the Agents page, and Questions agents
 asked on Tasks, answered right in the list, with those
 Imprint answered by their recommendation, which the person may still
@@ -167,11 +168,17 @@ def _task_rows(workspace: str) -> list[dict]:
     for state in open_states:
         if not state.get('stale') or 'user' in state['assignees']:
             continue
+        claimed = (state.get('previous_holder') or {}).get('since')  # the Stale claim: its version
+        if guards.quiet_said(state, workspace):
+            found.append(_row('stale', _versioned('quiet', state, claimed), state['id'], state['title'],
+                              f'Stale, but held by a session still running on this device, and its work '
+                              f'{guards.QUIET_WORK}: have that session push it or release the Task, or mark it '
+                              'Ready for pickup.', state['updated_at'], workspace, state.get('project')))
+            continue
         commit = tasks.handoff(state['id'], workspace=workspace).get('commit')
         marker = f'{commit[:12]} {guards.MISSING_WORK}' if commit else None
         if marker and any(e['kind'] == 'comment' and e['actor'] == 'system' and marker in e['data'].get('text', '')
                           for e in tasks.history(state['id'], workspace=workspace)):
-            claimed = (state.get('previous_holder') or {}).get('since')  # the Stale claim: its version
             found.append(_row('stale', _versioned('stale', state, claimed), state['id'], state['title'],
                               'Stale, and its last commit is on another device: push it, or take it over there.',
                               state['updated_at'], workspace, state.get('project')))
@@ -343,9 +350,9 @@ def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     when the caller has just read it (``agents_live.live``)."""
     active = workspace or config.get_active_workspace()
     workspaces = [active, *(w for w in config.get_known_workspaces() if w != active)]
-    from .dispatch import symptoms
+    from .dispatch import mend_log, symptoms
     found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live),
-             *symptoms.needs_you_rows(active)]
+             *symptoms.needs_you_rows(active), *mend_log.needs_you_rows(active)]
     dismissed = set(_dismissed([r for r in found if r['kind'] != 'comment'], active))
     found = [r for r in found if r['id'] not in dismissed]
     # Escalated Waiting-to-land first (ADR 0288), then newest.

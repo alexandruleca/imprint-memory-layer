@@ -22,6 +22,7 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
   passed: { label: "review passed: Done", tone: "text-emerald-700 dark:text-emerald-300" },
   returned: { label: "review sent it back", tone: "text-amber-700 dark:text-amber-300" },
   refined: { label: "refined: still in Backlog", tone: "text-emerald-700 dark:text-emerald-300" },
+  mended: { label: "mended: diagnosis recorded", tone: "text-emerald-700 dark:text-emerald-300" },
   failed: { label: "failed", tone: "text-destructive" },
   stopped: { label: "stopped", tone: "text-muted-foreground" },
   lost: { label: "another device took it", tone: "text-muted-foreground" },
@@ -36,6 +37,8 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
 /** The roles a device's Dispatcher can take on, each switched on its own (ADR 0237), in the order a pass
  * takes them: `short` describes it on the open strip, `hint` in full on hover, `verb` names a running session. */
 const ROLES: { role: DispatchRole; label: string; short: string; verb: string; hint: string; client?: boolean }[] = [
+  { role: "mend", label: "Mend", short: "Diagnoses symptoms that show the flow has stopped", verb: "Mending", client: true,
+    hint: "When a symptom is due, starts a read-only agent first in the pass to diagnose why the flow stopped. It writes a diagnosis and a Mend log entry; it does not repair yet. One mending at a time, once per symptom until its facts change." },
   { role: "review", label: "Review", short: "Reviews tasks waiting in Review", verb: "Reviewing", client: true,
     hint: "Reviews tasks in Review, with another client than the one that did the work where one is available. It can also hand tasks stopped by the review-round limit back to agents." },
   { role: "work", label: "Work", short: "Starts Ready tasks and takes over Stale ones", verb: "Working on", client: true,
@@ -162,6 +165,21 @@ function StatusPill({ data, roles }: { data: DispatchStatus; roles: DispatchRole
   );
 }
 
+/** What Stop and its toast name: the Task id, or the symptom title when the run has none. */
+function runSubject(run: DispatchRun): string {
+  return run.task || run.title;
+}
+
+/** A run's Task link, omitted for a device mending that has no Task (ADR 0299 / Mend). */
+function RunTask({ run, onOpen }: { run: DispatchRun; onOpen: (task: string) => void }) {
+  if (!run.task) return null;
+  return (
+    <Button variant="link" size="sm" className="h-auto shrink-0 px-0 font-mono text-xs" onClick={() => onOpen(run.task)}>
+      {run.task}
+    </Button>
+  );
+}
+
 /** What the Dispatcher would take next, in a sentence, or why it takes nothing. */
 function NextLine({ data, roles, onOpen }: { data: DispatchStatus; roles: DispatchRole[]; onOpen: (task: string) => void }) {
   if (roles.length === 0) return <>Off. Switch on a role to let this device take the Board&apos;s tasks while nobody works on them.</>;
@@ -169,10 +187,19 @@ function NextLine({ data, roles, onOpen }: { data: DispatchStatus; roles: Dispat
   const next = data.next[0];
   if (!next) return <>Nothing to take for its roles right now.</>;
   const client = clientLabel(data, next.client);
+  const action = next.role === "land" ? "to land"
+    : next.role === "mend" ? `to mend with ${client}`
+    : next.role === "refine" ? `to refine with ${client}`
+    : next.handback ? `to judge with ${client}`
+    : `for ${client}`;
+  // A device symptom has no Task id: show its title without a fake link (ADR 0299 / Mend).
+  if (!next.id) {
+    return <>Next: <span className="font-medium text-foreground">{next.title}</span>, {action}</>;
+  }
   return (
     <>
       Next: <Button variant="link" size="sm" className="h-auto px-0 font-mono text-xs" onClick={() => onOpen(next.id)}>{next.id}</Button>{" "}
-      {next.title}, {next.role === "land" ? "to land" : next.role === "refine" ? `to refine with ${client}` : next.handback ? `to judge with ${client}` : `for ${client}`}
+      {next.title}, {action}
     </>
   );
 }
@@ -346,7 +373,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     try {
       await stopDispatched(run.id);
       void status.refresh();
-      toast.success(`Stopped the session on ${run.task}`);
+      toast.success(`Stopped the session on ${runSubject(run)}`);
     } catch (e) {
       toast.error("Not stopped", { description: e instanceof Error ? e.message : String(e) });
     }
@@ -404,12 +431,13 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
               <Pulse />
               <span className="min-w-0 truncate">
                 <span className="text-muted-foreground">{ROLES.find((r) => r.role === first.role)?.verb ?? capital(first.role)} </span>
-                <Button variant="link" size="sm" className="h-auto px-0 font-mono text-xs" onClick={() => onOpen(first.task)}>{first.task}</Button>{" "}
+                <RunTask run={first} onOpen={onOpen} />
+                {first.task ? " " : null}
                 <span className="font-medium">{first.title}</span>
                 <span className="text-muted-foreground"> · {clientLabel(data, first.client)} · <Timestamp seconds={first.started_at} now={now} /></span>
               </span>
               {data.running.length > 1 && <Badge variant="secondary" className="shrink-0">+{data.running.length - 1}</Badge>}
-              <Button variant="ghost" size="icon-xs" className="shrink-0" onClick={() => void stop(first)} aria-label={`Stop the session on ${first.task}`} title="Stop">
+              <Button variant="ghost" size="icon-xs" className="shrink-0" onClick={() => void stop(first)} aria-label={`Stop the session on ${runSubject(first)}`} title="Stop">
                 <Square aria-hidden />
               </Button>
             </> : (
@@ -496,14 +524,14 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                   <Pulse />
                   <div className="min-w-0 flex-1">
                     <div className="flex min-w-0 items-center gap-2">
-                      <Button variant="link" size="sm" className="h-auto shrink-0 px-0 font-mono text-xs" onClick={() => onOpen(run.task)}>{run.task}</Button>
+                      <RunTask run={run} onOpen={onOpen} />
                       <span className="truncate font-medium" title={run.title}>{run.title}</span>
                     </div>
                     <div className="text-xs text-muted-foreground">
                       {capital(run.role)} with {clientLabel(data, run.client)} · started <Timestamp seconds={run.started_at} now={now} />
                     </div>
                   </div>
-                  <Button variant="outline" size="xs" onClick={() => void stop(run)} aria-label={`Stop the session on ${run.task}`}>
+                  <Button variant="outline" size="xs" onClick={() => void stop(run)} aria-label={`Stop the session on ${runSubject(run)}`}>
                     <Square aria-hidden /> Stop
                   </Button>
                 </div>
@@ -513,7 +541,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                 <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground"><NextLine data={data} roles={roles} onOpen={onOpen} /></p>
               )}
               {waiting.length > 0 && (
-                <ul className="grid gap-1 text-xs text-muted-foreground" aria-label="Tasks waiting for their Blockers to land">
+                <ul className="grid gap-1 text-xs text-muted-foreground" aria-label="Tasks waiting to land">
                   {waiting.map((s) => (
                     <li key={s.id} className="flex flex-wrap items-center gap-x-2">
                       <Button variant="link" size="sm" className="h-auto px-0 font-mono text-xs" onClick={() => onOpen(s.id)}>{s.id}</Button>
@@ -614,7 +642,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                       const outcome = OUTCOMES[run.outcome ?? ""] ?? { label: run.outcome ?? "ended", tone: "" };
                       return (
                         <li key={run.id} className="flex flex-wrap items-center gap-x-2">
-                          <Button variant="link" size="sm" className="h-auto px-0 font-mono text-xs" onClick={() => onOpen(run.task)}>{run.task}</Button>
+                          <RunTask run={run} onOpen={onOpen} />
                           <span className="min-w-0 flex-1 truncate" title={run.title}>{run.title}</span>
                           <Badge variant="outline" className="font-normal">{run.role === "land" ? "land" : clientLabel(data, run.client)}</Badge>
                           <span className={cn("font-medium", outcome.tone)} title={run.detail ?? undefined}>{outcome.label}</span>

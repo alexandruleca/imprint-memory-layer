@@ -61,10 +61,16 @@ def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None =
         replaces = None
         if 'user' in state['assignees'] and not (for_person or taking_back):
             raise PermissionError(f"{state['id']} is assigned to the user: agents comment on it but do not claim it")
+        stale = None
         if holder:
             if holder['session'] == actor['session']:
-                return {'task': view.public(state), 'token': None}
-            _, stale = view.claim(state)
+                if view.claim(state)[1]:
+                    # Its own Stale claim nobody took: working again revives it at once.
+                    now = time.time()
+                    _lease(conn, holder['claim'], now, pid or os.getpid(), actor['device'], now)
+                    view = _view(conn)
+                return {'task': view.public(view.by_uid[uid]), 'token': None}
+            stale = view.stale_why(state)
             if token and _hash(token) == holder.get('token_hash'):
                 replaces = holder['claim']
             elif stale:
@@ -81,6 +87,8 @@ def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None =
             data['landing'] = True
         if replaces:
             data['replaces'] = replaces
+            if stale and data['token_hash'] != holder.get('token_hash'):
+                data['stale'] = stale
         if replaces and data['token_hash'] == holder.get('token_hash') and holder.get('name') and not actor.get('name'):
             # The same agent after a restart: it keeps the name it had.
             _name(conn, actor['session'], holder['name'], actor.get('client'), pid, chosen=True)
@@ -89,7 +97,19 @@ def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None =
         _lease(conn, event['id'], event['recorded_at'], pid or os.getpid(), actor['device'], event['recorded_at'])
         _project(conn, uid)
         view = _view(conn)
+    if data.get('stale'):
+        _poke_replaced(holder['session'])
     return {'task': view.public(view.by_uid[uid]), 'token': token}
+
+
+def _poke_replaced(session: str) -> None:
+    """Have the session whose Stale claim was taken over hear it within
+    seconds rather than at its server's next renewal (ADR 0317)."""
+    try:
+        from .. import notices
+        notices.poke([session])
+    except Exception:  # A claim is never refused because a notice could not be hurried.
+        pass
 
 
 def _held(conn: sqlite3.Connection, uid: str, actor: dict) -> dict:
@@ -142,8 +162,26 @@ def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str |
     return view.public(view.by_uid[uid])
 
 
+def system_checkpoint(task: str, text: str, *, branch: str, commit: str,
+                      next_step: str | None = None, workspace: str | None = None, check=None) -> dict:
+    """Record a checkpoint as Imprint without a claim (Mend repoint, ADR 0312)."""
+    texts = _redacted([_text(text, 'checkpoint', TEXT_CHARS, required=True), _text(next_step, 'next step', TEXT_CHARS)])
+    data = {'text': texts[0], 'branch': _text(branch, 'branch', TITLE_CHARS),
+            'commit': _text(commit, 'commit', 64)}
+    if texts[1]:
+        data['next'] = texts[1]
+    with _writing(workspace) as conn:
+        uid = _uid(conn, task)
+        if check:
+            check(conn, uid, _state(conn, uid))
+        _append(conn, uid, 'checkpoint', data, _actor(actors.SYSTEM))
+        _project(conn, uid)
+        view = _view(conn)
+    return view.public(view.by_uid[uid])
+
+
 def release(task: str, *, status: str | None = None, actor: dict | None = None,
-            workspace: str | None = None, expected_session: str | None = None) -> dict:
+            workspace: str | None = None, expected_session: str | None = None, preserve_status: bool = False, check=None) -> dict:
     """End a claim without finishing: its holder, the user, or Imprint
     itself (the Dispatcher ending a Dispatched session's claim, ADR 0220)
     lets it go. Work in progress goes back to Ready (Backlog without
@@ -156,7 +194,9 @@ def release(task: str, *, status: str | None = None, actor: dict | None = None,
             raise ValueError(f"{state['id']} has no claim to release")
         if expected_session and (actor['kind'] != 'system' or state['holder']['session'] != expected_session):
             raise PermissionError(f"The claim on {state['id']} changed")
-        if status is None and state['status'] == 'in_progress':
+        if check:
+            check(conn, uid, state)
+        if not preserve_status and status is None and state['status'] == 'in_progress':
             status = 'ready' if state['acceptance'] else 'backlog'
         data = {'claim': state['holder']['claim']}
         if status:
@@ -202,6 +242,15 @@ def lost_claims(session: str, workspace: str | None = None) -> list[dict]:
         states = _states(conn)
     return [{'task': s['id'], 'title': s['title'], 'to': lost['to'], 'at': lost['at'], 'claim': lost['claim']}
             for s in states for lost in s.get('lost_claims', []) if lost['session'] == session]
+
+
+def taken_over(session: str, workspace: str | None = None) -> list[dict]:
+    """The Stale claims ``session`` held that another session took over (ADR 0317)."""
+    with _reading(workspace) as conn:
+        states = _states(conn)
+    return [{'task': s['id'], 'title': s['title'], 'by': taken['by'], 'at': taken['at'], 'why': taken.get('why'),
+             'claim': taken['claim']}
+            for s in states for taken in s.get('taken_over', []) if taken['session'] == session]
 
 
 def unseen(session: str, keys: list[str], workspace: str | None = None) -> list[str]:

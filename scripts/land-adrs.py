@@ -25,7 +25,7 @@ from imprint import adr_landing  # noqa: E402
 
 
 def git(*args: str, check: bool = True) -> str:
-    proc = subprocess.run(['git', *args], capture_output=True, text=True)
+    proc = subprocess.run(['git', *args], capture_output=True, encoding='utf-8')
     if check and proc.returncode:
         sys.exit(f'git {args[0]}: {(proc.stderr or proc.stdout).strip()}')
     return proc.stdout.strip()
@@ -49,7 +49,7 @@ def merge(ref: str) -> int:
         return 0
     subprocess.run(['git', 'merge', '--no-ff', '--no-commit', '-m', message, landed.source], capture_output=True)
     if landed.index is not None:
-        Path(top, adr_landing.INDEX).write_text(landed.index, encoding='utf-8')
+        Path(top, adr_landing.INDEX).write_text(landed.index, encoding='utf-8', newline='\n')
         git('add', '--', adr_landing.INDEX)
     left = [name for name in landed.conflicts if name != adr_landing.INDEX or landed.index is None]
     print('Resolve ' + ', '.join(left) + ', run `python scripts/land-adrs.py --index`, then commit.')
@@ -66,7 +66,7 @@ def index() -> int:
                if adr_landing.RECORD.match(path.name)}
     rebuilt = adr_landing.rebuild_log(text, records)
     if rebuilt != text:
-        (folder / 'README.md').write_text(rebuilt, encoding='utf-8')
+        (folder / 'README.md').write_text(rebuilt, encoding='utf-8', newline='\n')
         print(f'Rebuilt the Decision log in {adr_landing.INDEX}.')
     problems = adr_landing.mismatches(rebuilt, records)
     for problem in problems:
