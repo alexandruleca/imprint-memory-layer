@@ -39,7 +39,7 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
  * takes them: `short` describes it on the open strip, `hint` in full on hover, `verb` names a running session. */
 const ROLES: { role: DispatchRole; label: string; short: string; verb: string; hint: string; client?: boolean }[] = [
   { role: "mend", label: "Mend", short: "Diagnoses symptoms that show the flow has stopped", verb: "Mending", client: true,
-    hint: "When a symptom is due, starts a read-only agent first in the pass to diagnose why the flow stopped. It writes a diagnosis and a Mend log entry; it does not repair yet. One mending at a time, once per symptom until its facts change." },
+    hint: "When a symptom is due, starts a read-only agent first in the pass to diagnose why the flow stopped. It writes a diagnosis and a Mend log entry, and may ask for one of five checked repairs, which Imprint makes only when its own check holds. One mending at a time, once per symptom until its facts change." },
   { role: "review", label: "Review", short: "Reviews tasks waiting in Review", verb: "Reviewing", client: true,
     hint: "Reviews tasks in Review, with another client than the one that did the work where one is available. It can also hand tasks stopped by the review-round limit back to agents." },
   { role: "work", label: "Work", short: "Starts Ready tasks and takes over Stale ones", verb: "Working on", client: true,

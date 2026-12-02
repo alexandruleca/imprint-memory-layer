@@ -422,6 +422,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many Dispatched sessions may fail in a row (end without reaching Review, crash, or run past their time limit) before the Dispatcher switches its other roles off on this device and tells you in a comment. Mend stays on if you enabled it. Stopped sessions and mendings leave the streak unchanged. 3 by default; 0 never switches it off.",
         "example": "1: to look at the very first failure before anything else runs.",
     },
+    "dispatch.min_free_percent": {
+        "help": "How much of the temp filesystem must be free, in percent, for the Dispatcher to start a session: the disk that holds each run's own temp folder (~/.imprint/tmp, inside WSL for projects there) and /tmp, which WSL keeps in memory. Below it the Dispatcher starts nothing and its status says which disk is short, instead of letting builds and tests fail with \"no space left on device\". Running sessions go on. 10 by default; 0 never holds.",
+        "example": "5: on a large disk that stays above 5% free but under 10%.",
+    },
     "dispatch.unlanded_limit": {
         "help": "How many Done Tasks of one project may wait to land on its base before Work starts no new Ready Task in that project. Review, Land, landing rework (a Task sent back after Done) and other projects keep running. The Board's strip and Needs you say when Work is paused. 5 by default; 0 never pauses Work.",
         "example": "3: to pause new work in a project sooner when reviewed Tasks pile up off its base.",

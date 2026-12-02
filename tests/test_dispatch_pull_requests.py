@@ -217,6 +217,20 @@ class OpenTests(PullRequestCase):
         self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
         self.assertEqual(_out('--git-dir', str(self.bare), 'branch', '--list', head), '')
 
+    def test_a_new_record_on_an_advanced_base_keeps_the_task_branch_as_head(self):
+        """No renumbering and no index conflict: GitHub's own merge gives the same tree (T-h4r3w)."""
+        start = self.commit_files('main', self.adr_files('first'), 'Initial record')
+        branch = f'task/{self.task[2:]}-work-from-main'
+        work = self.commit_files(branch, self.adr_files('first', 'mine'), f'Add a decision ({self.task})', start=start)
+        self.worked_by_hand(self.task, branch, work, 'adr-worker')
+        self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        self.commit_files('main', {'unrelated.txt': 'the base moved on\n'}, 'Unrelated work')
+
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        [pr] = self.github.prs
+        self.assertEqual(pr['headRefName'], branch)
+        self.assertEqual(_out('--git-dir', str(self.bare), 'branch', '--list', 'land/*'), '')
+
     def test_the_current_remote_default_is_protected_even_with_a_stale_local_head(self):
         _git(self.repo, 'checkout', '-q', 'dev')
         _git(self.repo, 'remote', 'set-head', 'origin', 'main')
@@ -441,6 +455,38 @@ class GitHubFailureTests(PullRequestCase):
 
 
 class StackedTests(PullRequestCase):
+    def test_needs_you_shares_the_done_tasks_branch_origin_history(self):
+        from imprint.tasks import questions, refinement, view, work
+
+        self.stacked()
+        landing.reset()
+        self.addCleanup(landing.reset)
+        uid = tasks.history(self.task)[0]['task']
+        reading = threading.current_thread()
+        reads = []
+
+        def waiting():
+            return [row['landing']['reason'] for row in needs_you._task_rows('default')
+                    if row['kind'] == 'landing' and row['task'] == self.task]
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(landing, 'READ_BUDGET', 10.0))
+            stack.enter_context(patch.object(landing, '_refresh_later'))
+            for module in (questions, refinement, view, work):
+                def counted_events(conn, task, real=module._events):
+                    if task == uid and threading.current_thread() is reading:
+                        reads.append(task)
+                    return real(conn, task)
+                stack.enter_context(patch.object(module, '_events', side_effect=counted_events))
+            self.assertEqual(waiting(), [landing.WAITING_MERGE])
+            self.assertLessEqual(len(reads), 2)
+
+            reads.clear()
+            # Recompute the landing answer with the branch origin cache still warm.
+            with patch.object(landing, '_cache', {}):
+                self.assertEqual(waiting(), [landing.WAITING_MERGE])
+            self.assertLessEqual(len(reads), 1)
+
     def prepare_landing(self):
         run = self.dispatcher.land()
         self.assertEqual(run['role'], 'landing')
