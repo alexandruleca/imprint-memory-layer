@@ -71,7 +71,7 @@ from .cli_viz import (
 app = FastAPI(title="Imprint API", version="1.0.0")
 app.state.container_bind = False
 app.state.server = None  # The DashboardServer serving this app, if any.
-app.state.dashboard_secret = dashboard_auth.resolve_secret()
+app.state.dashboard_secret = dashboard_auth.consume_launch_secret()
 
 
 @app.exception_handler(vs.EmbeddingProfileError)

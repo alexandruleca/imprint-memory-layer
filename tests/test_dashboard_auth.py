@@ -48,9 +48,19 @@ class FragmentDeliveryTests(unittest.TestCase):
         self.assertEqual(dashboard_auth.secret_from_fragment(url.split('#', 1)[1]), 's3cret-value')
         self.assertNotIn('s3cret-value', url.split('#', 1)[0])
 
-    def test_resolve_secret_prefers_the_launcher_env(self):
+    def test_consume_launch_secret_removes_it_from_the_environment(self):
         with patch.dict(os.environ, {dashboard_auth.ENV: 'from-launcher'}):
-            self.assertEqual(dashboard_auth.resolve_secret(), 'from-launcher')
+            self.assertEqual(dashboard_auth.consume_launch_secret(), 'from-launcher')
+            self.assertNotIn(dashboard_auth.ENV, os.environ)
+
+    def test_agent_launchers_exclude_an_ambient_dashboard_secret(self):
+        from imprint.dispatch import dispatched
+        from imprint.hosted import sessions
+
+        with patch.dict(os.environ, {dashboard_auth.ENV: 'from-launcher'}):
+            for launcher in (dispatched, sessions):
+                with self.subTest(launcher=launcher.__name__):
+                    self.assertNotIn(dashboard_auth.ENV, launcher._env('default', 'run1'))
 
 
 class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
@@ -124,11 +134,12 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(ok.status_code, 400)
 
-        # Read-only routes need no secret.
-        for path in ('/api/ping', '/api/tasks/dispatch', '/api/agents/hosted',
-                     '/api/agents/prompts', '/api/agents/live'):
-            response = await self.request('GET', path)
-            self.assertNotEqual(response.status_code, 403, path)
+        # Read-only routes need no secret. Skip real client authentication probes.
+        with patch('imprint.dispatch.clients.detected', return_value=[]):
+            for path in ('/api/ping', '/api/tasks/dispatch', '/api/agents/hosted',
+                         '/api/agents/prompts', '/api/agents/live'):
+                response = await self.request('GET', path)
+                self.assertEqual(response.status_code, 200, path)
 
     def test_no_http_route_issues_the_secret(self):
         # Out-of-band only (ADR 0319): GET /api/ui never carries it; the old
@@ -155,17 +166,18 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
     def test_out_of_band_issuance_then_authorized_write(self):
         # End-to-end regression Wardstone asked for: launcher holds the secret,
         # HTTP cannot scrape it, the header the page would send is accepted.
+        from imprint import api
+
         secret = dashboard_auth.new_secret()
         open_to = dashboard_auth.open_url('http://127.0.0.1:8420/', secret)
         self.assertEqual(
             dashboard_auth.secret_from_fragment(open_to.split('#', 1)[1]), secret)
 
         with patch.dict(os.environ, {dashboard_auth.ENV: secret}):
-            # Re-bind the app secret the way a freshly spawned server would.
-            from imprint import api
-            api.app.state.dashboard_secret = dashboard_auth.resolve_secret()
-            self.assertEqual(api.app.state.dashboard_secret, secret)
+            server_secret = dashboard_auth.consume_launch_secret()
+        self.assertEqual(server_secret, secret)
 
+        with patch.object(api.app.state, 'dashboard_secret', server_secret):
             bare = TestClient(
                 api.app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
             # No HTTP issuance path, even with a forged Origin.
@@ -193,8 +205,6 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 json={},
             )
             self.assertEqual(accepted.status_code, 400)
-            # Leave the module secret as a fresh value for later cases.
-            api.app.state.dashboard_secret = dashboard_auth.new_secret()
 
 
 if __name__ == '__main__':

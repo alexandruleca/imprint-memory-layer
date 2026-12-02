@@ -972,6 +972,12 @@ function agentsURL(task, needsYou = false) {
   const url = new URL('/agents/', UI_ORIGIN);
   url.searchParams.set('window', 'agents');
   if (task) url.searchParams.set('task', task);
+  if (service?.secret) {
+    // The Agents page already selects the tab from these query parameters
+    // while the dashboard credential occupies the fragment.
+    if (needsYou) url.searchParams.set('needs', '1');
+    return withDashboardSecret(url, service.secret);
+  }
   url.hash = task ? 'board' : needsYou ? 'needs-you' : 'live';
   return url.toString();
 }

@@ -35,9 +35,15 @@ An earlier delivery of the secret over `POST /api/ui/dashboard` gated by local O
 
 ## Decision
 
-**Per-launch secret.** Each dashboard server process uses the secret the launcher set in `IMPRINT_DASHBOARD_SECRET`, or mints one at start when unset (`app.state.dashboard_secret`), and never writes it to disk.
+**Per-launch secret.** Each dashboard server process takes the launcher secret out of `IMPRINT_DASHBOARD_SECRET` at startup, or mints one when unset, and keeps it in `app.state.dashboard_secret`.
+Hosted and Dispatched launchers also exclude the variable when building a child environment.
 
-**Who receives it.** Only the desktop app and `imprint ui open` hold the secret. They pass it to the server when they spawn it (`IMPRINT_DASHBOARD_SECRET`) and to the page in the URL fragment (`#dashboard=…`), which browsers do not send on subsequent HTTP requests. The React app reads the fragment once into memory, strips it from the location, and sends `X-Imprint-Dashboard` on its API calls. No HTTP route returns the secret: `GET /api/ui` is mode/tutorials only, and `POST /api/ui/dashboard` does not exist. The desktop app's person actions go through that same page; its own GETs for orb/tray counts stay read-only and need no secret. A page opened without the fragment cannot act for the person until the person opens it again through the launcher.
+**Who receives it.** The desktop app and `imprint ui open` supply the secret to the server when they spawn it and to the page in the URL fragment (`#dashboard=…`), which browsers omit from HTTP requests.
+The desktop app supplies the same credential when it opens or navigates its standalone Agents window.
+The React app reads the fragment once into memory, strips it from the location, and sends `X-Imprint-Dashboard` on its API calls.
+`GET /api/ui` reports mode and tutorials, and `POST /api/ui/dashboard` is absent.
+The desktop app's person actions go through its dashboard pages, and its GETs for orb and tray counts need no secret.
+A page opened without the fragment cannot act for the person until the person opens it again through the launcher.
 
 **Which routes require it.** Writes that act for the person:
 
@@ -77,4 +83,5 @@ A missing or wrong secret is `403` with "Only the person's dashboard may do this
 
 - `tests/test_dashboard_auth.py`: route match (including remote message/stop); agent-style no-secret requests refused with 403; wrong secret refused; correct secret reaches the handler; read-only GETs need no secret; no HTTP route issues the secret (GET `/api/ui` and POST `/api/ui/dashboard`); out-of-band issuance (launcher env + fragment) then an authorized write.
 - Related API tests updated to present the secret via `tests/dashboard_client.py`.
+- Regression tests check that startup consumes the environment variable, both agent launchers exclude it, and Electron supplies the credential when opening and navigating the Agents window.
 - Device check: Claude Code Dispatched on WSL reached the Windows dashboard via `127.0.0.1:8420` (localhost forwarding); Cursor Dispatched Landlock on the same path was refused by its sandbox. macOS Seatbelt was not measured here.

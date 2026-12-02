@@ -39,9 +39,9 @@ def new_secret() -> str:
     return secrets.token_urlsafe(32)
 
 
-def resolve_secret() -> str:
-    """Secret the launcher set, or a fresh one nobody else holds."""
-    got = (os.environ.get(ENV) or "").strip()
+def consume_launch_secret() -> str:
+    """Take the launcher secret out of the child environment, or mint one."""
+    got = os.environ.pop(ENV, "").strip()
     return got or new_secret()
 
 

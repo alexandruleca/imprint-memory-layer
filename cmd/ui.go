@@ -56,7 +56,7 @@ func UI(args []string) {
 	if len(args) > 0 {
 		switch args[0] {
 		case "start":
-			uiStart(args[1:])
+			uiStart(args[1:], "")
 			return
 		case "stop":
 			uiStop(args[1:])
@@ -174,7 +174,7 @@ func exitCode(err error) int {
 
 // ── Background lifecycle ───────────────────────────────────────
 
-func uiStart(args []string) {
+func uiStart(args []string, dashboardSecret string) {
 	projectDir := platform.FindProjectDir()
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)
@@ -208,6 +208,9 @@ func uiStart(args []string) {
 	// `imprint ui serve` supervises the server, so a restart request
 	// starts it again rather than stopping it.
 	cmd := exec.Command(self, append([]string{"ui", "serve", "--port", strconv.Itoa(port)}, extra...)...)
+	if dashboardSecret != "" {
+		cmd.Env = append(os.Environ(), "IMPRINT_DASHBOARD_SECRET="+dashboardSecret)
+	}
 	cmd.Stdout = logFH
 	cmd.Stderr = logFH
 	cmd.Stdin = nil
@@ -360,7 +363,6 @@ func uiOpen(args []string) {
 	projectDir, dataDir := rt.ProjectDir, rt.DataDir
 	port := parsePort(args, 0)
 	secret := newDashboardSecret()
-	_ = os.Setenv("IMPRINT_DASHBOARD_SECRET", secret)
 
 	st, ok := readUIState(dataDir)
 	// Open the shell before waiting for Python. Electron owns its service and
@@ -384,7 +386,7 @@ func uiOpen(args []string) {
 		_ = stopProcess(st.PID)
 		_ = os.Remove(uiStateFile(dataDir))
 	}
-	uiStart(args)
+	uiStart(args, secret)
 	st, ok = readUIState(dataDir)
 	if !ok {
 		output.Fail("UI server failed to start; run `imprint ui log` for details")
