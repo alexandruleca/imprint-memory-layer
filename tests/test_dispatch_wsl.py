@@ -9,7 +9,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from imprint import tasks, workspace_policy
 from imprint.dispatch import clients, dispatched, folders, git, runners, store, worktrees, wsl
@@ -286,7 +286,9 @@ class WslStartTests(DispatchCase):
             session.stop('was stopped by the person')
             ended = session.step()
 
-        git_run.assert_called_once_with(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')
+        # One worktree listing at start; the run's end may also ask for the base's remote (ADR 0329).
+        self.assertEqual([c for c in git_run.call_args_list if c.args[1:2] == ('worktree',)],
+                         [call(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')])
         self.assertEqual(started['argv'][:7], ['wsl.exe', '-d', DISTRO, '--cd', worktree['cwd'], '--exec', 'setsid'])
         self.assertIn('/home/me/bin/claude', started['argv'])
         self.assertIn('--session-id', started['argv'])
@@ -350,7 +352,9 @@ class WslStartTests(DispatchCase):
             session.stop('was stopped by the person')
             session.step()
 
-        git_run.assert_called_once_with(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')
+        # One worktree listing at start; the run's end may also ask for the base's remote (ADR 0329).
+        self.assertEqual([c for c in git_run.call_args_list if c.args[1:2] == ('worktree',)],
+                         [call(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')])
         temp = f"/home/me/.imprint/tmp/{run['id']}"
         self.assertEqual(started['argv'][-9:], ['/home/me/.local/bin/agent', '-p', '--output-format', 'stream-json',
                                                 '--sandbox', 'enabled', '--trust', '--add-dir', temp])
