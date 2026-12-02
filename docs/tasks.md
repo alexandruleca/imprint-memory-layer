@@ -144,6 +144,29 @@ A reservation is for the symptom, so the mending can comment while the Task's Ha
 On a Task held by a live interactive session, it comments to that holder only.
 See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) and [ADR 0312](adr/0312-mend-survives-switch-offs-and-coordinates-attempts.md).
 
+#### Asking for a mending
+
+**Mend this task**, on a Task card's menu and at the top of its drawer, or `imprint tasks mend T-…`, starts a mending of that Task on this device now.
+It needs no symptom, and Mend need not be on.
+Only you ask for one: the command is refused inside a Dispatched session, as switching a role on is ([ADR 0229](adr/0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)), and no MCP tool starts a mending.
+`dispatch.daily_limit` and `dispatch.concurrency` apply first, then one mending at a time on the device and `dispatch.mend.daily_limit`.
+A Feature, a Cancelled Task and a Task that Keep to this device leaves to another device are refused, each with the reason.
+The mending is like the others: it reads a throwaway copy of the Task's project, never claims, and comments its diagnosis on the Task.
+Its prompt names the Task's symptoms of the moment, or says it shows none.
+Each request is its own attempt, so you can ask again about the same Task.
+Once it ends with or without a diagnosis, Mend starts no second mending on this device for the symptoms it named; a stopped one counts for none.
+The dashboard's server watches the session; the command waits for it, prints its diagnosis, and Ctrl+C stops it.
+See [ADR 0313](adr/0313-the-person-asks-for-a-mending-of-a-task-on-this-device.md).
+
+#### The Mend log and the daily digest
+
+The **Mend log** keeps this device's mendings with their diagnoses, each repair Imprint performed or refused, and the Tasks each mending filed.
+The advanced dashboard's Agents page shows it on the **Mend** tab, newest first, a page at a time.
+Each day with entries gets one **Mend digest** in Needs you once the day has ended: its mendings, repairs performed or refused, and the Tasks Mend filed, for the last seven days.
+Dismissing the digest reads it, and it does not come back.
+The log and the digest are this device's own.
+See [ADR 0314](adr/0314-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md).
+
 ## Progress
 
 Each project and Feature shows how far it is: its Done Tasks out of all but the Cancelled ones, with how many are in progress, in review, blocked or Stale.
@@ -252,6 +275,7 @@ imprint tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher w
 imprint tasks dispatch status                  # its roles, running sessions, what it would take next
 imprint tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex or cursor, --review (ADRs 0220, 0229)
 imprint tasks dispatch stop 46b07b86f855       # stop a running Dispatched session
+imprint tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0313)
 ```
 
 Every command takes `--workspace` and `--json`; changes made here are yours.
@@ -259,4 +283,5 @@ Every command takes `--workspace` and `--json`; changes made here are yours.
 ## For agents
 
 Agents use two MCP tools ([MCP tools](mcp.md)): `tasks` reads the Board (`board`, `list`, `get`, `history`, `next`, `handoff`, `inbox`) and `task_edit` changes it (`create`, `edit`, `append`, `move`, `tag`, `assign`, `link`, `block` (with `options`, `recommendation` and `category`, a Question), `unblock`, `cancel`, `claim`, `checkpoint`, `release`, `name`, `comment`).
+No tool starts a mending: only you ask for one ([ADR 0313](adr/0313-the-person-asks-for-a-mending-of-a-task-on-this-device.md)).
 The built-in `imprint-tasks` skill teaches them the steps, and describes the Board as an issue tracker for planning skills such as to-tickets and wayfinder ([ADR 0215](adr/0215-the-board-is-the-issue-tracker-of-the-planning-skills.md)).

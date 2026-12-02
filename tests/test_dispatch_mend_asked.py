@@ -1,4 +1,4 @@
-"""The person's "Mend this Task", the Mend log and its daily digest (Mend 5 / ADR 0313)."""
+"""The person's "Mend this Task", the Mend log and its daily digest (Mend 5 / ADRs 0313, 0314)."""
 
 import asyncio
 import datetime

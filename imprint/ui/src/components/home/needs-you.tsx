@@ -205,7 +205,7 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
   const prompt = entry.rows.find((row) => row.prompt)?.prompt;
   // A Task's Question is answered in the entry too, so its work can go on (ADR 0256).
   const question = entry.rows.find((row) => row.question);
-  // A day's Mend digest is read in the entry; its title opens the Mend log where there is one (ADR 0313).
+  // A day's Mend digest is read in the entry; its title opens the Mend log where there is one (ADR 0314).
   const digest = entry.rows.find((row) => row.digest)?.digest;
   const { simple } = useUiMode();
   const openEntry = () => (digest && !simple ? openMendLog() : onOpen(entry.task));

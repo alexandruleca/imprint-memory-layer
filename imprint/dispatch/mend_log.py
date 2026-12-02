@@ -1,4 +1,4 @@
-"""The Mend log for the person, and its daily digest (Mend 5, ADR 0313).
+"""The Mend log for the person, and its daily digest (Mend 5, ADR 0314).
 
 ``mending.add_log`` writes one entry per mending on this device (ADR 0311),
 and a repair Imprint performs or refuses is an entry too, with the outcome

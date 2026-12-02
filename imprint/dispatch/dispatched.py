@@ -1487,7 +1487,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         error = None
     if run['role'] == 'mend' and not lost:
         from . import mend_log, mending
-        try:  # the Tasks it filed, for the Mend log and its digest (ADR 0313)
+        try:  # the Tasks it filed, for the Mend log and its digest (ADR 0314)
             mend_log.collect_filed(run)
         except Exception as error:  # the run's end is recorded whatever the Board says
             print(f'[imprint] dispatcher could not list what mending {run_id} filed: {error}',

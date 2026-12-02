@@ -15,12 +15,14 @@ A Done Task with no commit of its own has nothing to land.
 A device shows **unknown here** rather than a reason when its copy of the repository lacks the Task's commits or it last fetched the base over a day ago; it fetches a project's base in the background when its copy is over an hour old, and shows another device's answer only when it is landed or came from a copy fetched within a day ([ADR 0306](../adr/0306-landing-judges-a-tasks-own-changes-and-only-a-fresh-copy-says-what-waits.md)).
 Both Home and the Needs-you tab offer **Retry** after a failed request or a 30-second timeout.
 
-- Reason buttons (**All**, **Answers**, **Comments**, **Assigned**, **To review**, **Your move**, **Stale**, **To merge**, **Dispatcher**, each with its count) filter it; filtered to one reason, each entry holds only that reason.
+- Reason buttons (**All**, **Answers**, **Comments**, **Assigned**, **To review**, **Your move**, **Stale**, **To merge**, **Symptoms**, **Mend digests**, **Dispatcher**, each with its count) filter it; filtered to one reason, each entry holds only that reason.
   **Find** searches ids, titles, projects and reasons, and **Project** narrows to one project while the list spans several.
 - An entry's **×** dismisses all its reasons in one call; **Dismiss all N** dismisses everything the filters show after you confirm it.
   **Ready for pickup** hands an entry's task back to agents, as on Home.
 - **Dismiss all N** is one call too, also when the list holds comments from other workspaces.
   It says **Dismissed N entries** only when that call worked; otherwise it shows the error and the entries stay.
+- A **Mend digest** sums up one ended day of this device's Mend log: its mendings, repairs performed or refused, its first entries and the Tasks Mend filed ([ADR 0314](../adr/0314-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)).
+  Its title and **Open the Mend log** open the [Mend](mend.md) tab in the advanced dashboard; dismissing it reads it, and it does not come back.
 - The simple dashboard has the tab too.
   In the desktop app, the tray's and the floating button's count opens it.
 - When the list cannot be read, or takes longer than 30 seconds, the tab and Home's preview say why with **Retry**, and try again every 15 seconds.
