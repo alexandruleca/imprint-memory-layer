@@ -62,12 +62,14 @@ The person sees what Mend did and what it filed without reading each Task.
 A device with no mendings shows no digest, and an empty Mend tab says how to start one.
 A Task filed by a mending whose server ran with another data folder, such as a WSL client of a Windows dashboard, is found only if its session is one the mending acted as.
 Digests of days over a week old are left out of Needs you; the log keeps them.
+An unread digest counts on the desktop app's orb and tray like any other Needs-you entry.
 
 ## Invalidation conditions
 
 If paired devices' Mend logs need to be read together, sync the log or read it over the live link, and amend this record.
 If the person wants the digest sooner than the day's end, show today's as a separate row that follows the day, and amend this record.
 If Mend 4's repairs use outcomes other than `performed` and `refused`, align the counts and labels.
+If a digest counting on the orb and tray every morning proves a nuisance, leave it out of that count as Waiting-to-land rows under a day old are ([ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md)), and amend this record.
 
 ## Validation
 
