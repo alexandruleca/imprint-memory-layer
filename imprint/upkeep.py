@@ -500,14 +500,28 @@ def _board_run(workspace: str, entry: dict, run: Pass) -> bool:
 
 # ── run-temp (ADR 0321) ───────────────────────────────────────────────
 
-def _run_temp_due(workspace: str, entry: dict) -> bool:
+TEMP_RETRY_SECONDS = 6 * 3600  # a run temp folder that could not go is tried again after this
+
+
+def _run_temp_leftovers(entry: dict) -> list:
+    """The leftover run temp folders, less those that could not go within
+    ``TEMP_RETRY_SECONDS``: one that keeps failing must not keep the
+    background job starting again every poll."""
     from .dispatch import run_temp
-    return bool(run_temp.leftovers())
+    tried = entry.get('failed') or {}
+    now = time.time()
+    return [(place, run_id) for place, run_id in run_temp.leftovers()
+            if now - (_time(tried.get(run_id)) or 0) >= TEMP_RETRY_SECONDS]
+
+
+def _run_temp_due(workspace: str, entry: dict) -> bool:
+    return bool(_run_temp_leftovers(entry))
 
 
 def _run_temp_run(workspace: str, entry: dict, run: Pass) -> bool:
     from .dispatch import run_temp
-    for place, run_id in run_temp.leftovers():
+    failed = entry.setdefault('failed', {})
+    for place, run_id in _run_temp_leftovers(entry):
         if run.halt():
             return False
         where = f' in {place}' if place else ''
@@ -516,9 +530,13 @@ def _run_temp_run(workspace: str, entry: dict, run: Pass) -> bool:
             continue
         started = time.monotonic()
         if run_temp.remove(run_id, place):
+            failed.pop(run_id, None)
             print(f'  removed the temp folder of ended run {run_id}{where}', flush=True)
         else:
-            print(f'  could not remove the temp folder of ended run {run_id}{where} yet', flush=True)
+            failed[run_id] = time.time()
+            print(f'  could not remove the temp folder of ended run {run_id}{where}; '
+                  f'tried again in {TEMP_RETRY_SECONDS // 3600} hours', flush=True)
+        run.save()
         run.rest(time.monotonic() - started)
     return True
 

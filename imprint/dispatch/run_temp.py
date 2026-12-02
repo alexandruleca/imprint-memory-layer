@@ -68,18 +68,28 @@ def make(run_id: str, distro: str | None = None) -> str:
     return folder
 
 
-def _remove_tree(folder: str) -> None:
-    """Remove ``folder`` and everything in it, read-only folders too: Go's
-    module cache makes its files and folders read-only, which stops a plain
-    ``rmtree`` on Linux. A link is removed, never followed or changed."""
+def _remove_tree(folder: str, tried: set | None = None) -> None:
+    """Remove ``folder`` and everything in it, read-only and unreadable
+    folders too: Go's module cache makes its files and folders read-only,
+    which stops a plain ``rmtree`` on Linux. A link is removed, never
+    followed or changed; a folder made readable is tried once more."""
+    tried = set() if tried is None else tried
+
     def writable_again(function, failed, *_):
         try:
             os.chmod(os.path.dirname(failed), stat.S_IRWXU)
-            if not os.path.islink(failed):
-                os.chmod(failed, stat.S_IRWXU)
-            function(failed)
-        except OSError:
-            pass  # still in use (Windows keeps a file a process has open): Upkeep tries again
+            if os.path.islink(failed):
+                os.unlink(failed)
+                return
+            os.chmod(failed, stat.S_IRWXU)
+            if os.path.isdir(failed):
+                if failed not in tried:
+                    tried.add(failed)
+                    _remove_tree(failed, tried)  # a folder it could not read before
+            else:
+                function(failed)
+        except Exception:  # noqa: BLE001 - still in use (Windows keeps a file a process has open): Upkeep tries again
+            pass
     if sys.version_info >= (3, 12):
         shutil.rmtree(folder, onexc=writable_again)
     else:
@@ -95,7 +105,7 @@ def remove(run_id: str, distro: str | None = None) -> bool:
     folder = path(run_id, distro)
     if distro:
         from . import wsl
-        script = 'chmod -R u+w -- "$1" 2>/dev/null; rm -rf -- "$1" && [ ! -e "$1" ]'
+        script = '[ -L "$1" ] || chmod -R u+rwx -- "$1" 2>/dev/null; rm -rf -- "$1" && [ ! -e "$1" ]'
         try:
             code, _, _ = wsl.call(distro, ['sh', '-c', script, 'sh', folder], timeout=REMOVE_SECONDS)
         except RuntimeError:
@@ -165,8 +175,8 @@ def leftovers() -> list[tuple[str | None, str]]:
 # ── Free space ─────────────────────────────────────────────────────────
 
 def _threshold() -> int:
-    from ..config_schema import resolve
-    return int(resolve(SETTING)[0])
+    from . import guards
+    return guards.limit(SETTING)  # out of bounds (an env var, a hand edit): the default, with a warning
 
 
 def _existing(folder: str) -> str:

@@ -160,6 +160,17 @@ class RemovalTests(unittest.TestCase):
         self.assertEqual((outside / 'mine.txt').read_text(), 'keep me')
         self.assertEqual(stat.S_IMODE(outside.stat().st_mode), before)
 
+    @unittest.skipIf(sys.platform == 'win32' or os.geteuid() == 0, 'POSIX permissions, as a person not root')
+    def test_folders_it_cannot_read_or_enter_go_too(self):
+        folder = Path(run_temp.make('0123456789ac'))
+        for mode in (0o000, 0o100, 0o300):
+            locked = folder / f'locked{mode:o}' / 'inner'
+            locked.mkdir(parents=True)
+            (locked / 'f').write_text('x')
+            locked.parent.chmod(mode)
+        self.assertTrue(run_temp.remove('0123456789ac'))
+        self.assertFalse(os.path.lexists(folder))
+
     def test_only_a_run_id_names_a_folder_it_makes_or_removes(self):
         with self.assertRaises(ValueError):
             run_temp.make('../escape')
@@ -213,6 +224,19 @@ class UpkeepTests(DispatchCase):
             self.assertTrue(kept.exists(), kept.name)
         self.assertFalse(step.due('default', {}))
 
+    def test_a_folder_that_cannot_go_waits_before_it_is_due_again(self):
+        self.add('aaaaaaaaaaa5', ended_at=time.time(), outcome='failed', pid=4242)
+        self.folder('aaaaaaaaaaa5')
+        step = next(s for s in upkeep.STEPS if s.name == 'run-temp')
+        entry = {}
+        with patch.object(run_temp, 'remove', return_value=False) as removing, redirect_stdout(io.StringIO()) as out:
+            self.assertTrue(step.run('default', entry, upkeep.Pass()))
+        self.assertEqual(removing.call_count, 1)
+        self.assertIn('tried again in 6 hours', out.getvalue())
+        self.assertFalse(step.due('default', entry))  # not again on the next poll
+        entry['failed']['aaaaaaaaaaa5'] -= upkeep.TEMP_RETRY_SECONDS
+        self.assertTrue(step.due('default', entry))
+
 
 class FreeSpaceTests(DispatchCase):
     def setUp(self):
@@ -257,6 +281,12 @@ class FreeSpaceTests(DispatchCase):
             self.assertIsNone(guards.held())
             self.assertIsNotNone(dispatcher.dispatch())
         self.assertTrue(_until(lambda: (dispatcher.watch(), not dispatcher.sessions)[1]))
+
+    def test_an_out_of_bounds_setting_reads_as_the_default(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_MIN_FREE_PERCENT': '60'}), self.short(), \
+                redirect_stderr(io.StringIO()) as err:
+            self.assertIn('under 10%', guards.held())
+        self.assertIn('dispatch.min_free_percent = 10, its default', err.getvalue())
 
     def test_zero_never_holds(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_MIN_FREE_PERCENT': '0'}), self.short(free=0) as asked:
