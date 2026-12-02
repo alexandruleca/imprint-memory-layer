@@ -326,6 +326,11 @@ class DispatchCase(unittest.TestCase):
         folders._running.update(at=0.0, names=None)  # which WSL distributions run: asked afresh in each test
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        # watch() checks a running session every dispatched.POLL seconds (2 in use); the fake
+        # sessions here end within moments, so a test need not wait 2 s for each check.
+        poll = patch.object(dispatched, 'POLL', 0.05)
+        poll.start()
+        self.addCleanup(poll.stop)
         self.root = Path(temp.name)
         self.home = self.root / 'home'
         self.home.mkdir()
