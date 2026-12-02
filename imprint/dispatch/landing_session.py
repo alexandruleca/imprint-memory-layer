@@ -6,6 +6,7 @@ import json
 import os
 import posixpath
 
+from .. import adr_landing
 from . import git, store, worktrees
 
 ROLE = store.LANDING_ROLE
@@ -53,9 +54,17 @@ def prepare(folder: dict, state: dict, run_id: str, landing: dict) -> dict:
     git_dir = git.run(where, 'rev-parse', '--path-format=absolute', '--git-common-dir')
     if landing['prefix']:
         git.run(where, 'merge', '--ff-only', landing['pr_tip'])
+    landing = {**landing}
     if landing['stacked']:
         remaining = landing['picks'][landing['prefix']:]
-        command = ['cherry-pick', '-x', '--keep-redundant-commits', *remaining] if remaining else []
+        replay = adr_landing.pick_series(where, landing['target'], landing['picks'],
+                                         prefix=landing['prefix'], tip=landing['pr_tip'] if landing['prefix'] else None)
+        if replay:
+            landing['adr_picks'] = True
+            git.run(where, 'merge', '--ff-only', replay.tip)
+            command = ['cherry-pick', '--keep-redundant-commits', *replay.pending] if replay.pending else []
+        else:
+            command = ['cherry-pick', '-x', '--keep-redundant-commits', *remaining] if remaining else []
     else:
         command = ['merge', '--no-ff', '--no-edit', '-m', f'Land {state["id"]}', landing['merge']]
     pending = []
@@ -83,6 +92,9 @@ def instructions(worktree: dict) -> list[str]:
                 if landing['stacked'] else 'Commit the merge Imprint started.')
         lines.extend([f'- Git stopped for conflicts. {step}',
                       '- Conflicting files: ' + json.dumps(worktree['landing_conflicts'], ensure_ascii=False)])
+        if worktree['landing'].get('adr_picks'):
+            lines.append('- Preserve the numbered records and index when resolving conflicts. '
+                         'After the sequence, run the project’s ADR checks and rebuild its Decision log if needed.')
     else:
         lines.append('- Git applied the planned integration. Run the project checks in this worktree.')
     return lines
@@ -127,6 +139,8 @@ def complete(run: dict, history: list[dict], sessions: set[str]) -> dict:
     if landing['stacked']:
         if picked_sources(where, target, tip) != landing['picks']:
             raise ValueError('the landing branch does not contain exactly the planned cherry-picks')
+        if landing.get('adr_picks') and not adr_landing.consistent(where, target, tip):
+            raise ValueError('the landing branch has inconsistent ADR numbering or index entries')
     elif git.run(where, 'rev-list', '--parents', '-1', tip).split() != [tip, target, landing['merge']]:
         raise ValueError('the landing merge does not have the planned base and reviewed parents')
     return {**landing, 'tip': tip, 'resolutions': [

@@ -592,16 +592,6 @@ def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, tar
     return landing_session.plan(into, target, work, stacked, own, merge=merge)
 
 
-def _conflicts(path: str, task: str, branch: str, target: str, work: str) -> tuple[list[str], str | None]:
-    """The files merging ``work`` into ``target`` leaves for a person or a
-    landing session, and the commit to merge in its place: its ADRs numbered
-    for the base, when the base keeps an ADR index (ADR 0305)."""
-    landed = adr_landing.land(path, target, work, _message(branch, task))
-    if landed is None:
-        return pr_landing.conflicts(path, target, work), None
-    return landed.conflicts, landed.source if landed.renumbered else None
-
-
 def _message(branch: str, task: str) -> str:
     return f'Merge {branch} ({task})'
 
@@ -694,6 +684,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         direct = can_push and not pr_only and state.get('via') != 'pr' and not state.get('held_pr')
         history = None
         prepared = None
+        adr_result = None
         can_open_pr = not (direct or pr_work) and pr_landing.possible(state, remote_url)
         if not found and state['status'] == 'done' and (
                 pr_work or (not state.get('held_pr') and (direct or can_open_pr))):
@@ -706,7 +697,13 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             if pr_work and pr_landing.conflicts(path, target, pr_work):
                 if approved.get('isCrossRepository'):
                     return None  # Land cannot update a branch in somebody else's fork
-                if prepared and prepared.get('pr_head') == pr_head and prepared.get('pr_tip') == pr_work:
+                noted = pr_landing.noted_head(history)
+                if (noted and noted[1] == pr_head and pr_landing.ADR_PREPARED in noted[0]['data']['text']
+                        and pr_work == pr_landing.prepared_head(noted, pr_head)):
+                    adr_result = adr_landing.land(path, target, pr_work, _message(pr_head, task))
+                if adr_result and adr_result.commit:
+                    can_open_pr, pr_work, prepared = True, None, None
+                elif prepared and prepared.get('pr_head') == pr_head and prepared.get('pr_tip') == pr_work:
                     can_open_pr, pr_work = True, None
                 elif start_landing:
                     return start_landing(landing_session.plan(into, target, work, [], [],
@@ -717,7 +714,14 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 found = 'evidence', prepared['tip']
             elif not prepared and not pr_work:
                 stacked = pr_landing.stacked_on(path, state, workspace, base, work, target)
-                conflicted, merge = ([], None) if stacked else _conflicts(path, task, branch or work[:12], target, work)
+                conflicted, merge = [], None
+                if not stacked:
+                    adr_result = adr_landing.land(path, target, work, _message(branch or work[:12], task))
+                    if adr_result is None:
+                        conflicted = pr_landing.conflicts(path, target, work)
+                    else:
+                        conflicted = adr_result.conflicts
+                        merge = adr_result.source if adr_result.renumbered else None
                 if stacked or conflicted:
                     own, _ = pr_landing.naming(pr_landing.commits(path, target, work), task, branch) if stacked else ([], [])
                     if stacked and not own:
@@ -756,7 +760,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 return None
             return pr_landing.land(folder, state, workspace, history or tasks.history(task, workspace=workspace),
                                    remote=remote, remote_url=remote_url, into=into, target=target, base=base,
-                                   branch=branch, work=work, prepared=prepared)
+                                   branch=branch, work=work, prepared=prepared, adr_result=adr_result)
         elif guards.is_task_branch(base) and not prepared:
             _say_once(task, workspace, TASK_BASE, lambda: _task_base_note(folder, workspace, base, branch))
             return None

@@ -1,28 +1,15 @@
-"""The merge path owns ADR landing (ADR 0305).
+"""Integrate numbered ADRs into a landing tree (ADRs 0305 and 0321).
 
-A branch writes its decision records as ``docs/adr/NNNN-slug.md`` with the
-next number free on its base, and adds them to ``docs/adr/README.md``, so
-branches worked in parallel take the same numbers and append to the same
-rows of the index. Whoever merges a branch into its base fixes both, with
-this module: Land's deploy (``deploy._merge_and_push``) and a person merging
-by hand (``scripts/land-adrs.py``).
-
-- The branch's new records are numbered after the base's highest, in their
-  own order, by a commit on top of the branch that renames them and rewrites
-  their titles, links and ``ADR NNNN`` mentions in the files the branch
-  changed. Records the base already has never change.
-- The merge resolves the index: entries of *Current decisions* and *Open
-  proposals* are merged record by record, and the *Decision log* is rebuilt
-  from the records. Any other conflict, or an index that still does not
-  match the records, is left to a person or a landing session.
-
-Everything is built with Git's plumbing, without a working tree, so the
-result is a commit the caller can push or fast-forward to.
+Number incoming records after the base's highest, rewrite their references,
+and merge the index by record. Combine additive amendments of an otherwise
+identical published record. The ordinary merge and stacked replay paths use
+the same tree integration without editing the project's checked-out files.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -45,8 +32,8 @@ class GitFailed(RuntimeError):
     """git could not run, or refused."""
 
 
-def _plain(path: str, *args: str) -> tuple[list[str], dict]:
-    return ['git', '-C', path, *args], {}
+def _plain(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
+    return ['git', '-C', path, *args], {'env': {**os.environ, **env}} if env else {}
 
 
 _command, _error = _plain, GitFailed
@@ -86,28 +73,93 @@ def land(path: str, target: str, work: str, message: str) -> Landing | None:
     renumbered = numbering(path, target, work, base)
     source = renumber(path, work, base, renumbered) if renumbered else work
     landing = Landing(source=source, renumbered=renumbered)
-    code, out = _git(path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, source, ok=(0, 1))
+    tree, landing.conflicts, landing.index = _merge_tree(path, target, source)
+    if not landing.conflicts:
+        landing.commit = _run(path, 'commit-tree', tree, '-p', target, '-p', source, '-m', message).strip()
+    return landing
+
+
+def _merge_tree(path: str, target: str, source: str, base: str | None = None,
+                *, validate_index: bool = True) -> tuple[str, list[str], str | None]:
+    args = [f'--merge-base={base}'] if base else []
+    code, out = _git(path, 'merge-tree', '--write-tree', '--name-only', '--no-messages', *args,
+                  target, source, ok=(0, 1))
     tree, *conflicted = [line for line in out.decode().splitlines() if line.strip()]
-    others = [name for name in conflicted if name != INDEX]
-    records = _record_texts(path, tree)
+    if code and not conflicted:
+        return tree, ['(unknown files)'], None
+    base = base or _merge_base(path, target, source)
+
+    def sides(name):
+        return tuple(_blob(path, ref, name) if ref else None for ref in (base, target, source))
+
+    edits = {}
+    amendments = {}
+    for filename in conflicted:
+        folder, _, name = filename.rpartition('/')
+        if folder != FOLDER or not RECORD.fullmatch(name):
+            continue
+        before, ours, theirs = sides(filename)
+        if all(text is not None for text in (before, ours, theirs)):
+            merged = merge_amendments(before, ours, theirs)
+            if merged is not None:
+                edits[filename] = ('100644', _write_blob(path, merged))
+                amendments[name[:4]] = {match[0] for entry in parse(merged)['links']['Amended by']
+                                        for match in LINK.finditer(entry)}
+    others = [name for name in conflicted if name != INDEX and name not in edits]
+    if others:
+        return tree, [name for name in conflicted if name not in edits], None
+    if edits:
+        tree = _edit_tree(path, tree, edits)
     if INDEX in conflicted:
-        merged_base = _merge_base(path, target, source)
-        text = merge_index(path, (_blob(path, merged_base, INDEX) or '') if merged_base else '',
-                           _blob(path, target, INDEX) or '', _blob(path, source, INDEX) or '')
+        before, ours, theirs = sides(INDEX)
+        text = merge_index(path, before or '', ours or '', theirs or '', amendments=amendments)
     else:
         text = _blob(path, tree, INDEX)
-    sides = [_blob(path, target, INDEX) or '', _blob(path, source, INDEX) or '']
-    index = rebuild_log(text, records, *sides) if text is not None and not others else None
-    if index is not None and mismatches(index, records):
-        index = None
-    landing.index = index
-    if others or index is None:
-        landing.conflicts = conflicted if code else [INDEX]
-        return landing
+    records = _record_texts(path, tree)
+    _, ours, theirs = sides(INDEX)
+    index = rebuild_log(text, records, ours or '', theirs or '') if text is not None else None
+    if index is None or (validate_index and mismatches(index, records)):
+        return tree, [INDEX], None
     if index != _blob(path, tree, INDEX):
         tree = _edit_tree(path, tree, {INDEX: ('100644', _write_blob(path, index))})
-    landing.commit = _run(path, 'commit-tree', tree, '-p', target, '-p', source, '-m', message).strip()
-    return landing
+    return tree, [], index
+
+
+_AMENDMENTS = re.compile(r'^- Amended by:(?: [^\n]+|\n(?:  - [^\n]+\n?)+)\n?', re.MULTILINE)
+
+
+def merge_amendments(base: str, ours: str, theirs: str) -> str | None:
+    """Combine additive amendment links in otherwise identical published records."""
+    versions = []
+    for text in (base, ours, theirs):
+        header, separator, body = text.partition('\n## ')
+        status = re.search(r'^- Status: (Accepted|Amended)$', header, re.MULTILINE)
+        match = _AMENDMENTS.search(header)
+        entries = [] if match is None else [
+            line for line in match[0].removeprefix('- Amended by:').strip().splitlines()]
+        entries = [line.strip().removeprefix('- ') for line in entries]
+        if not status or status[1] != ('Amended' if entries else 'Accepted'):
+            return None
+        links = {}
+        for entry in entries:
+            link = LINK.match(entry)
+            if not link or link[0] in links:
+                return None
+            links[link[0]] = entry
+        stripped = _AMENDMENTS.sub('', header).replace(status[0], '- Status: Accepted', 1)
+        versions.append((stripped + separator + body, links))
+    (original, existing), (left, added_here), (right, added_there) = versions
+    if original != left or original != right or not all(
+            links.get(key) == value for key, value in existing.items() for links in (added_here, added_there)):
+        return None
+    if any(key in added_here and added_here[key] != value for key, value in added_there.items()):
+        return None
+    first = _AMENDMENTS.search(ours.partition('\n## ')[0])
+    if not first or not added_there.keys() - added_here.keys():
+        return None
+    combined = {**added_here, **added_there}
+    return ours[:first.start()] + '- Amended by:\n' + ''.join(
+        f'  - {combined[key]}\n' for key in sorted(combined)) + ours[first.end():]
 
 
 def numbering(path: str, target: str, work: str, base: str | None) -> dict[str, str]:
@@ -146,6 +198,13 @@ def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str])
     number new on the branch can be mentioned only by the branch's lines."""
     changed = _run(path, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=d', base, work).split('\0') \
         if base else _run(path, 'ls-tree', '-r', '--name-only', '-z', work).split('\0')
+    tree = _rewrite_tree(path, work, changed, renumbered)
+    moves = ', '.join(f'{old[:4]} → {new[:4]}' for old, new in renumbered.items())
+    return _run(path, 'commit-tree', tree, '-p', work, '-m',
+                f'docs(adr): number the records as they land ({moves})').strip()
+
+
+def _rewrite_tree(path: str, work: str, changed: list[str], renumbered: dict[str, str]) -> str:
     edits: dict[str, tuple[str, str] | None] = {}
     for name in filter(None, changed):
         text = _blob(path, work, name)
@@ -158,10 +217,79 @@ def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str])
             edits[f'{FOLDER}/{renumbered[file]}'] = ('100644', _write_blob(path, new))
         elif new != text:
             edits[name] = (_mode(path, work, name), _write_blob(path, new))
-    tree = _edit_tree(path, _run(path, 'rev-parse', f'{work}^{{tree}}').strip(), edits)
-    moves = ', '.join(f'{old[:4]} → {new[:4]}' for old, new in renumbered.items())
-    return _run(path, 'commit-tree', tree, '-p', work, '-m',
-                f'docs(adr): number the records as they land ({moves})').strip()
+    return _edit_tree(path, _run(path, 'rev-parse', f'{work}^{{tree}}').strip(), edits)
+
+
+@dataclass
+class Replay:
+    tip: str
+    pending: list[str] = field(default_factory=list)
+
+
+def pick_series(path: str, target: str, picks: list[str], *, prefix: int = 0,
+                tip: str | None = None) -> Replay | None:
+    """Apply the Task's selected patches against their original parents.
+
+    Number the selected additions together so later picks can refer to an
+    earlier record. If one patch needs human resolution, pass that patch and
+    the rest to Git's sequencer with their filenames and provenance set.
+    """
+    if not picks or _blob(path, target, INDEX) is None:
+        return None
+    changes = [_run(path, 'diff', '--name-only', '-z', '--no-renames', f'{pick}^', pick).split('\0')
+               for pick in picks]
+    if not any(name.startswith(f'{FOLDER}/') for files in changes for name in files):
+        return None
+    published = _records(path, target)
+    added = set()
+    for pick in picks:
+        added.update(set(_records(path, pick)) - set(_records(path, f'{pick}^')))
+    incoming = sorted(added - set(published))
+    if len({name[:4] for name in incoming}) != len(incoming):
+        return None  # the selected patch history does not identify a unique record for each number
+    following = max((int(name[:4]) for name in published), default=0) + 1
+    mapping = {name: f'{number:04d}' + name[4:] for number, name in enumerate(incoming, following)
+               if int(name[:4]) != number}
+    replay = Replay(tip or target)
+    for i, pick in enumerate(picks[prefix:], prefix):
+        base, source = f'{pick}^', pick
+        if mapping:
+            # Rewrite the same paths on both sides. A change to a previously
+            # picked record must address that record by its landing filename.
+            base = _run(path, *_SCRATCH_IDENTITY, 'commit-tree',
+                        _rewrite_tree(path, base, changes[i], mapping), '-m', 'Number a pick parent').strip()
+            source = _picked_commit(path, pick, base, _rewrite_tree(path, source, changes[i], mapping))
+        if not replay.pending:
+            tree, conflicts, _ = _merge_tree(path, replay.tip, source, base, validate_index=i == len(picks) - 1)
+            if not conflicts:
+                replay.tip = _picked_commit(path, pick, replay.tip, tree)
+                continue
+        if not mapping:
+            source = _picked_commit(path, pick, base, _run(path, 'rev-parse', f'{source}^{{tree}}').strip())
+        replay.pending.append(source)
+    return replay
+
+
+def _picked_commit(path: str, original: str, parent: str, tree: str) -> str:
+    name, email, date = _run(path, 'show', '-s', '--format=%an%x00%ae%x00%aI', original).strip().split('\0')
+    message = _run(path, 'show', '-s', '--format=%B', original).rstrip()
+    message += f'\n\n(cherry picked from commit {original})\n'
+    env = {'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': date}
+    return _git(path, 'commit-tree', tree, '-p', parent, data=message.encode(), env=env)[1].decode().strip()
+
+
+def consistent(path: str, target: str, tip: str) -> bool:
+    """Check the final numbered records and index of a manually resolved ADR landing."""
+    if _blob(path, target, INDEX) is None or not _run(path, 'diff', '--name-only', target, tip, '--', FOLDER):
+        return True
+    records = _record_texts(path, tip)
+    index = _blob(path, tip, INDEX)
+    return (set(_records(path, target)).issubset(records)
+            and [int(name[:4]) for name in sorted(records)] == list(range(1, len(records) + 1))
+            and all(parse(text)['number'] == name[:4] for name, text in records.items())
+            and index is not None
+            and not mismatches(index, records)
+            and rebuild_log(index, records) == index)
 
 
 # The index: docs/adr/README.md
@@ -261,7 +389,8 @@ def parse(text: str) -> dict:
             break
     links = {key: [match.group(0) for item in values if (match := LINK.match(item))]
              for key, values in fields.items()}
-    return {'title': title.split(' — ', 1)[-1], 'status': (fields.get('Status') or [''])[0],
+    label, _, decision = title.partition(' — ')
+    return {'title': decision or title, 'number': label.removeprefix('ADR '), 'status': (fields.get('Status') or [''])[0],
             'date': (fields.get('Date') or [''])[0], 'links': links}
 
 
@@ -289,7 +418,8 @@ def mismatches(text: str, records: dict[str, str]) -> list[str]:
     return found
 
 
-def merge_index(path: str, base: str, ours: str, theirs: str) -> str | None:
+def merge_index(path: str, base: str, ours: str, theirs: str,
+                *, amendments: dict[str, set[str]] | None = None) -> str | None:
     """The three-way merge of the index, its Decision log rows left out (the
     caller rebuilds them): Git's line merge, then each conflict whose lines
     are all index entries merged entry by entry. None when a conflict is
@@ -305,7 +435,7 @@ def merge_index(path: str, base: str, ours: str, theirs: str) -> str | None:
         elif hunk is not None and line == '=======' and part == 1:
             part = 2
         elif hunk is not None and line.startswith('>>>>>>> ') and part == 2:
-            resolved = _merge_entries(*hunk)
+            resolved = _merge_entries(*hunk, amendments=amendments or {})
             if resolved is None:
                 return None
             out.extend(resolved)
@@ -317,7 +447,8 @@ def merge_index(path: str, base: str, ours: str, theirs: str) -> str | None:
     return None if hunk is not None else '\n'.join(out)
 
 
-def _merge_entries(ours: list[str], base: list[str], theirs: list[str]) -> list[str] | None:
+def _merge_entries(ours: list[str], base: list[str], theirs: list[str],
+                   *, amendments: dict[str, set[str]]) -> list[str] | None:
     def keyed(lines):
         entries = {}
         for line in lines:
@@ -342,11 +473,16 @@ def _merge_entries(ours: list[str], base: list[str], theirs: list[str]) -> list[
                 result.insert(last + 1, line)
                 mine[key] = line
         elif line != before[key]:
-            if mine.get(key) != before[key]:
-                if mine.get(key) == line:
-                    continue
+            original, current = before[key], mine.get(key)
+            if current == line:
+                continue
+            if current is None:
                 return None
-            result[result.index(before[key])] = line
+            if current != original:
+                line = _merge_entry_amendments(original, current, line, amendments.get(key, set()))
+                if line is None:
+                    return None
+            result[result.index(current)] = line
     for key, line in before.items():
         if key not in other:
             if key in mine and mine[key] != line:
@@ -356,11 +492,23 @@ def _merge_entries(ours: list[str], base: list[str], theirs: list[str]) -> list[
     return result
 
 
+def _merge_entry_amendments(base: str, ours: str, theirs: str, allowed: set[str]) -> str | None:
+    """Combine appended summaries only when the corresponding header links merged."""
+    if not allowed or not ours.startswith(base) or not theirs.startswith(base):
+        return None
+    existing = {match[0] for match in LINK.finditer(base)}
+    additions = [{match[0] for match in LINK.finditer(side[len(base):])} for side in (ours, theirs)]
+    if not all(additions) or additions[0] & additions[1] or set.union(*additions) != allowed - existing:
+        return None
+    return ours + theirs[len(base):]
+
+
 # Git plumbing
 
 
-def _git(path: str, *args: str, data: bytes | None = None, ok=(0,)) -> tuple[int, bytes]:
-    argv, options = _command(path, *args)
+def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
+         env: dict | None = None) -> tuple[int, bytes]:
+    argv, options = _command(path, *args, **({'env': env} if env else {}))
     try:
         proc = subprocess.run(argv, input=data, capture_output=True, timeout=TIMEOUT, check=False, **options)
     except FileNotFoundError:
