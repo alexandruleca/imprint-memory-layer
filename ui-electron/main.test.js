@@ -1179,6 +1179,37 @@ test('a Task notification opens the Task in the Agents window; others cannot ask
   assert.equal(h.windows.at(-1).url, `${ORIGIN}/agents/?window=agents#live`);
 });
 
+test('the owned service credential reaches new and existing Agents windows with the selected tab', async () => {
+  const secret = 'from-launcher';
+  let needsYou = 0;
+  const h = harness({
+    runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`],
+    waiting: () => ({ count: 0, agents: [], needs_you: needsYou, needs_you_listed: needsYou }),
+  });
+  await settle();
+  const dashboard = h.windows[1];
+  assert.equal(h.services[0].secret, secret);
+  assert.equal(dashboard.url, `${ORIGIN}/#dashboard=${secret}`);
+
+  h.calls.menu.find(item => item.label === 'Open Agents').click();
+  await settle();
+  const agents = h.windows.at(-1);
+  assert.equal(agents.url, `${ORIGIN}/agents/?window=agents#dashboard=${secret}`);
+
+  h.emit('agents-open', dashboard, 'T-aaaa1');
+  await settle();
+  assert.equal(h.windows.at(-1), agents);
+  assert.equal(agents.url, `${ORIGIN}/agents/?window=agents&task=T-aaaa1#dashboard=${secret}`);
+
+  needsYou = 1;
+  h.tick();
+  await settle();
+  h.calls.menu.find(item => item.label === 'Open Agents (1 need you)').click();
+  await settle();
+  assert.equal(h.windows.at(-1), agents);
+  assert.equal(agents.url, `${ORIGIN}/agents/?window=agents&needs=1#dashboard=${secret}`);
+});
+
 test('closing the Agents window keeps the app, the dashboard and the orb; it minimizes and maximizes itself', async () => {
   const h = harness({ alreadyUp: true }); await settle();
   const dashboard = h.windows[1];

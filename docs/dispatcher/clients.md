@@ -1,0 +1,17 @@
+---
+title: Dispatcher clients and sandboxes
+---
+
+A dispatched session receives its claim token in a prompt carrying the built-in `imprint-dispatch` skill.
+The launchers in [`runners.py`](../../imprint/dispatch/runners.py) use `claude -p --permission-mode auto`, `codex exec --approve-for-me` and `cursor-agent -p --sandbox enabled --trust` for their respective clients.
+The Cursor settings copy is selected with `CURSOR_CONFIG_DIR`.
+
+It hands Tasks assigned to no client to the clients you allow in turn, one after another, and each review to the next client that did not do the work; set `dispatch.default_client` to send every unassigned Task to one client instead ([ADR 0261](../adr/0261-the-dispatcher-hands-new-work-to-its-clients-in-turn.md)).
+Each session-starting role (Work, Review, Refine, and Land's landing sessions, and Mend once it exists) may pin its own client on the Board's strip or with `imprint tasks dispatch client <role> <client|any>`; the default is any client, by the rotation below.
+A Task assigned to a client still goes there; otherwise the role's pin, then `dispatch.default_client`, then the clients in turn.
+When Review is pinned to the client that did the work, the next allowed client reviews that Task, and the strip says so.
+When a role's pinned client cannot run here, that role falls back to the clients in turn and the strip says so ([ADR 0261](../adr/0261-the-dispatcher-hands-new-work-to-its-clients-in-turn.md), [ADR 0298](../adr/0298-each-dispatcher-role-may-pin-its-own-client.md)).
+It starts Claude Code, Codex and Cursor CLI, each only through a one-shot mode with an OS sandbox or a check of each action and never with a bypass flag ([ADR 0222](../adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)); clients without one, such as OpenCode, are listed where they are installed and never started.
+Cursor CLI runs only where its sandbox can (on Linux, a kernel with Landlock; on macOS, Seatbelt, [ADR 0269](../adr/0269-the-dispatcher-starts-cursor-cli-on-macos-where-its-sandbox-runs.md); never on native Windows), with a copy of your Cursor settings that keeps its allow-list, allows Imprint's tools and attributes no commit to Cursor; your own settings file is never written ([ADR 0247](../adr/0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md)).
+On Linux and inside WSL, a Linux build of Codex runs with its network proxy and a permission profile that lets commands bind and connect on a loopback of their own, so tests that start their own local servers (Playwright, API tests) run, while the services running on your computer and every outside address stay out of reach; on Windows Codex's sandbox already allows loopback, so its command line is unchanged there, as it is for a Windows Codex that WSL would start, a Codex started through a wrapper script,
+or one whose node comes from an empty or relative PATH entry ([ADR 0260](../adr/0260-dispatched-codex-sessions-may-reach-loopback-addresses.md)).

@@ -1,5 +1,6 @@
 """What waits for the person, one row per reason (ADR 0241)."""
 
+import os
 import time
 from unittest.mock import patch
 
@@ -112,18 +113,51 @@ class ReasonTests(NeedsYouCase):
             [row] = self.rows('stale')
         self.assertEqual(row['task'], self.task)
 
-    def test_a_dispatcher_that_switched_itself_off_is_a_row(self):
-        status.set_roles('default', {'work'})
+    def _failed_runs(self):
         now = time.time() + 1
         for number in range(3):
             store.add({'id': f'f{number}', 'workspace': 'default', 'task': self.task, 'title': 'x', 'project': 'shop',
                        'client': 'claude-code', 'role': 'work', 'started_at': now + number,
                        'ended_at': now + number + 0.5, 'outcome': 'failed', 'pid': 4242})
-        self.assertTrue(guards.switch_off_after_failures(store.get('f2')))
-        [row] = self.rows('dispatcher')
-        self.assertIn('switched itself off after 3', row['reason'])
-        status.set_roles('default', {'work'})  # the person switches it on again
-        self.assertEqual(self.rows('dispatcher'), [])
+        return store.get('f2')
+
+    def switch_off_rows(self, workspace='default'):
+        return [r for r in needs_you.rows(workspace, live={'agents': []})['rows']
+                if r.get('symptom') == 'switch_off' or r['id'].startswith('dispatcher:')]
+
+    def test_an_automatic_switch_off_is_one_symptom_until_a_role_is_on(self):
+        status.set_roles('default', {'work'})
+        self.assertTrue(guards.switch_off_after_failures(self._failed_runs()))
+        rows = self.switch_off_rows()
+        [row] = rows
+        self.assertEqual((row['kind'], row['symptom']), ('symptom', 'switch_off'))
+        self.assertEqual(needs_you.entries(rows), 1)
+        self.assertEqual(needs_you.beyond(rows, []), [row])
+        status.set_roles('default', {'work'})
+        self.assertEqual(self.switch_off_rows(), [])
+
+    def test_manually_switching_off_after_failures_shows_no_switch_off(self):
+        status.set_roles('default', {'work'})
+        self._failed_runs()
+        status.set_roles('default', set())
+        self.assertEqual(self.switch_off_rows(), [])
+
+    def test_a_workspace_that_was_never_on_shows_no_switch_off(self):
+        from imprint import config
+
+        config.register_workspace('other')
+        status.set_roles('default', {'work'})
+        self.assertTrue(guards.switch_off_after_failures(self._failed_runs()))
+        self.assertEqual(self.switch_off_rows('other'), [])
+
+    def test_disabling_the_switch_off_symptom_leaves_the_task_comment(self):
+        status.set_roles('default', {'work'})
+        self.assertTrue(guards.switch_off_after_failures(self._failed_runs()))
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_MEND_SWITCH_OFF': 'false'}):
+            self.assertEqual(self.switch_off_rows(), [])
+            [comment] = self.rows('comment')
+        self.assertEqual(comment['task'], self.task)
+        self.assertIn('switched itself off', comment['reason'])
 
     def test_an_agent_waiting_for_an_answer_is_a_row(self):
         agent = {'id': 'sess-1', 'name': 'grimforge', 'client': 'claude-code', 'state': 'needs_answer',
@@ -142,10 +176,9 @@ class ReasonTests(NeedsYouCase):
             tasks.assign(task, add=['user'], actor=SYSTEM)
         tasks.move(self.task, 'done')
         tasks.move(other, 'cancelled')
-        # Comments and assignments of Done/Cancelled do not wait (ADR 0265). A Done
-        # Task may still wait under Waiting to land until its work lands (ADR 0288).
-        self.assertEqual([r for r in self.rows() if r['kind'] != 'landing'], [])
-        self.assertEqual([r['task'] for r in self.rows('landing')], [self.task])
+        # Comments and assignments of Done/Cancelled do not wait (ADR 0265), and a Done
+        # Task with no commit of its own has nothing to land either (ADR 0306).
+        self.assertEqual(self.rows(), [])
         self.assertEqual(tasks.user_inbox(mark=False), [])
         self.assertEqual(self.api.get('/api/tasks/inbox').json()['comments'], [])  # the toasts and the drawer
         tasks.move(other, 'ready')  # reopened: what was written to the person waits again

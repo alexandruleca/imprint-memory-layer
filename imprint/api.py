@@ -27,7 +27,7 @@ from typing import Any
 from urllib.parse import unquote
 
 import uvicorn
-from fastapi import FastAPI, Query, Request, UploadFile, File
+from fastapi import FastAPI, HTTPException, Query, Request, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -40,6 +40,7 @@ from . import chat_replies, chat_store
 from . import commands
 from . import queue as job_queue
 from . import updates
+from . import dashboard_auth
 from .http_security import local_origin, local_host, loopback_address
 from .workspace_policy import workspace_name
 from .processes import is_alive
@@ -70,6 +71,7 @@ from .cli_viz import (
 app = FastAPI(title="Imprint API", version="1.0.0")
 app.state.container_bind = False
 app.state.server = None  # The DashboardServer serving this app, if any.
+app.state.dashboard_secret = dashboard_auth.consume_launch_secret()
 
 
 @app.exception_handler(vs.EmbeddingProfileError)
@@ -111,6 +113,19 @@ async def reject_remote_origin(request: Request, call_next):
     origin = request.headers.get("origin")
     if origin is not None and not local_origin(origin):
         return JSONResponse({"detail": "Only local dashboard origins are allowed"}, status_code=403)
+    return await call_next(request)
+
+
+@app.middleware("http")
+async def require_dashboard_secret(request: Request, call_next):
+    # Person-acting writes need the per-launch secret the dashboard UI holds
+    # (ADR 0320). Read-only routes and every other write stay as they are.
+    if dashboard_auth.person_action(request.method, request.url.path):
+        if not dashboard_auth.authorized(request.headers, app.state.dashboard_secret):
+            return JSONResponse(
+                {"detail": "Only the person's dashboard may do this"},
+                status_code=403,
+            )
     return await call_next(request)
 
 
@@ -1839,7 +1854,11 @@ def api_job_cancel(job_id: str):
 
 @app.get("/api/ui")
 def api_ui():
-    """The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183)."""
+    """The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
+
+    The per-launch person-acting secret is never on this API: the desktop app
+    and ``imprint ui open`` hand it to the page out-of-band (ADR 0320).
+    """
     from . import ui_mode
     return ui_mode.state()
 

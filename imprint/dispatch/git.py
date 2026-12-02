@@ -159,13 +159,28 @@ def tree_id(path: str, commit: str) -> str:
     return run(path, 'rev-parse', f'{commit}^{{tree}}')
 
 
+def _object_id(line: str) -> bool:
+    return len(line) in (40, 64) and all(c in '0123456789abcdef' for c in line)
+
+
+def merged_tree(path: str, ours: str, theirs: str, *, merge_base: str | None = None,
+                ours_wins: bool = False) -> str | None:
+    """The tree of merging ``theirs`` into ``ours``, or None when the merge
+    conflicts or git cannot produce one. ``merge_base``: the commit the
+    merge takes as their common start instead of git's own merge base, so
+    only the changes ``theirs`` made since it are brought in (ADR 0306).
+    ``ours_wins`` (``-Xours``): a conflicting hunk keeps ``ours``."""
+    code, out, _ = result(path, 'merge-tree', '--write-tree', *(['-Xours'] if ours_wins else []),
+                          *([f'--merge-base={merge_base}'] if merge_base else []), ours, theirs)
+    line = (out.splitlines() or [''])[0].strip()
+    return line if code == 0 and _object_id(line) else None
+
+
 def merge_tree_ours(path: str, base: str, work: str) -> str | None:
     """The tree of merging ``work`` into ``base`` with ``-Xours`` (conflicting
     hunks keep ``base``), or None when git cannot produce one. Used to tell
     whether bringing ``work`` in would change ``base``'s tree (ADR 0286)."""
-    code, out, _ = result(path, 'merge-tree', '--write-tree', '-Xours', base, work)
-    line = (out.splitlines() or [''])[0].strip()
-    return line if code == 0 and len(line) in (40, 64) and all(c in '0123456789abcdef' for c in line) else None
+    return merged_tree(path, base, work, ours_wins=True)
 
 
 def content_noop(path: str, base: str, work: str) -> bool:
@@ -176,19 +191,121 @@ def content_noop(path: str, base: str, work: str) -> bool:
     return tree is not None and tree == tree_id(path, base)
 
 
+EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391'
+
+
+def holds_changes(path: str, at: str, work: str, *, since: str, ours_wins: bool = False) -> bool:
+    """Whether ``at`` already holds the changes ``work`` made since the
+    commit ``since``: bringing only those in leaves ``at``'s tree as it is
+    (ADR 0306). ``ours_wins``, for work a commit in ``at`` names: a hunk that
+    a later change there conflicts with keeps ``at``'s side, and a file the
+    work adds that ``at`` holds, byte for byte, under another path counts as
+    there, as a migration renumbered when it landed is."""
+    tree = merged_tree(path, at, work, merge_base=since, ours_wins=ours_wins)
+    if tree is None:
+        return False
+    target = tree_id(path, at)
+    if tree == target:
+        return True
+    if not ours_wins:
+        return False
+    code, out, _ = result(path, 'diff-tree', '-r', '--no-renames', target, tree)
+    if code != 0:
+        return False
+    added = []
+    for line in out.splitlines():
+        fields = line.partition('\t')[0].split()
+        if len(fields) < 5 or fields[4] != 'A' or fields[3] == EMPTY_BLOB:
+            return False  # changed or removed there, or an empty file that says nothing
+        added.append(fields[3])
+    if not added:
+        return False
+    code, out, _ = result(path, 'ls-tree', '-r', target)
+    held = {fields[2] for line in out.splitlines() if len(fields := line.partition('\t')[0].split()) >= 3}
+    return code == 0 and all(blob in held for blob in added)
+
+
+def _reverted_since(path: str, tip: str, landed: str, subject: str, needles: list[str]) -> bool:
+    """Recognize Git's revert message and subject-only reverts of the match."""
+    for _, message in naming_log(path, f'{landed}..{tip}', [landed, subject, *needles]):
+        title = message.split('\n', 1)[0].strip().lower()
+        body = message.lower()
+        if f'this reverts commit {landed}' in body or (
+                title.startswith('revert') and (
+                    (subject and subject.lower() in title) or any(needle.lower() in body for needle in needles))):
+            return True
+    return False
+
+
+def rebased_into(path: str, tip: str, work: str, *, start: str, needles: list[str],
+                 since: float | None = None) -> str | None:
+    """A base commit representing a rebase of all the Task's own commits.
+
+    Patch equivalence covers clean picks. Changed patches need a matching
+    subject and a clean, unchanged merge of that one patch into the match,
+    where later edits cannot interfere (ADRs 0306, 0319).
+    """
+    code, out, _ = result(path, 'cherry', tip, work, start)
+    if code != 0 or not out:
+        return None
+    own = [line.split() for line in out.splitlines()]
+    matches = []
+    if any(mark == '-' for mark, _ in own):
+        code, out, _ = result(path, 'log', '--format=%m%H%x09%s', '--left-only',
+                              '--cherry-mark', '--no-merges', f'{tip}...{work}')
+        if code != 0:
+            return None
+        for line in out.splitlines():
+            marked, _, subject = line.partition('\t')
+            if marked.startswith('=') and _object_id(landed := marked[1:]):
+                if _reverted_since(path, tip, landed, subject, needles):
+                    return None
+                matches.append(landed)
+        if not matches:
+            return None
+
+    for mark, commit in own:
+        if mark == '-':
+            continue
+        code, subject, _ = result(path, 'show', '-s', '--format=%s', commit)
+        if code != 0 or not subject:
+            return None
+        for landed, message in naming_log(path, f'{work}..{tip}', [subject], since=since):
+            if (message.split('\n', 1)[0].strip() == subject
+                    and holds_changes(path, landed, commit, since=f'{commit}^')
+                    and not _reverted_since(path, tip, landed, subject, needles)):
+                matches.append(landed)
+                break
+        else:
+            return None
+    return matches[0] if matches else None
+
+
 def commits_naming(path: str, base: str, needles: list[str], *, since: float | None = None) -> list[str]:
     """Commits reachable from ``base`` whose subject or body names one of
     ``needles`` (Task id, branch, …), newest first; optionally only those
     after ``since`` (unix time). Empty when there are none or git refuses."""
+    return [sha for sha, _ in naming_log(path, base, needles, since=since)]
+
+
+def naming_log(path: str, base: str, needles: list[str], *, since: float | None = None) -> list[tuple[str, str]]:
+    """``commits_naming``'s commits, newest first, each with its message."""
     if not needles:
         return []
     import datetime
-    args = ['log', '--pretty=%H', '--fixed-strings', '-i', *([f'--since={datetime.datetime.fromtimestamp(since, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}'] if since else [])]
+    args = ['log', '--format=%H%x1f%B%x1e', '--fixed-strings', '-i', *([f'--since={datetime.datetime.fromtimestamp(since, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}'] if since else [])]
     for needle in dict.fromkeys(n for n in needles if n):
         args.append(f'--grep={needle}')
     args.append(base)
     code, out, _ = result(path, *args)
-    return out.splitlines() if code == 0 and out else []
+    if code != 0:
+        return []
+    found = []
+    for record in out.split('\x1e'):
+        sha, _, message = record.strip('\n').partition('\x1f')
+        if _object_id(sha.strip()):
+            found.append((sha.strip(), message))
+    return found
 
 
 def tip_of(path: str, ref: str) -> str | None:

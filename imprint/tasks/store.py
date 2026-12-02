@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .. import config
+from ..sqlite_wal import enable_wal
 from .state import _fold
 
 
@@ -99,7 +100,7 @@ def _open(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=10, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.execute('PRAGMA journal_mode=WAL')
+    enable_wal(conn, 10)  # a first connection may find another creating the file
     conn.execute('PRAGMA busy_timeout=10000')
     conn.executescript(_SCHEMA)
     # A store made before settings synced (ADR 0209) gains their change time.

@@ -33,11 +33,13 @@ from pathlib import Path
 from . import config
 from .processes import is_alive
 from .redaction import redact
+from .sqlite_wal import enable_wal
 
 RETENTION_DAYS = 30
 VALUE_CHARS = 160      # each string argument
 ARGUMENTS_CHARS = 600  # the whole argument summary
 ERROR_CHARS = 300
+_TIMEOUT = 2  # seconds a connection waits for another's write lock
 
 _conn: sqlite3.Connection | None = None
 _session_id: str | None = None
@@ -72,9 +74,9 @@ def _connect() -> sqlite3.Connection:
     if _conn is not None:
         return _conn
     config.get_data_dir().mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(_db_path()), check_same_thread=False, timeout=2)
+    conn = sqlite3.connect(str(_db_path()), check_same_thread=False, timeout=_TIMEOUT)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    enable_wal(conn, _TIMEOUT)  # a first connection may find another creating the file
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(
         """

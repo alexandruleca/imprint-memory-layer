@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -53,7 +56,7 @@ func UI(args []string) {
 	if len(args) > 0 {
 		switch args[0] {
 		case "start":
-			uiStart(args[1:])
+			uiStart(args[1:], "")
 			return
 		case "stop":
 			uiStop(args[1:])
@@ -111,10 +114,15 @@ func superviseUI(pyArgs []string) {
 		if err := queuelock.WaitRuntime(dataDir); err != nil {
 			output.Warn("Could not check for a running setup: " + err.Error())
 		}
-		cmd := runner.CommandWithEnv(venvPython, pyArgs,
-			"PYTHONPATH="+projectDir,
-			"IMPRINT_DATA_DIR="+dataDir,
-		)
+		env := []string{
+			"PYTHONPATH=" + projectDir,
+			"IMPRINT_DATA_DIR=" + dataDir,
+		}
+		// Launcher-held person-acting secret (ADR 0320); never issued over HTTP.
+		if secret := strings.TrimSpace(os.Getenv("IMPRINT_DASHBOARD_SECRET")); secret != "" {
+			env = append(env, "IMPRINT_DASHBOARD_SECRET="+secret)
+		}
+		cmd := runner.CommandWithEnv(venvPython, pyArgs, env...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
@@ -166,7 +174,7 @@ func exitCode(err error) int {
 
 // ── Background lifecycle ───────────────────────────────────────
 
-func uiStart(args []string) {
+func uiStart(args []string, dashboardSecret string) {
 	projectDir := platform.FindProjectDir()
 	venvPython := platform.VenvPython(projectDir)
 	dataDir := platform.DataDir(projectDir)
@@ -200,6 +208,9 @@ func uiStart(args []string) {
 	// `imprint ui serve` supervises the server, so a restart request
 	// starts it again rather than stopping it.
 	cmd := exec.Command(self, append([]string{"ui", "serve", "--port", strconv.Itoa(port)}, extra...)...)
+	if dashboardSecret != "" {
+		cmd.Env = append(os.Environ(), "IMPRINT_DASHBOARD_SECRET="+dashboardSecret)
+	}
 	cmd.Stdout = logFH
 	cmd.Stderr = logFH
 	cmd.Stdin = nil
@@ -351,6 +362,7 @@ func uiOpen(args []string) {
 	rt := resolveDesktopRuntime()
 	projectDir, dataDir := rt.ProjectDir, rt.DataDir
 	port := parsePort(args, 0)
+	secret := newDashboardSecret()
 
 	st, ok := readUIState(dataDir)
 	// Open the shell before waiting for Python. Electron owns its service and
@@ -361,34 +373,32 @@ func uiOpen(args []string) {
 			port = st.Port
 		}
 	}
-	url := fmt.Sprintf("http://127.0.0.1:%d", port)
-	if launchElectron(rt, url) {
-		output.Success("Opened " + url)
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	open := dashboardOpenURL(base, secret)
+	if launchElectron(rt, base, secret) {
+		output.Success("Opened " + base)
 		return
 	}
 
-	// Browser-only distributions retain the explicit background-daemon model.
-	needStart := !ok || !uiHealthy(st.Port) || (port != 0 && st.Port != port)
-
-	if needStart {
-		if ok && st != nil {
-			_ = stopProcess(st.PID)
-			_ = os.Remove(uiStateFile(dataDir))
-		}
-		uiStart(args)
-		st, ok = readUIState(dataDir)
-		if !ok {
-			output.Fail("UI server failed to start; run `imprint ui log` for details")
-		}
+	// Browser fallback: this open must hold the secret, so (re)start the
+	// daemon with it and put the secret only in the URL fragment (ADR 0320).
+	if ok && st != nil {
+		_ = stopProcess(st.PID)
+		_ = os.Remove(uiStateFile(dataDir))
+	}
+	uiStart(args, secret)
+	st, ok = readUIState(dataDir)
+	if !ok {
+		output.Fail("UI server failed to start; run `imprint ui log` for details")
 	}
 
 	if !uiHealthy(st.Port) {
 		output.Fail(fmt.Sprintf("Server state says pid %d on port %d but it isn't answering — check `imprint ui log`", st.PID, st.Port))
 	}
 
-	url = fmt.Sprintf("http://127.0.0.1:%d", st.Port)
-	launchChromeFallback(projectDir, dataDir, url)
-	output.Success("Opened " + url)
+	open = dashboardOpenURL(fmt.Sprintf("http://127.0.0.1:%d", st.Port), secret)
+	launchChromeFallback(projectDir, dataDir, open)
+	output.Success("Opened " + fmt.Sprintf("http://127.0.0.1:%d", st.Port))
 }
 
 func uiLog(_ []string) {
@@ -495,12 +505,33 @@ func stripPort(args []string) []string {
 //  1. $IMPRINT_ELECTRON env var (explicit binary path)
 //  2. imprint-ui / imprint-ui.exe / imprint-ui.app next to the running imprint binary
 //  3. npx electron ui-electron/ inside the project directory (dev mode)
-func launchElectron(rt desktopRuntime, url string) bool {
+func newDashboardSecret() string {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		// Fall back so open still works; the server mints its own if unset.
+		return fmt.Sprintf("imprint-%d", time.Now().UnixNano())
+	}
+	return base64.RawURLEncoding.EncodeToString(buf)
+}
+
+func dashboardOpenURL(base, secret string) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return base + "#dashboard=" + url.QueryEscape(secret)
+	}
+	q, _ := url.ParseQuery(u.Fragment)
+	q.Set("dashboard", secret)
+	u.Fragment = q.Encode()
+	return u.String()
+}
+
+func launchElectron(rt desktopRuntime, url, secret string) bool {
 	electronArgs := []string{
 		"--imprint-url=" + url,
 		"--project-dir=" + rt.ProjectDir,
 		"--data-dir=" + rt.DataDir,
 		"--python=" + rt.Python,
+		"--imprint-dashboard-secret=" + secret,
 	}
 
 	// 1. Explicit override

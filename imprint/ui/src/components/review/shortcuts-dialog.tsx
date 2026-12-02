@@ -37,7 +37,7 @@ export function ShortcutsDialog({ open, onOpenChange, shortcuts }: {
           </tbody>
         </table>
         <label className="flex items-center gap-2 text-sm">
-          <Switch checked={enabled} onCheckedChange={setEnabled} aria-label="Single-key shortcuts" />
+          <Switch checked={enabled} onCheckedChange={setEnabled} />
           Single-key shortcuts
         </label>
         <DialogFooter>

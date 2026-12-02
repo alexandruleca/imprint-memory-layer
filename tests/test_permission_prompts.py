@@ -568,9 +568,9 @@ class LiveReportTests(LiveCase):
         from imprint import needs_you
         with patch.object(agents_live.live_transcripts, 'read', side_effect=AssertionError('prompt is authoritative')):
             self.assertEqual(needs_you._answers('default'), needs_you._answers('default', report))
-        from fastapi.testclient import TestClient
         from imprint.api import app
-        client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        from dashboard_client import dashboard_client
+        client = dashboard_client(app)
         listed = client.get('/api/agents/prompts').json()['prompts']
         self.assertEqual({p['id'] for p in listed}, {mine['id'], other['id']})
         refused = client.post(f"/api/agents/prompts/{mine['id']}/answer", json={'decision': 'answer', 'answers': []})
@@ -805,9 +805,9 @@ class CursorLiveReportTests(LiveCase):
         self.assertEqual([p['id'] for p in agent['prompts']], [mine['id']])
         self.assertEqual(agent['activity']['hint'], 'Deny it here, or allow it in its terminal')
         self.assertEqual(report['prompts'], [])
-        from fastapi.testclient import TestClient
         from imprint.api import app
-        client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        from dashboard_client import dashboard_client
+        client = dashboard_client(app)
         [listed] = client.get('/api/agents/prompts').json()['prompts']
         self.assertEqual((listed['client'], listed['terminal_allow']), ('cursor', True))
         refused = client.post(f"/api/agents/prompts/{mine['id']}/answer", json={'decision': 'allow'})

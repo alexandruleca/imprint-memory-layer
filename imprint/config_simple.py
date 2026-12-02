@@ -135,7 +135,7 @@ GROUPS: tuple[Group, ...] = (
              key="redact.privacy_filter"),
     ), advanced=(("settings-redact", "Redaction"),)),
     Group("agents", "Agents", "What your AI agents take from the Board by themselves, and the limits of this "
-          "device's Dispatcher, which starts agents for the roles you tick on the Board.", (
+          "device's Dispatcher, which starts agents for the Mend, Refine, Work, Review and Land roles you tick on the Board.", (
         Item("agents-unasked", "What agents take without being asked",
              "Once they finish what you asked, agents may take the next task in their project.",
              own_choices="tasks.autonomy"),

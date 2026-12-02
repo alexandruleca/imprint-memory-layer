@@ -1,5 +1,5 @@
 ---
-title: ADR 0306 — A hosted Cursor session runs inside Cursor's own sandbox helper
+title: ADR 0321 — A hosted Cursor session runs inside Cursor's own sandbox helper
 description: Imprint starts a hosted session's whole cursor-agent acp process under the cursorsandbox helper that ships beside Cursor's binary, so its writes stay in the project, /tmp and Cursor's own folders whatever Cursor's allowlist lets run; reads and the network stay open; where the helper cannot confine it, the session runs as today and says why.
 ---
 

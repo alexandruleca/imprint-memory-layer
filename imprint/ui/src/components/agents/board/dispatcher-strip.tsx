@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
-import { Bot, ChevronDown, Square, TerminalSquare } from "lucide-react";
+import { useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { AlertTriangle, Bot, Check, ChevronDown, ChevronUp, History, Monitor, Settings2, Square, TerminalSquare } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import { Switch } from "@/components/ui/switch";
 import { Timestamp } from "@/components/timestamp";
 import { getDispatch, setConfigValue, setDispatch, stopDispatched, type DispatchRole, type DispatchRun, type DispatchStatus } from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
@@ -20,6 +22,7 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
   passed: { label: "review passed: Done", tone: "text-emerald-700 dark:text-emerald-300" },
   returned: { label: "review sent it back", tone: "text-amber-700 dark:text-amber-300" },
   refined: { label: "refined: still in Backlog", tone: "text-emerald-700 dark:text-emerald-300" },
+  mended: { label: "mended: diagnosis recorded", tone: "text-emerald-700 dark:text-emerald-300" },
   failed: { label: "failed", tone: "text-destructive" },
   stopped: { label: "stopped", tone: "text-muted-foreground" },
   lost: { label: "another device took it", tone: "text-muted-foreground" },
@@ -31,19 +34,22 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
   kept: { label: "needs you", tone: "text-amber-700 dark:text-amber-300" },
 };
 
-/** The roles a device's Dispatcher can take on, each its own checkbox (ADR 0237), in the order a pass takes them. */
-const ROLES: { role: DispatchRole; label: string; doing: string; hint: string; client?: boolean }[] = [
-  { role: "review", label: "Review", doing: "reviews tasks in Review and judges review-round handoffs", client: true,
+/** The roles a device's Dispatcher can take on, each switched on its own (ADR 0237), in the order a pass
+ * takes them: `short` describes it on the open strip, `hint` in full on hover, `verb` names a running session. */
+const ROLES: { role: DispatchRole; label: string; short: string; verb: string; hint: string; client?: boolean }[] = [
+  { role: "mend", label: "Mend", short: "Diagnoses symptoms that show the flow has stopped", verb: "Mending", client: true,
+    hint: "When a symptom is due, starts a read-only agent first in the pass to diagnose why the flow stopped. It writes a diagnosis and a Mend log entry; it does not repair yet. One mending at a time, once per symptom until its facts change." },
+  { role: "review", label: "Review", short: "Reviews tasks waiting in Review", verb: "Reviewing", client: true,
     hint: "Reviews tasks in Review, with another client than the one that did the work where one is available. It can also hand tasks stopped by the review-round limit back to agents." },
-  { role: "work", label: "Work", doing: "takes over Stale tasks and starts Ready ones", client: true,
+  { role: "work", label: "Work", short: "Starts Ready tasks and takes over Stale ones", verb: "Working on", client: true,
     hint: "Takes over Stale tasks and starts Ready ones while nobody works on them, each in a worktree of its own." },
-  { role: "refine", label: "Refine Backlog", doing: "refines Backlog tasks when nothing else waits", client: true,
+  { role: "refine", label: "Refine Backlog", short: "Adds detail to Backlog tasks when nothing else waits", verb: "Refining", client: true,
     hint: "When nothing waits for review or work, an agent adds acceptance criteria and detail to Backlog tasks that have none. They stay in Backlog for you to move." },
-  { role: "land", label: "Land", doing: "lands reviewed work on its base", client: true,
+  { role: "land", label: "Land", short: "Merges reviewed work into its base branch", verb: "Landing", client: true,
     hint: "Merges reviewed work and approved pull requests where this device may push. For a protected base it opens a GitHub pull request when gh is available. The remote’s default branch must be listed in Settings for Land to merge into it. A client pin applies to landing sessions that prepare stacked or conflicting work." },
 ];
 
-/** "Any (Rotation)": unassigned Tasks for this role follow default_client then the Rotation. */
+/** "Any client": unassigned Tasks for this role follow default_client then the clients in turn (ADR 0298). */
 const ANY_CLIENT = "any";
 
 /** The roles on, from an API that may predate them (ADR 0237): its on switch meant Work and Review. */
@@ -52,22 +58,176 @@ function rolesOf(data: DispatchStatus): DispatchRole[] {
   return [...(data.on ? (["work", "review"] as DispatchRole[]) : []), ...(data.refine ? (["refine"] as DispatchRole[]) : [])];
 }
 
-/** What the roles on make this device do, in a sentence. */
-function summary(roles: DispatchRole[], autonomy: DispatchStatus["autonomy"]): string {
-  if (roles.length === 0) return "Off. Tick what this device should do while nobody works on the board's tasks.";
-  const doing = ROLES.filter((r) => roles.includes(r.role)).map((r) => r.doing);
-  const said = doing.length > 1 ? `${doing.slice(0, -1).join(", ")} and ${doing[doing.length - 1]}` : doing[0];
-  const note = roles.includes("work") && autonomy === "off" ? " Agents take nothing unasked in this workspace, so Work starts nothing." : "";
-  const worktree = roles.some((r) => r !== "land") ? ", each in a worktree of its own" : "";
-  return `On for this device: ${said}${worktree}.${note}`;
+function capital(text: string) {
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/**
- * This device's Dispatcher for the workspace on show (ADR 0220): its roles (ADR 0237),
- * the Dispatched sessions running with a Stop each, what it would take next,
- * the other devices whose Dispatcher is on, and the last results. Only the
- * person switches it; agents have no tool for it.
- */
+function clientLabel(data: DispatchStatus, client: string) {
+  return data.clients.find((c) => c.client === client)?.label ?? client;
+}
+
+// Whether the strip is open is kept in this browser, and in memory when storage is unavailable.
+const OPEN_KEY = "imprint.board.dispatcher.open";
+const openListeners = new Set<() => void>();
+let openInMemory = false;
+
+function readOpen(): boolean {
+  try { return window.localStorage.getItem(OPEN_KEY) === "1"; } catch { return openInMemory; }
+}
+
+function subscribeOpen(notify: () => void) {
+  openListeners.add(notify);
+  return () => { openListeners.delete(notify); };
+}
+
+function writeOpen(open: boolean) {
+  openInMemory = open;
+  try { window.localStorage.setItem(OPEN_KEY, open ? "1" : "0"); } catch { /* kept in memory */ }
+  openListeners.forEach((notify) => notify());
+}
+
+type Symptom = NonNullable<DispatchStatus["symptoms"]>[number];
+/** Symptoms of one kind with the same cause and action, such as every Done Task not landed because
+ * its branch is not pushed; a symptom without a cause is a group of its own. */
+type SymptomGroup = { key: string; kind: string; cause: string | null; action: string | null; items: Symptom[] };
+
+function groupSymptoms(symptoms: Symptom[]): SymptomGroup[] {
+  const groups = new Map<string, SymptomGroup>();
+  for (const s of symptoms) {
+    const key = s.cause ? `${s.kind}\n${s.cause}\n${s.action ?? ""}` : `\n${s.id}`;
+    const group = groups.get(key) ?? { key, kind: s.kind, cause: s.cause ?? null, action: s.action ?? null, items: [] };
+    group.items.push(s);
+    groups.set(key, group);
+  }
+  // The largest first; a sort is stable, so single symptoms keep the API's order.
+  return [...groups.values()].sort((a, b) => b.items.length - a.items.length);
+}
+
+/** Groups' Task ids as chips that open the Task, the first few, then "+N more". */
+function TaskChips({ items, onOpen, limit = 8 }: { items: Symptom[]; onOpen: (task: string) => void; limit?: number }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? items : items.slice(0, limit);
+  return (
+    <ul className="flex flex-wrap items-center gap-1" aria-label="Tasks">
+      {shown.map((s) => s.task && (
+        <li key={s.id}>
+          <button type="button" title={s.title} onClick={() => onOpen(s.task!)}
+            className="rounded-md border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-foreground/30 hover:bg-muted">
+            {s.task}
+          </button>
+        </li>
+      ))}
+      {items.length > limit && (
+        <li>
+          <button type="button" onClick={() => setAll(!all)} className="px-1 text-[11px] text-muted-foreground underline-offset-2 hover:underline">
+            {all ? "fewer" : `+${items.length - limit} more`}
+          </button>
+        </li>
+      )}
+    </ul>
+  );
+}
+
+function Pulse() {
+  return (
+    <span aria-hidden className="relative flex size-2 shrink-0">
+      <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-500 opacity-60" />
+      <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
+    </span>
+  );
+}
+
+/** Sessions started today against the daily limit, as a bar and a count. */
+function Usage({ data, className }: { data: DispatchStatus; className?: string }) {
+  if (!data.limits) return null;
+  const { today, daily } = data.limits;
+  const share = Math.min(1, daily > 0 ? today / daily : 0);
+  return (
+    <span className={cn("inline-flex items-center gap-2 whitespace-nowrap", className)} title={`${today} of ${daily} sessions started today`}>
+      <span aria-hidden className="h-1.5 w-14 overflow-hidden rounded-full bg-muted">
+        <span className={cn("block h-full rounded-full", share >= 0.9 ? "bg-amber-500" : "bg-primary/70")} style={{ width: `${share * 100}%` }} />
+      </span>
+      <span className="tabular-nums">{today}/{daily} today</span>
+    </span>
+  );
+}
+
+/** Off, Working, Holding or Idle, for the open strip's header. */
+function StatusPill({ data, roles }: { data: DispatchStatus; roles: DispatchRole[] }) {
+  const [label, dot, text] = roles.length === 0 ? ["Off", "bg-muted-foreground/50", "text-muted-foreground"]
+    : data.running.length > 0 ? [`Working · ${data.running.length}`, "", "text-emerald-700 dark:text-emerald-300"]
+    : data.held ? ["Holding", "bg-amber-500", "text-amber-700 dark:text-amber-300"]
+    : ["Idle", "bg-sky-500", "text-sky-700 dark:text-sky-300"];
+  return (
+    <span className={cn("inline-flex items-center gap-1.5 rounded-full border bg-background px-2 py-0.5 text-xs font-medium", text)}>
+      {dot ? <span aria-hidden className={cn("size-2 rounded-full", dot)} /> : <Pulse />} {label}
+    </span>
+  );
+}
+
+/** What Stop and its toast name: the Task id, or the symptom title when the run has none. */
+function runSubject(run: DispatchRun): string {
+  return run.task || run.title;
+}
+
+/** A run's Task link, omitted for a device mending that has no Task (ADR 0299 / Mend). */
+function RunTask({ run, onOpen }: { run: DispatchRun; onOpen: (task: string) => void }) {
+  if (!run.task) return null;
+  return (
+    <Button variant="link" size="sm" className="h-auto shrink-0 px-0 font-mono text-xs" onClick={() => onOpen(run.task)}>
+      {run.task}
+    </Button>
+  );
+}
+
+/** What the Dispatcher would take next, in a sentence, or why it takes nothing. */
+function NextLine({ data, roles, onOpen }: { data: DispatchStatus; roles: DispatchRole[]; onOpen: (task: string) => void }) {
+  if (roles.length === 0) return <>Off. Switch on a role to let this device take the Board&apos;s tasks while nobody works on them.</>;
+  if (data.held) return <span className="text-amber-700 dark:text-amber-300">Starting nothing now: {data.held}.</span>;
+  const next = data.next[0];
+  if (!next) return <>Nothing to take for its roles right now.</>;
+  const client = clientLabel(data, next.client);
+  const action = next.role === "land" ? "to land"
+    : next.role === "mend" ? `to mend with ${client}`
+    : next.role === "refine" ? `to refine with ${client}`
+    : next.handback ? `to judge with ${client}`
+    : `for ${client}`;
+  // A device symptom has no Task id: show its title without a fake link (ADR 0299 / Mend).
+  if (!next.id) {
+    return <>Next: <span className="font-medium text-foreground">{next.title}</span>, {action}</>;
+  }
+  return (
+    <>
+      Next: <Button variant="link" size="sm" className="h-auto px-0 font-mono text-xs" onClick={() => onOpen(next.id)}>{next.id}</Button>{" "}
+      {next.title}, {action}
+    </>
+  );
+}
+
+/** A role's client: Any client, or one it is pinned to (ADR 0298). */
+function RoleClient({ data, role, label, saving, onPin }: {
+  data: DispatchStatus; role: DispatchRole; label: string; saving: boolean; onPin: (role: DispatchRole, next: string) => void;
+}) {
+  const known = [...new Map(data.clients.map((c) => [c.client, c])).values()];
+  const allowed = known.filter((c) => c.allowed);
+  const pin = data.role_clients?.[role] ?? "";
+  if (allowed.length === 0 && !pin) return null;
+  // A pinned client this device cannot start now stays in the list, so the pin still shows.
+  const choices = [
+    { value: ANY_CLIENT, label: "Any client" },
+    ...allowed.map((c) => ({ value: c.client, label: c.label })),
+    ...(pin && !allowed.some((c) => c.client === pin) ? [{ value: pin, label: clientLabel(data, pin) }] : []),
+  ];
+  return (
+    <Select items={choices} value={pin || ANY_CLIENT} onValueChange={(next) => { if (next) onPin(role, next); }}>
+      <SelectTrigger size="sm" className="h-7 w-32 shrink-0 text-xs" disabled={saving} aria-label={`Client for ${label}`}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>{choices.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}</SelectContent>
+    </Select>
+  );
+}
+
 /** "In turn": unassigned Tasks go to the allowed clients one after another (ADR 0261). */
 const IN_TURN = "in-turn";
 
@@ -94,10 +254,10 @@ function ClientsPicker({ data, onChanged }: { data: DispatchStatus; onChanged: (
   }
   return (
     <Popover>
-      <PopoverTrigger render={<Button variant="outline" size="xs" aria-label="Clients the Dispatcher may start" />}>
-        <TerminalSquare aria-hidden /> {allowed.length ? allowed.map((c) => c.label).join(", ") : "No client"}
+      <PopoverTrigger render={<Button variant="outline" size="xs" className="max-w-full" aria-label="Clients the Dispatcher may start" />}>
+        <TerminalSquare aria-hidden /> <span className="truncate">{allowed.length ? allowed.map((c) => c.label).join(", ") : "No client"}</span>
       </PopoverTrigger>
-      <PopoverContent align="start" className="grid w-96 max-w-[calc(100vw-2rem)] gap-3 text-xs">
+      <PopoverContent align="end" className="grid w-96 max-w-[calc(100vw-2rem)] gap-3 text-xs">
         <p className="text-muted-foreground">
           Clients this device can start unattended: each runs in its own sandbox or checks each action, never with its
           safety switched off. A task assigned to a client goes to that client.
@@ -139,6 +299,26 @@ function ClientsPicker({ data, onChanged }: { data: DispatchStatus; onChanged: (
   );
 }
 
+/** One section of the open strip, with its small heading. */
+function Part({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  const id = useId();
+  return (
+    <section aria-labelledby={id} className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-2">
+      <h3 id={id} className="flex items-center gap-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+        {title}{count !== undefined && <Badge variant="secondary" className="h-4 px-1.5 text-[10px]">{count}</Badge>}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+/**
+ * This device's Dispatcher for the workspace on show (ADR 0220). Folded, one line: the roles
+ * (ADR 0237) as toggles, what runs now with its Stop, today's count and what needs a look.
+ * Open, the roles with their clients (ADR 0298), Keep to this device (ADR 0272) and the other
+ * devices on one side; what runs, what is next, what needs a look (symptoms grouped by cause,
+ * ADR 0299) and the last results on the other. Only the person switches it; agents have no tool for it.
+ */
 export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: string) => void }) {
   // The clients are checked again when the strip first opens, then hourly by the server (ADR 0222).
   const checked = useRef(false);
@@ -148,20 +328,21 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     return getDispatch(refresh);
   }, { refreshInterval: 5000 });
   const [saving, setSaving] = useState(false);
+  // The static page renders without the browser's storage; the remembered choice applies once it loads.
+  const open = useSyncExternalStore(subscribeOpen, readOpen, () => false);
+  const panelId = useId();
   const data = status.data;
   if (!data) return null;
 
   const roles = rolesOf(data);
-  const roleClients = data.role_clients;
+  const knownClients = [...new Map(data.clients.map((c) => [c.client, c])).values()];
 
-  async function toggleRole(role: DispatchRole, on: boolean) {
+  async function change(request: Parameters<typeof setDispatch>[0], done: string) {
     setSaving(true);
-    const next = on ? [...roles.filter((r) => r !== role), role] : roles.filter((r) => r !== role);
-    const label = ROLES.find((r) => r.role === role)?.label ?? role;
     try {
-      await setDispatch({ roles: next });
+      await setDispatch(request);
       await status.refresh();
-      toast.success(on ? `${label} on for this device` : `${label} off${role === "refine" ? "" : ": running sessions finish"}`);
+      toast.success(done);
     } catch (e) {
       toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -169,230 +350,312 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     }
   }
 
-  async function pinRoleClient(role: DispatchRole, next: string) {
-    const pinned = next === ANY_CLIENT ? "" : next;
-    const current = roleClients?.[role] ?? "";
-    if (pinned === current) return;
-    setSaving(true);
+  function toggleRole(role: DispatchRole, on: boolean) {
+    const next = on ? [...roles.filter((r) => r !== role), role] : roles.filter((r) => r !== role);
     const label = ROLES.find((r) => r.role === role)?.label ?? role;
-    try {
-      await setDispatch({ role_clients: { [role]: pinned } });
-      await status.refresh();
-      const name = allowedClients.find((c) => c.client === pinned)?.label ?? pinned;
-      toast.success(pinned ? `${label}: ${name}` : `${label}: Any (Rotation)`);
-    } catch (e) {
-      toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setSaving(false);
-    }
+    void change({ roles: next }, on ? `${label} on for this device` : `${label} off${role === "refine" ? "" : ": running sessions finish"}`);
+  }
+
+  function pinRoleClient(role: DispatchRole, next: string) {
+    const pinned = next === ANY_CLIENT ? "" : next;
+    if (pinned === (data?.role_clients?.[role] ?? "")) return;
+    const label = ROLES.find((r) => r.role === role)?.label ?? role;
+    const name = knownClients.find((c) => c.client === pinned)?.label ?? pinned;
+    void change({ role_clients: { [role]: pinned } }, pinned ? `${label}: ${name}` : `${label}: any client`);
   }
 
   /** Keep to this device (ADR 0272): only Tasks made here, and paired devices leave those alone. */
-  async function toggleKeep(on: boolean) {
-    setSaving(true);
-    try {
-      await setDispatch({ keep: on });
-      await status.refresh();
-      toast.success(on ? "This device keeps to itself" : "This device takes any task again");
-    } catch (e) {
-      toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
-    } finally {
-      setSaving(false);
-    }
+  function toggleKeep(on: boolean) {
+    void change({ keep: on }, on ? "This device keeps to itself" : "This device takes any task again");
   }
 
   async function stop(run: DispatchRun) {
     try {
       await stopDispatched(run.id);
       void status.refresh();
-      toast.success(`Stopped the session on ${run.task}`);
+      toast.success(`Stopped the session on ${runSubject(run)}`);
     } catch (e) {
       toast.error("Not stopped", { description: e instanceof Error ? e.message : String(e) });
     }
   }
 
-  const knownClients = [...new Map(data.clients.map((c) => [c.client, c])).values()];
-  const allowedClients = knownClients.filter((c) => c.allowed);
   const ended = data.recent.filter((run) => run.ended_at !== null);
+  const symptoms = data.symptoms ?? [];
+  const groups = groupSymptoms(symptoms);
+  const notLanded = symptoms.filter((s) => s.kind === "not_landed").length;
+  const paused = roles.includes("work") ? data.paused ?? [] : [];
+  const notes = data.role_client_notes ?? [];
+  const failedSetup = (data.setup ?? []).filter((s) => s.state === "failed");
+  const setupShown = (data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone);
+  const waiting = roles.length > 0 ? data.waiting ?? [] : [];
+  const workIdle = roles.includes("work") && data.autonomy === "off";
+  const attention = symptoms.length + paused.length + notes.length + failedSetup.length + (workIdle ? 1 : 0);
+  const first = data.running[0];
+
+  const toggle = (
+    <Button variant="ghost" size="xs" className="text-muted-foreground" aria-expanded={open} aria-controls={panelId}
+      onClick={() => writeOpen(!open)}>
+      {open ? <><ChevronUp aria-hidden /> Less</> : <><ChevronDown aria-hidden /> More</>}
+    </Button>
+  );
+  const title = (
+    <span className="flex shrink-0 items-center gap-1.5">
+      <Bot aria-hidden className="size-4 text-muted-foreground" />
+      <h2 id="dispatcher-title" className="text-sm font-semibold">Dispatcher</h2>
+    </span>
+  );
+
   return (
     <section aria-labelledby="dispatcher-title" data-tour="board-dispatcher"
-      className="mx-4 grid gap-2 rounded-lg border bg-card px-3 py-2 text-sm sm:mx-8">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <Bot aria-hidden className="size-4 text-muted-foreground" />
-        <span id="dispatcher-title" className="font-medium">Dispatcher</span>
-        <div role="group" aria-labelledby="dispatcher-title" className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-          {/* Each checkbox takes its name from the label around it (Base UI points aria-labelledby at it):
-              an aria-label of its own would join the label's text and name it twice, "Land Land". */}
-          {ROLES.map((r) => {
-            const pin = roleClients?.[r.role] ?? "";
-            const choice = pin || ANY_CLIENT;
-            // Keep a pinned-but-unavailable client in the list so the strip still shows the pin.
-            const choices = [
-              { value: ANY_CLIENT, label: "Any (Rotation)" },
-              ...[...new Map([
-                ...allowedClients.map((c) => [c.client, { value: c.client, label: c.label }] as const),
-                ...(pin && !allowedClients.some((c) => c.client === pin)
-                  ? [[pin, { value: pin, label: knownClients.find((c) => c.client === pin)?.label ?? pin }] as const]
-                  : []),
-              ]).values()],
-            ];
-            return (
-              <div key={r.role} className="inline-flex items-center gap-1.5" title={r.hint}>
-                <label className="inline-flex items-center gap-1.5">
-                  <Checkbox checked={roles.includes(r.role)} disabled={saving}
-                    onCheckedChange={(on) => void toggleRole(r.role, on === true)} />
-                  {r.label}
-                </label>
-                {r.client && (allowedClients.length > 0 || pin) && (
-                  <Select items={choices} value={choice}
-                    onValueChange={(next) => { if (next) void pinRoleClient(r.role, next); }}>
-                    <SelectTrigger size="sm" className="h-6 min-w-28 text-xs" disabled={saving}
-                      aria-label={`Client for ${r.label}`}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {choices.map((c) => <SelectItem key={c.value} value={c.value}>{c.label}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
-                )}
+      className="mx-4 overflow-hidden rounded-lg border bg-card text-sm shadow-xs sm:mx-8">
+      {!open ? (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5 text-xs">
+          {title}
+          <div role="group" aria-label="Roles on this device" className="flex flex-wrap items-center gap-1">
+            {ROLES.map((r) => {
+              const on = roles.includes(r.role);
+              return (
+                <button key={r.role} type="button" aria-pressed={on} disabled={saving} title={r.hint}
+                  onClick={() => toggleRole(r.role, !on)}
+                  className={cn("inline-flex h-6 items-center gap-1 rounded-full border px-2.5 font-medium transition-colors disabled:opacity-60",
+                    "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
+                    on ? "border-primary/30 bg-primary/10 text-primary" : "border-dashed text-muted-foreground hover:bg-muted")}>
+                  {on && <Check aria-hidden className="size-3" />}{r.label}
+                </button>
+              );
+            })}
+          </div>
+          <Separator orientation="vertical" className="hidden h-5 md:block" />
+          <div className="flex min-w-0 basis-full items-center gap-2 md:flex-1 md:basis-0" aria-live="polite">
+            {first ? <>
+              <Pulse />
+              <span className="min-w-0 truncate">
+                <span className="text-muted-foreground">{ROLES.find((r) => r.role === first.role)?.verb ?? capital(first.role)} </span>
+                <RunTask run={first} onOpen={onOpen} />
+                {first.task ? " " : null}
+                <span className="font-medium">{first.title}</span>
+                <span className="text-muted-foreground"> · {clientLabel(data, first.client)} · <Timestamp seconds={first.started_at} now={now} /></span>
+              </span>
+              {data.running.length > 1 && <Badge variant="secondary" className="shrink-0">+{data.running.length - 1}</Badge>}
+              <Button variant="ghost" size="icon-xs" className="shrink-0" onClick={() => void stop(first)} aria-label={`Stop the session on ${runSubject(first)}`} title="Stop">
+                <Square aria-hidden />
+              </Button>
+            </> : (
+              <span className="min-w-0 truncate text-muted-foreground"><NextLine data={data} roles={roles} onOpen={onOpen} /></span>
+            )}
+          </div>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <Usage data={data} className="text-muted-foreground" />
+            {attention > 0 && (
+              <Button variant="outline" size="xs" className="border-amber-500/40 text-amber-700 dark:text-amber-300"
+                aria-controls={panelId} onClick={() => writeOpen(true)}>
+                <AlertTriangle aria-hidden /> {notLanded === attention ? `${attention} not landed` : `${attention} need a look`}
+              </Button>
+            )}
+            {toggle}
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b bg-muted/30 px-3 py-2">
+          <span className="flex items-center gap-2">{title}<StatusPill data={data} roles={roles} /></span>
+          <div className="ml-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
+            <Usage data={data} />
+            {data.limits && <span>{data.limits.concurrency === 1 ? "one" : data.limits.concurrency} at a time</span>}
+            <ClientsPicker data={data} onChanged={() => void status.refresh()} />
+            <Button variant="ghost" size="xs" render={<Link href="/settings/#settings-dispatch" />}><Settings2 aria-hidden /> Limits</Button>
+            {toggle}
+          </div>
+        </div>
+      )}
+
+      {open && (
+        <div id={panelId} className="grid divide-y lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)] lg:divide-x lg:divide-y-0">
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-0.5 p-3">
+            <Part title="What this device does">
+              <ul className="grid gap-0.5">
+                {ROLES.map((r) => {
+                  const on = roles.includes(r.role);
+                  return (
+                    <li key={r.role} title={r.hint} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2 py-1.5", on && "bg-muted/40")}>
+                      <Switch checked={on} disabled={saving} aria-label={r.label} aria-describedby={`${panelId}-${r.role}`}
+                        onCheckedChange={(value) => toggleRole(r.role, value === true)} />
+                      <div className="min-w-0 flex-1 basis-40">
+                        <div className={cn("font-medium", !on && "text-muted-foreground")}>{r.label}</div>
+                        <div id={`${panelId}-${r.role}`} className="text-xs text-muted-foreground">{r.short}</div>
+                      </div>
+                      {r.client && <RoleClient data={data} role={r.role} label={r.label} saving={saving} onPin={pinRoleClient} />}
+                    </li>
+                  );
+                })}
+              </ul>
+            </Part>
+            {data.keep !== undefined && <>
+              <Separator className="my-1.5" />
+              <div className="flex items-center gap-3 rounded-md px-2 py-1.5"
+                title="Takes only tasks made on this device, for every role and for agents taking work unasked here, and paired devices leave this device's tasks alone. An agent you ask can still take any task.">
+                <Switch checked={data.keep} disabled={saving} aria-label="Keep to this device" aria-describedby={`${panelId}-keep`}
+                  onCheckedChange={(value) => toggleKeep(value === true)} />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium">Keep to this device</div>
+                  <div id={`${panelId}-keep`} className="text-xs text-muted-foreground">Only tasks made here; other devices leave them alone</div>
+                </div>
               </div>
-            );
-          })}
-          {data.keep !== undefined && (
-            <label className="inline-flex items-center gap-1.5 border-l border-border pl-3"
-              title="Takes only tasks made on this device, for every role and for agents taking work unasked here, and paired devices leave this device's tasks alone. An agent you ask can still take any task.">
-              <Checkbox checked={data.keep} disabled={saving}
-                onCheckedChange={(on) => void toggleKeep(on === true)} />
-              Keep to this device
-            </label>
-          )}
-        </div>
-        <span className="text-xs text-muted-foreground">{summary(roles, data.autonomy)}</span>
-        <ClientsPicker data={data} onChanged={() => void status.refresh()} />
-        {data.limits && (
-          <span className="text-xs text-muted-foreground">
-            Today {data.limits.today} of {data.limits.daily}, {data.limits.concurrency === 1 ? "one" : data.limits.concurrency} at a time.{" "}
-            <Link href="/settings/#settings-dispatch" className="underline underline-offset-2">Limits</Link>
-          </span>
-        )}
-        {data.devices.length > 0 && (
-          <span className="text-xs text-muted-foreground">
-            Also on: {data.devices.map((d) => `${d.roles?.length ? `${d.name} (${d.roles.join(", ")})` : d.name}${d.keep ? ", keeps to itself" : ""}`).join("; ")}
-          </span>
-        )}
-      </div>
-
-      {(data.role_client_notes ?? []).length > 0 && (
-        <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Role client notes">
-          {(data.role_client_notes ?? []).map((note) => (
-            <li key={`${note.kind}:${note.role}:${note.task ?? ""}`}>{note.text}</li>
-          ))}
-        </ul>
-      )}
-
-      {(data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone).length > 0 && (
-        <ul className="grid gap-1 text-xs" aria-label="Projects this device sets up">
-          {(data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone).map((s) => (
-            <li key={s.project} className="flex flex-wrap items-center gap-x-2 text-muted-foreground">
-              <span className="font-medium text-foreground">{s.project}</span>
-              {s.state === "cloning" && <span>being cloned from {s.remote}</span>}
-              {s.state === "ready" && <span>set up by Imprint{s.path ? ` at ${s.path}` : ""}</span>}
-              {s.state === "failed" && (
-                <span className="text-destructive">
-                  could not be set up: {s.reason}{s.next_at ? <> · tried again <Timestamp seconds={s.next_at} now={now} /></> : null}
-                </span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {data.running.map((run) => (
-        <div key={run.id} className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="relative flex size-2"><span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-500 opacity-60" /><span className="relative inline-flex size-2 rounded-full bg-emerald-500" /></span>
-          <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(run.task)}>{run.task}</Button>
-          <span className="min-w-0 truncate">{run.title}</span>
-          <Badge variant="secondary" className="font-normal">{run.role === "work" ? run.client : `${run.client} · ${run.role}`}</Badge>
-          <span className="text-muted-foreground">since <Timestamp seconds={run.started_at} now={now} /></span>
-          <Button variant="outline" size="xs" className="ml-auto" onClick={() => void stop(run)} aria-label={`Stop the session on ${run.task}`}>
-            <Square aria-hidden /> Stop
-          </Button>
-        </div>
-      ))}
-
-      {roles.length > 0 && data.held && (
-        <p className="text-xs text-amber-700 dark:text-amber-300">Starting nothing now: {data.held}.</p>
-      )}
-
-      {roles.includes("work") && (data.paused ?? []).length > 0 && (
-        <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Work paused while reviewed Tasks wait to land">
-          {(data.paused ?? []).map((p) => (
-            <li key={p.project}>
-              {p.message}.{" "}
-              <Link href="/agents/?needs=landing#needs-you" className="underline underline-offset-2">Waiting to land</Link>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {(data.symptoms ?? []).length > 0 && (
-        <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Dispatcher symptoms">
-          {(data.symptoms ?? []).map((s) => (
-            <li key={s.id} className="flex flex-wrap items-center gap-x-2">
-              {s.task ? (
-                <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(s.task!)}>{s.task}</Button>
-              ) : (
-                <span className="font-medium text-foreground">{s.title}</span>
-              )}
-              <span className="min-w-0">{s.facts || s.reason}</span>
-              {s.since != null && <Timestamp seconds={s.since} now={now} className="text-muted-foreground" />}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {roles.length > 0 && !data.held && data.running.length === 0 && (
-        <p className="text-xs text-muted-foreground">
-          {data.next.length > 0
-            ? <>Next: <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(data.next[0].id)}>{data.next[0].id}</Button> {data.next[0].title}, {data.next[0].role === "land" ? "to land" : <>{data.next[0].role === "refine" ? "to refine with" : data.next[0].handback ? "to judge with" : "for"} {data.clients.find((c) => c.client === data.next[0].client)?.label ?? data.next[0].client}</>}</>
-            : "Nothing to take for its roles right now."}
-        </p>
-      )}
-
-      {roles.length > 0 && (data.waiting ?? []).length > 0 && (
-        <ul className="grid gap-1 text-xs text-muted-foreground" aria-label="Tasks waiting for their Blockers to land">
-          {(data.waiting ?? []).map((s) => (
-            <li key={s.id} className="flex flex-wrap items-center gap-x-2">
-              <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(s.id)}>{s.id}</Button>
-              <span className="min-w-0 truncate text-foreground">{s.title}</span>
-              <span>{s.waits}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      {ended.length > 0 && (
-        <Collapsible>
-          <CollapsibleTrigger render={<Button variant="link" size="sm" className="h-auto gap-1 px-0 text-xs text-muted-foreground" />}>
-            <ChevronDown aria-hidden className="size-3" /> Recent results ({ended.length})
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <ul className="mt-1 grid gap-1 text-xs" aria-label="Recent Dispatched sessions">
-              {ended.map((run) => {
-                const outcome = OUTCOMES[run.outcome ?? ""] ?? { label: run.outcome ?? "ended", tone: "" };
-                return (
-                  <li key={run.id} className="flex flex-wrap items-center gap-2">
-                    <Button variant="link" size="sm" className="h-auto px-0 text-xs font-mono" onClick={() => onOpen(run.task)}>{run.task}</Button>
-                    <span className="min-w-0 truncate">{run.title}</span>
-                    <Badge variant="outline" className="font-normal">{run.role === "deploy" ? "deploy" : run.client}</Badge>
-                    <span className={cn("font-medium", outcome.tone)} title={run.detail ?? undefined}>{outcome.label}</span>
-                    <Timestamp seconds={run.ended_at ?? run.started_at} now={now} className="text-muted-foreground" />
+            </>}
+            {data.devices.length > 0 && (
+              <ul className="flex flex-wrap items-center gap-1.5 px-2 pt-2 text-xs text-muted-foreground" aria-label="Also on">
+                <li>Also on</li>
+                {data.devices.map((d) => (
+                  <li key={d.device} className="inline-flex max-w-full items-center gap-1 rounded-full border bg-background px-2 py-0.5">
+                    <Monitor aria-hidden className="size-3 shrink-0" />
+                    <span className="truncate">
+                      <span className="text-foreground">{d.name}</span>
+                      {d.roles?.length ? ` · ${d.roles.map(capital).join(", ")}` : ""}{d.keep ? " · keeps to itself" : ""}
+                    </span>
                   </li>
-                );
-              })}
-            </ul>
-          </CollapsibleContent>
-        </Collapsible>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-4 p-3">
+            <Part title="Now">
+              {data.running.map((run) => (
+                <div key={run.id} className="flex items-center gap-3 rounded-md border bg-background px-3 py-2">
+                  <Pulse />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <RunTask run={run} onOpen={onOpen} />
+                      <span className="truncate font-medium" title={run.title}>{run.title}</span>
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {capital(run.role)} with {clientLabel(data, run.client)} · started <Timestamp seconds={run.started_at} now={now} />
+                    </div>
+                  </div>
+                  <Button variant="outline" size="xs" onClick={() => void stop(run)} aria-label={`Stop the session on ${runSubject(run)}`}>
+                    <Square aria-hidden /> Stop
+                  </Button>
+                </div>
+              ))}
+              {/* What comes next shows beside running sessions too; only "nothing to take" is left out then. */}
+              {(data.running.length === 0 || roles.length === 0 || data.held || data.next.length > 0) && (
+                <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground"><NextLine data={data} roles={roles} onOpen={onOpen} /></p>
+              )}
+              {waiting.length > 0 && (
+                <ul className="grid gap-1 text-xs text-muted-foreground" aria-label="Tasks waiting to land">
+                  {waiting.map((s) => (
+                    <li key={s.id} className="flex flex-wrap items-center gap-x-2">
+                      <Button variant="link" size="sm" className="h-auto px-0 font-mono text-xs" onClick={() => onOpen(s.id)}>{s.id}</Button>
+                      <span className="min-w-0 truncate text-foreground">{s.title}</span>
+                      <span>{s.waits}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {setupShown.length > 0 && (
+                <ul className="grid gap-1 text-xs" aria-label="Projects this device sets up">
+                  {setupShown.map((s) => (
+                    <li key={s.project} className="flex flex-wrap items-center gap-x-2 text-muted-foreground">
+                      <span className="font-medium text-foreground">{s.project}</span>
+                      {s.state === "cloning" && <span>being cloned from {s.remote}</span>}
+                      {s.state === "ready" && <span>set up by Imprint{s.path ? ` at ${s.path}` : ""}</span>}
+                      {s.state === "failed" && (
+                        <span className="text-destructive">
+                          could not be set up: {s.reason}{s.next_at ? <> · tried again <Timestamp seconds={s.next_at} now={now} /></> : null}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Part>
+
+            {attention > 0 && (
+              <Part title="Needs a look" count={attention}>
+                {workIdle && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">
+                    Agents take nothing unasked in this workspace, so Work starts nothing.
+                  </p>
+                )}
+                {paused.length > 0 && (
+                  <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Work paused while reviewed Tasks wait to land">
+                    {paused.map((p) => (
+                      <li key={p.project}>
+                        {p.message}.{" "}
+                        <Link href="/agents/?needs=landing#needs-you" className="underline underline-offset-2">Waiting to land</Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {notes.length > 0 && (
+                  <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="Role client notes">
+                    {notes.map((note) => <li key={`${note.kind}:${note.role}:${note.task ?? ""}`}>{note.text}</li>)}
+                  </ul>
+                )}
+                {groups.length > 0 && (
+                  <ul className="grid gap-2" aria-label="Dispatcher symptoms">
+                    {groups.map((g) => (
+                      <li key={g.key} className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-x-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs">
+                        <span className="text-right text-sm font-semibold text-amber-700 tabular-nums dark:text-amber-300">
+                          {g.cause ? g.items.length : <AlertTriangle aria-hidden className="ml-auto size-3.5" />}
+                        </span>
+                        {g.cause ? (
+                          <div className="grid min-w-0 gap-1">
+                            <div>
+                              <span className="font-medium text-foreground">
+                                {g.kind === "not_landed" ? `Not landed: ${g.cause}` : capital(g.cause)}
+                              </span>
+                              {g.action && <span className="text-muted-foreground"> · {g.action}</span>}
+                            </div>
+                            <TaskChips items={g.items} onOpen={onOpen} />
+                          </div>
+                        ) : (
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+                            {g.items[0].task ? (
+                              <Button variant="link" size="sm" className="h-auto px-0 font-mono text-xs" onClick={() => onOpen(g.items[0].task!)}>{g.items[0].task}</Button>
+                            ) : (
+                              <span className="font-medium text-foreground">{g.items[0].title}</span>
+                            )}
+                            <span className="min-w-0">{g.items[0].facts || g.items[0].reason}</span>
+                            {g.items[0].since != null && <Timestamp seconds={g.items[0].since} now={now} className="text-muted-foreground" />}
+                          </div>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {notLanded > 0 && (
+                  <Link href="/agents/?needs=landing#needs-you" className="justify-self-start text-xs underline underline-offset-2">
+                    Waiting to land on Needs you
+                  </Link>
+                )}
+              </Part>
+            )}
+
+            {ended.length > 0 && (
+              <Collapsible>
+                <CollapsibleTrigger render={<Button variant="ghost" size="xs" className="-ml-2 text-muted-foreground" />}>
+                  <History aria-hidden /> Recent results ({ended.length})
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <ul className="mt-1 grid gap-1.5 text-xs" aria-label="Recent Dispatched sessions">
+                    {ended.map((run) => {
+                      const outcome = OUTCOMES[run.outcome ?? ""] ?? { label: run.outcome ?? "ended", tone: "" };
+                      return (
+                        <li key={run.id} className="flex flex-wrap items-center gap-x-2">
+                          <RunTask run={run} onOpen={onOpen} />
+                          <span className="min-w-0 flex-1 truncate" title={run.title}>{run.title}</span>
+                          <Badge variant="outline" className="font-normal">{run.role === "land" ? "land" : clientLabel(data, run.client)}</Badge>
+                          <span className={cn("font-medium", outcome.tone)} title={run.detail ?? undefined}>{outcome.label}</span>
+                          <Timestamp seconds={run.ended_at ?? run.started_at} now={now} className="text-muted-foreground" />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </CollapsibleContent>
+              </Collapsible>
+            )}
+          </div>
+        </div>
       )}
     </section>
   );

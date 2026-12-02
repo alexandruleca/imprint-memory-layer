@@ -9,6 +9,7 @@ threshold. They clear themselves when their cause ends.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import threading
 import time
@@ -66,7 +67,9 @@ def reset() -> None:
 
 def _row(*, kind: str, key: str, title: str, facts: str, since: float | None,
          workspace: str, task: str | None = None, project: str | None = None,
-         device: str | None = None, now: float | None = None) -> dict:
+         device: str | None = None, now: float | None = None, **detail: str | None) -> dict:
+    """One symptom. ``detail`` holds fields a kind adds, such as a not-landed Task's
+    ``cause`` and ``action``, by which the strip groups alike symptoms."""
     at = now if now is not None else time.time()
     age = max(0.0, at - since) if since else 0.0
     return {
@@ -74,6 +77,7 @@ def _row(*, kind: str, key: str, title: str, facts: str, since: float | None,
         'reason': facts,  # Needs you reads reason; strip and status prefer facts
         'since': since, 'age': age, 'workspace': workspace, 'project': project,
         'device': device or current().get('id'),
+        **detail,
     }
 
 
@@ -88,6 +92,9 @@ def _pass_overs(workspace: str, *, now: float) -> list[dict]:
         if now - since < threshold:
             continue
         task = entry['task']
+        # A refused mending must never become a pass_over symptom (mend:… is not a Task id).
+        if isinstance(task, str) and task.startswith('mend:'):
+            continue
         try:
             state = tasks.get(task, workspace=workspace)
             title = state['title']
@@ -108,14 +115,15 @@ def _failures(*, now: float, workspace: str) -> list[dict]:
     count = guards.failures_in_a_row()
     if count < threshold:
         return []
-    recent = [r for r in store.recent(100) if r.get('outcome') == 'failed' and r.get('ended_at')]
+    runs = [run for run in store.recent(100) if not guards.outside_failure_row(run)]
+    recent = [run for run in runs if run['outcome'] == 'failed']
     since = recent[0]['ended_at'] if recent else now
-    # The streak's oldest failure among the consecutive ones.
+    # The streak's oldest failure among the consecutive ones, read as failures_in_a_row
+    # reads them: a mending of this symptom must not change its facts (ADR 0311).
     streak = []
-    for run in store.recent(100):
-        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused'):
-            continue
-        if run['started_at'] < store.last_switched_on() or run['outcome'] != 'failed':
+    switched_on = store.last_switched_on()
+    for run in runs:
+        if run['started_at'] < switched_on or run['outcome'] != 'failed':
             break
         streak.append(run)
     if streak:
@@ -131,12 +139,12 @@ def _failures(*, now: float, workspace: str) -> list[dict]:
 
 
 def _switch_off(*, now: float, workspace: str) -> list[dict]:
-    """The failure limit switched this workspace's Dispatcher off, and no role is on again: only a
+    """The failure limit switched this workspace's Dispatcher off, and its flow roles are still off: only a
     switch-off the Dispatcher recorded counts, never the person's own off (ADR 0299)."""
     if not _setting('dispatch.mend.switch_off'):
         return []
     off = store.switch_off(workspace)
-    if not off or store.roles(workspace):
+    if not off or store.roles(workspace) - {'mend'}:
         return []
     device = current()
     last = f" The last was on {off['task']}." if off.get('task') else ''
@@ -163,13 +171,15 @@ def _not_landed(workspace: str, by_id: dict, *, now: float) -> list[dict]:
         if now - since < threshold:
             continue
         reason = landing.label(answer.get('reason'))
+        action = answer.get('action') or None
         facts = (f"Done but not landed for {hours:g}+ hours: {reason}."
-                 + (f" {answer.get('action')}" if answer.get('action') else ''))
+                 + (f" {action}" if action else ''))
         found.append(_row(kind=NOT_LANDED,
                           key=f'symptom:not_landed:{state["id"]}:{since:.3f}',
                           title=state['title'], facts=facts.strip(), since=since,
                           workspace=workspace, task=state['id'],
-                          project=state.get('project'), now=now))
+                          project=state.get('project'), now=now,
+                          cause=reason, action=action))
     return found
 
 
@@ -296,6 +306,8 @@ def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
         return []
     from . import git
     found, seen = [], set()
+    land = {(state['repo'], state['base']) for state in store.base_ci_rows(workspace)
+            if state.get('failure') or state['verdict'] != 'unavailable'}
     for project in folders.open_projects(workspace):
         if not project.get('ok'):
             continue
@@ -309,7 +321,7 @@ def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
         except git.GitError:
             continue
         repo = prs.github_repo(url)
-        if not repo or (repo, base) in seen:
+        if not repo or (repo.lower(), base) in land or (repo, base) in seen:
             continue
         seen.add((repo, base))
         run = _ci_answer(repo, base)
@@ -320,10 +332,29 @@ def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
 
 
 def _ci_failed(workspace: str, *, now: float, ci: str = ASK) -> list[dict]:
-    if not _setting('dispatch.mend.ci_failed'):
-        return []
     found = []
+    managed = {(state['repo'], state['base']): state for state in store.base_ci_rows(workspace)}
+    for (repo, base), state in managed.items():
+        failure = state.get('failure')
+        if not failure:
+            continue
+        since = failure['since']
+        merges = ', '.join(f"{merge['task']} ({merge['head'][:12]})" for merge in state['merges'])
+        facts = f"Land is held by failed CI at {failure['head']}. "
+        facts += f"Land updates since the last known green result: {merges or 'none recorded'}."
+        row = _row(kind=CI_FAILED, key=f'symptom:land_ci:{repo}:{base}:{since:.6f}',
+                   title=f'{repo}@{base}', facts=facts, since=since, workspace=workspace,
+                   project=state['project'], now=now)
+        url = failure['url']
+        if re.fullmatch(r'https://github\.com/[^/]+/[^/]+/actions/runs/[0-9]+(?:/attempts/[0-9]+)?', url):
+            row['links'] = [{'label': 'Failed CI run', 'url': url}]
+        found.append(row)
+    if not _setting('dispatch.mend.ci_failed'):
+        return found
     for project, repo, base, run in _ci_runs(workspace, ci=ci):
+        state = managed.get((repo.lower(), base))
+        if state and (state.get('failure') or state['verdict'] != 'unavailable'):
+            continue  # Land's exact-head verdict owns this destination's CI symptom.
         if (run.get('conclusion') or '').lower() != 'failure':
             continue
         updated = run.get('updatedAt')
@@ -371,20 +402,31 @@ def compute(workspace: str | None = None, *, now: float | None = None, ci: str =
 def needs_you_rows(workspace: str, *, now: float | None = None) -> list[dict]:
     """Needs-you rows for the Symptoms group (kind ``symptom``). Needs you answers
     in about a second, so its CI symptom is what the strip or status last found."""
+    from . import mending
+
     rows = []
     for item in compute(workspace, now=now, ci=CACHED):
+        diagnoses = mending.failed_diagnoses(item)
+        reason = item['facts']
+        row_id = item['id']
+        if len(diagnoses) >= 2:
+            row_id = f'mend-failed:{item.get("task") or item["device"]}:{mending.board_key(item)}'
+            reason += '\n\nTwo mendings failed. ' + ' '.join(
+                f'Attempt {number}: {diagnosis}' for number, diagnosis in enumerate(diagnoses[:2], 1))
+
         rows.append({
             'kind': 'symptom',
-            'id': item['id'],
+            'id': row_id,
             'task': item.get('task'),
             'title': item['title'],
-            'reason': item['facts'],
+            'reason': reason,
             'since': item.get('since'),
             'workspace': workspace,
             'project': item.get('project'),
             'symptom': item['kind'],
-            'facts': item['facts'],
+            'facts': reason,
             'age': item.get('age'),
             'device': item.get('device'),
+            **({'links': item['links']} if item.get('links') else {}),
         })
     return rows

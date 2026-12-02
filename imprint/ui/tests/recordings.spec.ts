@@ -75,7 +75,9 @@ test('a meeting is recorded only with consent, keeps recording across pages, and
   await page.getByRole('textbox', { name: 'Recording title' }).fill('Planning');
   await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue('meetings');
   await expect(start).toBeDisabled();
-  await page.getByRole('checkbox', { name: 'Everyone knows it is being recorded' }).click();
+  const consent = page.getByRole('checkbox', { name: 'Everyone on this call knows it is being recorded. Recording people without their consent is illegal in many places.', exact: true });
+  await expect(consent).toHaveAccessibleName('Everyone on this call knows it is being recorded. Recording people without their consent is illegal in many places.');
+  await consent.click();
   await start.click();
   await expect.poll(() => state.starts).toEqual([{ title: 'Planning', project: 'meetings', others: true, consent: true }]);
   const indicator = page.getByRole('status', { name: 'Recording' });
@@ -95,7 +97,7 @@ test('a meeting is recorded only with consent, keeps recording across pages, and
 test('without the computer\'s audio only the microphone is recorded, and says so', async ({ page }) => {
   const state = await mockRecordings(page, { computerAudio: false });
   await page.goto('/recordings/');
-  await page.getByRole('checkbox', { name: 'Everyone knows it is being recorded' }).click();
+  await page.getByRole('checkbox', { name: 'Everyone on this call knows it is being recorded. Recording people without their consent is illegal in many places.', exact: true }).click();
   await page.getByRole('button', { name: 'Start recording' }).click();
   await expect(page.getByText('Only your microphone is being recorded.')).toBeVisible();
   expect(state.starts).toEqual([expect.objectContaining({ others: false })]);
@@ -114,7 +116,7 @@ test('a Chrome meeting handoff prefills the title and workspace but still requir
   await expect(start).toBeDisabled();
   expect(state.starts).toEqual([]);
   await title.fill('Weekly planning with notes');
-  await page.getByRole('checkbox', { name: 'Everyone knows it is being recorded' }).click();
+  await page.getByRole('checkbox', { name: 'Everyone on this call knows it is being recorded. Recording people without their consent is illegal in many places.', exact: true }).click();
   await start.click();
   await expect.poll(() => state.starts).toEqual([
     { title: 'Weekly planning with notes', project: 'Meetings', workspace: 'research', others: true, consent: true },
@@ -126,13 +128,15 @@ test('a Chrome meeting handoff prefills the title and workspace but still requir
 test('the desktop app on macOS says how to allow the computer\'s audio instead of recording silence', async ({ page }) => {
   const state = await mockRecordings(page, { computerAudio: 'ended', desktop: 'darwin' });
   await page.goto('/recordings/');
-  await page.getByRole('checkbox', { name: 'Everyone knows it is being recorded' }).click();
+  await page.getByRole('checkbox', { name: 'Everyone on this call knows it is being recorded. Recording people without their consent is illegal in many places.', exact: true }).click();
   await page.getByRole('button', { name: 'Start recording' }).click();
   await expect(page.getByRole('alert').filter({ hasText: 'macOS did not let Imprint' })).toContainText('Screen & System Audio Recording');
   await expect(page.getByRole('button', { name: 'Start recording' })).toBeEnabled();
   expect(state.starts).toEqual([]);
   // Without the computer's audio, the microphone alone records.
-  await page.getByRole('switch', { name: "Include the computer's audio" }).click();
+  const others = page.getByRole('switch', { name: 'Include what this computer plays (the other people on the call)', exact: true });
+  await expect(others).toHaveAccessibleName('Include what this computer plays (the other people on the call)');
+  await others.click();
   await page.getByRole('button', { name: 'Start recording' }).click();
   await expect(page.getByText('Only your microphone is being recorded.')).toBeVisible();
   expect(state.starts).toEqual([expect.objectContaining({ others: false })]);

@@ -423,10 +423,25 @@ def _record_texts(path: str, commit: str) -> dict[str, str]:
     return texts
 
 
+# Identity for the one-file commits ``_merge_file`` writes and leaves for git's gc.
+_SCRATCH_IDENTITY = ('-c', 'user.name=Imprint', '-c', 'user.email=imprint@localhost')
+
+
 def _merge_file(path: str, ours: str, base: str, theirs: str) -> str:
-    """Git's three-way line merge of three texts, conflicts in diff3 style."""
-    blobs = [_write_blob(path, text) for text in (ours, base, theirs)]
-    return _git(path, 'merge-file', '-p', '--diff3', '--object-id', *blobs, ok=range(0, 128))[1].decode('utf-8')
+    """Git's three-way line merge of three texts, conflicts in diff3 style:
+    ``merge-tree`` on three one-file commits, the same line merge as
+    ``git merge-file``. ``merge-file --object-id`` aborts in a linked
+    worktree (git 2.53: "cannot reinitialize an already-initialized object
+    directory"), where Land merges, and plain files would have to be written
+    where a WSL distribution's git can read them (T-03cb9)."""
+    commits = []
+    for text in (ours, base, theirs):
+        tree = _run(path, 'mktree', data=f'100644 blob {_write_blob(path, text)}\tfile\n'.encode()).strip()
+        commits.append(_run(path, *_SCRATCH_IDENTITY, 'commit-tree', tree, '-m', 'merge-file').strip())
+    code, out = _git(path, '-c', 'merge.conflictStyle=diff3', 'merge-tree', '--write-tree',
+                     f'--merge-base={commits[1]}', commits[0], commits[2], ok=(0, 1))
+    tree = out.decode('utf-8').split('\n', 1)[0].strip()
+    return _run(path, 'cat-file', 'blob', f'{tree}:file')
 
 
 def _edit_tree(path: str, tree: str | None, edits: dict[str, tuple[str, str] | None]) -> str | None:

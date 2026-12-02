@@ -10,12 +10,16 @@ older than a day escalate onto the orb and tray count.
 from __future__ import annotations
 
 import json
+import os
+import posixpath
 import re
 import threading
 import time
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 from . import config, tasks
+from .wsl_paths import linux_to_windows
 from .dispatch import deploy, folders, guards, git, pr_landing, store
 from .tasks import actors
 from .tasks.store import _reading, _writing
@@ -47,15 +51,26 @@ REASON_LABELS = {
 }
 
 ACTIONS = {
-    WAITING_DEPLOY: 'Deploy will merge it when it next runs.',
+    WAITING_DEPLOY: 'Land will merge it when it next runs.',
     WAITING_MERGE: 'Merge it yourself into its base.',
     CONFLICTS: 'Merge the base into the Task branch, resolve the conflicts, and move it to Review again.',
     STACKED: 'Rebase the Task branch onto its base so it carries only this Task\'s commits.',
-    NOT_PUSHED: 'Push the Task branch so others and Deploy can see it.',
-    BASE_CI_RED: 'Wait for the base\'s CI to go green, then Deploy can merge.',
+    NOT_PUSHED: 'Push the Task branch so others and Land can see it.',
+    BASE_CI_RED: 'Wait for the base\'s CI to go green, then Land can merge.',
     NO_FOLDER: 'Open the project on a device that has its folder, or give the base an upstream.',
     UNKNOWN: 'Another device that has this project\'s folder will say whether it has landed.',
 }
+
+# What an answer this device cannot give says instead (ADR 0306).
+WORK_NOT_HERE = ("This device's copy of the repository does not have the Task's commits; "
+                 'a device that has them says whether they landed.')
+STALE_COPY = "This device last fetched {base} over a day ago; it says whether the Task landed once it fetches again."
+# A device answers "not landed" only from a copy of the base fetched this recently, and
+# shows another device's "not landed" only when that device's copy was (ADR 0306).
+FRESH_FOR = 24 * 3600
+# The background refresh fetches a project's base when this device's copy is older.
+FETCH_AFTER = 3600
+_fetch_tried: dict[tuple[str, str, str], float] = {}  # (folder, remote, base) -> when last fetched
 
 SETTING = 'landing:'
 _LINK = re.compile(r'https?://[^\s)>\]]+')
@@ -69,6 +84,19 @@ _refreshing: set[str] = set()  # workspaces a background refresh is computing
 # WSL each git call takes about a quarter of a second, and one Task takes about
 # a dozen; whatever a read leaves goes on in the background.
 READ_BUDGET = 1.0
+# Set by a read that shows landing but must not wait on git for it (the Dispatcher's status,
+# T-r2w21): it serves the answers it has and leaves the rest to the background refresh.
+_cached_only: ContextVar[bool] = ContextVar('landing_cached_only', default=False)
+
+
+@contextmanager
+def cached_only():
+    """Within this block, landing asks git nothing on the reading thread."""
+    token = _cached_only.set(True)
+    try:
+        yield
+    finally:
+        _cached_only.reset(token)
 
 
 def reset() -> None:
@@ -76,6 +104,8 @@ def reset() -> None:
     with _lock:
         _cache.clear()
     _conflicting.clear()
+    _fetch_tried.clear()
+    _made.clear()
     guards._ancestry.clear()  # noqa: SLF001
 
 
@@ -134,7 +164,7 @@ def _read_setting(task_id: str, workspace: str) -> dict | None:
         return None
     if not isinstance(value, dict):
         return None
-    return _answer(
+    return {**_answer(
         landed=bool(value.get('landed')),
         reason=value.get('reason'),
         action=value.get('action'),
@@ -143,7 +173,24 @@ def _read_setting(task_id: str, workspace: str) -> dict | None:
         device=value.get('device'),
         computed_at=float(row['updated_at']),
         unknown=bool(value.get('unknown')),
-    )
+    ), 'inputs': value.get('inputs'), 'fetched': value.get('fetched')}
+
+
+def _trusted(row: dict | None, state: dict) -> bool:
+    """Whether a synced answer may stand for a device that cannot answer
+    itself (ADR 0306): one about the Task's current work, landed, or not
+    landed by a device whose copy of the base was fetched within
+    ``FRESH_FOR`` of answering; never "unknown here", and never an answer
+    that does not say when its device fetched (a release before ADR 0306,
+    or a clone never fetched)."""
+    if not row or row.get('unknown'):
+        return False
+    if row.get('inputs') is not None and row['inputs'] != _inputs(state):
+        return False
+    if row.get('landed'):
+        return True
+    fetched = row.get('fetched')
+    return isinstance(fetched, (int, float)) and float(row.get('computed_at') or 0) - fetched < FRESH_FOR
 
 
 def _write_setting(task_id: str, answer: dict, workspace: str, *, inputs: str | None = None) -> None:
@@ -166,6 +213,9 @@ def _write_setting(task_id: str, answer: dict, workspace: str, *, inputs: str | 
         payload['target'] = answer['target']
     if answer.get('as_guard'):
         payload['as_guard'] = True
+    for key in ('fetched', 'tip'):
+        if answer.get(key):
+            payload[key] = answer[key]
     value = json.dumps(payload, separators=(',', ':'))
     at = float(answer.get('computed_at') or time.time())
     with _writing(workspace) as conn:
@@ -334,7 +384,70 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     where: dict = {}
     answer = _landing_of(state, workspace, memo, where)
     return {**answer, 'into_project': bool(where.get('into_project')), 'target': where.get('target'),
-            'as_guard': bool(where.get('as_guard'))}
+            'as_guard': bool(where.get('as_guard')), 'fetched': where.get('fetched'), 'tip': where.get('tip')}
+
+
+_made: dict[tuple[str, str], str | None] = {}  # a Task's made-from commit never changes
+
+
+def _made_from(task_id: str, workspace: str) -> str | None:
+    key = (workspace, task_id)
+    if key not in _made:
+        if len(_made) >= 5000:
+            _made.clear()
+        _made[key] = guards.made_from(task_id, workspace)
+    return _made[key]
+
+
+def _fetch_head_place(folder: dict, git_dir: str) -> str:
+    if folder.get('distro'):
+        return linux_to_windows(posixpath.join(git_dir, 'FETCH_HEAD'), folder['distro'])
+    return os.path.join(git_dir, 'FETCH_HEAD')
+
+
+def _remote_ref_log_place(folder: dict, git_dir: str, remote: str, into: str) -> str:
+    name = f'logs/refs/remotes/{remote}/{into}'
+    if folder.get('distro'):
+        return linux_to_windows(posixpath.join(git_dir, name), folder['distro'])
+    return os.path.join(git_dir, *name.split('/'))
+
+
+def _fetch_head_names(folder: dict, git_dir: str, into: str) -> bool:
+    """Whether ``FETCH_HEAD`` records a fetch of branch ``into`` (ADR 0319)."""
+    try:
+        with open(_fetch_head_place(folder, git_dir), encoding='utf-8', errors='replace') as handle:
+            needle = f"branch '{into}' of "
+            return any(needle in line for line in handle)
+    except OSError:
+        return False
+
+
+def _fetched_at(folder: dict, remote: str, into: str, memo: dict) -> float | None:
+    """When this device's copy of ``<remote>/<into>`` last came from the
+    remote: the newer of that ref's log (a clone, a fetch that moved it, a
+    push) and ``FETCH_HEAD`` when that file names this branch (including a
+    no-op fetch of it); None when neither is there. A fetch of another
+    branch that only rewrites ``FETCH_HEAD`` does not count (ADRs 0306, 0319).
+    Read from the files, once per read."""
+    def find() -> float | None:
+        git_dir = folder.get('git_dir')
+        if not git_dir:
+            code, out, _ = git.result(folder['path'], 'rev-parse', '--path-format=absolute', '--git-common-dir')
+            git_dir = out if code == 0 and out else None
+        if not git_dir:
+            return None
+        found = []
+        try:
+            found.append(os.stat(_remote_ref_log_place(folder, git_dir, remote, into)).st_mtime)
+        except (OSError, ValueError):
+            pass
+        try:
+            if _fetch_head_names(folder, git_dir, into):
+                found.append(os.stat(_fetch_head_place(folder, git_dir)).st_mtime)
+        except (OSError, ValueError):
+            pass
+        return max(found) if found else None
+    return guards._once(memo, ('fetched', folder['path'], remote, into), find)  # noqa: SLF001
 
 
 # Set while a read computes answers within its budget (ADR 0302).
@@ -385,6 +498,9 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         memo.setdefault('handoffs', {})[state['id']] = handoff
     branch = handoff.get('branch') or last.get('branch')
     commit = handoff.get('commit') or last.get('commit')
+    if not commit and not state.get('landing_commit') and (not branch or branch in guards.MAINLINES):
+        # No work of its own: nothing to land, wherever its project lives (ADR 0306).
+        return _answer(landed=True, since=since)
     project = state.get('project') or ''
     # Same key as guards.unlanded_blockers so a Needs-you read that also
     # checks Blockers resolves each project folder once (ADR 0288 / T-9chy8).
@@ -392,11 +508,8 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
                           lambda: folders.resolve(project, workspace))
     if not folder.get('ok'):
         peer = _read_setting(state['id'], workspace)
-        here = actors._device() or tasks.device_name()  # noqa: SLF001
-        if peer and peer.get('device') and peer.get('device') != here and not peer.get('unknown'):
+        if _trusted(peer, state):
             return {**peer, 'label': shown(peer)}
-        if peer and not peer.get('unknown'):
-            return peer
         return _answer(landed=False, reason=UNKNOWN, since=since, unknown=True)
 
     path = folder['path']
@@ -416,6 +529,8 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         except (ValueError, git.GitError):
             into = base
     where['target'] = _target(path, into)
+    if not commit and not state.get('landing_commit') and branch == into:
+        return _answer(landed=True, since=since)  # work on the base itself, named by no commit: nothing to land
     remote = guards._once(memo, ('remote', path, into), lambda: guards.remote_of(folder, into))  # noqa: SLF001
     where['as_guard'] = _as_guard(listing, into, remote)
     if not remote and not guards.is_task_branch(into):
@@ -428,6 +543,7 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         target = f'refs/remotes/{remote}/{into}' if remote else f'refs/heads/{into}'
         tip = git.tip_of(path, target) or git.tip_of(path, f'refs/heads/{into}') or into
         memo['tips'][tip_key] = tip
+    where['tip'] = tip if guards.is_oid(tip) else None
 
     # A Blocker the read also checks: its check asks git about the commit, at the
     # base commits it compares with. Landing asks at one of them or not at all,
@@ -437,14 +553,10 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         raise guards.Deferred(f'{state["id"]}: its Blocker check asks about {commit[:12]} at another base commit')
     # Whether the work commit is in the base also says whether it is here: one
     # git call names it, shared with the Blocker check of the same read (ADR 0303).
-    work = guards.work_commit(path, commit, branch, remote=remote, fetch=False,
+    # A base branch's own tip is never taken for the work: it moves under a read.
+    own_branch = None if branch in guards.MAINLINES or branch == into else branch
+    work = guards.work_commit(path, commit, own_branch, remote=remote, fetch=False,
                               tip=tip if guards.is_oid(tip) else None, memo=memo)
-    if not work and not state.get('landing_commit'):
-        # Missing tip: treat as not pushed when a branch was named, else no folder/remote.
-        if branch or commit:
-            return _answer(landed=False, reason=NOT_PUSHED, since=since,
-                           action=ACTIONS[NOT_PUSHED])
-        return _answer(landed=False, reason=NO_FOLDER, since=since)
 
     url = ''
     if remote:
@@ -454,7 +566,7 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     once = blocked is not None and work == commit
     if guards.recorded_landing(path, state, commit, tip) or (
             work and guards.landing(path, state, work, tip, branch=branch, remote_url=url or None,
-                                    once=once) is not None):
+                                    once=once, made=_made_from(state['id'], workspace)) is not None):
         return _answer(landed=True, since=since)
 
     note = _refusal_note(state)
@@ -462,8 +574,20 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         # Its pull request's own branch settles what the checks below ask of the Task branch (ADR 0290).
         return _pull_request_answer(note, since)
 
+    if not work:
+        # Its commits are not in this copy: whether they were pushed or squashed away, a
+        # device that has them says (ADR 0306).
+        return _answer(landed=False, reason=UNKNOWN, since=since, unknown=True, action=WORK_NOT_HERE)
+    if remote:
+        fetched = _fetched_at(folder, remote, into, memo)
+        where['fetched'] = fetched
+        if fetched is None or time.time() - fetched >= FRESH_FOR:
+            # Not landed in a copy of the base this old says nothing about the base now (ADR 0306).
+            return _answer(landed=False, reason=UNKNOWN, since=since, unknown=True,
+                           action=STALE_COPY.format(base=f'{remote}/{into}'))
+
     # Not landed: exactly one reason, most blocking first.
-    if not work or _not_pushed(path, work, branch, last, once=once):
+    if _not_pushed(path, work, branch, last, once=once):
         return _answer(landed=False, reason=NOT_PUSHED, since=since)
 
     stacked_on = _stacked(state, workspace, last)
@@ -513,20 +637,44 @@ def _inputs(state: dict) -> str:
 def _stored(workspace: str) -> dict[str, dict]:
     """This device's persisted answers by Task id, each with the inputs it was
     computed from, in one read of the Board's settings."""
+    return _rows(workspace)[0]
+
+
+def _rows(workspace: str) -> tuple[dict[str, dict], dict[str, dict]]:
+    """The persisted answers by Task id, in one read of the Board's
+    settings: this device's, and those another device wrote last."""
     here = actors._device() or tasks.device_name()  # noqa: SLF001
-    found: dict[str, dict] = {}
+    mine: dict[str, dict] = {}
+    others: dict[str, dict] = {}
     with _reading(workspace) as conn:
         if conn is None:
-            return found
+            return mine, others
         rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (f'{SETTING}%',)).fetchall()
     for row in rows:
         try:
             value = json.loads(row['value'])
         except (TypeError, ValueError):
             continue
-        if isinstance(value, dict) and value.get('device') == here:
-            found[row['key'][len(SETTING):]] = value
-    return found
+        if isinstance(value, dict):
+            (mine if value.get('device') == here else others)[row['key'][len(SETTING):]] = value
+    return mine, others
+
+
+def _may_write(kept: dict | None, peer: dict | None, answer: dict, inputs: str) -> bool:
+    """Whether this device's ``answer`` replaces the synced one: its own
+    earlier answer (``kept``), another device's (``peer``) or none (ADR
+    0306). "Unknown here" replaces none: a folder git could not read for a
+    moment must not wipe what this device or another last knew. Another
+    device's answer about the same work stands when it found the work
+    landed, or when its copy of the base was fetched later than this one's,
+    so two devices never take turns rewriting one answer."""
+    if answer.get('unknown'):
+        return False
+    if peer is None or peer.get('unknown') or peer.get('inputs') != inputs:
+        return True
+    if peer.get('landed'):
+        return False
+    return bool(answer.get('landed')) or (answer.get('fetched') or 0) > (peer.get('fetched') or 0)
 
 
 def _target(path: str, into: str) -> str:
@@ -639,11 +787,11 @@ def refresh(workspace: str | None = None, *, force: bool = False,
     """
     active = workspace or config.get_active_workspace()
     return _refresh(active, memo=memo, fresh_ok=not force, reuse=not force,
-                    budget=None if force else READ_BUDGET)
+                    budget=None if force else (0.0 if _cached_only.get() else READ_BUDGET))
 
 
 def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
-             budget: float | None) -> dict[str, dict]:
+             budget: float | None, fetch: bool = False) -> dict[str, dict]:
     started = time.time()
     done = [s for s in tasks.listing(status='done', workspace=active) if s.get('kind') != 'feature']
     done_ids = {s['id'] for s in done}
@@ -659,8 +807,10 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
     previous = dict(held['by_id']) if held else {}
     before = dict(held.get('inputs') or {}) if held else {}
     old_only = held is not None and held.get('deploy_on') == deploy_on  # held answers are current but for time
-    stored = _stored(active)
+    stored, peers = _rows(active)
     shared = {} if memo is None else memo
+    if fetch:
+        _fetch_stale(active, done, shared)
     deadline = None if budget is None else time.monotonic() + budget
     by_id: dict[str, dict] = {}
     inputs: dict[str, str | None] = {}
@@ -704,7 +854,7 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
             later.append(task_id)
             continue
         by_id[task_id], inputs[task_id] = answer, key
-        if _changed(kept, answer, key):
+        if _changed(kept, answer, key) and _may_write(kept, peers.get(task_id), answer, key):
             try:
                 _write_setting(task_id, answer, active, inputs=key)
             except Exception:
@@ -721,6 +871,38 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
     if later:
         _refresh_later(active)
     return by_id
+
+
+def _fetch_stale(active: str, done: list[dict], memo: dict) -> None:
+    """Fetch the base of each project with Done Tasks whose copy here is
+    older than ``FETCH_AFTER``, at most that often each, so this device's
+    answers rest on a fresh copy and a clone nothing else fetches still
+    answers (ADR 0306). Only the background refresh fetches; a failure is
+    said once a try and the answers that need a fresh copy stay unknown."""
+    for project in sorted({state.get('project') or '' for state in done}):
+        try:
+            folder = guards._once(memo, ('folder', project, active),  # noqa: SLF001
+                                  lambda: folders.resolve(project, active))
+            if not folder.get('ok'):
+                continue
+            path = folder['path']
+            into = guards.project_base(folder, active, network=False, listing=guards._listing(memo, path))  # noqa: SLF001
+            remote = guards._once(memo, ('remote', path, into), lambda: guards.remote_of(folder, into))  # noqa: SLF001
+        except (ValueError, git.GitError):
+            continue
+        key = (path, remote or '', into)
+        now = time.time()
+        if not remote or now - _fetch_tried.get(key, 0.0) < FETCH_AFTER:
+            continue
+        fetched = _fetched_at(folder, remote, into, {})
+        if fetched is not None and now - fetched < FETCH_AFTER:
+            continue
+        _fetch_tried[key] = now
+        try:
+            git.fetch_branch(path, remote, into)
+        except git.GitError as error:
+            print(f'[imprint] landing could not fetch {remote}/{into} in {path}: {error}', flush=True)
+        memo.pop(('branches', path), None)  # the read's listing of its branches is older than the fetch
 
 
 def _changed(kept: dict | None, answer: dict, inputs: str) -> bool:
@@ -745,7 +927,7 @@ def _refresh_later(active: str) -> None:
 
     def run() -> None:
         try:
-            _refresh(active, memo=None, fresh_ok=False, reuse=True, budget=None)
+            _refresh(active, memo=None, fresh_ok=False, reuse=True, budget=None, fetch=True)
         except Exception as error:  # noqa: BLE001 - reads keep the answers they have
             print(f'[imprint] landing could not refresh {active}: {error}', flush=True)
         finally:
@@ -797,7 +979,7 @@ def of(state: dict, workspace: str | None = None, *, refresh_cache: bool = False
         return _served(found)
     # Done after the last refresh, or a peer-only answer.
     peer = _read_setting(state['id'], active)
-    if peer:
+    if _trusted(peer, state):
         return _served(peer)
     return _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
 
@@ -813,7 +995,9 @@ def attach(states: list[dict], workspace: str | None = None) -> list[dict]:
     by_id = refresh(active)
     for state in states:
         if state.get('status') == 'done' and state.get('kind') != 'feature':
-            answer = by_id.get(state['id']) or _read_setting(state['id'], active)
+            answer = by_id.get(state['id'])
+            if answer is None and _trusted(peer := _read_setting(state['id'], active), state):
+                answer = peer
             if answer:
                 answer = _served(answer)
                 state['landing'] = {

@@ -2,11 +2,12 @@
 hands back Tasks the review-round limit stopped unless they need the person
 (ADR 0271)."""
 
+import json
 import os
 import time
 from unittest.mock import patch
 
-from imprint import needs_you, tasks
+from imprint import landing, needs_you, tasks
 from imprint.dispatch import deploy, dispatched, guards, loop, prs, status, store
 from imprint.tasks.actors import SYSTEM
 
@@ -20,7 +21,7 @@ PR = {'number': 7, 'url': 'https://github.com/alex/shop/pull/7', 'state': 'OPEN'
 
 class RoleTests(LoopCase):
     def test_land_is_a_fourth_role_off_by_default(self):
-        self.assertEqual(store.ROLES, ('refine', 'work', 'review', 'land'))
+        self.assertEqual(store.ROLES, ('refine', 'work', 'review', 'land', 'mend'))
         self.assertEqual(store.roles('default'), set())
         status.set_roles('default', {'land', 'review'}, legacy={'shepherd'})
         self.assertEqual(store.roles('default'), {'land', 'review'})
@@ -108,6 +109,54 @@ class MergeTests(DeployCase):
         self.assertEqual(tasks.get(self.task)['status'], 'done')
         self.assertEqual(_out('--git-dir', str(self.bare), 'merge-base', '--is-ancestor', work['commit'], 'dev'), '')
 
+    def assert_block_holds_approved_pr(self, work, via):
+        approved = {**PR, 'headRefName': work['branch'], 'headRefOid': work['commit']}
+        with patch.object(prs, 'pull_request', return_value=approved) as asked:
+            [candidate] = deploy.candidates('default', pull_requests=True)
+            for reason, kwargs in (
+                ('Hold the release', {}),
+                ('Is the release ready?', {'options': ['Yes', 'No'], 'recommendation': 'Yes', 'category': 'decision'}),
+            ):
+                with self.subTest(reason=reason):
+                    tasks.block(self.task, reason, actor=tasks.USER, **kwargs)
+                    events = tasks.history(self.task)
+                    asked.reset_mock()
+                    self.assertEqual(deploy.candidates('default', pull_requests=True), [])
+                    [waiting] = deploy.lined_up('default', pull_requests=True)[1]
+                    self.assertEqual((waiting['id'], waiting['via'], waiting['waits']),
+                                     (self.task, via, f'blocked: {reason}'))
+                    self.assertIsNone(self.dispatcher.land())
+                    self.assertIsNone(deploy.deploy(candidate, 'default', pr_only=True))
+                    asked.assert_not_called()
+                    self.assertFalse(self.in_remote_dev(work['commit']))
+                    self.assertEqual(tasks.history(self.task), events)
+                    self.assertFalse(any(run['role'] == 'land' for run in store.runs_of(self.task)))
+                    tasks.unblock(self.task, actor=tasks.USER)
+            self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+
+    def test_plain_blocks_and_questions_hold_an_approved_pr_for_a_done_task(self):
+        self.assert_block_holds_approved_pr(self.passed(), 'review')
+
+    def test_plain_blocks_and_questions_hold_an_approved_pr_for_a_review_task(self):
+        self.assert_block_holds_approved_pr(self.worked(), 'pr')
+
+    def test_a_question_opened_while_refreshing_approval_holds_the_merge(self):
+        work = self.worked()
+        approved = {**PR, 'headRefName': work['branch'], 'headRefOid': work['commit']}
+
+        def approval(url, head, *, refresh=False):
+            if refresh:
+                tasks.block(self.task, 'Is the release ready?', options=['Yes', 'No'],
+                            recommendation='Yes', category='decision', actor=tasks.USER)
+            return approved
+
+        with patch.object(prs, 'pull_request', side_effect=approval):
+            self.assertIsNone(self.dispatcher.land())
+        self.assertTrue(tasks.get(self.task)['blocked'])
+        self.assertEqual(tasks.get(self.task)['status'], 'review')
+        self.assertFalse(self.in_remote_dev(work['commit']))
+        self.assertFalse(any(run['role'] == 'land' for run in store.runs_of(self.task)))
+
     def test_an_unapproved_or_draft_pull_request_is_not_merged(self):
         self.worked()
         for pr in ({**PR, 'reviewDecision': 'REVIEW_REQUIRED'}, {**PR, 'isDraft': True}, None):
@@ -150,10 +199,14 @@ class PassedNoteTests(DeployCase):
         status.set_roles('default', {'review'})
         self.passed()
         with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
-            # Done, not landed: Waiting to land (ADR 0288). No Deploy → waiting for your merge.
+            # Done, not landed: Waiting to land (ADR 0288). No Deploy → waiting for your merge. The answers
+            # are computed first, as the background refresh does: a read's one-second git budget can run
+            # out on a slow runner, and an answer it could not settle lists nothing (ADR 0302, T-99bj7).
+            landing.refresh('default', force=True)
             [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
             self.assertIn('waiting for your merge', row['reason'])
             status.set_roles('default', {'review', 'land'})  # Deploy will take it: reason becomes waiting for Land
+            landing.refresh('default', force=True)
             [waiting] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
             self.assertIn('waiting for Land', waiting['reason'])
 
@@ -264,3 +317,35 @@ class HandBackTests(LoopCase):
         self.assertEqual(dispatched.shepherd_verdict('Read it.\n\nSHEPHERD: hand back — fixed'), ('hand back', 'fixed'))
         self.assertEqual(dispatched.shepherd_verdict('**SHEPHERD: Needs you: pick one**'), ('needs you', 'pick one**'))
         self.assertIsNone(dispatched.shepherd_verdict('I think it is fine.'))
+        # Cursor's result joins assistant texts with no separator, so the verdict
+        # line can stick to earlier narration and no longer match ^SHEPHERD:.
+        self.assertIsNone(dispatched.shepherd_verdict(
+            'I read the history.SHEPHERD: hand back — the fixes landed'))
+
+    def test_a_cursor_shepherds_verdict_is_read_from_its_final_message_not_the_joined_result(self):
+        """Cursor stream-json: narration, then a final assistant whose last (only)
+        line is SHEPHERD:, then a result that joins them with no separator.
+        _shepherd_ended must use the final assistant message (client=cursor)."""
+        self.stopped_by_rounds()
+        narration = 'I read the history.'
+        final = 'SHEPHERD: hand back — the fixes landed'
+        glued = narration + final  # no separator: hides ^SHEPHERD: in the result
+        path = store.log_path('cursor-shepherd-verdict')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('\n'.join(json.dumps(event) for event in [
+            {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': narration}]}},
+            {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': final}]}},
+            {'type': 'result', 'subtype': 'success', 'result': glued},
+        ]), encoding='utf-8')
+        # The joined result hides the verdict; the final assistant message does not.
+        self.assertIsNone(dispatched.shepherd_verdict(dispatched.log_tail(path)))
+        self.assertEqual(
+            dispatched.shepherd_verdict(dispatched.log_tail(path, client='cursor')),
+            ('hand back', 'the fixes landed'))
+        run = {'id': 'cursor-shepherd-verdict', 'task': self.task, 'workspace': 'default',
+               'client': 'cursor', 'role': 'review', 'handback': True}
+        outcome, detail = dispatched._shepherd_ended(run, tasks.get(self.task), 'Cursor CLI')
+        self.assertEqual((outcome, detail), ('handed-back', 'handed the Task back to agents'))
+        state = tasks.get(self.task)
+        self.assertEqual((state['status'], state['assignees'], state['holder']),
+                         ('ready', [], None))
