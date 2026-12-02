@@ -89,7 +89,29 @@ jobs:
       - run: node --test ui-electron/*.test.js
       - run: node --test extensions/chrome/tests/*.test.js
       - run: go vet ./...
-      - run: go test ./...
+      # Non-ARM keeps the plain step. On emulated arm64 (qemu-user on bedrock)
+      # go test once printed nothing until the job's 150-minute timeout
+      # (T-4rcdd). A passing run there takes 1-2 minutes. The 20-minute cap is
+      # above go test's own 10-minute -timeout plus the minute cmd/go waits
+      # before it kills a hung test binary, so that binary is still reported
+      # with its stacks. A stuck go command is not: it traps QUIT and
+      # Interrupt, but SIGABRT makes it dump its goroutines. Without
+      # --foreground, timeout signals the whole process group, so no compiler
+      # or test binary is left running.
+      - name: Go tests
+        if: matrix.os != 'ubuntu-24.04-arm'
+        run: go test ./...
+      - name: Go tests (emulated arm64)
+        if: matrix.os == 'ubuntu-24.04-arm'
+        timeout-minutes: 22
+        shell: bash
+        run: |
+          status=0
+          timeout --signal=ABRT --kill-after=30s 20m go test ./... || status=$?
+          if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+            echo "::error::go test ./... ran past 20 minutes and was aborted; the go command's goroutine stacks are above (T-4rcdd)"
+          fi
+          exit "$status"
       - name: Windows PowerShell setup regression
         if: runner.os == 'Windows'
         shell: pwsh
