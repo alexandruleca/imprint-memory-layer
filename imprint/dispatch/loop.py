@@ -454,7 +454,7 @@ class Dispatcher:
         return None
 
     def mend_asked(self, task: str, workspace: str | None = None, *, client: str | None = None) -> dict:
-        """Start the person's mending of ``task`` now (Mend 5, ADR 0312) and
+        """Start the person's mending of ``task`` now (Mend 5, ADR 0313) and
         watch it with the sessions this Dispatcher started. Between passes, so
         its limits are read as a pass reads them; switched on or not."""
         from . import mend_ask
@@ -717,7 +717,7 @@ def poke() -> None:
 
 
 def mend_now(task: str, workspace: str | None = None, *, client: str | None = None) -> dict:
-    """The person's "Mend this Task" from the dashboard (ADR 0312): its run,
+    """The person's "Mend this Task" from the dashboard (ADR 0313): its run,
     watched by this server's Dispatcher."""
     if _dispatcher is None:
         raise RuntimeError('The Dispatcher is not running in this dashboard server: restart it with `imprint ui restart`')

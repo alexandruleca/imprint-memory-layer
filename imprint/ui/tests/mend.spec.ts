@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { base } from './ui-fixtures';
 
-// Mend for the person (ADR 0312): "Mend this task" on a card's menu and in
+// Mend for the person (ADR 0313): "Mend this task" on a card's menu and in
 // the drawer, the Agents page's Mend tab with this device's Mend log, and
 // the daily Mend digest in Needs you, at desktop and phone widths.
 

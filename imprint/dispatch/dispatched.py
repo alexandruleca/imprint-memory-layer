@@ -1508,6 +1508,8 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             outcome, detail = mending.finish_mending(run, state, exit_code=exit_code)
         if outcome in ('mended', 'failed') and (symptom := mending.symptom_of(run)):
             mending.remember_attempt(symptom, run_id)
+            from . import mend_ask
+            mend_ask.cover(symptom, run_id)  # the symptoms the person's mending answered (ADR 0313)
         store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
         if run.get('worktree'):
             _remove_scratch(run)

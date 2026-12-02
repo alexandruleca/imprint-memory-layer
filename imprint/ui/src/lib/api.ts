@@ -1555,7 +1555,7 @@ export type NeedsYouRow = {
   links?: { label: string; url: string }[];
   /** A Waiting-to-land row older than a day, counted on the orb and tray (ADR 0288). */
   escalated?: boolean;
-  /** A day's Mend digest (ADR 0312): its first entries, how many more, and the Tasks Mend filed. */
+  /** A day's Mend digest (ADR 0313): its first entries, how many more, and the Tasks Mend filed. */
   digest?: MendDigest;
 };
 export type MendDigest = {
@@ -1709,7 +1709,7 @@ export function setDispatch(change: {
 export function stopDispatched(id: string) {
   return fetchAPI<{ run: DispatchRun }>(`/api/tasks/dispatch/${encodeURIComponent(id)}/stop`, { method: "POST" });
 }
-/** "Mend this Task" (ADR 0312): a mending of the Task on this device now, with or without a symptom.
+/** "Mend this Task" (ADR 0313): a mending of the Task on this device now, with or without a symptom.
  * The API refuses it with the reason when a limit or another device holds it back. */
 export function mendTask(id: string) {
   return fetchAPI<{ run: { id: string; task: string; client: string; role: string; started_at: number } }>(
@@ -1717,7 +1717,7 @@ export function mendTask(id: string) {
 }
 /** A Task a mending filed, as the Board knows it now. */
 export type MendFiled = { id: string; title: string | null; status: TaskStatus | null };
-/** One entry of this device's Mend log (ADRs 0311, 0312): a mending's diagnosis, or a repair
+/** One entry of this device's Mend log (ADRs 0311, 0313): a mending's diagnosis, or a repair
  * Imprint performed or refused (outcome `performed` or `refused`). */
 export type MendLogEntry = {
   id: string; at: number; kind: string; task: string | null; title: string | null; project: string | null;

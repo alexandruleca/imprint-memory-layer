@@ -1,4 +1,4 @@
-"""The person's "Mend this Task", the Mend log and its daily digest (Mend 5 / ADR 0312)."""
+"""The person's "Mend this Task", the Mend log and its daily digest (Mend 5 / ADR 0313)."""
 
 import asyncio
 import datetime
@@ -133,6 +133,45 @@ class AskedRunTests(LoopCase):
         self.assertIsNone(tasks.get(self.task).get('holder'))  # comment-only
         [entry] = mending.list_log(workspace='default')
         self.assertEqual((entry['kind'], entry['task'], entry['run_id']), (mend_ask.ASKED, self.task, run['id']))
+
+    def test_the_person_can_ask_again_and_the_symptoms_it_named_count_as_mended(self):
+        self.dispatcher._remember_pass_over('default', {'id': self.task, 'role': 'work', 'project': 'shop'},
+                                            'waiting for T-other to reach dev')
+        key = ('default', self.task)
+        role, reason, _, check = self.dispatcher._pass_over_reasons[key]
+        since = time.time() - 40 * 60
+        self.dispatcher._pass_over_reasons[key] = (role, reason, since, check)
+        store.remember_pass_over('default', self.task, role, reason, since, check=check)
+        [found] = symptoms.compute('default')
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            first = mend_ask.run(self.task, 'default')
+            self.assertEqual(first['outcome'], 'mended')
+            # The pass-over the person's mending named is not mended again on this device.
+            self.assertTrue(mending.already_mended(found))
+            self.assertIn('pass_over: ', mending.symptom_of(first)['facts'])
+            # Each request is its own attempt: the same Task with the same facts can be asked again.
+            second = mend_ask.run(self.task, 'default')
+        self.assertEqual(second['outcome'], 'mended')
+        self.assertNotEqual(mending.attempt_key(mending.symptom_of(first)), mending.attempt_key(mending.symptom_of(second)))
+        self.assertEqual([e['run'] for e in mend_log.page('default')['entries']], [second['id'], first['id']])
+
+    def test_a_stopped_mending_covers_nothing(self):
+        self.dispatcher._remember_pass_over(
+            'default', {'id': self.task, 'role': 'work', 'project': 'shop'}, 'waiting for T-other to reach dev')
+        key = ('default', self.task)
+        role, reason, _, check = self.dispatcher._pass_over_reasons[key]
+        self.dispatcher._pass_over_reasons[key] = (role, reason, time.time() - 40 * 60, check)
+        store.remember_pass_over('default', self.task, role, reason, time.time() - 40 * 60, check=check)
+        [found] = symptoms.compute('default')
+        previous = loop._dispatcher
+        loop._dispatcher = self.dispatcher
+        self.addCleanup(lambda: setattr(loop, '_dispatcher', previous))
+        with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), redirect_stderr(io.StringIO()):
+            run = loop.mend_now(self.task, 'default')
+            self.dispatcher.sessions[run['id']].stop('was stopped by the person')
+            self.settle()
+        self.assertEqual(store.get(run['id'])['outcome'], 'stopped')
+        self.assertFalse(mending.already_mended(found))
 
     def test_the_cli_refuses_inside_a_dispatched_session(self):
         err = io.StringIO()

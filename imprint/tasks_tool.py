@@ -788,7 +788,7 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
 
 def _note_filed(task: str, workspace: str) -> None:
     """A mending's Imprint server records the Tasks it files, for the Mend log
-    and its digest (ADR 0312); any other session's call records nothing."""
+    and its digest (ADR 0313); any other session's call records nothing."""
     run_id = os.environ.get('IMPRINT_DISPATCH_RUN')
     if not run_id:
         return

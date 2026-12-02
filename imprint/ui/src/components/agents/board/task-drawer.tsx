@@ -155,7 +155,7 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
           {task.project}{feature ? <> · a Feature of {task.tasks.length ? `${task.tasks.length} ${task.tasks.length === 1 ? "task" : "tasks"}` : "no tasks yet"}</> : null}
         </SheetDescription>
         {/* A Cursor session Imprint hosts, on this Task (ADR 0297): the drawer closes for its start form and panel.
-            Mend this task asks for a mending on this device (ADR 0312): its diagnosis comes back as a comment here. */}
+            Mend this task asks for a mending on this device (ADR 0313): its diagnosis comes back as a comment here. */}
         {(canWorkInCursor(task) || canMend(task)) && (
           <div className="flex flex-wrap gap-2">
             {canWorkInCursor(task) && (

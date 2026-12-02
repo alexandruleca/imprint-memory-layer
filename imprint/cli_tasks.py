@@ -151,7 +151,7 @@ def _parser() -> argparse.ArgumentParser:
     delete.add_argument('--yes', action='store_true', help='Confirm the deletion')
     mend = commands.add_parser('mend', parents=[common],
                                help='Ask for a mending of a Task on this device now, with or without a symptom, '
-                                    'and wait for it to end (ADR 0312)')
+                                    'and wait for it to end (ADR 0313)')
     mend.add_argument('task')
     mend.add_argument('--client', default=None,
                       help="The client to start (default: Mend's pinned client, else this device's choice)")
@@ -371,7 +371,7 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
 
 
 def _mend(args, workspace: str | None, as_json: bool) -> None:
-    """The person's mending of one Task on this device (ADR 0312): refused
+    """The person's mending of one Task on this device (ADR 0313): refused
     inside a Dispatched session, as switching roles on is (ADR 0229)."""
     from .dispatch import mend_ask, store as dispatch_store
 

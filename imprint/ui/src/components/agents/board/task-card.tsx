@@ -32,7 +32,7 @@ const TONE: Record<string, string> = {
  * The title opens the Task, and so does a click anywhere else on the card
  * (its overlay); the id copies itself, the Feature line opens the Feature,
  * and the menu moves the Task without dragging, starts a Cursor session on it,
- * or asks for a mending of it on this device (ADR 0312). */
+ * or asks for a mending of it on this device (ADR 0313). */
 export function TaskCard({ task, now, simple, dragging, showProject = true, showFeature = true, onOpen, onOpenTask, onMove, onDragStart, onDragEnd, onDragOver, onDrop }: {
   task: BoardTask; now: Date; simple: boolean; dragging: boolean;
   /** Off when every Task on the Board has one project, or the column groups by project. */
@@ -136,7 +136,7 @@ export function TaskCard({ task, now, simple, dragging, showProject = true, show
             )}
           </DropdownMenuGroup>
           {/* A Cursor session Imprint hosts, started with this Task as its first message (ADR 0297),
-              and a mending of it on this device, which only the person asks for (ADR 0312). */}
+              and a mending of it on this device, which only the person asks for (ADR 0313). */}
           {(canWorkInCursor(task) || canMend(task)) && <DropdownMenuSeparator />}
           {canWorkInCursor(task) && (
             <DropdownMenuItem onClick={() => workOnInCursor(task)}><SquareTerminal aria-hidden /> Work on this in Cursor</DropdownMenuItem>

@@ -6,7 +6,7 @@ Tasks assigned to the person, follow-ups of follow-ups that dispatched
 work fed (Generation 2, ADRs 0227, 0259), Stale
 Tasks whose work is on another device, Blockers whose commits have yet to
 reach the base, Symptoms such as a recorded Dispatcher switch-off, the
-Mend digest of each ended day (ADR 0312), agents
+Mend digest of each ended day (ADR 0313), agents
 waiting for the person's answer on the Agents page, and Questions agents
 asked on Tasks, answered right in the list, with those
 Imprint answered by their recommendation, which the person may still

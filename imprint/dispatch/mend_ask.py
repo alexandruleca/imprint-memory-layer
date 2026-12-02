@@ -1,4 +1,4 @@
-"""The person's "Mend this Task" (Mend 5, ADR 0312).
+"""The person's "Mend this Task" (Mend 5, ADR 0313).
 
 The person asks for a mending of one Task on this device, whether or not
 the Task shows a symptom: from the Task's card menu or drawer, or with
@@ -8,9 +8,11 @@ session cannot ask (ADR 0229), and no MCP tool starts a mending.
 The mending is a Mend session like any other (ADR 0311): comment-only,
 read-only copy, one at a time on this device, within ``dispatch.mend.daily_limit``
 and the Dispatcher's own limits. It carries an ``asked`` symptom whose
-facts name the Task's symptoms of the moment, and starting it counts as
-the attempt for those symptoms, so Mend does not start a second mending
-for the same facts.
+facts name the Task's symptoms of the moment. Each request is an attempt
+of its own (its key carries the request's id), so the person can ask again,
+and a mending that ends with or without a diagnosis counts as the attempt
+for the symptoms it named (``cover``), so Mend does not start a second
+mending on this device for the same facts.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ import time
 from .. import tasks
 from . import dispatched, guards, mending, symptoms
 
-ASKED = 'asked'
+ASKED = mending.ASKED
 REFUSED_INSIDE = ('Mend this Task is refused inside a Dispatched session: only the person asks for a mending '
                   '(ADR 0229)')
 
@@ -76,7 +78,8 @@ def ask(task: str, workspace: str | None = None, *, now: float | None = None) ->
 
 
 def cover(symptom: dict, run_id: str) -> None:
-    """Record the attempt for each symptom ``symptom`` covers (``mending.already_mended``)."""
+    """When the person's mending ends mended or failed: record the attempt for
+    each symptom it named (``mending.already_mended``). Any other mending covers none."""
     for found in symptom.get('covers') or []:
         mending.remember_attempt({**found, 'workspace': found.get('workspace') or symptom['workspace']}, run_id)
 
@@ -85,10 +88,8 @@ def start(task: str, workspace: str | None = None, *, client: str | None = None,
           cancelled=None):
     """Start the person's mending of ``task``: (the run's record, the client's process)."""
     state, symptom = ask(task, workspace)
-    run, proc = dispatched.start(state['id'], workspace=symptom['workspace'], client=client,
-                                 role=mending.ROLE, symptom=symptom, on_wait=on_wait, cancelled=cancelled)
-    cover(symptom, run['id'])
-    return run, proc
+    return dispatched.start(state['id'], workspace=symptom['workspace'], client=client,
+                            role=mending.ROLE, symptom=symptom, on_wait=on_wait, cancelled=cancelled)
 
 
 def run(task: str, workspace: str | None = None, *, client: str | None = None, minutes: float | None = None,
