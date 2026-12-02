@@ -195,6 +195,11 @@ def _parser() -> argparse.ArgumentParser:
                                  help="Let every device's Dispatcher work a Feature's Tasks, or stop it (ADR 0258)")
     feature.add_argument('task', help='The Feature, e.g. T-gx3ck')
     feature.add_argument('state', choices=('on', 'off'))
+    release = actions.add_parser('release-workflow', parents=[common],
+                                 help="Name the workflow that builds a project's releases, which Mend's prerelease "
+                                      'offers run on your yes (ADR 0332); without a file, show it')
+    release.add_argument('project')
+    release.add_argument('file', nargs='?', default=None, help='A file in .github/workflows (default release.yml)')
     actions.add_parser('status', parents=[common], help='What the Dispatcher does on this device')
     actions.add_parser('stop', parents=[common], help='Stop a running Dispatched session').add_argument('run')
     return parser
@@ -298,6 +303,13 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
         _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on',
                                    'client': f'client {getattr(args, "role", "")}',
                                    'keep': f'keep {getattr(args, "state", "")}'}.get(action, action))
+    if action == 'release-workflow':
+        from .dispatch import releases
+        name_now = (releases.set_workflow(args.project, args.file, workspace=name) if args.file is not None
+                    else releases.workflow(args.project, workspace=name))
+        _print({'project': args.project, 'workflow': name_now}, as_json,
+               f"{args.project}'s releases are built by {name_now}.")
+        return
     if action == 'client':
         role = args.role.strip().lower()
         pins = dispatch_status.set_role_client(name, role, args.client.strip())

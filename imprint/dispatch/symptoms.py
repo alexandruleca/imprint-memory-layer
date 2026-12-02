@@ -16,7 +16,7 @@ import time
 
 from .. import config, landing, tasks
 from ..device import current
-from . import folders, github, guards, landing_session, loop, pr_ci, prs, store
+from . import folders, github, guards, landing_session, loop, pr_ci, prs, releases, store
 
 # Symptom kinds, stable ids for Needs you and the strip.
 PASS_OVER = 'pass_over'
@@ -32,9 +32,11 @@ BASE_FLAKE = pr_ci.BASE_FLAKE
 BASE_MOVED_BROKE = pr_ci.BASE_MOVED_BROKE
 
 STOPGAP_DUE = 'stopgap_due'
+# Landed work waits for a release that a green base commit could carry (ADR 0332).
+RELEASE_DUE = releases.RELEASE_DUE
 
 KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED, PR_CI_FAILED, BASE_FLAKE,
-         BASE_MOVED_BROKE, STOPGAP_DUE)
+         BASE_MOVED_BROKE, STOPGAP_DUE, RELEASE_DUE)
 
 # Defaults match the Mend grill of 2026-12-01; 0 / false turns a check off.
 DEFAULTS = {
@@ -47,6 +49,7 @@ DEFAULTS = {
     'dispatch.mend.ci_failed': True,
     'dispatch.mend.stopgap_due': True,
     **pr_ci.DEFAULTS,
+    **releases.DEFAULTS,
 }
 
 CI_TTL = 300.0  # seconds a finished-base CI answer is kept
@@ -74,6 +77,7 @@ def reset() -> None:
     _ci_cache.clear()
     _ci_found.clear()
     pr_ci.reset()
+    releases.reset()
 
 
 def _row(*, kind: str, key: str, title: str, facts: str, since: float | None,
@@ -340,8 +344,13 @@ def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
     if not prs.available():
         _ci_found[workspace] = (time.monotonic(), [])
         pr_ci.check(workspace)
+        releases.check(workspace)
         return []
     pr_ci.check(workspace)  # failing checks of Task pull requests, from the batched list (ADR 0327)
+    try:  # landed work that waits for a release (ADR 0332)
+        releases.check(workspace)
+    except Exception as error:  # the base's own CI check must still run
+        print(f'[imprint] mend could not check for a release in {workspace}: {error}', file=sys.stderr, flush=True)
     if not _setting('dispatch.mend.ci_failed'):
         _ci_found[workspace] = (time.monotonic(), [])  # no base CI asked for: only the pull requests'
         return []
@@ -431,6 +440,14 @@ def _pull_requests(workspace: str, *, now: float, ci: str) -> list[dict]:
     return pr_ci.rows(workspace, now=now, row=_row, base_red=base_red)
 
 
+def _releases(workspace: str, *, now: float, ci: str) -> list[dict]:
+    """``release_due`` (ADR 0332), found with the base's CI check: asked, started or read as ``ci`` says."""
+    if not _setting('dispatch.mend.release_due'):
+        return []
+    _ci_runs(workspace, ci=ci)
+    return releases.rows(workspace, now=now, row=_row)
+
+
 def compute(workspace: str | None = None, *, now: float | None = None, ci: str = ASK) -> list[dict]:
     """Active symptoms for ``workspace`` on this device, newest first.
 
@@ -450,6 +467,7 @@ def compute(workspace: str | None = None, *, now: float | None = None, ci: str =
         *_deploy_conflicts(active, by_id, now=at),
         *_ci_failed(active, now=at, ci=ci),
         *_pull_requests(active, now=at, ci=ci),
+        *_releases(active, now=at, ci=ci),
     ]
     found.sort(key=lambda row: -(row['since'] or 0))
     return found

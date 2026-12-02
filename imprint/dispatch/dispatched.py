@@ -194,6 +194,12 @@ def _released_at_persons_word(run: dict) -> bool:
     return False
 
 
+def release_lines(symptom: dict) -> list[str]:
+    """Imprint checks a release offer again and asks the person; the mending is told what was asked (ADR 0332)."""
+    from . import releases
+    return releases.mending_lines(symptom)
+
+
 def pull_request_lines(symptom: dict | None) -> list[str]:
     """What a mending of failing pull-request checks is told (ADR 0327)."""
     from . import pr_ci
@@ -533,6 +539,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
              if (symptom or {}).get('kind') == 'asked' else []),
            *(_stopgap_lines(symptom, workspace) if (symptom or {}).get('kind') == 'stopgap_due' else []),
            *pull_request_lines(symptom),
+           *(release_lines(symptom) if (symptom or {}).get('kind') == 'release_due' else []),
            *([f"- Live holder: {tasks.label(live_holder)} holds this Task. "
               "Diagnose and comment to holder only; do not ask a Question or request a repair."]
              if live_holder else
