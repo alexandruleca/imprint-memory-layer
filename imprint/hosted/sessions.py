@@ -49,11 +49,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .. import permission_prompts, processes
-from . import acp, clients
+from . import acp, clients, confine
 from .record import Record, clean, load
 
 MARKER = 'IMPRINT_HOSTED_SESSION'   # carried by the session's processes, whatever group they end up in
-NO_SANDBOX = 'No sandbox: commands outside your allowlist ask you'
+NO_SANDBOX = 'No sandbox: commands outside your allowlist ask you'   # sessions from before ADR 0321
 CLIENT = 'cursor-hosted'          # Live and History: Cursor (hosted), not a terminal session
 START_TIMEOUT = 180.0     # initialize and session/new: Cursor took 19 s with two MCP servers started through WSL
 MODE_TIMEOUT = 30.0
@@ -163,6 +163,7 @@ class Session:
         self.detail: str | None = None
         self.place: dict = {}
         self.proc: subprocess.Popen | None = None
+        self.confinement: confine.Confinement | None = None   # set by launch (ADR 0321)
         self.identity: str | None = None
         self.conn: acp.Connection | None = None
         # Keep Cursor's id across a reopen that fails before session/load returns (ADR 0283).
@@ -186,7 +187,13 @@ class Session:
         reason = self.client.unsupported(distro)
         if reason:
             raise LookupError(reason)
-        argv = self.client.argv(clients.binary(self.client, distro), self.model)
+        found = clients.binary(self.client, distro)
+        argv = self.client.argv(found, self.model)
+        # Confined under Cursor's own helper where it runs, checked at each start;
+        # a session for a Task needs Imprint's tools, which do not run inside (ADR 0321).
+        self.confinement = (confine.unconfined(confine.TASK_REASON) if self.task
+                            else confine.check(found, place['cwd'], distro))
+        argv = self.confinement.wrap(argv)
         env = _env(self.workspace, self.run_id)
         from ..dispatch import dispatched, wsl
         if distro:
@@ -581,7 +588,14 @@ class Session:
                 'acp_session': self.acp_session or self.load_id,
                 'run_id': self.run_id, 'pid': self.proc.pid if self.proc else None, 'pid_started': self.identity,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail,
-                'active_at': self.active_at, 'hosted': True}
+                'active_at': self.active_at, 'hosted': True, **self._sandbox()}
+
+    def _sandbox(self) -> dict:
+        """Whether it runs confined, and the notice that says so (ADR 0321)."""
+        if self.confinement is None:
+            return {'sandbox': False, 'notice': NO_SANDBOX, 'sandbox_reason': None}
+        return {'sandbox': self.confinement.confined, 'notice': self.confinement.notice(),
+                'sandbox_reason': self.confinement.reason}
 
     def _stream_state(self, now: float | None = None) -> str:
         """Working / Waiting for you / Idle from the stream (ADR 0283)."""
@@ -606,7 +620,7 @@ class Session:
                 'model': self.model, 'mode': self.mode, 'title': self.title, 'task': self.task, 'state': state,
                 'turn_at': self.turn_at,
                 'started_at': self.started_at, 'ended_at': self.ended_at, 'outcome': self.outcome, 'detail': self.detail,
-                'last_at': self.record.last_at(), 'active_at': self.active_at, 'sandbox': False, 'notice': NO_SANDBOX,
+                'last_at': self.record.last_at(), 'active_at': self.active_at, **self._sandbox(),
                 'hosted': True, 'reopenable': bool(self.acp_session or self.load_id),
                 'queue': [{'id': m['id'], 'text': clean(m['text'], MESSAGE_CHARS), 'sent_at': m['sent_at']} for m in self.queue],
                 # As Live and Needs you show them, answered through /api/agents/prompts (ADR 0281).
@@ -802,7 +816,7 @@ def listing() -> dict:
         sessions = list(_sessions.values())
     views = sorted((s.view() for s in sessions), key=lambda v: (v['state'] == 'ended', -v['started_at']))
     return {'sessions': views, 'max': limit(), 'running': sum(1 for v in views if v['state'] != 'ended'),
-            'notice': NO_SANDBOX}
+            'notice': confine.FORM_NOTICE}
 
 
 def conversation(session_id: str, after: int = 0) -> dict:
@@ -826,7 +840,8 @@ def conversation(session_id: str, after: int = 0) -> dict:
              'task': meta.get('task'), 'state': 'ended', 'turn_at': None, 'started_at': meta.get('started_at'),
              'ended_at': meta.get('ended_at'),
              'outcome': meta.get('outcome'), 'detail': meta.get('detail'), 'last_at': None, 'active_at': meta.get('active_at'),
-             'sandbox': False, 'notice': NO_SANDBOX, 'hosted': True,
+             'sandbox': meta.get('sandbox') is True, 'notice': meta.get('notice') or NO_SANDBOX,
+             'sandbox_reason': meta.get('sandbox_reason'), 'hosted': True,
              'reopenable': isinstance(meta.get('acp_session'), str) and bool(meta.get('acp_session')),
              'queue': [], 'prompts': []}
     return {'session': shown, 'entries': entries, 'version': max((e.get('n') or 0 for e in entries), default=0) or 1}
