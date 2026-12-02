@@ -1,4 +1,4 @@
-"""The person's "Mend this Task", the Mend log and its daily digest (Mend 5 / ADRs 0313, 0314)."""
+"""The person's "Mend this Task", the Mend log and its daily digest (Mend 5 / ADRs 0314, 0315)."""
 
 import asyncio
 import datetime
@@ -105,7 +105,12 @@ class AskTests(BoardCase):
     def test_no_mcp_tool_starts_a_mending(self):
         from imprint import server
         tools = {tool.name: tool for tool in asyncio.run(server.mcp.list_tools())}
-        self.assertFalse([name for name in tools if 'mend' in name.lower()])
+        # mend_repair asks for a repair from inside a running mending (ADR 0313); it starts none.
+        self.assertEqual([name for name in tools if 'mend' in name.lower()], ['mend_repair'])
+        from imprint.dispatch import repairs
+        with self.assertRaisesRegex(repairs.RepairError, 'only for a running mending'):
+            repairs.request('comment_instructions', task=self.task, instructions='1. Look.')
+        self.assertEqual(store.recent(5), [])
         for name in ('tasks', 'task_edit'):
             actions = tools[name].parameters['properties']['action']['enum']
             self.assertFalse([action for action in actions if 'mend' in action.lower()], name)

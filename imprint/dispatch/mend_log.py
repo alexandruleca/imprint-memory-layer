@@ -1,8 +1,8 @@
-"""The Mend log for the person, and its daily digest (Mend 5, ADR 0314).
+"""The Mend log for the person, and its daily digest (Mend 5, ADR 0315).
 
 ``mending.add_log`` writes one entry per mending on this device (ADR 0311),
 and a repair Imprint performs or refuses is an entry too, with the outcome
-``performed`` or ``refused`` (Mend 4). This module reads the log for the Agents page,
+``performed`` or ``refused`` (Mend 4, ADR 0313). This module reads the log for the Agents page,
 newest first and a page at a time, records the Tasks each mending filed, and
 makes one Needs-you digest per local day that has ended: that day's
 mendings, repairs performed or refused, and the Tasks filed. The digest
@@ -31,7 +31,7 @@ DIGEST_DAYS = 7
 DIGEST_LINES = 8
 DIGEST_KIND = 'digest'
 DIGEST_PREFIX = 'mend-digest:'
-PERFORMED, REFUSED = 'performed', 'refused'  # a repair's outcomes (Mend 4)
+PERFORMED, REFUSED = 'performed', 'refused'  # a repair's outcomes (Mend 4, ADR 0313)
 MENDED = 'mended'
 REASON_CHARS = 240
 LINE_CHARS = 200

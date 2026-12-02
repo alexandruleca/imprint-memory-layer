@@ -139,10 +139,17 @@ Mendings share `dispatch.concurrency` and `dispatch.daily_limit`, and their outc
 The prompt carries the symptom and its facts.
 The session leaves a diagnosis comment on the Task and ends its final message with a `MEND: diagnosis — …` line.
 Imprint records the result in the device's Mend log.
+When a checked repair applies, the session asks through `mend_repair`; Imprint re-runs its own check and performs only one of five repairs: remove a Blocker proven landed, repoint a handoff to the pushed tip, release a Stale claim whose process is gone, re-run a CI job once, or comment numbered instructions.
+Each request, performed or refused, is a Mend log entry.
+Imprint includes refusal reasons in the final diagnosis comment and log, and a run still needs its own diagnosis to count as mended.
+Handoff repair checks every configured remote and refuses if it cannot prove the recorded commit is absent.
+A Stale claim repair preserves the Task's status.
+Mend reserves a CI run before submitting the rerun and keeps the reservation if submission fails or its result is uncertain.
+Nothing else is repairable, and no repair touches a Task a live interactive session holds, merges, pushes, deletes, moves a status, changes settings or touches the person's checkout.
 Systemic causes and lessons for agents become **Backlog** Tasks with evidence.
 A reservation is for the symptom, so the mending can comment while the Task's Handoff and any live or Stale claim stay.
 On a Task held by a live interactive session, it comments to that holder only.
-See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) and [ADR 0312](adr/0312-mend-survives-switch-offs-and-coordinates-attempts.md).
+See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0312](adr/0312-mend-survives-switch-offs-and-coordinates-attempts.md) and [ADR 0313](adr/0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md).
 
 #### Asking for a mending
 
@@ -156,7 +163,7 @@ Its prompt names the Task's symptoms of the moment, or says it shows none.
 Each request is its own attempt, so you can ask again about the same Task.
 Once it ends with or without a diagnosis, Mend starts no second mending on this device for the symptoms it named; a stopped one counts for none.
 The dashboard's server watches the session; the command waits for it, prints its diagnosis, and Ctrl+C stops it.
-See [ADR 0313](adr/0313-the-person-asks-for-a-mending-of-a-task-on-this-device.md).
+See [ADR 0314](adr/0314-the-person-asks-for-a-mending-of-a-task-on-this-device.md).
 
 #### The Mend log and the daily digest
 
@@ -165,7 +172,7 @@ The advanced dashboard's Agents page shows it on the **Mend** tab, newest first,
 Each day with entries gets one **Mend digest** in Needs you once the day has ended: its mendings, repairs performed or refused, and the Tasks Mend filed, for the last seven days.
 Dismissing the digest reads it, and it does not come back.
 The log and the digest are this device's own.
-See [ADR 0314](adr/0314-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md).
+See [ADR 0315](adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md).
 
 ## Progress
 
@@ -275,7 +282,7 @@ imprint tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher w
 imprint tasks dispatch status                  # its roles, running sessions, what it would take next
 imprint tasks dispatch run T-7f3kq             # start a Dispatched session on it now and wait, within the daily and concurrency limits; --client codex or cursor, --review (ADRs 0220, 0229)
 imprint tasks dispatch stop 46b07b86f855       # stop a running Dispatched session
-imprint tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0313)
+imprint tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0314)
 ```
 
 Every command takes `--workspace` and `--json`; changes made here are yours.
@@ -283,5 +290,5 @@ Every command takes `--workspace` and `--json`; changes made here are yours.
 ## For agents
 
 Agents use two MCP tools ([MCP tools](mcp.md)): `tasks` reads the Board (`board`, `list`, `get`, `history`, `next`, `handoff`, `inbox`) and `task_edit` changes it (`create`, `edit`, `append`, `move`, `tag`, `assign`, `link`, `block` (with `options`, `recommendation` and `category`, a Question), `unblock`, `cancel`, `claim`, `checkpoint`, `release`, `name`, `comment`).
-No tool starts a mending: only you ask for one ([ADR 0313](adr/0313-the-person-asks-for-a-mending-of-a-task-on-this-device.md)).
+No tool starts a mending: only you ask for one ([ADR 0314](adr/0314-the-person-asks-for-a-mending-of-a-task-on-this-device.md)).
 The built-in `imprint-tasks` skill teaches them the steps, and describes the Board as an issue tracker for planning skills such as to-tickets and wayfinder ([ADR 0215](adr/0215-the-board-is-the-issue-tracker-of-the-planning-skills.md)).

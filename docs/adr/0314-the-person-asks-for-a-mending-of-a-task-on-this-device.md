@@ -1,11 +1,11 @@
 ---
-title: ADR 0313 — The person asks for a mending of a Task on this device
+title: ADR 0314 — The person asks for a mending of a Task on this device
 description: Mend this task in the dashboard and imprint tasks mend start a mending of one Task now, with or without a symptom and whether or not Mend is on; only the person can ask.
 ---
 
 - Status: Accepted
 - Date: 2026-12-02
-- Related: [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [ADR 0272](0272-a-device-can-keep-to-itself-taking-only-its-own-tasks.md), [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md), [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0312](0312-mend-survives-switch-offs-and-coordinates-attempts.md), [ADR 0314](0314-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md), [the Board](../tasks.md#mending)
+- Related: [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [ADR 0272](0272-a-device-can-keep-to-itself-taking-only-its-own-tasks.md), [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md), [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0312](0312-mend-survives-switch-offs-and-coordinates-attempts.md), [ADR 0315](0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md), [the Board](../tasks.md#mending)
 
 ## Context
 

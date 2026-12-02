@@ -47,7 +47,7 @@ const NEEDS_YOU_DESCRIPTION = "Everything your agents and the board wait on you 
 /** The page's tabs; the address keeps the open one (/agents/#board). */
 const TABS = ["live", "needs-you", "board", "features", "history", "mend"] as const;
 type Tab = (typeof TABS)[number];
-/** The simple dashboard's tabs: no session history (ADR 0217) and no Mend log (ADR 0314). */
+/** The simple dashboard's tabs: no session history (ADR 0217) and no Mend log (ADR 0315). */
 const SIMPLE_TABS: Tab[] = ["live", "needs-you", "board", "features"];
 /** Addresses from before History had its name. */
 const ALIASES: Record<string, Tab> = { sessions: "history" };

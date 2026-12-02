@@ -414,8 +414,12 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
               'flow is not moving this Task, or say that nothing stops it.']
              if (symptom or {}).get('kind') == 'asked' else []),
            *([f"- Live holder: {tasks.label(live_holder)} holds this Task. "
-              "Diagnose and comment to holder only; do not ask a Question or file a repair."]
-             if live_holder else []),
+              "Diagnose and comment to holder only; do not ask a Question or request a repair."]
+             if live_holder else
+             ['- When a checked repair applies, ask for it with mend_repair (one of remove_blocker, '
+              'repoint_handoff, release_claim, rerun_ci, comment_instructions) and its evidence. '
+              'Imprint re-checks and performs it only when the check holds; include any refusal in '
+              'your diagnosis.']),
            *(['- Do not claim or checkpoint this Task: a mending is comment-only so its '
               'Handoff and any live or Stale claim stay.',
               '- Leave the diagnosis on the Task as a comment, and end your last message with '
@@ -1487,7 +1491,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         error = None
     if run['role'] == 'mend' and not lost:
         from . import mend_log, mending
-        try:  # the Tasks it filed, for the Mend log and its digest (ADR 0314)
+        try:  # the Tasks it filed, for the Mend log and its digest (ADR 0315)
             mend_log.collect_filed(run)
         except Exception as error:  # the run's end is recorded whatever the Board says
             print(f'[imprint] dispatcher could not list what mending {run_id} filed: {error}',
@@ -1509,7 +1513,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         if outcome in ('mended', 'failed') and (symptom := mending.symptom_of(run)):
             mending.remember_attempt(symptom, run_id)
             from . import mend_ask
-            mend_ask.cover(symptom, run_id)  # the symptoms the person's mending answered (ADR 0313)
+            mend_ask.cover(symptom, run_id)  # the symptoms the person's mending answered (ADR 0314)
         store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
         if run.get('worktree'):
             _remove_scratch(run)

@@ -213,7 +213,7 @@ async def dispatch_switch(request: Request):
 @router.get("/mend-log")
 def mend_log_page(offset: int = 0, limit: int = 20):
     """This device's Mend log for the workspace on show, newest first, one
-    page at a time (ADR 0314): the Agents page's Mend tab."""
+    page at a time (ADR 0315): the Agents page's Mend tab."""
     from .dispatch import mend_log
     try:
         return mend_log.page(config.get_active_workspace(), offset=offset, limit=limit)
@@ -223,7 +223,7 @@ def mend_log_page(offset: int = 0, limit: int = 20):
 
 @router.post("/{task_id}/mend")
 def mend(task_id: str):
-    """The person's "Mend this Task" (ADR 0313): a mending of the Task on
+    """The person's "Mend this Task" (ADR 0314): a mending of the Task on
     this device now, with or without a symptom, watched by this server's
     Dispatcher. Agents have no tool for it."""
     from .dispatch import dispatched, loop

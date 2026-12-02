@@ -92,7 +92,7 @@ DISPATCH_ROLES = ('work', 'review', 'refine', 'land', 'deploy', 'shepherd', 'lan
 
 
 def comment(task: str, text: str, *, to=(), actor: dict | None = None, workspace: str | None = None,
-            dispatch: dict | None = None) -> dict:
+            dispatch: dict | None = None, check=None) -> dict:
     """Comment on a Task, optionally addressed; ``@name`` in the text
     addresses too, outside Markdown code and unless ``/`` follows it. ``dispatch`` tags Imprint's own note at the end of a
     Dispatched run: ``{'run', 'role', 'outcome', 'started'}``, and
@@ -103,7 +103,7 @@ def comment(task: str, text: str, *, to=(), actor: dict | None = None, workspace
     data = {'text': text, 'to': _addresses(to, text)}
     if dispatch is not None:
         data['dispatch'] = _dispatch_tag(dispatch, actor)
-    state = _change(task, 'comment', data, actor, workspace)
+    state = _change(task, 'comment', data, actor, workspace, check)
     _poke(state, data['to'], workspace)
     return state
 

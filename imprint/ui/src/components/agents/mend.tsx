@@ -26,7 +26,7 @@ const PAGE = 20;
 /** A diagnosis this long or longer folds behind "Show all". */
 const FOLD_CHARS = 280;
 
-/** What each outcome of a mending or repair is called (ADRs 0311, 0314; repairs: Mend 4). */
+/** What each outcome of a mending or repair is called (ADRs 0311, 0315; repairs: ADR 0313). */
 const OUTCOMES: Record<string, { label: string; tone: string }> = {
   mended: { label: "Diagnosed", tone: "border-border text-muted-foreground" },
   failed: { label: "No diagnosis", tone: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" },
@@ -34,7 +34,7 @@ const OUTCOMES: Record<string, { label: string; tone: string }> = {
   performed: { label: "Repair performed", tone: "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" },
   refused: { label: "Repair refused", tone: "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" },
 };
-/** What started a mending: a symptom's kind (ADR 0299), or the person (ADR 0313). */
+/** What started a mending: a symptom's kind (ADR 0299), or the person (ADR 0314). */
 const KINDS: Record<string, string> = {
   asked: "Asked by you", pass_over: "Passed over", failures: "Failed runs", switch_off: "Switched off",
   not_landed: "Not landed", deploy_conflicts: "Deploy conflicts", ci_failed: "CI failed on the base",
@@ -51,7 +51,7 @@ export function canMend(task: Pick<BoardTask, "kind" | "status">): boolean {
   return task.kind !== "feature" && task.status !== "cancelled";
 }
 
-/** "Mend this Task" (ADR 0313): a mending on this device now, saying what started or why not. */
+/** "Mend this Task" (ADR 0314): a mending on this device now, saying what started or why not. */
 export async function mendThisTask(id: string): Promise<boolean> {
   try {
     const { run } = await mendTask(id);
@@ -127,7 +127,7 @@ function MendEntry({ entry, now }: { entry: MendLogEntry; now: Date }) {
 }
 
 /**
- * The Agents page's Mend tab (ADR 0314): this device's Mend log for the
+ * The Agents page's Mend tab (ADR 0315): this device's Mend log for the
  * workspace on show, newest first: each mending's diagnosis, each repair
  * Imprint performed or refused, and the tasks a mending filed. The newest
  * page refreshes by itself; older pages load as the list scrolls.
@@ -209,7 +209,7 @@ export function MendLogView() {
   );
 }
 
-/** A day's Mend digest in Needs you (ADR 0314): its first entries, the tasks Mend filed, and the way to the whole log. */
+/** A day's Mend digest in Needs you (ADR 0315): its first entries, the tasks Mend filed, and the way to the whole log. */
 export function MendDigestLines({ digest, title, onOpenTask }: {
   digest: MendDigest; title: string; onOpenTask: (id: string) => void;
 }) {

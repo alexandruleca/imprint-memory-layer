@@ -7,6 +7,7 @@ description: The Dispatcher computes six deterministic symptoms from state it al
 - Date: 2026-12-01
 - Amends: [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) — Needs you gains a Symptoms group for Dispatcher flow-health signs
 - Amended by: [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) — Mend's diagnosing sessions start from due symptoms
+  - [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) — the five checked repairs
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md), [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md), [ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md), [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md), [the Board](../tasks.md)
 
 ## Context
@@ -44,7 +45,7 @@ The rest of the Mend design this record commits to for later work: a mending is 
 
 ## Consequences
 
-Symptoms appear even on devices that never switch Mend on, so a stuck Task is visible without waiting for a mending. Thresholds are configurable per device. Pass-over reasons and their start times live in `data/dispatch.sqlite3` on this device, so `imprint tasks dispatch status` and Needs you show them outside the dashboard process, and a restart keeps the streak until the cause clears. The Dispatcher prunes departed pass-overs on every tick, including when concurrency is full or the daily limit holds it, and re-checks folder and takeover reasons then. CI checks need `gh` and are skipped quietly when it is missing. Mend's diagnosing sessions are in [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md); repairs, switch-off exemption and digest are not in this change.
+Symptoms appear even on devices that never switch Mend on, so a stuck Task is visible without waiting for a mending. Thresholds are configurable per device. Pass-over reasons and their start times live in `data/dispatch.sqlite3` on this device, so `imprint tasks dispatch status` and Needs you show them outside the dashboard process, and a restart keeps the streak until the cause clears. The Dispatcher prunes departed pass-overs on every tick, including when concurrency is full or the daily limit holds it, and re-checks folder and takeover reasons then. CI checks need `gh` and are skipped quietly when it is missing. Mend's diagnosing sessions are in [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md); checked repairs are in [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md). Switch-off exemption and digest are not in this change.
 
 ## Invalidation conditions
 

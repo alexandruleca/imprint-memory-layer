@@ -1,18 +1,18 @@
 ---
-title: ADR 0314 — The person reads what Mend did in the Mend log and one digest a day
+title: ADR 0315 — The person reads what Mend did in the Mend log and one digest a day
 description: The Agents page's Mend tab pages this device's Mend log newest first, and Needs you shows one Mend digest per ended day until it is read.
 ---
 
 - Status: Accepted
 - Date: 2026-12-02
 - Amends: [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) — what waits: one Mend digest for each ended day with Mend log entries
-- Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md), [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md), [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md), [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md), [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0313](0313-the-person-asks-for-a-mending-of-a-task-on-this-device.md), [the Board](../tasks.md#mending)
+- Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md), [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md), [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md), [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md), [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0314](0314-the-person-asks-for-a-mending-of-a-task-on-this-device.md), [the Board](../tasks.md#mending)
 
 ## Context
 
 ADR 0299 named Mend's output: a diagnosis comment on the Task, a Mend log, one Needs-you digest a day, and Backlog Tasks for systemic fixes.
 ADR 0311 writes one Mend log entry per mending in `dispatch.sqlite3`, device-local, "for the Agents page later".
-Mend 4 (T-eanp8, still in review) writes a repair Imprint performed or refused as an entry too, with the outcome `performed` or `refused`.
+Mend 4 ([ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md)) writes each repair Imprint performed or refused as an entry too, with the outcome `performed` or `refused`.
 Nothing showed the log, and nothing recorded which Tasks a mending filed.
 Mend 5 (T-rjwwt) asks for the log on the Agents page, newest first and paged.
 It also asks for one Needs-you digest a day that lists the day's mendings, repairs and filed Tasks and ends when read.
@@ -68,7 +68,7 @@ An unread digest counts on the desktop app's orb and tray like any other Needs-y
 
 If paired devices' Mend logs need to be read together, sync the log or read it over the live link, and amend this record.
 If the person wants the digest sooner than the day's end, show today's as a separate row that follows the day, and amend this record.
-If Mend 4's repairs use outcomes other than `performed` and `refused`, align the counts and labels.
+If repairs ([ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md)) take outcomes other than `performed` and `refused`, align the counts and labels.
 If a digest counting on the orb and tray every morning proves a nuisance, leave it out of that count as Waiting-to-land rows under a day old are ([ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md)), and amend this record.
 
 ## Validation
