@@ -43,7 +43,7 @@ Use explicit workspace/project filters when context must stay isolated.
 | `skill_edit` | Create or change a skill or persona (`create`/`edit`, `state` disabled/active); written into the clients' folders at once |
 | `tasks` | Read the workspace's Board: `board`/`list`/`get`/`history`, `next` (the standalone Task to take unasked; a Feature's frontier when asked), `handoff`, `inbox`, `progress` (how long is left) |
 | `task_edit` | Change the Board as this agent session: create/edit/append/move/tag/assign/link/block/cancel, `claim`/`checkpoint`/`release`, `name`, `comment` |
-| `mend_repair` | A running mending asks for one of five repairs; Imprint re-checks and performs only when the check holds (ADR 0312) |
+| `mend_repair` | A running mending asks for one of five repairs; Imprint re-checks and performs only when the check holds (ADR 0313) |
 
 `wake_up` is internal — `search` auto-loads session context on first call.
 `refresh_urls` is CLI-only (`imprint refresh-urls`).

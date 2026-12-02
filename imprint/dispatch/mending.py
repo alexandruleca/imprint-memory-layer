@@ -255,9 +255,12 @@ def expire_attempts(workspace: str | None = None, *, now: float | None = None,
 
 def add_log(*, workspace: str, symptom: dict | None, diagnosis: str, run_id: str | None = None,
             live_holder: bool = False, outcome: str | None = None, detail: str | None = None) -> dict:
-    """Append a Mend log entry on this device."""
+    """Log each repair request and deduplicate the final diagnosis by run."""
+    entry_id = run_id
+    if not entry_id or outcome in ('performed', 'refused'):
+        entry_id = uuid.uuid4().hex
     entry = {
-        'id': run_id or uuid.uuid4().hex[:12],
+        'id': entry_id,
         'workspace': workspace,
         'at': time.time(),
         'kind': (symptom or {}).get('kind') or 'mend',
@@ -516,7 +519,7 @@ def finish_mending(run: dict, state: dict | None, label: str | None = None, *,
     task = run.get('task')
     if task and state is not None and refused:
         tasks.comment(task, f'The Dispatched mending ({label})\n\n{logged_diagnosis}'[:4000],
-                      actor=SYSTEM, workspace=run['workspace'])
+                      to=['holder'] if live_holder(state) else [], actor=SYSTEM, workspace=run['workspace'])
     elif task and state is not None and not live and not diagnosis:
         tasks.comment(task, f'The Dispatched mending ({label}) {detail}.',
                       actor=SYSTEM, workspace=run['workspace'])

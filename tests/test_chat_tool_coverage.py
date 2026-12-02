@@ -12,7 +12,7 @@ from imprint import chat, server
 
 # Tools that change state or this session, or plan with their own model:
 # chat offers its own write tools and recall would nest a model in a model.
-# Board tools act as an agent session (ADR 0210), and mend_repair requires a running mending (ADR 0312).
+# Board tools act as an agent session (ADR 0210), and mend_repair requires a running mending (ADR 0313).
 NOT_FOR_CHAT = {"store", "delete", "purge_sources", "kg_edit", "ingest_url", "ingest_content",
                 "use_workspace", "device_context", "recall", "skill_edit", "tasks", "task_edit", "mend_repair"}
 

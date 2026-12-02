@@ -1,5 +1,5 @@
 ---
-title: ADR 0312 — A mending asks for one of five repairs, and Imprint performs it only when its own check holds
+title: ADR 0313 — A mending asks for one of five repairs, and Imprint performs it only when its own check holds
 description: A running mending requests one of five repairs through mend_repair; Imprint re-runs its own check, performs or refuses, and logs every request.
 ---
 
@@ -27,7 +27,8 @@ Imprint checks for a live interactive holder in the Board transaction that write
 Handoff repair checks advertised refs on all configured remotes and refuses when reachability is unknown or the checkpoint changed during the check.
 Stale claim repair clears only the claim and preserves the Task's status.
 CI rerun reservations are written before submission and kept when submission fails or its result is uncertain, to prevent duplicate reruns.
-Every request, performed or refused, is a Mend log entry with its reason.
+Every request, performed or refused, is a separate Mend log entry with its reason and the shared run ID.
+The final diagnosis uses the run ID as its entry ID so repeated finalization records it once.
 When the mending finishes, Imprint includes refusals in the diagnosis log and in a diagnosis comment on the mending's Task.
 A refusal alone does not count as a diagnosis.
 No repair touches a Task held by a live interactive session.

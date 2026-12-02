@@ -149,7 +149,7 @@ Nothing else is repairable, and no repair touches a Task a live interactive sess
 Systemic causes and lessons for agents become **Backlog** Tasks with evidence.
 A reservation is for the symptom, so the mending can comment while the Task's Handoff and any live or Stale claim stay.
 On a Task held by a live interactive session, it comments to that holder only.
-See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0312](adr/0312-mend-survives-switch-offs-and-coordinates-attempts.md) and [ADR 0312](adr/0312-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) (repairs record shares 0312 until renumbered).
+See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0312](adr/0312-mend-survives-switch-offs-and-coordinates-attempts.md) and [ADR 0313](adr/0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md).
 
 ## Progress
 

@@ -1,4 +1,4 @@
-"""Mend repairs: ask through mend_repair; Imprint re-checks (ADR 0312 / T-eanp8)."""
+"""Mend repairs: ask through mend_repair; Imprint re-checks (ADR 0313 / T-eanp8)."""
 
 from __future__ import annotations
 
@@ -105,7 +105,13 @@ class LiveHolderTests(RepairCase):
                 self.assertFalse(result['performed'], result)
                 self.assertIn('live interactive', result['reason'])
         logged = [e for e in mending.list_log(workspace='default') if e['outcome'] == 'refused']
-        self.assertGreaterEqual(len(logged), 4)
+        self.assertEqual(len(logged), 4)
+        self.assertEqual({entry['run_id'] for entry in logged}, {self.run_id})
+
+        mending.finish_mending(store.get(self.run_id), tasks.get(self.task), 'mend-test', exit_code=0)
+        comment = tasks.get(self.task)['comments'][-1]
+        self.assertIn('Refused repairs', comment['text'])
+        self.assertEqual(comment['to'], ['holder'])
 
 
 class ReleaseClaimTests(RepairCase):
@@ -400,6 +406,8 @@ class DiagnosisMergeTests(RepairCase):
         outcome, detail = mending.finish_mending(run, tasks.get(self.task), 'mend-test', exit_code=0)
         self.assertEqual(outcome, 'failed')
         self.assertEqual(detail, 'ended without a diagnosis')
+        self.assertEqual([entry['outcome'] for entry in mending.list_log(workspace='default')],
+                         ['failed', 'refused', 'performed'])
         self.assertIn('Refused repairs', tasks.get(self.task)['comments'][-1]['text'])
 
 

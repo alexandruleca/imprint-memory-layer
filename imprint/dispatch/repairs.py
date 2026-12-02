@@ -1,4 +1,4 @@
-"""Checked Mend repairs: a mending asks, Imprint re-checks and acts (ADR 0312).
+"""Checked Mend repairs: a mending asks, Imprint re-checks and acts (ADR 0313).
 
 Only a running mending may ask. Each request is logged; Imprint performs the
 repair only when its own check holds. Nothing else is repairable, and no
