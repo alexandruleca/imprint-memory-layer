@@ -9,6 +9,7 @@ description: With Mend on, a due symptom starts a read-only Dispatched mending f
 - Amended by:
   - [ADR 0312](0312-mend-survives-switch-offs-and-coordinates-attempts.md) — switch-off priority, reservations and failure handling
   - [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) — a mending may ask for one of five checked repairs through `mend_repair`
+  - [ADR 0322](0322-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md) — a `base_flake` mending files one Task, and its landing reruns the runs that waited
 - Related: [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md), [ADR 0272](0272-a-device-can-keep-to-itself-taking-only-its-own-tasks.md), [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md), [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md), [ADR 0298](0298-each-dispatcher-role-may-pin-its-own-client.md), [ADR 0304](0304-a-review-run-that-returned-or-passed-finishes-even-when-the-task-moved-on.md), [the Board](../tasks.md)
 
 ## Context

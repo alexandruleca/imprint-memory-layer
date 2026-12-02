@@ -16,7 +16,7 @@ import time
 
 from .. import config, landing, tasks
 from ..device import current
-from . import folders, github, guards, landing_session, loop, prs, store
+from . import folders, github, guards, landing_session, loop, pr_ci, prs, store
 
 # Symptom kinds, stable ids for Needs you and the strip.
 PASS_OVER = 'pass_over'
@@ -25,8 +25,11 @@ SWITCH_OFF = 'switch_off'
 NOT_LANDED = 'not_landed'
 DEPLOY_CONFLICTS = 'deploy_conflicts'
 CI_FAILED = 'ci_failed'
+# Failing checks on Task pull requests, and the same failure on several of one base (ADR 0322).
+PR_CI_FAILED = pr_ci.PR_CI_FAILED
+BASE_FLAKE = pr_ci.BASE_FLAKE
 
-KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED)
+KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED, PR_CI_FAILED, BASE_FLAKE)
 
 # Defaults match the Mend grill of 2026-12-01; 0 / false turns a check off.
 DEFAULTS = {
@@ -37,6 +40,7 @@ DEFAULTS = {
     'dispatch.mend.deploy_conflicts': 2,
     'dispatch.mend.deploy_conflict_hours': 24,
     'dispatch.mend.ci_failed': True,
+    **pr_ci.DEFAULTS,
 }
 
 CI_TTL = 300.0  # seconds a finished-base CI answer is kept
@@ -63,6 +67,7 @@ def reset() -> None:
     """Forget the CI cache (tests)."""
     _ci_cache.clear()
     _ci_found.clear()
+    pr_ci.reset()
 
 
 def _row(*, kind: str, key: str, title: str, facts: str, since: float | None,
@@ -308,7 +313,9 @@ def _check_soon(workspace: str) -> None:
 def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
     if not prs.available():
         _ci_found[workspace] = (time.monotonic(), [])
+        pr_ci.check(workspace)
         return []
+    pr_ci.check(workspace)  # failing checks of Task pull requests, from the batched list (ADR 0322)
     from . import git
     found, seen = [], set()
     land = {(state['repo'], state['base']) for state in store.base_ci_rows(workspace)
@@ -382,6 +389,15 @@ def _ci_failed(workspace: str, *, now: float, ci: str = ASK) -> list[dict]:
     return found
 
 
+def _pull_requests(workspace: str, *, now: float, ci: str) -> list[dict]:
+    """``base_flake`` and ``pr_ci_failed`` (ADR 0322), from the check that also reads the base's CI:
+    asked, started or read as ``ci`` says."""
+    if not _setting('dispatch.mend.pr_ci_failed'):
+        return []
+    _ci_runs(workspace, ci=ci)
+    return pr_ci.rows(workspace, now=now, row=_row)
+
+
 def compute(workspace: str | None = None, *, now: float | None = None, ci: str = ASK) -> list[dict]:
     """Active symptoms for ``workspace`` on this device, newest first.
 
@@ -399,6 +415,7 @@ def compute(workspace: str | None = None, *, now: float | None = None, ci: str =
         *_not_landed(active, by_id, now=at),
         *_deploy_conflicts(active, by_id, now=at),
         *_ci_failed(active, now=at, ci=ci),
+        *_pull_requests(active, now=at, ci=ci),
     ]
     found.sort(key=lambda row: -(row['since'] or 0))
     return found
