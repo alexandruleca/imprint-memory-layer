@@ -273,6 +273,20 @@ def _comment(task: str, workspace: str, text: str) -> None:
     tasks.comment(task, text, to=['user'], actor=SYSTEM, workspace=workspace)
 
 
+def _adr_integration_changes(path: str, target: str, work: str, result: adr_landing.Landing | None) -> bool:
+    """Whether ADR integration gives another result than GitHub's own merge of
+    the Task's branch would: it renumbered a record, or the plain merge of
+    ``work`` into ``target`` conflicts (an index both sides changed) or makes
+    another tree. Comparing with ``work``'s own tree would count any advance
+    of the target as a change (T-h4r3w)."""
+    if not (result and result.commit):
+        return False
+    if result.renumbered:
+        return True
+    plain = git.merged_tree(path, target, work)
+    return plain is None or plain != git.tree_id(path, result.commit)
+
+
 def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remote: str, remote_url: str,
          into: str, target: str, base: str, branch: str | None, work: str,
          prepared: dict | None = None, adr_result: adr_landing.Landing | None = None) -> dict | None:
@@ -285,8 +299,7 @@ def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remo
     stacked = stacked_on(path, state, workspace, base, work, target)
     existing_head = (prepared or {}).get('pr_head')
     generated = land_branch(task, branch, state['title'])
-    numbered = (adr_result and adr_result.commit
-                and git.tree_id(path, adr_result.commit) != git.tree_id(path, work))
+    numbered = _adr_integration_changes(path, target, work, adr_result)
     noted = noted_head(history)
     if not prepared and adr_result and adr_result.commit and (numbered or (noted and noted[1] == generated)):
         return _land_adrs(folder, state, workspace, history, remote=remote, remote_url=remote_url,

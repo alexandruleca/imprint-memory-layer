@@ -217,6 +217,20 @@ class OpenTests(PullRequestCase):
         self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
         self.assertEqual(_out('--git-dir', str(self.bare), 'branch', '--list', head), '')
 
+    def test_a_new_record_on_an_advanced_base_keeps_the_task_branch_as_head(self):
+        """No renumbering and no index conflict: GitHub's own merge gives the same tree (T-h4r3w)."""
+        start = self.commit_files('main', self.adr_files('first'), 'Initial record')
+        branch = f'task/{self.task[2:]}-work-from-main'
+        work = self.commit_files(branch, self.adr_files('first', 'mine'), f'Add a decision ({self.task})', start=start)
+        self.worked_by_hand(self.task, branch, work, 'adr-worker')
+        self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        self.commit_files('main', {'unrelated.txt': 'the base moved on\n'}, 'Unrelated work')
+
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        [pr] = self.github.prs
+        self.assertEqual(pr['headRefName'], branch)
+        self.assertEqual(_out('--git-dir', str(self.bare), 'branch', '--list', 'land/*'), '')
+
     def test_the_current_remote_default_is_protected_even_with_a_stale_local_head(self):
         _git(self.repo, 'checkout', '-q', 'dev')
         _git(self.repo, 'remote', 'set-head', 'origin', 'main')
