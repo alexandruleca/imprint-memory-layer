@@ -170,7 +170,7 @@ def _prepare(conn: sqlite3.Connection) -> None:
                 conn.execute("ALTER TABLE pass_overs ADD COLUMN \"check\" TEXT NOT NULL DEFAULT 'start'")
     conn.execute('CREATE TABLE IF NOT EXISTS base_ci (repo TEXT NOT NULL, base TEXT NOT NULL,'
                  ' workspace TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY (repo, base))')
-    # The GitHub gate's record (ADR 0324): this device's gh calls, each budget as last read, and
+    # The GitHub gate's record (ADR 0326): this device's gh calls, each budget as last read, and
     # GitHub's own stops, shared by the dashboard server, the CLI and every other process here.
     conn.execute('CREATE TABLE IF NOT EXISTS github_calls (at REAL NOT NULL, resource TEXT NOT NULL,'
                  ' optional INTEGER NOT NULL, outcome TEXT NOT NULL)')
@@ -523,6 +523,12 @@ def mark_cleaned(workspace: str, task: str) -> None:
     with closing(_connect()) as conn, conn:
         conn.execute('UPDATE runs SET cleaned = ? WHERE workspace = ? AND task = ? AND cleaned IS NULL AND role != ?',
                      (time.time(), workspace, task, LANDING_ROLE))
+
+
+def distributions() -> list[str]:
+    """The WSL distributions runs on this device were started in (ADR 0321's sweep)."""
+    with closing(_connect()) as conn:
+        return [row[0] for row in conn.execute("SELECT DISTINCT distro FROM runs WHERE distro IS NOT NULL AND distro != ''")]
 
 
 def recent(limit: int = 20) -> list[dict]:

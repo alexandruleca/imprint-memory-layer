@@ -29,7 +29,7 @@ import uuid
 from .. import dashboard_auth, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
-from . import folders, git, guards, landing_session, runners, store, worktrees
+from . import folders, git, guards, landing_session, run_temp, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -404,12 +404,11 @@ def review_decision_in_run(run: dict) -> str | None:
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
            note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = (),
-           symptom: dict | None = None, live_holder: dict | None = None, landed: dict | None = None) -> str:
-    """The Dispatched session's prompt: the Task, where to work, the claim
-    token, its Handoff when it was worked on before, its client's ``note``
-    about its own sandbox, and the instructions of ``imprint-dispatch``.
-    ``landed`` (``landed_work``) names a reviewed Task's own commits when its
-    base already holds them."""
+           symptom: dict | None = None, live_holder: dict | None = None, landed: dict | None = None,
+           tmp_dir: str = '') -> str:
+    """The Dispatched session's prompt: the Task, where to work, its temp
+    folder, claim token, Handoff, client sandbox note, and instructions.
+    ``landed`` names reviewed commits already held by the base."""
     doing = {'work': 'work on', 'review': 'review', 'refine': 'refine',
              'shepherd': 'judge whether the person is needed on', 'landing': 'land',
              'mend': 'mend'}[role]
@@ -432,6 +431,8 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         f'- Workspace: {workspace}: pass workspace="{workspace}" on every Imprint call',
         f"- Project: {project}: pass project=\"{project}\" when you create a Task",
         where,
+        *([f'- Your temp folder: {tmp_dir}, your $TMPDIR: build throwaway copies there, never under a /tmp path '
+           'of your own; it goes when this run ends'] if tmp_dir else []),
         *([f"- Base: {worktree['base']} at {worktree['base_commit']}"]
           if not worktree.get('scratch') and not worktree.get('fresh', True) else []),
         *([f"- Base merge in progress: Imprint started merging {worktree['base']} at "
@@ -709,6 +710,17 @@ def client_dir_path(run_id: str):
 def _remove_client_dir(run_id: str) -> None:
     import shutil
     shutil.rmtree(client_dir_path(run_id), ignore_errors=True)  # a file still open on Windows stays: harmless
+
+
+def _remove_temp(run: dict) -> None:
+    """The run's temp folder goes with it (ADR 0324); what cannot go now, Upkeep sweeps later."""
+    try:
+        if not run_temp.remove(run['id'], run.get('distro')):
+            print(f"[imprint] dispatcher could not remove the temp folder of run {run['id']} yet",
+                  file=sys.stderr, flush=True)
+    except Exception as error:  # its folder must not keep the run from being recorded
+        print(f"[imprint] dispatcher could not remove the temp folder of run {run['id']}: {error}",
+              file=sys.stderr, flush=True)
 
 
 def log_tail(path, limit: int = LOG_TAIL, *, client: str = '') -> str:
@@ -1078,9 +1090,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
                                            base=base, target=target, refresh_error=refresh_error,
                                            prior_branch=prior_branch, prior_tip=prior_tip))
+        # The run's own temp folder on disk, gone when the run ends however it ends (ADR 0324).
+        tmp_dir = run_temp.make(run_id, distro)
         # The client's own folder beside the .last file, as the client sees it.
         context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
-                   'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client'}
+                   'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client',
+                   'tmp_dir': tmp_dir}
         runners.check(runner.argv(binary, context))  # a refused command line goes no further
         fields = {'worktree': worktree['path'], 'branch': worktree['branch'], 'base': worktree['base']}
         if landing:
@@ -1138,7 +1153,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         text = prompt(prompt_state, workspace=workspace, worktree=worktree, token=claimed.get('token') or '',
                       role=role, note=runner.note, handoff=handoff, base=review_base,
                       said=persons_comments(state['id'], workspace) if state.get('id') else (),
-                      symptom=symptom, live_holder=live_holder, landed=landed)
+                      symptom=symptom, live_holder=live_holder, landed=landed, tmp_dir=tmp_dir)
         # What the client may do where it runs beyond what every run gets
         # (Codex: loopback behind its proxy), asked of the binary that starts
         # now, in the worktree it starts in: a Codex updated or replaced since
@@ -1147,13 +1162,15 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         context = {**clients.offers(runner, binary, distro, worktree['cwd']), **context}
         argv = runners.check(runner.argv(binary, context))
         if distro:
-            argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
+            argv = wsl.launch(distro, worktree['cwd'], argv, run_id, run_temp.variables(tmp_dir))
         _call_off(cancelled)  # the last moment it can be called off
         if role == 'mend' and not mending.holds_claim(run):
             raise Cancelled('another device claimed the mending first')
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
         env = _env(workspace, run_id)
+        if not distro:
+            env.update(run_temp.variables(tmp_dir))  # inside a distribution, wsl.launch sets them there
         own = runner.prepare(client_dir_path(run_id), context, distro)  # Cursor CLI: the run's own settings
         env.update(own)
         if distro:
@@ -1514,6 +1531,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         return run  # Already recorded, by whoever saw it end first.
     workspace, task = run['workspace'], run['task']
     _remove_client_dir(run_id)  # the client has ended, or never started
+    _remove_temp(run)
     if run.get('stop_reason'):
         reason, stopped = run['stop_reason'], True
     state = _state_or_none(task, workspace)

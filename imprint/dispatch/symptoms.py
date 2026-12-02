@@ -260,7 +260,7 @@ def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict | None:
             optional=True)
         listed = json.loads(raw or '[]')
     except github.Deferred:
-        # The gate holds optional polling and says so once (ADR 0324): keep the last answer.
+        # The gate holds optional polling and says so once (ADR 0326): keep the last answer.
         _ci_cache[key] = (time.monotonic(), held[1] if held else None)
         return held[1] if held else None
     except (prs.GitHubError, ValueError, TypeError) as error:

@@ -299,7 +299,7 @@ function SectionHeader({ icon: Icon, title, desc }: { icon: LucideIcon; title: s
 }
 
 /** This device's gh calls in the last hour and the GitHub budget left, under
- * the floor setting (ADR 0324); read once when the section shows. */
+ * the floor setting (ADR 0326); read once when the section shows. */
 function GitHubBudgetRow() {
   const [github, setGitHub] = useState<GitHubBudget | null>(null);
   useEffect(() => {

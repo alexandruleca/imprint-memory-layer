@@ -245,6 +245,14 @@ class WslClientTests(DispatchCase):
             self.assertEqual(folders.distributions(), [])
 
 
+def _removes_only(distro, argv, timeout=None, cwd=None):
+    """``wsl.call`` that answers a run temp folder's removal (ADR 0324) and, as
+    without ``wsl.exe``, fails anything else."""
+    if argv[:2] == ['sh', '-c'] and 'rm -rf' in argv[2]:
+        return 0, '', ''
+    raise RuntimeError('wsl.exe is not here')
+
+
 class WslStartTests(DispatchCase):
     def test_a_task_in_a_distribution_starts_its_client_there_and_stops_it_there(self):
         worktree = {'path': '/home/me/.imprint/worktrees/shop/T-1', 'cwd': '/home/me/.imprint/worktrees/shop/T-1',
@@ -267,9 +275,11 @@ class WslStartTests(DispatchCase):
              patch.object(clients, 'detected', return_value=[{'client': 'claude-code', 'available': True}]), \
              patch.object(clients, 'binary', return_value='/home/me/bin/claude'), \
              patch.object(wsl, 'linux_path', return_value='/mnt/c/data/dispatch/r.last'), \
+             patch.object(wsl, 'home', return_value='/home/me'), \
              patch.object(dispatched.subprocess, 'Popen', side_effect=popen), \
              patch.object(wsl, 'kill', return_value=True) as killed, \
              patch.object(wsl, 'group_alive', side_effect=[True, False, False]), \
+             patch.object(wsl, 'call', side_effect=_removes_only) as called, \
              patch.object(wsl, 'run', return_value='') as ran:
             run, proc = dispatched.start(self.task)
             session = dispatched.Session(run, proc)
@@ -288,6 +298,17 @@ class WslStartTests(DispatchCase):
         self.assertIn(['rm', '-f', f"/tmp/imprint-dispatch-{run['id']}.pid"], [c.args[1] for c in ran.call_args_list])
         first = next(e for e in tasks.history(self.task) if e['kind'] == 'checkpoint')
         self.assertIn(f'on this device in {DISTRO}', first['data']['text'])
+        # Its temp folder is made in the distribution's home, set there only, and removed there (ADR 0324).
+        temp = f"/home/me/.imprint/tmp/{run['id']}"
+        self.assertIn(['mkdir', '-p', '-m', '700', '--', temp], [c.args[1] for c in ran.call_args_list])
+        binary = started['argv'].index('/home/me/bin/claude')
+        self.assertEqual(started['argv'][binary - 4:binary],
+                         ['env', f'TMPDIR={temp}', f'TMP={temp}', f'TEMP={temp}'])
+        self.assertEqual(started['argv'][started['argv'].index('--add-dir') + 1], temp)
+        self.assertNotEqual(started['env'].get('TMP'), temp)  # wsl.exe itself keeps this system's
+        self.assertNotIn('TMPDIR', started['env'].get('WSLENV', ''))
+        removed = [c.args[1] for c in called.call_args_list if c.args[1][:2] == ['sh', '-c'] and 'rm -rf' in c.args[1][2]]
+        self.assertEqual([argv[-1] for argv in removed], [temp])
 
     def test_cursor_cli_in_a_distribution_reads_its_own_settings_through_the_windows_folder(self):
         """Cursor CLI's run settings are written beside the run's log on this
@@ -322,6 +343,7 @@ class WslStartTests(DispatchCase):
              patch.object(dispatched.subprocess, 'Popen', side_effect=popen), \
              patch.object(wsl, 'kill', return_value=True), \
              patch.object(wsl, 'group_alive', side_effect=[True, False, False]), \
+             patch.object(wsl, 'call', side_effect=_removes_only), \
              patch.object(wsl, 'run', return_value=''):
             run, proc = dispatched.start(self.task, client='cursor')
             session = dispatched.Session(run, proc)
@@ -329,8 +351,9 @@ class WslStartTests(DispatchCase):
             session.step()
 
         git_run.assert_called_once_with(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')
-        self.assertEqual(started['argv'][-7:], ['/home/me/.local/bin/agent', '-p', '--output-format', 'stream-json',
-                                                '--sandbox', 'enabled', '--trust'])
+        temp = f"/home/me/.imprint/tmp/{run['id']}"
+        self.assertEqual(started['argv'][-9:], ['/home/me/.local/bin/agent', '-p', '--output-format', 'stream-json',
+                                                '--sandbox', 'enabled', '--trust', '--add-dir', temp])
         self.assertEqual(started['env']['CURSOR_CONFIG_DIR'], '/mnt/c/data/dispatch/r.client')
         self.assertIn('CURSOR_CONFIG_DIR', started['env']['WSLENV'].split(':'))
         self.assertEqual(started['config']['approvalMode'], 'allowlist')

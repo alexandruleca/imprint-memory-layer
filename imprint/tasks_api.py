@@ -174,7 +174,7 @@ def dispatch_status(refresh: bool = False):
 @router.get("/dispatch/github")
 def dispatch_github():
     """This device's gh calls in the last hour and the GitHub budget left,
-    as the gate last read it (ADR 0324): Settings' Dispatcher section."""
+    as the gate last read it (ADR 0326): Settings' Dispatcher section."""
     from .dispatch import github
     try:
         return github.summary()
