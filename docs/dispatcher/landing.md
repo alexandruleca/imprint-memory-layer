@@ -29,6 +29,9 @@ Each pass resolves a project's folder and remote once; an open pull request is r
 
 ## Blockers
 
+Land holds a Task with a Blocked mark or an open Question, including an approved pull request.
+The CLI and the Board's Dispatcher strip show a reviewed Done Task under Waiting to land with `blocked: <reason>`.
+The hold adds no run, comment, or failure and clears when the block does ([ADR 0318](../adr/0318-a-tasks-own-block-holds-landing.md)).
 Land respects a Task's Blockers: a reviewed Task is merged only once each Blocker is Done and, for a Blocker in the same project whose checkpoint names a commit, that commit is in the branch the merge goes into, the same rule Work follows.
 Until then the Task waits with no run, comment or failure, and `imprint tasks dispatch status` and the Board's strip say it "waits for T-… to land"; the first pass that finds its Blockers there merges it.
 A Blocker this device deploys or fetches counts on the next pass, one merged elsewhere within five minutes, so linking one Task behind another sets the order they land in ([ADR 0282](../adr/0282-deploy-waits-for-a-tasks-blockers-to-land.md)).

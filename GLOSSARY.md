@@ -41,7 +41,7 @@ Where a Task stands: **Backlog** (captured, not yet ready to start), **Ready** (
 _Avoid_: column, state, stage
 
 **Blocked**:
-A mark on a Task, with a reason, that work on it cannot continue; it is not a Status, so the Task keeps its place.
+A mark that pauses work, review and landing for a Task and gives the reason. The Task keeps its Status.
 _Avoid_: on hold, stuck
 
 **Question**:

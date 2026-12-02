@@ -6,7 +6,7 @@ import subprocess
 import time
 from unittest.mock import Mock, patch
 
-from imprint import config_schema, landing, needs_you, tasks
+from imprint import cli_tasks, config_schema, landing, needs_you, tasks
 from imprint.dispatch import deploy, dispatched, folders, git, guards, prs, status, store
 from imprint.tasks.actors import SYSTEM
 
@@ -585,6 +585,62 @@ class BlockerTests(DeployCase):
 
     def deploy_runs(self) -> list[dict]:
         return [r for r in store.runs_of(self.task) if r['role'] == 'land']
+
+    def test_a_block_or_question_on_a_passed_task_is_a_visible_wait(self):
+        work = self.passed()
+        blocker = self.blocker()
+        with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
+            existing_rows = {r['id'] for r in needs_you.rows()['rows'] if r['task'] == self.task}
+
+        for reason, kwargs in (
+            ('Hold the release', {}),
+            ('Is the release ready?', {'options': ['Yes', 'No'], 'recommendation': 'Yes', 'category': 'decision'}),
+        ):
+            with self.subTest(reason=reason):
+                tasks.block(self.task, reason, actor=tasks.USER, **kwargs)
+                events = len(tasks.history(self.task))
+                with patch.object(deploy, 'unlanded') as blockers, patch.object(deploy, '_held') as held:
+                    self.assertEqual(self.ids(probe=True), [])
+                    self.assertIsNone(self.dispatcher.land())
+                    found = status.status('default', projects=False)
+                    blockers.assert_not_called()
+                    held.assert_not_called()
+                [waiting] = found['waiting']
+                self.assertEqual((waiting['id'], waiting['waits_for'], waiting['waits']),
+                                 (self.task, [], f'blocked: {reason}'))
+                self.assertNotIn(self.task, [s['id'] for s in found['next']])
+                self.assertIn(f"Waiting to land:\n  {self.task} {waiting['title']}: blocked: {reason}",
+                              cli_tasks._dispatch_status_text({**found, 'projects': []}))
+                self.assertFalse(self.in_remote_dev(work['commit']))
+                self.assertEqual(self.deploy_runs(), [])
+                self.assertEqual(len(tasks.history(self.task)), events)
+                self.assertEqual(guards.failures_in_a_row(), 0)
+                with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
+                    rows = {r['id'] for r in needs_you.rows()['rows'] if r['task'] == self.task}
+                self.assertLessEqual(rows, existing_rows)
+                if kwargs:
+                    tasks.answer(self.task, option=1, actor=tasks.USER)
+                else:
+                    tasks.unblock(self.task, actor=tasks.USER)
+        tasks.move(blocker, 'done', actor=tasks.USER)
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+
+    def test_a_block_set_during_the_fetch_holds_the_passed_task(self):
+        work = self.passed()
+        [candidate] = deploy.candidates('default')
+        fetch_branch = git.fetch_branch
+
+        def fetch_and_block(path, remote, branch):
+            fetched = fetch_branch(path, remote, branch)
+            if branch == 'dev':
+                tasks.block(self.task, 'Hold the release', actor=tasks.USER)
+            return fetched
+
+        with patch.object(git, 'fetch_branch', side_effect=fetch_and_block):
+            self.assertIsNone(deploy.deploy(candidate, 'default'))
+        self.assertFalse(self.in_remote_dev(work['commit']))
+        self.assertEqual(self.deploy_runs(), [])
+        self.assertEqual(self.notes('deployed'), [])
 
     def test_a_blocker_in_review_holds_the_task_with_no_run_no_comment_and_no_failure(self):
         self.passed()
