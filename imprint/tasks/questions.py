@@ -16,6 +16,7 @@ with a Ready Task that changes it.
 
 from __future__ import annotations
 
+import os
 import time
 
 from .actors import SYSTEM, _actor
@@ -147,6 +148,8 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
     with _writing(workspace) as conn:
         uid = _uid(conn, task)
         state = _state(conn, uid)
+        if 'release-offer' in (state.get('tags') or []) and os.environ.get('IMPRINT_DISPATCH_RUN'):
+            raise PermissionError('A prerelease is the person\'s answer: refused inside a Dispatched session (ADR 0330)')
         asked = _find(state, question)
         if asked is None:
             raise ValueError(f"{state['id']} has no Question waiting for an answer")

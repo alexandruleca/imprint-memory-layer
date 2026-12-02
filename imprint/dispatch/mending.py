@@ -128,7 +128,8 @@ def attempt_key(symptom: dict) -> str:
     """
     subject = symptom.get('task') or f"device:{symptom.get('device') or ''}"
     facts = (symptom.get('facts') or symptom.get('reason') or '').strip()
-    if symptom['kind'] in (symptoms.PR_CI_FAILED, symptoms.BASE_FLAKE, symptoms.BASE_MOVED_BROKE):
+    if symptom['kind'] in (symptoms.PR_CI_FAILED, symptoms.BASE_FLAKE, symptoms.BASE_MOVED_BROKE,
+                           symptoms.RELEASE_DUE):
         # One mending per failure: its id names the head, or the base and failure; the facts grow
         # as logs are read and more pull requests fail the same way (ADR 0327).
         return f"{symptom['kind']}:{subject}:{symptom['id']}"

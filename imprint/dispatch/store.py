@@ -191,6 +191,12 @@ def _prepare(conn: sqlite3.Connection) -> None:
                  ' outcome TEXT NOT NULL, runs TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (repo, number, head))')
     conn.execute('CREATE TABLE IF NOT EXISTS pr_moves (repo TEXT NOT NULL, green TEXT NOT NULL, red TEXT NOT NULL,'
                  ' result TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (repo, green, red))')
+    # Prerelease offers this device asked the person about, and where each stands (ADR 0330).
+    conn.execute('CREATE TABLE IF NOT EXISTS release_offers (id TEXT PRIMARY KEY, workspace TEXT NOT NULL,'
+                 ' project TEXT NOT NULL, repo TEXT NOT NULL, base TEXT NOT NULL, sha TEXT NOT NULL,'
+                 ' remote TEXT NOT NULL, workflow TEXT NOT NULL, tasks TEXT NOT NULL, ci_run TEXT,'
+                 ' question_task TEXT NOT NULL, state TEXT NOT NULL, at REAL NOT NULL, answered_at REAL,'
+                 ' dispatched_at REAL, run TEXT, told TEXT)')
 
 
 def _take_legacy(conn: sqlite3.Connection) -> None:

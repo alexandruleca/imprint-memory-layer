@@ -470,6 +470,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Hours within which the same check failing on the same test (or step) on two or more pull requests into one base is one symptom on the base instead of one per pull request (ADR 0327). Its mending diagnoses once and files one Task; once that lands, Imprint reruns the waiting runs once. 24 by default; 0 keeps every pull request's failure apart.",
         "example": "72: to gather failures that recur over a few days.",
     },
+    "dispatch.mend.release_due": {
+        "help": "Whether landed work that waits for a release is a symptom when gh is available (ADR 0330): Tasks a stopgap on this device waits for, or Done Tasks tagged needs-release, when the base's CI passed on a commit that carries them all and no release carries it. With Mend on, its mending asks you once per commit whether to build a prerelease; only your yes runs the project's release workflow (imprint tasks dispatch release-workflow), once. On by default.",
+        "example": "false: when releases are built on a schedule elsewhere.",
+    },
     "dispatch.mend.daily_limit": {
         "help": "How many mending sessions this device may start in a day when Mend is on. Mendings also count toward dispatch.concurrency and dispatch.daily_limit. 6 by default; 0 starts none.",
         "example": "2: to keep Mend diagnoses rare on a quiet device.",

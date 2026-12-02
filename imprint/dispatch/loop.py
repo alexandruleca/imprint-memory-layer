@@ -24,8 +24,8 @@ import time
 from .. import config, processes, tasks
 from ..tasks import refinement
 from ..tasks.view import _order as board_order
-from . import (clients, dispatched, folders, guards, landing_session, mending, pr_ci, runners, store, symptoms,
-               worktrees)
+from . import (clients, dispatched, folders, guards, landing_session, mending, pr_ci, releases, runners, store,
+               symptoms, worktrees)
 
 PASS_SECONDS = 30.0
 CLEANUP_SECONDS = 600.0
@@ -405,6 +405,12 @@ class Dispatcher:
                           file=sys.stderr, flush=True)
         self.skipped = {}
         self._retain_workspaces(workspaces)
+        for workspace in releases.pending_workspaces():
+            try:  # the person's answer to a prerelease offer, and the run it started (ADR 0330)
+                releases.follow(workspace)
+            except Exception as error:
+                print(f'[imprint] dispatcher could not follow release offers in {workspace}: {error}',
+                      file=sys.stderr, flush=True)
         for workspace in store.workspaces_with(mending.ROLE):
             try:  # a base failure's fix landed: rerun the runs that waited for it (ADR 0327)
                 pr_ci.after_fixes(workspace)
