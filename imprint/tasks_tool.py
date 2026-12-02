@@ -293,7 +293,10 @@ def notices(workspace: str | None = None, client: str | None = None) -> str:
 # (imprint/notices.py).
 
 POKE_SECONDS = 2.0
-_refreshed = {'at': 0.0}
+# The poke file's mtime at the last refresh, compared as file state to file
+# state. Wall clock vs filesystem time is a different pair of clocks: on
+# Windows a last-write can sit ahead of a later time.time() (T-p93xa).
+_refreshed = {'poke_mtime_ns': None}
 
 
 def _settle_prompt_file(board_session: str, workspace: str | None) -> None:
@@ -313,10 +316,14 @@ def refresh_prompt_notices(workspace: str | None = None, client: str | None = No
     file first, then its keys, so a keys file never claims a notice that
     was not there to print."""
     from . import notices as registry
-    _refreshed['at'] = time.time()
     found = registry.files(session())
     if found is None:
+        _refreshed['poke_mtime_ns'] = None
         return
+    try:
+        _refreshed['poke_mtime_ns'] = found.poke.stat().st_mtime_ns
+    except OSError:
+        _refreshed['poke_mtime_ns'] = None
     registry.sweep(found.folder)
     # Not only the Board speaks: the person's messages reach sessions on any workspace (ADR 0245).
     me = actor(client, workspace or '')
@@ -329,13 +336,14 @@ def refresh_prompt_notices(workspace: str | None = None, client: str | None = No
 
 def poked() -> bool:
     """Whether a comment or a message for this conversation arrived since the
-    notice file was last prepared (its ``.poke`` is newer)."""
+    notice file was last prepared (its ``.poke`` mtime differs from the one
+    that refresh recorded)."""
     from . import notices as registry
     found = registry.files(session())
     if found is None:
         return False
     try:
-        return found.poke.stat().st_mtime > _refreshed['at']
+        return found.poke.stat().st_mtime_ns != _refreshed['poke_mtime_ns']
     except OSError:
         return False
 

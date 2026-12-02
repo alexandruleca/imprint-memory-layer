@@ -16,6 +16,7 @@ from unittest.mock import patch
 from imprint import config_schema, landing, needs_you, tasks
 from imprint.dispatch import deploy, dispatched, git, guards, pr_landing, prs, status, store
 
+from test_adr_landing import README as ADR_README, entry, name, record, row
 from test_dispatch_deploy import DeployCase, _out
 from test_dispatch_run import _git
 
@@ -115,6 +116,28 @@ class PullRequestCase(DeployCase):
         _git(self.other, 'push', '-q', 'origin', f'{branch}:{branch}')
         return _out('-C', str(self.other), 'rev-parse', 'HEAD')
 
+    def commit_files(self, branch: str, files: dict[str, str], message: str, *, start: str = 'origin/main') -> str:
+        _git(self.other, 'fetch', '-q', 'origin')
+        _git(self.other, 'checkout', '-q', '-B', branch, start)
+        for path, content in files.items():
+            dest = self.other / path
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(content, encoding='utf-8')
+        _git(self.other, 'add', '-A')
+        _git(self.other, 'commit', '-qm', message)
+        _git(self.other, 'push', '-q', 'origin', branch)
+        return _out('-C', str(self.other), 'rev-parse', 'HEAD')
+
+    @staticmethod
+    def adr_files(*slugs: str) -> dict[str, str]:
+        records = list(enumerate(slugs, 1))
+        files = {f'docs/adr/{name(n, slug)}': record(n, slug.title()) for n, slug in records}
+        files['docs/adr/README.md'] = ADR_README.format(
+            current='\n'.join(entry(n, slug, slug.title()) for n, slug in records) + '\n',
+            proposed='',
+            log='\n'.join(row(n, slug, slug.title()) for n, slug in records))
+        return files
+
     def worked_by_hand(self, task: str, branch: str, commit: str, name: str) -> None:
         """An agent's checkpoint of ``commit`` on ``branch``, and the Task in Review."""
         worker = tasks.agent(f'conversation:{name}', client='codex')
@@ -149,6 +172,51 @@ class PullRequestCase(DeployCase):
 
 
 class OpenTests(PullRequestCase):
+    def test_an_adr_collision_is_resolved_on_a_separate_pr_head(self):
+        start = self.commit_files('main', self.adr_files('first'), 'Initial record')
+        branch = f'task/{self.task[2:]}-work-from-main'
+        files = self.adr_files('first', 'mine')
+        files['decision.md'] = 'See [ADR 0002](docs/adr/0002-mine.md).\n'
+        work = self.commit_files(branch, files, f'Add a decision ({self.task})', start=start)
+        self.worked_by_hand(self.task, branch, work, 'adr-worker')
+        self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        published = self.commit_files('main', self.adr_files('first', 'theirs'), 'Publish ADR 0002')
+
+        run = self.dispatcher.land()
+        self.assertEqual(run['outcome'], 'pull-request')
+        [pr] = self.github.prs
+        head = pr['headRefName']
+        self.assertTrue(head.startswith('land/'))
+        self.assertEqual(self.remote(f'refs/heads/{branch}'), work)
+        self.assertEqual(self.remote('refs/heads/main'), published)
+        self.assertIn('0002-mine.md → 0003-mine.md', pr['body'])
+        previous = self.remote(f'refs/heads/{head}')
+        pr['headRefOid'] = previous
+        with patch.object(guards, '_fetched', {}):
+            self.round_again()
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        self.assertEqual(self.github.created(), 1)
+        updated = self.remote(f'refs/heads/{head}')
+        self.assertNotEqual(updated, previous)
+        self.assertIn(previous, _out('--git-dir', str(self.bare), 'rev-list', updated).splitlines())
+        # An approval on the old head must not push a newly renumbered tree to main.
+        moved = self.commit_files('main', self.adr_files('first', 'theirs', 'another'), 'Publish ADR 0003')
+        pr.update(headRefOid=updated, reviewDecision='APPROVED')
+        config_schema.set_value('dispatch.deploy_branches', 'main')
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        self.assertEqual(self.github.created(), 1)
+        self.assertEqual(self.remote('refs/heads/main'), moved)
+        self.assertIn('0003-mine.md → 0004-mine.md', pr['body'])
+        merged = self.merge_on_github(1)
+        files = _out('--git-dir', str(self.bare), 'ls-tree', '--name-only', f'{merged}:docs/adr')
+        self.assertEqual(files.splitlines(), ['0001-first.md', '0002-theirs.md', '0003-another.md', '0004-mine.md', 'README.md'])
+        show = lambda path: _out('--git-dir', str(self.bare), 'show', f'{merged}:{path}')
+        self.assertEqual(show('decision.md'), 'See [ADR 0004](docs/adr/0004-mine.md).')
+        self.assertIn('title: ADR 0004 — Mine', show('docs/adr/0004-mine.md'))
+        self.assertIn('| [0004](0004-mine.md) | 2026-12-01 | Accepted | Mine |', show('docs/adr/README.md'))
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        self.assertEqual(_out('--git-dir', str(self.bare), 'branch', '--list', head), '')
+
     def test_the_current_remote_default_is_protected_even_with_a_stale_local_head(self):
         _git(self.repo, 'checkout', '-q', 'dev')
         _git(self.repo, 'remote', 'set-head', 'origin', 'main')
@@ -380,6 +448,33 @@ class StackedTests(PullRequestCase):
         self.settle()
         result = store.get(run['id'])
         self.assertEqual(result['outcome'], 'prepared', result['detail'])
+
+    def test_a_stacked_adr_collision_lands_only_the_tasks_pick(self):
+        start = self.commit_files('main', self.adr_files('first'), 'Initial record')
+        earlier = tasks.create('Earlier ADR', project='shop', status='ready', acceptance=['ok'])['id']
+        under = f'task/{earlier[2:]}-earlier'
+        inherited = self.commit_files(under, self.adr_files('first', 'inherited'), f'Earlier ADR ({earlier})', start=start)
+        worker = tasks.agent('conversation:earlier-adr', client='codex')
+        tasks.claim(earlier, actor=worker)
+        tasks.checkpoint(earlier, 'Earlier ADR', branch=under, commit=inherited, actor=worker)
+        branch = f'task/{self.task[2:]}-work-from-main'
+        work = self.commit_files(branch, self.adr_files('first', 'inherited', 'mine'),
+                                 f'Add my ADR ({self.task})', start=inherited)
+        self.worked_by_hand(self.task, branch, work, 'stacked-adr')
+        self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        self.commit_files('main', self.adr_files('first', 'second', 'third'), 'Publish ADRs 0002 and 0003')
+
+        self.prepare_landing()
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')
+        [pr] = self.github.prs
+        tip = self.remote(f"refs/heads/{pr['headRefName']}")
+        self.assertIn(f'(cherry picked from commit {work})',
+                      _out('--git-dir', str(self.bare), 'show', '-s', '--format=%B', tip))
+        files = _out('--git-dir', str(self.bare), 'ls-tree', '--name-only', f'{tip}:docs/adr')
+        self.assertEqual(files.splitlines(), ['0001-first.md', '0002-second.md', '0003-third.md',
+                                              '0004-mine.md', 'README.md'])
+        self.assertIn('title: ADR 0004 — Mine',
+                      _out('--git-dir', str(self.bare), 'show', f'{tip}:docs/adr/0004-mine.md'))
 
     def test_a_stacked_branch_brings_only_the_commits_naming_the_task(self):
         work = self.stacked()

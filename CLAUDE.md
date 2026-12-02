@@ -112,6 +112,7 @@ Store cross-project findings with `type: "pattern"`.
 
 - **Hosted Cursor sessions** use ACP through [`imprint/hosted/`](imprint/hosted/__init__.py).
   See [Hosted Cursor sessions](docs/agents/hosted-cursor.md) for starting and managing those sessions.
+  An ordinary session runs inside Cursor's own sandbox helper where it can; a session from a Task, or where the helper cannot confine, runs without it and says why ([ADR 0322](docs/adr/0322-a-hosted-cursor-session-runs-inside-cursors-own-sandbox-helper.md)).
 
 - **Requests run to completion** in [`chat_replies.py`](imprint/chat_replies.py) and [`voice_api.py`](imprint/voice_api.py) across window and connection changes.
   See [Chat](docs/dashboard.md#chat), the [Chat API](docs/api.md#chat) and [Echo's conversation controls](docs/live-voice.md#talk-wait-and-stop).
