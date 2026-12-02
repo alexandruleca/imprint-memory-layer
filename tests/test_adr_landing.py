@@ -226,6 +226,93 @@ class LandTests(LandingCase):
         self.git('checkout', '-q', 'dev')
 
 
+    def test_independent_amendments_keep_both_reciprocal_links_and_the_original_body(self):
+        path = str(self.root)
+        tips = []
+        for slug in ('one', 'two'):
+            self.branch(f'task/{slug}', 3, slug, slug.title())
+            self.git('checkout', '-q', f'task/{slug}')
+            link = f'[ADR 0003](0003-{slug}.md) — {slug}'
+            self.write('docs/adr/0001-first.md', record(1, 'First', 'Amended', f'- Amended by: {link}\n'))
+            self.write(f'docs/adr/0003-{slug}.md', record(3, slug.title(), extra=(
+                '- Amends: [ADR 0001](0001-first.md) — ' + slug + '\n')))
+            index = self.show('HEAD', 'docs/adr/README.md')
+            summary = entry(1, 'first', 'First')
+            self.write('docs/adr/README.md', index.replace(summary, summary + f' Amended by {link}.') + '\n')
+            self.commit(f'Amend First with {slug}')
+            tips.append(self.head())
+            self.git('checkout', '-q', 'dev')
+        first = adr_landing.land(path, self.start, tips[0], 'Land one')
+        second = adr_landing.land(path, first.commit, tips[1], 'Land two')
+        self.assertEqual(second.conflicts, [])
+        old = self.show(second.commit, 'docs/adr/0001-first.md')
+        self.assertIn('  - [ADR 0003](0003-one.md) — one', old)
+        self.assertIn('  - [ADR 0004](0004-two.md) — two', old)
+        self.assertEqual(old.split('## Context')[1], self.show(self.start, 'docs/adr/0001-first.md').split('## Context')[1])
+        self.assertIn('- Amends: [ADR 0001](0001-first.md) — two',
+                      self.show(second.commit, 'docs/adr/0004-two.md'))
+        index = self.show(second.commit, 'docs/adr/README.md')
+        self.assertIn('Amended by [ADR 0003](0003-one.md) — one. Amended by [ADR 0004](0004-two.md) — two.', index)
+        self.assert_consistent(second.commit)
+
+    def test_an_amendment_with_a_changed_rationale_still_conflicts(self):
+        base = record(1, 'First')
+        ours = record(1, 'First', 'Amended', '- Amended by: [ADR 0003](0003-one.md) — one\n')
+        theirs = record(1, 'First', 'Amended', '- Amended by: [ADR 0004](0004-two.md) — two\n',
+                        body='Different reasoning.')
+        self.assertIsNone(adr_landing.merge_amendments(base, ours, theirs))
+
+    def test_stacked_picks_exclude_inherited_records_and_number_links_across_commits(self):
+        path = str(self.root)
+        inherited = self.branch('task/inherited', 3, 'inherited', 'Inherited')
+        published = self.branch('task/published', 3, 'published', 'Published')
+        self.git('checkout', '-q', '-B', 'task/mine', inherited)
+        records = {**self.records, 3: ('inherited', 'Inherited'), 5: ('mine', 'Mine')}
+        self.write_index(records, current=sorted(records))
+        self.write('docs/adr/0005-mine.md', record(5, 'Mine'))
+        self.commit('Add my ADR (T-mine)')
+        first = self.head()
+        self.write('docs/mine.md', 'See [ADR 0005](adr/0005-mine.md).\n')
+        self.commit('Link to my ADR (T-mine)')
+        second = self.head()
+
+        replay = adr_landing.pick_series(path, published, [first, second])
+        self.assertFalse(replay.pending)
+        self.assertEqual(self.git('rev-parse', f'{replay.tip}^^'), published)
+        self.assertIn(f'(cherry picked from commit {first})', self.git('show', '-s', '--format=%B', f'{replay.tip}^'))
+        self.assertIn(f'(cherry picked from commit {second})', self.git('show', '-s', '--format=%B', replay.tip))
+        self.assertNotIn('0003-inherited.md', self.tree_files(replay.tip))
+        self.assertEqual(self.show(replay.tip, 'docs/mine.md'), 'See [ADR 0004](adr/0004-mine.md).')
+        self.assert_consistent(replay.tip)
+
+    def test_a_conflicting_stacked_patch_enters_the_sequencer_already_numbered(self):
+        path = str(self.root)
+        incoming = self.branch('task/incoming', 3, 'incoming', 'Incoming')
+        self.git('checkout', '-q', 'task/incoming')
+        self.write('docs/notes.md', 'Incoming notes.\n')
+        self.git('commit', '-qam', 'Change notes')
+        conflict = self.head()
+        self.branch('task/published', 3, 'published', 'Published')
+        self.git('checkout', '-q', 'task/published')
+        self.write('docs/notes.md', 'Published notes.\n')
+        self.git('commit', '-qam', 'Change notes on base')
+        published = self.head()
+
+        replay = adr_landing.pick_series(path, published, [incoming, conflict])
+        [pending] = replay.pending
+        self.assertIn('0004-incoming.md', self.tree_files(replay.tip))
+        self.assertIn(f'(cherry picked from commit {conflict})', self.git('show', '-s', '--format=%B', pending))
+        self.git('merge', '--ff-only', replay.tip)
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.git('cherry-pick', pending)
+        self.assertEqual(self.git('diff', '--name-only', '--diff-filter=U'), 'docs/notes.md')
+        self.write('docs/notes.md', 'Resolved notes.\n')
+        self.git('add', 'docs/notes.md')
+        self.git('-c', 'core.editor=true', 'cherry-pick', '--continue')
+        self.assertIn(f'(cherry picked from commit {conflict})', self.git('show', '-s', '--format=%B', 'HEAD'))
+        self.assert_consistent('HEAD')
+
+
 class ByHandTests(LandingCase):
     SCRIPT = Path(__file__).resolve().parent.parent / 'scripts' / 'land-adrs.py'
 

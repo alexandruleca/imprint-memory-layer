@@ -10,7 +10,7 @@ With **Land** on, a device merges clean work a Dispatched review passed or that 
 The Task stays Done with a "Deployed" note, and the remote Task branch is deleted.
 Where direct landing is unavailable, and the device has GitHub's `gh` signed in and the project's remote is on GitHub, it opens one **pull request** per reviewed Task into that branch, for you to merge on GitHub.
 A clean pull request uses the Task branch.
-A new pull request for prepared work uses `land/<task-id>-<slug>`.
+A new pull request for prepared work or a numbered ADR integration uses `land/<task-id>-<slug>`.
 Land can advance an existing head when the result builds on it.
 Its title starts with the Task id.
 Its body names the Task, quotes the review that passed it, and lists its commits and, from a stacked branch, what it leaves out.
@@ -77,7 +77,11 @@ When it needs a product decision, it asks a [Question](../tasks.md#questions) an
 The Task stays available past its usual archive date until Land records its deployment.
 
 In a project that keeps architecture decision records in `docs/adr/` with their index in `docs/adr/README.md`, as this one does, Land first numbers a Task's new records after the base's highest and merges the index record by record, rebuilding its decision log.
-A number another Task took meanwhile, or a conflict in the index alone, therefore needs no landing session.
+A number another Task took meanwhile, or a conflict in the index alone, therefore needs no separate conflict-resolution session.
+Land numbers the ADRs in a stack using only the selected patches and preserves each pick's original commit ID.
+If those patches also conflict, the session resolves the remaining conflicts and checks that the records and index agree.
+Land combines independent amendment links on the same published record when the rest of the record agrees.
+For pull requests, the prepared tree reflects the target Land fetched, so merge against the current base only after its checks pass ([ADR 0321](../adr/0321-land-integrates-adrs-before-publication.md)).
 To merge such a branch yourself, run `python scripts/land-adrs.py <branch>` on the base instead of `git merge` ([ADR 0305](../adr/0305-the-merge-path-numbers-a-branchs-adrs-and-merges-their-index.md)).
 
 Landing sessions count toward the same concurrency, daily and failure limits as Work.

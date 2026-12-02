@@ -13,7 +13,13 @@ The next dashboard server start ends processes left by a crash.
   Choose a project this device knows a folder for (mapped, or where an agent session last worked), optionally a model from Cursor's own list (else your Cursor default) and a mode (**Agent**, **Plan** or **Ask**), and type the first message.
   Imprint starts Cursor's `cursor-agent acp` in the project's folder, inside its WSL distribution on Windows (a project with its folder on Windows itself is listed but cannot be chosen), natively on macOS and Linux, and its panel opens at once.
   The form says it runs only here: a terminal cannot continue it.
-  - The session runs **without a sandbox**: Cursor ignores its sandbox in this mode, so the form and the panel say "No sandbox: commands outside your allowlist ask you".
+  - Cursor ignores its own sandbox in this mode, so Imprint starts the whole session inside **Cursor's sandbox helper**, `cursorsandbox`, beside Cursor's binary ([ADR 0322](../adr/0322-a-hosted-cursor-session-runs-inside-cursors-own-sandbox-helper.md)).
+    A confined session writes only in the project, `/tmp`, `~/.cursor` and Cursor's sign-in folder; in `~/.cursor`, `mcp.json`, `hooks.json`, `rules/`, `skills/`, `agents/`, `commands/` and `imprint-wsl` stay read-only.
+    Reads and the network stay open, Windows programs do not start from WSL, and Imprint's tools do not run inside.
+    Even a command you allow fails to write anywhere else.
+    Each start checks the sandbox first. Where it cannot confine (no helper, no Landlock, a test write that got through), the session runs without it.
+    A session from **Work on this in Cursor** also runs without it, because it needs Imprint's tools to claim its Task.
+    The panel says which: "Confined: …" or "No sandbox (<reason>): commands outside your allowlist ask you".
     Imprint never passes `--force`.
     A command, an edit, a read outside the project, a web request or an MCP tool (Imprint's own included) outside your Cursor allowlist asks first.
   - Its requests and questions wait where Claude Code's prompts do ([ADR 0281](../adr/0281-a-hosted-sessions-requests-and-questions-wait-in-the-prompt-store-with-cursors-own-choices.md)): on its Live card, in its panel, and in **Needs you** as "Cursor (hosted) in `<project>`"; they count toward the floating button's and the tray's number, and the first answer from any of them counts.

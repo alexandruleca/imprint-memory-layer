@@ -195,7 +195,7 @@ def _released_at_persons_word(run: dict) -> bool:
 
 
 def pull_request_lines(symptom: dict | None) -> list[str]:
-    """What a mending of failing pull-request checks is told (ADR 0322)."""
+    """What a mending of failing pull-request checks is told (ADR 0325)."""
     from . import pr_ci
     kind = (symptom or {}).get('kind')
     if kind == pr_ci.BASE_FLAKE:
@@ -289,6 +289,68 @@ def landability_lines(worktree: dict, handoff: dict | None = None) -> list[str]:
     return lines
 
 
+# How far back a review looks along the Task branch for the commit its base
+# already holds: the Task's own commits and base merges, never a long history.
+_LANDED_WALK = 200
+
+
+def landed_work(path: str, worktree: dict, *, checked: str | None, made: str | None) -> dict | None:
+    """Where a reviewed Task's work is when its base already holds all of it,
+    as when a session landed it by hand before the review (T-z4vek), so
+    ``git diff <base>...HEAD`` is empty. ``checked`` is the work the review
+    checks (the Task's last checkpoint commit, or its branch's newer tip) and
+    ``made`` the commit the Dispatcher made its branch from, read before this
+    run's own checkpoint. ``work`` is the newest commit of the Task branch's
+    first-parent line that the base holds; ``merge`` the merge that brought it
+    into the base, onto its first parent ``onto``; else ``since``, where the
+    branch was made, when the work went into the base without a merge. A work
+    commit on the base's own line with neither is named alone when the Task's
+    checkpoint names it. None when the diff is not empty or the branch has no
+    commits of its own; a Git failure gives None too, as this only guides the
+    reviewer and never stops the review."""
+    if not checked or any(worktree.get(key) for key in ('scratch', 'merge_pending', 'merge_deferred',
+                                                         'catch_up', 'handoff_pending')):
+        return None
+    tip, target = worktree['tip'], worktree['base_commit']
+    try:
+        if not git.is_ancestor(path, target, tip) or git.tree_id(path, tip) != git.tree_id(path, target):
+            return None
+        line = git.run(path, 'rev-list', '--first-parent', f'--max-count={_LANDED_WALK}', tip).split()
+        work = next((commit for commit in line if git.is_ancestor(path, commit, target)), None)
+        since = made and git.tip_of(path, made)
+        if work is None or work == since:
+            return None
+        merge = git.landing_merge(path, work, target)
+        if merge:
+            return {'work': work, 'merge': merge, 'onto': git.run(path, 'rev-parse', f'{merge}^1')}
+        if since and git.is_ancestor(path, since, work):
+            return {'work': work, 'since': since}
+        return {'work': work} if work == git.tip_of(path, checked) else None
+    except git.GitError:
+        return None
+
+
+def landed_lines(landed: dict | None, worktree: dict) -> list[str]:
+    """What a reviewer reads when the base already holds the Task's work
+    (``landed_work``): the merge that landed it or the Task's own commits,
+    instead of an empty diff."""
+    if not landed:
+        return []
+    work, target = landed['work'], worktree['base_commit']
+    line = (f"- Work already in the base: {worktree['base']} at {target} holds this Task's work "
+            f"(its commit {work}), so `git diff {target}...HEAD` is empty. ")
+    if landed.get('merge'):
+        merge, onto = landed['merge'], landed['onto']
+        line += (f"Review the merge that landed it, {merge}: `git diff {onto} {merge}` for its changes "
+                 f"and `git log {onto}..{merge}` for the commits it brought in.")
+    elif landed.get('since'):
+        line += (f"Review the Task's own commits since its branch was made from {landed['since']}: "
+                 f"`git log --first-parent {landed['since']}..{work}` and `git diff {landed['since']} {work}`.")
+    else:
+        line += f"Review the Task's own checkpoint commits, from `git show {work}` back."
+    return [line + ' Judge them against the criteria and decide as usual.']
+
+
 def asked_in_run(run: dict, state: dict) -> bool:
     """Whether this run's session ended waiting on a Question it asked (ADR
     0256): it stopped for the person, which is not a failure."""
@@ -368,10 +430,12 @@ def review_decision_in_run(run: dict) -> str | None:
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
            note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = (),
-           symptom: dict | None = None, live_holder: dict | None = None) -> str:
+           symptom: dict | None = None, live_holder: dict | None = None, landed: dict | None = None) -> str:
     """The Dispatched session's prompt: the Task, where to work, the claim
     token, its Handoff when it was worked on before, its client's ``note``
-    about its own sandbox, and the instructions of ``imprint-dispatch``."""
+    about its own sandbox, and the instructions of ``imprint-dispatch``.
+    ``landed`` (``landed_work``) names a reviewed Task's own commits when its
+    base already holds them."""
     doing = {'work': 'work on', 'review': 'review', 'refine': 'refine',
              'shepherd': 'judge whether the person is needed on', 'landing': 'land',
              'mend': 'mend'}[role]
@@ -429,6 +493,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         *([f'- Review against: {base} (`git diff {base}...HEAD` when it is a commit)',
            '- Your role: review. Follow the "Reviewing" part of the instructions below.'] if role == 'review' else []),
         *(landability_lines(worktree, handoff) if role == 'review' else []),
+        *(landed_lines(landed, worktree) if role == 'review' else []),
         *(['- Your role: refine. Follow the "Refining" part of the instructions below.'] if role == 'refine' else []),
         *(['- Your role: review (hand-back). Follow the hand-back instructions below (called "Shepherding" in older skills), and end your last '
            'message with its verdict line.'] if role == 'shepherd' else []),
@@ -909,6 +974,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     # branch, at its last commit when that branch is not here yet (ADR 0223).
     handoff = (tasks.handoff(state['id'], workspace=workspace)
                if state.get('checkpoints') and role not in READ_ONLY_ROLES else None)
+    # Where the Task's own commits start, read before this run's checkpoint adds a base of its own (T-z4vek).
+    made = guards.made_from(state['id'], workspace) if role == 'review' else None
     if landing and (not handoff or not git.has_commit(folder['path'], handoff.get('commit'))):
         raise LookupError(f"{state['id']}: its reviewed work is missing")
     if landing and git.run(folder['path'], 'rev-parse', '--verify', '--end-of-options',
@@ -1044,7 +1111,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         runners.check(runner.argv(binary, context))  # a refused command line goes no further
         fields = {'worktree': worktree['path'], 'branch': worktree['branch'], 'base': worktree['base']}
         if landing:
-            fields['refs'] = json.dumps({**landing, 'conflicts': worktree['landing_conflicts']})
+            fields['refs'] = json.dumps({**worktree['landing'], 'conflicts': worktree['landing_conflicts']})
         publish_integration = worktree.get('integrated') or (
             role == 'review' and start_at and not worktree.get('catch_up') and not worktree.get('handoff_pending')
             and (start_at != worktree['tip'] or on_branch != worktree['branch']))
@@ -1093,11 +1160,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             tasks.comment(state['id'], text, actor=SYSTEM, workspace=workspace,
                           to=['holder'] if live_holder else ['user'])
         review_base = (worktree['merge_pending'] or worktree['base_commit']) if role == 'review' else None
+        landed = landed_work(folder['path'], worktree, checked=start_at, made=made) if role == 'review' else None
         prompt_state = claimed.get('task') or state
         text = prompt(prompt_state, workspace=workspace, worktree=worktree, token=claimed.get('token') or '',
                       role=role, note=runner.note, handoff=handoff, base=review_base,
                       said=persons_comments(state['id'], workspace) if state.get('id') else (),
-                      symptom=symptom, live_holder=live_holder)
+                      symptom=symptom, live_holder=live_holder, landed=landed)
         # What the client may do where it runs beyond what every run gets
         # (Codex: loopback behind its proxy), asked of the binary that starts
         # now, in the worktree it starts in: a Codex updated or replaced since

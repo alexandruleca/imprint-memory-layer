@@ -42,7 +42,7 @@ Each has a `dispatch.mend.*` threshold:
 - `dispatch.mend.deploy_conflicts` (2) times Land met conflicts on one Done Task within `dispatch.mend.deploy_conflict_hours` (24): each landing session that began with Git stopped on conflicts counts once.
   The symptom can appear on any paired device that has received the conflict notes and clears when the Task lands or the count in the window falls below the threshold;
 - a finished CI run on the base that failed, when `gh` is available (`dispatch.mend.ci_failed`): checked at most every five minutes: `imprint tasks dispatch status` waits for the check, the Board's strip starts it in the background and shows the last answer, and Needs you shows what it last found.
-- failing checks on an open pull request of a Task's branch, or of the one Land keeps for it (`pr_ci_failed`, `dispatch.mend.pr_ci_failed`), with the pull request, its head, the failed checks and the failing tests or steps, read once from each failed run's log ([ADR 0322](../adr/0322-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md)).
+- failing checks on an open pull request of a Task's branch, or of the one Land keeps for it (`pr_ci_failed`, `dispatch.mend.pr_ci_failed`), with the pull request, its head, the failed checks and the failing tests or steps, read once from each failed run's log ([ADR 0325](../adr/0325-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md)).
   It comes with the same check as the base's CI, from the repository's open pull requests listed once for every Task branch;
 - the same check failing on the same test, or the same step, on two or more pull requests into one base within `dispatch.mend.base_flake_hours` (24): one `base_flake` symptom on the base that lists them, while their own symptoms wait under it.
   Its mending diagnoses once and files one Task; once that Task lands, Imprint reruns each waiting run once through `rerun_ci`'s checks, and comments on the Task of each pull request whose run cannot hold the fix that its next worker should take the base in.
@@ -53,7 +53,7 @@ While concurrency is full or a limit holds the Dispatcher, it starts nothing but
 
 ## GitHub budget
 
-Every `gh` call Imprint makes goes through one gate that counts it and keeps within your GitHub account's hourly budget, which every device, agent session and terminal signed in as you shares ([ADR 0321](../adr/0321-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
+Every `gh` call Imprint makes goes through one gate that counts it and keeps within your GitHub account's hourly budget, which every device, agent session and terminal signed in as you shares ([ADR 0324](../adr/0324-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
 Before background polling (the CI symptom above, pull-request reads for the strip, Needs you, Land's line-up and the Shepherd) it reads what is left with `gh api rate_limit`, which GitHub does not count, at most once a minute.
 While less than `dispatch.github.floor` percent (20 by default) of a budget is left, that polling waits until GitHub's reset, and the strip and status say so once.
 What you ask for and merges in progress still go through: opening or editing a pull request, a landing under way, the approval check before a merge, Land's base CI check and Mend's CI rerun.

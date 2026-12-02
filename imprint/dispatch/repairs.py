@@ -295,7 +295,7 @@ def rerun(gh_run: str, repo: str | None, *, targets: list[str], workspace: str, 
     cancelled, no live interactive session holds one of ``targets``, and Mend
     has not re-run it before on this device (ADR 0313): ``rerun_ci``'s check,
     for a mending's request and for Imprint's own rerun after a base fix
-    lands (ADR 0322). Returns (performed, reason)."""
+    lands (ADR 0325). Returns (performed, reason)."""
     for ref in targets:
         if reason := _live_interactive(_task_state(ref, workspace)):
             return False, reason

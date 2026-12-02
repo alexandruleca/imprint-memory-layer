@@ -406,7 +406,7 @@ class Dispatcher:
         self.skipped = {}
         self._retain_workspaces(workspaces)
         for workspace in store.workspaces_with(mending.ROLE):
-            try:  # a base failure's fix landed: rerun the runs that waited for it (ADR 0322)
+            try:  # a base failure's fix landed: rerun the runs that waited for it (ADR 0325)
                 pr_ci.after_fixes(workspace)
             except Exception as error:
                 print(f'[imprint] dispatcher could not rerun runs after a base fix in {workspace}: {error}',

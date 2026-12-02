@@ -25,7 +25,7 @@ SWITCH_OFF = 'switch_off'
 NOT_LANDED = 'not_landed'
 DEPLOY_CONFLICTS = 'deploy_conflicts'
 CI_FAILED = 'ci_failed'
-# Failing checks on Task pull requests, and the same failure on several of one base (ADR 0322).
+# Failing checks on Task pull requests, and the same failure on several of one base (ADR 0325).
 PR_CI_FAILED = pr_ci.PR_CI_FAILED
 BASE_FLAKE = pr_ci.BASE_FLAKE
 
@@ -265,7 +265,7 @@ def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict | None:
             optional=True)
         listed = json.loads(raw or '[]')
     except github.Deferred:
-        # The gate holds optional polling and says so once (ADR 0321): keep the last answer.
+        # The gate holds optional polling and says so once (ADR 0324): keep the last answer.
         _ci_cache[key] = (time.monotonic(), held[1] if held else None)
         return held[1] if held else None
     except (prs.GitHubError, ValueError, TypeError) as error:
@@ -315,7 +315,7 @@ def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
         _ci_found[workspace] = (time.monotonic(), [])
         pr_ci.check(workspace)
         return []
-    pr_ci.check(workspace)  # failing checks of Task pull requests, from the batched list (ADR 0322)
+    pr_ci.check(workspace)  # failing checks of Task pull requests, from the batched list (ADR 0325)
     if not _setting('dispatch.mend.ci_failed'):
         _ci_found[workspace] = (time.monotonic(), [])  # no base CI asked for: only the pull requests'
         return []
@@ -393,7 +393,7 @@ def _ci_failed(workspace: str, *, now: float, ci: str = ASK) -> list[dict]:
 
 
 def _pull_requests(workspace: str, *, now: float, ci: str) -> list[dict]:
-    """``base_flake`` and ``pr_ci_failed`` (ADR 0322), from the check that also reads the base's CI:
+    """``base_flake`` and ``pr_ci_failed`` (ADR 0325), from the check that also reads the base's CI:
     asked, started or read as ``ci`` says."""
     if not _setting('dispatch.mend.pr_ci_failed'):
         return []
