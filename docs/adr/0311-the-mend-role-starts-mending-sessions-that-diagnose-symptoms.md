@@ -3,9 +3,10 @@ title: ADR 0311 — The Mend role starts mending sessions that diagnose symptoms
 description: With Mend on, a due symptom starts a read-only Dispatched mending first in the pass, with limits, a diagnosis and a Mend log entry; repairs come later.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-01
 - Amends: [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) — Mend's sessions now start from due symptoms; the rest of that record (symptoms, display, rejected alternatives) stays
+- Amended by: [ADR 0312](0312-mend-survives-switch-offs-and-coordinates-attempts.md) — switch-off priority, reservations and failure handling
 - Related: [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md), [ADR 0272](0272-a-device-can-keep-to-itself-taking-only-its-own-tasks.md), [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md), [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md), [ADR 0298](0298-each-dispatcher-role-may-pin-its-own-client.md), [ADR 0304](0304-a-review-run-that-returned-or-passed-finishes-even-when-the-task-moved-on.md), [the Board](../tasks.md)
 
 ## Context

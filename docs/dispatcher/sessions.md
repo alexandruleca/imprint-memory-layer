@@ -37,12 +37,12 @@ Each has a `dispatch.mend.*` threshold:
 
 - the same pass-over reason for one Task for `dispatch.mend.pass_over_minutes` (30 by default);
 - `dispatch.mend.failures_in_a_row` (2) failed sessions in a row on the device;
-- a failure-limit switch-off (`dispatch.mend.switch_off`), recorded when the Dispatcher switched itself off and over once you switch a role on again; roles you switched off yourself are not one;
+- a failure-limit switch-off (`dispatch.mend.switch_off`), recorded when the Dispatcher switched the other roles off and over once you switch a role other than Mend on again. Manually switching roles off does not generate this symptom.
 - a Done Task not landed for `dispatch.mend.not_landed_hours` (2);
 - `dispatch.mend.deploy_conflicts` (2) times Land met conflicts on one Done Task within `dispatch.mend.deploy_conflict_hours` (24): each landing session that began with Git stopped on conflicts counts once.
   The symptom can appear on any paired device that has received the conflict notes and clears when the Task lands or the count in the window falls below the threshold;
 - a finished CI run on the base that failed, when `gh` is available (`dispatch.mend.ci_failed`): checked at most every five minutes: `imprint tasks dispatch status` waits for the check, the Board's strip starts it in the background and shows the last answer, and Needs you shows what it last found.
 
-Symptoms show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in Needs you's **Symptoms** group with their facts and age, whether or not a later Mend role is on.
+Symptoms show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in Needs you's **Symptoms** group with their facts and age, whether or not Mend is on.
 Each disappears when its cause clears.
 While concurrency is full or a limit holds the Dispatcher, it starts nothing but still checks each Task it passed over: one no longer in line is forgotten, and one passed over for its project's folder or for work missing from this device is checked again, so its symptom ends when that is fixed.

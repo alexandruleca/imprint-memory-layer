@@ -785,8 +785,10 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     workspace = _workspace(workspace)
     skip_claim = False
     if role == 'mend':
-        if not symptom:
-            raise ValueError('a mending needs its symptom')
+        if not symptom or (symptom.get('task') or '') != (task or '') or symptom.get('workspace') != workspace:
+            raise ValueError('a mending needs a symptom for this Task or device and workspace')
+        if not mending.is_local(symptom) or not mending.available(symptom):
+            raise LookupError('the symptom is left to another device or has already been taken')
         # Every Task mending is comment-only: never claim or checkpoint.
         skip_claim = True
         if task:
@@ -959,6 +961,23 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             on_wait()
         _call_off(cancelled)
     try:
+        if role == 'mend' and task:
+            from . import claimcheck
+            reservation = mending.board_mend.claim(
+                task, mending.board_key(symptom), workspace,
+                duration=60 * guards.limit('dispatch.session_minutes') + 600)
+            if reservation is None:
+                store.update(run_id, ended_at=time.time(), outcome='refused',
+                             detail='the mending was already claimed')
+                raise ClaimLost(f'{task}: the mending was already claimed')
+            mend_refs['mend_claim'] = reservation['id']
+            run['refs'] = json.dumps(mend_refs)
+            store.update(run_id, refs=run['refs'])
+            claimcheck.exchange(workspace, time.time(), on_wait=waiting)
+            if not mending.holds_claim(run):
+                store.update(run_id, ended_at=time.time(), outcome='refused',
+                             detail='another device claimed the mending first')
+                raise ClaimLost(f'{task}: another device claimed the mending first')
         if not skip_claim:
             # The claim must reach the paired devices before the client starts (ADR 0224).
             from . import claimcheck
@@ -1058,6 +1077,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         if distro:
             argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
         _call_off(cancelled)  # the last moment it can be called off
+        if role == 'mend' and not mending.holds_claim(run):
+            raise Cancelled('another device claimed the mending first')
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
         env = _env(workspace, run_id)
@@ -1089,8 +1110,6 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             kill(proc.pid, proc)  # it started, but what had to follow did not
         ended = finish(run_id, None, reason=f'could not start: {error}')
         raise StartFailed(f"{state['id']} could not start: {error}", ended) from error
-    if role == 'mend' and symptom:
-        mending.remember_attempt(symptom, run_id)
     return {**run, 'pid': proc.pid, 'pid_started': identity, 'started_at': began}, proc
 
 
@@ -1154,7 +1173,9 @@ class Session:
         if self.run.get('role') == mending.ROLE:
             refs = mending._refs(self.run)
             if refs.get('skip_claim') or not task:
-                return None  # a mending that never claimed: it ends when its client does
+                if not mending.holds_claim(self.run):
+                    return 'was stopped: its mending reservation ended', True
+                return None
         state = _state_or_none(task, workspace) if task else None
         if state is None:
             return f'was stopped: {GONE}', True
@@ -1466,24 +1487,29 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         error = None
     if run['role'] == 'mend' and not lost:
         from . import mend_log, mending
-        try:  # the Tasks it filed, for the Mend log and its digest (ADR 0312)
+        try:  # the Tasks it filed, for the Mend log and its digest (ADR 0313)
             mend_log.collect_filed(run)
         except Exception as error:  # the run's end is recorded whatever the Board says
             print(f'[imprint] dispatcher could not list what mending {run_id} filed: {error}',
                   file=sys.stderr, flush=True)
-        # Before claim-lost checks: a live-holder, Done, or device mending never claimed.
+        if not mending.holds_claim(run):
+            stopped, reason = True, 'its mending reservation ended'
         if stopped or reason:
             outcome, detail = 'stopped' if stopped else 'failed', reason or 'ended without a diagnosis'
+            diagnosis = mending.diagnosis_from(run, state) if outcome == 'failed' else ''
+            mending.finish_claim(run, outcome, diagnosis or detail)
             mending.add_log(workspace=workspace, symptom=mending.symptom_of(run) or {
                 'kind': run.get('title') or 'mend', 'task': task, 'project': run.get('project'),
                 'workspace': workspace, 'device': None, 'id': None,
-            }, diagnosis=detail, run_id=run_id, live_holder=bool(mending._refs(run).get('live_holder')),
+            }, diagnosis=diagnosis or detail, run_id=run_id, live_holder=bool(mending._refs(run).get('live_holder')),
                             outcome=outcome, detail=detail)
             mending.release_if_held(run, state)
         else:
-            outcome, detail = mending.finish_mending(run, state, label, exit_code=exit_code)
+            outcome, detail = mending.finish_mending(run, state, exit_code=exit_code)
+        if outcome in ('mended', 'failed') and (symptom := mending.symptom_of(run)):
+            mending.remember_attempt(symptom, run_id)
         store.update(run_id, ended_at=time.time(), exit_code=exit_code, outcome=outcome, detail=detail)
-        if started and read_only(run):
+        if run.get('worktree'):
             _remove_scratch(run)
         return store.get(run_id)
     reached_review = (state is not None and run['role'] == 'work' and state.get('kind') != 'feature'
