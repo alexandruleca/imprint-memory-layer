@@ -128,6 +128,10 @@ def attempt_key(symptom: dict) -> str:
     """
     subject = symptom.get('task') or f"device:{symptom.get('device') or ''}"
     facts = (symptom.get('facts') or symptom.get('reason') or '').strip()
+    if symptom['kind'] in (symptoms.PR_CI_FAILED, symptoms.BASE_FLAKE):
+        # One mending per failure: its id names the head, or the base and failure; the facts grow
+        # as logs are read and more pull requests fail the same way (ADR 0327).
+        return f"{symptom['kind']}:{subject}:{symptom['id']}"
     if symptom['kind'] in (symptoms.SWITCH_OFF, symptoms.CI_FAILED, ASKED):
         facts = f"{symptom['id']}:{facts}"
     return f"{symptom['kind']}:{subject}:{facts}"
@@ -502,6 +506,11 @@ def finish_mending(run: dict, state: dict | None, label: str | None = None, *,
         detail = 'ended without a diagnosis'
     finish_claim(run, outcome, diagnosis or detail)
     logged_diagnosis = diagnosis or detail
+    if symptom.get('kind') == symptoms.BASE_FLAKE:
+        from . import pr_ci
+        filed = pr_ci.record_filed(run, symptom)
+        if filed:
+            logged_diagnosis += f'\n\nFiled {filed}; once it lands, Imprint reruns the waiting runs once.'
     from . import repairs
     refused = repairs.refusals_for(run['id'])
     if refused:

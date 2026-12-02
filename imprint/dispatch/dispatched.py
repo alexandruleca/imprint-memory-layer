@@ -194,6 +194,32 @@ def _released_at_persons_word(run: dict) -> bool:
     return False
 
 
+def pull_request_lines(symptom: dict | None) -> list[str]:
+    """What a mending of failing pull-request checks is told (ADR 0327)."""
+    from . import pr_ci
+    kind = (symptom or {}).get('kind')
+    if kind == pr_ci.BASE_FLAKE:
+        waiting = '; '.join(f"#{pr.get('number')} ({pr.get('task')}, run {pr.get('run') or '?'}, {pr.get('pr_url') or ''})"
+                            for pr in (symptom.get('prs') or [])[:10])
+        filed = pr_ci.filed_for(symptom['id'])
+        if filed:
+            return [f'- Waiting pull requests: {_line(waiting)}',
+                    f'- An earlier mending of this base failure already filed {filed}: do not file another. '
+                    f'Diagnose, and comment what you find on {filed}. Once it lands, Imprint re-runs each waiting '
+                    'run once; do not ask for rerun_ci on them yourself.']
+        return [f'- Waiting pull requests: {_line(waiting)}',
+                '- The same check fails the same way on several pull requests into one base: diagnose it once, '
+                'on the base, and file one Task for it in Backlog (task_edit create) with the evidence, putting '
+                f"the line `{pr_ci.MARKER} {symptom['id']}` in its description. Once that Task lands, Imprint "
+                're-runs each waiting run once; do not ask for rerun_ci on them yourself.']
+    if kind == pr_ci.PR_CI_FAILED:
+        return ['- The facts name the pull request, its head, the failed checks and runs, and the tests or steps '
+                "that failed as Imprint read them from the run's log. Tell a failure of the Task's own change from "
+                'a flake: for a flake ask for rerun_ci on the run; for its own failure comment numbered instructions '
+                'for its next worker (comment_instructions).']
+    return []
+
+
 def handoff_lines(handoff: dict | None, project: str) -> list[str]:
     """Earlier work on the Task, from its Handoff: where the session continues."""
     if not handoff or not handoff.get('checkpoints'):
@@ -479,6 +505,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            *(['- Asked by the person: they asked for this mending, with or without a symptom. Find why the '
               'flow is not moving this Task, or say that nothing stops it.']
              if (symptom or {}).get('kind') == 'asked' else []),
+           *pull_request_lines(symptom),
            *([f"- Live holder: {tasks.label(live_holder)} holds this Task. "
               "Diagnose and comment to holder only; do not ask a Question or request a repair."]
              if live_holder else

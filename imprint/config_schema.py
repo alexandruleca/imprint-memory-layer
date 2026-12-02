@@ -109,9 +109,17 @@ DISPATCH_LIMITS = {
     'dispatch.mend.deploy_conflicts': (0, 20),
     'dispatch.mend.deploy_conflict_hours': (0, 720),
     'dispatch.mend.daily_limit': (0, 100),
+    'dispatch.mend.base_flake_hours': (0, 720),
     # Percent of an hour's GitHub budget below which optional polling waits (ADR 0326).
     'dispatch.github.floor': (0, 90),
 }
+
+
+def _bounded_float(raw: Any, low: float, high: float) -> float:
+    value = float(raw)
+    if value < low or value > high:
+        raise ValueError(f'must be between {low} and {high}')
+    return value
 
 
 def dispatch_concurrency(raw: Any) -> int:
@@ -558,6 +566,12 @@ SETTINGS: list[Setting] = [
             "Hours over which deploy conflicts are counted for a symptom; 0 off"),
     Setting("dispatch.mend.ci_failed", "IMPRINT_DISPATCH_MEND_CI_FAILED", True, bool,
             "Whether a finished failing CI run on a project's base is a symptom when gh is available"),
+    # Failing checks on Task pull requests (ADR 0327).
+    Setting("dispatch.mend.pr_ci_failed", "IMPRINT_DISPATCH_MEND_PR_CI_FAILED", True, bool,
+            "Whether failing checks on an open Task pull request are a symptom when gh is available"),
+    Setting("dispatch.mend.base_flake_hours", "IMPRINT_DISPATCH_MEND_BASE_FLAKE_HOURS", 24.0,
+            lambda raw: _bounded_float(raw, *DISPATCH_LIMITS['dispatch.mend.base_flake_hours']),
+            "Hours within which the same failure on two or more pull requests of one base is one symptom on the base; 0 off"),
     Setting("dispatch.mend.daily_limit", "IMPRINT_DISPATCH_MEND_DAILY_LIMIT", 6,
             lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.daily_limit']),
             "Mending sessions this device may start a day when Mend is on; 0 starts none"),

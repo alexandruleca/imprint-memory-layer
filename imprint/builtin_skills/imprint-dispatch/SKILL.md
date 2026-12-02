@@ -71,6 +71,8 @@ When your prompt says you are to **mend**, Imprint started you for a **symptom**
    - Always end your last message with exactly `MEND: diagnosis — <one sentence>`, with or without a Task.
    - Imprint records a Mend log entry from your diagnosis when the run ends: your own comment on the Task, else that line. Without either, the mending is recorded as failed. Each repair request is also a Mend log entry.
 6. **File follow-ups in Backlog only**, with evidence in the description: a systemic cause (code or process that keeps producing the symptom), or a lesson about how agents should work (a skill-change Task). Never create them in Ready.
+   - **Failing pull-request checks** (`pr_ci_failed`): the facts name the pull request, its head, the failed checks and runs, and the failing tests or steps from the run's log. Tell a failure of the Task's own change from a flake: ask for `rerun_ci` on a flake's run; comment numbered instructions for the Task's own failure.
+   - **The same failure on several pull requests** (`base_flake`): diagnose it once on the base and file exactly one Task for it, with the line `Mend symptom: <symptom id>` from your prompt in its description. Imprint reruns the waiting runs once that Task lands; do not ask for `rerun_ci` on them yourself.
 7. **A choice only the person can make:** ask a Question (see Rules). Do not invent a repair outside the five, and never change Board links or claims yourself.
 8. **Never edit the repository.** End once the diagnosis, any repairs, and any Backlog Tasks are recorded.
 
