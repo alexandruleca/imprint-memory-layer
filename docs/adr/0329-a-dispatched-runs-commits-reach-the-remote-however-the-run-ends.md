@@ -1,5 +1,5 @@
 ---
-title: ADR 0326 — A Dispatched run's commits reach the remote however the run ends
+title: ADR 0329 — A Dispatched run's commits reach the remote however the run ends
 description: When a Dispatched Work or Review run ends without reaching Review, by asking a Question, releasing, being stopped, timing out or failing, Imprint pushes its Task branch if the remote lacks the branch's last commit.
 ---
 

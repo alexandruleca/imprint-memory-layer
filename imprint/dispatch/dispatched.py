@@ -1488,7 +1488,7 @@ def _push(run: dict) -> tuple[bool | None, str]:
 def _push_unpublished(run: dict) -> str:
     """Push a Work or Review run's Task branch when the remote lacks its last
     commit, however the run ended: a Question, a release, a stop, a time
-    limit or a failure (ADR 0238, as amended by ADR 0326). Other devices see
+    limit or a failure (ADR 0238, as amended by ADR 0329). Other devices see
     only what the remote holds. Never the base, never a read-only run's
     copy, and nothing for a branch with no commits of its own; '' when
     nothing was pushed, else what ``_push`` said."""

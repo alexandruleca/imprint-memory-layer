@@ -62,7 +62,7 @@ class PushTests(RemoteCase):
         self.assertIn('pushed', run['detail'])
 
     def test_a_run_that_commits_and_asks_a_question_has_its_branch_pushed(self):
-        """However a run ends, commits other devices cannot see are pushed (ADR 0326)."""
+        """However a run ends, commits other devices cannot see are pushed (ADR 0329)."""
         with patch.dict(os.environ, {'FAKE_MODE': 'commit-then-ask'}):
             run = dispatched.run(self.task)
         self.assertEqual(run['outcome'], 'stopped', run)
