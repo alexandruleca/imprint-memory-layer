@@ -7,12 +7,13 @@ signed in as the person. This gate is the only way Imprint's own code runs
 
 - **Counted.** Each call is recorded in this device's Dispatcher store, so
   the status says how many this device made in the last hour.
-- **The floor.** Before an optional call (background polling: symptom
-  checks, pull-request refreshes, base CI probes) the gate reads the budget
+- **The floor.** Before an optional call (background polling: Mend's
+  symptom checks, pull-request reads for display and line-ups) the gate reads the budget
   left with ``gh api rate_limit``, which GitHub does not count, at most once a
   minute. While less than ``dispatch.github.floor`` percent of that call's
   budget is left, optional calls wait until GitHub's reset. Calls the person
-  asked for and merges in progress are not optional: the floor never holds them.
+  asked for, merges in progress and Land's base CI probe are not optional:
+  the floor never holds them.
 - **GitHub's stop.** A call GitHub refuses for a rate limit stops every call
   of its kind (REST or GraphQL) until the time GitHub gives: the budget's reset
   when it is spent, else a retry-after, else a minute that doubles while
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import time
@@ -136,7 +138,7 @@ def _run(args: tuple[str, ...], body: str | None, timeout: float) -> str:
     return done.stdout
 
 
-def read_budget(*, force: bool = False) -> dict[str, dict]:
+def read_budget(*, force: bool = False, timeout: float = git.NETWORK_TIMEOUT) -> dict[str, dict]:
     """What is left of each budget, read with ``gh api rate_limit`` (free) when
     the last reading is older than ``READ_EVERY`` or its reset has passed, or
     with ``force``. A reading that fails is kept as unknown for ``READ_EVERY``,
@@ -148,12 +150,15 @@ def read_budget(*, force: bool = False) -> dict[str, dict]:
     if fresh and not force:
         return held
     try:
-        raw = _run(('api', 'rate_limit'), None, git.NETWORK_TIMEOUT)
+        raw = _run(('api', 'rate_limit'), None, timeout)
         answer = json.loads(raw or '{}').get('resources') or {}
     except (GitHubError, ValueError, AttributeError) as error:
         for kind in RESOURCES:
             row = held.get(kind) or {}
-            _save_budget(kind, limit=row.get('lim'), remaining=row.get('remaining'), reset=row.get('reset'), at=now)
+            if row.get('reset') and now < row['reset']:  # still this hour: keep what was read
+                _save_budget(kind, limit=row.get('lim'), remaining=row.get('remaining'), reset=row['reset'], at=now)
+            else:  # unknown until a reading succeeds, asked again after READ_EVERY
+                _save_budget(kind, limit=None, remaining=None, reset=None, at=now)
         if not held:
             _report(f'could not read the remaining budget: {error}')
         return _budgets()
@@ -189,9 +194,11 @@ def _hold(kind: str, *, optional: bool, now: float) -> str | None:
     return None
 
 
-def _limited(kind: str, error: str, now: float) -> None:
-    """GitHub refused a call of ``kind`` for a rate limit: stop that kind until GitHub's time."""
-    row = read_budget(force=True).get(kind) or {}
+def _limited(kind: str, error: str, now: float, timeout: float) -> None:
+    """GitHub refused a call of ``kind`` for a rate limit: stop that kind until GitHub's time.
+    The budget is read again within the refused call's own ``timeout``, so a caller
+    holding a lock keeps its bound."""
+    row = read_budget(force=True, timeout=min(timeout, git.NETWORK_TIMEOUT)).get(kind) or {}
     previous = _stop(kind)
     if row.get('remaining') == 0 and row.get('reset') and row['reset'] > now and not _SECONDARY.search(error):
         until, reason, strikes = row['reset'], f'{LABELS[kind]} budget spent', 0
@@ -219,9 +226,9 @@ def gh(*args: str, body: str | None = None, timeout: float = git.NETWORK_TIMEOUT
     now = _clock()
     if kind == FREE:
         return _run(args, body, timeout)
-    reason = _hold(kind, optional=optional, now=now)
+    reason = _quietly(lambda: _hold(kind, optional=optional, now=now))
     if reason:
-        _record(kind, optional=optional, outcome='deferred', at=now)
+        _quietly(lambda: _record(kind, optional=optional, outcome='deferred', at=now))
         if _said_held.get(kind) != reason:
             _said_held[kind] = reason
             _report(reason)
@@ -231,12 +238,22 @@ def gh(*args: str, body: str | None = None, timeout: float = git.NETWORK_TIMEOUT
         out = _run(args, body, timeout)
     except GitHubError as error:
         limited = bool(_LIMITED.search(str(error)))
-        _record(kind, optional=optional, outcome='limited' if limited else 'failed', at=now)
+        _quietly(lambda: _record(kind, optional=optional, outcome='limited' if limited else 'failed', at=now))
         if limited:
-            _limited(kind, str(error), _clock())
+            _quietly(lambda: _limited(kind, str(error), _clock(), timeout))
         raise
-    _record(kind, optional=optional, outcome='ok', at=now)
+    _quietly(lambda: _record(kind, optional=optional, outcome='ok', at=now))
     return out
+
+
+def _quietly(step):
+    """The gate's own bookkeeping never fails a call: a store that is busy or
+    unreadable holds nothing and counts nothing, and says so."""
+    try:
+        return step()
+    except sqlite3.Error as error:
+        _report(f'could not use its record in the Dispatcher store: {error}')
+        return None
 
 
 # ── What the status shows ──────────────────────────────────────────────────

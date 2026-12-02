@@ -26,7 +26,8 @@ _FAILING = {'FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'ST
 _FIELDS = 'number,url,state,isDraft,isCrossRepository,reviewDecision,baseRefName,headRefName,headRefOid,statusCheckRollup,mergeCommit,body'
 OPEN_LIMIT = 200  # open pull requests one list asks for; a branch beyond them is asked about alone
 _cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
-_open: dict[str, tuple[float, dict[str, dict]]] = {}  # repository -> (when, its open pull requests by head)
+# repository -> (when, its open pull requests by head), or None when the list failed: branches alone then
+_open: dict[str, tuple[float, dict[str, dict] | None]] = {}
 _unanswered: dict[tuple[str, str], float] = {}  # lookups gh could not answer, for pull_request alone
 
 GitHubError = github.GitHubError
@@ -64,15 +65,22 @@ def _chosen(listed: list[dict]) -> dict | None:
 def open_pulls(repo: str, *, optional: bool = True) -> dict[str, dict]:
     """``repo``'s open pull requests by head branch, newest first for a head
     that has several: one ``gh`` call per ``TTL`` for every open Task branch of
-    the repository (ADR 0321). GitHubError when it cannot be asked."""
+    the repository (ADR 0321). GitHubError when it cannot be asked; a list
+    that failed for another reason than the gate fails again until ``TTL``
+    has passed, without asking."""
     held = _open.get(repo)
     if held and time.monotonic() - held[0] < TTL:
+        if held[1] is None:
+            raise GitHubError('gh: the list of open pull requests failed a moment ago')
         return held[1]
     try:
         listed = json.loads(_gh('pr', 'list', '--repo', repo, '--state', 'open', '--limit', str(OPEN_LIMIT),
                                 '--json', _FIELDS, optional=optional) or '[]')
-    except ValueError:
-        raise GitHubError('gh: its answer was not JSON') from None
+    except github.Deferred:
+        raise
+    except (GitHubError, ValueError) as error:
+        _open[repo] = (time.monotonic(), None)
+        raise GitHubError(f'gh: {error}' if isinstance(error, ValueError) else str(error)) from None
     by_head: dict[str, dict] = {}
     for pr in listed if isinstance(listed, list) else []:
         if isinstance(pr, dict) and pr.get('headRefName') and pr.get('state', 'OPEN') == 'OPEN':
@@ -94,7 +102,12 @@ def find(remote_url: str, branch: str | None, *, refresh: bool = False, optional
     if not refresh and held and time.monotonic() - held[0] < TTL:
         return held[1]
     if not refresh:
-        opened = open_pulls(repo, optional=optional).get(branch)
+        try:
+            opened = open_pulls(repo, optional=optional).get(branch)
+        except github.Deferred:
+            raise
+        except GitHubError:
+            opened = None  # the list failed: ask about this branch alone, as before ADR 0321
         if opened is not None:
             return opened
     try:
@@ -170,7 +183,7 @@ def forget(remote_url: str, branch: str) -> None:
         _cache.pop((repo, branch), None)
         _unanswered.pop((repo, branch), None)
         held = _open.get(repo)
-        if held:
+        if held and held[1] is not None:
             held[1].pop(branch, None)
 
 

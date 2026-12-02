@@ -163,6 +163,15 @@ class TheFloor(GateCase):
         self.assertEqual(len(self.calls('pr')), 3)
         self.assertEqual(self.budget_reads(), 1)
 
+    def test_a_failed_reading_after_the_reset_is_not_asked_again_on_every_call(self):
+        github.gh('pr', 'list', optional=True)  # a good reading
+        self.now = self.reset_at + 5
+        self.budget = github.GitHubError('gh: could not connect')
+        for _ in range(4):
+            github.gh('pr', 'list', optional=True)
+        self.assertEqual(self.budget_reads(), 2)
+        self.assertEqual(len(self.calls('pr')), 5)  # an unknown budget holds nothing
+
     def test_the_floor_is_the_persons_setting_and_0_never_holds(self):
         self.budget = rate_limit(4000, 300, reset=self.reset_at)
         config_schema.set_value('dispatch.github.floor', '0')
@@ -234,6 +243,26 @@ class GitHubsStop(GateCase):
         self.assertIn('no GraphQL calls until', notes[0])
         self.assertEqual(self.reported.getvalue().count('GitHub refused a GraphQL call'), 1)
 
+    def test_the_reading_after_a_refusal_keeps_the_refused_calls_timeout(self):
+        timeouts = []
+        run = self.run_gh
+
+        def timed(args, body, timeout):
+            timeouts.append((tuple(args), timeout))
+            return run(args, body, timeout)
+        self.answer = lambda args: github.GitHubError('gh: HTTP 429: Too Many Requests')
+        with patch.object(github, '_run', side_effect=timed), self.assertRaises(github.GitHubError):
+            github.gh('run', 'rerun', '12', timeout=5, optional=False)  # inside the Board's write lock
+        self.assertEqual(timeouts, [(('run', 'rerun', '12'), 5), (('api', 'rate_limit'), 5)])
+
+    def test_a_busy_store_never_fails_the_call_itself(self):
+        import sqlite3
+        self.answer = lambda args: 'out'
+        with patch.object(github, '_record', side_effect=sqlite3.OperationalError('database is locked')), \
+                patch.object(github, '_stop', side_effect=sqlite3.OperationalError('database is locked')):
+            self.assertEqual(github.gh('run', 'list', optional=True), 'out')
+        self.assertIn('could not use its record', self.reported.getvalue())
+
     def test_an_ordinary_failure_stops_nothing(self):
         self.answer = lambda args: github.GitHubError('gh: HTTP 502: Bad Gateway')
         with self.assertRaises(github.GitHubError) as failed:
@@ -281,6 +310,35 @@ class Batching(GateCase):
         prs.pull_request(self.URL, 'task/00001-work')
         prs.pull_request(self.URL, 'task/00001-work', refresh=True, optional=False)
         self.assertEqual([('--head' in args) for args in self.calls('pr', 'list')], [False, True])
+
+    def test_a_list_that_fails_falls_back_to_asking_about_each_branch(self):
+        answer = self.answer
+
+        def failing(args):
+            if args[:2] == ('pr', 'list') and '--head' not in args:
+                return github.GitHubError('gh: GraphQL: timeout')
+            return answer(args)
+        self.answer = failing
+        prs.pull_request(self.URL, 'task/00001-work')
+        prs.pull_request(self.URL, 'task/00002-work')
+        listed = [('--head' in args) for args in self.calls('pr', 'list')]
+        self.assertEqual(listed, [False, True, True])  # the list once, then each branch alone
+
+    def test_land_never_settles_a_held_lookup_as_no_pull_request(self):
+        from imprint.dispatch import deploy
+        deploy.reset()
+        self.addCleanup(deploy.reset)
+        state = {'id': 'T-00001', 'project': 'shop'}
+        self.budget = rate_limit(4000, 10, reset=self.reset_at)
+        with patch.object(deploy, '_branch_of', return_value='task/00001-work'), \
+                patch.object(deploy, '_task_stamp', return_value=1.0), \
+                patch.object(deploy, '_remote_url', return_value=self.URL):
+            self.assertIsNone(deploy._pull_request(state, 'default', history=[]))
+            self.assertNotIn('T-00001', deploy._settled_prs)
+            self.now = self.reset_at + 1
+            self.budget = rate_limit(5000, 5000, reset=self.reset_at + HOUR)
+            with patch.object(prs, 'TTL', 0.0):
+                self.assertEqual(deploy._pull_request(state, 'default', history=[])['number'], 1)
 
     def test_polling_below_the_floor_reads_as_unanswered(self):
         self.budget = rate_limit(4000, 10, reset=self.reset_at)

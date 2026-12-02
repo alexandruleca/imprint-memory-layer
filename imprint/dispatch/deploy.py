@@ -55,7 +55,7 @@ import uuid
 
 from .. import adr_landing, tasks
 from ..tasks.actors import SYSTEM
-from . import base_ci, folders, git, guards, landing_session, pr_landing, prs, store, worktrees
+from . import base_ci, folders, git, github, guards, landing_session, pr_landing, prs, store, worktrees
 
 # A branch's ADRs are numbered, and the index merged, as Land merges it (ADR 0305).
 adr_landing.configure(git.command, git.GitError)
@@ -480,6 +480,8 @@ def _pull_request(state: dict, workspace: str, history: list[dict] | None = None
     if not url:
         return None
     found = prs.pull_request(url, branch)
+    if found is None and prs.unanswered(url, branch):
+        return None  # GitHub did not answer, or the gate held it (ADR 0321): ask again, never settle it
     if found is None or found.get('state') in ('MERGED', 'CLOSED'):
         _settled_prs[state['id']] = (stamp, branch, found)
     else:
@@ -797,6 +799,10 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             base_ci.pushed(remote_url, into, task, pushed)
             if pr_work:
                 how = f"pull request #{approved['number']} ({approved.get('url') or pr_head}); {how}"
+    except github.Deferred as error:
+        # The gate held a call GitHub asked it to (ADR 0321): nothing failed, the next pass tries again.
+        print(f'[imprint] dispatcher waits to deploy {task}: {error}', file=sys.stderr, flush=True)
+        return None
     except (git.GitError, prs.GitHubError) as error:
         detail = f'could not deploy to {remote}/{into}: {error}'
         run = _record(run_id, state, workspace, started, 'failed', detail, branch, into,

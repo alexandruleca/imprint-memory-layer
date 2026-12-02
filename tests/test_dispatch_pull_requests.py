@@ -344,7 +344,8 @@ class GitHubFailureTests(PullRequestCase):
                 patch.object(prs, '_gh', side_effect=prs.GitHubError('gh: HTTP 502')) as asked:
             self.assertEqual(self.ids(), [])  # GitHub could not say: still held
             self.assertEqual(self.ids(), [])
-            self.assertEqual(asked.call_count, 1)  # and asked again only after prs.TTL
+            # The repository's list, then the branch alone (ADR 0321), and nothing again until prs.TTL.
+            self.assertEqual(asked.call_count, 2)
         self.github.prs.clear()
         prs.reset()
         with patch.object(prs, '_gh', side_effect=prs.GitHubError('gh: not logged in')):
@@ -354,6 +355,15 @@ class GitHubFailureTests(PullRequestCase):
             self.assertIsNone(self.dispatcher.land())  # held until the branch, the base or the Task moves
         [note] = self.notes(deploy.FAILED)
         self.assertIn('could not deploy it to origin/main: gh: not logged in', note)
+
+    def test_a_call_the_github_gate_holds_during_a_landing_is_tried_again_not_failed(self):
+        """GitHub's stop holds even a landing's calls (ADR 0321): the deploy waits, nothing failed."""
+        from imprint.dispatch import github
+        self.passed()
+        with patch.object(prs, '_gh', side_effect=github.Deferred('GitHub asked to wait until 12:00')):
+            self.assertIsNone(self.dispatcher.land())
+        self.assertEqual(self.notes(deploy.FAILED), [])
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')  # the next pass opens it
 
     def test_a_pull_request_gh_opened_but_could_not_list_is_still_noted_and_held(self):
         self.passed()
