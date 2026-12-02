@@ -116,7 +116,8 @@ def attempt_key(symptom: dict) -> str:
     """Stable identity until the symptom's facts change: kind + Task (or device) + facts.
 
     Symptom ids embed ``since``, which moves when a pass-over is re-recorded after a
-    mending's own claim cleared it. Keying by facts keeps one mending per cause.
+    mending's unfinished run made Work forget that pass-over. Keying by facts keeps
+    one mending per cause.
     """
     subject = symptom.get('task') or f"device:{symptom.get('device') or ''}"
     facts = (symptom.get('facts') or symptom.get('reason') or '').strip()
@@ -331,11 +332,11 @@ def symptom_of(run: dict) -> dict | None:
 
 def run_sessions(run: dict) -> set[str]:
     """The Board sessions a mending on a Task comments as: those that hold
-    its claim (``dispatched._our_sessions``), and its client's own session,
-    which a mending that skipped the claim (a live holder, a Done Task)
-    comments as. Only Claude Code is given that session (``--session-id``);
-    Codex and Cursor name their own, so without a claim their diagnosis is
-    read from the ``MEND:`` line of their last message."""
+    its claim when one exists (``dispatched._our_sessions``), and its client's
+    own session. Task mendings are comment-only, so diagnosis comes from that
+    client session (Claude Code's ``--session-id``) or the ``MEND:`` line of
+    the last message; Codex and Cursor name their own sessions, so without a
+    claim their diagnosis is read from the ``MEND:`` line."""
     from . import dispatched
     ours = dispatched._our_sessions(run['task'], run['id'], run['workspace'])
     if run.get('conversation'):
@@ -380,10 +381,9 @@ def _refs(run: dict) -> dict:
 
 
 def release_if_held(run: dict, state: dict | None) -> None:
-    """Release the claim this mending holds, when it claimed one: never a claim
-    another session took since. The Task is read again, and the release names
-    the holder it saw (``expected_session``), so a claim taken between that
-    read and the write is left alone, as a Dispatched review's is (ADR 0304)."""
+    """No-op for comment-only mendings (``skip_claim``). Kept so a run that
+    somehow held a claim still releases only that claim, never one another
+    session took since (``expected_session``, ADR 0304)."""
     from . import dispatched
     refs = _refs(run)
     task = run.get('task')

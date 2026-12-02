@@ -3,16 +3,26 @@
 import io
 import json
 import os
+import subprocess
+import sys
 import time
 import unittest
 from contextlib import redirect_stderr
+from pathlib import Path
 from unittest.mock import patch
 
 from imprint import landing, tasks
 from imprint.dispatch import dispatched, guards, loop, mending, status, store, symptoms
 
 from test_dispatch_loop import LoopCase, _until
+from test_dispatch_run import _git
 from test_dispatch_symptoms import BoardCase
+
+
+def _gone_pid() -> int:
+    done = subprocess.Popen([sys.executable, '-c', 'pass'])
+    done.wait()
+    return done.pid
 
 ELSEWHERE = 'device-b-123456'
 
@@ -165,8 +175,8 @@ class DueTests(BoardCase):
 
 
 class ReleaseTests(BoardCase):
-    def _claimed_mending(self) -> dict:
-        """A mending run that claimed the Task, as ``dispatched.start`` leaves it."""
+    def _legacy_claimed_mending(self) -> dict:
+        """A run whose refs still say it claimed: ``release_if_held`` must free only that claim."""
         run_id = 'mrel1'
         store.add({'id': run_id, 'workspace': 'default', 'task': self.task, 'title': 't',
                    'project': 'shop', 'client': 'claude-code', 'role': 'mend',
@@ -176,14 +186,14 @@ class ReleaseTests(BoardCase):
                     pid=os.getpid())
         return store.get(run_id)
 
-    def test_a_mending_releases_its_own_claim(self):
-        run = self._claimed_mending()
+    def test_release_if_held_frees_a_legacy_claimed_mending(self):
+        run = self._legacy_claimed_mending()
         mending.release_if_held(run, tasks.get(self.task))
         self.assertIsNone(tasks.get(self.task).get('holder'))
         self.assertEqual(tasks.get(self.task)['status'], 'ready')
 
-    def test_a_claim_taken_since_the_mendings_read_is_left_alone(self):
-        run = self._claimed_mending()
+    def test_release_if_held_leaves_a_replacement_claim_alone(self):
+        run = self._legacy_claimed_mending()
         seen = tasks.get(self.task)  # the mending's claim, as the run's end read it
         tasks.release(self.task)
         interactive = tasks.agent('conversation:interactive-2', client='codex')
@@ -195,6 +205,17 @@ class ReleaseTests(BoardCase):
         state = tasks.get(self.task)
         self.assertEqual(state['holder']['session'], 'conversation:interactive-2')
         self.assertEqual(state['status'], 'in_progress')
+
+    def test_release_if_held_is_a_noop_when_skip_claim(self):
+        store.add({'id': 'mrel2', 'workspace': 'default', 'task': self.task, 'title': 't',
+                   'project': 'shop', 'client': 'claude-code', 'role': 'mend',
+                   'session': dispatched.session_of('mrel2'), 'started_at': time.time(), 'pid': 5,
+                   'refs': json.dumps({'symptom': {'kind': symptoms.PASS_OVER}, 'skip_claim': True})})
+        holder = tasks.agent('conversation:still-here', client='codex')
+        tasks.claim(self.task, actor=holder, pid=os.getpid())
+        mending.release_if_held(store.get('mrel2'), tasks.get(self.task))
+        self.assertEqual(tasks.get(self.task)['holder']['session'], 'conversation:still-here')
+        self.assertEqual(tasks.get(self.task)['status'], 'in_progress')
 
 
 class LiveHolderTests(BoardCase):
@@ -253,11 +274,15 @@ class RunTests(LoopCase):
         self.assertIsNotNone(run)
         self.assertEqual(run['role'], 'mend')
         self.assertEqual(run['task'], self.task)
+        self.assertTrue(mending._refs(run).get('skip_claim'))
+        self.assertIsNone(tasks.get(self.task).get('holder'))  # comment-only: never claimed
         self.settle()
         ended = store.get(run['id'])
         self.assertEqual(ended['outcome'], 'mended')
         seen = json.loads(self.record.read_text())
         self.assertIn('- Your role: mend', seen['prompt'])
+        self.assertIn('No claim token', seen['prompt'])
+        self.assertIn('Do not claim or checkpoint', seen['prompt'])
         self.assertIn('Symptom: pass_over:', seen['prompt'])
         self.assertIn('waiting for T-other to reach dev', seen['prompt'])
         self.assertTrue(seen['cwd'].endswith('.refine') or 'mend' in seen['cwd'] or seen['cwd'].endswith(f'{self.task}.refine'))
@@ -318,6 +343,8 @@ class RunTests(LoopCase):
         self.assertIn('## Mending', text)
         self.assertIn('Never edit the repository', text)
         self.assertIn('MEND: diagnosis', text)
+        self.assertIn('Do **not** claim the Task', text)
+        self.assertIn('do **not** checkpoint', text)
 
     def test_dispatch_lands_while_concurrency_is_full(self):
         store.set_roles('default', {'mend', 'land'})
@@ -354,15 +381,16 @@ class RunTests(LoopCase):
         self.assertEqual(tasks.get(self.task)['status'], 'done')
         self.assertTrue(mending.already_mended(symptom))
 
-    def test_stopped_mending_releases_its_claim(self):
-        symptom = self._symptom()
+    def test_stopped_mending_never_claimed_the_task(self):
+        self._symptom()
         with patch.dict(os.environ, {'FAKE_MODE': 'hang'}), \
              patch.object(mending.folders, 'resolve', return_value=self.folder), \
              patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
              patch.object(loop.folders, 'resolve', return_value=self.folder):
             run = self.dispatcher.dispatch()
             self.assertIsNotNone(run)
-            self.assertTrue(_until(lambda: tasks.get(self.task).get('holder')))
+            self.assertTrue(mending._refs(run).get('skip_claim'))
+            self.assertIsNone(tasks.get(self.task).get('holder'))
             self.dispatcher.sessions[run['id']].stop('was stopped because the test ended')
             self.settle()
         ended = store.get(run['id'])
@@ -589,6 +617,76 @@ class RunTests(LoopCase):
         tasks.comment(self.task, 'Another note of the holder', actor=holder)
         self.assertEqual(mending.diagnosis_from(store.get(run['id']), tasks.get(self.task)),
                          'The Blocker already landed.')
+
+    def test_a_mending_keeps_the_tasks_earlier_work_for_the_next_session(self):
+        # Earlier work lives only as a commit + Handoff: no local branch for prepare to find.
+        _git(self.repo, 'checkout', '-q', '-b', 'task/earlier-work')
+        (self.repo / 'half.txt').write_text('first half\n')
+        _git(self.repo, 'add', 'half.txt')
+        _git(self.repo, 'commit', '-q', '-m', 'first half')
+        commit = subprocess.check_output(
+            ['git', '-C', str(self.repo), 'rev-parse', 'HEAD'], text=True).strip()
+        _git(self.repo, 'checkout', '-q', 'dev')
+        branch = f'task/{self.task[2:].lower()}-earlier-work'
+        _git(self.repo, 'branch', '-m', 'task/earlier-work', branch)
+        worker = tasks.agent('conversation:earlier-worker', name='anvil', client='codex')
+        tasks.claim(self.task, actor=worker, pid=os.getpid())
+        tasks.checkpoint(self.task, 'Wrote the first half', branch=branch, commit=commit,
+                         next_step='Write the second half', files=['half.txt'], actor=worker)
+        tasks.release(self.task, actor=worker)
+        _git(self.repo, 'branch', '-D', branch)  # commit stays reachable; the branch tip is gone
+        before = tasks.handoff(self.task)
+        self.assertEqual((before['branch'], before['commit']), (branch, commit))
+        self._symptom()
+        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder):
+            run = self.dispatcher.dispatch()
+            self.assertEqual(run['role'], 'mend')
+            self.settle()
+        after = tasks.handoff(self.task)
+        self.assertEqual((after['branch'], after['commit']), (branch, commit))
+        self.assertEqual(tasks.get(self.task)['status'], 'ready')
+        store.set_roles('default', {'work'})
+        with patch.object(loop.folders, 'resolve', return_value=self.folder):
+            work = self.dispatcher.dispatch()
+            self.assertIsNotNone(work)
+            self.assertEqual(work['task'], self.task)
+            self.settle()
+        # No local tip: prepare may mint the title branch, but it must start at the Handoff commit.
+        tip = subprocess.check_output(
+            ['git', '-C', work['worktree'], 'rev-parse', 'HEAD'], text=True).strip()
+        self.assertTrue(subprocess.run(
+            ['git', '-C', work['worktree'], 'merge-base', '--is-ancestor', commit, tip]
+        ).returncode == 0)
+        self.assertTrue((Path(work['worktree']) / 'half.txt').exists())
+        log = subprocess.run(['git', '-C', work['worktree'], 'log', '--format=%s', '-3'],
+                             capture_output=True, text=True).stdout
+        self.assertIn('first half', log)
+
+    def test_a_mending_leaves_a_stale_claim_alone(self):
+        holder = tasks.agent('conversation:gone-holder', name='wanderer', client='codex')
+        tasks.claim(self.task, actor=holder)
+        tasks.checkpoint(self.task, 'Half done', branch='task/x-half', commit='a' * 40,
+                         next_step='Finish it', actor=holder)
+        tasks.renew('conversation:gone-holder', pid=_gone_pid())
+        state = tasks.get(self.task)
+        self.assertTrue(state['stale'])
+        self.assertEqual(state['status'], 'in_progress')
+        self.assertEqual(state['previous_holder']['session'], 'conversation:gone-holder')
+        symptom = self._symptom()
+        with patch.object(mending.folders, 'resolve', return_value=self.folder), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
+             patch.object(loop.folders, 'resolve', return_value=self.folder):
+            run = dispatched.run(self.task, role='mend', symptom=symptom, folder=self.folder)
+        self.assertEqual(run['outcome'], 'mended')
+        self.assertTrue(mending._refs(store.get(run['id'])).get('skip_claim'))
+        after = tasks.get(self.task)
+        self.assertTrue(after['stale'])
+        self.assertEqual(after['status'], 'in_progress')
+        self.assertEqual(after['previous_holder']['session'], 'conversation:gone-holder')
+        handoff = tasks.handoff(self.task)
+        self.assertEqual((handoff['branch'], handoff['commit']), ('task/x-half', 'a' * 40))
 
 
 class PromptTests(LoopCase):

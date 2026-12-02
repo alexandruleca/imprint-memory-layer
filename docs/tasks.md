@@ -134,8 +134,8 @@ The prompt carries the symptom and its facts.
 The session leaves a diagnosis comment on the Task and ends its final message with a `MEND: diagnosis — …` line.
 Imprint records the result in the device's Mend log.
 Systemic causes and lessons for agents become **Backlog** Tasks with evidence.
-On a Task held by a live interactive session, Mend only diagnoses and comments to that holder.
-A mending that claimed its Task releases the claim when it ends, never a claim another session took meanwhile.
+A mending never claims its Task: it comments only, so the Task's Handoff and any live or Stale claim stay.
+On a Task held by a live interactive session, it comments to that holder only.
 See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md).
 
 ## Progress

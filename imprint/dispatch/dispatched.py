@@ -410,10 +410,12 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            f"- Symptom: {(symptom or {}).get('kind')}: {_line((symptom or {}).get('facts') or (symptom or {}).get('reason') or '')}",
            *([f"- Symptom since: {time.strftime('%Y-%m-%d %H:%M', time.localtime((symptom or {}).get('since')))}"]
              if (symptom or {}).get('since') else []),
-           *([f"- Live holder: {tasks.label(live_holder)} holds this Task. Do not claim it. "
+           *([f"- Live holder: {tasks.label(live_holder)} holds this Task. "
               "Diagnose and comment to holder only; do not ask a Question or file a repair."]
              if live_holder else []),
-           *(['- Leave the diagnosis on the Task as a comment, and end your last message with '
+           *(['- Do not claim or checkpoint this Task: a mending is comment-only so its '
+              'Handoff and any live or Stale claim stay.',
+              '- Leave the diagnosis on the Task as a comment, and end your last message with '
               '`MEND: diagnosis — <one sentence>` too, so Imprint records it in the Mend log.']
              if state.get('id') else
              ['- No Board Task: leave the diagnosis as your last line '
@@ -772,32 +774,28 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     Rotation, ADRs 0261 and 0298): (the run's record, the client's process).
     ``cancelled`` says why the run must not start after all, or None; it
     is asked while the claim travels and once more before the client
-    starts, and an answer raises ``Cancelled``. A mending (``role='mend'``)
-    may omit a Board Task (device symptom) or skip the claim when a live
-    interactive session already holds it."""
+    starts, and an answer raises ``Cancelled``.     A mending (``role='mend'``)
+    may omit a Board Task (device symptom) and never claims: a claim
+    checkpoint with no branch would empty the Handoff, and claiming a
+    Stale Task would release it to Ready (ADR 0311)."""
     from . import mending
     workspace = _workspace(workspace)
     skip_claim = False
     if role == 'mend':
         if not symptom:
             raise ValueError('a mending needs its symptom')
+        # Every Task mending is comment-only: never claim or checkpoint.
+        skip_claim = True
         if task:
             state = tasks.get(task, workspace=workspace)
             # Read again since Mend lined it up: Keep or an assignment may have arrived by sync.
             if elsewhere := mending.left_elsewhere(state, workspace):
                 raise LookupError(elsewhere)
             live_holder = live_holder if live_holder is not None else mending.live_holder(state)
-            # Done / Cancelled / assigned to the person cannot be claimed for mending (not_landed
-            # and deploy_conflicts sit on Done); diagnose comment-only like a live holder.
-            skip_claim = bool(
-                live_holder
-                or state['status'] in ('done', 'cancelled')
-                or 'user' in (state.get('assignees') or []))
         else:
             state = {'id': '', 'title': symptom.get('title') or symptom['kind'],
                      'project': (folder or {}).get('project') or symptom.get('project'),
                      'assignees': [], 'status': 'ready', 'checkpoints': None}
-            skip_claim = True
             live_holder = None
     else:
         state = tasks.get(task, workspace=workspace)
