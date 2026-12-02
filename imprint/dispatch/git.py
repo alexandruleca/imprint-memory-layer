@@ -225,28 +225,28 @@ def holds_changes(path: str, at: str, work: str, *, since: str, ours_wins: bool 
     return code == 0 and all(blob in held for blob in added)
 
 
-def rebased_into(path: str, tip: str, work: str, *, since: float | None) -> str | None:
+def rebased_into(path: str, tip: str, work: str, *, since: float | None = None) -> str | None:
     """A commit of ``tip`` standing for the work's own commits when every
-    commit of ``tip..work`` (merges aside) has its subject among the commits
-    ``tip`` gained after ``since``, as a rebase or cherry-pick keeps them;
-    the newest such commit, else None (ADR 0306)."""
-    import datetime
-    code, out, _ = result(path, 'log', '--no-merges', '--format=%s', f'{tip}..{work}')
-    subjects = [line.strip() for line in out.splitlines() if line.strip()] if code == 0 else []
-    if not subjects or any(len(subject) < 12 for subject in subjects):
-        return None  # nothing of its own, or a subject too short to tell one commit from another
-    after = ([f'--since={datetime.datetime.fromtimestamp(since, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}']
-             if since else [])
-    code, out, _ = result(path, 'log', '--no-merges', '--format=%H%x1f%s', *after, tip)
+    commit of ``tip..work`` (merges aside) has a patch-equivalent commit in
+    ``tip`` (``git cherry`` marks each ``-``), as a clean rebase or
+    cherry-pick keeps them; the newest such tip commit, else None
+    (ADRs 0306, 0319). ``since`` is accepted for call-site compatibility and
+    ignored: patch equivalence needs no time window."""
+    _ = since
+    code, out, _ = result(path, 'cherry', tip, work)
     if code != 0:
         return None
-    wanted, seen, newest = set(subjects), set(), None
-    for line in out.splitlines():  # newest first
-        sha, _, subject = line.partition('\x1f')
-        if subject.strip() in wanted:
-            seen.add(subject.strip())
-            newest = newest or sha
-    return newest if seen == wanted else None
+    lines = [line for line in out.splitlines() if line.strip()]
+    if not lines or any(not line.startswith('- ') for line in lines):
+        return None  # nothing of its own, or a patch tip does not hold
+    code, out, _ = result(path, 'rev-list', '--left-only', '--cherry-mark', '--no-merges',
+                          f'{tip}...{work}')
+    if code != 0:
+        return None
+    for line in out.splitlines():  # newest first; '=' is patch-equivalent on tip
+        if line.startswith('=') and _object_id(line[1:]):
+            return line[1:]
+    return None
 
 
 def commits_naming(path: str, base: str, needles: list[str], *, since: float | None = None) -> list[str]:

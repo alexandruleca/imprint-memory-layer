@@ -731,8 +731,8 @@ def _already_in(path: str, task_id: str, work: str, tip: str, *, branch: str | N
     ``evidence``, a commit naming the Task (or its merged pull request),
     back to the newest revert, at or after which the own changes keep its
     tree; ``content``, the own changes leave ``tip``'s tree as it is;
-    ``rebased``, every own commit's subject is among ``tip``'s since the Task
-    was made. None when none holds. ``light`` (a Blocker check on a Board
+    ``rebased``, every own commit is patch-equivalent to one in ``tip``
+    (``git cherry``). None when none holds. ``light`` (a Blocker check on a Board
     read): without a naming commit, ask nothing more about the work; the
     background's landing answer settles the rest (ADR 0303)."""
     from . import git
@@ -749,8 +749,12 @@ def _already_in(path: str, task_id: str, work: str, tip: str, *, branch: str | N
             return 'evidence', evidence[0] if at == tip else at
     if any(git.holds_changes(path, tip, work, since=start) for start in starts):
         return 'content', tip
+    # Patch-equivalent own commits (git cherry), and tip still holds them with
+    # -Xours so a later revert is not treated as landed (ADR 0319).
     rebased = git.rebased_into(path, tip, work, since=created_at)
-    return ('rebased', rebased) if rebased else None
+    if rebased and any(git.holds_changes(path, tip, work, since=start, ours_wins=True) for start in starts):
+        return 'rebased', rebased
+    return None
 
 
 def recorded_landing(path: str, task: dict, reviewed: str | None, target: str) -> str | None:
@@ -784,11 +788,11 @@ def landing(path: str, task: str | dict, work: str, base: str, *,
     its merged PR) is in ``base`` and bringing them in with ``-Xours``
     changes nothing there or at that commit, ``content`` when bringing them
     in changes nothing in ``base``, and ``rebased`` when ``base`` holds a
-    commit with each one's subject. ``through`` is the commit the note can
-    cite. ``once`` (a Board read): ask git one question about ``work``, its
-    ancestry, and raise ``Deferred`` rather than a second (ADR 0303).
-    ``light``: judge work outside the history only through a commit naming
-    the Task, and keep no "not landed" found that way.
+    patch-equivalent commit for each (``git cherry``). ``through`` is the
+    commit the note can cite. ``once`` (a Board read): ask git one question
+    about ``work``, its ancestry, and raise ``Deferred`` rather than a
+    second (ADR 0303). ``light``: judge work outside the history only through
+    a commit naming the Task, and keep no "not landed" found that way.
     """
     from . import git
     task_id = task if isinstance(task, str) else task.get('id') or ''

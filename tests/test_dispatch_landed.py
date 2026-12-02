@@ -193,7 +193,7 @@ class OwnChangesCase(LandedCase):
         self.assertEqual(guards.landing(self.path(), self.task, work, squash, branch='task/abc12-work', made=parent),
                          ('evidence', squash))
 
-    def test_a_rebased_task_whose_lines_changed_later_is_landed_by_its_subjects(self):
+    def test_a_rebased_task_whose_lines_changed_later_is_landed_by_patch_id(self):
         work = self.branch_work(file='README.md', text='start\nfrom the Task\n',
                                 message='fix(shop): keep the cart when the session ends')
         _git(self.repo, 'checkout', '-q', 'dev')
@@ -204,6 +204,18 @@ class OwnChangesCase(LandedCase):
         tip = _git(self.repo, 'rev-parse', 'HEAD')
         self.assertEqual(guards.landing(self.path(), self.task, work, tip, branch='task/abc12-work'),
                          ('rebased', rebased))
+
+    def test_divergent_commits_sharing_a_subject_are_not_rebased(self):
+        """Same subject alone is not evidence: the patches must match (ADR 0319)."""
+        work = self.branch_work(file='feature.py', text='task version\n',
+                                message='feat: add the shopping cart feature')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        tip = _commit(self.repo, 'other.py', 'unrelated version\n',
+                      'feat: add the shopping cart feature')
+        self.assertTrue(subprocess.run(
+            ['git', '-C', self.path(), 'cherry', tip, work],
+            capture_output=True, text=True, check=True).stdout.startswith('+ '))
+        self.assertIsNone(guards.landing(self.path(), self.task, work, tip, branch='task/abc12-work'))
 
     def test_a_short_subject_proves_no_rebase(self):
         work = self.branch_work(file='README.md', text='start\nmine\n', message='wip')
