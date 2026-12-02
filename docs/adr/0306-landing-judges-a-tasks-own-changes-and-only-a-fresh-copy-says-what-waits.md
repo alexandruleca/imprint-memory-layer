@@ -8,7 +8,7 @@ description: Work outside the base's history is landed when the Task's own chang
 - Amends:
   - [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) — how `landed` judges work outside the base's history: by the Task's own changes since its branch was made, not everything since the full merge base, with a naming commit checked back to the newest revert, and two more ways to be in (the same changes; the same subjects after a rebase)
   - [ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md) — which answers a device gives and shows: nothing to land without a commit, unknown without the work or without a fresh copy of the base, and which device's synced answer stands
-- Amended by: [ADR 0319](0319-rebase-landing-needs-patch-equivalence-and-fetch-freshness-names-the-base.md) — rebased needs patch-id equivalence, not subjects alone; freshness ignores a `FETCH_HEAD` from another branch
+- Amended by: [ADR 0319](0319-rebase-landing-verifies-each-commit-and-fetch-freshness-names-the-base.md) — verify each rebased commit and ignore a `FETCH_HEAD` from another branch
 - Related: [ADR 0289](0289-work-starts-no-new-task-in-a-project-while-its-reviewed-tasks-wait-to-land.md) (Work's pause counts these answers), [ADR 0302](0302-a-read-answers-landing-from-what-it-knows-and-refreshes-the-rest-in-the-background.md) (the background refresh), [ADR 0303](0303-a-read-asks-git-one-question-about-a-done-tasks-work-and-the-blocker-check-shares-only-answers-about-its-own-ref.md) (one question about the work on a read), [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (the first checkpoint names where a Task's branch was made)
 
 ## Context

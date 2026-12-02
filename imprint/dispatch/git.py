@@ -225,28 +225,60 @@ def holds_changes(path: str, at: str, work: str, *, since: str, ours_wins: bool 
     return code == 0 and all(blob in held for blob in added)
 
 
-def rebased_into(path: str, tip: str, work: str, *, since: float | None = None) -> str | None:
-    """A commit of ``tip`` standing for the work's own commits when every
-    commit of ``tip..work`` (merges aside) has a patch-equivalent commit in
-    ``tip`` (``git cherry`` marks each ``-``), as a clean rebase or
-    cherry-pick keeps them; the newest such tip commit, else None
-    (ADRs 0306, 0319). ``since`` is accepted for call-site compatibility and
-    ignored: patch equivalence needs no time window."""
-    _ = since
-    code, out, _ = result(path, 'cherry', tip, work)
-    if code != 0:
+def _reverted_since(path: str, tip: str, landed: str, subject: str, needles: list[str]) -> bool:
+    """Recognize Git's revert message and subject-only reverts of the match."""
+    for _, message in naming_log(path, f'{landed}..{tip}', [landed, subject, *needles]):
+        title = message.split('\n', 1)[0].strip().lower()
+        body = message.lower()
+        if f'this reverts commit {landed}' in body or (
+                title.startswith('revert') and (
+                    (subject and subject.lower() in title) or any(needle.lower() in body for needle in needles))):
+            return True
+    return False
+
+
+def rebased_into(path: str, tip: str, work: str, *, start: str, needles: list[str],
+                 since: float | None = None) -> str | None:
+    """A base commit representing a rebase of all the Task's own commits.
+
+    Patch equivalence covers clean picks. Changed patches need a matching
+    subject and a clean, unchanged merge of that one patch into the match,
+    where later edits cannot interfere (ADRs 0306, 0319).
+    """
+    code, out, _ = result(path, 'cherry', tip, work, start)
+    if code != 0 or not out:
         return None
-    lines = [line for line in out.splitlines() if line.strip()]
-    if not lines or any(not line.startswith('- ') for line in lines):
-        return None  # nothing of its own, or a patch tip does not hold
-    code, out, _ = result(path, 'rev-list', '--left-only', '--cherry-mark', '--no-merges',
-                          f'{tip}...{work}')
-    if code != 0:
-        return None
-    for line in out.splitlines():  # newest first; '=' is patch-equivalent on tip
-        if line.startswith('=') and _object_id(line[1:]):
-            return line[1:]
-    return None
+    own = [line.split() for line in out.splitlines()]
+    matches = []
+    if any(mark == '-' for mark, _ in own):
+        code, out, _ = result(path, 'log', '--format=%m%H%x09%s', '--left-only',
+                              '--cherry-mark', '--no-merges', f'{tip}...{work}')
+        if code != 0:
+            return None
+        for line in out.splitlines():
+            marked, _, subject = line.partition('\t')
+            if marked.startswith('=') and _object_id(landed := marked[1:]):
+                if _reverted_since(path, tip, landed, subject, needles):
+                    return None
+                matches.append(landed)
+        if not matches:
+            return None
+
+    for mark, commit in own:
+        if mark == '-':
+            continue
+        code, subject, _ = result(path, 'show', '-s', '--format=%s', commit)
+        if code != 0 or not subject:
+            return None
+        for landed, message in naming_log(path, f'{work}..{tip}', [subject], since=since):
+            if (message.split('\n', 1)[0].strip() == subject
+                    and holds_changes(path, landed, commit, since=f'{commit}^')
+                    and not _reverted_since(path, tip, landed, subject, needles)):
+                matches.append(landed)
+                break
+        else:
+            return None
+    return matches[0] if matches else None
 
 
 def commits_naming(path: str, base: str, needles: list[str], *, since: float | None = None) -> list[str]:
