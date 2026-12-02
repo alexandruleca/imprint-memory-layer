@@ -394,7 +394,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "30: to hear sooner when an agent stops making progress.",
     },
     "tasks.stale_minutes": {
-        "help": "How long a claimed Task can go without progress from its holder before its claim is released and the Task is Stale, even while the holder's session still runs, so another agent can take it over from its last checkpoint. A session left waiting for your input loses its claim after this long. 120 minutes by default.",
+        "help": "How long a claimed Task can go without progress from its holder before its claim is released and the Task is Stale, even while the holder's session still runs, so another agent can take it over from its last checkpoint. A session left waiting for your input loses its claim after this long, but while it still runs on this computer and its work is pushed nowhere, agents and the Dispatcher leave the Task to you rather than take it over unasked. 120 minutes by default.",
         "example": "240: when agents work on long tasks between checkpoints and you do not want them taken over.",
     },
     "tasks.autonomy": {

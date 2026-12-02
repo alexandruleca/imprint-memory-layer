@@ -192,6 +192,13 @@ NOTICE_COMMENTS = 3
 NOTICE_CHARS = 300
 
 
+# Why a claim went Stale, as a takeover notice says it (ADR 0317).
+STALE_WHY = {'idle': 'with no progress from you for tasks.stale_minutes',
+             'lease': 'its lease was not renewed for tasks.lease_minutes',
+             'ended': 'its process had ended',
+             None: 'with no progress from you or no renewal of its lease'}
+
+
 def _pending(me: dict, workspace: str | None) -> tuple[list[str], list[str]]:
     """What this session has not been told yet, without marking it told:
     the keys that settle it and the lines that say it."""
@@ -202,6 +209,14 @@ def _pending(me: dict, workspace: str | None) -> tuple[list[str], list[str]]:
         keys.append(key)
         lines.append(f"You lost your claim on {item['task']} ({item['title']}) to {tasks.label(item['to'])}, "
                      'who claimed it first on another device. Stop working on it.')
+    taken = {f"taken:{item['claim']}": item for item in tasks.taken_over(me['session'], workspace=workspace)}
+    for key in tasks.unseen(me['session'], list(taken), workspace=workspace):
+        item = taken[key]
+        keys.append(key)
+        lines.append(f"{tasks.label(item['by'])} took over your claim on {item['task']} ({item['title']}) "
+                     f"at {time.strftime('%Y-%m-%d %H:%M', time.localtime(item['at']))}: it was Stale, "
+                     f"{STALE_WHY.get(item['why'], STALE_WHY[None])}. Stop working on it; "
+                     'comment on the Task if you still have work there.')
     unread = {f"notified:{item['id']}": item
               for item in tasks.inbox(me['session'], name=me.get('name'), client=me.get('client'),
                                       device=tasks.device_name(), mark=False, workspace=workspace)}
@@ -246,8 +261,8 @@ def _register() -> None:
         registry.register_settler(prefix, _board_settle)
 
 
-# The prefixes of what the Board tells a session: claims it lost, comments, Stalling claims.
-BOARD_KEYS = ('lost', 'notified', 'stalling')
+# The prefixes of what the Board tells a session: claims it lost or that were taken over, comments, Stalling claims.
+BOARD_KEYS = ('lost', 'taken', 'notified', 'stalling')
 _register()
 
 

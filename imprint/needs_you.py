@@ -168,11 +168,17 @@ def _task_rows(workspace: str) -> list[dict]:
     for state in open_states:
         if not state.get('stale') or 'user' in state['assignees']:
             continue
+        claimed = (state.get('previous_holder') or {}).get('since')  # the Stale claim: its version
+        if guards.quiet_said(state, workspace):
+            found.append(_row('stale', _versioned('quiet', state, claimed), state['id'], state['title'],
+                              f'Stale, but held by a session still running on this device, and its work '
+                              f'{guards.QUIET_WORK}: have that session push it or release the Task, or mark it '
+                              'Ready for pickup.', state['updated_at'], workspace, state.get('project')))
+            continue
         commit = tasks.handoff(state['id'], workspace=workspace).get('commit')
         marker = f'{commit[:12]} {guards.MISSING_WORK}' if commit else None
         if marker and any(e['kind'] == 'comment' and e['actor'] == 'system' and marker in e['data'].get('text', '')
                           for e in tasks.history(state['id'], workspace=workspace)):
-            claimed = (state.get('previous_holder') or {}).get('since')  # the Stale claim: its version
             found.append(_row('stale', _versioned('stale', state, claimed), state['id'], state['title'],
                               'Stale, and its last commit is on another device: push it, or take it over there.',
                               state['updated_at'], workspace, state.get('project')))
