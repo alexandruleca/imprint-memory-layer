@@ -106,6 +106,8 @@ def main() -> int:
     if args.worker:
         return work(args.modules, start, verbosity, args.timeout)
 
+    # Workers write UTF-8; a console that cannot show a character gets an escape, not a crash.
+    sys.stdout.reconfigure(errors='backslashreplace')
     modules = args.modules or modules_in(start)
     try:
         recorded = json.loads(DURATIONS.read_text())
@@ -121,7 +123,8 @@ def main() -> int:
             command = [sys.executable, '-X', 'faulthandler', str(Path(__file__).resolve()), '--worker',
                        '--start-dir', str(start), '--timeout', str(args.timeout), *(['-v'] if args.verbose else []), *group]
             running.append((index, group, log, time.monotonic(),
-                            subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)))
+                            subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                             env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})))
         print(f'{len(modules)} modules in {len(groups)} workers', flush=True)
         totals = {'ran': 0, 'failures': 0, 'errors': 0, 'skipped': 0}
         measured: dict[str, float] = {}
