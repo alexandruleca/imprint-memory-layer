@@ -97,7 +97,7 @@ Store cross-project findings with `type: "pattern"`.
 
 - **The Dispatcher** runs opted-in Task sessions, including Mend diagnoses, through [`imprint/dispatch/`](imprint/dispatch/__init__.py).
   See [Dispatcher roles](docs/dispatcher/roles.md), [claims and limits](docs/dispatcher/sessions.md), and the [Dispatcher guide](docs/tasks.md#dispatched-sessions) for the other topics.
-  Every `gh` call goes through one gate, [`github.py`](imprint/dispatch/github.py), that counts it and holds background polling below `dispatch.github.floor` of the account's hourly budget ([ADR 0321](docs/adr/0321-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
+  Every `gh` call goes through one gate, [`github.py`](imprint/dispatch/github.py), that counts it and holds background polling below `dispatch.github.floor` of the account's hourly budget ([ADR 0324](docs/adr/0324-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
 
 - **Organize** proposes placements and drafts guidelines through [`organize.py`](imprint/organize.py).
   See [Organize](docs/dashboard.md#organize).
@@ -113,6 +113,7 @@ Store cross-project findings with `type: "pattern"`.
 
 - **Hosted Cursor sessions** use ACP through [`imprint/hosted/`](imprint/hosted/__init__.py).
   See [Hosted Cursor sessions](docs/agents/hosted-cursor.md) for starting and managing those sessions.
+  An ordinary session runs inside Cursor's own sandbox helper where it can; a session from a Task, or where the helper cannot confine, runs without it and says why ([ADR 0322](docs/adr/0322-a-hosted-cursor-session-runs-inside-cursors-own-sandbox-helper.md)).
 
 - **Requests run to completion** in [`chat_replies.py`](imprint/chat_replies.py) and [`voice_api.py`](imprint/voice_api.py) across window and connection changes.
   See [Chat](docs/dashboard.md#chat), the [Chat API](docs/api.md#chat) and [Echo's conversation controls](docs/live-voice.md#talk-wait-and-stop).

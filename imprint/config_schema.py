@@ -109,7 +109,7 @@ DISPATCH_LIMITS = {
     'dispatch.mend.deploy_conflict_hours': (0, 720),
     'dispatch.mend.daily_limit': (0, 100),
     'dispatch.mend.base_flake_hours': (0, 720),
-    # Percent of an hour's GitHub budget below which optional polling waits (ADR 0321).
+    # Percent of an hour's GitHub budget below which optional polling waits (ADR 0324).
     'dispatch.github.floor': (0, 90),
 }
 
@@ -558,7 +558,7 @@ SETTINGS: list[Setting] = [
             "Hours over which deploy conflicts are counted for a symptom; 0 off"),
     Setting("dispatch.mend.ci_failed", "IMPRINT_DISPATCH_MEND_CI_FAILED", True, bool,
             "Whether a finished failing CI run on a project's base is a symptom when gh is available"),
-    # Failing checks on Task pull requests (ADR 0322).
+    # Failing checks on Task pull requests (ADR 0325).
     Setting("dispatch.mend.pr_ci_failed", "IMPRINT_DISPATCH_MEND_PR_CI_FAILED", True, bool,
             "Whether failing checks on an open Task pull request are a symptom when gh is available"),
     Setting("dispatch.mend.base_flake_hours", "IMPRINT_DISPATCH_MEND_BASE_FLAKE_HOURS", 24.0,
@@ -567,7 +567,7 @@ SETTINGS: list[Setting] = [
     Setting("dispatch.mend.daily_limit", "IMPRINT_DISPATCH_MEND_DAILY_LIMIT", 6,
             lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.daily_limit']),
             "Mending sessions this device may start a day when Mend is on; 0 starts none"),
-    # The GitHub gate every gh call goes through (ADR 0321).
+    # The GitHub gate every gh call goes through (ADR 0324).
     Setting("dispatch.github.floor", "IMPRINT_DISPATCH_GITHUB_FLOOR", 20,
             lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.github.floor']),
             "Percent of an hour's GitHub API budget below which optional polling waits for the reset; 0 never waits (up to 90)"),

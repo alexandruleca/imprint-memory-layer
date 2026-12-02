@@ -5,7 +5,7 @@ a Task's branch by the repository its remote names, and opens or edits the
 one Land keeps when it cannot push directly. Without ``gh``, or for another
 host, there is no pull request and only Dispatched reviews count.
 
-Every call goes through the GitHub gate (``github.gh``, ADR 0321). One list
+Every call goes through the GitHub gate (``github.gh``, ADR 0324). One list
 of a repository's open pull requests, asked at most once per ``TTL``,
 answers every open Task branch there; a branch with no open pull request is
 asked about alone, for its merged or closed one.
@@ -49,7 +49,7 @@ def _gh(*args: str, body: str | None = None, timeout: float = git.NETWORK_TIMEOU
     """``gh``'s standard output through the GitHub gate; GitHubError with its
     reason when it cannot run, fails or is held. ``body`` goes to its standard
     input (``--body-file -``). ``optional``: background polling, which the
-    gate holds below the budget's floor (ADR 0321)."""
+    gate holds below the budget's floor (ADR 0324)."""
     return github.gh(*args, body=body, timeout=timeout, optional=optional)
 
 
@@ -65,7 +65,7 @@ def _chosen(listed: list[dict]) -> dict | None:
 def open_pulls(repo: str, *, optional: bool = True) -> dict[str, dict]:
     """``repo``'s open pull requests by head branch, newest first for a head
     that has several: one ``gh`` call per ``TTL`` for every open Task branch of
-    the repository (ADR 0321). GitHubError when it cannot be asked; a list
+    the repository (ADR 0324). GitHubError when it cannot be asked; a list
     that failed for another reason than the gate fails again until ``TTL``
     has passed, without asking."""
     held = _open.get(repo)
@@ -107,7 +107,7 @@ def find(remote_url: str, branch: str | None, *, refresh: bool = False, optional
         except github.Deferred:
             raise
         except GitHubError:
-            opened = None  # the list failed: ask about this branch alone, as before ADR 0321
+            opened = None  # the list failed: ask about this branch alone, as before ADR 0324
         if opened is not None:
             return opened
     try:

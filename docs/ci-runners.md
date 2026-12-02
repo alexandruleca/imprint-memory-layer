@@ -13,7 +13,10 @@ Every workflow job runs on the owner's machines ([ADR 0112](adr/0112-ci-runs-on-
 | `self-hosted, windows, x64, imprint-windows` | trusted only | bedrock, Windows 11 VMs `win1` and `win2` (dockur/windows on KVM) | Windows jobs |
 | `self-hosted, macOS, ARM64, imprint-apple-silicon` | trusted only | the Apple silicon laptop, a disposable Tart VM per job ([ADR 0115](adr/0115-apple-silicon-jobs-run-in-disposable-tart-vms.md)) | macOS jobs |
 
-A push to a branch other than dev and main, such as a Task's branch, runs only `branch-tests.yml`: the Python suite once on `self-hosted, linux, x64`, with no builds ([ADR 0273](adr/0273-branches-run-a-quick-python-test-and-the-full-ci-runs-on-dev-main-and-pull-requests.md)). The full `ci.yml` matrix runs for pushes to dev and main and for pull requests into them.
+A push to a branch other than dev and main, such as a Task's branch, runs only `branch-tests.yml`: the Python suite once on `self-hosted, linux, x64`, with no builds ([ADR 0273](adr/0273-branches-run-a-quick-python-test-and-the-full-ci-runs-on-dev-main-and-pull-requests.md)).
+The full `ci.yml` matrix runs for pushes to dev and main and for pull requests into them.
+Branch tests skip when their tip is already on `origin/dev` or `origin/main`, or when a `ci.yml` run for those branches is queued for a runner.
+Each push to `dev` or `main` also cancels every active Branch tests run (queued and in-progress) from a GitHub-hosted job so the trusted pool is free for CI within minutes ([ADR 0323](adr/0323-branch-tests-yield-to-ci-on-dev-and-main-and-skip-landed-tips.md)).
 
 Pull requests run no Windows or macOS jobs. The Windows VMs persist between jobs, and the macOS VMs, though discarded after each job, can reach the laptop's network, so PR code never reaches them.
 
@@ -70,6 +73,16 @@ macOS jobs run in throwaway Tart VMs that a LaunchAgent starts one per job; see
 - The Windows runner's PATH is fixed in `C:\actions-runner\.env` at setup. A tool installed into a VM later needs its folder added there, then `Restart-Service actions.runner.*`.
 - A VM showing "Installing Windows" after a restart has lost its install: check that `/mnt/internal/vm/imprint-<vm>/windows.boot` exists. The marker can be added by hand to a VM that is installed: `docker exec imprint-<vm> touch /storage/windows.boot`.
 - Image updates: bump `2.338.2` in `jit-runners.sh`, `install-host.sh`, `linux-trusted.stack.yml` and `oem/install.ps1` together. The runners are set not to update themselves.
+
+## Runner contention with Branch tests
+
+**Before (measured).**
+On 2026-12-01, `ci.yml` for `dev` at `a50bf57c` stayed queued from 22:31 UTC until a newer `dev` push replaced it at 23:04 UTC (**33 minutes**) without starting, while all trusted Linux runners ran Branch tests of Task branches already on `dev` (T-z4zy5).
+
+**After (mechanism; live contention not yet observed).**
+After [ADR 0323](adr/0323-branch-tests-yield-to-ci-on-dev-and-main-and-skip-landed-tips.md), Branch tests skip when their tip has landed or when CI for `dev` or `main` is queued, and each push to those branches cancels every active Branch tests run from `free-runners-for-ci.yml` on `ubuntu-latest` (job timeout 5 minutes).
+That removes the Branch tests suite duration from the wait for CI on dev and main: runners free when GitHub applies those cancels, not when a 30-minute suite finishes.
+A live post-change queue time under contention has not been recorded yet (no usable Actions API token in the implementing sessions, and the change is not on `dev`); the first busy push to `dev` or `main` after merge should record created→started for that `ci.yml` run here.
 
 ## Known gaps
 

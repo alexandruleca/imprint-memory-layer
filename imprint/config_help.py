@@ -455,11 +455,11 @@ HELP: dict[str, dict[str, str]] = {
         "example": "false: when this device has no GitHub access or you do not want CI red as a symptom.",
     },
     "dispatch.mend.pr_ci_failed": {
-        "help": "Whether failing checks on an open pull request of a Task's branch, or of the one Land keeps for it, are a symptom when gh is available (ADR 0322). Imprint reads them from the list of the repository's open pull requests the GitHub gate keeps, and reads each failed run's log once for the names of its failing tests and steps. On by default.",
+        "help": "Whether failing checks on an open pull request of a Task's branch, or of the one Land keeps for it, are a symptom when gh is available (ADR 0325). Imprint reads them from the list of the repository's open pull requests the GitHub gate keeps, and reads each failed run's log once for the names of its failing tests and steps. On by default.",
         "example": "false: when pull requests' checks are watched elsewhere.",
     },
     "dispatch.mend.base_flake_hours": {
-        "help": "Hours within which the same check failing on the same test (or step) on two or more pull requests into one base is one symptom on the base instead of one per pull request (ADR 0322). Its mending diagnoses once and files one Task; once that lands, Imprint reruns the waiting runs once. 24 by default; 0 keeps every pull request's failure apart.",
+        "help": "Hours within which the same check failing on the same test (or step) on two or more pull requests into one base is one symptom on the base instead of one per pull request (ADR 0325). Its mending diagnoses once and files one Task; once that lands, Imprint reruns the waiting runs once. 24 by default; 0 keeps every pull request's failure apart.",
         "example": "72: to gather failures that recur over a few days.",
     },
     "dispatch.mend.daily_limit": {
@@ -467,7 +467,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "2: to keep Mend diagnoses rare on a quiet device.",
     },
     "dispatch.github.floor": {
-        "help": "Every gh call Imprint makes goes through one gate that counts it and reads what is left of your GitHub account's hourly budget, which every device and agent session signed in as you shares (ADR 0321). While less than this percent of a budget is left, background polling (CI and pull-request checks, Mend's symptoms) waits until GitHub's reset; what you ask for and merges in progress still go through. 20 by default; 0 never holds polling.",
+        "help": "Every gh call Imprint makes goes through one gate that counts it and reads what is left of your GitHub account's hourly budget, which every device and agent session signed in as you shares (ADR 0324). While less than this percent of a budget is left, background polling (CI and pull-request checks, Mend's symptoms) waits until GitHub's reset; what you ask for and merges in progress still go through. 20 by default; 0 never holds polling.",
         "example": "40: to keep more of the hour for your own gh and agents on a busy account.",
     },
     "dispatch.setup_projects": {

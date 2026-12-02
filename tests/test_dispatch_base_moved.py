@@ -1,4 +1,4 @@
-"""A pull request that passed and fails once its base moved is a symptom: conflicts git cannot see (ADR 0323).
+"""A pull request that passed and fails once its base moved is a symptom: conflicts git cannot see (ADR 0326).
 
 The #99/#89 shape, in real git: two Task branches each keep a bundle under its
 5,000-byte budget on their own base, and together go over it. Land merges the

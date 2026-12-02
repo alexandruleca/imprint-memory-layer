@@ -691,7 +691,7 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
   await expect(pills.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('the Dispatcher strip shows this device\'s gh calls and the GitHub budget left, and what the gate holds (ADR 0321)', async ({ page }) => {
+test('the Dispatcher strip shows this device\'s gh calls and the GitHub budget left, and what the gate holds (ADR 0324)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
   const reset = Math.floor(Date.now() / 1000) + 1200;

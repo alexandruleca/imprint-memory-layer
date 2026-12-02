@@ -1,4 +1,4 @@
-"""The GitHub gate every gh call Imprint makes goes through (ADR 0321).
+"""The GitHub gate every gh call Imprint makes goes through (ADR 0324).
 
 A stub stands in for the ``gh`` process at ``github._run``: it answers
 ``gh api rate_limit`` from ``self.budget`` and everything else from

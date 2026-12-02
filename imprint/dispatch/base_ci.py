@@ -33,7 +33,7 @@ def _verdict(repo: str, base: str, head: str) -> tuple[str, str]:
     raw = prs._gh('run', 'list', '--repo', repo, '--workflow', 'ci.yml', '--all',
                   '--branch', base, '--event', 'push', '--commit', head, '--limit', '1',
                   '--json', 'headSha,headBranch,event,status,conclusion,url',
-                  optional=False)  # it gates Land's merges: the floor never holds it (ADR 0321)
+                  optional=False)  # it gates Land's merges: the floor never holds it (ADR 0324)
     runs = json.loads(raw)
     if not isinstance(runs, list) or (runs and not isinstance(runs[0], dict)):
         raise ValueError('unexpected GitHub CI response')
@@ -111,7 +111,7 @@ def _check(state: dict, path: str, *, follow_remote: bool) -> None:
             if current and current['head'] == expected:
                 _observe(current, head, verdict, detail)
     except github.Deferred:
-        pass  # GitHub asked to wait, which the gate says once (ADR 0321); the next probe asks again
+        pass  # GitHub asked to wait, which the gate says once (ADR 0324); the next probe asks again
     except (git.GitError, prs.GitHubError, ValueError) as error:
         _report(f'could not check CI for {repo}@{base}: {error}')
     finally:

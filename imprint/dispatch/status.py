@@ -7,6 +7,8 @@ agents get no tool for it.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from .. import landing, tasks
 from ..device import current
 from . import base_ci, clients, folders, git, github, guards, loop, setup, store, symptoms, worktrees
@@ -79,9 +81,11 @@ def _display_run(run: dict) -> dict:
 
 # How old a project's folder resolution or worktree listing the status may show (T-r2w21).
 REUSE_FOR = folders.RUNNING_TTL
+CLI_CLIENT_CHECK_SECONDS = 2.0
 
 
-def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> dict:
+def status(workspace: str, *, projects: bool = True, refresh: bool = False,
+           client_check_seconds: float | None = None) -> dict:
     """This device's Dispatcher for ``workspace``: whether it is on, whether
     the dashboard server that runs it is up, the sessions running and the
     last results, the Tasks it would take next, the other devices whose
@@ -91,17 +95,25 @@ def status(workspace: str, *, projects: bool = True, refresh: bool = False) -> d
     It asks git nothing about Done Tasks: landing answers come from what
     this device already knows, the rest from the background refresh; and,
     unless ``refresh``, a project's folder and worktrees as resolved within
-    ``REUSE_FOR`` seconds (T-r2w21)."""
-    with folders.reuse(0.0 if refresh else REUSE_FOR), landing.cached_only():
-        return _status(workspace, projects=projects, refresh=refresh)
+    ``REUSE_FOR`` seconds (T-r2w21). A client check budget permits a partial
+    status and reports locations whose checks did not finish."""
+    max_age = 0.0 if refresh else REUSE_FOR
+    with folders.reuse(max_age), landing.cached_only():
+        places = folders.distributions(workspace, max_age=max_age)
+        snapshot = (nullcontext([]) if client_check_seconds is None else
+                    clients.status_snapshot(places, refresh=refresh, seconds=client_check_seconds))
+        with snapshot as pending:
+            found = _status(workspace, projects=projects, refresh=refresh, places=places, pending=pending)
+        if pending:
+            found['client_checks_pending'] = pending
+        return found
 
 
-def _status(workspace: str, *, projects: bool, refresh: bool) -> dict:
+def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str], pending: list[str]) -> dict:
     here = current()['id']
     kept = tasks.keeping(workspace)
     roles = store.roles(workspace)
     shown = roles or set(store.SWITCH_ROLES)
-    places = folders.distributions(workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)
     listed = clients.listing(refresh=refresh, workspace=workspace, places=places)
     landings, waiting = _landings(workspace) if 'land' in roles else ([], [])
     from . import mending
@@ -169,7 +181,7 @@ def _status(workspace: str, *, projects: bool, refresh: bool) -> dict:
         'role_clients': store.role_clients(workspace),
         'client_roles': list(store.CLIENT_ROLES),
         # Unavailable pins and Review independence: the strip says each once while it holds.
-        'role_client_notes': clients.role_notes(workspace, choices_by_place, next_reviews=next_states),
+        'role_client_notes': [] if pending else clients.role_notes(workspace, choices_by_place, next_reviews=next_states),
         # The person's exclusions as set, including clients this device cannot start right now.
         'excluded': sorted(clients.excluded()),
         # With no role on, what Work and Review would take: what switching on would start first.
@@ -188,7 +200,7 @@ def _status(workspace: str, *, projects: bool, refresh: bool) -> dict:
         # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299).
         # The strip shows the last CI answer and checks again in the background; the CLI asks.
         'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON),
-        # This device's gh calls in the last hour, the budget left and what the gate holds (ADR 0321).
+        # This device's gh calls in the last hour, the budget left and what the gate holds (ADR 0324).
         'github': github.summary(),
     }
     if projects:

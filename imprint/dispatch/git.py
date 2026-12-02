@@ -154,6 +154,20 @@ def is_ancestor(path: str, older: str, newer: str) -> bool:
     return code == 0
 
 
+def landing_merge(path: str, work: str, target: str) -> str | None:
+    """The merge on ``target``'s first-parent line that brought ``work`` in
+    (T-z4vek): the oldest commit of that line holding ``work``, when its
+    first parent does not. None when ``work`` is on the line itself (a
+    fast-forward, or a commit made on the base), or is not in ``target``."""
+    line = run(path, 'rev-list', '--first-parent', f'{work}..{target}').split()
+    after = set(run(path, 'rev-list', '--ancestry-path', f'{work}..{target}').split())
+    oldest = next((commit for commit in reversed(line) if commit in after), None)
+    if oldest is None:
+        return None
+    parents = run(path, 'rev-list', '--parents', '-n', '1', oldest).split()[1:]
+    return oldest if len(parents) > 1 and not is_ancestor(path, work, parents[0]) else None
+
+
 def tree_id(path: str, commit: str) -> str:
     """The tree object ``commit`` points at."""
     return run(path, 'rev-parse', f'{commit}^{{tree}}')
