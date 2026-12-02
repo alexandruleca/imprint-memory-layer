@@ -24,6 +24,9 @@ import sys
 import threading
 import time
 import tomllib
+from concurrent.futures import Future, wait
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from . import runners
@@ -44,6 +47,7 @@ CHECK_EVERY = 3600.0
 TIMEOUT = 15
 _cache: dict = {}
 _lock = threading.Lock()
+_status_snapshot: ContextVar[dict | None] = ContextVar('dispatch_client_snapshot', default=None)
 
 
 def _setting(key: str) -> str:
@@ -227,6 +231,9 @@ def installed(name: str, where: str | None = None) -> str | None:
 def detected(*, refresh: bool = False, where: str | None = None) -> list[dict]:
     """Every runner's client on this system, or in the WSL distribution
     ``where``, in the runners' order, checked at most hourly unless ``refresh``."""
+    snapshot = _status_snapshot.get()
+    if snapshot is not None:
+        return [dict(found) for found in snapshot.get(where, ())]
     with _lock:
         cached = _cache.get(where)
         if refresh or cached is None or time.monotonic() - cached['at'] >= CHECK_EVERY:
@@ -236,6 +243,33 @@ def detected(*, refresh: bool = False, where: str | None = None) -> list[dict]:
                       for client, label, name in UNSAFE if (binary := installed(name, where))]
             _cache[where] = cached = {'at': time.monotonic(), 'found': found}
         return [dict(found) for found in cached['found']]
+
+
+@contextmanager
+def status_snapshot(places, *, refresh: bool, seconds: float):
+    """Use one bounded detection snapshot throughout an advisory status read."""
+    checks: dict[str | None, Future] = {where: Future() for where in (None, *places)}
+
+    def probe() -> None:
+        for where, check in checks.items():
+            if not check.set_running_or_notify_cancel():
+                continue
+            try:
+                check.set_result(detected(refresh=refresh, where=where))
+            except Exception as error:
+                check.set_exception(error)
+
+    # A CLI process can exit while a probe is still inside a subprocess timeout.
+    threading.Thread(target=probe, name='imprint-status-clients', daemon=True).start()
+    done, pending = wait(checks.values(), timeout=seconds)
+    for check in pending:
+        check.cancel()
+    snapshot = {where: check.result() for where, check in checks.items() if check in done}
+    token = _status_snapshot.set(snapshot)
+    try:
+        yield [where or 'this system' for where, check in checks.items() if check in pending]
+    finally:
+        _status_snapshot.reset(token)
 
 
 def forget(where: str | None = None) -> None:
