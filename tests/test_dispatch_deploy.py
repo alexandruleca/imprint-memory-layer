@@ -6,16 +6,22 @@ import subprocess
 import time
 from unittest.mock import Mock, patch
 
-from imprint import config_schema, landing, needs_you, tasks
+from imprint import cli_tasks, config_schema, landing, needs_you, tasks
 from imprint.dispatch import deploy, dispatched, folders, git, guards, prs, status, store
 from imprint.tasks.actors import SYSTEM
 
+from test_adr_landing import name as adr_name, record as adr_record, README as ADR_README, entry, row
 from test_dispatch_loop import LoopCase
 from test_dispatch_run import _git
 
 
+def adr_index(records: dict, current: list[int]) -> str:
+    return ADR_README.format(current='\n'.join(entry(n, *records[n]) for n in current) + '\n', proposed='',
+                             log='\n'.join(row(n, *records[n]) for n in sorted(records)))
+
+
 def _out(*args) -> str:
-    return subprocess.run(['git', *args], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(['git', *args], capture_output=True, encoding='utf-8', check=True).stdout.strip()
 
 
 class DeployCase(LoopCase):
@@ -61,7 +67,7 @@ class DeployCase(LoopCase):
 
     def move_base(self, name: str, text: str) -> str:
         _git(self.other, 'pull', '-q', '--ff-only')
-        (self.other / name).write_text(text)
+        (self.other / name).write_text(text, encoding='utf-8', newline='\n')
         _git(self.other, 'add', name)
         _git(self.other, 'commit', '-q', '-m', f'Change {name} elsewhere')
         _git(self.other, 'push', '-q', 'origin', 'dev')
@@ -233,6 +239,47 @@ class DeployTests(DeployCase):
         message = _out('--git-dir', str(self.bare), 'log', '-1', '--format=%an <%ae>%n%B', head)
         self.assertEqual(message, f"Alex Example <alex@example.test>\nMerge {handoff['branch']} ({self.task})")
         self.assertIn('merged into origin/dev', self.notes('deployed')[0])
+
+    def adr_base(self, records: dict, current: list[int]) -> str:
+        """The base keeps ADRs as this repository does: records and their index."""
+        files = {'docs/adr/README.md': adr_index(records, current)}
+        for number, (slug, title) in records.items():
+            files[f'docs/adr/{adr_name(number, slug)}'] = adr_record(number, title)
+        _git(self.other, 'pull', '-q', '--ff-only')
+        for name, text in files.items():
+            (self.other / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.other / name).write_text(text, encoding='utf-8', newline='\n')
+        _git(self.other, 'add', '-A')
+        _git(self.other, 'commit', '-q', '-m', 'Record decisions elsewhere')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        return _out('-C', str(self.other), 'rev-parse', 'HEAD')
+
+    def test_a_record_whose_number_the_base_took_meanwhile_is_renumbered_and_lands(self):
+        """Two Tasks take ADR 0002 from the same base; the index conflicts and the numbers collide.
+        Land numbers the second after the first and merges the index, with no landing session (ADR 0305)."""
+        first = {1: ('first', 'First')}
+        self.adr_base(first, [1])
+        mine = {**first, 2: ('mine', 'Mine')}
+        work = {'docs/adr/README.md': adr_index(mine, [1, 2]),
+                'docs/adr/0002-mine.md': adr_record(2, 'Mine', body='Read with [ADR 0001](0001-first.md).')}
+        with patch.dict(os.environ, {'FAKE_WRITE': json.dumps(work)}):
+            handoff = self.passed()
+        moved = self.adr_base({**first, 2: ('theirs', 'Theirs')}, [1, 2])
+        started = Mock(side_effect=AssertionError('no landing session for ADR numbers or the index'))
+        with patch.object(self.dispatcher, '_start_landing', started):
+            run = self.dispatcher.land()
+        self.assertEqual((run['role'], run['outcome']), ('land', 'deployed'))
+        head = self.remote('refs/heads/dev')
+        parents = _out('--git-dir', str(self.bare), 'rev-list', '--parents', '-n', '1', head).split()[1:]
+        self.assertEqual(parents[0], moved)
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+        files = _out('--git-dir', str(self.bare), 'ls-tree', '--name-only', f'{head}:docs/adr').split('\n')
+        self.assertEqual(files, ['0001-first.md', '0002-theirs.md', '0003-mine.md', 'README.md'])
+        index = _out('--git-dir', str(self.bare), 'show', f'{head}:docs/adr/README.md')
+        self.assertIn('| [0002](0002-theirs.md) | 2026-12-01 | Accepted | Theirs |\n'
+                      '| [0003](0003-mine.md) | 2026-12-01 | Accepted | Mine |', index)
+        self.assertIn('- [ADR 0003](0003-mine.md) **Mine.**', index)
+        self.assertIn('0002 → 0003', self.notes('deployed')[0])
 
     def test_a_branch_already_in_the_base_is_noted_and_nothing_is_pushed(self):
         handoff = self.passed()
@@ -538,6 +585,62 @@ class BlockerTests(DeployCase):
 
     def deploy_runs(self) -> list[dict]:
         return [r for r in store.runs_of(self.task) if r['role'] == 'land']
+
+    def test_a_block_or_question_on_a_passed_task_is_a_visible_wait(self):
+        work = self.passed()
+        blocker = self.blocker()
+        with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
+            existing_rows = {r['id'] for r in needs_you.rows()['rows'] if r['task'] == self.task}
+
+        for reason, kwargs in (
+            ('Hold the release', {}),
+            ('Is the release ready?', {'options': ['Yes', 'No'], 'recommendation': 'Yes', 'category': 'decision'}),
+        ):
+            with self.subTest(reason=reason):
+                tasks.block(self.task, reason, actor=tasks.USER, **kwargs)
+                events = len(tasks.history(self.task))
+                with patch.object(deploy, 'unlanded') as blockers, patch.object(deploy, '_held') as held:
+                    self.assertEqual(self.ids(probe=True), [])
+                    self.assertIsNone(self.dispatcher.land())
+                    found = status.status('default', projects=False)
+                    blockers.assert_not_called()
+                    held.assert_not_called()
+                [waiting] = found['waiting']
+                self.assertEqual((waiting['id'], waiting['waits_for'], waiting['waits']),
+                                 (self.task, [], f'blocked: {reason}'))
+                self.assertNotIn(self.task, [s['id'] for s in found['next']])
+                self.assertIn(f"Waiting to land:\n  {self.task} {waiting['title']}: blocked: {reason}",
+                              cli_tasks._dispatch_status_text({**found, 'projects': []}))
+                self.assertFalse(self.in_remote_dev(work['commit']))
+                self.assertEqual(self.deploy_runs(), [])
+                self.assertEqual(len(tasks.history(self.task)), events)
+                self.assertEqual(guards.failures_in_a_row(), 0)
+                with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
+                    rows = {r['id'] for r in needs_you.rows()['rows'] if r['task'] == self.task}
+                self.assertLessEqual(rows, existing_rows)
+                if kwargs:
+                    tasks.answer(self.task, option=1, actor=tasks.USER)
+                else:
+                    tasks.unblock(self.task, actor=tasks.USER)
+        tasks.move(blocker, 'done', actor=tasks.USER)
+        self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+
+    def test_a_block_set_during_the_fetch_holds_the_passed_task(self):
+        work = self.passed()
+        [candidate] = deploy.candidates('default')
+        fetch_branch = git.fetch_branch
+
+        def fetch_and_block(path, remote, branch):
+            fetched = fetch_branch(path, remote, branch)
+            if branch == 'dev':
+                tasks.block(self.task, 'Hold the release', actor=tasks.USER)
+            return fetched
+
+        with patch.object(git, 'fetch_branch', side_effect=fetch_and_block):
+            self.assertIsNone(deploy.deploy(candidate, 'default'))
+        self.assertFalse(self.in_remote_dev(work['commit']))
+        self.assertEqual(self.deploy_runs(), [])
+        self.assertEqual(self.notes('deployed'), [])
 
     def test_a_blocker_in_review_holds_the_task_with_no_run_no_comment_and_no_failure(self):
         self.passed()

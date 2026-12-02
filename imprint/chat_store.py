@@ -17,9 +17,11 @@ from pathlib import Path
 
 from . import config
 from .private_store import add_column
+from .sqlite_wal import enable_wal
 
 KINDS = ("chat", "voice")
 
+_TIMEOUT = 5  # sqlite3.connect's default; a first connection may wait for another creating the file
 _conns: dict[str, sqlite3.Connection] = {}
 
 
@@ -36,9 +38,9 @@ def _get_conn(workspace: str | None = None) -> sqlite3.Connection:
         return _conns[ws]
 
     config.get_data_dir().mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(_db_path(ws)), check_same_thread=False)
+    conn = sqlite3.connect(str(_db_path(ws)), check_same_thread=False, timeout=_TIMEOUT)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    enable_wal(conn, _TIMEOUT)
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(
         """

@@ -149,6 +149,13 @@ def _parser() -> argparse.ArgumentParser:
     delete = commands.add_parser('delete', parents=[common], help='Delete it, leaving only a tombstone')
     delete.add_argument('task')
     delete.add_argument('--yes', action='store_true', help='Confirm the deletion')
+    mend = commands.add_parser('mend', parents=[common],
+                               help='Ask for a mending of a Task on this device now, with or without a symptom, '
+                                    'and wait for it to end (ADR 0314)')
+    mend.add_argument('task')
+    mend.add_argument('--client', default=None,
+                      help="The client to start (default: Mend's pinned client, else this device's choice)")
+    mend.add_argument('--minutes', type=float, help='Its time limit (default: dispatch.session_minutes)')
     dispatch = commands.add_parser('dispatch', help='Start agent sessions for Tasks (ADR 0220)')
     actions = dispatch.add_subparsers(dest='dispatch_command', required=True)
     run = actions.add_parser('run', parents=[common],
@@ -160,7 +167,7 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument('--review', action='store_true', help='Review a Task in Review instead of working on it')
     roles = actions.add_parser('roles', parents=[common],
                                help="Choose what this device's Dispatcher does for the workspace (ADR 0237)")
-    roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: refine, work, review, land; '
+    roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: refine, work, review, land, mend; '
                        'or none. Legacy deploy and shepherd names are accepted for this release.')
     actions.add_parser('on', parents=[common], help="Switch the Work and Review roles on for the workspace")
     actions.add_parser('off', parents=[common], help="Switch every role of this device's Dispatcher off for the "
@@ -238,6 +245,7 @@ def _dispatch_status_text(status: dict) -> str:
     if status.get('waiting'):
         lines.append('Waiting to land:')
         lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
+    lines.extend(status.get('base_ci_notes') or ())
     if status.get('symptoms'):
         lines.append('Symptoms:')
         for s in status['symptoms']:
@@ -362,10 +370,35 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
         raise SystemExit(1)
 
 
+def _mend(args, workspace: str | None, as_json: bool) -> None:
+    """The person's mending of one Task on this device (ADR 0314): refused
+    inside a Dispatched session, as switching roles on is (ADR 0229)."""
+    from .dispatch import mend_ask, store as dispatch_store
+
+    def started(run):
+        if not as_json:
+            print(f"Mending {run['task']} with {run['client']} on this device: a read-only copy at {run['worktree']}.\n"
+                  f"Its log: {dispatch_store.log_path(run['id'])}\nWaiting for the session to end "
+                  '(Ctrl+C stops it)...', flush=True)
+
+    run = mend_ask.run(args.task, workspace, client=args.client, minutes=args.minutes, on_start=started)
+    if run['outcome'] == 'mended':
+        from .dispatch import mending
+        entry = next(iter(mending.list_log(workspace=run['workspace'], limit=1)), None)
+        said = f": {entry['diagnosis']}" if entry and entry.get('run_id') == run['id'] else ''
+        _print(run, as_json, f"{run['task']} mended{said}")
+        return
+    _print(run, as_json, f"{run['task']} {run['outcome']}: the mending {run['detail']}")
+    raise SystemExit(1)
+
+
 def _run(args, workspace: str | None, as_json: bool) -> None:
     command = args.command or 'board'
     if command == 'dispatch':
         _dispatch(args, workspace, as_json)
+        return
+    if command == 'mend':
+        _mend(args, workspace, as_json)
         return
     user = {'actor': tasks.USER, 'workspace': workspace}
     if command == 'board':

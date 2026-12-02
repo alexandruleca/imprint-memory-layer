@@ -1,5 +1,5 @@
 ---
-title: ADR 0305 — Only the person's dashboard may act for the person on the API
+title: ADR 0319 — Only the person's dashboard may act for the person on the API
 description: Person-acting dashboard writes require a per-launch secret the UI receives from POST /api/ui/dashboard when its Origin is a local dashboard origin; a loopback client without that secret is refused, while read-only routes stay open.
 ---
 

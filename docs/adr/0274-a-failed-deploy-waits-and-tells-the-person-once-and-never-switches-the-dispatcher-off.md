@@ -8,7 +8,9 @@ description: A deploy that fails counts toward no limit, tells the person once f
 - Amends:
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — its "When it cannot": a failure other than a conflict or a rejected push no longer counts toward `dispatch.failure_limit` and is not tried again until something moves; a base that is a Task's branch, or is gone from the remote, waits for the person
   - [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) — its "Switching off": only Dispatched sessions count toward `dispatch.failure_limit`, so a deploy never switches the other roles off
-- Amended by: [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) — lasting refusals skipped in candidates until the Task or deploy_branches changes
+- Amended by:
+  - [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) — lasting refusals skipped in candidates until the Task or deploy_branches changes
+  - [ADR 0308](0308-land-waits-for-the-remote-bases-ci.md) — Land waits on the current base CI
 - Related: [ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md) (failed starts count), [ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md) (failures outside the Task), [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) (never a Task's branch as base), [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) (Ready to merge on Needs you)
 
 ## Context

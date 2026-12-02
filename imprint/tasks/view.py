@@ -94,9 +94,29 @@ class _View:
 
     def claim(self, state: dict) -> tuple[bool, bool]:
         """(stalling, stale) for the Task's claim."""
+        why, stalling = self._judge(state)
+        return stalling, why is not None
+
+    def stale_why(self, state: dict) -> str | None:
+        """Why the Task's claim is Stale: ``ended`` (its process ended on this
+        device), ``lease`` (its lease went unrenewed) or ``idle`` (no progress
+        for ``tasks.stale_minutes``); None while it is live."""
+        return self._judge(state)[0]
+
+    def holder_alive_here(self, state: dict) -> bool:
+        """Whether the claim's lease was last renewed on this device by a
+        process that is still alive."""
+        holder = state.get('holder')
+        lease = (self.leases.get(holder['claim']) or {}) if holder else {}
+        if lease.get('device') != self.device or not lease.get('pid'):
+            return False
+        from ..processes import is_alive
+        return is_alive(lease['pid'])
+
+    def _judge(self, state: dict) -> tuple[str | None, bool]:
         holder = state.get('holder')
         if not holder:
-            return False, False
+            return None, False
         if self.limits is None:
             self.limits = (_minutes('tasks.lease_minutes'), _minutes('tasks.stalling_minutes'),
                            _minutes('tasks.stale_minutes'))
@@ -107,10 +127,12 @@ class _View:
         if lease.get('device') == self.device and lease.get('pid'):
             from ..processes import is_alive
             if not is_alive(lease['pid']):
-                return False, True  # Its process ended on this device: released at once.
-        if self.now - renewed > lease_limit or self.now - active > stale_limit:
-            return False, True
-        return self.now - active > stalling_limit, False
+                return 'ended', False  # Its process ended on this device: released at once.
+        if self.now - renewed > lease_limit:
+            return 'lease', False
+        if self.now - active > stale_limit:
+            return 'idle', False
+        return None, self.now - active > stalling_limit
 
     def id(self, uid: str | None) -> str | None:
         state = self.by_uid.get(uid) if uid else None
@@ -149,6 +171,7 @@ class _View:
         if stale:
             shown['previous_holder'] = _short(holder)
         shown.pop('lost_claims', None)
+        shown.pop('taken_over', None)
         return shown
 
 

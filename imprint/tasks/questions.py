@@ -97,6 +97,18 @@ def _acted_on(conn, uid: str, question: str) -> bool:
     return False
 
 
+def _landed_since_asked(conn, uid: str, question: str) -> bool:
+    """Whether a system deployment follows the Question in Board event order."""
+    asked = False
+    for event in _events(conn, uid):
+        if not asked:
+            asked = event['kind'] == 'blocked' and event['id'] == question
+        elif (event['kind'] == 'comment' and event['actor'] == 'system'
+              and (event['data'].get('dispatch') or {}).get('outcome') == 'deployed'):
+            return True
+    return False
+
+
 def assumers(asked: dict | None = None) -> set[str]:
     """The Dispatcher roles that assume ``asked``'s recommendation: Work any
     decision's (ADR 0256), Land a landing Question's too."""
@@ -161,9 +173,7 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
             said += (f' (Imprint had assumed "{held["text"]}"' +
                      ('; change what was done on that assumption)' if acted else ')'))
         _append(conn, uid, 'comment', {'text': said, 'to': ['holder']}, actor)
-        landed = any(e['kind'] == 'comment' and e['actor'] == 'system'
-                     and (e['data'].get('dispatch') or {}).get('outcome') == 'deployed'
-                     and e['recorded_at'] >= asked['at'] for e in _events(conn, uid)) if asked.get('landing') else True
+        landed = not asked.get('landing') or _landed_since_asked(conn, uid, asked['id'])
         open_work = acted and (state['status'] not in ('done', 'cancelled')
                                or (state['status'] == 'done' and not landed))
         back = open_work and state['status'] in ('in_progress', 'review') and bool(state['acceptance']) \

@@ -119,7 +119,7 @@ async def reject_remote_origin(request: Request, call_next):
 @app.middleware("http")
 async def require_dashboard_secret(request: Request, call_next):
     # Person-acting writes need the per-launch secret the dashboard UI holds
-    # (ADR 0305). Read-only routes and every other write stay as they are.
+    # (ADR 0319). Read-only routes and every other write stay as they are.
     if dashboard_auth.person_action(request.method, request.url.path):
         if not dashboard_auth.authorized(request.headers, app.state.dashboard_secret):
             return JSONResponse(
@@ -1857,7 +1857,7 @@ def api_ui():
     """The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
 
     The per-launch person-acting secret is not on this GET: browsers omit Origin
-    on same-origin GET/HEAD, so delivery is ``POST /api/ui/dashboard`` (ADR 0305).
+    on same-origin GET/HEAD, so delivery is ``POST /api/ui/dashboard`` (ADR 0319).
     """
     from . import ui_mode
     return ui_mode.state()
@@ -1865,12 +1865,12 @@ def api_ui():
 
 @app.post("/api/ui/dashboard")
 def api_ui_dashboard(request: Request):
-    """Hand the per-launch person-acting secret to the local dashboard page (ADR 0305).
+    """Hand the per-launch person-acting secret to the local dashboard page (ADR 0319).
 
     Browsers send ``Origin`` on POST (unlike same-origin GET). Require a local
     Origin and loopback Host; a bare loopback client without Origin gets nothing.
     Origin remains forgeable by a non-browser local client — that is the stated
-    residual of ADR 0305, not a stronger auth channel.
+    residual of ADR 0319, not a stronger auth channel.
     """
     origin = request.headers.get("origin")
     if not (origin and local_origin(origin) and local_host(request.headers.get("host", ""))):

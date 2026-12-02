@@ -16,9 +16,11 @@ import time
 from typing import Any
 
 from . import config
+from .sqlite_wal import enable_wal
 
 # ── Connection pool (mirrors imprint_graph.py pattern) ─────────
 
+_TIMEOUT = 5  # sqlite3.connect's default; a first connection may wait for another creating the file
 _conns: dict[str, sqlite3.Connection] = {}
 
 
@@ -31,9 +33,9 @@ def _get_conn(workspace: str | None = None) -> sqlite3.Connection:
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = config.graph_db_path(ws)
 
-    conn = sqlite3.connect(str(db_path), check_same_thread=False)
+    conn = sqlite3.connect(str(db_path), check_same_thread=False, timeout=_TIMEOUT)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    enable_wal(conn, _TIMEOUT)
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS taxonomy (

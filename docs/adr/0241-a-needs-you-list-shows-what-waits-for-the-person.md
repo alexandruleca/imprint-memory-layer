@@ -11,6 +11,8 @@ description: Home and the Board show one list of what waits for the person, each
   - [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md) — what waits (nothing of an ended Task; every unread comment, not the newest twenty) and when a dismissed row returns (when its reason starts again, not when its Task changes); dismissals reach paired devices
   - [ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md) — what waits: a Done Task whose work has not landed (Waiting to land), with age and escalation onto the orb and tray after a day
   - [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) — what waits: Dispatcher symptoms (Symptoms group), shown whether or not Mend is on
+  - [ADR 0309](0309-needs-you-shows-a-dispatcher-switch-off-once.md) — the automatic switch-off reason appears once under Symptoms
+  - [ADR 0315](0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md) — what waits: one Mend digest for each ended day with Mend log entries
 - Related: [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (toasts for comments and Reviews), [ADR 0182](0182-the-dashboard-has-a-simple-and-an-advanced-form.md) (Home's review inbox in the simple dashboard), [ADR 0232](0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md) (the count of agents waiting for you), [ADR 0227](0227-dispatched-work-never-feeds-the-dispatcher-until-the-person-moves-it.md) (Tasks waiting for the person's move), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) (roles)
 
 ## Context

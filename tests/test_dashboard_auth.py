@@ -1,4 +1,4 @@
-"""Person-acting routes need the per-launch dashboard secret (ADR 0305)."""
+"""Person-acting routes need the per-launch dashboard secret (ADR 0319)."""
 from __future__ import annotations
 
 import unittest

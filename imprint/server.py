@@ -1841,6 +1841,42 @@ def task_edit(
                              kind=kind or None, options=options, recommendation=recommendation, category=category)
 
 
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
+def mend_repair(
+    repair: Literal["remove_blocker", "repoint_handoff", "release_claim", "rerun_ci", "comment_instructions"],
+    task: str = "",
+    blocker: str = "",
+    evidence: str = "",
+    run_id: str = "",
+    instructions: str = "",
+    workspace: str = "",
+) -> str:
+    """Ask Imprint to perform one of five Mend repairs. Only a running mending
+    may call this. Imprint re-runs its own check and performs the repair only
+    when the check holds; every request is logged, and refusals belong in the
+    diagnosis comment.
+
+    Args:
+        repair: One of remove_blocker, repoint_handoff, release_claim, rerun_ci,
+                comment_instructions
+        task: The Task the repair is for (required except for some CI re-runs)
+        blocker: For remove_blocker, the Blocker Task id whose work is on the base
+        evidence: Why you ask (logged; Imprint does not trust it for the check)
+        run_id: For rerun_ci, the GitHub Actions run id (or put a run URL in evidence)
+        instructions: For comment_instructions, numbered steps for the next worker
+        workspace: Target workspace (default: the session's)
+    """
+    from .dispatch import repairs
+    try:
+        result = repairs.request(
+            repair, task=task, blocker=blocker, evidence=evidence, run_id=run_id,
+            instructions=instructions, workspace=workspace)
+    except repairs.RepairError as error:
+        return str(error)
+    verb = 'Performed' if result['performed'] else 'Refused'
+    return f"{verb} {result['repair']}: {result['reason']}"
+
+
 def _first_meaningful_line(text: str, max_len: int = 200) -> str:
     """Extract the first meaningful line, skipping headers/frontmatter/code markers."""
     for line in text.split("\n"):

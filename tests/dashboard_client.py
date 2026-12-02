@@ -1,4 +1,4 @@
-"""TestClient that carries the per-launch dashboard secret (ADR 0305)."""
+"""TestClient that carries the per-launch dashboard secret (ADR 0319)."""
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
