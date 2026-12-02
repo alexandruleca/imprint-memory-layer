@@ -38,11 +38,15 @@ DRIFT_DAYS = 14
 DRIFT_SECONDS = DRIFT_DAYS * 24 * 3600
 
 _DESCRIBE_HASH = re.compile(r'(?:^|-)g([0-9a-f]{7,40})(?:-dirty)?$', re.I)
+_RELEASE_TAG = re.compile(r'^v?\d+\.\d+\.\d+(?:[-+.][0-9A-Za-z.-]+)?$')
 _TASK_ID = re.compile(r'^T-[a-z0-9]+$', re.I)
+
+VERSION_TTL = 300.0  # seconds the installed version string is kept
 
 # Tests inject the installed tip; production reads the binary's version string.
 _installed_tip: str | None | object = ...
 _ancestry_repo: str | None | object = ...
+_version_cache: tuple[float, str] | None = None
 
 
 def _ensure(conn) -> None:
@@ -51,12 +55,14 @@ def _ensure(conn) -> None:
         ' id TEXT PRIMARY KEY, workspace TEXT NOT NULL, kind TEXT NOT NULL,'
         ' key TEXT NOT NULL, previous TEXT NOT NULL, current TEXT NOT NULL,'
         ' until_kind TEXT NOT NULL, until_value TEXT NOT NULL,'
-        ' at REAL NOT NULL, question_task TEXT, resolved_at REAL,'
-        ' UNIQUE (workspace, kind, key))')
+        ' at REAL NOT NULL, question_task TEXT, resolved_at REAL)')
+    # One active stopgap per setting or role; resolved ones stay as history.
+    conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS stopgaps_active ON stopgaps (workspace, kind, key)'
+                 ' WHERE resolved_at IS NULL')
+    # digest_day: the ended day whose Mend digest lists the drift, NULL until listed.
     conn.execute(
         'CREATE TABLE IF NOT EXISTS setting_changes ('
-        ' key TEXT PRIMARY KEY, value TEXT NOT NULL, at REAL NOT NULL,'
-        ' digest_listed INTEGER NOT NULL DEFAULT 0)')
+        ' key TEXT PRIMARY KEY, value TEXT NOT NULL, at REAL NOT NULL, digest_day TEXT)')
 
 
 def _encode(value) -> str:
@@ -119,11 +125,17 @@ def _split_list(raw) -> list[str]:
 
 def record(workspace: str, kind: str, key: str, previous, current, until_kind: str, until_value,
            *, at: float | None = None) -> dict:
-    """Record or replace the active stopgap for ``kind``/``key`` on this device."""
+    """Record or replace the active stopgap for ``kind``/``key`` on this device.
+
+    A stopgap that replaces an active one keeps that one's earlier value: the
+    restore goes back to the value before the first temporary change."""
     if kind not in (KIND_SETTING, KIND_ROLE):
         raise ValueError(f'kind must be {KIND_SETTING} or {KIND_ROLE}')
     if until_kind not in UNTIL_KINDS:
         raise ValueError(f'until_kind must be one of {", ".join(UNTIL_KINDS)}')
+    earlier = [entry for entry in active(workspace, key=key) if entry['kind'] == kind]
+    if earlier:
+        previous = earlier[0]['previous']
     entry = {
         'id': uuid.uuid4().hex,
         'workspace': workspace,
@@ -166,6 +178,22 @@ def active(workspace: str | None = None, *, key: str | None = None) -> list[dict
     return [_row(row) for row in rows]
 
 
+def resolve_key(kind: str, key: str | None = None, *, workspace: str | None = None) -> None:
+    """End the active stopgaps of ``kind`` (for ``key``, or every key): the
+    person changed the value by hand, so no restore is due any more."""
+    sql = 'UPDATE stopgaps SET resolved_at = ? WHERE resolved_at IS NULL AND kind = ?'
+    args: list = [time.time(), kind]
+    if key is not None:
+        sql += ' AND key = ?'
+        args.append(key)
+    if workspace is not None:
+        sql += ' AND workspace = ?'
+        args.append(workspace)
+    with closing(store._connect()) as conn, conn:
+        _ensure(conn)
+        conn.execute(sql, args)
+
+
 def get(stopgap_id: str) -> dict | None:
     with closing(store._connect()) as conn:
         _ensure(conn)
@@ -188,34 +216,74 @@ def set_question_task(stopgap_id: str, task: str) -> None:
 
 
 def note_setting_change(key: str, value, *, at: float | None = None) -> None:
-    """Remember when a setting last changed, for the uncconditioned 14-day digest."""
+    """Remember when a setting last changed, for the unconditioned 14-day digest."""
     with closing(store._connect()) as conn, conn:
         _ensure(conn)
         conn.execute(
-            'INSERT INTO setting_changes (key, value, at, digest_listed) VALUES (?, ?, ?, 0)'
-            ' ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at, digest_listed = 0',
+            'INSERT INTO setting_changes (key, value, at, digest_day) VALUES (?, ?, ?, NULL)'
+            ' ON CONFLICT(key) DO UPDATE SET value = excluded.value, at = excluded.at, digest_day = NULL',
             (key, _encode(value), time.time() if at is None else at))
 
 
-def clear_setting_change(key: str) -> None:
+def clear_setting_change(key: str | None = None) -> None:
+    """Forget a setting's last change (every setting's when ``key`` is None)."""
     with closing(store._connect()) as conn, conn:
         _ensure(conn)
-        conn.execute('DELETE FROM setting_changes WHERE key = ?', (key,))
+        if key is None:
+            conn.execute('DELETE FROM setting_changes')
+        else:
+            conn.execute('DELETE FROM setting_changes WHERE key = ?', (key,))
 
 
-def installed_tip(*, version: str | None = None) -> str | None:
-    """The commit the installed Imprint binary was built from, when the version string carries it."""
+def installed_version() -> str:
+    """The installed CLI's version as ``imprint version`` prints it, without
+    the ``imprint`` prefix, as the dashboard's ``/api/version`` reads it; ''
+    when the binary cannot answer. Kept for ``VERSION_TTL`` seconds, so an
+    update is noticed without a restart."""
+    global _version_cache
+    at = time.monotonic()
+    if _version_cache is not None and at - _version_cache[0] < VERSION_TTL:
+        return _version_cache[1]
+    from .. import queue as job_queue
+    try:
+        out = subprocess.run([job_queue.find_imprint_binary(), 'version'], capture_output=True,
+                             text=True, timeout=5, check=False).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return ''
+    text = out.split(' ', 1)[1].strip() if out.startswith('imprint ') else out
+    _version_cache = (at, text)
+    return text
+
+
+def installed_tip(*, version: str | None = None, repo: str | None = None) -> str | None:
+    """The commit the installed Imprint binary was built from, or None when unknown.
+
+    A checkout build's version is ``git describe`` output and carries the
+    commit (``-gHASH``). A release is stamped with its bare tag
+    (``v0.68.0-dev.2``), which ``repo``, the Imprint checkout, resolves.
+    """
     if _installed_tip is not ...:
         return _installed_tip  # type: ignore[return-value]
-    text = version
-    if text is None:
+    text = (installed_version() if version is None else version).strip()
+    match = _DESCRIBE_HASH.search(text)
+    if match:
+        return match.group(1).lower()
+    tag = text.removesuffix('-dirty')
+    if not _RELEASE_TAG.match(tag):
+        return None
+    repo = _repo_for_ancestry() if repo is None else repo
+    if not repo:
+        return None
+    for name in (tag,) if tag.startswith('v') else (tag, f'v{tag}'):
         try:
-            from .. import api
-            text = (api.version() or {}).get('version') or ''
-        except Exception:
-            text = ''
-    match = _DESCRIBE_HASH.search((text or '').strip())
-    return match.group(1).lower() if match else None
+            done = subprocess.run(
+                ['git', '-C', repo, 'rev-parse', '--verify', '--quiet', f'refs/tags/{name}^{{commit}}'],
+                capture_output=True, text=True, timeout=10, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if done.returncode == 0 and done.stdout.strip():
+            return done.stdout.strip().lower()
+    return None
 
 
 def set_installed_tip(tip: str | None) -> None:
@@ -251,7 +319,9 @@ def _is_ancestor(commit: str, tip: str, repo: str) -> bool:
 
 
 def task_commit(task_id: str, workspace: str) -> str | None:
-    """A Task's landed commit when known, else None."""
+    """A Task's commit the installed release must carry: the landing Land
+    recorded, else its last checkpoint's commit (merged, it is in the base's
+    history too); None when the Task has neither."""
     try:
         state = tasks.get(task_id, workspace=workspace)
     except LookupError:
@@ -262,11 +332,8 @@ def task_commit(task_id: str, workspace: str) -> str | None:
             value = landing.get(field)
             if isinstance(value, str) and len(value) >= 7:
                 return value
-    for checkpoint in reversed(state.get('checkpoints') or []):
-        commit = checkpoint.get('commit')
-        if isinstance(commit, str) and len(commit) >= 7:
-            return commit
-    return None
+    commit = (state.get('last_checkpoint') or {}).get('commit')
+    return commit if isinstance(commit, str) and len(commit) >= 7 else None
 
 
 def required_commits(entry: dict) -> list[str] | None:
@@ -296,21 +363,55 @@ def condition_holds(entry: dict, *, now: float | None = None, tip: str | None = 
         except ValueError:
             return False
         return date.fromtimestamp(at) >= due
-    tip = installed_tip() if tip is None else tip
+    repo = _repo_for_ancestry() if repo is None else repo
+    if not repo:
+        return False
+    tip = installed_tip(repo=repo) if tip is None else tip
     if not tip:
         return False
     commits = required_commits(entry)
-    if commits is None:
-        return False
-    repo = _repo_for_ancestry() if repo is None else repo
-    if not repo or not commits:
+    if not commits:
         return False
     return all(_is_ancestor(commit, tip, repo) for commit in commits)
 
 
 def due(workspace: str, *, now: float | None = None) -> list[dict]:
-    """Active stopgaps whose condition holds in ``workspace``."""
-    return [entry for entry in active(workspace) if condition_holds(entry, now=now)]
+    """Active stopgaps whose condition holds in ``workspace``. An answered
+    restore Question is applied first, wherever the person answered it."""
+    found = []
+    for entry in active(workspace):
+        if entry.get('question_task') and apply_synced_answer(entry):
+            continue
+        if condition_holds(entry, now=now):
+            found.append(entry)
+    return found
+
+
+def _answered_question(entry: dict) -> dict | None:
+    """The person's answer to ``entry``'s restore Question, as the Board has it, or None."""
+    try:
+        state = tasks.get(entry['question_task'], workspace=entry['workspace'])
+    except LookupError:
+        return None
+    for asked in state.get('questions') or []:
+        answer = asked.get('answer')
+        if asked.get('stopgap') == entry['id'] and answer and not answer.get('assumed'):
+            return asked
+    return None
+
+
+def apply_synced_answer(entry: dict) -> bool:
+    """Apply the person's answer to ``entry``'s restore Question when the
+    answer reached this device from another one (the Board syncs, the stopgap
+    does not). Returns True when the stopgap is resolved now. A Dispatched
+    session's process leaves it to the Dispatcher's own pass."""
+    if os.environ.get('IMPRINT_DISPATCH_RUN'):
+        return False
+    asked = _answered_question(entry)
+    if asked is None:
+        return False
+    answer = asked['answer']
+    return apply_answer(asked, answer.get('text') or '', answer.get('option')) is not None
 
 
 def label(entry: dict) -> str:
@@ -373,7 +474,9 @@ def ask_restore(entry: dict, *, actor: dict | None = None) -> dict:
 
 
 def apply_answer(asked: dict, reply: str, option: int | None) -> dict | None:
-    """When the person answers a stopgap Question, restore or keep. Returns the stopgap or None."""
+    """When the person answers a stopgap Question, restore or keep, on the
+    device that holds the stopgap. Returns the stopgap, or None when this
+    device has none to apply (another device's, or resolved already)."""
     stopgap_id = asked.get('stopgap')
     if not stopgap_id:
         return None
@@ -382,43 +485,54 @@ def apply_answer(asked: dict, reply: str, option: int | None) -> dict | None:
         return None
     options = asked.get('options') or []
     picked = options[option] if isinstance(option, int) and 0 <= option < len(options) else reply
-    if picked == restore_option(entry) or (option == 0 and options and options[0] == restore_option(entry)):
+    if picked == restore_option(entry):
         _restore(entry)
     resolve(entry['id'])
     return entry
 
 
+def _raw(value) -> str:
+    """A stored value as the person would type it for ``set_value``."""
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, (list, tuple)):
+        return ','.join(str(item) for item in value)
+    return str(value)
+
+
 def _restore(entry: dict) -> None:
-    """Apply the earlier value through the same write path as the person's own change."""
+    """Apply the earlier value through the same write path as the person's own
+    change: ``set_value`` for a setting, ``set_roles`` for a role. Both refuse
+    inside a Dispatched session."""
     if entry['kind'] == KIND_SETTING:
         from ..config_schema import set_value
-        set_value(entry['key'], str(entry['previous']), stopgap=False, _stopgap_restore=True)
+        set_value(entry['key'], _raw(entry['previous']), workspace=entry['workspace'])
         return
     from . import status as dispatch_status
     roles = set(store.roles(entry['workspace']))
-    if entry['previous'] in (True, 'on', 1, '1'):
+    if entry['previous'] == 'on':
         roles.add(entry['key'])
     else:
         roles.discard(entry['key'])
     dispatch_status.set_roles(entry['workspace'], roles)
 
 
-def drift_for_digest(*, now: float | None = None) -> list[dict]:
-    """Settings changed with no stopgap, differing from the default for >14 days, not yet listed."""
+def drift(*, now: float | None = None) -> list[dict]:
+    """Settings changed with no stopgap, differing from the default and
+    unchanged for over 14 days, each with ``digest_day``: the ended day whose
+    Mend digest lists it, None while none does yet."""
     from ..config_schema import SETTINGS_BY_KEY, resolve as resolve_setting
 
     at = time.time() if now is None else now
     with closing(store._connect()) as conn:
         _ensure(conn)
         rows = [dict(row) for row in conn.execute(
-            'SELECT * FROM setting_changes WHERE digest_listed = 0 AND at <= ?',
-            (at - DRIFT_SECONDS,))]
+            'SELECT * FROM setting_changes WHERE at <= ? ORDER BY key', (at - DRIFT_SECONDS,))]
+    marked = {entry['key'] for entry in active() if entry['kind'] == KIND_SETTING}
     found = []
     for row in rows:
         setting = SETTINGS_BY_KEY.get(row['key'])
-        if setting is None:
-            continue
-        if any(sg['kind'] == KIND_SETTING and sg['key'] == row['key'] for sg in active()):
+        if setting is None or row['key'] in marked:
             continue
         current, _source = resolve_setting(row['key'])
         if current == setting.default:
@@ -427,15 +541,20 @@ def drift_for_digest(*, now: float | None = None) -> list[dict]:
         if _encode(current) != row['value']:
             continue
         found.append({'key': row['key'], 'value': current, 'default': setting.default,
-                      'at': row['at'], 'days': int((at - row['at']) / 86400)})
+                      'at': row['at'], 'days': int((at - row['at']) / 86400),
+                      'digest_day': row['digest_day']})
     return found
 
 
-def mark_digest_listed(keys) -> None:
+def list_drift_on(keys, day: str) -> None:
+    """Have the digest of ``day`` (YYYY-MM-DD) list these drifted settings:
+    it keeps them until the person reads it, and no later digest lists them
+    again until the setting changes."""
     with closing(store._connect()) as conn, conn:
         _ensure(conn)
         for key in keys:
-            conn.execute('UPDATE setting_changes SET digest_listed = 1 WHERE key = ?', (key,))
+            conn.execute('UPDATE setting_changes SET digest_day = ? WHERE key = ? AND digest_day IS NULL',
+                         (day, key))
 
 
 def drift_lines(entries: list[dict]) -> list[str]:

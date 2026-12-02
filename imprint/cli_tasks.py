@@ -169,6 +169,13 @@ def _parser() -> argparse.ArgumentParser:
                                help="Choose what this device's Dispatcher does for the workspace (ADR 0237)")
     roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: refine, work, review, land, mend; '
                        'or none. Legacy deploy and shepherd names are accepted for this release.')
+    until = roles.add_mutually_exclusive_group()
+    until.add_argument('--until-tasks', default=None, metavar='T-…,T-…',
+                       help='Mark the roles this switches as a temporary stopgap until the installed release '
+                            'carries these Tasks (ADR 0321)')
+    until.add_argument('--until-commits', default=None, metavar='SHA,…',
+                       help='A stopgap until the installed release carries these commits')
+    until.add_argument('--until-date', default=None, metavar='YYYY-MM-DD', help='A stopgap until this date')
     actions.add_parser('on', parents=[common], help="Switch the Work and Review roles on for the workspace")
     actions.add_parser('off', parents=[common], help="Switch every role of this device's Dispatcher off for the "
                        'workspace')
@@ -308,10 +315,17 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
         if legacy or wanted - dispatch_store.roles(name):  # switching a role on (ADR 0229)
             _refuse_inside_dispatched(f'roles {args.roles}')
         now = dispatch_status.set_roles(name, wanted, legacy=legacy,
-                                        review_branches=bool(legacy and review_branches))
+                                        review_branches=bool(legacy and review_branches),
+                                        until_tasks=args.until_tasks, until_commits=args.until_commits,
+                                        until_date=args.until_date)
         shown = [role for role in dispatch_store.ROLES if role in now]
         note = ('' if not now or loop.server_running() else
                 ' It dispatches while the dashboard server runs: start it with `imprint ui start`.')
+        if args.until_tasks or args.until_commits or args.until_date:
+            from .dispatch import stopgaps
+            marked = [entry for entry in stopgaps.active(name) if entry['kind'] == stopgaps.KIND_ROLE]
+            note += ''.join(f" Stopgap: {entry['key']} back {entry['previous']} "
+                            f"{stopgaps.condition_text(entry)}." for entry in marked)
         if legacy:
             print('Legacy Dispatcher roles map to Land and, for shepherd, Review hand-backs.',
                   file=sys.stderr)

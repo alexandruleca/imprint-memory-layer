@@ -784,15 +784,17 @@ def display_value(setting: Setting, value: Any) -> Any:
 # ── Mutations ────────────────────────────────────────────────
 
 def set_value(key: str, raw: str, *, until_tasks=None, until_commits=None, until_date=None,
-              stopgap: bool = True, _stopgap_restore: bool = False,
               workspace: str | None = None) -> Any:
-    """Validate and persist a setting to config.json.
-    Returns the cast value. A Dispatched session may not change settings.
-    Optional until_* records a device-local stopgap for the earlier value."""
+    """Validate and persist a setting to config.json. Returns the cast value.
+
+    A Dispatched session may not change settings (ADRs 0229, 0321). With an
+    until_* condition the change is a stopgap: this device records the
+    earlier value to restore. Without one, the person's change ends any
+    stopgap on the key, and a restore from a stopgap Question comes through
+    here like any other change."""
     from .dispatch import stopgaps
 
-    if not _stopgap_restore:
-        stopgaps.refuse_dispatched(f'changing {key}')
+    stopgaps.refuse_dispatched(f'changing {key}')
     s = SETTINGS_BY_KEY.get(key)
     if s is None:
         raise KeyError(f"unknown setting: {key}")
@@ -804,10 +806,8 @@ def set_value(key: str, raw: str, *, until_tasks=None, until_commits=None, until
         raise ValueError(f"invalid value for {key}{expected}: {e}")
     if s.choices and not s.custom and val not in {c.value for c in s.options()}:
         raise ValueError(f"invalid value for {key}: expected one of {', '.join(str(c.value) for c in s.options())}")
-    condition = None
-    if stopgap and not _stopgap_restore:
-        condition = stopgaps.parse_until(until_tasks=until_tasks, until_commits=until_commits,
-                                         until_date=until_date)
+    condition = stopgaps.parse_until(until_tasks=until_tasks, until_commits=until_commits,
+                                     until_date=until_date)
     previous, _source = resolve(key)
     # For JSON, bools stay native; ints/floats stay numeric
     json_val: Any = val
@@ -818,16 +818,18 @@ def set_value(key: str, raw: str, *, until_tasks=None, until_commits=None, until
         from . import config as config_mod
         stopgaps.record(workspace or config_mod.get_active_workspace(), stopgaps.KIND_SETTING, key,
                         previous, val, condition[0], condition[1])
-    elif not _stopgap_restore:
-        if val == s.default:
-            stopgaps.clear_setting_change(key)
-        else:
-            stopgaps.note_setting_change(key, val)
+    else:
+        stopgaps.resolve_key(stopgaps.KIND_SETTING, key)
+    if val == s.default:
+        stopgaps.clear_setting_change(key)
+    else:
+        stopgaps.note_setting_change(key, val)
     return val
 
 
 def reset_value(key: str) -> bool:
-    """Remove a setting override. Returns True if it existed."""
+    """Remove a setting override. Returns True if it existed. The person's
+    reset ends any stopgap on the key."""
     from .dispatch import stopgaps
     stopgaps.refuse_dispatched(f'resetting {key}')
     if key not in SETTINGS_BY_KEY:
@@ -836,13 +838,18 @@ def reset_value(key: str) -> bool:
     removed = _del_nested(cfg, key)
     if removed:
         write_config(cfg)
-        stopgaps.clear_setting_change(key)
+    stopgaps.resolve_key(stopgaps.KIND_SETTING, key)
+    stopgaps.clear_setting_change(key)
     return removed
 
 
 def reset_all() -> None:
-    """Clear all overrides."""
+    """Clear all overrides, and with them every setting stopgap on this device."""
+    from .dispatch import stopgaps
+    stopgaps.refuse_dispatched('resetting every setting')
     write_config({})
+    stopgaps.resolve_key(stopgaps.KIND_SETTING)
+    stopgaps.clear_setting_change()
 
 
 # ── CLI output functions (called from Go via python -c) ──────
@@ -962,6 +969,9 @@ def cli_reset(key: str) -> None:
         print(f"unknown setting: {key}", file=sys.stderr)
         _print_did_you_mean(key)
         sys.exit(1)
+    except PermissionError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(1)
     if removed:
         s = SETTINGS_BY_KEY[key]
         print(f"{C_GREEN}[+]{C_RESET} {key} reset to default ({s.default})")
@@ -972,7 +982,11 @@ def cli_reset(key: str) -> None:
 
 def cli_reset_all() -> None:
     """Reset all settings to defaults."""
-    reset_all()
+    try:
+        reset_all()
+    except PermissionError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(1)
     print(f"{C_GREEN}[+]{C_RESET} all config overrides cleared")
 
 

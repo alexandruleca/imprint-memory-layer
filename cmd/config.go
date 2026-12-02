@@ -38,7 +38,7 @@ func Config(args []string) {
 		if out != "" {
 			fmt.Println(out)
 		}
-		if err != None {
+		if err != nil {
 			os.Exit(1)
 		}
 	}

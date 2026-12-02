@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
@@ -328,6 +329,10 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     return getDispatch(refresh);
   }, { refreshInterval: 5000 });
   const [saving, setSaving] = useState(false);
+  // A role switch the person marks temporary: a stopgap with what restores it (ADR 0321).
+  const [temporary, setTemporary] = useState(false);
+  const [untilTasks, setUntilTasks] = useState("");
+  const [untilDate, setUntilDate] = useState("");
   // The static page renders without the browser's storage; the remembered choice applies once it loads.
   const open = useSyncExternalStore(subscribeOpen, readOpen, () => false);
   const panelId = useId();
@@ -337,23 +342,44 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   const roles = rolesOf(data);
   const knownClients = [...new Map(data.clients.map((c) => [c.client, c])).values()];
 
-  async function change(request: Parameters<typeof setDispatch>[0], done: string) {
+  async function change(request: Parameters<typeof setDispatch>[0], done: string): Promise<boolean> {
     setSaving(true);
     try {
       await setDispatch(request);
       await status.refresh();
       toast.success(done);
+      return true;
     } catch (e) {
       toast.error("Not changed", { description: e instanceof Error ? e.message : String(e) });
+      return false;
     } finally {
       setSaving(false);
     }
   }
 
-  function toggleRole(role: DispatchRole, on: boolean) {
+  function stopgapUntil(): { until_tasks?: string; until_date?: string } | null {
+    if (!temporary) return {};
+    if (untilTasks.trim()) return { until_tasks: untilTasks.trim() };
+    if (untilDate.trim()) return { until_date: untilDate.trim() };
+    return null;
+  }
+
+  async function toggleRole(role: DispatchRole, on: boolean) {
     const next = on ? [...roles.filter((r) => r !== role), role] : roles.filter((r) => r !== role);
     const label = ROLES.find((r) => r.role === role)?.label ?? role;
-    void change({ roles: next }, on ? `${label} on for this device` : `${label} off${role === "refine" ? "" : ": running sessions finish"}`);
+    const until = stopgapUntil();
+    if (until === null) {
+      toast.error("Not changed", { description: "Give the tasks or the date that end the stopgap." });
+      return;
+    }
+    const temporaryNote = temporary ? " until restored" : "";
+    const done = await change({ roles: next, ...until },
+      on ? `${label} on for this device${temporaryNote}` : `${label} off${temporaryNote}${role === "refine" ? "" : ": running sessions finish"}`);
+    if (done && temporary) {
+      setTemporary(false);
+      setUntilTasks("");
+      setUntilDate("");
+    }
   }
 
   function pinRoleClient(role: DispatchRole, next: string) {
@@ -416,7 +442,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
               const on = roles.includes(r.role);
               return (
                 <button key={r.role} type="button" aria-pressed={on} disabled={saving} title={r.hint}
-                  onClick={() => toggleRole(r.role, !on)}
+                  onClick={() => void toggleRole(r.role, !on)}
                   className={cn("inline-flex h-6 items-center gap-1 rounded-full border px-2.5 font-medium transition-colors disabled:opacity-60",
                     "focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none",
                     on ? "border-primary/30 bg-primary/10 text-primary" : "border-dashed text-muted-foreground hover:bg-muted")}>
@@ -475,12 +501,20 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
               <ul className="grid gap-0.5">
                 {ROLES.map((r) => {
                   const on = roles.includes(r.role);
+                  const stopgap = data.stopgaps?.find((s) => s.role === r.role);
                   return (
                     <li key={r.role} title={r.hint} className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md px-2 py-1.5", on && "bg-muted/40")}>
                       <Switch checked={on} disabled={saving} aria-label={r.label} aria-describedby={`${panelId}-${r.role}`}
-                        onCheckedChange={(value) => toggleRole(r.role, value === true)} />
+                        onCheckedChange={(value) => void toggleRole(r.role, value === true)} />
                       <div className="min-w-0 flex-1 basis-40">
-                        <div className={cn("font-medium", !on && "text-muted-foreground")}>{r.label}</div>
+                        <div className={cn("flex flex-wrap items-center gap-1.5 font-medium", !on && "text-muted-foreground")}>
+                          {r.label}
+                          {stopgap && (
+                            <Badge variant="outline" className="text-[10px] font-normal" title={`Back ${stopgap.previous} ${stopgap.condition}`}>
+                              Stopgap: back {stopgap.previous} {stopgap.condition}
+                            </Badge>
+                          )}
+                        </div>
                         <div id={`${panelId}-${r.role}`} className="text-xs text-muted-foreground">{r.short}</div>
                       </div>
                       {r.client && <RoleClient data={data} role={r.role} label={r.label} saving={saving} onPin={pinRoleClient} />}
@@ -488,6 +522,21 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                   );
                 })}
               </ul>
+              <div className="grid gap-1.5 px-2 pt-1.5">
+                <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <Checkbox checked={temporary} disabled={saving} aria-label="Mark the next switch as a temporary stopgap"
+                    onCheckedChange={(value) => setTemporary(value === true)} />
+                  Mark the next switch as a temporary stopgap
+                </label>
+                {temporary && (
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    <Input aria-label="Restore when the installed release carries these tasks" placeholder="Until tasks (T-99bj7,T-28cja)"
+                      value={untilTasks} onChange={(e) => { setUntilTasks(e.target.value); if (e.target.value) setUntilDate(""); }} />
+                    <Input aria-label="Restore on date" type="date" value={untilDate}
+                      onChange={(e) => { setUntilDate(e.target.value); if (e.target.value) setUntilTasks(""); }} />
+                  </div>
+                )}
+              </div>
             </Part>
             {data.keep !== undefined && <>
               <Separator className="my-1.5" />

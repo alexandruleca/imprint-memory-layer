@@ -150,6 +150,9 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
         asked = _find(state, question)
         if asked is None:
             raise ValueError(f"{state['id']} has no Question waiting for an answer")
+        if asked.get('stopgap'):
+            from ..dispatch.stopgaps import refuse_dispatched
+            refuse_dispatched('answering a stopgap restore Question')  # the person's answer only (ADR 0321)
         held = asked.get('answer')
         if held and not held.get('assumed'):
             raise ValueError(f"That Question on {state['id']} is answered already")

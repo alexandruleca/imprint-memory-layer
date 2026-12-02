@@ -1733,16 +1733,21 @@ export type DispatchStatus = {
     /** A not-landed Task's reason and what to do about it; the strip groups symptoms alike in both. */
     cause?: string | null; action?: string | null;
   }[];
+  /** Role switches marked temporary on this device, with what restores them (ADR 0321); an older API omits it. */
+  stopgaps?: { role: DispatchRole; previous: "on" | "off"; current: "on" | "off"; until_kind: "tasks" | "commits" | "date";
+    until_value: string | string[]; condition: string }[];
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */
 export function getDispatch(refresh = false) {
   return fetchAPI<DispatchStatus>(`/api/tasks/dispatch${refresh ? "?refresh=true" : ""}`);
 }
 /** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), pin role
- * clients, keep-to-device, or the older on/refine switches; the person's choice only. */
+ * clients, keep-to-device, or the older on/refine switches; the person's choice only. With `roles`,
+ * an `until_*` condition marks the roles it switches as a temporary stopgap (ADR 0321). */
 export function setDispatch(change: {
   roles?: DispatchRole[]; role_clients?: Partial<Record<DispatchClientRole, string>>;
   on?: boolean; refine?: boolean; keep?: boolean;
+  until_tasks?: string; until_commits?: string; until_date?: string;
 }) {
   return fetchAPI<DispatchStatus>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });
 }

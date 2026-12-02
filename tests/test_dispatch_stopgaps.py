@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
+import io
 import os
+import subprocess
 import tempfile
 import time
 import unittest
-from contextlib import closing
+from contextlib import closing, redirect_stderr, redirect_stdout
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import agent_activity, config_schema, landing, tasks, workspace_policy
+from imprint import agent_activity, cli_tasks, config_schema, landing, needs_you, tasks, workspace_policy
+from imprint.device import current
 from imprint.dispatch import mend_log, stopgaps, store, symptoms
+from imprint.dispatch import status as dispatch_status
 
 
-class StopgapCase(unittest.TestCase):
+class StopgapBase(unittest.TestCase):
     def setUp(self):
         symptoms.reset()
         self.addCleanup(symptoms.reset)
@@ -42,6 +47,8 @@ class StopgapCase(unittest.TestCase):
         self.addCleanup(agent_activity.close)
         workspace_policy.map_project('shop', str(self.root / 'code' / 'shop'))
 
+
+class StopgapCase(StopgapBase):
     def test_record_stopgap_from_set_value_and_show_active(self):
         previous, _ = config_schema.resolve('dispatch.unlanded_limit')
         config_schema.set_value('dispatch.unlanded_limit', '0', until_tasks='T-99bj7,T-28cja')
@@ -109,17 +116,210 @@ class StopgapCase(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 config_schema.set_value('dispatch.unlanded_limit', '3')
 
-    def test_drift_listed_once_in_digest(self):
-        config_schema.set_value('dispatch.unlanded_limit', '0')
+    def _age_drift(self, key='dispatch.unlanded_limit'):
         past = time.time() - (stopgaps.DRIFT_SECONDS + 60)
         with closing(store._connect()) as conn, conn:
             stopgaps._ensure(conn)
-            conn.execute('UPDATE setting_changes SET at = ? WHERE key = ?',
-                         (past, 'dispatch.unlanded_limit'))
-        rows = mend_log.digests('default', now=time.time())
-        self.assertTrue(rows)
-        self.assertIn('dispatch.unlanded_limit', rows[0]['reason'])
-        self.assertEqual(stopgaps.drift_for_digest(), [])
+            conn.execute('UPDATE setting_changes SET at = ? WHERE key = ?', (past, key))
+
+    @staticmethod
+    def _drift_rows(rows):
+        return [row['id'] for row in rows if row['digest']['settings']]
+
+    def test_drift_stays_on_its_digest_until_read_then_is_not_listed_again(self):
+        config_schema.set_value('dispatch.unlanded_limit', '0')
+        self._age_drift()
+        now = time.time()
+        first = mend_log.digests('default', now=now)
+        self.assertEqual(len(self._drift_rows(first)), 1)
+        self.assertIn('dispatch.unlanded_limit', first[0]['reason'])
+        # Every read until the person reads it shows it on the same digest.
+        self.assertEqual(self._drift_rows(mend_log.digests('default', now=now)), self._drift_rows(first))
+        needs_you.dismiss(self._drift_rows(first)[0], 'default')
+        later = mend_log.digests('default', now=now + 86400)
+        listed = [row['id'] for row in later if row['digest']['settings']]
+        self.assertEqual(listed, self._drift_rows(first), 'no later digest lists it again')
+
+    def test_drift_waits_for_the_next_digest_when_yesterdays_was_read(self):
+        now = time.time()
+        yesterday = mend_log._digest_id(current()['id'], date.fromtimestamp(now) - timedelta(days=1))
+        needs_you.dismiss(yesterday, 'default')
+        config_schema.set_value('dispatch.unlanded_limit', '0')
+        self._age_drift()
+        self.assertEqual(self._drift_rows(mend_log.digests('default', now=now)), [])
+        tomorrow = mend_log.digests('default', now=now + 86400)
+        self.assertEqual(len(self._drift_rows(tomorrow)), 1)
+        self.assertNotEqual(self._drift_rows(tomorrow)[0], yesterday)
+
+
+class InstalledTipCase(StopgapBase):
+    """The installed tip comes from the binary's version: no tip override."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.root / 'imprint'
+        self.repo.mkdir()
+        self._git('init', '-q')
+        self.landed = self._commit('landed')
+        self.release = self._commit('release')
+        self._git('tag', 'v0.1.0')
+        self.later = self._commit('later')
+        stopgaps.set_ancestry_repo(str(self.repo))
+
+    def _git(self, *args):
+        return subprocess.run(['git', '-C', str(self.repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
+                               '-c', 'commit.gpgsign=false', *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def _commit(self, name):
+        (self.repo / name).write_text(name)
+        self._git('add', name)
+        self._git('commit', '-q', '-m', name)
+        return self._git('rev-parse', 'HEAD')
+
+    def _due(self, version):
+        with patch.object(stopgaps, 'installed_version', return_value=version):
+            return [row for row in symptoms.compute('default', ci=symptoms.CACHED)
+                    if row['kind'] == symptoms.STOPGAP_DUE]
+
+    def test_release_tag_resolves_through_the_checkout(self):
+        self.assertEqual(stopgaps.installed_tip(version='v0.1.0', repo=str(self.repo)), self.release)
+        self.assertEqual(stopgaps.installed_tip(version='0.1.0', repo=str(self.repo)), self.release)
+        self.assertIsNone(stopgaps.installed_tip(version='v9.9.9', repo=str(self.repo)))
+        self.assertIsNone(stopgaps.installed_tip(version='--output=x', repo=str(self.repo)))
+        describe = f'v0.1.0-1-g{self.later[:9]}'
+        self.assertEqual(stopgaps.installed_tip(version=describe, repo=str(self.repo)), self.later[:9])
+
+    def test_commit_stopgap_due_once_the_installed_release_carries_it(self):
+        stopgaps.record('default', stopgaps.KIND_SETTING, 'dispatch.unlanded_limit',
+                        5, 0, stopgaps.UNTIL_COMMITS, [self.landed[:10]])
+        self.assertEqual(len(self._due('v0.1.0')), 1)
+        stopgaps.resolve(stopgaps.active('default')[0]['id'])
+        stopgaps.record('default', stopgaps.KIND_SETTING, 'dispatch.unlanded_limit',
+                        5, 0, stopgaps.UNTIL_COMMITS, [self.later])
+        self.assertEqual(self._due('v0.1.0'), [], 'a commit after the release is not installed yet')
+        self.assertEqual(len(self._due(f'v0.1.0-1-g{self.later[:9]}')), 1)
+
+    def test_task_stopgap_due_from_the_tasks_landed_commit(self):
+        made = tasks.create('Fix landing', project='shop', status='ready', acceptance=['lands'])
+        worker = tasks.agent('conversation:w0rk', name='worker', client='claude-code')
+        tasks.claim(made['id'], actor=worker, workspace='default')
+        tasks.checkpoint(made['id'], 'done', commit=self.landed, branch='task/x', actor=worker)
+        config_schema.set_value('dispatch.unlanded_limit', '0', until_tasks=made['id'])
+        self.assertEqual(self._due(''), [], 'no installed version: nothing is due')
+        self.assertEqual(len(self._due('v0.1.0')), 1)
+
+    def test_installed_version_reads_the_binary(self):
+        stopgaps._version_cache = None
+        self.addCleanup(setattr, stopgaps, '_version_cache', None)
+        done = subprocess.CompletedProcess([], 0, stdout='imprint v0.1.0\n', stderr='')
+        with patch.object(stopgaps.subprocess, 'run', return_value=done) as run:
+            self.assertEqual(stopgaps.installed_version(), 'v0.1.0')
+            self.assertEqual(stopgaps.installed_version(), 'v0.1.0')
+        self.assertEqual(run.call_count, 1, 'kept for VERSION_TTL')
+        self.assertEqual(run.call_args.args[0][1:], ['version'])
+
+
+class PersonOnlyCase(StopgapBase):
+    """No Dispatched path changes a stopgapped setting or role, and the person's own change ends the stopgap."""
+
+    def _dispatched(self):
+        return patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'run1'})
+
+    def test_dispatched_session_cannot_reset_one_or_every_setting(self):
+        config_schema.set_value('dispatch.unlanded_limit', '0', until_date='2099-01-01')
+        with self._dispatched():
+            with self.assertRaises(PermissionError):
+                config_schema.reset_value('dispatch.unlanded_limit')
+            with self.assertRaises(PermissionError):
+                config_schema.reset_all()
+            with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                config_schema.cli_reset_all()
+        self.assertEqual(config_schema.resolve('dispatch.unlanded_limit')[0], 0)
+        self.assertEqual(len(stopgaps.active('default')), 1)
+
+    def test_dispatched_session_cannot_answer_a_restore_question(self):
+        config_schema.set_value('dispatch.unlanded_limit', '0', until_date='2026-01-01')
+        entry = stopgaps.active('default')[0]
+        asked = stopgaps.ask_restore(entry)
+        with self._dispatched():
+            with self.assertRaises(PermissionError):
+                tasks.answer(asked['id'], option=1)
+            self.assertFalse(stopgaps.apply_synced_answer(entry))
+            with self.assertRaises(PermissionError):
+                stopgaps._restore(entry)
+        self.assertEqual(config_schema.resolve('dispatch.unlanded_limit')[0], 0)
+        self.assertIsNotNone(tasks.pending_question(tasks.get(asked['id'])))
+
+    def test_dispatched_session_cannot_record_a_role_stopgap(self):
+        dispatch_status.set_roles('default', {'work', 'review', 'land'})
+        with self._dispatched(), self.assertRaises(PermissionError):
+            dispatch_status.set_roles('default', {'work', 'review'}, until_tasks='T-99bj7')
+        self.assertIn('land', store.roles('default'))
+        self.assertEqual(stopgaps.active('default'), [])
+
+    def test_answer_from_a_paired_device_restores_on_the_origin_device(self):
+        config_schema.set_value('dispatch.unlanded_limit', '0', until_date='2026-01-01')
+        entry = stopgaps.active('default')[0]
+        asked = stopgaps.ask_restore(entry)
+        # The answer arrives through the Board's sync: nothing applies it where it was given.
+        with patch.object(stopgaps, 'apply_answer', return_value=None):
+            tasks.answer(asked['id'], option=1)
+        self.assertEqual(config_schema.resolve('dispatch.unlanded_limit')[0], 0)
+        found = [row for row in symptoms.compute('default', ci=symptoms.CACHED)
+                 if row['kind'] == symptoms.STOPGAP_DUE]
+        self.assertEqual(found, [])
+        self.assertEqual(config_schema.resolve('dispatch.unlanded_limit')[0], entry['previous'])
+        self.assertIsNotNone(stopgaps.get(entry['id'])['resolved_at'])
+
+    def test_setting_by_hand_ends_the_stopgap(self):
+        config_schema.set_value('dispatch.unlanded_limit', '0', until_date='2026-01-01')
+        config_schema.set_value('dispatch.unlanded_limit', '3')
+        self.assertEqual(stopgaps.active('default'), [])
+        config_schema.set_value('dispatch.unlanded_limit', '0', until_date='2026-01-01')
+        config_schema.reset_value('dispatch.unlanded_limit')
+        self.assertEqual(stopgaps.active('default'), [])
+
+    def test_a_second_stopgap_keeps_the_first_earlier_value(self):
+        previous, _ = config_schema.resolve('dispatch.unlanded_limit')
+        config_schema.set_value('dispatch.unlanded_limit', '0', until_date='2026-01-01')
+        config_schema.set_value('dispatch.unlanded_limit', '1', until_tasks='T-99bj7')
+        [entry] = stopgaps.active('default')
+        self.assertEqual((entry['previous'], entry['current'], entry['until_kind']), (previous, 1, 'tasks'))
+
+
+class RoleStopgapCase(StopgapBase):
+    def test_cli_records_a_role_stopgap_and_the_answer_switches_it_back(self):
+        dispatch_status.set_roles('default', {'work', 'review', 'land'})
+        with redirect_stdout(io.StringIO()) as out:
+            code = cli_tasks.main(['dispatch', 'roles', 'work,review', '--until-tasks', 'T-99bj7,T-28cja',
+                                   '--workspace', 'default'])
+        self.assertEqual(code, 0)
+        self.assertIn('Stopgap: land back on', out.getvalue())
+        [entry] = stopgaps.active('default')
+        self.assertEqual((entry['kind'], entry['key'], entry['previous'], entry['current']),
+                         (stopgaps.KIND_ROLE, 'land', 'on', 'off'))
+        shown = dispatch_status._role_stopgaps('default')
+        self.assertEqual([row['role'] for row in shown], ['land'])
+        asked = stopgaps.ask_restore(entry)
+        self.assertEqual(tasks.pending_question(tasks.get(asked['id']))['options'][0],
+                         'Restore Dispatcher role land to on')
+        tasks.answer(asked['id'], option=1)
+        self.assertIn('land', store.roles('default'))
+        self.assertEqual(stopgaps.active('default'), [])
+
+    def test_switching_the_role_by_hand_ends_its_stopgap_only(self):
+        dispatch_status.set_roles('default', {'work', 'review', 'land'})
+        dispatch_status.set_roles('default', {'work', 'review'}, until_date='2099-01-01')
+        dispatch_status.set_roles('default', {'work'})
+        self.assertEqual(len(stopgaps.active('default')), 1, 'switching Review leaves the Land stopgap')
+        dispatch_status.set_roles('default', {'work', 'land'})
+        self.assertEqual(stopgaps.active('default'), [])
+
+    def test_a_condition_without_a_switch_is_refused(self):
+        dispatch_status.set_roles('default', {'work'})
+        with self.assertRaises(ValueError):
+            dispatch_status.set_roles('default', {'work'}, until_date='2099-01-01')
 
 
 if __name__ == '__main__':
