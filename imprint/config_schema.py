@@ -574,7 +574,7 @@ SETTINGS: list[Setting] = [
     Setting("dispatch.mend.base_flake_hours", "IMPRINT_DISPATCH_MEND_BASE_FLAKE_HOURS", 24.0,
             lambda raw: _bounded_float(raw, *DISPATCH_LIMITS['dispatch.mend.base_flake_hours']),
             "Hours within which the same failure on two or more pull requests of one base is one symptom on the base; 0 off"),
-    # Landed work waiting for a release (ADR 0330).
+    # Landed work waiting for a release (ADR 0332).
     Setting("dispatch.mend.release_due", "IMPRINT_DISPATCH_MEND_RELEASE_DUE", True, bool,
             "Whether landed work waiting for a release that a green base commit could carry is a symptom when gh is available"),
     Setting("dispatch.mend.daily_limit", "IMPRINT_DISPATCH_MEND_DAILY_LIMIT", 6,

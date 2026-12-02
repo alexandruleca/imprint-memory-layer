@@ -171,7 +171,7 @@ def _setting_ok(key: str, value) -> bool:
             return False
         return isinstance(parsed, dict) and clean_remote(parsed.get('remote')) == parsed.get('remote') \
             and clean_branch(parsed.get('base')) == parsed.get('base')
-    if key.startswith('release:') and 8 < len(key) <= 8 + 256:  # a project's release workflow (ADR 0330)
+    if key.startswith('release:') and 8 < len(key) <= 8 + 256:  # a project's release workflow (ADR 0332)
         from ..dispatch.releases import clean_workflow
         return clean_workflow(value) == value
     if re.fullmatch(r'dispatching:[A-Za-z0-9_.-]{1,64}', key) and isinstance(value, str) and len(value) <= 256:

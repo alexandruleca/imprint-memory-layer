@@ -1,4 +1,4 @@
-"""When landed work waits for a release, Mend offers the person a prerelease from a green base commit (ADR 0330).
+"""When landed work waits for a release, Mend offers the person a prerelease from a green base commit (ADR 0332).
 
 A real repository with a bare remote holds the project; ``gh`` is a stub behind
 the real GitHub gate that answers the base's CI run, the releases, the release

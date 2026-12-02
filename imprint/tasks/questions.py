@@ -149,13 +149,13 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
         uid = _uid(conn, task)
         state = _state(conn, uid)
         if 'release-offer' in (state.get('tags') or []) and os.environ.get('IMPRINT_DISPATCH_RUN'):
-            raise PermissionError('A prerelease is the person\'s answer: refused inside a Dispatched session (ADR 0330)')
+            raise PermissionError('A prerelease is the person\'s answer: refused inside a Dispatched session (ADR 0332)')
         asked = _find(state, question)
         if asked is None:
             raise ValueError(f"{state['id']} has no Question waiting for an answer")
         if asked.get('stopgap'):
             from ..dispatch.stopgaps import refuse_dispatched
-            refuse_dispatched('answering a stopgap restore Question')  # the person's answer only (ADR 0329)
+            refuse_dispatched('answering a stopgap restore Question')  # the person's answer only (ADR 0331)
         held = asked.get('answer')
         if held and not held.get('assumed'):
             raise ValueError(f"That Question on {state['id']} is answered already")

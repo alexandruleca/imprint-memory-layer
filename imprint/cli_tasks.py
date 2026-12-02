@@ -172,7 +172,7 @@ def _parser() -> argparse.ArgumentParser:
     until = roles.add_mutually_exclusive_group()
     until.add_argument('--until-tasks', default=None, metavar='T-…,T-…',
                        help='Mark the roles this switches as a temporary stopgap until the installed release '
-                            'carries these Tasks (ADR 0329)')
+                            'carries these Tasks (ADR 0331)')
     until.add_argument('--until-commits', default=None, metavar='SHA,…',
                        help='A stopgap until the installed release carries these commits')
     until.add_argument('--until-date', default=None, metavar='YYYY-MM-DD', help='A stopgap until this date')
@@ -197,7 +197,7 @@ def _parser() -> argparse.ArgumentParser:
     feature.add_argument('state', choices=('on', 'off'))
     release = actions.add_parser('release-workflow', parents=[common],
                                  help="Name the workflow that builds a project's releases, which Mend's prerelease "
-                                      'offers run on your yes (ADR 0330); without a file, show it')
+                                      'offers run on your yes (ADR 0332); without a file, show it')
     release.add_argument('project')
     release.add_argument('file', nargs='?', default=None, help='A file in .github/workflows (default release.yml)')
     actions.add_parser('status', parents=[common], help='What the Dispatcher does on this device')

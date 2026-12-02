@@ -30,7 +30,7 @@ test('chat research token budget has a clear label and saves its numeric budget'
   expect(writes[0]).toEqual({ value: '131072' });
 });
 
-test('a setting saved as a temporary stopgap sends its condition and shows it beside the setting (ADR 0329)', async ({ page }) => {
+test('a setting saved as a temporary stopgap sends its condition and shows it beside the setting (ADR 0331)', async ({ page }) => {
   const writes: unknown[] = [];
   const limit = { key: 'dispatch.unlanded_limit', value: 5, default: 5, type: 'int', source: 'default',
     env: 'IMPRINT_DISPATCH_UNLANDED_LIMIT', desc: 'Reviewed Tasks waiting to land before Work starts no more', choices: [] };

@@ -406,7 +406,7 @@ class Dispatcher:
         self.skipped = {}
         self._retain_workspaces(workspaces)
         for workspace in releases.pending_workspaces():
-            try:  # the person's answer to a prerelease offer, and the run it started (ADR 0330)
+            try:  # the person's answer to a prerelease offer, and the run it started (ADR 0332)
                 releases.follow(workspace)
             except Exception as error:
                 print(f'[imprint] dispatcher could not follow release offers in {workspace}: {error}',

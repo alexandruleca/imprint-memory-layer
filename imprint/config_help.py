@@ -471,7 +471,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "72: to gather failures that recur over a few days.",
     },
     "dispatch.mend.release_due": {
-        "help": "Whether landed work that waits for a release is a symptom when gh is available (ADR 0330): Tasks a stopgap on this device waits for, or Done Tasks tagged needs-release, when the base's CI passed on a commit that carries them all and no release carries it. With Mend on, its mending asks you once per commit whether to build a prerelease; only your yes runs the project's release workflow (imprint tasks dispatch release-workflow), once. On by default.",
+        "help": "Whether landed work that waits for a release is a symptom when gh is available (ADR 0332): Tasks a stopgap on this device waits for, or Done Tasks tagged needs-release, when the base's CI passed on a commit that carries them all and no release carries it. With Mend on, its mending asks you once per commit whether to build a prerelease; only your yes runs the project's release workflow (imprint tasks dispatch release-workflow), once. On by default.",
         "example": "false: when releases are built on a schedule elsewhere.",
     },
     "dispatch.mend.daily_limit": {

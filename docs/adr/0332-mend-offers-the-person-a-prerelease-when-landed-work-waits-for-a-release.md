@@ -1,12 +1,12 @@
 ---
-title: ADR 0330 — Mend offers the person a prerelease when landed work waits for a release
+title: ADR 0332 — Mend offers the person a prerelease when landed work waits for a release
 description: When landed Tasks wait for a release and the base's CI passed on a commit carrying them that no release carries, a release_due symptom's mending asks the person once per commit, in a Question that always waits, and only their yes runs the project's release workflow, once.
 ---
 
 - Status: Accepted
 - Date: 2026-12-02
 - Amends: [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) — a symptom for landed work that waits for a release
-- Related: [ADR 0329](0329-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md) (stopgaps), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), [ADR 0293](0293-dev-prereleases-are-published-on-demand.md), [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md), [ADR 0326](0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md), [the Dispatcher's sessions](../dispatcher/sessions.md#symptoms)
+- Related: [ADR 0331](0331-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md) (stopgaps), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), [ADR 0293](0293-dev-prereleases-are-published-on-demand.md), [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md), [ADR 0326](0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md), [the Dispatcher's sessions](../dispatcher/sessions.md#symptoms)
 
 ## Context
 
@@ -19,7 +19,7 @@ No Dispatcher role builds releases, and a release is outward-facing: it publishe
 
 **`release_due`** is a symptom per project and base, shown whether or not Mend is on, when all of these hold:
 
-- landed Tasks wait for a release: each Task an active stopgap on this device names ([ADR 0329](0329-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md)), or a Done Task tagged `needs-release`, whose landing answer says it landed, minus those whose commit a release already carries;
+- landed Tasks wait for a release: each Task an active stopgap on this device names ([ADR 0331](0331-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md)), or a Done Task tagged `needs-release`, whose landing answer says it landed, minus those whose commit a release already carries;
 - the base's latest finished `ci.yml` run on a push is green on a commit that contains every waiting Task's commit;
 - no release or prerelease among the repository's ten newest carries that commit.
 

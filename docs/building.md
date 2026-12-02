@@ -119,7 +119,22 @@ Use the **Build release artifacts** manual workflow on main or dev for a build-o
 
 Branch push and PR CI run Go checks, Python dependency/unit/runtime checks on five native targets, dashboard lint/production build/Playwright, Electron navigation/service/lifecycle tests and workflow linting. Electron packaging/archive-content checks belong to the release workflow on main and dev; container builds/smoke run only on main. A pull request's newer push cancels its older CI run. Signing/notarization and interactive GUI/tray checks remain separate release requirements; see [installer limitations](../installers/README.md).
 
-A started CI run for a push to `dev` or `main` is not cancelled by a newer push: GitHub keeps one running and one pending run per branch, and a newer push replaces the pending one, so each finished run is a verdict on everything merged up to its commit ([ADR 0294](adr/0294-ci-on-dev-and-main-runs-to-completion.md)). A commit whose pending run was replaced gets no verdict of its own; on `main`, that commit's release gate can still fail until CI is rerun for it.
+A started CI run for a push to `dev` or `main` is not cancelled by a newer push: GitHub keeps one running and one pending run per branch, and a newer push replaces the pending one, so each finished run is a verdict on everything merged up to its commit ([ADR 0294](adr/0294-ci-on-dev-and-main-runs-to-completion.md)). A commit whose pending run was replaced gets no verdict of its own; on `main`, that cancellation can fail the release gate for the same commit.
+
+A `dev` or `main` run that started and then ended `cancelled` may have been cancelled by hand or by a tool using someone's token.
+The job annotation "The run was canceled by @…" identifies that kind of cancellation.
+A concurrency cancellation says "Canceling since a higher priority waiting request for ci-… exists", and a replaced pending run never starts a job.
+Cancelling a running `dev` run lets the pending run start sooner and leaves the cancelled run's commit without a verdict.
+
+Land checks push CI for the exact current remote base SHA and treats a cancelled run as pending.
+If Land has no recorded failure for the base, it may continue after `dispatch.ci_wait_minutes` expires.
+An existing failure keeps Land on hold until CI passes on the current remote base SHA.
+See [ADR 0308](adr/0308-land-waits-for-the-remote-bases-ci.md).
+Mend ignores a cancelled workflow run when deciding whether that run warrants a `ci_failed` symptom.
+
+An automatic `main` Release requires successful push CI on the Release run's own commit and its gate fails if that CI run was cancelled.
+Rerun the cancelled push CI with `gh run rerun <ci-run-id>`.
+After CI passes on that commit, rerun the failed Release gate with `gh run rerun <release-run-id> --failed`.
 
 CI jobs have explicit deadlines: 60 minutes each, 90 for the native test jobs, and 150 for the one emulating arm64 (see [CI runners](ci-runners.md)). On the Linux runners, Playwright installs Chromium and its system libraries with `npx playwright install --with-deps chromium`. Browser tests still launch Chromium and fail if required runtime libraries are missing.
 

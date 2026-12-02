@@ -1,9 +1,9 @@
-"""Prerelease offers for landed work that waits for a release (ADR 0330).
+"""Prerelease offers for landed work that waits for a release (ADR 0332).
 
 ``release_due`` is a symptom per project and base when:
 
 - landed Tasks wait for a release: each Task an active stopgap on this device
-  names (restored once the installed release carries them, ADR 0329), or a
+  names (restored once the installed release carries them, ADR 0331), or a
   Done Task tagged ``needs-release``, minus those a release already carries;
 - the base's latest finished CI run (``ci.yml``, on a push) is green on a
   commit that contains them all;

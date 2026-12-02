@@ -32,7 +32,7 @@ BASE_FLAKE = pr_ci.BASE_FLAKE
 BASE_MOVED_BROKE = pr_ci.BASE_MOVED_BROKE
 
 STOPGAP_DUE = 'stopgap_due'
-# Landed work waits for a release that a green base commit could carry (ADR 0330).
+# Landed work waits for a release that a green base commit could carry (ADR 0332).
 RELEASE_DUE = releases.RELEASE_DUE
 
 KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED, PR_CI_FAILED, BASE_FLAKE,
@@ -347,7 +347,7 @@ def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
         releases.check(workspace)
         return []
     pr_ci.check(workspace)  # failing checks of Task pull requests, from the batched list (ADR 0327)
-    try:  # landed work that waits for a release (ADR 0330)
+    try:  # landed work that waits for a release (ADR 0332)
         releases.check(workspace)
     except Exception as error:  # the base's own CI check must still run
         print(f'[imprint] mend could not check for a release in {workspace}: {error}', file=sys.stderr, flush=True)
@@ -441,7 +441,7 @@ def _pull_requests(workspace: str, *, now: float, ci: str) -> list[dict]:
 
 
 def _releases(workspace: str, *, now: float, ci: str) -> list[dict]:
-    """``release_due`` (ADR 0330), found with the base's CI check: asked, started or read as ``ci`` says."""
+    """``release_due`` (ADR 0332), found with the base's CI check: asked, started or read as ``ci`` says."""
     if not _setting('dispatch.mend.release_due'):
         return []
     _ci_runs(workspace, ci=ci)

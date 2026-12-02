@@ -191,7 +191,7 @@ def _prepare(conn: sqlite3.Connection) -> None:
                  ' outcome TEXT NOT NULL, runs TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (repo, number, head))')
     conn.execute('CREATE TABLE IF NOT EXISTS pr_moves (repo TEXT NOT NULL, green TEXT NOT NULL, red TEXT NOT NULL,'
                  ' result TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (repo, green, red))')
-    # Prerelease offers this device asked the person about, and where each stands (ADR 0330).
+    # Prerelease offers this device asked the person about, and where each stands (ADR 0332).
     conn.execute('CREATE TABLE IF NOT EXISTS release_offers (id TEXT PRIMARY KEY, workspace TEXT NOT NULL,'
                  ' project TEXT NOT NULL, repo TEXT NOT NULL, base TEXT NOT NULL, sha TEXT NOT NULL,'
                  ' remote TEXT NOT NULL, workflow TEXT NOT NULL, tasks TEXT NOT NULL, ci_run TEXT,'
@@ -544,7 +544,7 @@ def mark_cleaned(workspace: str, task: str) -> None:
 
 
 def distributions() -> list[str]:
-    """The WSL distributions runs on this device were started in (ADR 0321's sweep)."""
+    """The WSL distributions runs on this device were started in (ADR 0324's sweep)."""
     with closing(_connect()) as conn:
         return [row[0] for row in conn.execute("SELECT DISTINCT distro FROM runs WHERE distro IS NOT NULL AND distro != ''")]
 
