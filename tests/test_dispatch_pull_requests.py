@@ -29,15 +29,16 @@ class FakeGitHub:
         self.prs: list[dict] = []
         self.calls: list[tuple] = []
 
-    def gh(self, *args, body=None):
+    def gh(self, *args, body=None, optional=True):
         self.calls.append(args)
         a = list(args)
         option = lambda name: a[a.index(name) + 1]  # noqa: E731
         assert option('--repo') == 'alex/shop', args
         if a[:2] == ['pr', 'list']:
             fields = option('--json').split(',')
+            # One branch's pull requests of any state, or every open one (ADR 0326's batch).
             found = [{key: pr.get(key) for key in fields} for pr in reversed(self.prs)
-                     if pr['headRefName'] == option('--head')]
+                     if (pr['headRefName'] == option('--head') if '--head' in a else pr['state'] == 'OPEN')]
             return json.dumps(found[:int(option('--limit'))])
         if a[:2] == ['pr', 'create']:
             head, base = option('--head'), option('--base')
@@ -425,7 +426,8 @@ class GitHubFailureTests(PullRequestCase):
                 patch.object(prs, '_gh', side_effect=prs.GitHubError('gh: HTTP 502')) as asked:
             self.assertEqual(self.ids(), [])  # GitHub could not say: still held
             self.assertEqual(self.ids(), [])
-            self.assertEqual(asked.call_count, 1)  # and asked again only after prs.TTL
+            # The repository's list, then the branch alone (ADR 0326), and nothing again until prs.TTL.
+            self.assertEqual(asked.call_count, 2)
         self.github.prs.clear()
         prs.reset()
         with patch.object(prs, '_gh', side_effect=prs.GitHubError('gh: not logged in')):
@@ -436,11 +438,20 @@ class GitHubFailureTests(PullRequestCase):
         [note] = self.notes(deploy.FAILED)
         self.assertIn('could not deploy it to origin/main: gh: not logged in', note)
 
+    def test_a_call_the_github_gate_holds_during_a_landing_is_tried_again_not_failed(self):
+        """GitHub's stop holds even a landing's calls (ADR 0326): the deploy waits, nothing failed."""
+        from imprint.dispatch import github
+        self.passed()
+        with patch.object(prs, '_gh', side_effect=github.Deferred('GitHub asked to wait until 12:00')):
+            self.assertIsNone(self.dispatcher.land())
+        self.assertEqual(self.notes(deploy.FAILED), [])
+        self.assertEqual(self.dispatcher.land()['outcome'], 'pull-request')  # the next pass opens it
+
     def test_a_pull_request_gh_opened_but_could_not_list_is_still_noted_and_held(self):
         self.passed()
         answer = self.github.gh
 
-        def list_fails_after_create(*args, body=None):
+        def list_fails_after_create(*args, body=None, optional=True):
             if args[:2] == ('pr', 'list') and self.github.created():
                 raise prs.GitHubError('gh: HTTP 502')
             return answer(*args, body=body)

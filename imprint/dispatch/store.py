@@ -170,6 +170,27 @@ def _prepare(conn: sqlite3.Connection) -> None:
                 conn.execute("ALTER TABLE pass_overs ADD COLUMN \"check\" TEXT NOT NULL DEFAULT 'start'")
     conn.execute('CREATE TABLE IF NOT EXISTS base_ci (repo TEXT NOT NULL, base TEXT NOT NULL,'
                  ' workspace TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY (repo, base))')
+    # The GitHub gate's record (ADR 0326): this device's gh calls, each budget as last read, and
+    # GitHub's own stops, shared by the dashboard server, the CLI and every other process here.
+    conn.execute('CREATE TABLE IF NOT EXISTS github_calls (at REAL NOT NULL, resource TEXT NOT NULL,'
+                 ' optional INTEGER NOT NULL, outcome TEXT NOT NULL)')
+    conn.execute('CREATE INDEX IF NOT EXISTS idx_github_calls_at ON github_calls(at)')
+    conn.execute('CREATE TABLE IF NOT EXISTS github_budget (resource TEXT PRIMARY KEY, lim INTEGER,'
+                 ' remaining INTEGER, reset REAL, read_at REAL NOT NULL)')
+    conn.execute('CREATE TABLE IF NOT EXISTS github_stops (resource TEXT PRIMARY KEY, until REAL NOT NULL,'
+                 ' reason TEXT NOT NULL, at REAL NOT NULL, strikes INTEGER NOT NULL)')
+    # Failed Actions runs of Task pull requests, read once for their failing tests and steps, and the
+    # Task each base failure's mending filed, with the runs that wait for it to land (ADR 0327).
+    conn.execute('CREATE TABLE IF NOT EXISTS pr_run_failures (repo TEXT NOT NULL, run TEXT NOT NULL, tests TEXT NOT NULL,'
+                 ' steps TEXT NOT NULL, jobs TEXT NOT NULL, by_job TEXT, error TEXT, read_at REAL NOT NULL,'
+                 ' PRIMARY KEY (repo, run))')
+    conn.execute('CREATE TABLE IF NOT EXISTS mend_flake_fixes (symptom_id TEXT PRIMARY KEY, workspace TEXT NOT NULL,'
+                 ' fix_task TEXT NOT NULL, run_id TEXT, at REAL NOT NULL, prs TEXT NOT NULL, done INTEGER NOT NULL)')
+    # Each Task pull request head's outcome, and how a red head moved from a green one (ADR 0328).
+    conn.execute('CREATE TABLE IF NOT EXISTS pr_heads (repo TEXT NOT NULL, number INTEGER NOT NULL, head TEXT NOT NULL,'
+                 ' outcome TEXT NOT NULL, runs TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (repo, number, head))')
+    conn.execute('CREATE TABLE IF NOT EXISTS pr_moves (repo TEXT NOT NULL, green TEXT NOT NULL, red TEXT NOT NULL,'
+                 ' result TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (repo, green, red))')
 
 
 def _take_legacy(conn: sqlite3.Connection) -> None:

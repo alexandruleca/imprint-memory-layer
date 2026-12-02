@@ -702,7 +702,8 @@ def _merge_evidence(path: str, task_id: str, base: str, *, branch: str | None,
         return named[:EVIDENCE_KEPT]
     if not remote_url or not branch or not prs.available():
         return []
-    pr = prs.pull_request(remote_url, branch)
+    # Not optional (ADR 0326): a held answer would be kept as "not landed" until the base moves.
+    pr = prs.pull_request(remote_url, branch, optional=False)
     if not pr or pr.get('state') != 'MERGED':
         return []
     oid = (pr.get('mergeCommit') or {}).get('oid') if isinstance(pr.get('mergeCommit'), dict) else None

@@ -55,7 +55,7 @@ import uuid
 
 from .. import adr_landing, tasks
 from ..tasks.actors import SYSTEM
-from . import base_ci, folders, git, guards, landing_session, pr_landing, prs, store, worktrees
+from . import base_ci, folders, git, github, guards, landing_session, pr_landing, prs, store, worktrees
 
 # A branch's ADRs are numbered, and the index merged, as Land merges it (ADR 0305).
 adr_landing.configure(git.command, git.GitError)
@@ -480,6 +480,8 @@ def _pull_request(state: dict, workspace: str, history: list[dict] | None = None
     if not url:
         return None
     found = prs.pull_request(url, branch)
+    if found is None and prs.unanswered(url, branch):
+        return None  # GitHub did not answer, or the gate held it (ADR 0326): ask again, never settle it
     if found is None or found.get('state') in ('MERGED', 'CLOSED'):
         _settled_prs[state['id']] = (stamp, branch, found)
     else:
@@ -578,7 +580,7 @@ def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, tar
     if pr_remote and (noted := pr_landing.noted_head(history)):
         remote, url = pr_remote
         head = noted[1]
-        pr = prs.find(url, head)
+        pr = prs.find(url, head, optional=False)  # a landing in progress (ADR 0326)
         if pr and pr['state'] == 'OPEN' and pr.get('baseRefName') == into and not pr.get('isCrossRepository'):
             tip = pr_landing._remote_tip(path, remote, head)
             if tip and tip == pr.get('headRefOid'):
@@ -780,7 +782,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             return None
         else:
             if pr_work:
-                latest = prs.pull_request(remote_url, pr_head, refresh=True)
+                latest = prs.pull_request(remote_url, pr_head, refresh=True, optional=False)
                 if (not prs.approved(latest) or latest.get('number') != approved['number']
                         or latest.get('baseRefName') != into or latest.get('headRefOid') != pr_work):
                     return None  # the approval, base or head changed since this pass lined it up
@@ -804,6 +806,10 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             if pr_work:
                 spent_pr = pr_head
                 how = f"pull request #{approved['number']} ({approved.get('url') or pr_head}); {how}"
+    except github.Deferred as error:
+        # The gate held a call GitHub asked it to (ADR 0326): nothing failed, the next pass tries again.
+        print(f'[imprint] dispatcher waits to deploy {task}: {error}', file=sys.stderr, flush=True)
+        return None
     except (git.GitError, prs.GitHubError) as error:
         detail = f'could not deploy to {remote}/{into}: {error}'
         run = _record(run_id, state, workspace, started, 'failed', detail, branch, into,

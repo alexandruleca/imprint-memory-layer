@@ -128,6 +128,10 @@ def attempt_key(symptom: dict) -> str:
     """
     subject = symptom.get('task') or f"device:{symptom.get('device') or ''}"
     facts = (symptom.get('facts') or symptom.get('reason') or '').strip()
+    if symptom['kind'] in (symptoms.PR_CI_FAILED, symptoms.BASE_FLAKE, symptoms.BASE_MOVED_BROKE):
+        # One mending per failure: its id names the head, or the base and failure; the facts grow
+        # as logs are read and more pull requests fail the same way (ADR 0327).
+        return f"{symptom['kind']}:{subject}:{symptom['id']}"
     if symptom['kind'] in (symptoms.SWITCH_OFF, symptoms.CI_FAILED, ASKED):
         facts = f"{symptom['id']}:{facts}"
     return f"{symptom['kind']}:{subject}:{facts}"
@@ -479,6 +483,20 @@ def release_if_held(run: dict, state: dict | None) -> None:
             pass  # the claim changed or already ended between the read and the write
 
 
+def _name_the_other_work(run: dict, state: dict | None, symptom: dict, diagnosis: str) -> None:
+    """A ``base_moved_broke`` mending's Task always names the work its pull
+    request met (ADR 0328): when the session's diagnosis does not, Imprint does."""
+    others = symptom.get('others') or []
+    task = run.get('task')
+    if symptom.get('kind') != symptoms.BASE_MOVED_BROKE or not task or state is None or not others:
+        return
+    if all(other.lower() in (diagnosis or '').lower() for other in others):
+        return
+    tasks.comment(task, f"Mend: the work that landed on {symptom.get('base') or 'the base'} and that this pull "
+                        f"request met is {', '.join(others)}. Look there for the conflict in meaning.",
+                  to=['holder'] if live_holder(state) else [], actor=SYSTEM, workspace=run['workspace'])
+
+
 def finish_mending(run: dict, state: dict | None, label: str | None = None, *,
                    exit_code: int | None = None) -> tuple[str, str]:
     """Record the Mend log and release a claimed mending. Returns (outcome, detail).
@@ -502,6 +520,11 @@ def finish_mending(run: dict, state: dict | None, label: str | None = None, *,
         detail = 'ended without a diagnosis'
     finish_claim(run, outcome, diagnosis or detail)
     logged_diagnosis = diagnosis or detail
+    if symptom.get('kind') == symptoms.BASE_FLAKE:
+        from . import pr_ci
+        filed = pr_ci.record_filed(run, symptom)
+        if filed:
+            logged_diagnosis += f'\n\nFiled {filed}; once it lands, Imprint reruns the waiting runs once.'
     from . import repairs
     refused = repairs.refusals_for(run['id'])
     if refused:
@@ -514,6 +537,7 @@ def finish_mending(run: dict, state: dict | None, label: str | None = None, *,
     }, diagnosis=logged_diagnosis, run_id=run['id'], live_holder=live,
             outcome=outcome, detail=detail)
     release_if_held(run, state)
+    _name_the_other_work(run, state, symptom, diagnosis)
     if not label:
         from . import runners
         label = runners.RUNNERS[run['client']].label if run.get('client') in runners.RUNNERS else (

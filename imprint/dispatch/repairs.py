@@ -287,6 +287,15 @@ def _rerun_ci(run: dict, *, task: str, run_id: str, evidence: str, workspace: st
     if not gh_run:
         return False, 'rerun_ci needs a GitHub Actions run id (or a run URL in evidence)'
     targets = sorted({tasks.task_ref(ref) for ref in (task, run.get('task'), symptom.get('task')) if ref})
+    return rerun(gh_run, repo, targets=targets, workspace=workspace, reserved_by=run['id'])
+
+
+def rerun(gh_run: str, repo: str | None, *, targets: list[str], workspace: str, reserved_by: str) -> tuple[bool, str]:
+    """Rerun GitHub Actions run ``gh_run`` once, when it finished failed or
+    cancelled, no live interactive session holds one of ``targets``, and Mend
+    has not re-run it before on this device (ADR 0313): ``rerun_ci``'s check,
+    for a mending's request and for Imprint's own rerun after a base fix
+    lands (ADR 0327). Returns (performed, reason)."""
     for ref in targets:
         if reason := _live_interactive(_task_state(ref, workspace)):
             return False, reason
@@ -294,7 +303,8 @@ def _rerun_ci(run: dict, *, task: str, run_id: str, evidence: str, workspace: st
         return False, 'GitHub CLI (gh) is missing'
     repo_args = ('--repo', repo) if repo else ()
     try:
-        raw = prs._gh('run', 'view', gh_run, '--json', 'databaseId,status,conclusion,url,name', *repo_args)
+        raw = prs._gh('run', 'view', gh_run, '--json', 'databaseId,status,conclusion,url,name', *repo_args,
+                      optional=False)
         viewed = json.loads(raw or '{}')
     except (prs.GitHubError, ValueError, TypeError) as error:
         return False, f'could not read CI run {gh_run}: {error}'
@@ -311,12 +321,12 @@ def _rerun_ci(run: dict, *, task: str, run_id: str, evidence: str, workspace: st
         for ref in targets:
             uid = _uid(conn, ref)
             _check_holder(conn, uid, _state(conn, uid))
-        if not _reserve_rerun(gh_run, run['id']):
+        if not _reserve_rerun(gh_run, reserved_by):
             return False, f"CI run {gh_run} was already re-run or reserved by Mend"
         try:
             # Board writers have a ten-second SQLite busy timeout.
             timeout = 5 if targets else git.NETWORK_TIMEOUT
-            prs._gh('run', 'rerun', gh_run, *repo_args, timeout=timeout)
+            prs._gh('run', 'rerun', gh_run, *repo_args, timeout=timeout, optional=False)
         except prs.GitHubError as error:
             return False, f'CI rerun submission failed or could not be confirmed; reservation kept: {error}'
     return True, f"re-ran CI run {gh_run}" + (f" ({viewed.get('url')})" if viewed.get('url') else '')

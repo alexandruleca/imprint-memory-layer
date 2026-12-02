@@ -691,6 +691,27 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
   await expect(pills.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('the Dispatcher strip shows this device\'s gh calls and the GitHub budget left, and what the gate holds (ADR 0326)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const reset = Math.floor(Date.now() / 1000) + 1200;
+  const note = 'Optional GitHub polling waits until 11:00: 800 of 5000 GraphQL left, under the 20% floor (dispatch.github.floor).';
+  await mockDispatch(page, { github: { calls: 42, by_kind: { core: 30, graphql: 12 }, deferred: 3, floor: 20, stops: [],
+    budget: { core: { limit: 5000, remaining: 4321, reset, read_at: reset - 1800 },
+      graphql: { limit: 5000, remaining: 800, reset, read_at: reset - 1800 } }, notes: [note] } });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  await expect(strip.getByRole('button', { name: /1 need a look/ })).toBeVisible();
+  await strip.getByRole('button', { name: 'More' }).click();
+  const usage = strip.getByTestId('github-usage');
+  await expect(usage).toContainText('GitHub 42/h');
+  await expect(usage).toContainText('REST 4,321');
+  await expect(usage).toContainText('GraphQL 800');
+  await expect(usage).toHaveAttribute('title', /42 gh calls from this device in the last hour \(3 held by the gate\)/);
+  await expect(usage).toHaveAttribute('title', /REST 4,321 of 5,000 until/);
+  await expect(strip.getByRole('list', { name: 'GitHub budget' })).toHaveText(note);
+});
+
 test('the Dispatcher strip shows a running session with Stop, and groups alike symptoms with their Tasks as chips', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());

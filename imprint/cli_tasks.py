@@ -248,6 +248,11 @@ def _dispatch_status_text(status: dict) -> str:
         lines.append('Waiting to land:')
         lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
     lines.extend(status.get('base_ci_notes') or ())
+    if status.get('github'):
+        from .dispatch import github
+        if status['github']['calls'] or status['github']['budget'] or status['github']['notes']:
+            lines.append(github.summary_text(status['github']))
+        lines.extend(status['github']['notes'])
     if status.get('symptoms'):
         lines.append('Symptoms:')
         for s in status['symptoms']:
