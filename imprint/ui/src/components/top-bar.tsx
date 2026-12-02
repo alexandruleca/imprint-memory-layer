@@ -11,6 +11,7 @@ import { WakeIndicator } from "@/components/wake-indicator";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { ModeSwitch } from "@/components/mode-switch";
 import { HelpMenu } from "@/components/help-menu";
+import { PersonActingNotice } from "@/components/person-acting-notice";
 import { TrafficLights } from "@/components/sidebar";
 import { useAgentsWindow } from "@/lib/agents-window";
 
@@ -23,9 +24,10 @@ export function TopBar() {
   // The Agents window has no sidebar, where the window's buttons live, so it shows them here (ADR 0232).
   const agentsWindow = useAgentsWindow();
   return (
-    <header className="flex h-12 shrink-0 items-center justify-end gap-2 px-4 sm:px-6">
+    <header className="flex h-12 shrink-0 items-center gap-2 px-4 sm:px-6">
       {isElectron && agentsWindow && <TrafficLights closeTitle="Close the Agents window" className="mr-2" />}
-      {isElectron && <div className="app-drag h-full flex-1" />}
+      <PersonActingNotice />
+      {isElectron ? <div className="app-drag h-full min-w-0 flex-1" /> : <div className="min-w-0 flex-1" />}
       <RecordingIndicator />
       <WakeIndicator />
       <ActivityIndicator />

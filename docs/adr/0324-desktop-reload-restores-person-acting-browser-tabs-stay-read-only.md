@@ -35,9 +35,10 @@ A person-acting 403 from the server is shown with that same guidance, never only
 ## Consequences
 
 - Reloading the desktop dashboard or Agents window keeps answering prompts, starting hosted sessions and switching Dispatcher roles.
-- A browser tab to the port remains a read-only view after reload; the notice tells the person how to get a privileged window again.
+- A browser tab to the port remains a read-only view after reload; a compact note in the top bar (not a page banner) tells the person how to get a privileged window again, without changing `<main>` layout height.
 - The secret still lives only in the launcher process and in page memory for the life of a load; it is not written to disk by this change.
-- `location.reload()` from page script is not intercepted; keyboard reload and same-origin navigations are.
+- `location.reload()` from page script is not intercepted; keyboard reload (F5, Ctrl+R, Cmd+R) and same-origin navigations are.
+- Ctrl+Shift+R / Cmd+Shift+R (force reload via Electron's default menu) is not re-attached today; the page falls back to the read-only note, so person-acting still never fails with a bare 403.
 
 ## Invalidation conditions
 

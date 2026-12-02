@@ -8,17 +8,19 @@ function subscribe() {
   return () => {};
 }
 
-/** Shown when this page has no person-acting secret: browser tabs and a
- * desktop window opened without the launcher stay readable, and the notice
- * says how to reopen (ADR 0324). */
+/** Compact top-bar note when this page has no person-acting secret: browser
+ * tabs and a desktop window opened without the launcher stay readable, and
+ * the note says how to reopen (ADR 0324). Lives in the TopBar so it adds no
+ * height inside <main> and uses role="note" so it is not a second status
+ * region. */
 export function PersonActingNotice() {
   const closed = useSyncExternalStore(subscribe, () => !canActForPerson(), () => false);
   if (!closed) return null;
   return (
-    <div role="status" data-testid="person-acting-closed"
-      className="mx-4 mt-4 rounded-lg border border-border bg-muted/50 px-4 py-2.5 text-sm sm:mx-8">
-      <p className="font-medium">Person-acting is read-only on this page</p>
-      <p className="text-muted-foreground">{PERSON_ACTING_CLOSED}</p>
+    <div role="note" data-testid="person-acting-closed" title={PERSON_ACTING_CLOSED}
+      className="app-no-drag inline-flex min-w-0 max-w-md items-center gap-2 rounded-full border border-border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
+      <span className="shrink-0 font-medium text-foreground">Read-only</span>
+      <span className="truncate">{PERSON_ACTING_CLOSED}</span>
     </div>
   );
 }
