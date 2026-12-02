@@ -1,4 +1,4 @@
-"""A hosted session's confinement: Cursor's own sandbox helper (ADR 0321).
+"""A hosted session's confinement: Cursor's own sandbox helper (ADR 0322).
 
 In ACP mode Cursor ignores its sandbox (ADR 0278), so Imprint starts the
 whole ``cursor-agent acp`` process under ``cursorsandbox``, the helper Cursor

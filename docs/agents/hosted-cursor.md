@@ -13,7 +13,7 @@ The next dashboard server start ends processes left by a crash.
   Choose a project this device knows a folder for (mapped, or where an agent session last worked), optionally a model from Cursor's own list (else your Cursor default) and a mode (**Agent**, **Plan** or **Ask**), and type the first message.
   Imprint starts Cursor's `cursor-agent acp` in the project's folder, inside its WSL distribution on Windows (a project with its folder on Windows itself is listed but cannot be chosen), natively on macOS and Linux, and its panel opens at once.
   The form says it runs only here: a terminal cannot continue it.
-  - Cursor ignores its own sandbox in this mode, so Imprint starts the whole session inside **Cursor's sandbox helper**, `cursorsandbox`, beside Cursor's binary ([ADR 0321](../adr/0321-a-hosted-cursor-session-runs-inside-cursors-own-sandbox-helper.md)).
+  - Cursor ignores its own sandbox in this mode, so Imprint starts the whole session inside **Cursor's sandbox helper**, `cursorsandbox`, beside Cursor's binary ([ADR 0322](../adr/0322-a-hosted-cursor-session-runs-inside-cursors-own-sandbox-helper.md)).
     A confined session writes only in the project, `/tmp`, `~/.cursor` and Cursor's sign-in folder; in `~/.cursor`, `mcp.json`, `hooks.json`, `rules/`, `skills/`, `agents/`, `commands/` and `imprint-wsl` stay read-only.
     Reads and the network stay open, Windows programs do not start from WSL, and Imprint's tools do not run inside.
     Even a command you allow fails to write anywhere else.

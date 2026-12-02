@@ -4,7 +4,7 @@ there, stopped there (ADRs 0278, 0281, 0283).
 Each session is one ACP server process of its client (``cursor-agent acp``),
 started in the project's folder, inside the project's WSL distribution on a
 Windows runtime, with ``--model`` when the person chose one, inside Cursor's
-own sandbox helper where it can confine it (:mod:`.confine`, ADR 0321), and as the
+own sandbox helper where it can confine it (:mod:`.confine`, ADR 0322), and as the
 leader of a process group of its own, so Stop ends everything it started
 (Cursor's worker-server and its language server included). Imprint is its
 ACP client: it opens one ACP session in it, sends the person's messages as
@@ -54,7 +54,7 @@ from . import acp, clients, confine
 from .record import Record, clean, load
 
 MARKER = 'IMPRINT_HOSTED_SESSION'   # carried by the session's processes, whatever group they end up in
-NO_SANDBOX = 'No sandbox: commands outside your allowlist ask you'   # sessions from before ADR 0321
+NO_SANDBOX = 'No sandbox: commands outside your allowlist ask you'   # sessions from before ADR 0322
 CLIENT = 'cursor-hosted'          # Live and History: Cursor (hosted), not a terminal session
 START_TIMEOUT = 180.0     # initialize and session/new: Cursor took 19 s with two MCP servers started through WSL
 MODE_TIMEOUT = 30.0
@@ -164,7 +164,7 @@ class Session:
         self.detail: str | None = None
         self.place: dict = {}
         self.proc: subprocess.Popen | None = None
-        self.confinement: confine.Confinement | None = None   # set by launch (ADR 0321)
+        self.confinement: confine.Confinement | None = None   # set by launch (ADR 0322)
         self.identity: str | None = None
         self.conn: acp.Connection | None = None
         # Keep Cursor's id across a reopen that fails before session/load returns (ADR 0283).
@@ -191,7 +191,7 @@ class Session:
         found = clients.binary(self.client, distro)
         argv = self.client.argv(found, self.model)
         # Confined under Cursor's own helper where it runs, checked at each start;
-        # a session for a Task needs Imprint's tools, which do not run inside (ADR 0321).
+        # a session for a Task needs Imprint's tools, which do not run inside (ADR 0322).
         self.confinement = (confine.unconfined(confine.TASK_REASON) if self.task
                             else confine.check(found, place['cwd'], distro))
         argv = self.confinement.wrap(argv)
@@ -592,7 +592,7 @@ class Session:
                 'active_at': self.active_at, 'hosted': True, **self._sandbox()}
 
     def _sandbox(self) -> dict:
-        """Whether it runs confined, and the notice that says so (ADR 0321)."""
+        """Whether it runs confined, and the notice that says so (ADR 0322)."""
         if self.confinement is None:
             return {'sandbox': False, 'notice': NO_SANDBOX, 'sandbox_reason': None}
         return {'sandbox': self.confinement.confined, 'notice': self.confinement.notice(),

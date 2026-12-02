@@ -1,4 +1,4 @@
-"""A hosted session runs inside Cursor's own sandbox helper (ADR 0321): the
+"""A hosted session runs inside Cursor's own sandbox helper (ADR 0322): the
 policy it gets, the command line that starts it, the check at each start,
 and a session started under a stand-in helper beside the binary."""
 import json
