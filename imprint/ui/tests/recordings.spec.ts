@@ -2,10 +2,9 @@ import { test, expect, type Page } from '@playwright/test';
 import { slack } from './slack';
 test.use({ launchOptions: { args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] } });
 
-// Starting a recording brings up Chromium's media stack (the fake microphone,
-// an AudioContext, a MediaRecorder) and stopping flushes it: under a second on
-// an idle host, but up to six seconds when the full suite loads every CPU, past
-// the default 5 s. Waits for the recorder to start or stop allow for that.
+// Under artificial CPU overload on Linux WSL2, starting Chromium's media stack
+// took up to 5.7 s, exceeding the default local 5 s expectation timeout.
+// Allow extra time for the recorder to start and to flush on stop.
 const media = { timeout: slack(15_000) };
 
 type Rec = Record<string, unknown> & { id: string; status: string };
