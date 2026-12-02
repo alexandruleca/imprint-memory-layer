@@ -33,6 +33,7 @@ class BoardCase(unittest.TestCase):
         self.root = Path(temp.name)
         env = patch.dict(os.environ, {
             'IMPRINT_DATA_DIR': str(self.root / 'data'),
+            'IMPRINT_DISPATCH_MIN_FREE_PERCENT': '0',  # the temp-space gate (ADR 0325) reads the real disk
             'IMPRINT_WORKSPACE': 'default',
             'HOME': str(self.root / 'home'),
             'USERPROFILE': str(self.root / 'home'),
