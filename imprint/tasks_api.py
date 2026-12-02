@@ -171,6 +171,17 @@ def dispatch_status(refresh: bool = False):
         return _refused(error)
 
 
+@router.get("/dispatch/github")
+def dispatch_github():
+    """This device's gh calls in the last hour and the GitHub budget left,
+    as the gate last read it (ADR 0326): Settings' Dispatcher section."""
+    from .dispatch import github
+    try:
+        return github.summary()
+    except (ValueError, OSError) as error:
+        return _refused(error)
+
+
 @router.put("/dispatch")
 async def dispatch_switch(request: Request):
     """Switch this device's Dispatcher for the active workspace; the person's
@@ -178,7 +189,7 @@ async def dispatch_switch(request: Request):
     exactly the roles on (ADR 0237); ``role_clients`` pins a client per
     session-starting role; ``on`` and ``refine`` are the older switches,
     kept as shortcuts. With ``roles``, ``until_tasks``, ``until_commits`` or
-    ``until_date`` marks the switch temporary (a stopgap, ADR 0324)."""
+    ``until_date`` marks the switch temporary (a stopgap, ADR 0329)."""
     from .dispatch import status
     try:
         body = await _body(request)
@@ -200,7 +211,7 @@ async def dispatch_switch(request: Request):
             raise ValueError('until_tasks, until_commits and until_date mark a roles change temporary: give roles')
         workspace = config.get_active_workspace()
         if roles is not None:
-            status.set_roles(workspace, roles, **until)  # until_*: a stopgap (ADR 0324)
+            status.set_roles(workspace, roles, **until)  # until_*: a stopgap (ADR 0329)
         if role_clients is not None:
             status.set_role_clients(workspace, role_clients)
         if 'on' in body:

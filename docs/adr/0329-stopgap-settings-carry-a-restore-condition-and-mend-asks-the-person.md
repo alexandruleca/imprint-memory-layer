@@ -1,5 +1,5 @@
 ---
-title: ADR 0324 — Stopgap settings carry a restore condition, and Mend asks the person
+title: ADR 0329 — Stopgap settings carry a restore condition, and Mend asks the person
 description: Temporary setting and role changes record a restore condition on the device; when it holds, Mend asks a Question that always waits, and only the person's answer restores through the same write path.
 ---
 

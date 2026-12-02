@@ -1,4 +1,4 @@
-"""Stopgap settings: record, due symptom, restore Question, Dispatched refuse (ADR 0324)."""
+"""Stopgap settings: record, due symptom, restore Question, Dispatched refuse (ADR 0329)."""
 
 from __future__ import annotations
 

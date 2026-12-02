@@ -308,7 +308,7 @@ def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remo
     head = existing_head or (generated if prepared or stacked or not branch else branch)
     every = commits(path, target, work)
     own, rest = naming(every, task, branch) if stacked else (every, [])
-    pr = prs.find(remote_url, head, refresh=bool(existing_head))
+    pr = prs.find(remote_url, head, refresh=bool(existing_head), optional=False)  # opening or updating it
     if existing_head and (not pr or pr.get('isCrossRepository')
                           or pr.get('baseRefName') != into
                           or pr.get('headRefOid') not in (prepared['pr_tip'], prepared['tip'])):

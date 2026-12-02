@@ -1681,6 +1681,16 @@ export type DispatchRun = {
 };
 /** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
 export type DispatchRole = "work" | "review" | "refine" | "land" | "mend";
+/** The GitHub gate's account of this device (ADR 0326): gh calls in the last hour, each budget
+ * left as last read (with its reset, seconds since the epoch), and what the gate holds, each said once. */
+export type GitHubBudget = {
+  calls: number; by_kind: { core: number; graphql: number }; deferred: number;
+  budget: Partial<Record<"core" | "graphql", { limit: number; remaining: number; reset: number | null; read_at: number }>>;
+  floor: number; stops: { kind: string; until: number; reason: string }[]; notes: string[];
+};
+export function getDispatchGitHub() {
+  return fetchAPI<GitHubBudget>("/api/tasks/dispatch/github");
+}
 /** Session-starting roles that may pin a client; Land and Mend join when those roles exist. */
 export type DispatchClientRole = "work" | "review" | "refine" | "land" | "mend";
 /** This device's Dispatcher for the active workspace: the Board's strip. */
@@ -1733,9 +1743,11 @@ export type DispatchStatus = {
     /** A not-landed Task's reason and what to do about it; the strip groups symptoms alike in both. */
     cause?: string | null; action?: string | null;
   }[];
-  /** Role switches marked temporary on this device, with what restores them (ADR 0324); an older API omits it. */
+  /** Role switches marked temporary on this device, with what restores them (ADR 0329); an older API omits it. */
   stopgaps?: { role: DispatchRole; previous: "on" | "off"; current: "on" | "off"; until_kind: "tasks" | "commits" | "date";
     until_value: string | string[]; condition: string }[];
+  /** This device's gh calls and the GitHub budget left (ADR 0326); an older API omits it. */
+  github?: GitHubBudget;
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */
 export function getDispatch(refresh = false) {
@@ -1743,7 +1755,7 @@ export function getDispatch(refresh = false) {
 }
 /** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), pin role
  * clients, keep-to-device, or the older on/refine switches; the person's choice only. With `roles`,
- * an `until_*` condition marks the roles it switches as a temporary stopgap (ADR 0324). */
+ * an `until_*` condition marks the roles it switches as a temporary stopgap (ADR 0329). */
 export function setDispatch(change: {
   roles?: DispatchRole[]; role_clients?: Partial<Record<DispatchClientRole, string>>;
   on?: boolean; refine?: boolean; keep?: boolean;

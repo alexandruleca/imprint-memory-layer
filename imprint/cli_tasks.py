@@ -172,7 +172,7 @@ def _parser() -> argparse.ArgumentParser:
     until = roles.add_mutually_exclusive_group()
     until.add_argument('--until-tasks', default=None, metavar='T-…,T-…',
                        help='Mark the roles this switches as a temporary stopgap until the installed release '
-                            'carries these Tasks (ADR 0324)')
+                            'carries these Tasks (ADR 0329)')
     until.add_argument('--until-commits', default=None, metavar='SHA,…',
                        help='A stopgap until the installed release carries these commits')
     until.add_argument('--until-date', default=None, metavar='YYYY-MM-DD', help='A stopgap until this date')
@@ -255,6 +255,11 @@ def _dispatch_status_text(status: dict) -> str:
         lines.append('Waiting to land:')
         lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
     lines.extend(status.get('base_ci_notes') or ())
+    if status.get('github'):
+        from .dispatch import github
+        if status['github']['calls'] or status['github']['budget'] or status['github']['notes']:
+            lines.append(github.summary_text(status['github']))
+        lines.extend(status['github']['notes'])
     if status.get('symptoms'):
         lines.append('Symptoms:')
         for s in status['symptoms']:

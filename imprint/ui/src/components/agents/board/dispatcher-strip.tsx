@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Timestamp } from "@/components/timestamp";
+import { GitHubUsage } from "@/components/agents/board/github-usage";
 import { getDispatch, setConfigValue, setDispatch, stopDispatched, type DispatchRole, type DispatchRun, type DispatchStatus } from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
@@ -329,7 +330,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     return getDispatch(refresh);
   }, { refreshInterval: 5000 });
   const [saving, setSaving] = useState(false);
-  // A role switch the person marks temporary: a stopgap with what restores it (ADR 0324).
+  // A role switch the person marks temporary: a stopgap with what restores it (ADR 0329).
   const [temporary, setTemporary] = useState(false);
   const [untilTasks, setUntilTasks] = useState("");
   const [untilDate, setUntilDate] = useState("");
@@ -411,11 +412,12 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   const notLanded = symptoms.filter((s) => s.kind === "not_landed").length;
   const paused = roles.includes("work") ? data.paused ?? [] : [];
   const notes = data.role_client_notes ?? [];
+  const githubNotes = data.github?.notes ?? [];
   const failedSetup = (data.setup ?? []).filter((s) => s.state === "failed");
   const setupShown = (data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone);
   const waiting = roles.length > 0 ? data.waiting ?? [] : [];
   const workIdle = roles.includes("work") && data.autonomy === "off";
-  const attention = symptoms.length + paused.length + notes.length + failedSetup.length + (workIdle ? 1 : 0);
+  const attention = symptoms.length + paused.length + notes.length + githubNotes.length + failedSetup.length + (workIdle ? 1 : 0);
   const first = data.running[0];
 
   const toggle = (
@@ -487,6 +489,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
           <div className="ml-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-xs text-muted-foreground">
             <Usage data={data} />
             {data.limits && <span>{data.limits.concurrency === 1 ? "one" : data.limits.concurrency} at a time</span>}
+            <GitHubUsage github={data.github} />
             <ClientsPicker data={data} onChanged={() => void status.refresh()} />
             <Button variant="ghost" size="xs" render={<Link href="/settings/#settings-dispatch" />}><Settings2 aria-hidden /> Limits</Button>
             {toggle}
@@ -633,6 +636,11 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                         <Link href="/agents/?needs=landing#needs-you" className="underline underline-offset-2">Waiting to land</Link>
                       </li>
                     ))}
+                  </ul>
+                )}
+                {githubNotes.length > 0 && (
+                  <ul className="grid gap-1 text-xs text-amber-700 dark:text-amber-300" aria-label="GitHub budget">
+                    {githubNotes.map((note) => <li key={note}>{note}</li>)}
                   </ul>
                 )}
                 {notes.length > 0 && (

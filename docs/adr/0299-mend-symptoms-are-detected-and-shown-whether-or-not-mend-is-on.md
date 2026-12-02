@@ -8,7 +8,9 @@ description: The Dispatcher computes six deterministic symptoms from state it al
 - Amends: [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) — Needs you gains a Symptoms group for Dispatcher flow-health signs
 - Amended by: [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) — Mend's diagnosing sessions start from due symptoms
   - [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) — the five checked repairs
-  - [ADR 0324](0324-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md) — adds the `stopgap_due` device symptom
+  - [ADR 0326](0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md) — the base CI check is optional polling the GitHub gate may hold
+  - [ADR 0327](0327-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md) — `pr_ci_failed` and `base_flake`, read from Task pull requests
+  - [ADR 0329](0329-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md) — adds the `stopgap_due` device symptom
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md), [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md), [ADR 0288](0288-landing-is-shown-on-done-tasks-and-needs-you-lists-what-waits-to-land.md), [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md), [the Board](../tasks.md)
 
 ## Context

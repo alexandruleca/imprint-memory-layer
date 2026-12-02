@@ -11,7 +11,7 @@ from contextlib import nullcontext
 
 from .. import landing, tasks
 from ..device import current
-from . import base_ci, clients, folders, git, guards, loop, setup, store, symptoms, worktrees
+from . import base_ci, clients, folders, git, github, guards, loop, setup, store, symptoms, worktrees
 
 
 def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False,
@@ -21,7 +21,7 @@ def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_b
     Dispatcher look at once. Returns the roles now on.
 
     With an until_* condition, each role this call switches is a stopgap
-    (ADR 0324): this device records its earlier state to restore. Without
+    (ADR 0329): this device records its earlier state to restore. Without
     one, a role the person switches by hand ends its stopgap."""
     from . import stopgaps
     previous = store.roles(workspace)
@@ -231,8 +231,10 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299).
         # The strip shows the last CI answer and checks again in the background; the CLI asks.
         'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON),
-        # Role switches marked temporary on this device, shown beside each role (ADR 0324).
+        # Role switches marked temporary on this device, shown beside each role (ADR 0329).
         'stopgaps': _role_stopgaps(workspace),
+        # This device's gh calls in the last hour, the budget left and what the gate holds (ADR 0326).
+        'github': github.summary(),
     }
     if projects:
         found['projects'] = folders.open_projects(workspace)
