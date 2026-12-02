@@ -16,6 +16,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import uuid
 from contextlib import closing
@@ -411,7 +412,13 @@ def apply_synced_answer(entry: dict) -> bool:
     if asked is None:
         return False
     answer = asked['answer']
-    return apply_answer(asked, answer.get('text') or '', answer.get('option')) is not None
+    try:
+        return apply_answer(asked, answer.get('text') or '', answer.get('option')) is not None
+    except (ValueError, KeyError, PermissionError, OSError) as error:
+        # The stopgap stays active, so the next pass tries again; the symptom list must not fail.
+        print(f"[imprint] could not apply the answer to {entry['question_task']} "
+              f"(stopgap for {label(entry)}): {error}", file=sys.stderr, flush=True)
+        return False
 
 
 def label(entry: dict) -> str:

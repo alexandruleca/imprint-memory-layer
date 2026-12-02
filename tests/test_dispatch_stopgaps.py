@@ -272,6 +272,20 @@ class PersonOnlyCase(StopgapBase):
         self.assertEqual(config_schema.resolve('dispatch.unlanded_limit')[0], entry['previous'])
         self.assertIsNotNone(stopgaps.get(entry['id'])['resolved_at'])
 
+    def test_a_synced_answer_that_cannot_apply_leaves_the_stopgap_for_the_next_pass(self):
+        config_schema.set_value('dispatch.unlanded_limit', '0', until_date='2026-01-01')
+        entry = stopgaps.active('default')[0]
+        asked = stopgaps.ask_restore(entry)
+        with patch.object(stopgaps, 'apply_answer', return_value=None):
+            tasks.answer(asked['id'], option=1)
+        with patch.object(stopgaps, '_restore', side_effect=ValueError('bad value')), \
+                redirect_stderr(io.StringIO()) as said:
+            found = [row for row in symptoms.compute('default', ci=symptoms.CACHED)
+                     if row['kind'] == symptoms.STOPGAP_DUE]
+        self.assertEqual(len(found), 1)
+        self.assertIn('bad value', said.getvalue())
+        self.assertIsNone(stopgaps.get(entry['id'])['resolved_at'])
+
     def test_setting_by_hand_ends_the_stopgap(self):
         config_schema.set_value('dispatch.unlanded_limit', '0', until_date='2026-01-01')
         config_schema.set_value('dispatch.unlanded_limit', '3')

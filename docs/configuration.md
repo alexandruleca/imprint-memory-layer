@@ -51,7 +51,16 @@ imprint config reset model.device
 
 # Wipe all overrides
 imprint config reset --all
+
+# A temporary workaround: restore the earlier value once the installed release carries these Tasks
+imprint config set dispatch.unlanded_limit 0 --until-tasks T-99bj7,T-28cja
 ```
+
+**Stopgaps.** `--until-tasks T-…,T-…`, `--until-commits <sha>,…` or `--until-date YYYY-MM-DD` on `imprint config set` marks the change temporary, and so does a row's "temporary stopgap" box in Settings, which then shows the condition beside the setting.
+This device records the earlier value. When the installed release carries the named commits (each Task's landed commit), or the date has passed, the `stopgap_due` symptom appears and Mend asks whether to restore it or keep it; only your answer changes the setting.
+Setting or resetting the value yourself ends the stopgap.
+Dispatched sessions cannot set or reset settings.
+See [ADR 0321](adr/0321-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md).
 
 `imprint config` groups settings visually by prefix (`model.*`, `huggingface.*`, `qdrant.*`, `chunker.*`, `tagger.*`, `tagger.local.*`, `ingest.*`, `chat.*`, `summarizer.*`, `recall.*`). Non-default values are highlighted by source (`config.json` cyan, `env` yellow).
 
