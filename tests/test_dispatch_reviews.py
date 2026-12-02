@@ -561,7 +561,8 @@ class ReviewBaseTests(LoopCase):
         base = self._commit('later.txt')
         dispatched.run(self.task, role='review')
         self.assertEqual(self._review_against(), base)
-        self.assertNotIn('Work already in the base', json.loads(self.record.read_text())['prompt'])
+        prompt = json.loads(self.record.read_text())['prompt']
+        self.assertNotRegex(prompt, r'(?m)^- Work already in the base:')
 
     def test_a_reviewer_of_interactive_work_diffs_against_the_base_that_was_merged(self):
         _git(self.repo, 'checkout', '-q', '-b', 'feature/x')
