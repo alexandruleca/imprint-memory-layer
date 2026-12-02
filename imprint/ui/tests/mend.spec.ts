@@ -54,12 +54,13 @@ const digestRow = () => ({
   },
 });
 
-/** /api/tasks over a small Board, the Mend log and Needs you; returns what was asked of it. */
-async function mockMend(page: Page, { refuse = '' } = {}) {
+/** /api/tasks over a small Board, the Mend log and Needs you; returns what was asked of it.
+ * With `older`, the log's later pages answer only once it resolves. */
+async function mockMend(page: Page, { refuse = '', older }: { refuse?: string; older?: Promise<void> } = {}) {
   const asked: { method: string; path: string; query: URLSearchParams }[] = [];
   const entries = log();
   let needs = [digestRow()];
-  await page.route(/\/api\/tasks(\/.*)?(\?.*)?$/, route => {
+  await page.route(/\/api\/tasks(\/.*)?(\?.*)?$/, async route => {
     const request = route.request();
     const url = new URL(request.url());
     asked.push({ method: request.method(), path: url.pathname, query: url.searchParams });
@@ -74,6 +75,7 @@ async function mockMend(page: Page, { refuse = '' } = {}) {
     if (parts[0] === 'mend-log') {
       const offset = Number(url.searchParams.get('offset') ?? 0);
       const limit = Number(url.searchParams.get('limit') ?? 20);
+      if (offset > 0 && older) await older;
       const next = offset + limit < entries.length ? offset + limit : null;
       return route.fulfill({ json: { workspace: 'default', device: 'northrend', total: entries.length, offset,
         entries: entries.slice(offset, offset + limit), next } });
@@ -140,7 +142,8 @@ for (const width of [1280, 390]) {
   test(`at ${width}px: the Mend tab shows this device's log newest first, a page at a time`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'advanced', tutorials: false });
-    const asked = await mockMend(page);
+    let release!: () => void;
+    const asked = await mockMend(page, { older: new Promise<void>(done => { release = done; }) });
     await page.goto('/agents/#mend');
     await expect(page.getByRole('tab', { name: 'Mend' })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText('on northrend · 25 entries')).toBeVisible();
@@ -151,8 +154,12 @@ for (const width of [1280, 390]) {
     await expect(items.nth(1)).toContainText('Asked by you');
     await expect(items.nth(1)).toContainText('Filed');
     await expect(items.nth(1)).toContainText('Blocker links outlive squash merges · Backlog');
-    await expect(page.getByText('Showing 20 of 25')).toBeVisible();
-    await page.getByRole('button', { name: 'Load older entries' }).click();
+    // The next page loads as the end of the list scrolls into view, or with the button.
+    const more = page.getByText('Showing 20 of 25');
+    await expect(more).toBeVisible();
+    await expect(page.getByRole('button', { name: /Load older entries|Loading/ })).toBeVisible();
+    await more.scrollIntoViewIfNeeded();
+    release();
     await expect(items).toHaveCount(25);
     await expect(page.getByText('That is every entry on this device.')).toBeVisible();
     expect(asked.filter(a => a.path === '/api/tasks/mend-log').map(a => a.query.get('offset'))).toContain('20');
