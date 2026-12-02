@@ -31,7 +31,6 @@ DIGEST_DAYS = 7
 DIGEST_LINES = 8
 DIGEST_KIND = 'digest'
 DIGEST_PREFIX = 'mend-digest:'
-LOG_URL = '/agents/#mend'
 PERFORMED, REFUSED = 'performed', 'refused'  # a repair's outcomes (Mend 4)
 MENDED = 'mended'
 REASON_CHARS = 240
@@ -234,7 +233,6 @@ def digests(workspace: str, *, now: float | None = None) -> list[dict]:
             'workspace': workspace, 'project': None,
             'digest': {'day': day.isoformat(), 'counts': counts, 'entries': lines,
                        'more': max(0, len(entries) - DIGEST_LINES), 'filed': made},
-            'links': [{'label': 'Mend log', 'url': LOG_URL}],
         })
     return found
 

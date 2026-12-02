@@ -278,7 +278,7 @@ class DigestTests(BoardCase):
         self.assertEqual([e['outcome'] for e in digest['entries']], ['refused', 'performed', 'failed', 'mended'])
         self.assertEqual(digest['filed'], [{'id': filed, 'title': 'Blocker links outlive squash merges',
                                             'status': 'backlog'}])
-        self.assertEqual(row['links'], [{'label': 'Mend log', 'url': '/agents/#mend'}])
+        self.assertNotIn('links', row)  # the list opens the Mend log in place, not in a new tab
 
     def test_a_digest_a_day_newest_first_and_a_quiet_day_has_none(self):
         _log(_noon(1), task=self.task)

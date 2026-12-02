@@ -1543,7 +1543,7 @@ export type TaskQuestion = {
   assumed: string | null; assumed_at: number | null; until: number | null;
 };
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
@@ -1555,6 +1555,13 @@ export type NeedsYouRow = {
   links?: { label: string; url: string }[];
   /** A Waiting-to-land row older than a day, counted on the orb and tray (ADR 0288). */
   escalated?: boolean;
+  /** A day's Mend digest (ADR 0312): its first entries, how many more, and the Tasks Mend filed. */
+  digest?: MendDigest;
+};
+export type MendDigest = {
+  day: string;
+  counts: { mendings: number; diagnosed: number; undiagnosed: number; performed: number; refused: number };
+  entries: MendLogEntry[]; more: number; filed: MendFiled[];
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
 /** How long the Needs-you list may take before the dashboard says so and offers a retry. */
@@ -1701,6 +1708,30 @@ export function setDispatch(change: {
 }
 export function stopDispatched(id: string) {
   return fetchAPI<{ run: DispatchRun }>(`/api/tasks/dispatch/${encodeURIComponent(id)}/stop`, { method: "POST" });
+}
+/** "Mend this Task" (ADR 0312): a mending of the Task on this device now, with or without a symptom.
+ * The API refuses it with the reason when a limit or another device holds it back. */
+export function mendTask(id: string) {
+  return fetchAPI<{ run: { id: string; task: string; client: string; role: string; started_at: number } }>(
+    `/api/tasks/${encodeURIComponent(id)}/mend`, { method: "POST", body: "{}" });
+}
+/** A Task a mending filed, as the Board knows it now. */
+export type MendFiled = { id: string; title: string | null; status: TaskStatus | null };
+/** One entry of this device's Mend log (ADRs 0311, 0312): a mending's diagnosis, or a repair
+ * Imprint performed or refused (outcome `performed` or `refused`). */
+export type MendLogEntry = {
+  id: string; at: number; kind: string; task: string | null; title: string | null; project: string | null;
+  diagnosis: string; outcome: string | null; detail: string | null; run: string | null; live_holder: boolean;
+  filed: MendFiled[];
+};
+export type MendLogPage = {
+  workspace: string; device: string; total: number; offset: number; entries: MendLogEntry[];
+  /** The offset of the next page, or null at the end. */
+  next: number | null;
+};
+/** This device's Mend log for the workspace on show, newest first, one page at a time. */
+export function getMendLog(offset = 0, limit = 20) {
+  return fetchAPI<MendLogPage>(`/api/tasks/mend-log?offset=${offset}&limit=${limit}`);
 }
 /** Comments agents addressed to the user, unread, and the Tasks waiting in Review. */
 export function getTaskInbox() {
