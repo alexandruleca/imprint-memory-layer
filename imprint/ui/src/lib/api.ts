@@ -51,30 +51,34 @@ export function decideProjectAssociation(body: { workspace: string; source: stri
   return fetchAPI<AssociationReview>("/api/projects/associations", { method: "POST", body: JSON.stringify(body) });
 }
 
-/** Per-launch secret for routes that act for the person (ADR 0320).
- * Taken once from the URL fragment the desktop app / ``imprint ui open`` set;
- * never fetched over HTTP. ``null`` when the page was opened without one. */
-let dashboardSecret: string | null | undefined;
-
 const DASHBOARD_FRAGMENT = "dashboard";
 
+/** Removes the `dashboard=` part from the address's fragment and returns its
+ * value. Every other part, such as a tab (`#board`), stays exactly as written:
+ * rebuilding the fragment with URLSearchParams would turn `board` into `board=`,
+ * which names no tab. */
 function takeSecretFromLocation(): string | null {
   if (typeof window === "undefined") return null;
-  const raw = window.location.hash.replace(/^#/, "");
-  if (!raw) return null;
-  const params = new URLSearchParams(raw);
-  const value = params.get(DASHBOARD_FRAGMENT);
-  if (!value) return null;
-  params.delete(DASHBOARD_FRAGMENT);
-  const next = params.toString();
-  const url = `${window.location.pathname}${window.location.search}${next ? `#${next}` : ""}`;
-  window.history.replaceState(null, "", url);
-  return value;
+  const parts = window.location.hash.replace(/^#/, "").split("&");
+  const found = parts.find((part) => part.startsWith(`${DASHBOARD_FRAGMENT}=`));
+  if (found === undefined) return null;
+  const rest = parts.filter((part) => part !== found).join("&");
+  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${rest ? `#${rest}` : ""}`);
+  return new URLSearchParams(found).get(DASHBOARD_FRAGMENT) || null;
 }
 
+/** Per-launch secret for routes that act for the person (ADR 0320), from the
+ * URL fragment the desktop app / ``imprint ui open`` set; never fetched over
+ * HTTP. ``null`` when the page was opened without one. */
+let dashboardSecret: string | null | undefined;
+
 function ensureDashboardSecret() {
-  if (dashboardSecret !== undefined) return;
-  dashboardSecret = takeSecretFromLocation();
+  if (dashboardSecret !== undefined || typeof window === "undefined") return;
+  // The layout's head script has usually moved it out of the address already.
+  const early = window as Window & { __imprintDashboard?: string };
+  const moved = early.__imprintDashboard;
+  delete early.__imprintDashboard;
+  dashboardSecret = moved !== undefined ? moved || null : takeSecretFromLocation();
 }
 
 async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {

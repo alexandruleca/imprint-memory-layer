@@ -120,7 +120,12 @@ const board = () => [
 test('the Board tab opens from its address and lays Tasks out by status', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
+  // The fixture adds the dashboard secret to the fragment (ADR 0320): the page
+  // takes it out of the address, keeps #board, and sends it with its API calls.
+  const call = page.waitForRequest(request => new URL(request.url()).pathname.startsWith('/api/'));
   await page.goto('/agents/#board');
+  expect((await call).headers()['x-imprint-dashboard']).toBe('test-dashboard-secret');
+  await expect(page).toHaveURL(/\/agents\/#board$/);
   await expect(page.getByRole('tab', { name: 'Board' })).toHaveAttribute('aria-selected', 'true');
   for (const [status, count] of [['Backlog', 1], ['Ready', 1], ['In progress', 2], ['Review', 0]] as const) {
     await expect(page.getByRole('region', { name: `${status}, ${count} tasks` })).toBeVisible();
