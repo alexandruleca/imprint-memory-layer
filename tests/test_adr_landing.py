@@ -1,6 +1,8 @@
 """The merge path owns ADR landing (ADR 0305): a branch's new records are
 numbered after the base's as it lands, and the index merges by record."""
 
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -55,7 +57,7 @@ def row(number: int, slug: str, title: str, status: str = 'Accepted') -> str:
 class LandingCase(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        self.addCleanup(subprocess.run, ['rm', '-rf', str(self.root)])
+        self.addCleanup(shutil.rmtree, self.root, True)
         self.git('init', '-q', '-b', 'dev')
         self.git('config', 'user.name', 'Alex Example')
         self.git('config', 'user.email', 'alex@example.test')
@@ -68,7 +70,7 @@ class LandingCase(unittest.TestCase):
         self.start = self.head()
 
     def git(self, *args) -> str:
-        return subprocess.run(['git', '-C', str(self.root), *args], capture_output=True, text=True,
+        return subprocess.run(['git', '-C', str(self.root), *args], capture_output=True, encoding='utf-8',
                               check=True).stdout.strip()
 
     def head(self) -> str:
@@ -77,7 +79,7 @@ class LandingCase(unittest.TestCase):
     def write(self, path: str, text: str):
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text)
+        target.write_text(text, encoding='utf-8', newline='\n')  # the em dash in every title, and git's line ends
 
     def commit(self, message: str):
         self.git('add', '-A')
@@ -174,7 +176,7 @@ class LandTests(LandingCase):
         two = self.branch('task/two', 4, 'two', 'Two', mention=False)
         dev = adr_landing.land(str(self.root), self.start, one, 'Merge task/one').commit
         worktree = Path(tempfile.mkdtemp()) / 'land'
-        self.addCleanup(subprocess.run, ['rm', '-rf', str(worktree.parent)])
+        self.addCleanup(shutil.rmtree, worktree.parent, True)
         self.git('worktree', 'add', '-q', '--detach', str(worktree), dev)
         self.addCleanup(self.git, 'worktree', 'prune')
         landed = adr_landing.land(str(worktree), dev, two, 'Merge task/two')
@@ -228,7 +230,8 @@ class ByHandTests(LandingCase):
     SCRIPT = Path(__file__).resolve().parent.parent / 'scripts' / 'land-adrs.py'
 
     def script(self, *args) -> subprocess.CompletedProcess:
-        return subprocess.run([sys.executable, str(self.SCRIPT), *args], cwd=self.root, capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(self.SCRIPT), *args], cwd=self.root, capture_output=True,
+                              encoding='utf-8', env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
 
     def test_the_script_merges_a_second_branch_as_land_does(self):
         one = self.branch('task/one', 3, 'one', 'One')
@@ -243,12 +246,14 @@ class ByHandTests(LandingCase):
         self.assertEqual(self.git('status', '--porcelain'), '')
 
     def test_the_index_mode_rebuilds_the_log_and_names_what_the_index_misses(self):
-        self.write('docs/adr/0003-third.md', record(3, 'Third'))
+        self.write('docs/adr/0003-third.md', record(3, 'Thîrd'))
         done = self.script('--index')
         self.assertEqual(done.returncode, 1)
         self.assertIn('Current decisions misses ADR 0003', done.stdout)
-        self.assertIn('| [0003](0003-third.md) | 2026-12-01 | Accepted | Third |',
-                      (self.root / 'docs/adr/README.md').read_text())
+        raw = (self.root / 'docs/adr/README.md').read_bytes()
+        self.assertNotIn(b'\r\n', raw)  # --index forces LF even when Python's locale would write CRLF
+        self.assertIn('| [0003](0003-third.md) | 2026-12-01 | Accepted | Thîrd |',
+                      raw.decode('utf-8'))
 
 
 class RewriteTests(unittest.TestCase):

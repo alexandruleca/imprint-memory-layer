@@ -9,14 +9,15 @@ from __future__ import annotations
 
 from .. import landing, tasks
 from ..device import current
-from . import clients, folders, git, guards, loop, setup, store, symptoms, worktrees
+from . import base_ci, clients, folders, git, guards, loop, setup, store, symptoms, worktrees
 
 
-def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False) -> set[str]:
+def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False,
+              failure: dict | None = None) -> set[str]:
     """Switch exactly ``roles`` on for ``workspace`` on this device (ADR
     0237), tell paired devices through the Board, and have a running
     Dispatcher look at once. Returns the roles now on."""
-    now = store.set_roles(workspace, roles, legacy=legacy, review_branches=review_branches)
+    now = store.set_roles(workspace, roles, legacy=legacy, review_branches=review_branches, failure=failure)
     here = current()
     tasks.announce_dispatching(here['id'], here['name'], bool(now), workspace=workspace, roles=now,
                                review_branches=store.review_branches(workspace))
@@ -54,8 +55,7 @@ def set_role_clients(workspace: str, wanted: dict) -> dict[str, str]:
 
 def _landings(workspace: str) -> tuple[list[dict], list[dict]]:
     """The Tasks Land would take next (ADR 0239), as the strip lists them,
-    and those it leaves until their Blockers land (ADR 0282): a wait, not
-    a failure or a refusal."""
+    and those it leaves while blocked or waiting for their Blockers to land."""
     from . import deploy
     ready, held_back = deploy.lined_up(workspace)
     return ([{**state, 'client': 'imprint', 'role': 'land'} for state in ready],
@@ -104,7 +104,19 @@ def _status(workspace: str, *, projects: bool, refresh: bool) -> dict:
     places = folders.distributions(workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)
     listed = clients.listing(refresh=refresh, workspace=workspace, places=places)
     landings, waiting = _landings(workspace) if 'land' in roles else ([], [])
-    next_states = [*(loop.reviews(workspace) if 'review' in shown and store.review_branches(workspace) else []),
+    from . import mending
+    mendings = []
+    if 'mend' in roles:
+        for s in mending.due(workspace):
+            task_id = s.get('id') or (s.get('symptom') or {}).get('task') or ''
+            mendings.append({
+                'id': task_id,  # empty for a device symptom: the strip must not link a fake Task
+                'title': s.get('title') or (s.get('symptom') or {}).get('kind') or 'mend',
+                'project': s.get('project'), 'client': s['client'], 'role': 'mend',
+                'symptom_id': (s.get('symptom') or {}).get('id'),
+            })
+    next_states = [*mendings,
+                   *(loop.reviews(workspace) if 'review' in shown and store.review_branches(workspace) else []),
                    *(loop.candidates(workspace) if 'work' in shown else []),
                    *(loop.handbacks(workspace) if 'review' in roles and store.review_handbacks(workspace) else []),
                    *(loop.refinements(workspace) if 'refine' in shown else []),
@@ -163,8 +175,9 @@ def _status(workspace: str, *, projects: bool, refresh: bool) -> dict:
         # With no role on, what Work and Review would take: what switching on would start first.
         'next': next_tasks,
         'skipped': skipped,
-        # Reviewed Tasks Land leaves until their Blockers land (ADR 0282).
+        # Reviewed Tasks held by a block or by unlanded Blockers.
         'waiting': waiting,
+        'base_ci_notes': base_ci.status_notes(workspace),
         # Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289).
         'paused': (landing.paused(workspace) if 'work' in roles else []),
         'devices': [{**d, 'roles': _display_roles(d), 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)

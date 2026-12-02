@@ -1,0 +1,87 @@
+---
+title: Dispatcher pushing, Deploy and landing
+---
+
+When a session moves its Task to Review, Imprint itself (never the session) pushes the Task's branch to the remote the base branch tracks, without force, so another device can review or take it over; before reviewing or taking over, a device fetches that branch ([ADR 0238](../adr/0238-task-branches-travel-through-the-base-branchs-remote.md)).
+A project whose branch tracks no remote pushes nothing, and its work stays on the device that did it.
+
+The flow is **Work → Review → Land** ([ADR 0291](../adr/0291-work-review-land-are-the-dispatchers-flow.md)).
+With **Land** on, a device merges clean work a Dispatched review passed or that you moved to Done ([ADR 0295](../adr/0295-the-persons-done-means-land-it.md)) into its base and pushes it with Imprint's own Git commands: a fast-forward when that branch has not moved, else a merge commit with the repository's git identity, in a throwaway worktree, never forced, never touching your checkout, and never to the remote's default branch (usually `main`) unless `dispatch.deploy_branches` lists it.
+The Task stays Done with a "Deployed" note, and the remote Task branch is deleted.
+Where direct landing is unavailable, and the device has GitHub's `gh` signed in and the project's remote is on GitHub, it opens one **pull request** per reviewed Task into that branch, for you to merge on GitHub.
+A clean pull request uses the Task branch.
+A new pull request for prepared work uses `land/<task-id>-<slug>`.
+Land can advance an existing head when the result builds on it.
+Its title starts with the Task id.
+Its body names the Task, quotes the review that passed it, and lists its commits and, from a stacked branch, what it leaves out.
+It shows under Needs you's **Waiting to land** as waiting for your merge, with its link.
+An open one takes new commits when the Task changes, and Land can merge it once approved where this device may do so.
+Merging it on GitHub lands the Task, with a "Deployed" note naming the pull request and its merge commit.
+Closing it unmerged brings the Task back to you, and your next change to the Task opens a new one.
+Without `gh`, or on another host, you get one comment with a link instead ([ADR 0290](../adr/0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md)).
+A deploy that fails for another reason (the remote unreachable, the base gone from it) tells you once, with git's reason, as **Ready to merge** on Needs you; that device tries it again only when the Task's branch or its base moves, here or on the remote, or when you act on the Task (a comment, a move, Ready for pickup), never because time passed, and a failed deploy never counts toward switching the Dispatcher off, which counts only sessions.
+A Task made from another Task's branch is never deployed into that branch ([ADR 0274](../adr/0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md)).
+
+Land also takes approved GitHub pull requests with no failing checks, matching the approved head and the Task's base.
+A device that previously enabled only Shepherd lands through approved pull requests into non-default branches, even if the default is listed in `dispatch.deploy_branches`.
+The CLI accepts the old `deploy` and `shepherd` names with a migration note for one release.
+Each pass resolves a project's folder and remote once; an open pull request is re-checked about every five minutes, and a merged, closed or missing one is not asked again until the Task changes; a lasting refusal (a Task's branch as base, no upstream remote, or a default branch not allowed) is not retried until the Task changes or you list the base for Land ([ADR 0280](../adr/0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md)).
+
+## Blockers
+
+Land holds a Task with a Blocked mark or an open Question, including an approved pull request.
+The CLI and the Board's Dispatcher strip show a reviewed Done Task under Waiting to land with `blocked: <reason>`.
+The hold adds no run, comment, or failure and clears when the block does ([ADR 0318](../adr/0318-a-tasks-own-block-holds-landing.md)).
+Land respects a Task's Blockers: a reviewed Task is merged only once each Blocker is Done and, for a Blocker in the same project whose checkpoint names a commit, that commit is in the branch the merge goes into, the same rule Work follows.
+Until then the Task waits with no run, comment or failure, and `imprint tasks dispatch status` and the Board's strip say it "waits for T-… to land"; the first pass that finds its Blockers there merges it.
+A Blocker this device deploys or fetches counts on the next pass, one merged elsewhere within five minutes, so linking one Task behind another sets the order they land in ([ADR 0282](../adr/0282-deploy-waits-for-a-tasks-blockers-to-land.md)).
+
+A Blocker must reach Done.
+If a Blocker in the same project has a commit in its latest checkpoint, that work must also have **landed** in the Task's base: the commit is an ancestor, or a recorded landing commit is (the commit Land's "Deployed" note names, such as the merge of a stacked Task's `land/` pull request,
+[ADR 0292](../adr/0292-land-prepares-stacked-and-conflicting-work-in-a-dispatched-session.md)), or the Task's own changes since its branch was made are there ([ADR 0286](../adr/0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md), [ADR 0306](../adr/0306-landing-judges-a-tasks-own-changes-and-only-a-fresh-copy-says-what-waits.md)): bringing them in with `git merge-tree --write-tree` changes nothing in the base, or,
+with a commit (or merged pull request) naming the Task in the base and no newer one reverting it, nothing with `-Xours` there or at that commit; or every one of its commits has its subject in the base, as a rebase leaves them.
+Squash merges, cherry-picks, rebases, differently named PR heads, stacked branches and a file renamed as it landed count.
+When the Task's recorded base is another Task's branch, landing in the project's main base counts too.
+A Blocker from another project counts once it is Done.
+The Dispatcher refreshes the upstream for this check before it starts a session.
+The Board's **Needs you** and interactive task selection use the base refs this device has locally.
+**Needs you** names the Blocker whose work is still missing from that base.
+A Done Blocker without a checkpoint commit satisfies the dependency.
+Deploy's "already in" note uses the same `landed` check, including for a Task whose recorded base is a Task branch when the work is already on the project's main base.
+
+## Base CI before landing
+
+Land checks `.github/workflows/ci.yml` on supported GitHub destinations before a direct or approved-PR push changes the base.
+It uses the device's `gh` to ask for a push run on that branch at the exact fetched SHA.
+It follows external updates and checks the actual commit it pushed, including a merge commit.
+Git rejects the update if the base changed in the meantime, and Land tries again against the new head.
+
+An unknown verdict waits for `dispatch.ci_wait_minutes` (60 by default), including after a restart.
+Land reports a timeout once for that head and may then proceed.
+A definite failure holds the base until its current commit passes CI, including on a rerun.
+Needs you shows one entry per failure episode with the SHA, run link and Land updates since the last known green result.
+These checks do not consume session slots or hold unrelated bases.
+Non-GitHub remotes, missing `gh` and repositories without that workflow keep their usual landing behavior, with an explanation in Dispatcher status.
+A temporary GitHub error or missing run does not change repository support or clear a hold.
+[ADR 0308](../adr/0308-land-waits-for-the-remote-bases-ci.md) records the policy.
+
+## Landing sessions
+
+When Land can merge or open a pull request for a reviewed Task and finds conflicts or a stack of another Task's unlanded work, it starts a Dispatched landing session ([ADR 0292](../adr/0292-land-prepares-stacked-and-conflicting-work-in-a-dispatched-session.md)).
+The Task stays Done and retains its reviewed checkpoint.
+Imprint starts the session's Git operation on a fresh branch from the current upstream base.
+It merges the reviewed commit for ordinary conflicts, or cherry-picks only commits naming the Task with `-x` for a stack.
+A stack without identifiable commits waits for you to identify the work.
+The session records conflict resolutions and project checks in checkpoints.
+When it needs a product decision, it asks a [Question](../tasks.md#questions) and Land waits for the answer or an assumed recommendation.
+The Task stays available past its usual archive date until Land records its deployment.
+
+In a project that keeps architecture decision records in `docs/adr/` with their index in `docs/adr/README.md`, as this one does, Land first numbers a Task's new records after the base's highest and merges the index record by record, rebuilding its decision log.
+A number another Task took meanwhile, or a conflict in the index alone, therefore needs no landing session.
+To merge such a branch yourself, run `python scripts/land-adrs.py <branch>` on the base instead of `git merge` ([ADR 0305](../adr/0305-the-merge-path-numbers-a-branchs-adrs-and-merges-their-index.md)).
+
+Landing sessions count toward the same concurrency, daily and failure limits as Work.
+Land validates the finished Git history and takes the prepared result on the device that produced it.
+It applies the existing merge permissions or opens the Task's pull request with the resolution notes and check results.
+If the base advances before publication, Land evaluates the new base on its next pass.
+If repeated session failures hand the Task to you, unassign yourself to let Land try again.

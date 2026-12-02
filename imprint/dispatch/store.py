@@ -7,6 +7,7 @@ Each run's output goes to ``data/dispatch/<run id>.log``.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from contextlib import closing, contextmanager
@@ -18,7 +19,8 @@ from ..sqlite_wal import enable_wal
 _TIMEOUT = 5  # seconds a connection waits for another's write lock
 
 # What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0291).
-ROLES = ('refine', 'work', 'review', 'land')
+# Mend diagnoses flow-health symptoms on a throwaway copy (ADR 0299 / Mend 2).
+ROLES = ('refine', 'work', 'review', 'land', 'mend')
 LAND_ROLES = ('deploy', 'land')  # Git-only operations, including the old role's records
 LANDING_ROLE = 'landing'  # a session started by Land
 LEGACY_ROLES = {'deploy', 'shepherd'}
@@ -166,6 +168,8 @@ def _prepare(conn: sqlite3.Connection) -> None:
         with _write_locked(conn):  # a table made by this Task's first version (ADR 0299)
             if 'check' not in {row[1] for row in conn.execute('PRAGMA table_info(pass_overs)')}:
                 conn.execute("ALTER TABLE pass_overs ADD COLUMN \"check\" TEXT NOT NULL DEFAULT 'start'")
+    conn.execute('CREATE TABLE IF NOT EXISTS base_ci (repo TEXT NOT NULL, base TEXT NOT NULL,'
+                 ' workspace TEXT NOT NULL, state TEXT NOT NULL, PRIMARY KEY (repo, base))')
 
 
 def _take_legacy(conn: sqlite3.Connection) -> None:
@@ -190,6 +194,25 @@ def _take_legacy(conn: sqlite3.Connection) -> None:
                 conn.execute('INSERT INTO land_policy VALUES (?, ?, ?, ?)',
                              (workspace, not row['deploy'], row['shepherd'],
                               row['shepherd'] and not (review and review['enabled'])))
+
+
+def base_ci(repo: str, base: str) -> dict | None:
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT state FROM base_ci WHERE repo = ? AND base = ?', (repo, base)).fetchone()
+    return json.loads(row['state']) if row else None
+
+
+def base_ci_rows(workspace: str) -> list[dict]:
+    with closing(_connect()) as conn:
+        rows = conn.execute('SELECT state FROM base_ci WHERE workspace = ?', (workspace,)).fetchall()
+    return [json.loads(row['state']) for row in rows]
+
+
+def save_base_ci(state: dict) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT INTO base_ci VALUES (?, ?, ?, ?) ON CONFLICT(repo, base) DO UPDATE'
+                     ' SET workspace = excluded.workspace, state = excluded.state',
+                     (state['repo'], state['base'], state['workspace'], json.dumps(state)))
 
 
 def rotation_last(workspace: str, place: str) -> str | None:
@@ -223,15 +246,19 @@ def clones(workspace: str | None = None) -> list[dict]:
     return [dict(row) for row in rows]
 
 
+def _roles(conn: sqlite3.Connection, workspace: str) -> set[str]:
+    enabled = {row['role'] for row in conn.execute(
+        'SELECT role FROM roles WHERE workspace = ? AND enabled = 1', (workspace,)) if row['role'] in ROLES}
+    policy = _land_policy(conn, workspace)
+    if policy and policy['handback_only']:
+        enabled.add('review')
+    return enabled
+
+
 def roles(workspace: str) -> set[str]:
-    """The roles the person switched on for ``workspace`` on this device; none by default (ADR 0237)."""
+    """The roles the person switched on for ``workspace`` on this device."""
     with closing(_connect()) as conn:
-        enabled = {row['role'] for row in conn.execute('SELECT role FROM roles WHERE workspace = ? AND enabled = 1',
-                                                      (workspace,)) if row['role'] in ROLES}
-        policy = _land_policy(conn, workspace)
-        if policy and policy['handback_only']:
-            enabled.add('review')
-        return enabled
+        return _roles(conn, workspace)
 
 
 def _land_policy(conn, workspace: str) -> sqlite3.Row | None:
@@ -256,7 +283,8 @@ def review_branches(workspace: str) -> bool:
         return not policy or not policy['handback_only']
 
 
-def set_roles(workspace: str, wanted, *, legacy: set[str] | None = None, review_branches: bool = False) -> set[str]:
+def set_roles(workspace: str, wanted, *, legacy: set[str] | None = None, review_branches: bool = False,
+              failure: dict | None = None) -> set[str]:
     """Switch on exactly ``wanted`` for ``workspace`` on this device, and the
     rest off; returns them."""
     wanted = set(wanted)
@@ -264,7 +292,13 @@ def set_roles(workspace: str, wanted, *, legacy: set[str] | None = None, review_
     if unknown:
         raise ValueError(f"unknown Dispatcher role {', '.join(sorted(unknown))}: the roles are {', '.join(ROLES)}")
     now = time.time()
-    with closing(_connect()) as conn, conn:
+    with closing(_connect()) as conn, _write_locked(conn):
+        if failure is not None:
+            current = _roles(conn, workspace)
+            if not current - {'mend'}:
+                return current
+            # Preserve the setting under the same lock as the switch-off write.
+            wanted = current & {'mend'}
         if legacy:
             shepherd = 'shepherd' in legacy
             conn.execute('INSERT OR REPLACE INTO land_policy VALUES (?, ?, ?, ?)',
@@ -279,7 +313,11 @@ def set_roles(workspace: str, wanted, *, legacy: set[str] | None = None, review_
                          'ON CONFLICT (workspace, role) DO UPDATE SET enabled = excluded.enabled, '
                          'changed_at = CASE WHEN enabled = excluded.enabled THEN changed_at ELSE excluded.changed_at END',
                          (workspace, role, int(role in wanted), now))
-        if wanted:  # switched on again: a switch-off the failure limit made is over (ADR 0299)
+        if failure is not None:
+            conn.execute('INSERT OR REPLACE INTO switch_offs (workspace, at, failure_limit, failures, task)'
+                         ' VALUES (?, ?, ?, ?, ?)',
+                         (workspace, now, failure['limit'], failure['count'], failure['task']))
+        elif wanted - {'mend'}:  # Restarting the flow clears the switch-off (ADR 0299).
             conn.execute('DELETE FROM switch_offs WHERE workspace = ?', (workspace,))
         # Kept for a release that reads only these, should the device go back to one (ADR 0237).
         for table, on in (('switches', any(role in wanted for role in SWITCH_ROLES)),
@@ -513,15 +551,8 @@ def list_pass_overs(workspace: str | None = None) -> list[dict]:
     return [dict(row) for row in rows]
 
 
-def record_switch_off(workspace: str, *, failure_limit: int, failures: int, task: str | None) -> None:
-    """Record that the failure limit switched ``workspace``'s Dispatcher off on this device (ADR 0299)."""
-    with closing(_connect()) as conn, conn:
-        conn.execute('INSERT OR REPLACE INTO switch_offs (workspace, at, failure_limit, failures, task)'
-                     ' VALUES (?, ?, ?, ?, ?)', (workspace, time.time(), failure_limit, failures, task))
-
-
 def switch_off(workspace: str) -> dict | None:
-    """The failure-limit switch-off still in effect for ``workspace``: none once a role is on again."""
+    """The failure-limit switch-off for ``workspace``, until a flow role is on again."""
     with closing(_connect()) as conn:
         row = conn.execute('SELECT * FROM switch_offs WHERE workspace = ?', (workspace,)).fetchone()
     return dict(row) if row else None

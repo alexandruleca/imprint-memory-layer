@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import {
-  ArrowLeft, Ban, Circle, Forward, GitBranch, Link2, Pencil, Plus, RotateCcw, Send, SquareTerminal, Trash2, Unlock, UserMinus, X,
+  ArrowLeft, Ban, Circle, Forward, GitBranch, Link2, Pencil, Plus, RotateCcw, Send, SquareTerminal, Trash2, Unlock, UserMinus, Wrench, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Markdown } from "@/components/markdown";
@@ -29,6 +29,7 @@ import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 import { StatusDot } from "../status";
 import { canWorkInCursor, workOnInCursor } from "../hosted";
+import { canMend, mendThisTask } from "../mend";
 import { FEATURE_HINTS, PRIORITY_LABELS, STATUS_HINTS, STATUS_LABELS, STATUS_MARKS, ago, who } from "./format";
 import { CopyId, TaskRefs, copyTask, remarkTaskLinks, taskLinkRenderer } from "./links";
 import { lines } from "./new-task-dialog";
@@ -153,12 +154,20 @@ export function TaskDrawer({ taskId, options, known, now, simple, backTo, onOpen
         <SheetDescription className="text-xs">
           {task.project}{feature ? <> · a Feature of {task.tasks.length ? `${task.tasks.length} ${task.tasks.length === 1 ? "task" : "tasks"}` : "no tasks yet"}</> : null}
         </SheetDescription>
-        {/* A Cursor session Imprint hosts, on this Task (ADR 0297): the drawer closes for its start form and panel. */}
-        {canWorkInCursor(task) && (
-          <div>
-            <Button variant="outline" size="xs" onClick={() => { onClose(); workOnInCursor(task); }}>
-              <SquareTerminal aria-hidden /> Work on this in Cursor
-            </Button>
+        {/* A Cursor session Imprint hosts, on this Task (ADR 0297): the drawer closes for its start form and panel.
+            Mend this task asks for a mending on this device (ADR 0314): its diagnosis comes back as a comment here. */}
+        {(canWorkInCursor(task) || canMend(task)) && (
+          <div className="flex flex-wrap gap-2">
+            {canWorkInCursor(task) && (
+              <Button variant="outline" size="xs" onClick={() => { onClose(); workOnInCursor(task); }}>
+                <SquareTerminal aria-hidden /> Work on this in Cursor
+              </Button>
+            )}
+            {canMend(task) && (
+              <Button variant="outline" size="xs" onClick={() => { void mendThisTask(task.id).then((started) => { if (started) void details.refresh(); }); }}>
+                <Wrench aria-hidden /> Mend this task
+              </Button>
+            )}
           </div>
         )}
       </SheetHeader>

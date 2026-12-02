@@ -158,7 +158,10 @@ test.describe('Sources', () => {
     await expect(page.getByRole('searchbox', { name: 'Search' })).toBeFocused();
     await page.keyboard.press('Escape');
     await page.locator('body').press('?');
-    await expect(page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toContainText('Move to another project');
+    const shortcuts = page.getByRole('dialog', { name: 'Keyboard shortcuts' });
+    await expect(shortcuts).toContainText('Move to another project');
+    const singleKey = shortcuts.getByRole('switch', { name: 'Single-key shortcuts', exact: true });
+    await expect(singleKey).toHaveAccessibleName('Single-key shortcuts');
   });
 });
 
