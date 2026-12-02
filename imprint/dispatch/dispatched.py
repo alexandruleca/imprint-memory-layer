@@ -212,6 +212,14 @@ def pull_request_lines(symptom: dict | None) -> list[str]:
                 'on the base, and file one Task for it in Backlog (task_edit create) with the evidence, putting '
                 f"the line `{pr_ci.MARKER} {symptom['id']}` in its description. Once that Task lands, Imprint "
                 're-runs each waiting run once; do not ask for rerun_ci on them yourself.']
+    if kind == pr_ci.BASE_MOVED_BROKE:
+        named = ', '.join(symptom.get('others') or []) or 'the commits named in the facts'
+        return [f"- The work it met: {_line(named)}",
+                f"- This pull request passed its checks before it took in {symptom.get('base') or 'its base'}'s newer "
+                f"work and fails after, though git merged it cleanly: look for a conflict in meaning, not text, "
+                f"between this Task's change and {named} (a budget both kept alone, a renamed API, a test that "
+                'counts things). Then file a Task for it, or comment numbered instructions for this Task\'s next '
+                f'worker (comment_instructions), and name {named} in your diagnosis comment.']
     if kind == pr_ci.PR_CI_FAILED:
         return ['- The facts name the pull request, its head, the failed checks and runs, and the tests or steps '
                 "that failed as Imprint read them from the run's log. Tell a failure of the Task's own change from "

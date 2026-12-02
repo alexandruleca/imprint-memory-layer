@@ -67,6 +67,7 @@ const KINDS: Record<string, string> = {
   asked: "Asked by you", pass_over: "Passed over", failures: "Failed runs", switch_off: "Switched off",
   not_landed: "Not landed", deploy_conflicts: "Deploy conflicts", ci_failed: "CI failed on the base",
   pr_ci_failed: "Pull request checks failed", base_flake: "Same failure on several pull requests",
+  base_moved_broke: "Broke when its base moved",
 };
 
 const count = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;

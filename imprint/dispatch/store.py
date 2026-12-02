@@ -186,6 +186,11 @@ def _prepare(conn: sqlite3.Connection) -> None:
                  ' PRIMARY KEY (repo, run))')
     conn.execute('CREATE TABLE IF NOT EXISTS mend_flake_fixes (symptom_id TEXT PRIMARY KEY, workspace TEXT NOT NULL,'
                  ' fix_task TEXT NOT NULL, run_id TEXT, at REAL NOT NULL, prs TEXT NOT NULL, done INTEGER NOT NULL)')
+    # Each Task pull request head's outcome, and how a red head moved from a green one (ADR 0323).
+    conn.execute('CREATE TABLE IF NOT EXISTS pr_heads (repo TEXT NOT NULL, number INTEGER NOT NULL, head TEXT NOT NULL,'
+                 ' outcome TEXT NOT NULL, runs TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (repo, number, head))')
+    conn.execute('CREATE TABLE IF NOT EXISTS pr_moves (repo TEXT NOT NULL, green TEXT NOT NULL, red TEXT NOT NULL,'
+                 ' result TEXT NOT NULL, at REAL NOT NULL, PRIMARY KEY (repo, green, red))')
 
 
 def _take_legacy(conn: sqlite3.Connection) -> None:

@@ -28,8 +28,11 @@ CI_FAILED = 'ci_failed'
 # Failing checks on Task pull requests, and the same failure on several of one base (ADR 0322).
 PR_CI_FAILED = pr_ci.PR_CI_FAILED
 BASE_FLAKE = pr_ci.BASE_FLAKE
+# A pull request that passed, then fails only after taking in its base's newer work (ADR 0323).
+BASE_MOVED_BROKE = pr_ci.BASE_MOVED_BROKE
 
-KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED, PR_CI_FAILED, BASE_FLAKE)
+KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED, PR_CI_FAILED, BASE_FLAKE,
+         BASE_MOVED_BROKE)
 
 # Defaults match the Mend grill of 2026-12-01; 0 / false turns a check off.
 DEFAULTS = {
@@ -397,8 +400,12 @@ def _pull_requests(workspace: str, *, now: float, ci: str) -> list[dict]:
     asked, started or read as ``ci`` says."""
     if not _setting('dispatch.mend.pr_ci_failed'):
         return []
-    _ci_runs(workspace, ci=ci)
-    return pr_ci.rows(workspace, now=now, row=_row)
+    runs = _ci_runs(workspace, ci=ci)
+    # A base whose own CI fails explains its pull requests' failures as well as their moves do (ADR 0323).
+    base_red = {(repo.lower(), base) for _, repo, base, run in runs
+                if (run.get('conclusion') or '').lower() == 'failure'}
+    base_red |= {(state['repo'], state['base']) for state in store.base_ci_rows(workspace) if state.get('failure')}
+    return pr_ci.rows(workspace, now=now, row=_row, base_red=base_red)
 
 
 def compute(workspace: str | None = None, *, now: float | None = None, ci: str = ASK) -> list[dict]:

@@ -65,7 +65,8 @@ class PullRequestCase(unittest.TestCase):
         self.reran: list[str] = []
         for stub in (patch.object(github, '_run', side_effect=self.gh),
                      patch.object(prs, 'available', return_value=True),
-                     patch.object(pr_ci, '_repositories', return_value=[REPO])):
+                     patch.object(pr_ci, '_repositories', return_value=[{'repo': REPO, 'folder': None,
+                                                                         'remote': 'origin'}])):
             stub.start()
             self.addCleanup(stub.stop)
         quiet = contextlib.redirect_stderr(io.StringIO())
