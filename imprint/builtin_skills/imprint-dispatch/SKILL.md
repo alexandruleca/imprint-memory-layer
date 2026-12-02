@@ -59,7 +59,7 @@ When your prompt says you are to **review** the Task, another session did the wo
 
 ## Mending
 
-When your prompt says you are to **mend**, Imprint started you for a **symptom**: a deterministic sign that the flow has stopped moving a Task or a device. Your worktree is a throwaway read-only copy of the project: read it, change nothing, make no commits. You **diagnose** why the flow stopped and write it down. You do **not** repair yet (a later Mend Task adds checked repairs). Never merge, push, delete, move statuses, change settings, edit skills, or touch the person's checkout.
+When your prompt says you are to **mend**, Imprint started you for a **symptom**: a deterministic sign that the flow has stopped moving a Task or a device. When the prompt says the person asked for the mending (symptom `asked`), the Task may show no symptom: find what stops its flow, or say that nothing does. Your worktree is a throwaway read-only copy of the project: read it, change nothing, make no commits. You **diagnose** why the flow stopped and write it down. You do **not** repair yet (a later Mend Task adds checked repairs). Never merge, push, delete, move statuses, change settings, edit skills, or touch the person's checkout.
 
 1. **Name yourself.** Do **not** claim the Task and do **not** checkpoint: a mending is comment-only so the Task's Handoff and any live or Stale claim stay. The prompt has no claim token.
 2. **Read the symptom** in the prompt (kind, facts, age) and the Task when there is one: `tasks(action="get")`, `tasks(action="history")`, `tasks(action="handoff")`. Search Imprint for earlier decisions. Read the Dispatcher's run logs under `data/dispatch/` when the facts name a run, and the code the symptom points at in your throwaway copy.

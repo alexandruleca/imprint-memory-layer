@@ -409,7 +409,10 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         *(['- Your role: mend. Follow the "Mending" part of the instructions below.',
            f"- Symptom: {(symptom or {}).get('kind')}: {_line((symptom or {}).get('facts') or (symptom or {}).get('reason') or '')}",
            *([f"- Symptom since: {time.strftime('%Y-%m-%d %H:%M', time.localtime((symptom or {}).get('since')))}"]
-             if (symptom or {}).get('since') else []),
+             if (symptom or {}).get('since') and (symptom or {}).get('kind') != 'asked' else []),
+           *(['- Asked by the person: they asked for this mending, with or without a symptom. Find why the '
+              'flow is not moving this Task, or say that nothing stops it.']
+             if (symptom or {}).get('kind') == 'asked' else []),
            *([f"- Live holder: {tasks.label(live_holder)} holds this Task. "
               "Diagnose and comment to holder only; do not ask a Question or file a repair."]
              if live_holder else []),
@@ -1462,7 +1465,12 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     else:
         error = None
     if run['role'] == 'mend' and not lost:
-        from . import mending
+        from . import mend_log, mending
+        try:  # the Tasks it filed, for the Mend log and its digest (ADR 0312)
+            mend_log.collect_filed(run)
+        except Exception as error:  # the run's end is recorded whatever the Board says
+            print(f'[imprint] dispatcher could not list what mending {run_id} filed: {error}',
+                  file=sys.stderr, flush=True)
         # Before claim-lost checks: a live-holder, Done, or device mending never claimed.
         if stopped or reason:
             outcome, detail = 'stopped' if stopped else 'failed', reason or 'ended without a diagnosis'

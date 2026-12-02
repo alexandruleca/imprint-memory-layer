@@ -5,7 +5,8 @@ Imprint) addressed to the person, Tasks no paired device will review,
 Tasks assigned to the person, follow-ups of follow-ups that dispatched
 work fed (Generation 2, ADRs 0227, 0259), Stale
 Tasks whose work is on another device, Blockers whose commits have yet to
-reach the base, Symptoms such as a recorded Dispatcher switch-off, agents
+reach the base, Symptoms such as a recorded Dispatcher switch-off, the
+Mend digest of each ended day (ADR 0312), agents
 waiting for the person's answer on the Agents page, and Questions agents
 asked on Tasks, answered right in the list, with those
 Imprint answered by their recommendation, which the person may still
@@ -343,9 +344,9 @@ def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     when the caller has just read it (``agents_live.live``)."""
     active = workspace or config.get_active_workspace()
     workspaces = [active, *(w for w in config.get_known_workspaces() if w != active)]
-    from .dispatch import symptoms
+    from .dispatch import mend_log, symptoms
     found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live),
-             *symptoms.needs_you_rows(active)]
+             *symptoms.needs_you_rows(active), *mend_log.needs_you_rows(active)]
     dismissed = set(_dismissed([r for r in found if r['kind'] != 'comment'], active))
     found = [r for r in found if r['id'] not in dismissed]
     # Escalated Waiting-to-land first (ADR 0288), then newest.

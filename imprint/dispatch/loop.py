@@ -451,6 +451,20 @@ class Dispatcher:
                     return started
         return None
 
+    def mend_asked(self, task: str, workspace: str | None = None, *, client: str | None = None) -> dict:
+        """Start the person's mending of ``task`` now (Mend 5, ADR 0312) and
+        watch it with the sessions this Dispatcher started. Between passes, so
+        its limits are read as a pass reads them; switched on or not."""
+        from . import mend_ask
+        with self._lock:
+            run, proc = mend_ask.start(
+                task, workspace, client=client, on_wait=self.watch,
+                cancelled=lambda: 'the dashboard server is stopping' if self._stopping.is_set() else None)
+            self.sessions[run['id']] = dispatched.Session({**run, 'watcher': os.getpid()}, proc)
+        print(f"[imprint] dispatcher started the mending {run['task']} the person asked for",
+              file=sys.stderr, flush=True)
+        return run
+
     def _start_mend(self, state: dict, workspace: str):
         """Start a mending for ``state`` (carries ``symptom``); ``_PASSED`` when skipped."""
         if mending.one_at_a_time() or mending.held():
@@ -705,6 +719,14 @@ def stop() -> None:
 def poke() -> None:
     if _dispatcher is not None:
         _dispatcher.poke()
+
+
+def mend_now(task: str, workspace: str | None = None, *, client: str | None = None) -> dict:
+    """The person's "Mend this Task" from the dashboard (ADR 0312): its run,
+    watched by this server's Dispatcher."""
+    if _dispatcher is None:
+        raise RuntimeError('The Dispatcher is not running in this dashboard server: restart it with `imprint ui restart`')
+    return _dispatcher.mend_asked(task, workspace, client=client)
 
 
 def busy() -> bool:

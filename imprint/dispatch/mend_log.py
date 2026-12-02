@@ -1,0 +1,248 @@
+"""The Mend log for the person, and its daily digest (Mend 5, ADR 0312).
+
+``mending.add_log`` writes one entry per mending on this device (ADR 0311),
+and a repair Imprint performs or refuses is an entry too, with the outcome
+``repaired`` or ``refused``. This module reads the log for the Agents page,
+newest first and a page at a time, records the Tasks each mending filed, and
+makes one Needs-you digest per local day that has ended: that day's
+mendings, repairs performed or refused, and the Tasks filed. The digest
+ends when the person reads it (dismisses it in Needs you).
+
+The log, the Tasks filed and the digest are this device's: ``dispatch.sqlite3``
+is never synced (ADR 0220).
+"""
+
+from __future__ import annotations
+
+import datetime
+import sys
+import time
+from contextlib import closing
+
+from .. import tasks
+from ..device import current
+from . import mending, store
+
+PAGE = 20
+MAX_PAGE = 100
+# Ended days whose digest still waits in Needs you; older days are in the Mend log only.
+DIGEST_DAYS = 7
+# Entries a digest shows itself; the rest are in the Mend log.
+DIGEST_LINES = 8
+DIGEST_KIND = 'digest'
+DIGEST_PREFIX = 'mend-digest:'
+LOG_URL = '/agents/#mend'
+REPAIRED, REFUSED = 'repaired', 'refused'
+MENDED = 'mended'
+REASON_CHARS = 240
+LINE_CHARS = 200
+
+
+def _ensure(conn) -> None:
+    mending._ensure_tables(conn)
+    conn.execute(
+        'CREATE TABLE IF NOT EXISTS mend_filed ('
+        ' run_id TEXT NOT NULL, workspace TEXT NOT NULL, task TEXT NOT NULL, at REAL NOT NULL,'
+        ' PRIMARY KEY (run_id, task))')
+
+
+def _short(text: str, limit: int) -> str:
+    text = ' '.join((text or '').split())
+    return text if len(text) <= limit else text[:limit - 1] + '…'
+
+
+# ── Tasks a mending filed ──────────────────────────────────────
+
+
+def note_filed(run_id: str, task: str, workspace: str, *, at: float | None = None) -> bool:
+    """Record that the mending ``run_id`` filed ``task``. False when ``run_id``
+    is not a mending this device started, so any Dispatched session may call it."""
+    run = store.get(run_id)
+    if not run or run['role'] != mending.ROLE:
+        return False
+    with closing(store._connect()) as conn, conn:
+        _ensure(conn)
+        conn.execute('INSERT OR IGNORE INTO mend_filed (run_id, workspace, task, at) VALUES (?, ?, ?, ?)',
+                     (run_id, workspace, task, time.time() if at is None else at))
+    return True
+
+
+def _sessions(run: dict) -> set[str]:
+    """The Board sessions a mending acts as: the Dispatcher's ``dispatch:<run>``,
+    its client's own session (Claude Code's ``--session-id``) and, on a Task,
+    those that took a claim of its over (``mending.run_sessions``)."""
+    found = {run['session']} if run.get('session') else set()
+    if run.get('conversation'):
+        found.add(tasks.sessions.conversation(run['conversation']))
+    if run.get('task'):
+        try:
+            found |= mending.run_sessions(run)
+        except (LookupError, ValueError):
+            pass  # the Task was deleted, or its workspace is gone
+    return found
+
+
+def collect_filed(run: dict) -> list[str]:
+    """When a mending ends: record the Tasks its own sessions created since it
+    started, besides those its Imprint server recorded as they were created
+    (``note_filed``). Returns the ids found."""
+    sessions = _sessions(run)
+    found = []
+    for state in tasks.listing(workspace=run['workspace']):
+        made_by = state.get('created_by') or {}
+        if (made_by.get('kind') == 'agent' and made_by.get('session') in sessions
+                and state['created_at'] >= run['started_at']):
+            found.append(state['id'])
+    for task in found:
+        note_filed(run['id'], task, run['workspace'])
+    return found
+
+
+def filed_by(run_ids) -> dict[str, list[str]]:
+    """The Tasks each of ``run_ids`` filed, in the order they were filed."""
+    ids = [run_id for run_id in dict.fromkeys(run_ids) if run_id]
+    if not ids:
+        return {}
+    with closing(store._connect()) as conn:
+        _ensure(conn)
+        marks = ','.join('?' * len(ids))
+        rows = conn.execute(f'SELECT run_id, task FROM mend_filed WHERE run_id IN ({marks}) ORDER BY at, task',
+                            ids).fetchall()
+    found: dict[str, list[str]] = {}
+    for row in rows:
+        found.setdefault(row['run_id'], []).append(row['task'])
+    return found
+
+
+# ── The log, a page at a time ──────────────────────────────────
+
+
+def _board(workspace: str) -> dict[str, dict]:
+    """Every Task of the workspace by id, ended ones too, for titles and statuses."""
+    return {state['id']: state for state in tasks.listing(workspace=workspace, archived=True)}
+
+
+def _task_ref(task: str, board: dict[str, dict]) -> dict:
+    known = board.get(task) or {}
+    return {'id': task, 'title': known.get('title'), 'status': known.get('status')}
+
+
+def _entry(row: dict, board: dict[str, dict], filed: dict[str, list[str]]) -> dict:
+    task = row.get('task')
+    known = (board.get(task) or {}) if task else {}
+    return {
+        'id': row['id'], 'at': row['at'], 'kind': row['kind'], 'task': task, 'title': known.get('title'),
+        'project': row.get('project') or known.get('project'), 'diagnosis': row['diagnosis'],
+        'outcome': row.get('outcome'), 'detail': row.get('detail'), 'run': row.get('run_id'),
+        'live_holder': bool(row.get('live_holder')),
+        'filed': [_task_ref(made, board) for made in filed.get(row.get('run_id') or '', [])],
+    }
+
+
+def page(workspace: str, *, offset: int = 0, limit: int = PAGE) -> dict:
+    """One page of this device's Mend log for ``workspace``, newest first:
+    each entry with its Task's title and the Tasks it filed; ``next`` is the
+    offset of the page after it, or None at the end."""
+    offset, limit = max(0, int(offset)), max(1, min(MAX_PAGE, int(limit)))
+    with closing(store._connect()) as conn:
+        _ensure(conn)
+        total = conn.execute('SELECT COUNT(*) FROM mend_log WHERE workspace = ?', (workspace,)).fetchone()[0]
+        rows = [dict(row) for row in conn.execute(
+            'SELECT * FROM mend_log WHERE workspace = ? ORDER BY at DESC, rowid DESC LIMIT ? OFFSET ?',
+            (workspace, limit, offset))]
+    board = _board(workspace) if rows else {}
+    filed = filed_by(row.get('run_id') for row in rows)
+    return {'workspace': workspace, 'device': current().get('name'), 'total': total, 'offset': offset,
+            'entries': [_entry(row, board, filed) for row in rows],
+            'next': offset + limit if offset + limit < total else None}
+
+
+# ── One digest a day ───────────────────────────────────────────
+
+
+def _midnight(day: datetime.date) -> float:
+    return datetime.datetime.combine(day, datetime.time()).timestamp()
+
+
+def _counts(entries: list[dict]) -> dict:
+    mendings = [entry for entry in entries if entry.get('outcome') not in (REPAIRED, REFUSED)]
+    diagnosed = sum(1 for entry in mendings if entry.get('outcome') == MENDED)
+    return {'mendings': len(mendings), 'diagnosed': diagnosed, 'undiagnosed': len(mendings) - diagnosed,
+            'repaired': sum(1 for entry in entries if entry.get('outcome') == REPAIRED),
+            'refused': sum(1 for entry in entries if entry.get('outcome') == REFUSED)}
+
+
+def _times(count: int, one: str, many: str | None = None) -> str:
+    return f"{count} {one if count == 1 else many or one + 's'}"
+
+
+def summary(counts: dict, filed: list[dict]) -> str:
+    """A digest in one line: what Mend did that day and what it filed."""
+    parts = []
+    if counts['mendings']:
+        how = [f"{counts['diagnosed']} diagnosed"] if counts['diagnosed'] else []
+        if counts['undiagnosed']:
+            how.append(f"{counts['undiagnosed']} without a diagnosis")
+        parts.append(_times(counts['mendings'], 'mending') + (f" ({', '.join(how)})" if how else ''))
+    if counts['repaired']:
+        parts.append(_times(counts['repaired'], 'repair') + ' performed')
+    if counts['refused']:
+        parts.append(_times(counts['refused'], 'repair') + ' refused')
+    text = '; '.join(parts) + '.'
+    if filed:
+        text += f" Filed {', '.join(ref['id'] for ref in filed)}."
+    else:
+        text += ' Nothing filed.'
+    return _short(text, REASON_CHARS)
+
+
+def _day_title(day: datetime.date) -> str:
+    return f"Mend digest for {day:%a} {day.day} {day:%b}"
+
+
+def digests(workspace: str, *, now: float | None = None) -> list[dict]:
+    """One Needs-you row (kind ``digest``) for each of the last ``DIGEST_DAYS``
+    local days that has ended and has entries in this device's Mend log,
+    newest first. Its id names this device and the day, so reading it
+    (dismissing it) ends that day's digest only."""
+    today = datetime.date.fromtimestamp(time.time() if now is None else now)
+    start, end = _midnight(today - datetime.timedelta(days=DIGEST_DAYS)), _midnight(today)
+    with closing(store._connect()) as conn:
+        _ensure(conn)
+        rows = [dict(row) for row in conn.execute(
+            'SELECT * FROM mend_log WHERE workspace = ? AND at >= ? AND at < ? ORDER BY at DESC, rowid DESC',
+            (workspace, start, end))]
+    if not rows:
+        return []
+    by_day: dict[datetime.date, list[dict]] = {}
+    for row in rows:
+        by_day.setdefault(datetime.date.fromtimestamp(row['at']), []).append(row)
+    board = _board(workspace)
+    filed = filed_by(row.get('run_id') for row in rows)
+    device = current().get('id')
+    found = []
+    for day, entries in by_day.items():
+        counts = _counts(entries)
+        made = [_task_ref(task, board) for entry in reversed(entries)
+                for task in filed.get(entry.get('run_id') or '', [])]
+        made = list({ref['id']: ref for ref in made}.values())
+        lines = [{**_entry(entry, board, filed), 'diagnosis': _short(entry['diagnosis'], LINE_CHARS)}
+                 for entry in entries[:DIGEST_LINES]]
+        found.append({
+            'kind': DIGEST_KIND, 'id': f'{DIGEST_PREFIX}{device}:{day.isoformat()}', 'task': None,
+            'title': _day_title(day), 'reason': summary(counts, made), 'since': entries[0]['at'],
+            'workspace': workspace, 'project': None,
+            'digest': {'day': day.isoformat(), 'counts': counts, 'entries': lines,
+                       'more': max(0, len(entries) - DIGEST_LINES), 'filed': made},
+            'links': [{'label': 'Mend log', 'url': LOG_URL}],
+        })
+    return found
+
+
+def needs_you_rows(workspace: str, *, now: float | None = None) -> list[dict]:
+    """The digests for Needs you; an unreadable log must not empty the list."""
+    try:
+        return digests(workspace, now=now)
+    except Exception as error:
+        print(f'[imprint] needs-you could not read the Mend log: {error}', file=sys.stderr, flush=True)
+        return []

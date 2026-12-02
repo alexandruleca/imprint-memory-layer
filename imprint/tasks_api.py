@@ -210,6 +210,32 @@ async def dispatch_switch(request: Request):
         return _refused(error)
 
 
+@router.get("/mend-log")
+def mend_log_page(offset: int = 0, limit: int = 20):
+    """This device's Mend log for the workspace on show, newest first, one
+    page at a time (ADR 0312): the Agents page's Mend tab."""
+    from .dispatch import mend_log
+    try:
+        return mend_log.page(config.get_active_workspace(), offset=offset, limit=limit)
+    except (ValueError, LookupError, OSError) as error:
+        return _refused(error)
+
+
+@router.post("/{task_id}/mend")
+def mend(task_id: str):
+    """The person's "Mend this Task" (ADR 0312): a mending of the Task on
+    this device now, with or without a symptom, watched by this server's
+    Dispatcher. Agents have no tool for it."""
+    from .dispatch import dispatched, loop
+    try:
+        run = loop.mend_now(task_id, config.get_active_workspace())
+    except (ValueError, LookupError, PermissionError) as error:
+        return _refused(error)
+    except (dispatched.Cancelled, RuntimeError, OSError) as error:
+        return JSONResponse({"error": str(error)}, status_code=503)
+    return {'run': {key: run.get(key) for key in ('id', 'task', 'client', 'role', 'started_at', 'worktree')}}
+
+
 @router.post("/dispatch/{run_id}/stop")
 def dispatch_stop(run_id: str):
     """Stop a running Dispatched session, as `imprint tasks dispatch stop` does."""
