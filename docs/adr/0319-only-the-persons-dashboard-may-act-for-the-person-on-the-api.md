@@ -1,6 +1,6 @@
 ---
 title: ADR 0319 — Only the person's dashboard may act for the person on the API
-description: Person-acting dashboard writes require a per-launch secret the UI receives from POST /api/ui/dashboard when its Origin is a local dashboard origin; a loopback client without that secret is refused, while read-only routes stay open.
+description: Person-acting dashboard writes require a per-launch secret that only the desktop app or imprint ui open holds and hands to the page out-of-band; no HTTP route issues it, while read-only routes stay open.
 ---
 
 - Status: Accepted
@@ -31,13 +31,13 @@ On this device (Northrend, WSL Ubuntu-26.04, dashboard on the Windows host at po
 | Claude Code Dispatched / interactive (Bash/`curl` allowed) | Yes when WSL localhost forwarding is on (as above); yes on the same OS as the listener | Probed this run from WSL |
 | Hosted Cursor (no sandbox) | Yes on the same-loopback OS | ADR 0278 |
 
-Browsers send no `Origin` on a same-origin GET or HEAD (Fetch spec); they do send it on POST. Production dashboard and Electron load the UI from the API's own origin (`API_BASE` `""`, `UI_ORIGIN` `http://127.0.0.1:8420`), so a secret delivered only on `GET /api/ui` with a local Origin never reaches the real page. Checked in headless Chromium 1248: same-origin GET arrived with Origin null; same-origin POST with `Origin: http://127.0.0.1:<port>`.
+An earlier delivery of the secret over `POST /api/ui/dashboard` gated by local Origin+Host still let a same-user process forge those headers and obtain the bearer (Wardstone review of T-ew8n2). On 2026-12-02 the person chose out-of-band delivery only: the desktop app / `imprint ui open` holds the secret; remove HTTP POST delivery.
 
 ## Decision
 
-**Per-launch secret.** Each dashboard server process generates a secret at start (`app.state.dashboard_secret`) and never writes it to disk.
+**Per-launch secret.** Each dashboard server process uses the secret the launcher set in `IMPRINT_DASHBOARD_SECRET`, or mints one at start when unset (`app.state.dashboard_secret`), and never writes it to disk.
 
-**Who receives it.** `POST /api/ui/dashboard` returns `{dashboard}` only when the request's `Origin` is a local dashboard origin and `Host` is a loopback host. The React app loads that value (POST, so the browser sends Origin) and sends `X-Imprint-Dashboard` on its API calls. On a person-acting 403 it clears the cached secret, fetches again and retries once (server restart mints a new secret; ADR 0084). `GET /api/ui` returns only mode/tutorials and never the secret. The desktop app's person actions go through that same page; its own GETs for orb/tray counts stay read-only and need no secret.
+**Who receives it.** Only the desktop app and `imprint ui open` hold the secret. They pass it to the server when they spawn it (`IMPRINT_DASHBOARD_SECRET`) and to the page in the URL fragment (`#dashboard=…`), which browsers do not send on subsequent HTTP requests. The React app reads the fragment once into memory, strips it from the location, and sends `X-Imprint-Dashboard` on its API calls. No HTTP route returns the secret: `GET /api/ui` is mode/tutorials only, and `POST /api/ui/dashboard` does not exist. The desktop app's person actions go through that same page; its own GETs for orb/tray counts stay read-only and need no secret. A page opened without the fragment cannot act for the person until the person opens it again through the launcher.
 
 **Which routes require it.** Writes that act for the person:
 
@@ -49,30 +49,32 @@ Browsers send no `Origin` on a same-origin GET or HEAD (Fetch spec); they do sen
 
 A missing or wrong secret is `403` with "Only the person's dashboard may do this". Read-only routes and every other write stay as they were.
 
-**Threat model.** This stops a local process that calls those routes with a one-shot HTTP client and no secret (typical agent `curl`). Delivery is gated by a local `Origin` on the POST (and loopback Host); both Host and Origin remain forgeable by a non-browser local client ([ADR 0024](0024-enforce-local-service-boundaries.md)), so this does not claim to stop a same-user process that forges Origin, POSTs `/api/ui/dashboard`, and replays the secret. Sandboxed Dispatched sessions that cannot reach the listener are already stopped by their sandbox.
+**Threat model.** This stops a local process that calls those routes with a one-shot HTTP client and no secret (typical agent `curl`), and stops a same-user process that only speaks HTTP with forged Origin/Host from obtaining the secret. The launcher and the page process hold the secret in memory; an agent that can read that process's memory, its command line, or its environment may still learn it. Sandboxed Dispatched sessions that cannot reach the listener are already stopped by their sandbox.
 
 ## Rejected alternatives
 
 - **A token for every dashboard route.** [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) rejected that: the CLI's queue calls, the extension and every read would have to carry it. This record scopes the secret to the person-acting writes above.
 - **Requiring a matching Origin alone on those routes.** Origin is forgeable by any local client; without a secret, `curl -H 'Origin: http://127.0.0.1:8420'` would still succeed.
-- **Delivering the secret on `GET /api/ui` when Origin is local.** Browsers omit Origin on same-origin GET; the real dashboard and Electron never receive it. Accepting `Sec-Fetch-Site: same-origin` on GET was considered; that header is equally forgeable by a non-browser client, and POST already carries Origin for a real page.
-- **Putting the secret in `data/imprint_ui.json` or the process environment for Electron.** Any agent that can read the data directory or `/proc` would learn it; the UI already runs same-origin against the server.
+- **Delivering the secret on `GET /api/ui` or `POST /api/ui/dashboard` when Origin is local.** Browsers omit Origin on same-origin GET; a POST bootstrap with local Origin+Host is forgeable by a non-browser local client, which is how Wardstone returned T-ew8n2. The person rejected keeping that residual.
+- **Putting the secret in `data/imprint_ui.json`.** Any agent that can read the data directory would learn it.
+- **An OS trust boundary so only the person's dashboard process can hold the credential (parent-child IPC with peer credentials).** Stronger; the person chose out-of-band launcher delivery without that extra boundary for this Task.
 
 ## Consequences
 
 - An agent-style loopback `curl` without the secret cannot answer prompts, start hosted sessions, switch the Dispatcher, Ready-for-pickup, or remote-stop / remote-message a paired device's agents over HTTP.
-- The dashboard UI must POST `/api/ui/dashboard` (or already hold the secret) before those writes succeed; a page that never received a local Origin gets no secret and those actions fail closed.
+- The dashboard UI must be opened by the desktop app or `imprint ui open` (or already hold the fragment secret) before those writes succeed; a bare navigation to the port gets no secret and those actions fail closed.
 - Other local writes (config, Board comments, autonomy, answering a Board Question via `POST /api/tasks/{id}/answer` including `security`/`data-loss`/`spending`/`access` Questions from [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), agent messages that are not prompt answers) remain reachable without the secret; extending the list is a new decision.
 - [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md)'s claim that the loopback API is open to every local process no longer holds for the person-acting routes listed here.
+- A daemon started with `imprint ui start` alone, without a later `ui open` that restarts it with a secret the opener holds, leaves person-acting closed until the person opens through the launcher.
 
 ## Invalidation conditions
 
-- If a same-user process that scrapes `POST /api/ui/dashboard` with a forged Origin is observed acting for the person in the wild, replace HTTP delivery of the secret with a channel only the desktop app or a one-time browser open holds.
+- If an agent that can read the launcher's environment or command line is observed acting for the person in the wild, replace env/argv delivery with a channel only the person's desktop process can open (OS peer credentials or equivalent).
 - If person-acting writes beyond this list must be gated the same way, amend this record with the added routes rather than inventing a second secret.
 - If remote dashboard access becomes supported, this secret is not remote authentication; replace the loopback boundary with a real auth design ([ADR 0024](0024-enforce-local-service-boundaries.md)).
 
 ## Validation
 
-- `tests/test_dashboard_auth.py`: route match (including remote message/stop); agent-style no-secret requests refused with 403; wrong secret refused; correct secret reaches the handler; read-only GETs need no secret; browser-shaped GET without Origin gets no secret; `POST /api/ui/dashboard` with a local Origin returns it and without Origin or with a foreign Origin is refused.
+- `tests/test_dashboard_auth.py`: route match (including remote message/stop); agent-style no-secret requests refused with 403; wrong secret refused; correct secret reaches the handler; read-only GETs need no secret; no HTTP route issues the secret (GET `/api/ui` and POST `/api/ui/dashboard`); out-of-band issuance (launcher env + fragment) then an authorized write.
 - Related API tests updated to present the secret via `tests/dashboard_client.py`.
 - Device check: Claude Code Dispatched on WSL reached the Windows dashboard via `127.0.0.1:8420` (localhost forwarding); Cursor Dispatched Landlock on the same path was refused by its sandbox. macOS Seatbelt was not measured here.

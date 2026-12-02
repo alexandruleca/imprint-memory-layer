@@ -35,6 +35,8 @@ test('service is hidden, retains logs and receives resolved paths without a shel
     assert.equal(options.shell, undefined);
     assert.equal(options.cwd, options.env.PYTHONPATH);
     assert.equal(options.env.IMPRINT_DATA_DIR, service.dataDir);
+    assert.equal(options.env.IMPRINT_DASHBOARD_SECRET, service.secret);
+    assert.ok(service.secret);
     assert.equal(options.stdio[0], 'pipe');
     fs.writeSync(options.stdio[1], 'startup diagnostics\n');
     return proc;

@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const http = require('node:http');
 const { execFile } = require('node:child_process');
-const { dashboardURL, sameOrigin, externalURL } = require('./navigation');
+const { dashboardURL, withDashboardSecret, sameOrigin, externalURL } = require('./navigation');
 const { DesktopService } = require('./service');
 const { voicePage, listenerPage, audioPermission, displayCapturePermission, clipboardWritePermission, macMicrophoneConsent,
   requestMicrophoneAccess, microphoneSettingsURL, systemAudioStreams } = require('./voice-permissions');
@@ -27,6 +27,7 @@ function arg(name) {
 const UI_URL = arg('--imprint-url') ?? 'http://127.0.0.1:8420';
 const UI_ORIGIN = dashboardURL(UI_URL).origin;
 const NAMED_RUNTIME = { projectDir: arg('--project-dir'), dataDir: arg('--data-dir'), python: arg('--python') };
+const NAMED_SECRET = arg('--imprint-dashboard-secret');
 const PORT = new URL(UI_URL).port || '80';
 const PROFILE_DIR = arg('--user-data-dir');
 if (PROFILE_DIR) app.setPath('userData', path.resolve(PROFILE_DIR));
@@ -354,7 +355,9 @@ async function openDashboard(id) {
     }
   });
   window.webContents.on('render-process-gone', () => showError('The dashboard stopped responding. Please try again.'));
-  await window.loadURL(UI_URL);
+  // Person-acting secret stays in the fragment only (ADR 0319); never on HTTP.
+  const open = service?.secret ? withDashboardSecret(UI_URL, service.secret) : UI_URL;
+  await window.loadURL(open);
   if (quitting || id !== attempt) return;
   phase = 'ready';
   window.show();
@@ -364,6 +367,35 @@ async function openDashboard(id) {
   void orbChoice().then(() => refreshTray(true));
   void refreshWaiting();
   setInterval(refreshWaiting, WAITING_POLL);
+}
+
+function stopRegisteredServer(dir) {
+  // A daemon we did not spawn holds no secret for this window (ADR 0319).
+  try {
+    const st = JSON.parse(fs.readFileSync(path.join(dir, 'imprint_ui.json'), 'utf8'));
+    if (st?.pid) try { process.kill(st.pid); } catch { /* already gone */ }
+    try { fs.unlinkSync(path.join(dir, 'imprint_ui.json')); } catch { /* gone */ }
+  } catch { /* no registration */ }
+}
+
+async function startOwnedService(runtime, id) {
+  dataDir = runtime.dataDir;
+  service = new DesktopService({ ...runtime, port: PORT, secret: NAMED_SECRET || undefined });
+  service.start(error => showError(error));
+  let deadline = Date.now() + 60000;
+  while (!quitting && id === attempt) {
+    if (await ping()) return;
+    const busy = readActivity(dataDir);
+    if (busy) {
+      message = `Waiting for ${describeActivity(busy)}…`;
+      updateStartup();
+      // Setup holds the service back while it changes the runtime
+      // (ADR 0084); it is not late while setup works.
+      if (busy.command === 'setup') deadline = Date.now() + 60000;
+    }
+    if (Date.now() >= deadline) throw new Error('The local service did not become ready within 60 seconds. Check the startup log, then try again.');
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
 }
 
 async function start() {
@@ -377,28 +409,24 @@ async function start() {
     await service?.stop();
     if (quitting || id !== attempt) return;
     service = null;
-    if (!await ping()) {
+    const up = await ping();
+    // `imprint ui open` passes a secret: take the port so this window holds it
+    // (ADR 0319). An OS relaunch against an existing daemon opens read-only for
+    // person-acting until the next launcher-owned start.
+    if (!up || NAMED_SECRET) {
       if (quitting || id !== attempt) return;
       const runtime = await desktopRuntime(NAMED_RUNTIME,
         { platform: process.platform, execPath: process.execPath, env: process.env, execFile });
       if (quitting || id !== attempt) return;
-      dataDir = runtime.dataDir;
-      service = new DesktopService({ ...runtime, port: PORT });
-      service.start(error => showError(error));
-      let deadline = Date.now() + 60000;
-      while (!quitting && id === attempt) {
-        if (await ping()) break;
-        const busy = readActivity(dataDir);
-        if (busy) {
-          message = `Waiting for ${describeActivity(busy)}…`;
-          updateStartup();
-          // Setup holds the service back while it changes the runtime
-          // (ADR 0084); it is not late while setup works.
-          if (busy.command === 'setup') deadline = Date.now() + 60000;
+      if (up && NAMED_SECRET) {
+        stopRegisteredServer(runtime.dataDir);
+        const clearBy = Date.now() + 5000;
+        while (await ping() && Date.now() < clearBy) {
+          await new Promise(resolve => setTimeout(resolve, 150));
         }
-        if (Date.now() >= deadline) throw new Error('The local service did not become ready within 60 seconds. Check the startup log, then try again.');
-        await new Promise(resolve => setTimeout(resolve, 300));
       }
+      if (quitting || id !== attempt) return;
+      await startOwnedService(runtime, id);
     }
     if (quitting || id !== attempt) return;
     await openDashboard(id);

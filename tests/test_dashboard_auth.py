@@ -1,7 +1,9 @@
 """Person-acting routes need the per-launch dashboard secret (ADR 0319)."""
 from __future__ import annotations
 
+import os
 import unittest
+from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
@@ -37,6 +39,18 @@ class RouteMatchTests(unittest.TestCase):
             'POST', '/api/agents/remote/fp/session/actions/other'))
         self.assertFalse(dashboard_auth.person_action('PUT', '/api/tasks/autonomy'))
         self.assertFalse(dashboard_auth.person_action('POST', '/api/ui/dashboard'))
+
+
+class FragmentDeliveryTests(unittest.TestCase):
+    def test_open_url_puts_the_secret_only_in_the_fragment(self):
+        url = dashboard_auth.open_url('http://127.0.0.1:8420/', 's3cret-value')
+        self.assertTrue(url.startswith('http://127.0.0.1:8420/#'))
+        self.assertEqual(dashboard_auth.secret_from_fragment(url.split('#', 1)[1]), 's3cret-value')
+        self.assertNotIn('s3cret-value', url.split('#', 1)[0])
+
+    def test_resolve_secret_prefers_the_launcher_env(self):
+        with patch.dict(os.environ, {dashboard_auth.ENV: 'from-launcher'}):
+            self.assertEqual(dashboard_auth.resolve_secret(), 'from-launcher')
 
 
 class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
@@ -116,41 +130,71 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
             response = await self.request('GET', path)
             self.assertNotEqual(response.status_code, 403, path)
 
-    def test_secret_delivery_matches_what_a_browser_sends(self):
-        # Same-origin GET/HEAD omit Origin; the real UI must not rely on GET.
+    def test_no_http_route_issues_the_secret(self):
+        # Out-of-band only (ADR 0319): GET /api/ui never carries it; the old
+        # POST /api/ui/dashboard bootstrap is gone.
         from imprint.api import app
         bare = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
         without = bare.get('/api/ui').json()
         self.assertNotIn('dashboard', without)
 
-        # Browser-shaped: same-origin GET never carries Origin.
-        get_no_origin = bare.get('/api/ui').json()
-        self.assertNotIn('dashboard', get_no_origin)
-
-        # Even a forged Origin on GET must not deliver (POST is the only path).
         get_with_origin = bare.get(
             '/api/ui', headers={'Origin': 'http://127.0.0.1:8420'}).json()
         self.assertNotIn('dashboard', get_with_origin)
 
-        # Browser-shaped POST carries Origin; that is how the UI loads the secret.
         post = bare.post(
             '/api/ui/dashboard',
             headers={'Origin': 'http://127.0.0.1:8420',
                      'Content-Type': 'application/json'},
         )
-        self.assertEqual(post.status_code, 200)
-        self.assertEqual(post.json()['dashboard'], app.state.dashboard_secret)
+        self.assertEqual(post.status_code, 404)
 
-        # Agent-style POST with no Origin gets nothing.
         agent = bare.post('/api/ui/dashboard', headers={'Content-Type': 'application/json'})
-        self.assertEqual(agent.status_code, 403)
+        self.assertEqual(agent.status_code, 404)
 
-        foreign = bare.post(
-            '/api/ui/dashboard',
-            headers={'Origin': 'https://evil.example',
-                     'Content-Type': 'application/json'},
-        )
-        self.assertEqual(foreign.status_code, 403)
+    def test_out_of_band_issuance_then_authorized_write(self):
+        # End-to-end regression Wardstone asked for: launcher holds the secret,
+        # HTTP cannot scrape it, the header the page would send is accepted.
+        secret = dashboard_auth.new_secret()
+        open_to = dashboard_auth.open_url('http://127.0.0.1:8420/', secret)
+        self.assertEqual(
+            dashboard_auth.secret_from_fragment(open_to.split('#', 1)[1]), secret)
+
+        with patch.dict(os.environ, {dashboard_auth.ENV: secret}):
+            # Re-bind the app secret the way a freshly spawned server would.
+            from imprint import api
+            api.app.state.dashboard_secret = dashboard_auth.resolve_secret()
+            self.assertEqual(api.app.state.dashboard_secret, secret)
+
+            bare = TestClient(
+                api.app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+            # No HTTP issuance path, even with a forged Origin.
+            self.assertEqual(
+                bare.post(
+                    '/api/ui/dashboard',
+                    headers={'Origin': 'http://127.0.0.1:8420',
+                             'Content-Type': 'application/json'},
+                ).status_code,
+                404,
+            )
+            self.assertNotIn('dashboard', bare.get('/api/ui').json())
+
+            refused = bare.put(
+                '/api/tasks/dispatch',
+                headers={'Content-Type': 'application/json'},
+                json={'on': False},
+            )
+            self.assertEqual(refused.status_code, 403)
+
+            accepted = bare.put(
+                '/api/tasks/dispatch',
+                headers={'Content-Type': 'application/json',
+                         dashboard_auth.HEADER: secret},
+                json={},
+            )
+            self.assertEqual(accepted.status_code, 400)
+            # Leave the module secret as a fresh value for later cases.
+            api.app.state.dashboard_secret = dashboard_auth.new_secret()
 
 
 if __name__ == '__main__':

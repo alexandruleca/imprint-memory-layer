@@ -71,7 +71,7 @@ from .cli_viz import (
 app = FastAPI(title="Imprint API", version="1.0.0")
 app.state.container_bind = False
 app.state.server = None  # The DashboardServer serving this app, if any.
-app.state.dashboard_secret = dashboard_auth.new_secret()
+app.state.dashboard_secret = dashboard_auth.resolve_secret()
 
 
 @app.exception_handler(vs.EmbeddingProfileError)
@@ -1856,26 +1856,11 @@ def api_job_cancel(job_id: str):
 def api_ui():
     """The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
 
-    The per-launch person-acting secret is not on this GET: browsers omit Origin
-    on same-origin GET/HEAD, so delivery is ``POST /api/ui/dashboard`` (ADR 0319).
+    The per-launch person-acting secret is never on this API: the desktop app
+    and ``imprint ui open`` hand it to the page out-of-band (ADR 0319).
     """
     from . import ui_mode
     return ui_mode.state()
-
-
-@app.post("/api/ui/dashboard")
-def api_ui_dashboard(request: Request):
-    """Hand the per-launch person-acting secret to the local dashboard page (ADR 0319).
-
-    Browsers send ``Origin`` on POST (unlike same-origin GET). Require a local
-    Origin and loopback Host; a bare loopback client without Origin gets nothing.
-    Origin remains forgeable by a non-browser local client — that is the stated
-    residual of ADR 0319, not a stronger auth channel.
-    """
-    origin = request.headers.get("origin")
-    if not (origin and local_origin(origin) and local_host(request.headers.get("host", ""))):
-        raise HTTPException(403, "Only the local dashboard may receive this")
-    return {"dashboard": app.state.dashboard_secret}
 
 
 @app.get("/api/config")

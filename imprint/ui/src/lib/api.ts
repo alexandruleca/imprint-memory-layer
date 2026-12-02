@@ -51,48 +51,34 @@ export function decideProjectAssociation(body: { workspace: string; source: stri
   return fetchAPI<AssociationReview>("/api/projects/associations", { method: "POST", body: JSON.stringify(body) });
 }
 
-/** Per-launch secret for routes that act for the person (ADR 0319). ``undefined``
- * until ``POST /api/ui/dashboard`` has answered; ``null`` when that response
- * carried none. Cleared and fetched again once after a person-acting 403. */
+/** Per-launch secret for routes that act for the person (ADR 0319).
+ * Taken once from the URL fragment the desktop app / ``imprint ui open`` set;
+ * never fetched over HTTP. ``null`` when the page was opened without one. */
 let dashboardSecret: string | null | undefined;
-let dashboardSecretLoad: Promise<void> | null = null;
 
-const PERSON_ACTING_REFUSAL = "Only the person's dashboard may do this";
+const DASHBOARD_FRAGMENT = "dashboard";
 
-function rememberDashboardSecret(value: unknown) {
-  if (typeof value === "string" && value) dashboardSecret = value;
-  else if (dashboardSecret === undefined) dashboardSecret = null;
+function takeSecretFromLocation(): string | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.location.hash.replace(/^#/, "");
+  if (!raw) return null;
+  const params = new URLSearchParams(raw);
+  const value = params.get(DASHBOARD_FRAGMENT);
+  if (!value) return null;
+  params.delete(DASHBOARD_FRAGMENT);
+  const next = params.toString();
+  const url = `${window.location.pathname}${window.location.search}${next ? `#${next}` : ""}`;
+  window.history.replaceState(null, "", url);
+  return value;
 }
 
-function clearDashboardSecret() {
-  dashboardSecret = undefined;
-  dashboardSecretLoad = null;
-}
-
-async function ensureDashboardSecret() {
+function ensureDashboardSecret() {
   if (dashboardSecret !== undefined) return;
-  dashboardSecretLoad ??= (async () => {
-    try {
-      // POST so the browser sends Origin (same-origin GET/HEAD omit it).
-      const res = await fetch(`${API_BASE}/api/ui/dashboard`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(4000),
-      });
-      if (!res.ok) {
-        dashboardSecret = null;
-        return;
-      }
-      rememberDashboardSecret((await res.json() as { dashboard?: unknown }).dashboard);
-    } catch {
-      dashboardSecret = null;
-    }
-  })();
-  await dashboardSecretLoad;
+  dashboardSecret = takeSecretFromLocation();
 }
 
-async function fetchAPI<T>(path: string, init?: RequestInit, retried = false): Promise<T> {
-  await ensureDashboardSecret();
+async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
+  ensureDashboardSecret();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
@@ -106,12 +92,6 @@ async function fetchAPI<T>(path: string, init?: RequestInit, retried = false): P
     const message = typeof detail.detail === "string"
       ? detail.detail
       : (typeof detail.error === "string" ? detail.error : `Request failed (${res.status})`);
-    // Server restart (ADR 0084) mints a new secret; a failed first fetch is
-    // also sticky without this. Refresh once and retry the same call.
-    if (!retried && res.status === 403 && message === PERSON_ACTING_REFUSAL) {
-      clearDashboardSecret();
-      return fetchAPI(path, init, true);
-    }
     throw new ApiError(message, detail);
   }
   return res.json();
@@ -909,7 +889,7 @@ async function readChatEvents(res: Response, onEvent: (ev: ChatEvent) => void) {
 // ── Config ──────────────────────────────────────────────────────
 
 /** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
- * The person-acting secret is loaded separately via ``POST /api/ui/dashboard``. */
+ * The person-acting secret arrives out-of-band in the URL fragment (ADR 0319). */
 export async function getUiState() {
   return fetchAPI<{ mode?: string; tutorials?: boolean }>("/api/ui");
 }
