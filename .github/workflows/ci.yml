@@ -89,7 +89,21 @@ jobs:
       - run: node --test ui-electron/*.test.js
       - run: node --test extensions/chrome/tests/*.test.js
       - run: go vet ./...
-      - run: go test ./...
+      # Non-ARM keeps the plain step. Emulated arm64 (qemu-user on bedrock) has
+      # hung in go test with no package output until the job's 150-minute
+      # timeout (T-4rcdd); cap the step and SIGQUIT so Go prints stacks.
+      - name: Go tests
+        if: matrix.os != 'ubuntu-24.04-arm'
+        run: go test ./...
+      - name: Go tests (emulated arm64)
+        if: matrix.os == 'ubuntu-24.04-arm'
+        timeout-minutes: 95
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Soft limit dumps goroutine stacks; hard kill follows if still stuck.
+          # Leave the rest of the 150-minute job for pip, Python and smoke.
+          timeout --foreground --signal=QUIT --kill-after=30s 90m go test ./...
       - name: Windows PowerShell setup regression
         if: runner.os == 'Windows'
         shell: pwsh

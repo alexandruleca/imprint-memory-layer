@@ -74,6 +74,7 @@ macOS jobs run in throwaway Tart VMs that a LaunchAgent starts one per job; see
 ## Known gaps
 
 - The native test jobs run the whole suite and get 90 minutes; the emulated arm64 one is several times slower and gets 150.
+- On the emulated arm64 job, `go test ./...` is its own step with a 95-minute deadline and a 90-minute `timeout` that sends `QUIT` (then kills after 30 seconds) so a hang prints Go's stacks instead of waiting for the job's 150 minutes (T-4rcdd). Throwaway arm64 containers have no host mounts, so they do not share a Go build cache between `bedrock-arm64-1` and `-2`; a hang there is the Go toolchain under qemu-user, not a shared lock or a stuck module download (`go vet` already finished in the hanging run).
 - Under qemu-user the test interpreter has crashed with a segmentation fault (exit code 139) in a test that passes on every native runner and passed in the emulated job before. The suite runs with `-X faulthandler`, so a crash prints each thread's Python stack. Rerun the job once; a crash that repeats in the same test is a defect to fix, not emulation.
 - Every other job and step gets 60 minutes. The runners share one host, and while it is busy, for example installing a Windows VM, jobs take several times longer than on hosted runners; the limits catch hangs, not slow runs.
 - The runner images are not GitHub's hosted images. A job that relies on a preinstalled tool needs a setup step or the tool added to the image. Chromium's system libraries, for example, come from `npx playwright install --with-deps`.
