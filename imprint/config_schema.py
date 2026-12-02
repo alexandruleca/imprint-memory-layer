@@ -100,6 +100,7 @@ DISPATCH_LIMITS = {
     'dispatch.review_rounds': (1, 20),
     'dispatch.decision_wait_hours': (0, 720),
     'dispatch.unlanded_limit': (0, 100),
+    'dispatch.min_free_percent': (0, 50),
     # Mend symptom thresholds (ADR 0299); 0 turns that check off.
     'dispatch.ci_wait_minutes': (1, 1440),
     'dispatch.mend.pass_over_minutes': (0, 24 * 60),
@@ -117,6 +118,10 @@ def dispatch_concurrency(raw: Any) -> int:
 
 def dispatch_daily_limit(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.daily_limit'])
+
+
+def dispatch_min_free_percent(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.min_free_percent'])
 
 
 def dispatch_session_minutes(raw: Any) -> int:
@@ -507,6 +512,9 @@ SETTINGS: list[Setting] = [
             "Failed Dispatched sessions in a row after which the Dispatcher switches itself off; 0 never (up to 100)"),
     Setting("dispatch.unlanded_limit",      "IMPRINT_DISPATCH_UNLANDED_LIMIT",      5,  dispatch_unlanded_limit,
             "Done Tasks of one project that may wait to land before Work starts no new Ready Task there; 0 never (up to 100)"),
+    Setting("dispatch.min_free_percent",    "IMPRINT_DISPATCH_MIN_FREE_PERCENT",    10, dispatch_min_free_percent,
+            "Percent of the temp filesystem (the runs' temp folders, or /tmp) that must be free for a Dispatched "
+            "session to start; 0 never holds (up to 50, ADR 0322)"),
     Setting("dispatch.setup_projects",      "IMPRINT_DISPATCH_SETUP_PROJECTS",      True, bool,
             "Clone the projects this device's Dispatcher has work for but no folder for"),
     Setting("dispatch.review_rounds",       "IMPRINT_DISPATCH_REVIEW_ROUNDS",       4,  dispatch_review_rounds,

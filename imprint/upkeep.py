@@ -28,6 +28,10 @@ Steps, each finite, resumable and safe to repeat:
   holds, as one change by Imprint that syncs like any other. A folder this
   device cannot name waits a week, or until the Task's project changes. It
   reads the Board, never the vector store.
+- ``run-temp`` (ADR 0321): the temp folders of Dispatched runs that are no
+  longer under way, which the run's end did not remove (a crash, a file
+  still in use), here and in each running WSL distribution runs started
+  in. It belongs to the device and never reads the vector store.
 
 A device-local ledger, ``data/upkeep.json``, keeps each workspace's finished
 step versions, a step's resume point and the files a step could not handle
@@ -494,6 +498,31 @@ def _board_run(workspace: str, entry: dict, run: Pass) -> bool:
     return True
 
 
+# ── run-temp (ADR 0321) ───────────────────────────────────────────────
+
+def _run_temp_due(workspace: str, entry: dict) -> bool:
+    from .dispatch import run_temp
+    return bool(run_temp.leftovers())
+
+
+def _run_temp_run(workspace: str, entry: dict, run: Pass) -> bool:
+    from .dispatch import run_temp
+    for place, run_id in run_temp.leftovers():
+        if run.halt():
+            return False
+        where = f' in {place}' if place else ''
+        if run.dry_run:
+            print(f'  would remove the temp folder of ended run {run_id}{where}', flush=True)
+            continue
+        started = time.monotonic()
+        if run_temp.remove(run_id, place):
+            print(f'  removed the temp folder of ended run {run_id}{where}', flush=True)
+        else:
+            print(f'  could not remove the temp folder of ended run {run_id}{where} yet', flush=True)
+        run.rest(time.monotonic() - started)
+    return True
+
+
 STEPS: tuple[Step, ...] = (
     Step('timestamps', 'memories from paired devices dated to when they were first stored',
          _timestamps_due, _timestamps_run),
@@ -502,6 +531,8 @@ STEPS: tuple[Step, ...] = (
          _search_first_due, _search_first_run, device=True),
     Step('board-projects', 'Board Tasks named by a folder take its project\'s name',
          _board_due, _board_run, vectors=False),
+    Step('run-temp', 'temp folders of Dispatched runs that ended', _run_temp_due, _run_temp_run,
+         device=True, vectors=False),
 )
 _BY_NAME = {step.name: step for step in STEPS}
 

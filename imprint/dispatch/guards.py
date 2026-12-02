@@ -58,12 +58,14 @@ def started_today(now: float | None = None) -> int:
 
 
 def held() -> str | None:
-    """Why the Dispatcher starts nothing now despite being on, or None."""
+    """Why the Dispatcher starts nothing now despite being on, or None: the
+    daily limit, or a temp filesystem too full for a run (ADR 0322)."""
     limit = _setting('dispatch.daily_limit')
     if started_today() >= limit:
         return (f'{limit} Dispatched sessions started today, the daily limit (dispatch.daily_limit): '
                 'more start tomorrow')
-    return None
+    from . import run_temp
+    return run_temp.full()
 
 
 def outside_failure_row(run: dict) -> bool:

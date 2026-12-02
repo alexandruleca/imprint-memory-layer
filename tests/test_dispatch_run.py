@@ -41,8 +41,20 @@ FAKE_CLAUDE = textwrap.dedent('''\
         print(json.dumps({{'loggedIn': signed_in, 'authMethod': 'claude.ai'}}, indent=2)); sys.exit(0 if signed_in else 1)
     session = args[args.index('--session-id') + 1]
     prompt = sys.stdin.read()
+    temp = os.environ.get('TMPDIR')
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd(),
-        'workspace': os.environ.get('IMPRINT_WORKSPACE'), 'run': os.environ.get('IMPRINT_DISPATCH_RUN')}}))
+        'workspace': os.environ.get('IMPRINT_WORKSPACE'), 'run': os.environ.get('IMPRINT_DISPATCH_RUN'),
+        'temp': {{name: os.environ.get(name) for name in ('TMPDIR', 'TMP', 'TEMP')}},
+        'temp_writable': bool(temp) and os.path.isdir(temp) and os.access(temp, os.W_OK)}}))
+    if temp and os.path.isdir(temp):
+        # What a session leaves in its temp folder: a build copy with a read-only
+        # module cache, as Go makes one (ADR 0321).
+        cache = os.path.join(temp, 'build', 'gomodcache', 'mod@v1')
+        os.makedirs(cache, exist_ok=True)
+        with open(os.path.join(cache, 'go.mod'), 'w') as made:
+            made.write('module mod')
+        os.chmod(os.path.join(cache, 'go.mod'), 0o444)
+        os.chmod(cache, 0o555)
     mode = os.environ.get('FAKE_MODE', 'review')
     if mode == 'signed-out':
         # What Claude Code printed for T-ja5sb on 2026-11-28, 0.8 s after it started (ADR 0255).
@@ -306,7 +318,13 @@ class DispatchCase(unittest.TestCase):
         (self.root / 'bin').mkdir()
         fake = executable(self.root / 'bin' / 'claude', FAKE_CLAUDE.format(python=sys.executable, repo=str(REPO)))
         # A Cursor CLI installed on the machine running the tests is never found: its tests write a fake.
+        # The temp-space gate (ADR 0322) is off unless a test switches it on: a nearly full
+        # disk on the machine running the tests must not hold every Dispatcher test.
+        from imprint.dispatch import run_temp
+        run_temp.reset()
+        self.addCleanup(run_temp.reset)
         env = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.root / 'data'), 'IMPRINT_WORKSPACE': 'default',
+                                      'IMPRINT_DISPATCH_MIN_FREE_PERCENT': '0',
                                       'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': str(fake), 'HOME': str(self.home),
                                       'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'bin' / 'no-cursor'),
                                       'USERPROFILE': str(self.home), 'FAKE_RECORD': str(self.record),

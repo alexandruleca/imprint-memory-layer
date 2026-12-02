@@ -11,6 +11,17 @@ On one device a Task has one session at a time, so a review never starts while i
 When a session's client ends, whatever it left running in its process group ends too (on Linux, macOS and inside WSL), and on Linux, macOS and inside WSL so does every process that carries its run's marker in its environment, such as the shell commands Cursor CLI runs in sessions of their own, so its worktree is not left in use.
 An automatic update waits while a Dispatched session runs or is being started on the device, whoever started it, since a session can work for a long stretch without calling Imprint ([ADR 0175](../adr/0175-releases-install-by-themselves-when-nothing-would-be-interrupted.md)).
 
+## Temp folders and free space
+
+Each run gets a temp folder of its own on disk, `~/.imprint/tmp/<run id>`, made private to you, and inside the WSL distribution's home for a project that lives there.
+`TMPDIR`, `TMP` and `TEMP` point at it for the client and everything it starts, so build copies, package and build caches, Claude Code's scratch folder and Cursor CLI's sandbox folders land there rather than in `/tmp`, which WSL keeps in memory.
+The prompt names the folder, and the `imprint-dispatch` skill tells sessions to build throwaway copies under `$TMPDIR`.
+When the run ends, however it ends (done, failed, stopped, past its time limit, or never started), the Dispatcher removes the folder after ending what the client left running, read-only files such as Go's module cache included.
+A folder its run's end could not remove, such as one still in use or one a crash left, Upkeep removes once that run is no longer under way; it removes only the folders of runs this device recorded, never another Imprint data folder's.
+The Dispatcher starts no session while the disk holding the run temp folders, or `/tmp`, has less than `dispatch.min_free_percent` free (10% by default, `0` never holds), here or in a running WSL distribution its projects live in.
+The Board's strip and `imprint tasks dispatch status` say which disk is short, in the same place as the daily limit; sessions already running go on.
+[ADR 0321](../adr/0321-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md), [ADR 0322](../adr/0322-the-dispatcher-starts-no-session-while-the-temp-disk-is-nearly-full.md).
+
 ## Pass-overs and failures
 
 The Dispatcher stores its runs in `data/dispatch.sqlite3` and their logs in `data/dispatch/`.

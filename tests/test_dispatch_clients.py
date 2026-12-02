@@ -195,7 +195,9 @@ class CodexRunTests(ClientsCase):
         self.assertIn('escalated permissions', seen['prompt'])  # how to commit from its sandbox
         key, roots = seen['argv'][seen['argv'].index('-c') + 1].split('=', 1)
         self.assertEqual(key, 'sandbox_workspace_write.writable_roots')
-        self.assertEqual(tomllib.loads(f'roots = {roots}')['roots'], [str((self.repo / '.git').resolve())])
+        # Its git folder, and its run's own temp folder (ADR 0321).
+        self.assertEqual(tomllib.loads(f'roots = {roots}')['roots'],
+                         [str((self.repo / '.git').resolve()), str(self.home / '.imprint' / 'tmp' / run['id'])])
         claims = [e for e in tasks.history(self.task) if e['kind'] == 'claimed']
         self.assertTrue(claims[-1]['session'].startswith('process:'))
         self.assertIn(claims[-1]['session'], tasks.dispatched_sessions())
@@ -571,7 +573,8 @@ FAKE_CURSOR = textwrap.dedent('''\
     sys.exit(1)
 ''')
 CURSOR_HELP = ('-p, --print  Print responses to console --output-format <format> text | json | stream-json '
-               '--sandbox <mode> (choices: "enabled", "disabled") --approve-mcps --trust -f, --force --yolo')
+               '--sandbox <mode> (choices: "enabled", "disabled") --approve-mcps --trust -f, --force --yolo '
+               '--add-dir <path>')
 # The person's own Cursor settings, which a run copies and never writes.
 PERSON_CURSOR = {'version': 1, 'approvalMode': 'unrestricted', 'model': {'modelId': 'gpt-5'},
                  'permissions': {'allow': ['Shell(ls)'], 'deny': ['Shell(rm)']},
@@ -876,7 +879,8 @@ class CursorRunTests(CursorCase):
         self.assertEqual(run['client'], 'cursor')
         self.assertEqual(run['outcome'], 'review', run)
         seen = json.loads(self.record.read_text())
-        self.assertEqual(seen['argv'], ['-p', '--output-format', 'stream-json', '--sandbox', 'enabled', '--trust'])
+        self.assertEqual(seen['argv'], ['-p', '--output-format', 'stream-json', '--sandbox', 'enabled', '--trust',
+                                        '--add-dir', str(self.home / '.imprint' / 'tmp' / run['id'])])
         self.assertIn('- Your claim token: ', seen['prompt'])  # on stdin
         self.assertIn("Cursor's sandbox", seen['prompt'])
         self.assertIn('no Co-authored-by trailer', seen['prompt'])
