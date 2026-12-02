@@ -164,7 +164,8 @@ class ShellTests(unittest.TestCase):
         self.assertEqual((self.root / 'helper.log').read_text(), '{"sandbox":{"cwd":"/x"}}\n')
 
 
-@unittest.skipUnless(os.geteuid() != 0, 'the canary needs a folder its user cannot write')
+@unittest.skipUnless(sys.platform.startswith('linux') and os.geteuid() != 0,
+                     'the canary needs a folder its user cannot write')
 class ConfinedSessionTests(HostedCase):
     """A hosted session started under the stand-in helper beside its binary."""
 

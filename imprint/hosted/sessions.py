@@ -3,7 +3,8 @@ there, stopped there (ADRs 0278, 0281, 0283).
 
 Each session is one ACP server process of its client (``cursor-agent acp``),
 started in the project's folder, inside the project's WSL distribution on a
-Windows runtime, with ``--model`` when the person chose one, and as the
+Windows runtime, with ``--model`` when the person chose one, inside Cursor's
+own sandbox helper where it can confine it (:mod:`.confine`, ADR 0321), and as the
 leader of a process group of its own, so Stop ends everything it started
 (Cursor's worker-server and its language server included). Imprint is its
 ACP client: it opens one ACP session in it, sends the person's messages as
