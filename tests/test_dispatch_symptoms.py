@@ -394,6 +394,20 @@ class CiFailedTests(BoardCase):
             self.assertEqual(
                 [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED], [])
 
+    def test_a_cancelled_ci_run_is_no_answer(self):
+        """A cancelled conclusion is not the base's state (T-xw650 / ADR 0294)."""
+        project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
+        with patch.object(symptoms.folders, 'open_projects', return_value=[project]), \
+             patch.object(symptoms.prs, 'available', return_value=True), \
+             patch.object(symptoms.prs, 'github_repo', return_value='o/r'), \
+             patch('imprint.dispatch.guards.project_base', return_value='dev'), \
+             patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
+             patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
+             patch.object(symptoms, '_ci_answer',
+                          return_value={'conclusion': 'cancelled', 'databaseId': 5}):
+            self.assertEqual(
+                [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED], [])
+
 
 class CiInNeedsYouTests(BoardCase):
     def test_needs_you_shows_what_the_last_check_found_and_never_asks_gh(self):

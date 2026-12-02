@@ -17,7 +17,7 @@ With [ADR 0293](0293-dev-prereleases-are-published-on-demand.md), dev pushes no 
 
 ## Decision
 
-The CI concurrency group stays per branch, and `cancel-in-progress` is false for pushes to `dev` and `main`. It stays true otherwise, so a pull request's newer push still cancels its older run.
+The CI concurrency group stays per branch, and `cancel-in-progress` is true only for `pull_request` events. Pushes to `dev` and `main`, and a manual `workflow_dispatch`, never cancel the run in progress; a pull request's newer push still cancels its older run.
 
 That protects a run after it has started. GitHub still keeps at most one running and one pending run per concurrency group, and a newer push replaces the pending run. So on `dev` the run in progress finishes, and the next run tests the newest commit. Each finished run is a verdict on everything merged up to its commit. The queue never grows beyond one waiting run.
 
@@ -40,6 +40,6 @@ Revisit if runner capacity no longer absorbs one full run at a time on `dev` alo
 
 ## Validation
 
-- `ci.yml`'s `concurrency.cancel-in-progress` evaluates to false for `refs/heads/dev` and `refs/heads/main`, and true for pull request refs.
+- `ci.yml`'s `concurrency.cancel-in-progress` is true only for `pull_request` events (`github.event_name == 'pull_request'`), so a push to `dev` or `main` never cancels the run in progress.
 - `docs/building.md` explains the one-running, one-pending behaviour.
-- `tests/test_adr_records.py` passes with this record and the index.
+- `tests/test_ci_concurrency.py` parses the workflow and checks that expression; `tests/test_adr_records.py` passes with this record and the index.

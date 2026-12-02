@@ -13,13 +13,14 @@ on:
 permissions:
   contents: read
 
-# A started CI run on dev or main finishes (ADR 0294). GitHub still keeps
-# one running and one pending run per group; a newer push replaces the
-# pending one, so the queue never grows and a waiting SHA may never run.
-# A pull request's newer push still cancels its older run.
+# A started CI run on a push to dev or main finishes (ADR 0294). GitHub
+# still keeps one running and one pending run per group; a newer push
+# replaces the pending one, so the queue never grows and a waiting SHA
+# may never run. Only a pull request's newer push cancels its older run
+# (ci.yml's other triggers are push to those branches and workflow_dispatch).
 concurrency:
   group: ci-${{ github.head_ref || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   dashboard:
