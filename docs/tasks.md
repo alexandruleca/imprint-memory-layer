@@ -125,10 +125,16 @@ A Feature's Tasks are taken only when you ask for that Feature: the agent works 
 With **Mend** on, a due symptom starts a **mending** on a throwaway read-only copy of the project before other Dispatched session starts in that pass.
 Mend is off by default; the Board strip and `imprint tasks dispatch roles` switch it on, and Settings sets its daily cap.
 The Dispatcher uses the usual client choice (role pin, then default, then Rotation).
-Each device runs one mending at a time and makes one attempt per symptom and Task (or device) until the symptom's facts change.
+Each device runs one mending at a time.
+When the Dispatcher reaches `dispatch.failure_limit`, it switches its other roles off and keeps Mend running if you enabled it.
+Mend takes the recorded switch-off before other due symptoms, and only you can switch the other roles back on.
+After a failed mending, Mend can try the same symptom once more.
+Two failures stop further attempts for those facts and show both diagnoses in one Symptoms entry in Needs you while the symptom persists.
 A Task symptom is mended only from a copy of the Task's own project, and only on a device that may take the Task: Keep to this device and a Task assigned to another device apply as for the other roles.
-A device symptom reads the first project with a folder on the device.
-`dispatch.mend.daily_limit` defaults to 6, and mendings also count toward `dispatch.concurrency` and `dispatch.daily_limit`.
+The first device to reserve a Task symptom through the Board mends it, and other devices pass it over.
+A device symptom is mended only on the affected device and reads its first available project when the symptom has no project of its own.
+`dispatch.mend.daily_limit` defaults to 6 and includes failed starts.
+Mendings share `dispatch.concurrency` and `dispatch.daily_limit`, and their outcomes leave the Dispatcher's failure streak unchanged.
 
 The prompt carries the symptom and its facts.
 The session leaves a diagnosis comment on the Task and ends its final message with a `MEND: diagnosis — …` line.
@@ -141,9 +147,9 @@ A Stale claim repair preserves the Task's status.
 Mend reserves a CI run before submitting the rerun and keeps the reservation if submission fails or its result is uncertain.
 Nothing else is repairable, and no repair touches a Task a live interactive session holds, merges, pushes, deletes, moves a status, changes settings or touches the person's checkout.
 Systemic causes and lessons for agents become **Backlog** Tasks with evidence.
-A mending never claims its Task: it comments only, so the Task's Handoff and any live or Stale claim stay.
+A reservation is for the symptom, so the mending can comment while the Task's Handoff and any live or Stale claim stay.
 On a Task held by a live interactive session, it comments to that holder only.
-See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) and [ADR 0312](adr/0312-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md).
+See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0312](adr/0312-mend-survives-switch-offs-and-coordinates-attempts.md) and [ADR 0312](adr/0312-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) (repairs record shares 0312 until renumbered).
 
 ## Progress
 

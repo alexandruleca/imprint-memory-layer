@@ -114,6 +114,40 @@ class DueTests(BoardCase):
              patch.object(mending.clients, 'allowed', return_value=['claude-code']):
             return [state['id'] for state in mending.due('default')]
 
+    def test_two_unsynced_reservations_converge_without_claiming_the_task(self):
+        from imprint import config
+        from imprint.tasks import mend as board_mend
+        from imprint.tasks.merge import import_events
+
+        [row] = self._due_symptom()
+        symptom = row['symptom']
+        key = mending.board_key(symptom)
+        original = config.tasks_db_path('default')
+        paired = original.with_name('paired.sqlite3')
+        history = tasks.history(self.task)
+        with patch.object(config, 'tasks_db_path', return_value=paired), \
+             patch('imprint.tasks.actors._device', return_value=ELSEWHERE):
+            import_events(history, 'default')
+            recorded_at = time.time() - 1
+            with patch('imprint.tasks.store.time.time', return_value=recorded_at):
+                first = board_mend.claim(self.task, key, 'default', duration=600)
+        later = time.time() + 1
+        with patch('imprint.tasks.store.time.time', return_value=later):
+            second = board_mend.claim(self.task, key, 'default', duration=600)
+        self.assertIsNotNone(second)
+        import_events([first], 'default')
+        self.assertFalse(board_mend.holds(self.task, key, 'default', second['id']))
+        self.assertFalse(mending.available(symptom))
+        with patch.object(config, 'tasks_db_path', return_value=paired):
+            import_events([second], 'default')
+            self.assertTrue(board_mend.holds(self.task, key, 'default', first['id']))
+            board_mend.finish(self.task, key, 'default', first['id'], 'failed', 'paired diagnosis')
+            result = tasks.history(self.task)[-1]
+        import_events([result], 'default')
+        self.assertTrue(mending.available(symptom))
+        self.assertEqual(mending.failed_diagnoses(symptom), ['paired diagnosis'])
+        self.assertIsNone(tasks.get(self.task)['holder'])
+
     def test_a_task_kept_to_its_own_device_is_left_alone(self):
         theirs = self._made_elsewhere()
         self.assertEqual(self._lined(), [theirs])
@@ -434,7 +468,11 @@ class RunTests(LoopCase):
             # While the mending holds the Task, another pass forgets the pass-over.
             self.assertIsNone(self.dispatcher.dispatch())
             self.assertEqual(loop.pass_overs('default'), [])
-            self.dispatcher.sessions[run['id']].stop('was stopped because the test ended')
+            session = self.dispatcher.sessions[run['id']]
+            dispatched.kill(run['pid'], session.proc, identity=run['pid_started'])
+            session.proc.wait(timeout=10)
+            with patch.object(mending, 'diagnosis_from', return_value='Diagnosed the pass-over'):
+                dispatched.finish(run['id'], 0)
             self.settle()
         # After the mending, a status-like due() / dispatch must not prune the attempt.
         with patch.object(mending.folders, 'resolve', return_value=self.folder), \
@@ -462,23 +500,28 @@ class RunTests(LoopCase):
         self.assertNotEqual(found[0]['id'], symptom['id'])
         self.assertTrue(mending.already_mended(found[0]))
 
-    def test_failed_start_is_remembered_once(self):
+    def test_two_failed_starts_use_mend_budget_and_show_both_diagnoses_once(self):
         symptom = self._symptom()
+        streak = guards.failures_in_a_row()
         with patch.object(dispatched.worktrees, 'scratch',
-                          side_effect=FileExistsError('leftover .refine is not a worktree')), \
+                          side_effect=[FileExistsError('first diagnosis'), OSError('second diagnosis')]), \
              patch.object(mending.folders, 'resolve', return_value=self.folder), \
              patch.object(mending.folders, 'open_projects', return_value=[self.folder]), \
-             patch.object(loop.folders, 'resolve', return_value=self.folder), \
              redirect_stderr(io.StringIO()):
-            first = self.dispatcher.dispatch()
-            self.assertIsNone(first)
-            self.assertTrue(mending.already_mended(symptom))
-            failed = [r for r in store.recent(20) if r['role'] == 'mend']
-            self.assertEqual(len(failed), 1)
-            self.assertEqual(failed[0]['outcome'], 'failed')
-            # Same facts: no second claim / failed run on the next pass.
-            self.assertIsNone(self.dispatcher.dispatch())
-            self.assertEqual(len([r for r in store.recent(20) if r['role'] == 'mend']), 1)
+            self.assertIsNone(self.dispatcher.mend())
+            self.assertEqual(mending.started_today(), 1)
+            self.assertTrue(mending.available(symptom))
+            self.assertIsNone(self.dispatcher.mend())
+            self.assertEqual(mending.started_today(), 2)
+            self.assertFalse(mending.available(symptom))
+            self.assertIsNone(self.dispatcher.mend())
+
+        self.assertEqual(guards.failures_in_a_row(), streak)
+        self.assertEqual([r['outcome'] for r in store.recent(20) if r['role'] == 'mend'],
+                         ['failed', 'failed'])
+        [row] = [row for row in symptoms.needs_you_rows('default') if row['task'] == self.task]
+        self.assertIn('first diagnosis', row['reason'])
+        self.assertIn('second diagnosis', row['reason'])
 
     def test_due_skips_a_task_already_under_way(self):
         store.set_roles('default', {'mend'})
@@ -531,8 +574,8 @@ class RunTests(LoopCase):
                    'started_at': now + 6, 'ended_at': now + 7, 'outcome': 'failed', 'pid': 4})
         self.assertEqual(guards.failures_in_a_row(), 3)
 
-    def _failed_runs(self, *tasks_failed):
-        store.set_roles('default', {'mend'})
+    def _failed_runs(self, *tasks_failed, roles=None):
+        store.set_roles('default', roles or {'mend'})
         time.sleep(0.05)  # the runs start after the switch-on
         now = time.time()
         for n, task in enumerate(tasks_failed):
@@ -559,6 +602,33 @@ class RunTests(LoopCase):
         self.assertEqual([entry['kind'] for entry in log], [symptoms.FAILURES])
         self.assertIn('Blocker already landed', log[0]['diagnosis'])  # from its MEND: line
 
+    def test_mend_survives_the_switch_off_and_diagnoses_it_before_a_newer_symptom(self):
+        self._failed_runs(self.task, self.task, roles={'mend', 'work', 'review', 'land', 'refine'})
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_FAILURE_LIMIT': '2'}):
+            self.assertTrue(guards.switch_off_after_failures(store.get('f1')))
+            self.assertFalse(guards.switch_off_after_failures(store.get('f1')))
+        self.assertEqual(store.roles('default'), {'mend'})
+        off = next(item for item in symptoms.compute('default') if item['kind'] == symptoms.SWITCH_OFF)
+        newer = {**off, 'kind': symptoms.FAILURES, 'id': 'newer', 'since': off['since'] + 10}
+        with patch.object(symptoms, 'compute', return_value=[newer, off]), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]):
+            run = self.dispatcher.dispatch()
+            self.assertEqual(mending.symptom_of(run)['kind'], symptoms.SWITCH_OFF)
+            self.settle()
+        self.assertEqual(store.get(run['id'])['outcome'], 'mended')
+        self.assertEqual(store.roles('default'), {'mend'})
+        self.assertIsNotNone(store.switch_off('default'))
+
+    def test_a_device_symptom_cannot_start_on_a_paired_device(self):
+        self._failed_runs(self.task, self.task)
+        [own] = self._failures()
+        remote = {**own, 'device': ELSEWHERE}
+        with patch.object(symptoms, 'compute', return_value=[remote, own]), \
+             patch.object(mending.folders, 'open_projects', return_value=[self.folder]):
+            self.assertEqual([row['symptom'] for row in mending.due('default')], [own])
+            with self.assertRaisesRegex(LookupError, 'another device'):
+                dispatched.start('', workspace='default', role='mend', symptom=remote, folder=self.folder)
+
     def test_a_failed_device_mending_at_the_failure_limit_keeps_watching(self):
         # The streak already meets the limit; the device mending (no Task) fails.
         self._failed_runs('T-a', 'T-b')
@@ -573,7 +643,7 @@ class RunTests(LoopCase):
         self.assertFalse([c for c in tasks.user_inbox() if 'switched itself off' in c['text']])
 
     def test_runs_outside_the_failure_row_never_switch_off(self):
-        self._failed_runs('T-a', 'T-b')
+        self._failed_runs('T-a', 'T-b', roles={'mend', 'work'})
         later = time.time() + 1
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_FAILURE_LIMIT': '2'}):
             for n, (role, task) in enumerate((('mend', ''), ('mend', self.task), ('deploy', self.task))):
@@ -582,12 +652,12 @@ class RunTests(LoopCase):
                            'started_at': later + n, 'ended_at': later + n + 0.5, 'outcome': 'failed',
                            'pid': 80 + n})
                 self.assertFalse(guards.switch_off_after_failures(store.get(f'out{n}')))
-            self.assertEqual(store.roles('default'), {'mend'})
+            self.assertEqual(store.roles('default'), {'mend', 'work'})
             store.add({'id': 'work', 'workspace': 'default', 'task': self.task, 'title': 't',
                        'project': 'shop', 'client': 'claude-code', 'role': 'work',
                        'started_at': later + 5, 'ended_at': later + 5.5, 'outcome': 'failed', 'pid': 89})
             self.assertTrue(guards.switch_off_after_failures(store.get('work')))  # a work run still does
-            self.assertEqual(store.roles('default'), set())
+            self.assertEqual(store.roles('default'), {'mend'})
 
     def test_mend_and_deploy_runs_leave_the_failures_facts_alone(self):
         self._failed_runs('T-a', 'T-b')

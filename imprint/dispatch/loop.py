@@ -24,7 +24,7 @@ import time
 from .. import config, processes, tasks
 from ..tasks import refinement
 from ..tasks.view import _order as board_order
-from . import clients, dispatched, folders, guards, landing_session, mending, runners, store, worktrees
+from . import clients, dispatched, folders, guards, landing_session, mending, runners, store, symptoms, worktrees
 
 PASS_SECONDS = 30.0
 CLEANUP_SECONDS = 600.0
@@ -444,11 +444,13 @@ class Dispatcher:
             return None
         if len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')):
             return None
-        for workspace in store.workspaces_with(mending.ROLE):
-            for state in mending.due(workspace):
-                started = self._start_mend(state, workspace)
-                if started is not _PASSED:
-                    return started
+        candidates = [(workspace, state) for workspace in store.workspaces_with(mending.ROLE)
+                      for state in mending.due(workspace)]
+        candidates.sort(key=lambda entry: entry[1]['symptom']['kind'] != symptoms.SWITCH_OFF)
+        for workspace, state in candidates:
+            started = self._start_mend(state, workspace)
+            if started is not _PASSED:
+                return started
         return None
 
     def _start_mend(self, state: dict, workspace: str):
@@ -470,16 +472,10 @@ class Dispatcher:
                   file=sys.stderr, flush=True)
             return None
         except dispatched.StartFailed as failed:
-            # Remember so the same facts are not claimed and failed every 30 s (StartFailed
-            # already recorded a failed run; without this, already_mended stays false).
-            mending.remember_attempt(symptom, (failed.run or {}).get('id') or '')
             print(f"[imprint] dispatcher {failed}", file=sys.stderr, flush=True)
             # Mend failures do not switch roles off (Mend 3); still end the pass on a failed start.
             return None
         except (PermissionError, ValueError) as error:
-            # Unclaimable or refused: remember so the symptom is not retried every pass; never a pass-over.
-            # Tasks already under way are skipped in mending.due, so this is rare.
-            mending.remember_attempt(symptom, '')
             print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {error}",
                   file=sys.stderr, flush=True)
             return _PASSED
@@ -489,7 +485,6 @@ class Dispatcher:
             print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {error}",
                   file=sys.stderr, flush=True)
             return _PASSED
-        mending.remember_attempt(symptom, run['id'])
         self.sessions[run['id']] = dispatched.Session({**run, 'watcher': os.getpid()}, proc)
         if key in self._pass_over_reasons:
             self._clear_pass_over(key)

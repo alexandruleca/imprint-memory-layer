@@ -2,14 +2,14 @@
 
 With the Mend role on, a due symptom starts a read-only Dispatched session
 first in a pass. The session diagnoses and writes it down; repairs come later
-(Mend 4). Limits: one mending at a time on this device, one per kind+Task (or
-device)+facts until those facts change, and ``dispatch.mend.daily_limit``.
+(Mend 4). Limits: one mending at a time on this device, one diagnosis plus a retry after failure per symptom, and ``dispatch.mend.daily_limit``.
 Each mending counts toward ``dispatch.concurrency`` and ``dispatch.daily_limit``.
 """
 
 from __future__ import annotations
 
 import datetime
+import hashlib
 import json
 import time
 import uuid
@@ -17,11 +17,14 @@ from contextlib import closing
 
 from .. import tasks
 from ..device import current
+from ..tasks import mend as board_mend
 from ..tasks.actors import SYSTEM
+from ..tasks.validation import _redacted
 from . import clients, folders, guards, store, symptoms
 
 ROLE = 'mend'
 MEND_MARK = 'Dispatched to mend'
+
 DEFAULT_DAILY = 6
 # Attempts outlive a symptom's brief absence (a claim clears the pass-over; status
 # polls and later passes must not forget the mending). Facts in the key already
@@ -49,9 +52,11 @@ def started_today(now: float | None = None) -> int:
     """Mending sessions started on this device since local midnight."""
     midnight = datetime.datetime.combine(
         datetime.date.fromtimestamp(now or time.time()), datetime.time()).timestamp()
-    return sum(1 for run in store.recent(500)
-               if run['role'] == ROLE and run['started_at'] >= midnight
-               and (run['pid'] is not None or run['ended_at'] is None))
+    with closing(store._connect()) as conn:
+        return conn.execute(
+            "SELECT count(*) FROM runs WHERE role = ? AND started_at >= ? "
+            "AND (pid IS NOT NULL OR ended_at IS NULL OR outcome = 'failed')",
+            (ROLE, midnight)).fetchone()[0]
 
 
 def held() -> str | None:
@@ -121,7 +126,81 @@ def attempt_key(symptom: dict) -> str:
     """
     subject = symptom.get('task') or f"device:{symptom.get('device') or ''}"
     facts = (symptom.get('facts') or symptom.get('reason') or '').strip()
+    if symptom['kind'] in (symptoms.SWITCH_OFF, symptoms.CI_FAILED):
+        facts = f"{symptom['id']}:{facts}"
     return f"{symptom['kind']}:{subject}:{facts}"
+
+
+def board_key(symptom: dict) -> str:
+    """The Board event already identifies the Task, even if its display ID changes."""
+    key = attempt_key({**symptom, 'task': None, 'device': None})
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def is_local(symptom: dict) -> bool:
+    return bool(symptom.get('task') or symptom.get('device') == current()['id'])
+
+
+def _local_results(symptom: dict) -> list[dict]:
+    with closing(store._connect()) as conn:
+        _ensure_tables(conn)
+        rows = conn.execute(
+            "SELECT mend_log.outcome, mend_log.diagnosis, runs.refs FROM mend_log "
+            "JOIN runs ON runs.id = mend_log.run_id WHERE mend_log.workspace = ? "
+            "AND mend_log.kind = ? AND mend_log.device = ? AND mend_log.at > ? "
+            "AND mend_log.outcome IN ('mended', 'failed') ORDER BY mend_log.at",
+            (symptom['workspace'], symptom['kind'], symptom.get('device'), time.time() - ATTEMPT_MAX_AGE))
+        return [dict(row) for row in rows
+                if (prior := symptom_of(dict(row))) and attempt_key(prior) == attempt_key(symptom)]
+
+
+def failed_diagnoses(symptom: dict) -> list[str]:
+    task = symptom.get('task')
+    if task:
+        try:
+            results = board_mend.attempts(task, board_key(symptom), symptom['workspace'])
+        except LookupError:
+            return []
+    else:
+        results = _local_results(symptom)
+    diagnoses = [result['diagnosis'] for result in results if result['outcome'] == 'failed']
+    return _redacted(diagnoses) if diagnoses and not task else diagnoses
+
+
+def available(symptom: dict) -> bool:
+    task = symptom.get('task')
+    if task:
+        try:
+            if not board_mend.available(task, board_key(symptom), symptom['workspace']):
+                return False
+        except LookupError:
+            return False
+        # The local marker can predate Board reservations. A recorded failure permits a retry.
+        return not already_mended(symptom) or bool(failed_diagnoses(symptom))
+    if not already_mended(symptom):
+        return True
+    results = _local_results(symptom)
+    return len(results) == 1 and results[0]['outcome'] == 'failed'
+
+
+def holds_claim(run: dict) -> bool:
+    claim = _refs(run).get('mend_claim')
+    if not claim:
+        return True  # device symptom or a run started by an earlier release
+    try:
+        return board_mend.holds(run['task'], board_key(symptom_of(run)), run['workspace'], claim)
+    except LookupError:
+        return False
+
+
+def finish_claim(run: dict, outcome: str, diagnosis: str) -> None:
+    claim = _refs(run).get('mend_claim')
+    if claim:
+        try:
+            board_mend.finish(run['task'], board_key(symptom_of(run)), run['workspace'], claim,
+                              outcome, diagnosis)
+        except LookupError:
+            pass  # The Task was deleted while this mending ran.
 
 
 def already_mended(symptom: dict | str) -> bool:
@@ -178,7 +257,7 @@ def add_log(*, workspace: str, symptom: dict | None, diagnosis: str, run_id: str
             live_holder: bool = False, outcome: str | None = None, detail: str | None = None) -> dict:
     """Append a Mend log entry on this device."""
     entry = {
-        'id': uuid.uuid4().hex[:12],
+        'id': run_id or uuid.uuid4().hex[:12],
         'workspace': workspace,
         'at': time.time(),
         'kind': (symptom or {}).get('kind') or 'mend',
@@ -195,7 +274,7 @@ def add_log(*, workspace: str, symptom: dict | None, diagnosis: str, run_id: str
     with closing(store._connect()) as conn, conn:
         _ensure_tables(conn)
         conn.execute(
-            'INSERT INTO mend_log (id, workspace, at, kind, symptom_id, task, device, project,'
+            'INSERT OR IGNORE INTO mend_log (id, workspace, at, kind, symptom_id, task, device, project,'
             ' diagnosis, run_id, live_holder, outcome, detail)'
             ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (entry['id'], entry['workspace'], entry['at'], entry['kind'], entry['symptom_id'],
@@ -271,16 +350,12 @@ def due(workspace: str, *, choices: list[str] | None = None) -> list[dict]:
     # refused (and remembered) for a Task a landing/work/review run still holds.
     busy = {run['task'] for run in store.unfinished() if run['workspace'] == workspace}
     here = current()
-    device_id = here.get('id')
     lined = []
     for symptom in found:
-        if already_mended(symptom):
+        if not is_local(symptom) or not available(symptom):
             continue
         task_id = symptom.get('task')
         if task_id and task_id in busy:
-            continue
-        # Device-local symptoms (failures, switch-off) only on this device.
-        if symptom.get('device') and symptom['device'] != device_id and not symptom.get('task'):
             continue
         state = None
         if task_id:
@@ -399,8 +474,7 @@ def release_if_held(run: dict, state: dict | None) -> None:
             pass  # the claim changed or already ended between the read and the write
 
 
-def finish_mending(run: dict, state: dict | None, label: str, *,
-                   outcome_hint: str | None = None,
+def finish_mending(run: dict, state: dict | None, label: str | None = None, *,
                    exit_code: int | None = None) -> tuple[str, str]:
     """Record the Mend log and release a claimed mending. Returns (outcome, detail).
 
@@ -411,9 +485,7 @@ def finish_mending(run: dict, state: dict | None, label: str, *,
     symptom = refs.get('symptom') or symptom_of(run) or {}
     live = bool(refs.get('live_holder'))
     diagnosis = diagnosis_from(run, state)
-    if outcome_hint:
-        outcome = outcome_hint
-    elif exit_code not in (0, None) or not diagnosis:
+    if exit_code not in (0, None) or not diagnosis:
         outcome = 'failed'
     else:
         outcome = 'mended'
@@ -423,6 +495,7 @@ def finish_mending(run: dict, state: dict | None, label: str, *,
         detail = 'client exited with an error'
     else:
         detail = 'ended without a diagnosis'
+    finish_claim(run, outcome, diagnosis or detail)
     logged_diagnosis = diagnosis or detail
     from . import repairs
     refused = repairs.refusals_for(run['id'])
@@ -436,6 +509,10 @@ def finish_mending(run: dict, state: dict | None, label: str, *,
     }, diagnosis=logged_diagnosis, run_id=run['id'], live_holder=live,
             outcome=outcome, detail=detail)
     release_if_held(run, state)
+    if not label:
+        from . import runners
+        label = runners.RUNNERS[run['client']].label if run.get('client') in runners.RUNNERS else (
+            run.get('client') or 'mend')
     task = run.get('task')
     if task and state is not None and refused:
         tasks.comment(task, f'The Dispatched mending ({label})\n\n{logged_diagnosis}'[:4000],

@@ -3,9 +3,10 @@ title: ADR 0309 — Needs you shows a Dispatcher switch-off once
 description: Needs you shows a recorded automatic Dispatcher switch-off in the Symptoms group.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-01
 - Amends: [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) — the automatic switch-off reason moves into Symptoms
+- Amended by: [ADR 0312](0312-mend-survives-switch-offs-and-coordinates-attempts.md) — a switch-off clears when a role other than Mend is enabled
 - Related: [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) (Dispatcher symptoms and recorded switch-offs)
 
 ## Context
