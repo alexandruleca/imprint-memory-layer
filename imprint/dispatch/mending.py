@@ -255,9 +255,12 @@ def expire_attempts(workspace: str | None = None, *, now: float | None = None,
 
 def add_log(*, workspace: str, symptom: dict | None, diagnosis: str, run_id: str | None = None,
             live_holder: bool = False, outcome: str | None = None, detail: str | None = None) -> dict:
-    """Append a Mend log entry on this device."""
+    """Log each repair request and deduplicate the final diagnosis by run."""
+    entry_id = run_id
+    if not entry_id or outcome in ('performed', 'refused'):
+        entry_id = uuid.uuid4().hex
     entry = {
-        'id': run_id or uuid.uuid4().hex[:12],
+        'id': entry_id,
         'workspace': workspace,
         'at': time.time(),
         'kind': (symptom or {}).get('kind') or 'mend',
@@ -474,7 +477,8 @@ def release_if_held(run: dict, state: dict | None) -> None:
             pass  # the claim changed or already ended between the read and the write
 
 
-def finish_mending(run: dict, state: dict | None, *, exit_code: int | None = None) -> tuple[str, str]:
+def finish_mending(run: dict, state: dict | None, label: str | None = None, *,
+                   exit_code: int | None = None) -> tuple[str, str]:
     """Record the Mend log and release a claimed mending. Returns (outcome, detail).
 
     A nonzero exit, or no diagnosis from the session, is ``failed`` — never treat a
@@ -495,10 +499,28 @@ def finish_mending(run: dict, state: dict | None, *, exit_code: int | None = Non
     else:
         detail = 'ended without a diagnosis'
     finish_claim(run, outcome, diagnosis or detail)
+    logged_diagnosis = diagnosis or detail
+    from . import repairs
+    refused = repairs.refusals_for(run['id'])
+    if refused:
+        lines = [f"- {entry.get('detail') or entry.get('diagnosis')}" for entry in refused]
+        block = 'Refused repairs:\n' + '\n'.join(lines)
+        logged_diagnosis = f'{diagnosis or detail}\n\n{block}'
     add_log(workspace=run['workspace'], symptom=symptom or {
         'kind': run.get('title') or 'mend', 'id': None, 'task': run.get('task'),
         'device': current().get('id'), 'project': run.get('project'), 'workspace': run['workspace'],
-    }, diagnosis=diagnosis or detail, run_id=run['id'], live_holder=live,
+    }, diagnosis=logged_diagnosis, run_id=run['id'], live_holder=live,
             outcome=outcome, detail=detail)
     release_if_held(run, state)
+    if not label:
+        from . import runners
+        label = runners.RUNNERS[run['client']].label if run.get('client') in runners.RUNNERS else (
+            run.get('client') or 'mend')
+    task = run.get('task')
+    if task and state is not None and refused:
+        tasks.comment(task, f'The Dispatched mending ({label})\n\n{logged_diagnosis}'[:4000],
+                      to=['holder'] if live_holder(state) else [], actor=SYSTEM, workspace=run['workspace'])
+    elif task and state is not None and not live and not diagnosis:
+        tasks.comment(task, f'The Dispatched mending ({label}) {detail}.',
+                      actor=SYSTEM, workspace=run['workspace'])
     return outcome, detail

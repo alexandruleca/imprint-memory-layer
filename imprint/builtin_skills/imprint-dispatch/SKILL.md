@@ -59,18 +59,19 @@ When your prompt says you are to **review** the Task, another session did the wo
 
 ## Mending
 
-When your prompt says you are to **mend**, Imprint started you for a **symptom**: a deterministic sign that the flow has stopped moving a Task or a device. Your worktree is a throwaway read-only copy of the project: read it, change nothing, make no commits. You **diagnose** why the flow stopped and write it down. You do **not** repair yet (a later Mend Task adds checked repairs). Never merge, push, delete, move statuses, change settings, edit skills, or touch the person's checkout.
+When your prompt says you are to **mend**, Imprint started you for a **symptom**: a deterministic sign that the flow has stopped moving a Task or a device. Your worktree is a throwaway read-only copy of the project: read it, change nothing, make no commits. You **diagnose** why the flow stopped and write it down. When a checked repair applies, **ask** for it with `mend_repair`; Imprint re-runs its own check and performs the repair only when the check holds. Never merge, push, delete, move statuses, change settings, edit skills, or touch the person's checkout.
 
 1. **Name yourself.** Do **not** claim the Task and do **not** checkpoint: a mending is comment-only so the Task's Handoff and any live or Stale claim stay. The prompt has no claim token.
 2. **Read the symptom** in the prompt (kind, facts, age) and the Task when there is one: `tasks(action="get")`, `tasks(action="history")`, `tasks(action="handoff")`. Search Imprint for earlier decisions. Read the Dispatcher's run logs under `data/dispatch/` when the facts name a run, and the code the symptom points at in your throwaway copy.
 3. **Diagnose.** Say what stopped the flow, with evidence (pass-over reason, failed run, missing commit, Blocker already landed, stale base, CI failure). Prefer causes the Dispatcher or Board already recorded over guesses.
-4. **Write it down.**
-   - On a Task: leave a diagnosis comment. When a live interactive session holds it, comment **to holder only**.
+4. **Ask for a repair** when one of the five fits, via `mend_repair` with the repair name and evidence (and Task / Blocker / run id / instructions as needed). The five: `remove_blocker` (Blocker proven on the base), `repoint_handoff` (recorded commit on no reachable remote; tip is pushed), `release_claim` (Stale and holder process gone), `rerun_ci` (failed or cancelled run, once), `comment_instructions` (numbered steps for the next worker). Imprint refuses when its check does not hold; put every refusal in your diagnosis. On a Task a live interactive session holds, do not request a repair: comment to that holder only.
+5. **Write it down.**
+   - On a Task: leave a diagnosis comment (include refused repairs). When a live interactive session holds it, comment **to holder only**.
    - Always end your last message with exactly `MEND: diagnosis — <one sentence>`, with or without a Task.
-   - Imprint records a Mend log entry from your diagnosis when the run ends: your own comment on the Task, else that line. Without either, the mending is recorded as failed.
-5. **File follow-ups in Backlog only**, with evidence in the description: a systemic cause (code or process that keeps producing the symptom), or a lesson about how agents should work (a skill-change Task). Never create them in Ready.
-6. **A choice only the person can make:** ask a Question (see Rules). Do not invent a repair that moves Board links or claims yourself.
-7. **Never edit the repository.** End once the diagnosis (and any Backlog Tasks) are recorded.
+   - Imprint records a Mend log entry from your diagnosis when the run ends: your own comment on the Task, else that line. Without either, the mending is recorded as failed. Each repair request is also a Mend log entry.
+6. **File follow-ups in Backlog only**, with evidence in the description: a systemic cause (code or process that keeps producing the symptom), or a lesson about how agents should work (a skill-change Task). Never create them in Ready.
+7. **A choice only the person can make:** ask a Question (see Rules). Do not invent a repair outside the five, and never change Board links or claims yourself.
+8. **Never edit the repository.** End once the diagnosis, any repairs, and any Backlog Tasks are recorded.
 
 ## Refining
 

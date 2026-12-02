@@ -12,9 +12,9 @@ from imprint import chat, server
 
 # Tools that change state or this session, or plan with their own model:
 # chat offers its own write tools and recall would nest a model in a model.
-# The Board's tools act as an agent session (ADR 0210), which chat is not.
+# Board tools act as an agent session (ADR 0210), and mend_repair requires a running mending (ADR 0313).
 NOT_FOR_CHAT = {"store", "delete", "purge_sources", "kg_edit", "ingest_url", "ingest_content",
-                "use_workspace", "device_context", "recall", "skill_edit", "tasks", "task_edit"}
+                "use_workspace", "device_context", "recall", "skill_edit", "tasks", "task_edit", "mend_repair"}
 
 
 class CoverageTests(unittest.TestCase):
@@ -25,6 +25,9 @@ class CoverageTests(unittest.TestCase):
         self.assertIn("get_memory", suggested)
         missing = sorted((suggested - NOT_FOR_CHAT) - set(chat.TOOLS))
         self.assertEqual(missing, [], f"suggested by results but not offered to chat: {missing}")
+
+    def test_mend_repair_is_not_exposed_in_chat(self):
+        self.assertNotIn("mend_repair", chat.TOOLS)
 
     def test_voice_gets_every_read_tool(self):
         offered = {schema["function"]["name"] for schema in chat._tool_schemas(read_only=True)}
