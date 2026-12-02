@@ -22,13 +22,26 @@ from .sqlite_wal import enable_wal
 
 _TIMEOUT = 5  # sqlite3.connect's default; a first connection may wait for another creating the file
 _conns: dict[str, sqlite3.Connection] = {}
+# Held while a workspace's connection is opened and pooled, so threads making
+# a process's first call share one: a connection the pool drops stays open
+# until the cycle collector runs, and Windows cannot delete its files until then.
+_pool_lock = threading.Lock()
 
 
 def _get_conn(workspace: str | None = None) -> sqlite3.Connection:
     ws = workspace or config.get_active_workspace()
-    if ws in _conns:
-        return _conns[ws]
+    conn = _conns.get(ws)
+    if conn is not None:
+        return conn
+    with _pool_lock:
+        conn = _conns.get(ws)
+        if conn is None:
+            conn = _open(ws)
+            _conns[ws] = conn
+        return conn
 
+
+def _open(ws: str) -> sqlite3.Connection:
     data_dir = config.get_data_dir()
     data_dir.mkdir(parents=True, exist_ok=True)
     db_path = config.graph_db_path(ws)
@@ -54,16 +67,17 @@ def _get_conn(workspace: str | None = None) -> sqlite3.Connection:
         "CREATE INDEX IF NOT EXISTS idx_taxonomy_axis ON taxonomy(axis)"
     )
     conn.commit()
-    _conns[ws] = conn
     return conn
 
 
 def _close_all() -> None:
-    for conn in _conns.values():
-        try:
-            conn.close()
-        except Exception:
-            pass
+    with _pool_lock:
+        for conn in _conns.values():
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _conns.clear()
 
 
 atexit.register(_close_all)

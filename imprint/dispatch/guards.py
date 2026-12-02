@@ -284,7 +284,7 @@ NO_UPSTREAM = 'no upstream'
 _BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
 
 
-def _made(task: str, workspace: str | None) -> tuple[str, str] | None:
+def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
     """(branch, commit) the Dispatcher's first checkpoint of the Task names
     as where its branch started (ADR 0223); None when it did not make it,
     or the Task is gone."""
@@ -303,7 +303,7 @@ def _made(task: str, workspace: str | None) -> tuple[str, str] | None:
 def recorded_base(task: str, workspace: str | None) -> str | None:
     """The branch the Dispatcher made the Task's branch from, as its first
     checkpoint says (ADR 0223); None when it did not make it."""
-    made = _made(task, workspace)
+    made = branch_origin(task, workspace)
     return made[0] if made else None
 
 
@@ -311,7 +311,7 @@ def made_from(task: str, workspace: str | None) -> str | None:
     """The commit the Dispatcher made the Task's branch from: where the
     Task's own changes start, even when that was another Task's branch
     (ADR 0306); None when it did not make it."""
-    made = _made(task, workspace)
+    made = branch_origin(task, workspace)
     return made[1] if made else None
 
 

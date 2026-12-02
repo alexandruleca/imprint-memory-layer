@@ -79,10 +79,11 @@ macOS jobs run in throwaway Tart VMs that a LaunchAgent starts one per job; see
 **Before (measured).**
 On 2026-12-01, `ci.yml` for `dev` at `a50bf57c` stayed queued from 22:31 UTC until a newer `dev` push replaced it at 23:04 UTC (**33 minutes**) without starting, while all trusted Linux runners ran Branch tests of Task branches already on `dev` (T-z4zy5).
 
-**After (mechanism; live contention not yet observed).**
+**After (measured).**
 After [ADR 0323](adr/0323-branch-tests-yield-to-ci-on-dev-and-main-and-skip-landed-tips.md), Branch tests skip when their tip has landed or when CI for `dev` or `main` is queued, and each push to those branches cancels every active Branch tests run from `free-runners-for-ci.yml` on `ubuntu-latest` (job timeout 5 minutes).
 That removes the Branch tests suite duration from the wait for CI on dev and main: runners free when GitHub applies those cancels, not when a 30-minute suite finishes.
-A live post-change queue time under contention has not been recorded yet (no usable Actions API token in the implementing sessions, and the change is not on `dev`); the first busy push to `dev` or `main` after merge should record created→started for that `ci.yml` run here.
+On 2026-12-02, the push of `dev` at `450659d0` met full contention: seven Branch tests runs held or waited for the trusted Linux runners, five in progress and two queued.
+The canceler run `46855531241` cancelled all seven between 09:53:32 and 09:53:36 UTC, and `ci.yml` run `46855531177`, created at 09:53:18 UTC, started its first self-hosted jobs at 09:54:06 to 09:54:08 UTC (**about 50 seconds**), measured from the Actions API's run and job timestamps (T-5ek5z).
 
 ## Known gaps
 
