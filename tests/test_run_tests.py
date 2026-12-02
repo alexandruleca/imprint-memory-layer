@@ -39,11 +39,12 @@ class RunTests(unittest.TestCase):
 
     def module(self, name: str, body: str) -> None:
         (self.start / f'{name}.py').write_text('import unittest\n\n\nclass Case(unittest.TestCase):\n'
-                                               + textwrap.indent(textwrap.dedent(body), '    '))
+                                               + textwrap.indent(textwrap.dedent(body), '    '), encoding='utf-8')
 
     def run_suite(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, str(SCRIPT), '--start-dir', str(self.start), *args],
-                              capture_output=True, text=True, timeout=120)
+                              capture_output=True, encoding='utf-8', errors='replace', timeout=120,
+                              env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})
 
     def test_a_failing_module_fails_the_run_and_its_worker_shows_why(self):
         self.module('test_good', 'def test_fine(self):\n    pass\n')

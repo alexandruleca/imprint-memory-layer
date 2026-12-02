@@ -110,7 +110,7 @@ def main() -> int:
     sys.stdout.reconfigure(errors='backslashreplace')
     modules = args.modules or modules_in(start)
     try:
-        recorded = json.loads(DURATIONS.read_text())
+        recorded = json.loads(DURATIONS.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         recorded = {}
     groups = pack(modules, recorded, args.jobs)
@@ -171,7 +171,7 @@ def main() -> int:
     for name, seconds in sorted(measured.items(), key=lambda item: -item[1])[:10]:
         print(f'  {seconds:7.1f}s  {name}')
     if args.record and measured:
-        DURATIONS.write_text(json.dumps(dict(sorted({**recorded, **measured}.items())), indent=1) + '\n')
+        DURATIONS.write_text(json.dumps(dict(sorted({**recorded, **measured}.items())), indent=1) + '\n', encoding='utf-8')
     for index, title in failed:
         print(f'::error::{title}' if github else title)
     return 1 if failed else 0
