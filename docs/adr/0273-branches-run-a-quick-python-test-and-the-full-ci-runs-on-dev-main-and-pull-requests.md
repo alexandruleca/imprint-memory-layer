@@ -5,7 +5,9 @@ description: A push to any branch but dev and main runs only the Python suite on
 
 - Status: Amended
 - Date: 2026-11-30
-- Amended by: [ADR 0294](0294-ci-on-dev-and-main-runs-to-completion.md) — pushes to dev and main no longer cancel a CI run in progress
+- Amended by:
+  - [ADR 0294](0294-ci-on-dev-and-main-runs-to-completion.md) — pushes to dev and main no longer cancel a CI run in progress
+  - [ADR 0323](0323-branch-tests-yield-to-ci-on-dev-and-main-and-skip-landed-tips.md) — Branch tests skip or cancel when the tip has landed or when CI for `dev` or `main` needs a runner, including in-progress runs
 - Related: [ADR 0112](0112-ci-runs-on-the-owners-machines.md) (CI runs on the owner's machines), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Imprint pushes Task branches), [ADR 0115](0115-apple-silicon-jobs-run-in-disposable-tart-vms.md) (the macOS jobs)
 
 ## Context
