@@ -481,7 +481,7 @@ def _pull_request(state: dict, workspace: str, history: list[dict] | None = None
         return None
     found = prs.pull_request(url, branch)
     if found is None and prs.unanswered(url, branch):
-        return None  # GitHub did not answer, or the gate held it (ADR 0324): ask again, never settle it
+        return None  # GitHub did not answer, or the gate held it (ADR 0326): ask again, never settle it
     if found is None or found.get('state') in ('MERGED', 'CLOSED'):
         _settled_prs[state['id']] = (stamp, branch, found)
     else:
@@ -580,7 +580,7 @@ def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, tar
     if pr_remote and (noted := pr_landing.noted_head(history)):
         remote, url = pr_remote
         head = noted[1]
-        pr = prs.find(url, head, optional=False)  # a landing in progress (ADR 0324)
+        pr = prs.find(url, head, optional=False)  # a landing in progress (ADR 0326)
         if pr and pr['state'] == 'OPEN' and pr.get('baseRefName') == into and not pr.get('isCrossRepository'):
             tip = pr_landing._remote_tip(path, remote, head)
             if tip and tip == pr.get('headRefOid'):
@@ -807,7 +807,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 spent_pr = pr_head
                 how = f"pull request #{approved['number']} ({approved.get('url') or pr_head}); {how}"
     except github.Deferred as error:
-        # The gate held a call GitHub asked it to (ADR 0324): nothing failed, the next pass tries again.
+        # The gate held a call GitHub asked it to (ADR 0326): nothing failed, the next pass tries again.
         print(f'[imprint] dispatcher waits to deploy {task}: {error}', file=sys.stderr, flush=True)
         return None
     except (git.GitError, prs.GitHubError) as error:

@@ -1677,7 +1677,7 @@ export type DispatchRun = {
 };
 /** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
 export type DispatchRole = "work" | "review" | "refine" | "land" | "mend";
-/** The GitHub gate's account of this device (ADR 0324): gh calls in the last hour, each budget
+/** The GitHub gate's account of this device (ADR 0326): gh calls in the last hour, each budget
  * left as last read (with its reset, seconds since the epoch), and what the gate holds, each said once. */
 export type GitHubBudget = {
   calls: number; by_kind: { core: number; graphql: number }; deferred: number;
@@ -1739,7 +1739,7 @@ export type DispatchStatus = {
     /** A not-landed Task's reason and what to do about it; the strip groups symptoms alike in both. */
     cause?: string | null; action?: string | null;
   }[];
-  /** This device's gh calls and the GitHub budget left (ADR 0324); an older API omits it. */
+  /** This device's gh calls and the GitHub budget left (ADR 0326); an older API omits it. */
   github?: GitHubBudget;
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */

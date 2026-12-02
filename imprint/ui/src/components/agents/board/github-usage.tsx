@@ -8,7 +8,7 @@ function clock(seconds: number) {
 }
 
 /** This device's gh calls in the last hour and each GitHub budget left, with when
- * it resets, as the GitHub gate last read them (ADR 0324). Nothing before the first call. */
+ * it resets, as the GitHub gate last read them (ADR 0326). Nothing before the first call. */
 export function GitHubUsage({ github, className }: { github?: GitHubBudget | null; className?: string }) {
   if (!github) return null;
   const kinds = (Object.keys(LABELS) as (keyof typeof LABELS)[]).filter((kind) => github.budget[kind]);

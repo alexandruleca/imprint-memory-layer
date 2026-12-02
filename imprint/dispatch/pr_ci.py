@@ -1,9 +1,9 @@
-"""Failing checks on Task pull requests, and the same failure on several (ADR 0325).
+"""Failing checks on Task pull requests, and the same failure on several (ADR 0327).
 
 ``pr_ci_failed``: an open pull request of a Task's branch (``task/<id>-…``) or
 of the one Land keeps for it (``land/T-<id>-…``, ADR 0290) whose checks on
 its current head failed. It is read from the repository's open pull requests,
-which the GitHub gate lists once per TTL for every Task branch (ADR 0324),
+which the GitHub gate lists once per TTL for every Task branch (ADR 0326),
 plus one read of each failed run's log for the names of its failing tests and
 steps, kept in this device's Dispatcher store so a run is read once.
 
