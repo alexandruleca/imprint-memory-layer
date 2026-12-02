@@ -187,6 +187,28 @@ class LandingByOwnWork(LandingReasons):
         self.assertEqual(fresh['reason'], landing.NOT_PUSHED)
         self.assertGreater(fresh['fetched'], time.time() - 60)
 
+    def test_fetching_another_branch_does_not_freshen_the_base(self):
+        """FETCH_HEAD from origin/other must not make a stale origin/dev look fresh (ADR 0319)."""
+        work = self.branch_work()
+        _git(self.repo, 'checkout', '-qb', 'other')
+        _commit(self.repo, 'other.md', 'other\n', 'docs: other branch')
+        _git(self.repo, 'push', '-q', 'origin', 'other')
+        _git(self.repo, 'checkout', '-q', 'dev')
+        logged = self.repo / '.git' / 'logs' / 'refs' / 'remotes' / 'origin' / 'dev'
+        old = time.time() - landing.FRESH_FOR - 60
+        os.utime(logged, (old, old))
+        fetch_head = self.repo / '.git' / 'FETCH_HEAD'
+        if fetch_head.exists():
+            os.utime(fetch_head, (old, old))
+        _git(self.repo, 'fetch', '-q', 'origin', 'other')
+        self.assertIn("branch 'other' of", fetch_head.read_text(encoding='utf-8'))
+        self.assertNotIn("branch 'dev' of", fetch_head.read_text(encoding='utf-8'))
+        self.assertGreater(fetch_head.stat().st_mtime, old + 30)
+        self.assertLess(logged.stat().st_mtime, time.time() - landing.FRESH_FOR)
+        stale = self.compute(self.state(commit=work, pushed=False))
+        self.assertTrue(stale['unknown'])
+        self.assertIn('fetched origin/dev over a day ago', stale['action'])
+
     def test_the_background_refresh_fetches_a_stale_base_at_most_hourly(self):
         other = self.root / 'other'
         _git(self.root, 'clone', '-q', '-b', 'dev', str(self.root / 'remote.git'), str(other))

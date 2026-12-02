@@ -399,11 +399,36 @@ def _made_from(task_id: str, workspace: str) -> str | None:
     return _made[key]
 
 
+def _fetch_head_place(folder: dict, git_dir: str) -> str:
+    if folder.get('distro'):
+        return linux_to_windows(posixpath.join(git_dir, 'FETCH_HEAD'), folder['distro'])
+    return os.path.join(git_dir, 'FETCH_HEAD')
+
+
+def _remote_ref_log_place(folder: dict, git_dir: str, remote: str, into: str) -> str:
+    name = f'logs/refs/remotes/{remote}/{into}'
+    if folder.get('distro'):
+        return linux_to_windows(posixpath.join(git_dir, name), folder['distro'])
+    return os.path.join(git_dir, *name.split('/'))
+
+
+def _fetch_head_names(folder: dict, git_dir: str, into: str) -> bool:
+    """Whether ``FETCH_HEAD`` records a fetch of branch ``into`` (ADR 0319)."""
+    try:
+        with open(_fetch_head_place(folder, git_dir), encoding='utf-8', errors='replace') as handle:
+            needle = f"branch '{into}' of "
+            return any(needle in line for line in handle)
+    except OSError:
+        return False
+
+
 def _fetched_at(folder: dict, remote: str, into: str, memo: dict) -> float | None:
     """When this device's copy of ``<remote>/<into>`` last came from the
-    remote: the newest of the repository's ``FETCH_HEAD`` and that ref's
-    log (a clone, a fetch that moved it, a push); None when neither is
-    there. Read from the files, once per read (ADR 0306)."""
+    remote: the newer of that ref's log (a clone, a fetch that moved it, a
+    push) and ``FETCH_HEAD`` when that file names this branch (including a
+    no-op fetch of it); None when neither is there. A fetch of another
+    branch that only rewrites ``FETCH_HEAD`` does not count (ADRs 0306, 0319).
+    Read from the files, once per read."""
     def find() -> float | None:
         git_dir = folder.get('git_dir')
         if not git_dir:
@@ -412,15 +437,15 @@ def _fetched_at(folder: dict, remote: str, into: str, memo: dict) -> float | Non
         if not git_dir:
             return None
         found = []
-        for name in ('FETCH_HEAD', f'logs/refs/remotes/{remote}/{into}'):
-            try:
-                if folder.get('distro'):
-                    place = linux_to_windows(posixpath.join(git_dir, name), folder['distro'])
-                else:
-                    place = os.path.join(git_dir, *name.split('/'))
-                found.append(os.stat(place).st_mtime)
-            except (OSError, ValueError):
-                continue
+        try:
+            found.append(os.stat(_remote_ref_log_place(folder, git_dir, remote, into)).st_mtime)
+        except (OSError, ValueError):
+            pass
+        try:
+            if _fetch_head_names(folder, git_dir, into):
+                found.append(os.stat(_fetch_head_place(folder, git_dir)).st_mtime)
+        except (OSError, ValueError):
+            pass
         return max(found) if found else None
     return guards._once(memo, ('fetched', folder['path'], remote, into), find)  # noqa: SLF001
 
