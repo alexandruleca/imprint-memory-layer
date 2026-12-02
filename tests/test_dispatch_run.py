@@ -200,7 +200,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
         open('done.txt', 'w').write('done')
         for name, text in json.loads(os.environ.get('FAKE_WRITE') or '{{}}').items():  # more of its work
             os.makedirs(os.path.dirname(name) or '.', exist_ok=True)
-            open(name, 'w').write(text)
+            open(name, 'w', encoding='utf-8', newline='').write(text)
         who = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
                    GIT_COMMITTER_EMAIL='t@t')
         subprocess.run(['git', 'add', '-A'], check=True, env=who)

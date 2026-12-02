@@ -21,7 +21,7 @@ def adr_index(records: dict, current: list[int]) -> str:
 
 
 def _out(*args) -> str:
-    return subprocess.run(['git', *args], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(['git', *args], capture_output=True, encoding='utf-8', check=True).stdout.strip()
 
 
 class DeployCase(LoopCase):
@@ -67,7 +67,7 @@ class DeployCase(LoopCase):
 
     def move_base(self, name: str, text: str) -> str:
         _git(self.other, 'pull', '-q', '--ff-only')
-        (self.other / name).write_text(text)
+        (self.other / name).write_text(text, encoding='utf-8', newline='\n')
         _git(self.other, 'add', name)
         _git(self.other, 'commit', '-q', '-m', f'Change {name} elsewhere')
         _git(self.other, 'push', '-q', 'origin', 'dev')
@@ -248,7 +248,7 @@ class DeployTests(DeployCase):
         _git(self.other, 'pull', '-q', '--ff-only')
         for name, text in files.items():
             (self.other / name).parent.mkdir(parents=True, exist_ok=True)
-            (self.other / name).write_text(text)
+            (self.other / name).write_text(text, encoding='utf-8', newline='\n')
         _git(self.other, 'add', '-A')
         _git(self.other, 'commit', '-q', '-m', 'Record decisions elsewhere')
         _git(self.other, 'push', '-q', 'origin', 'dev')

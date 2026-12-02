@@ -7,7 +7,7 @@ import os
 import time
 from unittest.mock import patch
 
-from imprint import needs_you, tasks
+from imprint import landing, needs_you, tasks
 from imprint.dispatch import deploy, dispatched, guards, loop, prs, status, store
 from imprint.tasks.actors import SYSTEM
 
@@ -151,10 +151,14 @@ class PassedNoteTests(DeployCase):
         status.set_roles('default', {'review'})
         self.passed()
         with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
-            # Done, not landed: Waiting to land (ADR 0288). No Deploy → waiting for your merge.
+            # Done, not landed: Waiting to land (ADR 0288). No Deploy → waiting for your merge. The answers
+            # are computed first, as the background refresh does: a read's one-second git budget can run
+            # out on a slow runner, and an answer it could not settle lists nothing (ADR 0302, T-99bj7).
+            landing.refresh('default', force=True)
             [row] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
             self.assertIn('waiting for your merge', row['reason'])
             status.set_roles('default', {'review', 'land'})  # Deploy will take it: reason becomes waiting for Land
+            landing.refresh('default', force=True)
             [waiting] = [r for r in needs_you.rows()['rows'] if r['kind'] == 'landing']
             self.assertIn('waiting for Land', waiting['reason'])
 

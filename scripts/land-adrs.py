@@ -25,7 +25,7 @@ from imprint import adr_landing  # noqa: E402
 
 
 def git(*args: str, check: bool = True) -> str:
-    proc = subprocess.run(['git', *args], capture_output=True, text=True)
+    proc = subprocess.run(['git', *args], capture_output=True, encoding='utf-8')
     if check and proc.returncode:
         sys.exit(f'git {args[0]}: {(proc.stderr or proc.stdout).strip()}')
     return proc.stdout.strip()
