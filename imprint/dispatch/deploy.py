@@ -481,7 +481,7 @@ def _pull_request(state: dict, workspace: str, history: list[dict] | None = None
         return None
     found = prs.pull_request(url, branch)
     if found is None and prs.unanswered(url, branch):
-        return None  # GitHub did not answer, or the gate held it (ADR 0321): ask again, never settle it
+        return None  # GitHub did not answer, or the gate held it (ADR 0324): ask again, never settle it
     if found is None or found.get('state') in ('MERGED', 'CLOSED'):
         _settled_prs[state['id']] = (stamp, branch, found)
     else:
@@ -580,7 +580,7 @@ def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, tar
     if pr_remote and (noted := pr_landing.noted_head(history)):
         remote, url = pr_remote
         head = noted[1]
-        pr = prs.find(url, head, optional=False)  # a landing in progress (ADR 0321)
+        pr = prs.find(url, head, optional=False)  # a landing in progress (ADR 0324)
         if pr and pr['state'] == 'OPEN' and pr.get('baseRefName') == into and not pr.get('isCrossRepository'):
             tip = pr_landing._remote_tip(path, remote, head)
             if tip and tip == pr.get('headRefOid'):
@@ -592,16 +592,6 @@ def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, tar
                         return landing_session.plan(into, target, work, stacked, own, pr_head=head, pr_tip=tip,
                                                     prefix=len(sources))
     return landing_session.plan(into, target, work, stacked, own, merge=merge)
-
-
-def _conflicts(path: str, task: str, branch: str, target: str, work: str) -> tuple[list[str], str | None]:
-    """The files merging ``work`` into ``target`` leaves for a person or a
-    landing session, and the commit to merge in its place: its ADRs numbered
-    for the base, when the base keeps an ADR index (ADR 0305)."""
-    landed = adr_landing.land(path, target, work, _message(branch, task))
-    if landed is None:
-        return pr_landing.conflicts(path, target, work), None
-    return landed.conflicts, landed.source if landed.renumbered else None
 
 
 def _message(branch: str, task: str) -> str:
@@ -655,6 +645,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         _say_once(task, workspace, NO_REMOTE, f'The Dispatcher on this device {NO_REMOTE} ({into}). Merge it yourself, '
                   f'or give the branch an upstream. {_merge_link(folder, None, into, branch)}')
         return None
+    spent_pr = None
     started, run_id = time.time(), uuid.uuid4().hex[:12]
     try:
         git.fetch_branch(path, remote, into)
@@ -696,6 +687,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         direct = can_push and not pr_only and state.get('via') != 'pr' and not state.get('held_pr')
         history = None
         prepared = None
+        adr_result = None
         can_open_pr = not (direct or pr_work) and pr_landing.possible(state, remote_url)
         if not found and state['status'] == 'done' and (
                 pr_work or (not state.get('held_pr') and (direct or can_open_pr))):
@@ -708,7 +700,13 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             if pr_work and pr_landing.conflicts(path, target, pr_work):
                 if approved.get('isCrossRepository'):
                     return None  # Land cannot update a branch in somebody else's fork
-                if prepared and prepared.get('pr_head') == pr_head and prepared.get('pr_tip') == pr_work:
+                noted = pr_landing.noted_head(history)
+                if (noted and noted[1] == pr_head and pr_landing.ADR_PREPARED in noted[0]['data']['text']
+                        and pr_work == pr_landing.prepared_head(noted, pr_head)):
+                    adr_result = adr_landing.land(path, target, pr_work, _message(pr_head, task))
+                if adr_result and adr_result.commit:
+                    can_open_pr, pr_work, prepared = True, None, None
+                elif prepared and prepared.get('pr_head') == pr_head and prepared.get('pr_tip') == pr_work:
                     can_open_pr, pr_work = True, None
                 elif start_landing:
                     return start_landing(landing_session.plan(into, target, work, [], [],
@@ -719,7 +717,14 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 found = 'evidence', prepared['tip']
             elif not prepared and not pr_work:
                 stacked = pr_landing.stacked_on(path, state, workspace, base, work, target)
-                conflicted, merge = ([], None) if stacked else _conflicts(path, task, branch or work[:12], target, work)
+                conflicted, merge = [], None
+                if not stacked:
+                    adr_result = adr_landing.land(path, target, work, _message(branch or work[:12], task))
+                    if adr_result is None:
+                        conflicted = pr_landing.conflicts(path, target, work)
+                    else:
+                        conflicted = adr_result.conflicts
+                        merge = adr_result.source if adr_result.renumbered else None
                 if stacked or conflicted:
                     own, _ = pr_landing.naming(pr_landing.commits(path, target, work), task, branch) if stacked else ([], [])
                     if stacked and not own:
@@ -749,6 +754,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 how = f"pull request #{pr['number']} merged as {pr['merge'][:12]}" + \
                     (f" ({pr['url']})" if pr.get('url') else '')
                 pushed = pr['merge']
+                spent_pr = pr['head']
         elif state.get('held_pr') and not (pr_work or can_open_pr):
             return None  # an unchanged PR still waits for the person
         # Where the role may not push, a pull request the person merges (ADR 0290), once its
@@ -758,7 +764,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 return None
             return pr_landing.land(folder, state, workspace, history or tasks.history(task, workspace=workspace),
                                    remote=remote, remote_url=remote_url, into=into, target=target, base=base,
-                                   branch=branch, work=work, prepared=prepared)
+                                   branch=branch, work=work, prepared=prepared, adr_result=adr_result)
         elif guards.is_task_branch(base) and not prepared:
             _say_once(task, workspace, TASK_BASE, lambda: _task_base_note(folder, workspace, base, branch))
             return None
@@ -798,9 +804,10 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             how, pushed = outcome[1], outcome[2]
             base_ci.pushed(remote_url, into, task, pushed)
             if pr_work:
+                spent_pr = pr_head
                 how = f"pull request #{approved['number']} ({approved.get('url') or pr_head}); {how}"
     except github.Deferred as error:
-        # The gate held a call GitHub asked it to (ADR 0321): nothing failed, the next pass tries again.
+        # The gate held a call GitHub asked it to (ADR 0324): nothing failed, the next pass tries again.
         print(f'[imprint] dispatcher waits to deploy {task}: {error}', file=sys.stderr, flush=True)
         return None
     except (git.GitError, prs.GitHubError) as error:
@@ -810,8 +817,10 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         print(f'[imprint] dispatcher {detail} ({task})', file=sys.stderr, flush=True)
         _failed(task, workspace, run_id, folder, remote, into, branch, str(error))
         return run
-    if branch and branch.startswith('task/') and branch != into:
-        git.result(path, 'push', '--quiet', remote, '--delete', branch, timeout=git.NETWORK_TIMEOUT, network=True)
+    spent = (branch if branch and branch.startswith('task/') else None,
+             spent_pr if spent_pr and spent_pr.startswith(pr_landing.LAND) else None)
+    for name in dict.fromkeys(b for b in spent if b and b != into):
+        git.result(path, 'push', '--quiet', remote, '--delete', name, timeout=git.NETWORK_TIMEOUT, network=True)
     if state['status'] == 'review':  # an approved pull request the Shepherd merged (ADR 0270)
         tasks.move(task, 'done', actor=SYSTEM, workspace=workspace)
     shown = commit if commit and git.has_commit(path, commit) else work

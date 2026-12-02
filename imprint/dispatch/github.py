@@ -1,4 +1,4 @@
-"""Every ``gh`` call Imprint makes, inside one GitHub API budget (ADR 0321).
+"""Every ``gh`` call Imprint makes, inside one GitHub API budget (ADR 0324).
 
 One GitHub user's limits (5,000 REST requests and 5,000 GraphQL points an
 hour) are shared by every device, every Dispatcher and every agent session

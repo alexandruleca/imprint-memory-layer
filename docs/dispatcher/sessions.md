@@ -49,7 +49,7 @@ While concurrency is full or a limit holds the Dispatcher, it starts nothing but
 
 ## GitHub budget
 
-Every `gh` call Imprint makes goes through one gate that counts it and keeps within your GitHub account's hourly budget, which every device, agent session and terminal signed in as you shares ([ADR 0321](../adr/0321-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
+Every `gh` call Imprint makes goes through one gate that counts it and keeps within your GitHub account's hourly budget, which every device, agent session and terminal signed in as you shares ([ADR 0324](../adr/0324-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
 Before background polling (the CI symptom above, pull-request reads for the strip, Needs you, Land's line-up and the Shepherd) it reads what is left with `gh api rate_limit`, which GitHub does not count, at most once a minute.
 While less than `dispatch.github.floor` percent (20 by default) of a budget is left, that polling waits until GitHub's reset, and the strip and status say so once.
 What you ask for and merges in progress still go through: opening or editing a pull request, a landing under way, the approval check before a merge, Land's base CI check and Mend's CI rerun.
