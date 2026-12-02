@@ -10,7 +10,7 @@ function subscribe() {
 
 /** Compact top-bar note when this page has no person-acting secret: browser
  * tabs and a desktop window opened without the launcher stay readable, and
- * the note says how to reopen (ADR 0324). Lives in the TopBar so it adds no
+ * the note says how to reopen (ADR 0330). Lives in the TopBar so it adds no
  * height inside <main> and uses role="note" so it is not a second status
  * region. */
 export function PersonActingNotice() {

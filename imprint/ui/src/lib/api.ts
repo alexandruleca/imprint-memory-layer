@@ -75,7 +75,7 @@ let dashboardSecret: string | null | undefined;
 /** Server detail when a person-acting write lacks the launch secret (ADR 0320). */
 const PERSON_ACTING_REFUSED = "Only the person's dashboard may do this";
 
-/** What the page shows instead of that bare 403 (ADR 0324). */
+/** What the page shows instead of that bare 403 (ADR 0330). */
 export const PERSON_ACTING_CLOSED =
   "This page can only read. Reopen the dashboard from the desktop app or run imprint ui open.";
 

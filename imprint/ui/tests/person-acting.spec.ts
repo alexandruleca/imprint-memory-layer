@@ -1,13 +1,13 @@
 import { test, expect } from '@playwright/test';
 import { mockUi } from './ui-fixtures';
 
-/** Person-acting secret lifetime after a reload (ADR 0324): the desktop app
+/** Person-acting secret lifetime after a reload (ADR 0330): the desktop app
  * re-supplies the fragment; a browser tab that loses it stays readable and
  * says how to reopen. */
 
 test('a reload that re-supplies the fragment keeps person-acting (desktop policy)', async ({ page }) => {
   // The fixture's init script re-adds #dashboard= on every load, as the desktop
-  // app does on reload (ADR 0324).
+  // app does on reload (ADR 0330).
   const secrets: string[] = [];
   await page.route('**/api/**', async route => {
     const secret = route.request().headers()['x-imprint-dashboard'];

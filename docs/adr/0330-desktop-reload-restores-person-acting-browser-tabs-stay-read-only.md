@@ -1,5 +1,5 @@
 ---
-title: ADR 0324 — Desktop reload restores person-acting; browser tabs stay read-only
+title: ADR 0330 — Desktop reload restores person-acting; browser tabs stay read-only
 description: After a reload the desktop app re-supplies the person-acting fragment so writes keep working; a browser tab that lost the secret stays readable and says how to reopen.
 ---
 

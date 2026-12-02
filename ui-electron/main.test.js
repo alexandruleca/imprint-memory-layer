@@ -1210,7 +1210,7 @@ test('the owned service credential reaches new and existing Agents windows with 
   assert.equal(agents.url, `${ORIGIN}/agents/?window=agents&needs=1#dashboard=${secret}`);
 });
 
-test('a desktop reload re-adds the person-acting secret after the page stripped it (ADR 0324)', async () => {
+test('a desktop reload re-adds the person-acting secret after the page stripped it (ADR 0330)', async () => {
   const secret = 'from-launcher';
   const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`] });
   await settle();

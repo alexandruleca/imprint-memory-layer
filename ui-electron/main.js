@@ -343,7 +343,7 @@ function loadInWindow(contents, url) {
   window.loadURL(url).catch(() => {});
 }
 
-/** Re-supply the person-acting fragment after the page strips it (ADR 0324).
+/** Re-supply the person-acting fragment after the page strips it (ADR 0330).
  * Same-origin navigations keep it; F5 / Ctrl+R / Cmd+R reload with it. */
 function keepPersonActingSecret(contents, { onCloseKey } = {}) {
   contents.on('will-navigate', (e, url) => {
@@ -1039,7 +1039,7 @@ function openAgents(task = null) {
   window.on('close', () => saveCompanionBounds(window, AGENTS_BOUNDS));
   window.on('closed', () => { if (agentsWin === window) agentsWin = null; });
   // Ctrl+W (Cmd+W) closes it, as a window with an app menu would; reload
-  // re-supplies the person-acting fragment (ADR 0324).
+  // re-supplies the person-acting fragment (ADR 0330).
   keepPersonActingSecret(window.webContents, {
     onCloseKey(event) {
       event.preventDefault();

@@ -6,7 +6,7 @@ description: Person-acting dashboard writes require a per-launch secret that onl
 - Status: Amended
 - Date: 2026-12-01
 - Amends: [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) — its boundary for the loopback dashboard API: person-acting routes now require the per-launch secret
-- Amended by: [ADR 0324](0324-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) — credential lifetime across a reload of an already-authorised page
+- Amended by: [ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) — credential lifetime across a reload of an already-authorised page
 - Related: [ADR 0024](0024-enforce-local-service-boundaries.md) (loopback peer/Host/Origin), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md), [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md), [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md)
 
 ## Context
