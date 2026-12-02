@@ -1,5 +1,5 @@
 ---
-title: ADR 0305 — A Task’s own block holds landing
+title: ADR 0318 — A Task’s own block holds landing
 description: Land waits for a Task's own block to clear before merging reviewed work or an approved pull request.
 ---
 

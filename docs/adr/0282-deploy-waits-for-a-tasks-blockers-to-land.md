@@ -8,7 +8,7 @@ description: Deploy and the Shepherd's merge leave a reviewed Task until every B
 - Amends:
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — what it deploys: a Task a Dispatched review passed waits until its Blockers have landed in the base it merges into
   - [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — its merge: a Task whose pull request is approved waits for its Blockers the same way
-- Amended by: [ADR 0305](0305-a-tasks-own-block-holds-landing.md) — the Task’s own block also holds landing
+- Amended by: [ADR 0318](0318-a-tasks-own-block-holds-landing.md) — the Task’s own block also holds landing
 - Related: [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) (when a Blocker counts as landed), [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md) (`PROBE_EVERY`), [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) (what else deploy skips each pass), [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) (reviews skip a Task waiting on another)
 
 ## Context
