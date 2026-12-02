@@ -50,12 +50,12 @@ The logic lives in `scripts/ci_branch_tests.py`, with `scripts/test-ci-branch-te
 - A CI run for `dev` or `main` no longer waits behind Branch tests of tips already on those branches, nor behind in-progress Branch tests of tips that have not landed.
 - On each push to `dev` or `main`, every active Branch tests run yields; the next free trusted runner prefers CI.
 - A Branch tests run that was cancelled starts again on the next push to that Task branch.
-- The wait for online CI under Branch tests contention is bounded by the hosted canceler job and GitHub's cancel propagation, not by the Branch tests suite duration or Land's merge rate.
+- The wait for CI on dev and main under Branch tests contention is bounded by the hosted canceler job and GitHub's cancel propagation, not by the Branch tests suite duration or Land's merge rate.
 
 ## Invalidation conditions
 
 - If CI for `dev` or `main` still waits more than a few minutes behind Branch tests after cancels often enough to miss prerelease tips, then reserve a trusted runner for `ci.yml` or shorten the canceler path further.
-- If cancelling in-progress Branch tests too often leaves Task branches without a finished suite before Review lands, then re-queue a single Branch tests run after online CI starts, or reserve capacity after all.
+- If cancelling in-progress Branch tests too often leaves Task branches without a finished suite before Review lands, then re-queue a single Branch tests run after CI on dev or main starts, or reserve capacity after all.
 - If GitHub adds workflow-wide job priority across workflows, prefer that to cancelling Branch tests.
 
 ## Validation

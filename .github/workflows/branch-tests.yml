@@ -2,7 +2,7 @@ name: Branch tests
 
 # A branch other than dev and main (a Task's, a fix's) runs the Python suite
 # once on Linux: no dashboard build, no native matrix, no installers or smoke
-# (ADR 0273). The full CI runs when the work reaches online or a pull
+# (ADR 0273). The full CI runs when the work reaches dev or main or a pull
 # request. Only people with write access push branches here, so the trusted
 # runners take it (ADR 0112).
 #

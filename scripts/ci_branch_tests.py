@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Gate and cancel Branch tests so landed tips and online CI do not hold runners.
+"""Gate and cancel Branch tests so landed tips and CI on dev and main do not hold runners.
 
 Branch tests share the trusted Linux runners with ci.yml. A Task branch often
-lands in online before its Branch tests start or finish, and while those runs
+lands in dev or main before its Branch tests start or finish, and while those runs
 hold every runner a ci.yml push stays queued (T-z4zy5). This module:
 
 - ``gate``: skip the suite when HEAD is already on origin/dev or origin/main,
   or when a CI run for those branches is queued waiting for a runner.
-- ``cancel``: cancel Branch tests whose tip is already on the pushed online
-  commit, and while CI for online needs a runner cancel every queued *and*
+- ``cancel``: cancel Branch tests whose tip is already on the pushed dev or main
+  commit, and while CI for dev or main needs a runner cancel every queued *and*
   in-progress Branch tests run so a trusted runner frees within minutes.
 
 The canceler runs on a GitHub-hosted runner so it never waits on the trusted
@@ -31,14 +31,14 @@ BRANCH_TESTS_WORKFLOW = 'branch-tests.yml'
 CI_WORKFLOW = 'ci.yml'
 
 
-def tip_is_landed(is_ancestor: Callable[[str, str], bool], tip: str, online_tips: Iterable[str]) -> bool:
-    """True when ``tip`` is an ancestor of (or equal to) any online tip."""
+def tip_is_landed(is_ancestor: Callable[[str, str], bool], tip: str, base_tips: Iterable[str]) -> bool:
+    """True when ``tip`` is an ancestor of (or equal to) any dev or main tip."""
     tip = tip.strip()
     if not tip:
         return False
-    for online in online_tips:
-        online = online.strip()
-        if online and is_ancestor(tip, online):
+    for base in base_tips:
+        base = base.strip()
+        if base and is_ancestor(tip, base):
             return True
     return False
 
@@ -48,25 +48,25 @@ def should_skip_suite(*, landed: bool, ci_queued: bool) -> tuple[bool, str]:
     if landed:
         return True, 'tip already on origin/dev or origin/main'
     if ci_queued:
-        return True, 'CI for online is queued; yielding the runner'
+        return True, 'CI for dev or main is queued; yielding the runner'
     return False, 'run the suite'
 
 
 def runs_to_cancel(
     runs: Iterable[dict[str, Any]],
     *,
-    online_sha: str,
+    base_sha: str,
     is_ancestor: Callable[[str, str], bool],
     ci_queued: bool,
 ) -> list[dict[str, Any]]:
     """Branch-tests runs to cancel: landed tips, or every active run while CI waits.
 
     Leaving non-landed in-progress runs alone lets four of them occupy every
-    trusted runner for up to the Branch tests timeout, so online CI can wait
+    trusted runner for up to the Branch tests timeout, so CI on dev and main can wait
     far longer than minutes (T-z4zy5 review). When CI needs a runner, cancel
     queued and in-progress Branch tests alike.
     """
-    online_sha = online_sha.strip()
+    base_sha = base_sha.strip()
     chosen: list[dict[str, Any]] = []
     seen: set[int] = set()
     for run in runs:
@@ -75,7 +75,7 @@ def runs_to_cancel(
             continue
         status = run.get('status') or ''
         head = (run.get('head_sha') or '').strip()
-        landed = bool(head and online_sha and is_ancestor(head, online_sha))
+        landed = bool(head and base_sha and is_ancestor(head, base_sha))
         if landed or (ci_queued and status in ('queued', 'in_progress')):
             chosen.append(run)
             seen.add(run_id)
@@ -133,7 +133,7 @@ def _list_runs(repo: str, token: str, workflow: str, *, status: str) -> list[dic
     return list(payload.get('workflow_runs') or [])
 
 
-def _ci_queued_for_online(repo: str, token: str) -> bool:
+def _ci_queued_for_base(repo: str, token: str) -> bool:
     for run in _list_runs(repo, token, CI_WORKFLOW, status='queued'):
         # Push runs set head_branch to the branch name (dev / main).
         if (run.get('head_branch') or '') in ('dev', 'main'):
@@ -153,7 +153,7 @@ def _resolve_repo() -> str:
     raise RuntimeError('GITHUB_REPOSITORY is unset and origin is not a GitHub URL')
 
 
-def _online_tips_via_api(repo: str, token: str) -> list[str]:
+def _base_tips_via_api(repo: str, token: str) -> list[str]:
     tips: list[str] = []
     for name in ('dev', 'main'):
         try:
@@ -174,14 +174,14 @@ def cmd_gate(args: argparse.Namespace) -> int:
     landed = False
     ci_queued = False
     if token:
-        # Compare API, not a shallow fetch: merge-base needs the online history.
-        online = _online_tips_via_api(repo, token)
+        # Compare API, not a shallow fetch: merge-base needs the dev and main history.
+        bases = _base_tips_via_api(repo, token)
 
         def is_ancestor(older: str, newer: str) -> bool:
             return _api_is_ancestor(older, newer, repo=repo, token=token)
 
-        landed = tip_is_landed(is_ancestor, tip, online)
-        ci_queued = _ci_queued_for_online(repo, token)
+        landed = tip_is_landed(is_ancestor, tip, bases)
+        ci_queued = _ci_queued_for_base(repo, token)
     else:
         print('gate: no GH_TOKEN/GITHUB_TOKEN; cannot detect landed tip or queued CI', file=sys.stderr)
     skip, reason = should_skip_suite(landed=landed, ci_queued=ci_queued)
@@ -196,9 +196,9 @@ def cmd_cancel(args: argparse.Namespace) -> int:
     if not token:
         raise RuntimeError('GH_TOKEN or GITHUB_TOKEN is required to cancel runs')
     repo = _resolve_repo()
-    online_sha = args.sha or os.environ.get('GITHUB_SHA', '').strip()
-    if not online_sha:
-        raise RuntimeError('online SHA missing: pass --sha or set GITHUB_SHA')
+    base_sha = args.sha or os.environ.get('GITHUB_SHA', '').strip()
+    if not base_sha:
+        raise RuntimeError('dev or main SHA missing: pass --sha or set GITHUB_SHA')
 
     def is_ancestor(older: str, newer: str) -> bool:
         return _api_is_ancestor(older, newer, repo=repo, token=token)
@@ -206,10 +206,10 @@ def cmd_cancel(args: argparse.Namespace) -> int:
     active: list[dict[str, Any]] = []
     for status in ('queued', 'in_progress'):
         active.extend(_list_runs(repo, token, BRANCH_TESTS_WORKFLOW, status=status))
-    # A push to online always starts ci.yml, so treat CI as needing the runners
+    # A push to dev or main always starts ci.yml, so treat CI as needing the runners
     # even if its run row is not visible as queued yet (same-event race).
     ci_queued = True
-    targets = runs_to_cancel(active, online_sha=online_sha, is_ancestor=is_ancestor, ci_queued=ci_queued)
+    targets = runs_to_cancel(active, base_sha=base_sha, is_ancestor=is_ancestor, ci_queued=ci_queued)
     for run in targets:
         run_id = int(run['id'])
         head = (run.get('head_sha') or '')[:8]
@@ -229,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     gate.set_defaults(func=cmd_gate)
 
     cancel = sub.add_parser('cancel', help='Cancel obsolete or yielding Branch tests')
-    cancel.add_argument('--sha', default='', help='Online tip (default: GITHUB_SHA)')
+    cancel.add_argument('--sha', default='', help='Pushed dev or main tip (default: GITHUB_SHA)')
     cancel.set_defaults(func=cmd_cancel)
 
     args = parser.parse_args(argv)
