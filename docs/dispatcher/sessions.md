@@ -11,6 +11,17 @@ On one device a Task has one session at a time, so a review never starts while i
 When a session's client ends, whatever it left running in its process group ends too (on Linux, macOS and inside WSL), and on Linux, macOS and inside WSL so does every process that carries its run's marker in its environment, such as the shell commands Cursor CLI runs in sessions of their own, so its worktree is not left in use.
 An automatic update waits while a Dispatched session runs or is being started on the device, whoever started it, since a session can work for a long stretch without calling Imprint ([ADR 0175](../adr/0175-releases-install-by-themselves-when-nothing-would-be-interrupted.md)).
 
+## Temp folders and free space
+
+Each run gets a temp folder of its own on disk, `~/.imprint/tmp/<run id>`, made private to you, and inside the WSL distribution's home for a project that lives there.
+`TMPDIR`, `TMP` and `TEMP` point at it for the client and everything it starts, so build copies, package and build caches, Claude Code's scratch folder and Cursor CLI's sandbox folders land there rather than in `/tmp`, which WSL keeps in memory.
+The prompt names the folder, and the `imprint-dispatch` skill tells sessions to build throwaway copies under `$TMPDIR`.
+When the run ends, however it ends (done, failed, stopped, past its time limit, or never started), the Dispatcher removes the folder after ending what the client left running, read-only files such as Go's module cache included.
+A folder its run's end could not remove, such as one still in use or one a crash left, Upkeep removes once that run is no longer under way; it removes only the folders of runs this device recorded, never another Imprint data folder's.
+The Dispatcher starts no session while the disk holding the run temp folders, or `/tmp`, has less than `dispatch.min_free_percent` free (10% by default, `0` never holds), here or in a running WSL distribution its projects live in.
+The Board's strip and `imprint tasks dispatch status` say which disk is short, in the same place as the daily limit; sessions already running go on.
+[ADR 0324](../adr/0324-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md), [ADR 0325](../adr/0325-the-dispatcher-starts-no-session-while-the-temp-disk-is-nearly-full.md).
+
 ## Pass-overs and failures
 
 The Dispatcher stores its runs in `data/dispatch.sqlite3` and their logs in `data/dispatch/`.
@@ -42,7 +53,23 @@ Each has a `dispatch.mend.*` threshold:
 - `dispatch.mend.deploy_conflicts` (2) times Land met conflicts on one Done Task within `dispatch.mend.deploy_conflict_hours` (24): each landing session that began with Git stopped on conflicts counts once.
   The symptom can appear on any paired device that has received the conflict notes and clears when the Task lands or the count in the window falls below the threshold;
 - a finished CI run on the base that failed, when `gh` is available (`dispatch.mend.ci_failed`): checked at most every five minutes: `imprint tasks dispatch status` waits for the check, the Board's strip starts it in the background and shows the last answer, and Needs you shows what it last found.
+- failing checks on an open pull request of a Task's branch, or of the one Land keeps for it (`pr_ci_failed`, `dispatch.mend.pr_ci_failed`), with the pull request, its head, the failed checks and the failing tests or steps, read once from each failed run's log ([ADR 0327](../adr/0327-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md)).
+  It comes with the same check as the base's CI, from the repository's open pull requests listed once for every Task branch;
+- a pull request whose checks passed on an earlier head and fail on a head that only took in newer work from its base, by a clean merge or a rebase, while neither the base nor other pull requests fail the same way (`base_moved_broke`): a conflict in meaning git cannot see, such as a budget two changes each kept alone ([ADR 0328](../adr/0328-a-pull-request-that-passed-and-fails-once-its-base-moved-is-a-symptom.md)).
+  Imprint keeps each head's outcome, compares the two heads with git in this device's folder of the project, and names the Tasks behind the commits taken in; its mending looks for the conflict and names that work;
+- the same check failing on the same test, or the same step, on two or more pull requests into one base within `dispatch.mend.base_flake_hours` (24): one `base_flake` symptom on the base that lists them, while their own symptoms wait under it.
+  Its mending diagnoses once and files one Task; once that Task lands, Imprint reruns each waiting run once through `rerun_ci`'s checks, and comments on the Task of each pull request whose run cannot hold the fix that its next worker should take the base in.
 
 Symptoms show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in Needs you's **Symptoms** group with their facts and age, whether or not Mend is on.
 Each disappears when its cause clears.
 While concurrency is full or a limit holds the Dispatcher, it starts nothing but still checks each Task it passed over: one no longer in line is forgotten, and one passed over for its project's folder or for work missing from this device is checked again, so its symptom ends when that is fixed.
+
+## GitHub budget
+
+Every `gh` call Imprint makes goes through one gate that counts it and keeps within your GitHub account's hourly budget, which every device, agent session and terminal signed in as you shares ([ADR 0326](../adr/0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
+Before background polling (the CI symptom above, pull-request reads for the strip, Needs you, Land's line-up and the Shepherd) it reads what is left with `gh api rate_limit`, which GitHub does not count, at most once a minute.
+While less than `dispatch.github.floor` percent (20 by default) of a budget is left, that polling waits until GitHub's reset, and the strip and status say so once.
+What you ask for and merges in progress still go through: opening or editing a pull request, a landing under way, the approval check before a merge, Land's base CI check and Mend's CI rerun.
+When GitHub refuses a call for a rate limit, every call of that kind (REST or GraphQL) waits until the time GitHub gives: the budget's reset when it is spent, a retry-after when GitHub names one, else a minute that doubles while GitHub keeps refusing.
+One list of a repository's open pull requests, asked at most every five minutes, answers every open Task branch there; a branch with none open is asked about alone.
+`imprint tasks dispatch status`, the Board's strip and Settings' Dispatcher section show this device's `gh` calls in the last hour and each budget left with the time it resets.

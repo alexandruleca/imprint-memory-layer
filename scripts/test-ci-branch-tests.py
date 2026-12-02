@@ -77,4 +77,24 @@ assert not mod.runs_to_cancel(
     busy, base_sha='dev-tip', is_ancestor=busy_anc, ci_queued=False,
 )
 
+# a run that finished before its cancel request (409) is skipped; the rest are still cancelled
+asked = []
+def finished_one(run_id):
+    asked.append(run_id)
+    if run_id == 21:
+        raise mod.GitHubAPIError(409, 'Cannot cancel a workflow run that is completed.')
+targets = [{'id': 20}, {'id': 21}, {'id': 22}]
+assert mod.cancel_runs(targets, finished_one) == 2
+assert asked == [20, 21, 22], asked
+
+# any other refusal still fails the command
+def refused(run_id):
+    raise mod.GitHubAPIError(403, 'Resource not accessible by integration')
+try:
+    mod.cancel_runs([{'id': 30}], refused)
+except mod.GitHubAPIError as error:
+    assert error.code == 403
+else:
+    raise AssertionError('a 403 must fail the cancel command')
+
 print('test-ci-branch-tests: ok')

@@ -42,7 +42,7 @@ class BaseCITests(DeployCase):
         self.addCleanup(patcher.stop)
         return patcher.start()
 
-    def answer(self, *args):
+    def answer(self, *args, optional=True):
         if args[:2] != ('run', 'list') or '--workflow' not in args:
             return '[]'  # unrelated PR lookup or generic Mend symptom
         self.assertEqual(args[args.index('--workflow') + 1], 'ci.yml')
@@ -228,7 +228,7 @@ class BaseCITests(DeployCase):
         self.answers['main', self.initial] = {'conclusion': 'success'}
         entered, release = threading.Event(), threading.Event()
 
-        def answer(*args):
+        def answer(*args, optional=True):
             if '--workflow' in args and args[args.index('--branch') + 1] == 'dev':
                 entered.set()
                 if not release.wait(10):
@@ -255,7 +255,7 @@ class BaseCITests(DeployCase):
         self.person_done()
         entered, release = threading.Event(), threading.Event()
 
-        def answer(*args):
+        def answer(*args, optional=True):
             if '--workflow' in args and args[args.index('--commit') + 1] == self.initial:
                 entered.set()
                 if not release.wait(10):

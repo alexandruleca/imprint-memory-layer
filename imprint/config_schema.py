@@ -100,6 +100,7 @@ DISPATCH_LIMITS = {
     'dispatch.review_rounds': (1, 20),
     'dispatch.decision_wait_hours': (0, 720),
     'dispatch.unlanded_limit': (0, 100),
+    'dispatch.min_free_percent': (0, 50),
     # Mend symptom thresholds (ADR 0299); 0 turns that check off.
     'dispatch.ci_wait_minutes': (1, 1440),
     'dispatch.mend.pass_over_minutes': (0, 24 * 60),
@@ -108,7 +109,17 @@ DISPATCH_LIMITS = {
     'dispatch.mend.deploy_conflicts': (0, 20),
     'dispatch.mend.deploy_conflict_hours': (0, 720),
     'dispatch.mend.daily_limit': (0, 100),
+    'dispatch.mend.base_flake_hours': (0, 720),
+    # Percent of an hour's GitHub budget below which optional polling waits (ADR 0326).
+    'dispatch.github.floor': (0, 90),
 }
+
+
+def _bounded_float(raw: Any, low: float, high: float) -> float:
+    value = float(raw)
+    if value < low or value > high:
+        raise ValueError(f'must be between {low} and {high}')
+    return value
 
 
 def dispatch_concurrency(raw: Any) -> int:
@@ -117,6 +128,10 @@ def dispatch_concurrency(raw: Any) -> int:
 
 def dispatch_daily_limit(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.daily_limit'])
+
+
+def dispatch_min_free_percent(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.min_free_percent'])
 
 
 def dispatch_session_minutes(raw: Any) -> int:
@@ -507,6 +522,9 @@ SETTINGS: list[Setting] = [
             "Failed Dispatched sessions in a row after which the Dispatcher switches itself off; 0 never (up to 100)"),
     Setting("dispatch.unlanded_limit",      "IMPRINT_DISPATCH_UNLANDED_LIMIT",      5,  dispatch_unlanded_limit,
             "Done Tasks of one project that may wait to land before Work starts no new Ready Task there; 0 never (up to 100)"),
+    Setting("dispatch.min_free_percent",    "IMPRINT_DISPATCH_MIN_FREE_PERCENT",    10, dispatch_min_free_percent,
+            "Percent of the temp filesystem (the runs' temp folders, or /tmp) that must be free for a Dispatched "
+            "session to start; 0 never holds (up to 50, ADR 0325)"),
     Setting("dispatch.setup_projects",      "IMPRINT_DISPATCH_SETUP_PROJECTS",      True, bool,
             "Clone the projects this device's Dispatcher has work for but no folder for"),
     Setting("dispatch.review_rounds",       "IMPRINT_DISPATCH_REVIEW_ROUNDS",       4,  dispatch_review_rounds,
@@ -548,9 +566,19 @@ SETTINGS: list[Setting] = [
             "Hours over which deploy conflicts are counted for a symptom; 0 off"),
     Setting("dispatch.mend.ci_failed", "IMPRINT_DISPATCH_MEND_CI_FAILED", True, bool,
             "Whether a finished failing CI run on a project's base is a symptom when gh is available"),
+    # Failing checks on Task pull requests (ADR 0327).
+    Setting("dispatch.mend.pr_ci_failed", "IMPRINT_DISPATCH_MEND_PR_CI_FAILED", True, bool,
+            "Whether failing checks on an open Task pull request are a symptom when gh is available"),
+    Setting("dispatch.mend.base_flake_hours", "IMPRINT_DISPATCH_MEND_BASE_FLAKE_HOURS", 24.0,
+            lambda raw: _bounded_float(raw, *DISPATCH_LIMITS['dispatch.mend.base_flake_hours']),
+            "Hours within which the same failure on two or more pull requests of one base is one symptom on the base; 0 off"),
     Setting("dispatch.mend.daily_limit", "IMPRINT_DISPATCH_MEND_DAILY_LIMIT", 6,
             lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.daily_limit']),
             "Mending sessions this device may start a day when Mend is on; 0 starts none"),
+    # The GitHub gate every gh call goes through (ADR 0326).
+    Setting("dispatch.github.floor", "IMPRINT_DISPATCH_GITHUB_FLOOR", 20,
+            lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.github.floor']),
+            "Percent of an hour's GitHub API budget below which optional polling waits for the reset; 0 never waits (up to 90)"),
 
     # ── Hosted agent sessions (ADR 0278) ──────────────────────
     # Sessions the person starts and talks to on the Agents page; the

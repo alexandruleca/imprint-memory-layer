@@ -422,6 +422,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many Dispatched sessions may fail in a row (end without reaching Review, crash, or run past their time limit) before the Dispatcher switches its other roles off on this device and tells you in a comment. Mend stays on if you enabled it. Stopped sessions and mendings leave the streak unchanged. 3 by default; 0 never switches it off.",
         "example": "1: to look at the very first failure before anything else runs.",
     },
+    "dispatch.min_free_percent": {
+        "help": "How much of the temp filesystem must be free, in percent, for the Dispatcher to start a session: the disk that holds each run's own temp folder (~/.imprint/tmp, inside WSL for projects there) and /tmp, which WSL keeps in memory. Below it the Dispatcher starts nothing and its status says which disk is short, instead of letting builds and tests fail with \"no space left on device\". Running sessions go on. 10 by default; 0 never holds.",
+        "example": "5: on a large disk that stays above 5% free but under 10%.",
+    },
     "dispatch.unlanded_limit": {
         "help": "How many Done Tasks of one project may wait to land on its base before Work starts no new Ready Task in that project. Review, Land, landing rework (a Task sent back after Done) and other projects keep running. The Board's strip and Needs you say when Work is paused. 5 by default; 0 never pauses Work.",
         "example": "3: to pause new work in a project sooner when reviewed Tasks pile up off its base.",
@@ -454,9 +458,21 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Whether the latest finished CI run on a project's base that failed is a symptom when gh is available. The answer is cached for a few minutes so a Dispatcher pass stays cheap. On by default.",
         "example": "false: when this device has no GitHub access or you do not want CI red as a symptom.",
     },
+    "dispatch.mend.pr_ci_failed": {
+        "help": "Whether failing checks on an open pull request of a Task's branch, or of the one Land keeps for it, are a symptom when gh is available (ADR 0327). Imprint reads them from the list of the repository's open pull requests the GitHub gate keeps, and reads each failed run's log once for the names of its failing tests and steps. On by default.",
+        "example": "false: when pull requests' checks are watched elsewhere.",
+    },
+    "dispatch.mend.base_flake_hours": {
+        "help": "Hours within which the same check failing on the same test (or step) on two or more pull requests into one base is one symptom on the base instead of one per pull request (ADR 0327). Its mending diagnoses once and files one Task; once that lands, Imprint reruns the waiting runs once. 24 by default; 0 keeps every pull request's failure apart.",
+        "example": "72: to gather failures that recur over a few days.",
+    },
     "dispatch.mend.daily_limit": {
         "help": "How many mending sessions this device may start in a day when Mend is on. Mendings also count toward dispatch.concurrency and dispatch.daily_limit. 6 by default; 0 starts none.",
         "example": "2: to keep Mend diagnoses rare on a quiet device.",
+    },
+    "dispatch.github.floor": {
+        "help": "Every gh call Imprint makes goes through one gate that counts it and reads what is left of your GitHub account's hourly budget, which every device and agent session signed in as you shares (ADR 0326). While less than this percent of a budget is left, background polling (CI and pull-request checks, Mend's symptoms) waits until GitHub's reset; what you ask for and merges in progress still go through. 20 by default; 0 never holds polling.",
+        "example": "40: to keep more of the hour for your own gh and agents on a busy account.",
     },
     "dispatch.setup_projects": {
         "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Imprint never deletes a clone. On by default.",

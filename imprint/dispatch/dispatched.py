@@ -29,7 +29,7 @@ import uuid
 from .. import dashboard_auth, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
-from . import folders, git, guards, landing_session, runners, store, worktrees
+from . import folders, git, guards, landing_session, run_temp, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -192,6 +192,40 @@ def _released_at_persons_word(run: dict) -> bool:
         elif event['kind'] == 'released' and said and event['session'] in ours:
             return True
     return False
+
+
+def pull_request_lines(symptom: dict | None) -> list[str]:
+    """What a mending of failing pull-request checks is told (ADR 0327)."""
+    from . import pr_ci
+    kind = (symptom or {}).get('kind')
+    if kind == pr_ci.BASE_FLAKE:
+        waiting = '; '.join(f"#{pr.get('number')} ({pr.get('task')}, run {pr.get('run') or '?'}, {pr.get('pr_url') or ''})"
+                            for pr in (symptom.get('prs') or [])[:10])
+        filed = pr_ci.filed_for(symptom['id'])
+        if filed:
+            return [f'- Waiting pull requests: {_line(waiting)}',
+                    f'- An earlier mending of this base failure already filed {filed}: do not file another. '
+                    f'Diagnose, and comment what you find on {filed}. Once it lands, Imprint re-runs each waiting '
+                    'run once; do not ask for rerun_ci on them yourself.']
+        return [f'- Waiting pull requests: {_line(waiting)}',
+                '- The same check fails the same way on several pull requests into one base: diagnose it once, '
+                'on the base, and file one Task for it in Backlog (task_edit create) with the evidence, putting '
+                f"the line `{pr_ci.MARKER} {symptom['id']}` in its description. Once that Task lands, Imprint "
+                're-runs each waiting run once; do not ask for rerun_ci on them yourself.']
+    if kind == pr_ci.BASE_MOVED_BROKE:
+        named = ', '.join(symptom.get('others') or []) or 'the commits named in the facts'
+        return [f"- The work it met: {_line(named)}",
+                f"- This pull request passed its checks before it took in {symptom.get('base') or 'its base'}'s newer "
+                f"work and fails after, though git merged it cleanly: look for a conflict in meaning, not text, "
+                f"between this Task's change and {named} (a budget both kept alone, a renamed API, a test that "
+                'counts things). Then file a Task for it, or comment numbered instructions for this Task\'s next '
+                f'worker (comment_instructions), and name {named} in your diagnosis comment.']
+    if kind == pr_ci.PR_CI_FAILED:
+        return ['- The facts name the pull request, its head, the failed checks and runs, and the tests or steps '
+                "that failed as Imprint read them from the run's log. Tell a failure of the Task's own change from "
+                'a flake: for a flake ask for rerun_ci on the run; for its own failure comment numbered instructions '
+                'for its next worker (comment_instructions).']
+    return []
 
 
 def handoff_lines(handoff: dict | None, project: str) -> list[str]:
@@ -404,12 +438,11 @@ def review_decision_in_run(run: dict) -> str | None:
 
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
            note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = (),
-           symptom: dict | None = None, live_holder: dict | None = None, landed: dict | None = None) -> str:
-    """The Dispatched session's prompt: the Task, where to work, the claim
-    token, its Handoff when it was worked on before, its client's ``note``
-    about its own sandbox, and the instructions of ``imprint-dispatch``.
-    ``landed`` (``landed_work``) names a reviewed Task's own commits when its
-    base already holds them."""
+           symptom: dict | None = None, live_holder: dict | None = None, landed: dict | None = None,
+           tmp_dir: str = '') -> str:
+    """The Dispatched session's prompt: the Task, where to work, its temp
+    folder, claim token, Handoff, client sandbox note, and instructions.
+    ``landed`` names reviewed commits already held by the base."""
     doing = {'work': 'work on', 'review': 'review', 'refine': 'refine',
              'shepherd': 'judge whether the person is needed on', 'landing': 'land',
              'mend': 'mend'}[role]
@@ -432,6 +465,8 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
         f'- Workspace: {workspace}: pass workspace="{workspace}" on every Imprint call',
         f"- Project: {project}: pass project=\"{project}\" when you create a Task",
         where,
+        *([f'- Your temp folder: {tmp_dir}, your $TMPDIR: build throwaway copies there, never under a /tmp path '
+           'of your own; it goes when this run ends'] if tmp_dir else []),
         *([f"- Base: {worktree['base']} at {worktree['base_commit']}"]
           if not worktree.get('scratch') and not worktree.get('fresh', True) else []),
         *([f"- Base merge in progress: Imprint started merging {worktree['base']} at "
@@ -478,6 +513,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            *(['- Asked by the person: they asked for this mending, with or without a symptom. Find why the '
               'flow is not moving this Task, or say that nothing stops it.']
              if (symptom or {}).get('kind') == 'asked' else []),
+           *pull_request_lines(symptom),
            *([f"- Live holder: {tasks.label(live_holder)} holds this Task. "
               "Diagnose and comment to holder only; do not ask a Question or request a repair."]
              if live_holder else
@@ -709,6 +745,17 @@ def client_dir_path(run_id: str):
 def _remove_client_dir(run_id: str) -> None:
     import shutil
     shutil.rmtree(client_dir_path(run_id), ignore_errors=True)  # a file still open on Windows stays: harmless
+
+
+def _remove_temp(run: dict) -> None:
+    """The run's temp folder goes with it (ADR 0324); what cannot go now, Upkeep sweeps later."""
+    try:
+        if not run_temp.remove(run['id'], run.get('distro')):
+            print(f"[imprint] dispatcher could not remove the temp folder of run {run['id']} yet",
+                  file=sys.stderr, flush=True)
+    except Exception as error:  # its folder must not keep the run from being recorded
+        print(f"[imprint] dispatcher could not remove the temp folder of run {run['id']}: {error}",
+              file=sys.stderr, flush=True)
 
 
 def log_tail(path, limit: int = LOG_TAIL, *, client: str = '') -> str:
@@ -1078,9 +1125,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
                                            base=base, target=target, refresh_error=refresh_error,
                                            prior_branch=prior_branch, prior_tip=prior_tip))
+        # The run's own temp folder on disk, gone when the run ends however it ends (ADR 0324).
+        tmp_dir = run_temp.make(run_id, distro)
         # The client's own folder beside the .last file, as the client sees it.
         context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],
-                   'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client'}
+                   'last_message': last_message, 'client_dir': last_message[:-len('.last')] + '.client',
+                   'tmp_dir': tmp_dir}
         runners.check(runner.argv(binary, context))  # a refused command line goes no further
         fields = {'worktree': worktree['path'], 'branch': worktree['branch'], 'base': worktree['base']}
         if landing:
@@ -1138,7 +1188,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         text = prompt(prompt_state, workspace=workspace, worktree=worktree, token=claimed.get('token') or '',
                       role=role, note=runner.note, handoff=handoff, base=review_base,
                       said=persons_comments(state['id'], workspace) if state.get('id') else (),
-                      symptom=symptom, live_holder=live_holder, landed=landed)
+                      symptom=symptom, live_holder=live_holder, landed=landed, tmp_dir=tmp_dir)
         # What the client may do where it runs beyond what every run gets
         # (Codex: loopback behind its proxy), asked of the binary that starts
         # now, in the worktree it starts in: a Codex updated or replaced since
@@ -1147,13 +1197,15 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         context = {**clients.offers(runner, binary, distro, worktree['cwd']), **context}
         argv = runners.check(runner.argv(binary, context))
         if distro:
-            argv = wsl.launch(distro, worktree['cwd'], argv, run_id)
+            argv = wsl.launch(distro, worktree['cwd'], argv, run_id, run_temp.variables(tmp_dir))
         _call_off(cancelled)  # the last moment it can be called off
         if role == 'mend' and not mending.holds_claim(run):
             raise Cancelled('another device claimed the mending first')
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
         env = _env(workspace, run_id)
+        if not distro:
+            env.update(run_temp.variables(tmp_dir))  # inside a distribution, wsl.launch sets them there
         own = runner.prepare(client_dir_path(run_id), context, distro)  # Cursor CLI: the run's own settings
         env.update(own)
         if distro:
@@ -1514,6 +1566,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
         return run  # Already recorded, by whoever saw it end first.
     workspace, task = run['workspace'], run['task']
     _remove_client_dir(run_id)  # the client has ended, or never started
+    _remove_temp(run)
     if run.get('stop_reason'):
         reason, stopped = run['stop_reason'], True
     state = _state_or_none(task, workspace)
