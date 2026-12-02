@@ -345,7 +345,12 @@ def _conversation(holder: dict | None) -> str | None:
 
 def handoff(task: str, workspace: str | None = None) -> dict:
     """What the next agent starts from: the Task, who held it, its
-    checkpoints, where the work is, and the previous holder's conversation."""
+    checkpoints, where the work is, and the previous holder's conversation.
+
+    The latest non-landing checkpoint supplies the progress note. Branch and
+    commit come from the newest non-landing checkpoint that recorded either,
+    so a later branchless checkpoint (a read-only Dispatched start) does not
+    hide earlier Git work (ADR 0223)."""
     with _reading(workspace) as conn:
         uid = _uid(conn, task)
         view = _view(conn)
@@ -353,10 +358,15 @@ def handoff(task: str, workspace: str | None = None) -> dict:
     shown = view.public(view.by_uid[uid])
     checkpoints = [{**e['data'], 'by': _who(e), 'at': e['recorded_at']} for e in events if e['kind'] == 'checkpoint']
     last = next((checkpoint for checkpoint in reversed(checkpoints) if not checkpoint.get('landing')), None)
+    # Same event for both fields: a newer branch-only or commit-only record
+    # replaces an older pair, and a checkpoint with neither is skipped.
+    located = next((checkpoint for checkpoint in reversed(checkpoints)
+                    if not checkpoint.get('landing')
+                    and (checkpoint.get('branch') or checkpoint.get('commit'))), None)
     files = []
     for checkpoint in reversed(checkpoints):
         files.extend(f for f in checkpoint.get('files', []) if f not in files)
     previous = shown['holder'] or shown.get('previous_holder')
     return {'task': shown, 'previous_holder': previous, 'last_checkpoint': last, 'checkpoints': checkpoints[-10:],
-            'branch': (last or {}).get('branch'), 'commit': (last or {}).get('commit'), 'files': files[:100],
+            'branch': (located or {}).get('branch'), 'commit': (located or {}).get('commit'), 'files': files[:100],
             'conversation': _conversation(previous)}
