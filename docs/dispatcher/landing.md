@@ -1,5 +1,5 @@
 ---
-title: Dispatcher pushing, Deploy and landing
+title: Dispatcher pushing and Land
 ---
 
 When a session moves its Task to Review, Imprint itself (never the session) pushes the Task's branch to the remote the base branch tracks, without force, so another device can review or take it over; before reviewing or taking over, a device fetches that branch ([ADR 0238](../adr/0238-task-branches-travel-through-the-base-branchs-remote.md)).

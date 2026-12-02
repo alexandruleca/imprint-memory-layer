@@ -123,7 +123,7 @@ A project whose branch tracks no remote has all its work only here, so its quiet
 - [Projects, folders and clones](dispatcher/projects.md)
 - [Clients and sandboxes](dispatcher/clients.md)
 - [Branches, base merges and worktrees](dispatcher/worktrees.md)
-- [Pushing, Deploy, Shepherd and Blockers landing](dispatcher/landing.md)
+- [Pushing, Land and Blockers landing](dispatcher/landing.md)
 - [Claims, stopping, failures and limits](dispatcher/sessions.md)
 - [Refine](dispatcher/refine.md)
 
