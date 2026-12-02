@@ -615,6 +615,55 @@ class NextTests(TasksTestCase):
         self.assertEqual([c['text'] for c in handoff['checkpoints']], ['Tokenizer done.', 'Grammar half done.'])
         self.assertEqual(handoff['conversation'], 'conversation/5c1d2e3f')
 
+    def test_a_handoff_keeps_earlier_git_work_after_a_branchless_checkpoint(self):
+        # T-ne4vx: a read-only Dispatched start records neither field; the
+        # next worker still needs the earlier branch and commit.
+        task = self.ready('Parser')
+        holder = tasks.agent('conversation:worker', name='grimforge', client='claude-code')
+        tasks.claim(task, actor=holder, workspace='default')
+        tasks.checkpoint(task, 'Tokenizer done.', branch='task/x-parser', commit='aaa111',
+                         next_step='Write the grammar.', files=['a.py'], actor=holder, workspace='default')
+        tasks.renew('conversation:worker', pid=dead_pid())
+        reviewer = tasks.agent('conversation:reviewer', name='quill', client='codex')
+        tasks.claim(task, actor=reviewer, workspace='default')
+        tasks.checkpoint(task, 'Dispatched to review a hand-back with Codex.',
+                         next_step='Judge whether the person is needed.', actor=reviewer, workspace='default')
+        handoff = tasks.handoff(task, workspace='default')
+        self.assertEqual(handoff['last_checkpoint']['text'], 'Dispatched to review a hand-back with Codex.')
+        self.assertEqual(handoff['last_checkpoint']['next'], 'Judge whether the person is needed.')
+        self.assertEqual((handoff['branch'], handoff['commit']), ('task/x-parser', 'aaa111'))
+        self.assertEqual([c['text'] for c in handoff['checkpoints']],
+                         ['Tokenizer done.', 'Dispatched to review a hand-back with Codex.'])
+        self.assertNotIn('branch', handoff['checkpoints'][-1])
+        self.assertNotIn('commit', handoff['checkpoints'][-1])
+
+    def test_a_handoff_takes_git_metadata_from_the_newest_checkpoint_that_has_it(self):
+        task = self.ready('Parser')
+        holder = tasks.agent('conversation:worker', name='grimforge', client='claude-code')
+        tasks.claim(task, actor=holder, workspace='default')
+        tasks.checkpoint(task, 'Earlier pair.', branch='task/x-old', commit='aaa111',
+                         actor=holder, workspace='default')
+        tasks.checkpoint(task, 'Branch only.', branch='task/x-new', actor=holder, workspace='default')
+        handoff = tasks.handoff(task, workspace='default')
+        self.assertEqual((handoff['branch'], handoff['commit']), ('task/x-new', None))
+        tasks.checkpoint(task, 'Commit only.', commit='bbb222', actor=holder, workspace='default')
+        handoff = tasks.handoff(task, workspace='default')
+        self.assertEqual((handoff['branch'], handoff['commit']), (None, 'bbb222'))
+        tasks.checkpoint(task, 'No git.', next_step='Wait.', actor=holder, workspace='default')
+        handoff = tasks.handoff(task, workspace='default')
+        self.assertEqual(handoff['last_checkpoint']['text'], 'No git.')
+        self.assertEqual((handoff['branch'], handoff['commit']), (None, 'bbb222'))
+
+    def test_a_handoff_with_no_git_checkpoint_has_neither_branch_nor_commit(self):
+        task = self.ready('Parser')
+        holder = tasks.agent('conversation:worker', name='grimforge', client='claude-code')
+        tasks.claim(task, actor=holder, workspace='default')
+        tasks.checkpoint(task, 'Only a note.', next_step='Keep going.', actor=holder, workspace='default')
+        handoff = tasks.handoff(task, workspace='default')
+        self.assertEqual(handoff['last_checkpoint']['text'], 'Only a note.')
+        self.assertIsNone(handoff['branch'])
+        self.assertIsNone(handoff['commit'])
+
 
 
 class CommentTests(TasksTestCase):

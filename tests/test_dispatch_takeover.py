@@ -86,6 +86,49 @@ class BranchTests(TakeoverCase):
         self.assertIn('Previous holder: wanderer (codex)', prompt)
         self.assertIn(stale, prompt)
 
+    def test_work_after_a_branchless_checkpoint_starts_from_the_earlier_commit(self):
+        # T-ne4vx: a read-only (or equivalent) checkpoint with no branch/commit
+        # must not make Work seed a fresh branch from base when the earlier
+        # commit is here and the Task branch ref is not.
+        tasks.move(self.task, 'backlog')
+        task = tasks.create('Add a done file', project='shop', status='ready',
+                            acceptance=['finished'], priority='P0')['id']
+        earlier = f'task/{task[2:].lower()}-earlier-work'
+        _git(self.repo, 'checkout', '-q', '-b', earlier)
+        (self.repo / 'half.txt').write_text('first half\n')
+        _git(self.repo, 'add', 'half.txt')
+        _git(self.repo, 'commit', '-q', '-m', 'first half')
+        commit = self.base_commit()
+        _git(self.repo, 'checkout', '-q', 'dev')
+        _git(self.repo, 'branch', '-q', '-D', earlier)
+        worker = tasks.agent('conversation:earlier', name='wanderer', client='codex')
+        tasks.claim(task, actor=worker)
+        tasks.checkpoint(task, 'Wrote the first half', branch=earlier, commit=commit,
+                         next_step='Add the done file', actor=worker)
+        tasks.release(task, actor=worker)
+        reviewer = tasks.agent('conversation:handback', name='quill', client='claude-code')
+        tasks.claim(task, actor=reviewer)
+        tasks.checkpoint(task, 'Dispatched to review a hand-back with Claude Code.',
+                         next_step='Judge whether the person is needed.', actor=reviewer)
+        tasks.release(task, actor=reviewer)
+        handoff = tasks.handoff(task)
+        self.assertEqual(handoff['last_checkpoint']['text'],
+                         'Dispatched to review a hand-back with Claude Code.')
+        self.assertEqual((handoff['branch'], handoff['commit']), (earlier, commit))
+        status.switch('default', True)
+
+        run = self.dispatcher.dispatch()
+        self.settle()
+
+        self.assertEqual(run['task'], task)
+        self.assertTrue(run['branch'].startswith(f'task/{task[2:].lower()}-'))
+        ancestry = subprocess.run(
+            ['git', '-C', run['worktree'], 'merge-base', '--is-ancestor', commit, 'HEAD'])
+        self.assertEqual(ancestry.returncode, 0)
+        log = subprocess.run(['git', '-C', run['worktree'], 'log', '--format=%s', '-3'],
+                             capture_output=True, text=True).stdout
+        self.assertIn('first half', log)
+
     def base_commit(self):
         return subprocess.run(['git', '-C', str(self.repo), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip()
 
