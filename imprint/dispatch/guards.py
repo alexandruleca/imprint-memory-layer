@@ -215,7 +215,7 @@ def after_failure(run: dict) -> None:
 
 
 def switch_off_after_failures(run: dict) -> bool:
-    """Switch every role of every workspace's Dispatcher on this device off
+    """Switch the other roles of each workspace's Dispatcher on this device off, preserving Mend,
     after ``dispatch.failure_limit`` failures in a row (ADR 0237), and tell
     the person once, on the last failed Task. True when it switched off.
 
@@ -227,12 +227,18 @@ def switch_off_after_failures(run: dict) -> bool:
         return False
     from . import status
     failures = failures_in_a_row()
+    switched = False
     for workspace in store.switched_on_workspaces():
-        status.set_roles(workspace, set())
-        # What tells this switch-off from the person's own (ADR 0299).
-        store.record_switch_off(workspace, failure_limit=limit, failures=failures, task=run.get('task'))
-    tasks.comment(run['task'], f'The Dispatcher on this device switched itself off, every role, after {limit} '
-                  'Dispatched sessions failed in a row; the comments on their Tasks say why. Switch its roles on '
+        roles = store.roles(workspace)
+        if roles - {'mend'}:
+            status.set_roles(workspace, roles & {'mend'},
+                             failure={'limit': limit, 'count': failures, 'task': run.get('task')})
+            switched = True
+    if not switched:
+        return False
+    tasks.comment(run['task'], f'The Dispatcher on this device switched itself off after {limit} '
+                  'Dispatched sessions failed in a row. It switched off every role except Mend, which stays on if you '
+                  'enabled it. The comments on the failed Tasks say why. Switch the other roles on '
                   'again from the Board when that is fixed.', to=['user'], actor=SYSTEM, workspace=run['workspace'])
     return True
 

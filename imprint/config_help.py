@@ -419,7 +419,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "4: to keep the Dispatcher's use of your clients' plans small.",
     },
     "dispatch.failure_limit": {
-        "help": "How many Dispatched sessions may fail in a row (end without reaching Review, crash, or run past their time limit) before the Dispatcher switches itself off on this device and tells you in a comment. Sessions you stop do not count. 3 by default; 0 never switches it off.",
+        "help": "How many Dispatched sessions may fail in a row (end without reaching Review, crash, or run past their time limit) before the Dispatcher switches its other roles off on this device and tells you in a comment. Mend stays on if you enabled it. Stopped sessions and mendings leave the streak unchanged. 3 by default; 0 never switches it off.",
         "example": "1: to look at the very first failure before anything else runs.",
     },
     "dispatch.unlanded_limit": {
@@ -435,7 +435,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "1: to see the first failure as a symptom at once.",
     },
     "dispatch.mend.switch_off": {
-        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom, until a role is switched on again. Only a switch-off the Dispatcher recorded counts, never roles you switched off yourself. Turning this setting off also hides the switch-off from Needs you. On by default.",
+        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom, until a role other than Mend is switched on again. Only a switch-off the Dispatcher recorded counts, never roles you switched off yourself. Turning this setting off also hides the switch-off from Needs you. On by default.",
         "example": "false: hide the switch-off symptom. The comment on the last failed Task still appears.",
     },
     "dispatch.mend.not_landed_hours": {
