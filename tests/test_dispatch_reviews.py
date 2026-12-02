@@ -561,6 +561,8 @@ class ReviewBaseTests(LoopCase):
         base = self._commit('later.txt')
         dispatched.run(self.task, role='review')
         self.assertEqual(self._review_against(), base)
+        prompt = json.loads(self.record.read_text())['prompt']
+        self.assertNotRegex(prompt, r'(?m)^- Work already in the base:')
 
     def test_a_reviewer_of_interactive_work_diffs_against_the_base_that_was_merged(self):
         _git(self.repo, 'checkout', '-q', '-b', 'feature/x')
@@ -589,6 +591,81 @@ class ReviewBaseTests(LoopCase):
                                           text=True).split()
         self.assertEqual(parents, [tip, base])
         self.assertIn(f'continuing at {merged}', mine[-1]['data']['text'])
+
+
+class LandedWorkReviewTests(LoopCase):
+    """A review of a Task whose work its base already holds (T-z4vek): the
+    prompt names the Task's own commits or the merge that landed them, not
+    only a base whose three-dot diff is empty."""
+
+    def _rev(self, *args):
+        return subprocess.check_output(['git', '-C', str(self.repo), 'rev-parse', *args], text=True).strip()
+
+    def _landed_line(self):
+        prompt = json.loads(self.record.read_text())['prompt']
+        return next(line for line in prompt.splitlines() if line.startswith('- Work already in the base:'))
+
+    def test_work_landed_by_a_merge_is_reviewed_through_that_merge(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+            worked = dispatched.run(self.task)
+        work = self._rev(worked['branch'])
+        _git(self.repo, 'merge', '-q', '--no-ff', '-m', 'Merge the Task by hand', worked['branch'])
+        merge, onto = self._rev('HEAD'), self._rev('HEAD^1')
+        (self.repo / 'later.txt').write_text('later')
+        _git(self.repo, 'add', 'later.txt')
+        _git(self.repo, 'commit', '-q', '-m', 'later')
+
+        with patch.dict(os.environ, {'FAKE_REVIEW': 'nothing'}):
+            dispatched.run(self.task, role='review')
+        line = self._landed_line()
+        self.assertIn(f"holds this Task's work (its commit {work})", line)
+        self.assertIn(f'`git diff {onto} {merge}`', line)
+        self.assertIn(f'`git log {onto}..{merge}`', line)
+        self.assertIn('decide as usual', line)
+
+        # The next review starts from the integration the first one checkpointed, a merge
+        # on the Task branch that the base does not hold, and still finds the landing merge.
+        integrated = tasks.handoff(self.task)['commit']
+        self.assertNotEqual(integrated, work)
+        again = dispatched.run(self.task, role='review')
+        self.assertIn(f'`git diff {onto} {merge}`', self._landed_line())
+        self.assertEqual(tasks.get(self.task)['status'], 'done', again)
+
+    def test_work_fast_forwarded_into_the_base_is_reviewed_as_its_own_commits(self):
+        made = self._rev('HEAD')
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+            worked = dispatched.run(self.task)
+        work = self._rev(worked['branch'])
+        _git(self.repo, 'merge', '-q', '--ff-only', worked['branch'])
+
+        dispatched.run(self.task, role='review')
+        line = self._landed_line()
+        self.assertIn(f'`git log --first-parent {made}..{work}`', line)
+        self.assertIn(f'`git diff {made} {work}`', line)
+
+    def test_work_committed_on_the_base_by_an_interactive_session_is_named(self):
+        (self.repo / 'done.txt').write_text('done')
+        _git(self.repo, 'add', 'done.txt')
+        _git(self.repo, 'commit', '-q', '-m', 'Add done.txt')
+        work = self._rev('HEAD')
+        me = tasks.agent('conversation:interactive', client='codex')
+        tasks.claim(self.task, actor=me)
+        tasks.checkpoint(self.task, 'Done on dev', branch='dev', commit=work, actor=me)
+        tasks.move(self.task, 'review', actor=me)
+
+        dispatched.run(self.task, role='review')
+        self.assertIn(f'from `git show {work}` back', self._landed_line())
+
+    def test_a_branch_with_no_commits_of_its_own_names_no_landed_work(self):
+        made = self._rev('HEAD')
+        at_base = {'tip': made, 'base_commit': made}
+        self.assertIsNone(dispatched.landed_work(str(self.repo), at_base, checked=made, made=made))
+        self.assertEqual(dispatched.landed_work(str(self.repo), at_base, checked=made, made=None), {'work': made})
+        (self.repo / 'more.txt').write_text('more')
+        _git(self.repo, 'add', 'more.txt')
+        _git(self.repo, 'commit', '-q', '-m', 'more')
+        ahead = {'tip': self._rev('HEAD'), 'base_commit': made}  # changes the base lacks: the diff is not empty
+        self.assertIsNone(dispatched.landed_work(str(self.repo), ahead, checked=self._rev('HEAD'), made=made))
 
 
 class CrossClientTests(ClientsCase):
