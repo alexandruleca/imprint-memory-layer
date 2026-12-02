@@ -13,7 +13,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from . import config, hosted
-from .hosted import clients, from_task
+from .hosted import clients, confine, from_task
 
 router = APIRouter(prefix="/api/agents/hosted")
 
@@ -62,7 +62,7 @@ def hosted_options(project: str = ""):
                                 "reason": str(error)})
     return {"client": "cursor", "label": clients.CURSOR.label, "workspace": workspace, "projects": projects,
             "modes": list(clients.MODES), "max": sessions.limit(), "running": len(hosted.running()),
-            "notice": sessions.NO_SANDBOX}
+            "notice": confine.FORM_NOTICE}
 
 
 @router.get("/models")

@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from emulation import slack
 from imprint import agent_activity, hosted, permission_prompts as pp, processes, workspace_policy
-from imprint.hosted import acp, clients, record, sessions
+from imprint.hosted import acp, clients, confine, record, sessions
 
 FAKE = Path(__file__).with_name('fake_acp_agent.py')
 GITHUB_TOKEN = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'
@@ -118,7 +118,9 @@ class StartTests(HostedCase):
         self.assertTrue(any(m.get('method') == 'session/set_mode' and m['params']['modeId'] == 'plan' for m in self.received()))
         view = session.view()
         self.assertEqual((view['mode'], view['title'], view['sandbox']), ('plan', 'Fake title', False))
-        self.assertEqual(view['notice'], 'No sandbox: commands outside your allowlist ask you')
+        # The test's binary has no sandbox helper beside it: unconfined, and the notice says why (ADR 0322).
+        self.assertEqual(view['notice'], "No sandbox (Cursor's sandbox helper, cursorsandbox, is not beside its "
+                                         "binary): commands outside your allowlist ask you")
         kept = record.load(self.data / 'hosted' / f'{session.id}.jsonl')
         self.assertEqual([e['kind'] for e in kept], ['prompt', 'reply', 'turn'])
         self.assertNotIn(GITHUB_TOKEN, json.dumps(kept))
@@ -652,6 +654,9 @@ class TaskStartTests(HostedCase):
         self.assertEqual(started['cwd'], str(self.project_dir))
         kept = json.loads((self.data / 'hosted' / f'{session.id}.json').read_text(encoding='utf-8'))
         self.assertEqual(kept['task'], view['task'])
+        # It needs Imprint's tools to claim the Task, which do not run in Cursor's sandbox (ADR 0322).
+        self.assertEqual((kept['sandbox'], kept['sandbox_reason']), (False, confine.TASK_REASON))
+        self.assertTrue(session.view()['notice'].startswith(f'No sandbox ({confine.TASK_REASON})'))
         # Imprint holds no claim for it: the session's own takes it.
         from imprint import tasks
         self.assertIsNone(tasks.get(task['id'])['holder'])
