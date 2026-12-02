@@ -1869,11 +1869,14 @@ def api_config():
     from dataclasses import asdict
     from .config_schema import SETTINGS, display_value, resolve
     from .config_help import HELP
+    from .dispatch import stopgaps
+    by_key = {entry['key']: entry for entry in stopgaps.active()
+              if entry['kind'] == stopgaps.KIND_SETTING}
     settings = []
     for s in SETTINGS:
         val, source = resolve(s.key)
         explained = HELP.get(s.key, {})
-        settings.append({
+        row = {
             "key": s.key,
             "value": display_value(s, val),
             "source": source,
@@ -1886,7 +1889,15 @@ def api_config():
             "secret": s.secret,
             "choices": [asdict(c) for c in s.options()],
             "custom": s.custom,
-        })
+        }
+        entry = by_key.get(s.key)
+        if entry:
+            row["stopgap"] = {
+                "id": entry["id"], "previous": entry["previous"], "current": entry["current"],
+                "until_kind": entry["until_kind"], "until_value": entry["until_value"],
+                "condition": stopgaps.condition_text(entry),
+            }
+        settings.append(row)
     return {"settings": settings}
 
 
@@ -1934,15 +1945,33 @@ async def api_config_set(key: str, request: Request):
     if value is None:
         return JSONResponse({"error": "value required"}, status_code=400)
     from .config_schema import SETTINGS_BY_KEY, display_value, set_value
+    from .dispatch import stopgaps
     try:
-        val = set_value(key, str(value))
+        val = set_value(
+            key, str(value),
+            until_tasks=body.get("until_tasks") or body.get("untilTasks"),
+            until_commits=body.get("until_commits") or body.get("untilCommits"),
+            until_date=body.get("until_date") or body.get("untilDate"),
+            workspace=workspace_name(body.get("workspace")),
+        )
     except KeyError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
+    except PermissionError as e:
+        return JSONResponse({"error": str(e)}, status_code=403)
     _tagging_settings_changed(key)
     _optional_tool_changed(key, val)
-    return {"ok": True, "value": display_value(SETTINGS_BY_KEY[key], val)}
+    active = stopgaps.active(key=key)
+    payload = {"ok": True, "value": display_value(SETTINGS_BY_KEY[key], val)}
+    if active:
+        entry = active[-1]
+        payload["stopgap"] = {
+            "id": entry["id"], "previous": entry["previous"], "current": entry["current"],
+            "until_kind": entry["until_kind"], "until_value": entry["until_value"],
+            "condition": stopgaps.condition_text(entry),
+        }
+    return payload
 
 
 @app.delete("/api/config/{key:path}")
@@ -1953,6 +1982,8 @@ def api_config_reset(key: str):
         removed = reset_value(key)
     except KeyError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
+    except PermissionError as e:
+        return JSONResponse({"error": str(e)}, status_code=403)
     _tagging_settings_changed(key)
     return {"ok": True, "removed": removed}
 

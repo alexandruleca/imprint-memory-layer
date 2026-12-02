@@ -188,7 +188,8 @@ async def dispatch_switch(request: Request):
     choice, made on the Board (agents have no tool for it). ``roles`` sets
     exactly the roles on (ADR 0237); ``role_clients`` pins a client per
     session-starting role; ``on`` and ``refine`` are the older switches,
-    kept as shortcuts."""
+    kept as shortcuts. With ``roles``, ``until_tasks``, ``until_commits`` or
+    ``until_date`` marks the switch temporary (a stopgap, ADR 0331)."""
     from .dispatch import status
     try:
         body = await _body(request)
@@ -205,9 +206,12 @@ async def dispatch_switch(request: Request):
             raise ValueError('role_clients is a map of role name to client name or ""')
         if not given and roles is None and role_clients is None:
             raise ValueError('give roles, role_clients, on, refine or keep')
+        until = {key: body.get(key) for key in ('until_tasks', 'until_commits', 'until_date') if body.get(key)}
+        if until and roles is None:
+            raise ValueError('until_tasks, until_commits and until_date mark a roles change temporary: give roles')
         workspace = config.get_active_workspace()
         if roles is not None:
-            status.set_roles(workspace, roles)
+            status.set_roles(workspace, roles, **until)  # until_*: a stopgap (ADR 0331)
         if role_clients is not None:
             status.set_role_clients(workspace, role_clients)
         if 'on' in body:
@@ -217,7 +221,7 @@ async def dispatch_switch(request: Request):
         if 'keep' in body:
             tasks.set_keep_to_device(body['keep'], workspace=workspace)  # this device keeps to itself (ADR 0272)
         return status.status(workspace, projects=False)
-    except (ValueError, LookupError, OSError) as error:
+    except (ValueError, LookupError, PermissionError, OSError) as error:
         return _refused(error)
 
 

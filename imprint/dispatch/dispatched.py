@@ -436,6 +436,24 @@ def review_decision_in_run(run: dict) -> str | None:
     return decided
 
 
+def _stopgap_lines(symptom: dict | None, workspace: str) -> list[str]:
+    """Re-check a due stopgap and ask the restore Question; tell the mending what was asked."""
+    from . import stopgaps
+    stopgap_id = (symptom or {}).get('stopgap')
+    entry = stopgaps.get(stopgap_id) if stopgap_id else None
+    if not entry or not stopgaps.condition_holds(entry):
+        return ['- Stopgap check: the restore condition no longer holds on this device; '
+                'diagnose that and do not ask the person to restore.']
+    asked = stopgaps.ask_restore(entry)
+    return [
+        f"- Stopgap check: the condition still holds. Imprint asked {asked['id']} a Question "
+        f"(category access, never assumed): \"{stopgaps.restore_option(entry)}\" or "
+        f"\"{stopgaps.keep_option()}\". The person's answer applies the restore; you change nothing.",
+        f"- Comment on {asked['id']} with your diagnosis that the condition holds, and end with "
+        '`MEND: diagnosis — <one sentence>`.',
+    ]
+
+
 def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str = 'work',
            note: str = '', handoff: dict | None = None, base: str | None = None, said: list[str] = (),
            symptom: dict | None = None, live_holder: dict | None = None, landed: dict | None = None,
@@ -513,6 +531,7 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            *(['- Asked by the person: they asked for this mending, with or without a symptom. Find why the '
               'flow is not moving this Task, or say that nothing stops it.']
              if (symptom or {}).get('kind') == 'asked' else []),
+           *(_stopgap_lines(symptom, workspace) if (symptom or {}).get('kind') == 'stopgap_due' else []),
            *pull_request_lines(symptom),
            *([f"- Live holder: {tasks.label(live_holder)} holds this Task. "
               "Diagnose and comment to holder only; do not ask a Question or request a repair."]
@@ -520,7 +539,9 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
              ['- When a checked repair applies, ask for it with mend_repair (one of remove_blocker, '
               'repoint_handoff, release_claim, rerun_ci, comment_instructions) and its evidence. '
               'Imprint re-checks and performs it only when the check holds; include any refusal in '
-              'your diagnosis.']),
+              'your diagnosis.']
+             if (symptom or {}).get('kind') != 'stopgap_due' else
+             ['- Do not change the setting yourself: the person answers the restore Question.']),
            *(['- Do not claim or checkpoint this Task: a mending is comment-only so its '
               'Handoff and any live or Stale claim stay.',
               '- Leave the diagnosis on the Task as a comment, and end your last message with '

@@ -15,16 +15,47 @@ from . import base_ci, clients, folders, git, github, guards, loop, setup, store
 
 
 def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False,
-              failure: dict | None = None) -> set[str]:
+              failure: dict | None = None, until_tasks=None, until_commits=None, until_date=None) -> set[str]:
     """Switch exactly ``roles`` on for ``workspace`` on this device (ADR
     0237), tell paired devices through the Board, and have a running
-    Dispatcher look at once. Returns the roles now on."""
+    Dispatcher look at once. Returns the roles now on.
+
+    With an until_* condition, each role this call switches is a stopgap
+    (ADR 0331): this device records its earlier state to restore. Without
+    one, a role the person switches by hand ends its stopgap."""
+    from . import stopgaps
+    previous = store.roles(workspace)
+    condition = None
+    if failure is None:
+        condition = stopgaps.parse_until(until_tasks=until_tasks, until_commits=until_commits,
+                                         until_date=until_date)
+    if condition is not None:
+        stopgaps.refuse_dispatched('recording a stopgap')
     now = store.set_roles(workspace, roles, legacy=legacy, review_branches=review_branches, failure=failure)
+    switched = sorted(previous ^ now)
+    if condition is not None:
+        if not switched:
+            raise ValueError('No role changed, so there is nothing to mark temporary')
+        for role in switched:
+            stopgaps.record(workspace, stopgaps.KIND_ROLE, role,
+                            'on' if role in previous else 'off', 'on' if role in now else 'off',
+                            condition[0], condition[1])
+    elif failure is None:
+        for role in switched:
+            stopgaps.resolve_key(stopgaps.KIND_ROLE, role, workspace=workspace)
     here = current()
     tasks.announce_dispatching(here['id'], here['name'], bool(now), workspace=workspace, roles=now,
                                review_branches=store.review_branches(workspace))
     loop.poke()
     return now
+
+
+def _role_stopgaps(workspace: str) -> list[dict]:
+    from . import stopgaps
+    return [{'role': entry['key'], 'previous': entry['previous'], 'current': entry['current'],
+             'until_kind': entry['until_kind'], 'until_value': entry['until_value'],
+             'condition': stopgaps.condition_text(entry)}
+            for entry in stopgaps.active(workspace) if entry['kind'] == stopgaps.KIND_ROLE]
 
 
 def switch(workspace: str, on: bool) -> bool:
@@ -200,6 +231,8 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299).
         # The strip shows the last CI answer and checks again in the background; the CLI asks.
         'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON),
+        # Role switches marked temporary on this device, shown beside each role (ADR 0331).
+        'stopgaps': _role_stopgaps(workspace),
         # This device's gh calls in the last hour, the budget left and what the gate holds (ADR 0326).
         'github': github.summary(),
     }

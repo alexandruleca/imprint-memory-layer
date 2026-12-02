@@ -129,9 +129,9 @@ function AdvancedSettings({ simple }: { simple: boolean }) {
 
   // Rows confirm success inline. Secret values never appear in these
   // messages: only the key does.
-  async function saveValue(key: string, value: string) {
+  async function saveValue(key: string, value: string, stopgap?: { until_tasks?: string; until_date?: string; until_commits?: string }) {
     try {
-      await setConfigValue(key, value);
+      await setConfigValue(key, value, stopgap);
       await load();
       if (key.startsWith("ui.")) void refreshUiState();
       return true;

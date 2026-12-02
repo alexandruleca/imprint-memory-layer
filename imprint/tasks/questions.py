@@ -142,12 +142,17 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
     actor = _actor(actor)
     if actor['kind'] != 'user':
         raise PermissionError('Only the person answers a Question')
+    stopgap_asked = None
+    stopgap_reply, stopgap_option = '', None
     with _writing(workspace) as conn:
         uid = _uid(conn, task)
         state = _state(conn, uid)
         asked = _find(state, question)
         if asked is None:
             raise ValueError(f"{state['id']} has no Question waiting for an answer")
+        if asked.get('stopgap'):
+            from ..dispatch.stopgaps import refuse_dispatched
+            refuse_dispatched('answering a stopgap restore Question')  # the person's answer only (ADR 0331)
         held = asked.get('answer')
         if held and not held.get('assumed'):
             raise ValueError(f"That Question on {state['id']} is answered already")
@@ -194,6 +199,11 @@ def answer(task: str, text: str = '', *, option=None, question: str | None = Non
         view = _view(conn)
         shown = view.public(view.by_uid[uid])
         reopened = bool(back or holder) and shown['status'] == 'ready'
+        stopgap_asked = asked if asked.get('stopgap') else None
+        stopgap_reply, stopgap_option = reply, picked
+    if stopgap_asked:
+        from ..dispatch import stopgaps
+        stopgaps.apply_answer(stopgap_asked, stopgap_reply, stopgap_option)
     _poke(shown, ['holder'], workspace)
     follow_up = None
     if acted and state['status'] == 'done' and landed:

@@ -175,7 +175,7 @@ def _times(count: int, one: str, many: str | None = None) -> str:
     return f"{count} {one if count == 1 else many or one + 's'}"
 
 
-def summary(counts: dict, filed: list[dict]) -> str:
+def summary(counts: dict, filed: list[dict], drift: list[dict] | None = None) -> str:
     """A digest in one line: what Mend did that day and what it filed."""
     parts = []
     if counts['mendings']:
@@ -187,11 +187,14 @@ def summary(counts: dict, filed: list[dict]) -> str:
         parts.append(_times(counts['performed'], 'repair') + ' performed')
     if counts['refused']:
         parts.append(_times(counts['refused'], 'repair') + ' refused')
-    text = '; '.join(parts) + '.'
+    text = ('; '.join(parts) + '.') if parts else 'No mendings.'
     if filed:
         text += f" Filed {', '.join(ref['id'] for ref in filed)}."
-    else:
+    elif parts:
         text += ' Nothing filed.'
+    if drift:
+        from . import stopgaps
+        text += ' Settings unchanged 14+ days: ' + '; '.join(stopgaps.drift_lines(drift)) + '.'
     return _short(text, REASON_CHARS)
 
 
@@ -199,40 +202,78 @@ def _day_title(day: datetime.date) -> str:
     return f"Mend digest for {day:%a} {day.day} {day:%b}"
 
 
+def _digest_id(device, day: datetime.date) -> str:
+    return f'{DIGEST_PREFIX}{device}:{day.isoformat()}'
+
+
+def _read(workspace: str, row_id: str) -> bool:
+    """Whether the person dismissed (read) the Needs-you row ``row_id``."""
+    from ..needs_you import DISMISSED
+    return not tasks.unseen('user', [f'{DISMISSED}{row_id}'], workspace=workspace)
+
+
 def digests(workspace: str, *, now: float | None = None) -> list[dict]:
     """One Needs-you row (kind ``digest``) for each of the last ``DIGEST_DAYS``
     local days that has ended and has entries in this device's Mend log,
     newest first. Its id names this device and the day, so reading it
-    (dismissing it) ends that day's digest only."""
-    today = datetime.date.fromtimestamp(time.time() if now is None else now)
-    start, end = _midnight(today - datetime.timedelta(days=DIGEST_DAYS)), _midnight(today)
+    (dismissing it) ends that day's digest only.
+
+    Unconditioned settings unchanged for 14+ days (ADR 0331) are listed on
+    one digest: yesterday's, unless the person has read it already, when
+    they wait for the next day's. That digest keeps them until it is read
+    or ages out, and none lists them again until the setting changes."""
+    from . import stopgaps
+    at = time.time() if now is None else now
+    today = datetime.date.fromtimestamp(at)
+    first = today - datetime.timedelta(days=DIGEST_DAYS)
+    start, end = _midnight(first), _midnight(today)
     with closing(store._connect()) as conn:
         _ensure(conn)
         rows = [dict(row) for row in conn.execute(
             'SELECT * FROM mend_log WHERE workspace = ? AND at >= ? AND at < ? ORDER BY at DESC, rowid DESC',
             (workspace, start, end))]
-    if not rows:
-        return []
     by_day: dict[datetime.date, list[dict]] = {}
     for row in rows:
         by_day.setdefault(datetime.date.fromtimestamp(row['at']), []).append(row)
-    board = _board(workspace)
-    filed = filed_by(row.get('run_id') for row in rows)
     device = current().get('id')
+    drift = stopgaps.drift(now=at)
+    waiting = [item for item in drift if not item['digest_day']]
+    yesterday = today - datetime.timedelta(days=1)
+    if waiting and not _read(workspace, _digest_id(device, yesterday)):
+        stopgaps.list_drift_on([item['key'] for item in waiting], yesterday.isoformat())
+        for item in waiting:
+            item['digest_day'] = yesterday.isoformat()
+    drift_by_day: dict[datetime.date, list[dict]] = {}
+    for item in drift:
+        if item['digest_day']:
+            day = datetime.date.fromisoformat(item['digest_day'])
+            if first <= day < today:
+                drift_by_day.setdefault(day, []).append(item)
+    days = sorted(set(by_day) | set(drift_by_day), reverse=True)
+    if not days:
+        return []
+    board = _board(workspace) if rows else {}
+    filed = filed_by(row.get('run_id') for row in rows) if rows else {}
     found = []
-    for day, entries in by_day.items():
-        counts = _counts(entries)
+    for day in days:
+        entries = by_day.get(day) or []
+        counts = _counts(entries) if entries else {'mendings': 0, 'diagnosed': 0, 'undiagnosed': 0,
+                                                   'performed': 0, 'refused': 0}
         made = [_task_ref(task, board) for entry in reversed(entries)
                 for task in filed.get(entry.get('run_id') or '', [])]
         made = list({ref['id']: ref for ref in made}.values())
+        day_drift = [{key: value for key, value in item.items() if key != 'digest_day'}
+                     for item in drift_by_day.get(day, [])]
         lines = [{**_entry(entry, board, filed), 'diagnosis': _short(entry['diagnosis'], LINE_CHARS)}
                  for entry in entries[:DIGEST_LINES]]
+        since = entries[0]['at'] if entries else _midnight(day)
         found.append({
-            'kind': DIGEST_KIND, 'id': f'{DIGEST_PREFIX}{device}:{day.isoformat()}', 'task': None,
-            'title': _day_title(day), 'reason': summary(counts, made), 'since': entries[0]['at'],
+            'kind': DIGEST_KIND, 'id': _digest_id(device, day), 'task': None,
+            'title': _day_title(day), 'reason': summary(counts, made, day_drift), 'since': since,
             'workspace': workspace, 'project': None,
             'digest': {'day': day.isoformat(), 'counts': counts, 'entries': lines,
-                       'more': max(0, len(entries) - DIGEST_LINES), 'filed': made},
+                       'more': max(0, len(entries) - DIGEST_LINES), 'filed': made,
+                       'settings': day_drift},
         })
     return found
 

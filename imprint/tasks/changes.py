@@ -274,12 +274,16 @@ def link(task: str, *, feature=_UNSET, add_blockers=(), remove_blockers=(), acto
 
 
 def block(task: str, reason: str, *, options=None, recommendation=None, category=None,
-          actor: dict | None = None, workspace: str | None = None) -> dict:
+          stopgap: str | None = None, actor: dict | None = None,
+          workspace: str | None = None) -> dict:
     """Mark a Task Blocked; it keeps its status. With ``options`` the mark
     is a Question to the person (ADR 0256): the reason is its text, two to
-    four options, the ``recommendation`` (one of them) and a ``category``."""
+    four options, the ``recommendation`` (one of them) and a ``category``.
+    ``stopgap`` ties a restore Question to a device-local stopgap id."""
     if options is not None or recommendation not in (None, '') or category:
         text, question = _question(reason, options or [], recommendation, category)
+        if stopgap:
+            question['stopgap'] = str(stopgap)
         return _change(task, 'blocked', {'reason': text, 'question': question}, actor, workspace)
     reason = _redacted([_text(reason, 'reason', CRITERION_CHARS)])[0]
     if not reason:

@@ -458,6 +458,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Whether the latest finished CI run on a project's base that failed is a symptom when gh is available. The answer is cached for a few minutes so a Dispatcher pass stays cheap. On by default.",
         "example": "false: when this device has no GitHub access or you do not want CI red as a symptom.",
     },
+    "dispatch.mend.stopgap_due": {
+        "help": "Whether a stopgap recorded on this device (a setting or role changed with --until-tasks, --until-commits or --until-date, or marked temporary in Settings or on the Board's strip) is a symptom once its restore condition holds: the installed release carries the named Tasks or commits, or the date has passed. Its mending asks you to restore or keep the value; only your answer changes it. On by default.",
+        "example": "false: to stop being asked about stopgaps on this device; they stay recorded and shown beside the setting.",
+    },
     "dispatch.mend.pr_ci_failed": {
         "help": "Whether failing checks on an open pull request of a Task's branch, or of the one Land keeps for it, are a symptom when gh is available (ADR 0327). Imprint reads them from the list of the repository's open pull requests the GitHub gate keeps, and reads each failed run's log once for the names of its failing tests and steps. On by default.",
         "example": "false: when pull requests' checks are watched elsewhere.",

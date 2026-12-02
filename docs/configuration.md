@@ -51,7 +51,20 @@ imprint config reset model.device
 
 # Wipe all overrides
 imprint config reset --all
+
+# A temporary workaround: restore the earlier value once the installed release carries these Tasks
+imprint config set dispatch.unlanded_limit 0 --until-tasks T-99bj7,T-28cja
 ```
+
+**Stopgaps.** `--until-tasks T-…,T-…`, `--until-commits <sha>,…` or `--until-date YYYY-MM-DD` on `imprint config set` marks the change temporary, and so does a row's "temporary stopgap" box in Settings, which then shows the condition beside the setting.
+Settings requires a restore condition before saving a temporary change.
+Secret settings are excluded from stopgaps and the Mend settings digest.
+Each device records one active stopgap per setting across all workspaces.
+The stopgap keeps the original value and routes the Question to the workspace that recorded the latest temporary change.
+When the installed release carries the named commits (each Task's landed commit), or the date has passed, the `stopgap_due` symptom appears and Mend asks whether to restore it or keep it; only your answer changes the setting.
+Setting or resetting the value yourself ends the stopgap.
+Dispatched sessions cannot set or reset settings.
+See [ADR 0331](adr/0331-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md).
 
 `imprint config` groups settings visually by prefix (`model.*`, `huggingface.*`, `qdrant.*`, `chunker.*`, `tagger.*`, `tagger.local.*`, `ingest.*`, `chat.*`, `summarizer.*`, `recall.*`). Non-default values are highlighted by source (`config.json` cyan, `env` yellow).
 
@@ -195,6 +208,7 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `dispatch.mend.deploy_conflicts` | `2` | Landing sessions Land started on one Done Task that began with conflicts, on this device or a paired one, within `deploy_conflict_hours`, that make a symptom; `0` off. Env `IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICTS` ([ADR 0299](adr/0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)) |
 | `dispatch.mend.deploy_conflict_hours` | `24` | Hours over which deploy conflicts are counted for a symptom; `0` off. Env `IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICT_HOURS` ([ADR 0299](adr/0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)) |
 | `dispatch.mend.ci_failed` | `true` | Whether a finished failing CI run on a project's base is a symptom when `gh` is available (cached a few minutes). Env `IMPRINT_DISPATCH_MEND_CI_FAILED` ([ADR 0299](adr/0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)) |
+| `dispatch.mend.stopgap_due` | `true` | Whether a recorded stopgap whose restore condition holds on this device is a symptom. Env `IMPRINT_DISPATCH_MEND_STOPGAP_DUE` ([ADR 0331](adr/0331-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md)) |
 | `dispatch.mend.pr_ci_failed` | `true` | Whether failing checks on an open pull request of a Task's branch, or of the one Land keeps for it, are a symptom when `gh` is available; read from the repository's open pull requests the GitHub gate lists, and each failed run's log once for its failing tests and steps. Env `IMPRINT_DISPATCH_MEND_PR_CI_FAILED` ([ADR 0327](adr/0327-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md)) |
 | `dispatch.mend.base_flake_hours` | `24` | Hours within which the same check failing on the same test or step on two or more pull requests into one base is one `base_flake` symptom on the base; `0` keeps them apart (up to 720). Env `IMPRINT_DISPATCH_MEND_BASE_FLAKE_HOURS` ([ADR 0327](adr/0327-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md)) |
 | `dispatch.github.floor` | `20` | Percent of an hour's GitHub API budget below which optional polling (base CI and pull-request checks, Mend's symptoms) waits for GitHub's reset, `0` (never waits) to `90`. Every `gh` call Imprint makes goes through one gate that counts it and reads the budget left, at most once a minute, with `gh api rate_limit`; what you ask for and merges in progress still go through, and a call GitHub refuses for a rate limit stops that kind of call (REST or GraphQL) until the time GitHub gives. Env `IMPRINT_DISPATCH_GITHUB_FLOOR` ([ADR 0326](adr/0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)) |
