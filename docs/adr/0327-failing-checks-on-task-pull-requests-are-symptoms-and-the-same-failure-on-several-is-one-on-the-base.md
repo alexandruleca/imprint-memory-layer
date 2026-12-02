@@ -3,10 +3,11 @@ title: ADR 0327 — Failing checks on Task pull requests are symptoms, and the s
 description: An open Task pull request whose checks failed on its head is a pr_ci_failed symptom; the same check failing the same way on two or more pull requests of one base within a day is one base_flake symptom whose mending files one Task, after whose landing Imprint reruns the waiting runs once.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-02
 - Amends: [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) — two symptom kinds read from Task pull requests
   - [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) — a `base_flake` mending files one Task, and its landing reruns the runs that waited
+- Amended by: [ADR 0328](0328-a-pull-request-that-passed-and-fails-once-its-base-moved-is-a-symptom.md) — a pull request's failure after its base moved is `base_moved_broke`
 - Related: [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) (the pull request Land keeps), [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) (`rerun_ci`), [ADR 0326](0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md) (the GitHub gate and the batched list), [the Dispatcher's sessions](../dispatcher/sessions.md#symptoms)
 
 ## Context

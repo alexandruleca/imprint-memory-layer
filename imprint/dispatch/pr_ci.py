@@ -14,6 +14,14 @@ the pull requests' own symptoms wait under it. Its mending diagnoses once and
 files one Task. Once that Task lands, Imprint reruns each waiting run once
 through ``rerun_ci``'s checks (ADR 0313), and names the pull requests whose
 tested commit cannot hold the fix, so their next worker takes the base in.
+
+``base_moved_broke``: a pull request whose checks passed on an earlier head
+and fail on a head that differs from it only by the base it took in (a clean
+merge of the base, or the same change replayed onto a newer base), while the
+failure shows neither on the base nor on other pull requests: a conflict in
+meaning git cannot see, such as a budget two changes each kept alone (ADR 0328).
+Each head's outcome is kept in the store; git, in this device's folder of the
+project, tells the move apart and names the Tasks behind the commits taken in.
 """
 
 from __future__ import annotations
@@ -33,11 +41,17 @@ from . import folders, git, github, guards, prs, store
 
 PR_CI_FAILED = 'pr_ci_failed'
 BASE_FLAKE = 'base_flake'
+BASE_MOVED_BROKE = 'base_moved_broke'
 MARKER = 'Mend symptom:'  # the line a base_flake mending puts in the Task it files
 
 DEFAULTS = {'dispatch.mend.pr_ci_failed': True, 'dispatch.mend.base_flake_hours': 24.0}
 # Conclusions that are a failure of the work; a cancelled run was superseded, not failed.
 _FAILED = {'FAILURE', 'ERROR', 'TIMED_OUT', 'STARTUP_FAILURE'}
+_PASSED = {'SUCCESS', 'NEUTRAL', 'SKIPPED'}
+HEADS_KEPT = 30 * 24 * 3600  # how long a pull request head's outcome is remembered
+MOVED_COMMITS = 50  # base commits read for the Tasks behind a move
+_TASK_ID = re.compile(r'\bT-[0-9a-z]{5}\b', re.I)
+_PR_NUMBER = re.compile(r'(?:pull request #|\(#)(\d+)')
 _RUN_URL = re.compile(r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/([0-9]+)')
 _TASK_HEAD = re.compile(r'^task/([0-9a-z]{5})-')
 _LAND_HEAD = re.compile(r'^land/[Tt]-([0-9a-z]{5})-')
@@ -205,9 +219,10 @@ def run_failures(repo: str, run: str) -> dict | None:
     return {**found, 'error': None}
 
 
-def _repositories(workspace: str) -> list[str]:
+def _repositories(workspace: str) -> list[dict]:
     """The GitHub repositories of the projects with Tasks whose pull requests
-    may wait (Ready to Done) and a folder on this device, each once."""
+    may wait (Ready to Done) and a folder on this device, each once, as
+    ``{repo, folder, remote}``."""
     names = sorted({state['project'] for state in tasks.listing(workspace=workspace)
                     if state['status'] in ('ready', 'in_progress', 'review', 'done') and state.get('project')})
     found = []
@@ -222,8 +237,8 @@ def _repositories(workspace: str) -> list[str]:
         except (git.GitError, ValueError, OSError):
             continue
         repo = prs.github_repo(url)
-        if repo and repo not in found:
-            found.append(repo)
+        if repo and repo not in {place['repo'] for place in found}:
+            found.append({'repo': repo, 'folder': folder, 'remote': remote})
     return found
 
 
@@ -236,7 +251,8 @@ def check(workspace: str) -> list[dict]:
         _found[workspace] = (time.monotonic(), [])
         return []
     found = []
-    for repo in _repositories(workspace):
+    for place in _repositories(workspace):
+        repo = place['repo']
         try:
             listed = prs.open_pulls(repo, optional=True)
         except github.GitHubError as error:
@@ -255,15 +271,140 @@ def check(workspace: str) -> list[dict]:
                 continue
             if state['status'] == 'cancelled':
                 continue
+            outcome = head_outcome(pr)
+            moved = _after_green(place, pr, outcome)
             for failed in failed_checks(pr):
                 logged = run_failures(repo, failed['run']) if failed['run'] else None
                 own = of_check(logged, failed['check'])
                 found.append({**failed, 'repo': repo, 'number': pr.get('number'), 'pr_url': pr.get('url') or '',
                               'head': pr.get('headRefOid') or '', 'branch': head, 'base': pr.get('baseRefName') or '',
                               'task': state['id'], 'title': state['title'], 'project': state.get('project'),
-                              'tests': own['tests'], 'steps': own['steps'], 'logged': logged is not None})
+                              'tests': own['tests'], 'steps': own['steps'], 'logged': logged is not None,
+                              'moved': moved})
     _found[workspace] = (time.monotonic(), found)
     return found
+
+
+def head_outcome(pr: dict) -> str:
+    """``red`` when a check of the head failed, ``green`` when every check ended passed, else ``pending``."""
+    if failed_checks(pr):
+        return 'red'
+    checks = [c for c in pr.get('statusCheckRollup') or [] if isinstance(c, dict)]
+    if checks and all(str(c.get('conclusion') or c.get('state') or '').upper() in _PASSED for c in checks):
+        return 'green'
+    return 'pending'
+
+
+def _run_ids(pr: dict) -> list[str]:
+    found = []
+    for check in pr.get('statusCheckRollup') or []:
+        run = _RUN_URL.search(str((check or {}).get('detailsUrl') or (check or {}).get('targetUrl') or ''))
+        if run and run.group(2) not in found:
+            found.append(run.group(2))
+    return found
+
+
+def _remember_head(repo: str, pr: dict, outcome: str) -> None:
+    """Keep the outcome of the pull request's head, so a later head can be compared with a green one."""
+    head, number, now = pr.get('headRefOid'), pr.get('number'), time.time()
+    if not head or number is None or outcome == 'pending':
+        return
+    with closing(store._connect()) as conn, conn:
+        conn.execute('INSERT INTO pr_heads (repo, number, head, outcome, runs, at) VALUES (?, ?, ?, ?, ?, ?)'
+                     ' ON CONFLICT (repo, number, head) DO UPDATE SET outcome = excluded.outcome,'
+                     ' runs = excluded.runs, at = excluded.at WHERE pr_heads.outcome != excluded.outcome',
+                     (repo, number, head, outcome, json.dumps(_run_ids(pr)), now))
+        conn.execute('DELETE FROM pr_heads WHERE at < ?', (now - HEADS_KEPT,))
+
+
+def _green_before(repo: str, number: int, head: str) -> dict | None:
+    with closing(store._connect()) as conn:
+        row = conn.execute("SELECT * FROM pr_heads WHERE repo = ? AND number = ? AND head != ? AND outcome = 'green'"
+                           ' ORDER BY at DESC LIMIT 1', (repo, number, head)).fetchone()
+    return {**dict(row), 'runs': json.loads(row['runs'] or '[]')} if row else None
+
+
+def _after_green(place: dict, pr: dict, outcome: str) -> dict | None:
+    """For a red head after a green one: how the head moved, when only by
+    the base it took in, else None. Asks git in the project's folder."""
+    _remember_head(place['repo'], pr, outcome)
+    if outcome != 'red' or not (place.get('folder') or {}).get('ok'):
+        return None
+    green = _green_before(place['repo'], pr.get('number'), pr.get('headRefOid') or '')
+    if not green:
+        return None
+    moved = moved_by_base(place, pr.get('baseRefName') or '', green['head'], pr['headRefOid'])
+    if not moved:
+        return None
+    return {**moved, 'green_head': green['head'], 'green_runs': green['runs'], 'red_runs': _run_ids(pr)}
+
+
+def _ensure(path: str, remote: str, commit: str) -> None:
+    if not git.has_commit(path, commit):
+        # Without racing Land's remote-tracking refs or FETCH_HEAD, as base CI's probe fetches.
+        git.run(path, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--refmap=', remote, commit,
+                network=True, timeout=git.NETWORK_TIMEOUT)
+
+
+def moved_by_base(place: dict, base: str, green: str, red: str) -> dict | None:
+    """How ``red`` differs from ``green`` when only by the base it took in:
+    ``{how, commits, tasks, prs, subjects}``, where ``how`` is ``merge`` (``red``
+    is a clean merge of a base commit into ``green``) or ``rebase`` (``red`` is
+    ``green``'s change replayed onto a newer base); None otherwise. Kept in the
+    store per pair of heads; a git failure is not kept and is asked again."""
+    repo = place['repo']
+    with closing(store._connect()) as conn:
+        row = conn.execute('SELECT result FROM pr_moves WHERE repo = ? AND green = ? AND red = ?',
+                           (repo, green, red)).fetchone()
+    if row:
+        return json.loads(row['result'])
+    path, remote = place['folder']['path'], place.get('remote') or 'origin'
+    try:
+        found = _moved(path, remote, base, green, red)
+    except git.GitError as error:
+        print(f'[imprint] mend could not compare {repo} heads {green[:12]} and {red[:12]}: {error}',
+              file=sys.stderr, flush=True)
+        return None
+    with closing(store._connect()) as conn, conn:
+        conn.execute('INSERT OR REPLACE INTO pr_moves (repo, green, red, result, at) VALUES (?, ?, ?, ?, ?)',
+                     (repo, green, red, json.dumps(found), time.time()))
+    return found
+
+
+def _moved(path: str, remote: str, base: str, green: str, red: str) -> dict | None:
+    for commit in (green, red):
+        _ensure(path, remote, commit)
+    tree = git.tree_id(path, red)
+    parents = git.run(path, 'rev-list', '--parents', '-n', '1', red).split()
+    if len(parents) == 3 and parents[1] == green:
+        taken_in = parents[2]
+        if git.merged_tree(path, green, taken_in) != tree:
+            return None  # the merge changed more than the base brought
+        how, newer, older = 'merge', taken_in, green
+    else:
+        if not base:
+            return None
+        listed = git.run(path, 'ls-remote', remote, f'refs/heads/{base}', network=True, timeout=git.NETWORK_TIMEOUT)
+        tip = listed.split('\t', 1)[0] if listed else ''
+        if not tip:
+            return None
+        _ensure(path, remote, tip)
+        older = git.run(path, 'merge-base', green, tip)
+        newer = git.run(path, 'merge-base', red, tip)
+        if not older or not newer or older == newer or not git.is_ancestor(path, older, newer):
+            return None
+        if git.merged_tree(path, newer, green, merge_base=older) != tree:
+            return None  # not the same change on the newer base
+        how = 'rebase'
+    log = git.run(path, 'log', '--format=%H%x1f%s%x1f%b%x1e', '-n', str(MOVED_COMMITS), newer, '--not', older)
+    commits = [entry.strip('\n').split('\x1f') for entry in log.split('\x1e') if entry.strip()]
+    if not commits:
+        return None
+    text = ' '.join(f'{c[1]} {c[2] if len(c) > 2 else ""}' for c in commits)
+    found_tasks = list(dict.fromkeys(tasks.task_ref(t) for t in _TASK_ID.findall(text)))
+    numbers = list(dict.fromkeys(int(n) for n in _PR_NUMBER.findall(text)))
+    return {'how': how, 'commits': len(commits), 'tasks': found_tasks[:10], 'prs': numbers[:10],
+            'subjects': [c[1] for c in commits[:3] if len(c) > 1]}
 
 
 def last_found(workspace: str) -> list[dict]:
@@ -362,9 +503,11 @@ def flakes(entries: list[dict], *, now: float) -> list[dict]:
     return found
 
 
-def rows(workspace: str, *, now: float, row) -> list[dict]:
-    """``base_flake`` and ``pr_ci_failed`` symptoms from what the last check
-    found; ``row`` makes one symptom (``symptoms._row``). Asks nothing."""
+def rows(workspace: str, *, now: float, row, base_red: set[tuple[str, str]] = frozenset()) -> list[dict]:
+    """``base_flake``, ``base_moved_broke`` and ``pr_ci_failed`` symptoms from
+    what the last check found; ``row`` makes one symptom (``symptoms._row``).
+    ``base_red``: (repository in lower case, base) whose own latest CI failed,
+    where no pull request's failure is put down to the base it took in. Asks nothing."""
     if not _setting('dispatch.mend.pr_ci_failed'):
         return []
     entries = last_found(workspace)
@@ -395,13 +538,19 @@ def rows(workspace: str, *, now: float, row) -> list[dict]:
         tests = list(dict.fromkeys(name for e in failed for name in e['tests']))
         steps = list(dict.fromkeys(name for e in failed for name in e['steps']))
         runs = list(dict.fromkeys(e['run'] for e in failed if e.get('run')))
+        failing = f"Failed checks: {checks}."
+        if tests:
+            failing += f" Failing tests: {', '.join(tests[:5])}{' and more' if len(tests) > 5 else ''}."
+        elif steps:
+            failing += f" Failing steps: {', '.join(steps[:5])}."
         facts = (f"Pull request #{number} (head {first['head'][:12]}) failed checks on its current head: {checks}"
                  + (f" (run{'s' if len(runs) > 1 else ''} {', '.join(runs)})" if runs else '') + '.')
-        if tests:
-            facts += f" Failing tests: {', '.join(tests[:5])}{' and more' if len(tests) > 5 else ''}."
-        elif steps:
-            facts += f" Failing steps: {', '.join(steps[:5])}."
+        facts += failing[len(f"Failed checks: {checks}."):]
         since = max((e.get('at') or now) for e in failed)
+        moved = first.get('moved')
+        if moved and (repo.lower(), first['base']) not in base_red:
+            found.append(_moved_row(row, workspace, first, moved, failing, since=since, now=now))
+            continue
         item = row(kind=PR_CI_FAILED, key=f"symptom:pr_ci_failed:{repo}#{number}:{first['head']}",
                    title=first['title'], facts=facts, since=since, workspace=workspace, task=first['task'],
                    project=first.get('project'), now=now, repo=repo, base=first['base'])
@@ -410,6 +559,31 @@ def rows(workspace: str, *, now: float, row) -> list[dict]:
             {'label': 'Failed run', 'url': e['url']} for e in failed if e.get('url', '').startswith('https://github.com/')][:2]
         found.append(item)
     return found
+
+
+def others(moved: dict) -> list[str]:
+    """What brought the base commits a pull request took in: their Tasks, else their pull requests."""
+    return list(moved.get('tasks') or []) or [f'#{n}' for n in moved.get('prs') or []]
+
+
+def _moved_row(row, workspace: str, first: dict, moved: dict, failing: str, *, since: float, now: float) -> dict:
+    """``base_moved_broke`` for the pull request ``first`` belongs to."""
+    repo, number, base = first['repo'], first['number'], first['base']
+    named = others(moved)
+    runs = lambda ids: f"run{'s' if len(ids) > 1 else ''} {', '.join(ids)}" if ids else 'its checks'  # noqa: E731
+    brought = ', '.join(named) if named else ', '.join(f'"{s}"' for s in moved.get('subjects') or []) or 'them'
+    what = 'a merge of' if moved['how'] == 'merge' else 'a rebase onto'
+    facts = (f"Pull request #{number} passed its checks at {moved['green_head'][:12]} ({runs(moved['green_runs'])}) "
+             f"and fails at {first['head'][:12]} ({runs(moved['red_runs'])}), which only took in {base}'s newer "
+             f"work ({what} {moved['commits']} commit{'s' if moved['commits'] != 1 else ''}, from {brought}). "
+             f"{failing} Look for a conflict in meaning, not text, between this Task and that work.")
+    item = row(kind=BASE_MOVED_BROKE, key=f"symptom:base_moved_broke:{repo}#{number}:{first['head']}",
+               title=first['title'], facts=facts, since=since, workspace=workspace, task=first['task'],
+               project=first.get('project'), now=now, repo=repo, base=base)
+    item.update(pr=number, others=named, green_head=moved['green_head'], green_runs=moved['green_runs'],
+                red_runs=moved['red_runs'])
+    item['links'] = ([{'label': f'Pull request #{number}', 'url': first['pr_url']}] if first.get('pr_url') else [])
+    return item
 
 
 # ── After the fix ─────────────────────────────────────────────────────────
