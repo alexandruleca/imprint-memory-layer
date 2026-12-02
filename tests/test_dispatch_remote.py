@@ -61,6 +61,32 @@ class PushTests(RemoteCase):
         self.assertEqual(tip, tasks.handoff(self.task)['commit'])
         self.assertIn('pushed', run['detail'])
 
+    def test_a_run_that_commits_and_asks_a_question_has_its_branch_pushed(self):
+        """However a run ends, commits other devices cannot see are pushed (ADR 0326)."""
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit-then-ask'}):
+            run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'stopped', run)
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [f"refs/heads/{run['branch']}"])
+        tip = subprocess.run(['git', '--git-dir', str(self.bare), 'rev-parse', run['branch']],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        here = subprocess.run(['git', '-C', str(self.repo), 'rev-parse', run['branch']],
+                              capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(tip, here)
+        self.assertIn('so other devices can see its commits', str(tasks.history(self.task)))
+
+    def test_a_run_that_fails_after_committing_has_its_branch_pushed(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit-then-fail'}):
+            run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'failed', run)
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [f"refs/heads/{run['branch']}"])
+
+    def test_a_run_that_ends_without_commits_pushes_nothing(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'ask'}):
+            run = dispatched.run(self.task)
+        self.assertEqual(run['outcome'], 'stopped', run)
+        self.assertEqual(_refs(self.bare, 'refs/heads/task/'), [])
+        self.assertNotIn('so other devices can see its commits', str(tasks.history(self.task)))
+
     def test_a_base_without_an_upstream_pushes_nothing_and_says_nothing(self):
         _git(self.repo, 'branch', '--unset-upstream', 'dev')
         self.worked_here()
