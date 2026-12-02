@@ -538,7 +538,7 @@ def mark_cleaned(workspace: str, task: str) -> None:
 
 
 def distributions() -> list[str]:
-    """The WSL distributions runs on this device were started in (ADR 0321's sweep)."""
+    """The WSL distributions runs on this device were started in (ADR 0324's sweep)."""
     with closing(_connect()) as conn:
         return [row[0] for row in conn.execute("SELECT DISTINCT distro FROM runs WHERE distro IS NOT NULL AND distro != ''")]
 

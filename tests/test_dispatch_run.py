@@ -124,6 +124,21 @@ FAKE_CLAUDE = textwrap.dedent('''\
                     category=os.environ.get('FAKE_CATEGORY', 'decision'), actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Asked the person'}}))
         sys.exit(0)
+    if mode in ('commit-then-ask', 'commit-then-fail'):
+        # Commits work and ends without Review: the commit stays here unless Imprint pushes it (T-vv0dt).
+        import subprocess
+        open('done.txt', 'w').write('done')
+        who = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
+                   GIT_COMMITTER_EMAIL='t@t')
+        subprocess.run(['git', 'add', '-A'], check=True, env=who)
+        subprocess.run(['git', 'commit', '-q', '-m', 'Add done.txt'], check=True, env=who)
+        if mode == 'commit-then-fail':
+            print(json.dumps({{'type': 'result', 'subtype': 'error', 'result': 'The test suite would not start'}}))
+            sys.exit(3)
+        tasks.block(task, 'Which tax table applies?', options=['2025', '2026'], recommendation='2026',
+                    category='decision', actor=me)
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Asked the person'}}))
+        sys.exit(0)
     if mode == 'link-blocker':
         # Missing work lives on another Task: link it as a Blocker and end (ADR 0284).
         project = tasks.get(task)['project']

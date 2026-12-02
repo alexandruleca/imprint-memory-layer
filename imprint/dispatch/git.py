@@ -139,6 +139,15 @@ def push_branch(path: str, remote: str, branch: str) -> None:
         network=True)
 
 
+def remote_tip(path: str, remote: str, branch: str) -> str | None:
+    """The commit ``branch`` names on ``remote``: '' when the remote has no
+    such branch, None when the remote could not be asked."""
+    code, out, _ = result(path, 'ls-remote', remote, f'refs/heads/{branch}', timeout=NETWORK_TIMEOUT, network=True)
+    if code != 0:
+        return None
+    return out.split()[0] if out.strip() else ''
+
+
 def fetch_branch(path: str, remote: str, branch: str) -> None:
     """Fetch ``branch`` from ``remote`` into its remote-tracking ref, so its
     commits are here (ADR 0238)."""
