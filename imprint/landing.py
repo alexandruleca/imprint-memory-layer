@@ -17,6 +17,7 @@ import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import lru_cache
 
 from . import config, tasks
 from .wsl_paths import linux_to_windows
@@ -105,7 +106,7 @@ def reset() -> None:
         _cache.clear()
     _conflicting.clear()
     _fetch_tried.clear()
-    _made.clear()
+    _branch_origin.cache_clear()
     guards._ancestry.clear()  # noqa: SLF001
 
 
@@ -356,13 +357,12 @@ def _not_pushed(path: str, commit: str | None, branch: str | None, last: dict, *
     return True
 
 
-def _stacked(state: dict, workspace: str, last: dict) -> list[str]:
+def _stacked(last: dict, recorded: str | None) -> list[str]:
     """Tasks this branch still carries: Landing 4's checkpoint flags, else a
     recorded base that is itself a Task branch (ADR 0268)."""
     stacked = [t for t in (last.get('stacked_on') or []) if isinstance(t, str)]
     if stacked:
         return stacked
-    recorded = guards.recorded_base(state['id'], workspace)
     if guards.is_task_branch(recorded):
         short = recorded[len(guards.TASK_BRANCH):].split('-', 1)[0]
         return [f'T-{short}' if short and not short.startswith('T-') else recorded]
@@ -387,16 +387,14 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
             'as_guard': bool(where.get('as_guard')), 'fetched': where.get('fetched'), 'tip': where.get('tip')}
 
 
-_made: dict[tuple[str, str], str | None] = {}  # a Task's made-from commit never changes
+@lru_cache(maxsize=5000)
+def _branch_origin(task_id: str, workspace: str, checkpoint_count: int) -> tuple[str | None, str | None]:
+    """Read both origin values together.
 
-
-def _made_from(task_id: str, workspace: str) -> str | None:
-    key = (workspace, task_id)
-    if key not in _made:
-        if len(_made) >= 5000:
-            _made.clear()
-        _made[key] = guards.made_from(task_id, workspace)
-    return _made[key]
+    The checkpoint count changes when an older checkpoint arrives through
+    sync as well as when a Task receives a new checkpoint.
+    """
+    return guards.branch_origin(task_id, workspace) or (None, None)
 
 
 def _fetch_head_place(folder: dict, git_dir: str) -> str:
@@ -515,7 +513,7 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     path = folder['path']
     try:
         listing = guards._listing(memo, path)  # noqa: SLF001
-        recorded = guards.recorded_base(state['id'], workspace)
+        recorded, made = _branch_origin(state['id'], workspace, state.get('checkpoints', 0))
         base = recorded or guards.project_base(folder, workspace, network=False, listing=listing)
     except (ValueError, git.GitError):
         return _answer(landed=False, reason=NO_FOLDER, since=since)
@@ -566,7 +564,7 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     once = blocked is not None and work == commit
     if guards.recorded_landing(path, state, commit, tip) or (
             work and guards.landing(path, state, work, tip, branch=branch, remote_url=url or None,
-                                    once=once, made=_made_from(state['id'], workspace)) is not None):
+                                    once=once, made=made) is not None):
         return _answer(landed=True, since=since)
 
     note = _refusal_note(state)
@@ -590,7 +588,7 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     if _not_pushed(path, work, branch, last, once=once):
         return _answer(landed=False, reason=NOT_PUSHED, since=since)
 
-    stacked_on = _stacked(state, workspace, last)
+    stacked_on = _stacked(last, recorded)
     if stacked_on:
         named = ', '.join(stacked_on)
         return _answer(landed=False, reason=STACKED, since=since,
@@ -696,7 +694,7 @@ def _target_now(state: dict, workspace: str, memo: dict) -> tuple[str, bool] | N
             return None
         path = folder['path']
         listing = guards._listing(memo, path)  # noqa: SLF001
-        recorded = _recorded_base(state['id'], workspace)
+        recorded, _ = _branch_origin(state['id'], workspace, state.get('checkpoints', 0))
         base = recorded or guards._once(memo, ('base', path, project, workspace),  # noqa: SLF001
                                         lambda: guards.project_base(folder, workspace, network=False, listing=listing))
         into = base
@@ -708,29 +706,17 @@ def _target_now(state: dict, workspace: str, memo: dict) -> tuple[str, bool] | N
         return None
 
 
-_recorded: dict[tuple[str, str], str | None] = {}  # a Done Task's recorded base never changes
-
-
-def _recorded_base(task_id: str, workspace: str) -> str | None:
-    key = (workspace, task_id)
-    if key not in _recorded:
-        if len(_recorded) >= 5000:
-            _recorded.clear()
-        _recorded[key] = guards.recorded_base(task_id, workspace)
-    return _recorded[key]
-
-
 def _from_stored(kept: dict, state: dict, workspace: str) -> dict:
     """A landed answer this device stored, as the cache holds answers."""
     return {**_answer(landed=True, since=kept.get('since') or _since(state), device=kept.get('device')),
-            'into_project': kept['into_project'] if 'into_project' in kept else _into_project(state['id'], workspace),
+            'into_project': kept['into_project'] if 'into_project' in kept else _into_project(state, workspace),
             'target': kept.get('target'), 'as_guard': bool(kept.get('as_guard'))}
 
 
-def _into_project(task_id: str, workspace: str) -> bool:
+def _into_project(state: dict, workspace: str) -> bool:
     """Whether a Task's work goes into the project's own base: it recorded
     no base, or another Task's branch (a Board read, no git)."""
-    recorded = guards.recorded_base(task_id, workspace)
+    recorded, _ = _branch_origin(state['id'], workspace, state.get('checkpoints', 0))
     return recorded is None or guards.is_task_branch(recorded)
 
 

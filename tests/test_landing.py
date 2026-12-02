@@ -583,8 +583,7 @@ class LandingFollowsItsBase(NeedsYouCase):
         landing.reset()
         guards._landing_cache.clear()
         guards._blockers_landed.clear()
-        landing._recorded.clear()
-        for clear in (landing.reset, guards._landing_cache.clear, guards._blockers_landed.clear, landing._recorded.clear):
+        for clear in (landing.reset, guards._landing_cache.clear, guards._blockers_landed.clear):
             self.addCleanup(clear)
         self.addCleanup(self.settled)
         status.set_roles('default', {'review'})

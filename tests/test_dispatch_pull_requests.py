@@ -455,6 +455,38 @@ class GitHubFailureTests(PullRequestCase):
 
 
 class StackedTests(PullRequestCase):
+    def test_needs_you_shares_the_done_tasks_branch_origin_history(self):
+        from imprint.tasks import questions, refinement, view, work
+
+        self.stacked()
+        landing.reset()
+        self.addCleanup(landing.reset)
+        uid = tasks.history(self.task)[0]['task']
+        reading = threading.current_thread()
+        reads = []
+
+        def waiting():
+            return [row['landing']['reason'] for row in needs_you._task_rows('default')
+                    if row['kind'] == 'landing' and row['task'] == self.task]
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(landing, 'READ_BUDGET', 10.0))
+            stack.enter_context(patch.object(landing, '_refresh_later'))
+            for module in (questions, refinement, view, work):
+                def counted_events(conn, task, real=module._events):
+                    if task == uid and threading.current_thread() is reading:
+                        reads.append(task)
+                    return real(conn, task)
+                stack.enter_context(patch.object(module, '_events', side_effect=counted_events))
+            self.assertEqual(waiting(), [landing.WAITING_MERGE])
+            self.assertLessEqual(len(reads), 2)
+
+            reads.clear()
+            # Recompute the landing answer with the branch origin cache still warm.
+            with patch.object(landing, '_cache', {}):
+                self.assertEqual(waiting(), [landing.WAITING_MERGE])
+            self.assertLessEqual(len(reads), 1)
+
     def prepare_landing(self):
         run = self.dispatcher.land()
         self.assertEqual(run['role'], 'landing')
