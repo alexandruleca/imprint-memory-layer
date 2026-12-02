@@ -1,14 +1,14 @@
 ---
 import Icon from './Icon.astro';
 
-// The Dispatcher's roles as store.ROLES lists them, the order a task meets them (ADRs 0291, 0311).
-// A pass itself starts a due mending first, then landing, reviews and work, and refines last (loop.dispatch).
+// The Dispatcher's roles (store.ROLES) in the order each pass tries them (loop.dispatch):
+// a due mending first, then landing, reviews and work, and refining last (ADRs 0291, 0311).
 const roles = [
-  { name: 'Refine', body: 'gives Backlog tasks the criteria they lack' },
-  { name: 'Work', body: 'takes Ready tasks, each in its own worktree' },
-  { name: 'Review', body: 'checks the work with another client, hands stalled tasks back' },
+  { name: 'Mend', body: 'diagnoses tasks the flow stopped moving' },
   { name: 'Land', body: 'merges reviewed work and approved PRs, or opens a PR for you' },
-  { name: 'Mend', body: 'diagnoses tasks the flow stopped moving, before other sessions start' },
+  { name: 'Review', body: 'checks the work with another client, hands stalled tasks back' },
+  { name: 'Work', body: 'takes Ready tasks, each in its own worktree' },
+  { name: 'Refine', body: 'gives Backlog tasks the criteria they lack' },
 ];
 
 const cards = [
@@ -63,7 +63,7 @@ const steps = [
       </p>
     </div>
 
-    <figure class="mt-12 card p-5 sm:p-8" aria-label="The Dispatcher's roles, in the order a task meets them">
+    <figure class="mt-12 card p-5 sm:p-8" aria-label="The Dispatcher's roles, in the order each pass tries them">
       <ol class="grid gap-3 lg:grid-cols-5">
         {roles.map((r, i) => (
           <li class="relative rounded-xl border border-[color:var(--color-border-strong)] bg-[color:var(--color-bg)] p-4">
