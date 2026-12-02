@@ -11,6 +11,7 @@ from __future__ import annotations
 import atexit
 import json
 import sqlite3
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -23,6 +24,10 @@ KINDS = ("chat", "voice")
 
 _TIMEOUT = 5  # sqlite3.connect's default; a first connection may wait for another creating the file
 _conns: dict[str, sqlite3.Connection] = {}
+# Held while a workspace's connection is opened and pooled, so threads making
+# a process's first call share one: a connection the pool drops stays open
+# until the cycle collector runs, and Windows cannot delete its files until then.
+_pool_lock = threading.Lock()
 
 
 def _db_path(workspace: str | None = None) -> Path:
@@ -34,9 +39,18 @@ def _db_path(workspace: str | None = None) -> Path:
 
 def _get_conn(workspace: str | None = None) -> sqlite3.Connection:
     ws = workspace or config.get_active_workspace()
-    if ws in _conns:
-        return _conns[ws]
+    conn = _conns.get(ws)
+    if conn is not None:
+        return conn
+    with _pool_lock:
+        conn = _conns.get(ws)
+        if conn is None:
+            conn = _open(ws)
+            _conns[ws] = conn
+        return conn
 
+
+def _open(ws: str) -> sqlite3.Connection:
     config.get_data_dir().mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(_db_path(ws)), check_same_thread=False, timeout=_TIMEOUT)
     conn.row_factory = sqlite3.Row
@@ -80,17 +94,17 @@ def _get_conn(workspace: str | None = None) -> sqlite3.Connection:
     # Where a session started; older databases have only Chat sessions.
     add_column(conn, "chat_sessions", "kind", "TEXT NOT NULL DEFAULT 'chat'")
     conn.commit()
-    _conns[ws] = conn
     return conn
 
 
 def _close_all() -> None:
-    for conn in _conns.values():
-        try:
-            conn.close()
-        except Exception:
-            pass
-    _conns.clear()
+    with _pool_lock:
+        for conn in _conns.values():
+            try:
+                conn.close()
+            except Exception:
+                pass
+        _conns.clear()
 
 
 atexit.register(_close_all)
