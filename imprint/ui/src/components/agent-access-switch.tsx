@@ -8,10 +8,11 @@ import { controlPairedDevice, type PairedDevice } from "@/lib/sync-api";
 export function AgentAccessSwitch({ peer, onChanged }: { peer: PairedDevice; onChanged: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
   if (peer.state !== "active") return null;
-  const label = `Let ${peer.peer.hostname} answer my agents`;
+  // The label alone names the Switch, workspace included: the grant is per pair, and one device can be paired
+  // in several workspaces, so the name tells them apart as the visible text does.
   return (
     <label className="flex items-center gap-2 text-xs">
-      <Switch aria-label={label} checked={peer.lets_peer_answer === true} disabled={busy || peer.direction === "receive"}
+      <Switch checked={peer.lets_peer_answer === true} disabled={busy || peer.direction === "receive"}
         title={peer.direction === "receive" ? "This pair only receives from the other device" : undefined}
         onCheckedChange={async (checked) => {
           setBusy(true);
@@ -24,7 +25,7 @@ export function AgentAccessSwitch({ peer, onChanged }: { peer: PairedDevice; onC
             setBusy(false);
           }
         }} />
-      {label} <span className="text-muted-foreground">· {peer.workspace}</span>
+      Let {peer.peer.hostname} answer my agents <span className="text-muted-foreground">· {peer.workspace}</span>
     </label>
   );
 }
