@@ -97,12 +97,14 @@ platform-specific package pins remain required. See
 
 ## Release workflow
 
-`release.yml` runs on every push to `main`. For `dev` it runs only by hand, on the dev branch, once CI has passed on that commit: `gh workflow run release.yml --ref dev`, or Actions → Release → Run workflow on `dev` ([ADR 0293](adr/0293-dev-prereleases-are-published-on-demand.md)). It selects a version and calls `build-release.yml`, the same build for both branches. Conventional commits retain the existing bump rules: `feat` minor, `fix`/`perf` patch, breaking changes major; documentation-only changes do not release. A manual run can force a bump.
+`release.yml` runs only by hand, once CI has passed on the commit: `gh workflow run release.yml --ref main` for a stable release, `--ref dev` for a prerelease, or Actions → Release → Run workflow ([ADR 0293](adr/0293-dev-prereleases-are-published-on-demand.md), [ADR 0335](adr/0335-releases-start-only-by-hand.md)). It does not wait for CI itself. It selects a version and calls `build-release.yml`, the same build for both branches. Conventional commits retain the existing bump rules: `feat` minor, `fix`/`perf` patch, breaking changes major; documentation-only changes do not release. A manual run can force a bump.
 
 - **main** publishes the stable release `vX.Y.Z`.
 - **dev** publishes the prerelease `vX.Y.Z-dev.N`: the version main would release from the same commits, numbered from 1 for each new `vX.Y.Z`. A dev head that main already holds is not built again. That covers the fast-forward after a main release and main pushed first. A newer manual dev run cancels a dev build in progress; a stable release always finishes. See [ADR 0066](adr/0066-dev-prereleases-from-the-dev-branch.md), which amends [ADR 0014](adr/0014-main-only-release-packaging.md).
 
-Building a dev prerelease and then pushing the same commit to `main` builds it twice. Push `main` once the dev prerelease has been tried.
+A stable release of a commit that already had a dev prerelease builds it again as `vX.Y.Z`. Release from `main` once the dev prerelease has been tried.
+
+A release publishes every archive but Linux arm64. Each night [`arm64-nightly.yml`](../.github/workflows/arm64-nightly.yml) takes the newest stable release and the newest prerelease that lack `imprint-linux-arm64.tar.gz`, tests the tag and smokes the archive under qemu, then attaches the archive and its `SHA256SUMS` line; `gh workflow run arm64-nightly.yml -f tag=vX.Y.Z` does one release now ([ADR 0334](adr/0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md)).
 
 Analysis reads every commit since the last stable tag with Git's NUL record delimiter. A later fix or documentation commit cannot hide an earlier feature/breaking change. `scripts/test-release-versioning.py` exercises the actual workflow script against disposable Git histories: precedence, a forced bump, the first release, dev prerelease numbering, the dev skip rules, and the branch policy that admits only `main` and `dev` to packaging.
 

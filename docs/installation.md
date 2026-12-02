@@ -211,10 +211,12 @@ The default installer resolves `/releases/latest`, which GitHub maps to the most
 
 | Channel | Tag pattern | Produced by |
 |---|---|---|
-| **stable** | `vX.Y.Z` | conventional-commit release on every merge to `main` |
+| **stable** | `vX.Y.Z` | conventional-commit release of `main`, started by hand (`gh workflow run release.yml --ref main`) |
 | **dev** | `vX.Y.Z-dev.N` | prerelease of the next stable version, built on demand by a manual Release run on `dev` (`gh workflow run release.yml --ref dev`, once CI has passed on that dev commit) when the commits since the last stable release hold a `feat`, `fix`, `perf` or breaking change; `N` counts the builds of that version |
 
 Dev builds go through the same packaging and native checks as stable releases. A dev build ranks below the stable release it leads to: `v0.25.0-dev.3` comes after `v0.24.1` and before `v0.25.0`. The dev channel installs the highest version published, prerelease or stable. Once `dev` has been released as stable, that stable release is also the dev channel's latest build, because no prerelease is built for a commit that `main` holds.
+
+A new release's Linux arm64 archive is attached the night after it is published ([ADR 0334](adr/0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md)). Until then, updating or installing on Linux arm64 reports that the release has no archive for that platform; it works once the archive is attached.
 
 Pin a specific release or switch channels via env var or CLI flag.
 

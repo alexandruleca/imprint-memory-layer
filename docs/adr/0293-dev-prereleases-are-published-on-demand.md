@@ -3,10 +3,12 @@ title: ADR 0293 — Dev prereleases are published on demand
 description: The Release workflow runs on pushes to main only; a dev prerelease comes from a manual run on dev once CI has passed there.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-01
 - Amends:
   - [ADR 0066](0066-dev-prereleases-from-the-dev-branch.md) — dev pushes no longer publish prereleases by themselves
+- Amended by:
+  - [ADR 0335](0335-releases-start-only-by-hand.md) — `release.yml` no longer runs on pushes to `main`; stable releases are started by hand like dev prereleases
 - Related: [ADR 0014](0014-main-only-release-packaging.md), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md), [building and releases](../building.md#release-workflow), [installation](../installation.md#install-a-specific-version-or-channel)
 
 ## Context

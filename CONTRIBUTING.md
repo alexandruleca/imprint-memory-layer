@@ -52,6 +52,7 @@ On pull requests to `main` or `dev`, [`.github/workflows/ci.yml`](.github/workfl
 go vet ./...
 go test ./...
 go build -ldflags "-s -w" -o /tmp/imprint .
+python scripts/run-tests.py   # the Python suite, in parallel workers (ADR 0333)
 ```
 
 Run the same commands locally before pushing. Workflows use a **self-hosted** runner; if CI fails only on the runner, paste the log snippet in the PR.
