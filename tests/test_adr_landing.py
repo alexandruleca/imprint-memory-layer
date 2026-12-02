@@ -246,12 +246,14 @@ class ByHandTests(LandingCase):
         self.assertEqual(self.git('status', '--porcelain'), '')
 
     def test_the_index_mode_rebuilds_the_log_and_names_what_the_index_misses(self):
-        self.write('docs/adr/0003-third.md', record(3, 'Third'))
+        self.write('docs/adr/0003-third.md', record(3, 'Thîrd'))
         done = self.script('--index')
         self.assertEqual(done.returncode, 1)
         self.assertIn('Current decisions misses ADR 0003', done.stdout)
-        self.assertIn('| [0003](0003-third.md) | 2026-12-01 | Accepted | Third |',
-                      (self.root / 'docs/adr/README.md').read_text())
+        raw = (self.root / 'docs/adr/README.md').read_bytes()
+        self.assertNotIn(b'\r\n', raw)  # --index forces LF even when Python's locale would write CRLF
+        self.assertIn('| [0003](0003-third.md) | 2026-12-01 | Accepted | Thîrd |',
+                      raw.decode('utf-8'))
 
 
 class RewriteTests(unittest.TestCase):
