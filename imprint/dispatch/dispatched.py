@@ -1541,6 +1541,33 @@ def _push(run: dict) -> tuple[bool | None, str]:
     return True, f"pushed {run['branch']} to {remote}"
 
 
+def _push_unpublished(run: dict) -> str:
+    """Push a Work or Review run's Task branch when the remote lacks its last
+    commit, however the run ended: a Question, a release, a stop, a time
+    limit or a failure (ADR 0238, as amended by ADR 0329). Other devices see
+    only what the remote holds. Never the base, never a read-only run's
+    copy, and nothing for a branch with no commits of its own; '' when
+    nothing was pushed, else what ``_push`` said."""
+    branch, base = run.get('branch'), run.get('base')
+    if run['role'] not in ('work', 'review') or read_only(run) or not branch or branch == base:
+        return ''
+    folder = folders.resolve(run['project'], run['workspace'])
+    if not folder.get('ok'):
+        return ''
+    path = folder['path']
+    remote = git.upstream_remote(path, base)
+    tip = git.tip_of(path, f'refs/heads/{branch}') if remote else None
+    if not tip:
+        return ''
+    base_tip = git.tip_of(path, f'refs/remotes/{remote}/{base}') or git.tip_of(path, f'refs/heads/{base}')
+    if base_tip and git.is_ancestor(path, tip, base_tip):
+        return ''  # no commits of its own
+    there = git.remote_tip(path, remote, branch)
+    if there is None or there == tip or (there and git.is_ancestor(path, tip, there)):
+        return ''  # unreachable now, or the remote already has it
+    return _push(run)[1]
+
+
 def _finish_landing(run: dict, label: str, exit_code: int | None) -> str | None:
     from . import claimcheck
 
@@ -1693,6 +1720,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     elif decided_review:
         # A review may have taken in a new base or finished its merge.
         _, pushed = _push(run) if run['detail'] == BASE_UPDATED else (None, '')
+        pushed = pushed or _push_unpublished(run)  # a fix it committed must reach other devices
         if decided_review == 'passed':
             outcome, detail = 'passed', 'passed the review and moved the Task to Done'
             tasks.comment(task, f"A Dispatched review ({label}) passed this Task: {run['branch']} is ready to merge.",
@@ -1751,6 +1779,9 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
                 if run['role'] != 'landing':
                     raise
         text = f'The Dispatched session ({label}) {detail}.'
+        published = _push_unpublished(run)
+        if published:
+            text += f' Imprint {published}, so other devices can see its commits.'
         if released:
             text += ' Its claim is released.'
         if uncounted:

@@ -18,6 +18,16 @@ function withDashboardSecret(value, secret) {
   return url.toString();
 }
 
+/** True when the address already carries a non-empty dashboard fragment. */
+function hasDashboardSecret(value) {
+  try {
+    const params = new URLSearchParams(new URL(value).hash.replace(/^#/, ''));
+    return !!params.get('dashboard');
+  } catch {
+    return false;
+  }
+}
+
 function sameOrigin(value, origin) {
   try { return new URL(value).origin === origin; } catch { return false; }
 }
@@ -26,4 +36,4 @@ function externalURL(value) {
   try { return ['https:', 'http:'].includes(new URL(value).protocol); } catch { return false; }
 }
 
-module.exports = { dashboardURL, withDashboardSecret, sameOrigin, externalURL };
+module.exports = { dashboardURL, withDashboardSecret, hasDashboardSecret, sameOrigin, externalURL };
