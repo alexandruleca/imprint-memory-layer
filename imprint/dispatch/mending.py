@@ -411,6 +411,12 @@ def finish_mending(run: dict, state: dict | None, label: str, *,
     symptom = refs.get('symptom') or symptom_of(run) or {}
     live = bool(refs.get('live_holder'))
     diagnosis = diagnosis_from(run, state)
+    from . import repairs
+    refused = repairs.refusals_for(run['id'])
+    if refused:
+        lines = [f"- {entry.get('detail') or entry.get('diagnosis')}" for entry in refused]
+        block = 'Refused repairs:\n' + '\n'.join(lines)
+        diagnosis = f'{diagnosis.rstrip()}\n\n{block}'.strip() if diagnosis else block
     if outcome_hint:
         outcome = outcome_hint
     elif exit_code not in (0, None) or not diagnosis:

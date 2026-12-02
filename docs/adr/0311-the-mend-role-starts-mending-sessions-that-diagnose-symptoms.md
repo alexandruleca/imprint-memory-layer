@@ -3,9 +3,10 @@ title: ADR 0311 — The Mend role starts mending sessions that diagnose symptoms
 description: With Mend on, a due symptom starts a read-only Dispatched mending first in the pass, with limits, a diagnosis and a Mend log entry; repairs come later.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-01
 - Amends: [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) — Mend's sessions now start from due symptoms; the rest of that record (symptoms, display, rejected alternatives) stays
+- Amended by: [ADR 0312](0312-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) — a mending may ask for one of five checked repairs through `mend_repair`
 - Related: [ADR 0230](0230-the-dispatcher-refines-backlog-tasks-when-the-person-switches-refinement-on.md), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md), [ADR 0272](0272-a-device-can-keep-to-itself-taking-only-its-own-tasks.md), [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md), [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md), [ADR 0298](0298-each-dispatcher-role-may-pin-its-own-client.md), [ADR 0304](0304-a-review-run-that-returned-or-passed-finishes-even-when-the-task-moved-on.md), [the Board](../tasks.md)
 
 ## Context
@@ -24,7 +25,7 @@ With Mend on, a **due symptom** starts a **mending**: a Dispatched session on a 
 
 Mendings count toward `dispatch.concurrency` and `dispatch.daily_limit`. The prompt carries the symptom and its facts. The session diagnoses and writes it down; Imprint records a **Mend log** entry on this device. A diagnosis comes only from the session's own comment (the client session Imprint gave it, which is Claude Code's `--session-id`) or the `MEND: diagnosis — …` line every mending ends its last message with, never from another session's comment such as a live holder's own note; a nonzero client exit, or no diagnosis, is `failed`. Systemic causes and lessons for agents become **Backlog** Tasks with evidence. The session never edits the repository. **Every Task mending is comment-only**: it never claims and never checkpoints. A claim checkpoint with no branch or commit would empty the Task's Handoff, so the next Work or Review would restart from the base without earlier work; claiming a Stale Task would take over the quiet holder's claim and release it to Ready, which a mending must not do ([ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md)). On a Task a live interactive session holds, it diagnoses and comments to that holder only. A Task symptom reads a copy of its own Task's project only, and waits while this device has no folder for it. Device symptoms (no Board Task) use a scratch copy of the first available project and leave `MEND: diagnosis — …` for the log. A mending neither counts nor ends `failures_in_a_row` (as Land runs do, [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md)), so diagnosing does not reset the failure switch-off streak, and a failed mending never trips the switch-off itself, even when the streak already meets the limit (a device mending has no Task to comment on); the `failures` symptom reads its streak by the same rule, so a mending of that symptom does not change its facts and start another.
 
-The built-in `imprint-dispatch` skill gains a **Mending** section. Repairs, switch-off exemption, cross-device races, on-demand mend, the Agents log page and the daily digest remain later Tasks; this record does not change those parts of ADR 0299's design commitment.
+The built-in `imprint-dispatch` skill gains a **Mending** section. Checked repairs are in [ADR 0312](0312-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md). Switch-off exemption, cross-device races, on-demand mend, the Agents log page and the daily digest remain later Tasks.
 
 ## Rejected alternatives
 

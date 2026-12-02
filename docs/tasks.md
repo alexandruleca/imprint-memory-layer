@@ -133,10 +133,13 @@ A device symptom reads the first project with a folder on the device.
 The prompt carries the symptom and its facts.
 The session leaves a diagnosis comment on the Task and ends its final message with a `MEND: diagnosis — …` line.
 Imprint records the result in the device's Mend log.
+When a checked repair applies, the session asks through `mend_repair`; Imprint re-runs its own check and performs only one of five repairs: remove a Blocker proven landed, repoint a handoff to the pushed tip, release a Stale claim whose process is gone, re-run a CI job once, or comment numbered instructions.
+Each request, performed or refused, is a Mend log entry; refusals belong in the diagnosis.
+Nothing else is repairable, and no repair touches a Task a live interactive session holds, merges, pushes, deletes, moves a status, changes settings or touches the person's checkout.
 Systemic causes and lessons for agents become **Backlog** Tasks with evidence.
 A mending never claims its Task: it comments only, so the Task's Handoff and any live or Stale claim stay.
 On a Task held by a live interactive session, it comments to that holder only.
-See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md).
+See [ADR 0311](adr/0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) and [ADR 0312](adr/0312-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md).
 
 ## Progress
 

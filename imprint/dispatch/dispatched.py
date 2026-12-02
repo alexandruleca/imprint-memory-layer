@@ -411,8 +411,12 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
            *([f"- Symptom since: {time.strftime('%Y-%m-%d %H:%M', time.localtime((symptom or {}).get('since')))}"]
              if (symptom or {}).get('since') else []),
            *([f"- Live holder: {tasks.label(live_holder)} holds this Task. "
-              "Diagnose and comment to holder only; do not ask a Question or file a repair."]
-             if live_holder else []),
+              "Diagnose and comment to holder only; do not ask a Question or request a repair."]
+             if live_holder else
+             ['- When a checked repair applies, ask for it with mend_repair (one of remove_blocker, '
+              'repoint_handoff, release_claim, rerun_ci, comment_instructions) and its evidence. '
+              'Imprint re-checks and performs it only when the check holds; include any refusal in '
+              'your diagnosis.']),
            *(['- Do not claim or checkpoint this Task: a mending is comment-only so its '
               'Handoff and any live or Stale claim stay.',
               '- Leave the diagnosis on the Task as a comment, and end your last message with '

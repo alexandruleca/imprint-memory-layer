@@ -704,4 +704,5 @@ class PromptTests(LoopCase):
         self.assertIn('- Your role: mend', text)
         self.assertIn('Symptom: pass_over:', text)
         self.assertIn('waiting', text)
+        self.assertIn('mend_repair', text)
         self.assertIn('## Mending', text)

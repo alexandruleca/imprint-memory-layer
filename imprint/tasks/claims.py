@@ -142,6 +142,22 @@ def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str |
     return view.public(view.by_uid[uid])
 
 
+def system_checkpoint(task: str, text: str, *, branch: str, commit: str,
+                      next_step: str | None = None, workspace: str | None = None) -> dict:
+    """Record a checkpoint as Imprint without a claim (Mend repoint, ADR 0312)."""
+    texts = _redacted([_text(text, 'checkpoint', TEXT_CHARS, required=True), _text(next_step, 'next step', TEXT_CHARS)])
+    data = {'text': texts[0], 'branch': _text(branch, 'branch', TITLE_CHARS),
+            'commit': _text(commit, 'commit', 64)}
+    if texts[1]:
+        data['next'] = texts[1]
+    with _writing(workspace) as conn:
+        uid = _uid(conn, task)
+        _append(conn, uid, 'checkpoint', data, _actor(actors.SYSTEM))
+        _project(conn, uid)
+        view = _view(conn)
+    return view.public(view.by_uid[uid])
+
+
 def release(task: str, *, status: str | None = None, actor: dict | None = None,
             workspace: str | None = None, expected_session: str | None = None) -> dict:
     """End a claim without finishing: its holder, the user, or Imprint
