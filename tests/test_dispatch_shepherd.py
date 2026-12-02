@@ -83,7 +83,7 @@ class MergeTests(DeployCase):
     def test_approval_is_rechecked_before_merging(self):
         work = self.worked()
         exact = {**PR, 'headRefName': work['branch'], 'headRefOid': work['commit']}
-        def approval(url, head, *, refresh=False):
+        def approval(url, head, *, refresh=False, optional=True):
             return {**exact, 'reviewDecision': 'CHANGES_REQUESTED'} if refresh else exact
 
         with patch.object(prs, 'pull_request', side_effect=approval) as asked:
@@ -144,7 +144,7 @@ class MergeTests(DeployCase):
         work = self.worked()
         approved = {**PR, 'headRefName': work['branch'], 'headRefOid': work['commit']}
 
-        def approval(url, head, *, refresh=False):
+        def approval(url, head, *, refresh=False, optional=True):
             if refresh:
                 tasks.block(self.task, 'Is the release ready?', options=['Yes', 'No'],
                             recommendation='Yes', category='decision', actor=tasks.USER)

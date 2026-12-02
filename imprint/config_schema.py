@@ -109,6 +109,8 @@ DISPATCH_LIMITS = {
     'dispatch.mend.deploy_conflicts': (0, 20),
     'dispatch.mend.deploy_conflict_hours': (0, 720),
     'dispatch.mend.daily_limit': (0, 100),
+    # Percent of an hour's GitHub budget below which optional polling waits (ADR 0326).
+    'dispatch.github.floor': (0, 90),
 }
 
 
@@ -559,6 +561,10 @@ SETTINGS: list[Setting] = [
     Setting("dispatch.mend.daily_limit", "IMPRINT_DISPATCH_MEND_DAILY_LIMIT", 6,
             lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.daily_limit']),
             "Mending sessions this device may start a day when Mend is on; 0 starts none"),
+    # The GitHub gate every gh call goes through (ADR 0326).
+    Setting("dispatch.github.floor", "IMPRINT_DISPATCH_GITHUB_FLOOR", 20,
+            lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.github.floor']),
+            "Percent of an hour's GitHub API budget below which optional polling waits for the reset; 0 never waits (up to 90)"),
 
     # ── Hosted agent sessions (ADR 0278) ──────────────────────
     # Sessions the person starts and talks to on the Agents page; the

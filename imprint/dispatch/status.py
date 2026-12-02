@@ -11,7 +11,7 @@ from contextlib import nullcontext
 
 from .. import landing, tasks
 from ..device import current
-from . import base_ci, clients, folders, git, guards, loop, setup, store, symptoms, worktrees
+from . import base_ci, clients, folders, git, github, guards, loop, setup, store, symptoms, worktrees
 
 
 def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False,
@@ -200,6 +200,8 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299).
         # The strip shows the last CI answer and checks again in the background; the CLI asks.
         'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON),
+        # This device's gh calls in the last hour, the budget left and what the gate holds (ADR 0326).
+        'github': github.summary(),
     }
     if projects:
         found['projects'] = folders.open_projects(workspace)

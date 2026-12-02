@@ -462,6 +462,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "How many mending sessions this device may start in a day when Mend is on. Mendings also count toward dispatch.concurrency and dispatch.daily_limit. 6 by default; 0 starts none.",
         "example": "2: to keep Mend diagnoses rare on a quiet device.",
     },
+    "dispatch.github.floor": {
+        "help": "Every gh call Imprint makes goes through one gate that counts it and reads what is left of your GitHub account's hourly budget, which every device and agent session signed in as you shares (ADR 0326). While less than this percent of a budget is left, background polling (CI and pull-request checks, Mend's symptoms) waits until GitHub's reset; what you ask for and merges in progress still go through. 20 by default; 0 never holds polling.",
+        "example": "40: to keep more of the hour for your own gh and agents on a busy account.",
+    },
     "dispatch.setup_projects": {
         "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Imprint never deletes a clone. On by default.",
         "example": "false: to keep this device to the projects you set up yourself.",

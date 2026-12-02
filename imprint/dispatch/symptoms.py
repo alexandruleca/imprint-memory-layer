@@ -16,7 +16,7 @@ import time
 
 from .. import config, landing, tasks
 from ..device import current
-from . import folders, guards, landing_session, loop, prs, store
+from . import folders, github, guards, landing_session, loop, prs, store
 
 # Symptom kinds, stable ids for Needs you and the strip.
 PASS_OVER = 'pass_over'
@@ -256,8 +256,13 @@ def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict | None:
         raw = prs._gh(  # noqa: SLF001 — shared gh runner
             'run', 'list', '--repo', repo, '--branch', branch,
             '--status', 'completed', '--limit', '1',
-            '--json', 'conclusion,url,databaseId,displayTitle,headBranch,updatedAt,workflowName')
+            '--json', 'conclusion,url,databaseId,displayTitle,headBranch,updatedAt,workflowName',
+            optional=True)
         listed = json.loads(raw or '[]')
+    except github.Deferred:
+        # The gate holds optional polling and says so once (ADR 0326): keep the last answer.
+        _ci_cache[key] = (time.monotonic(), held[1] if held else None)
+        return held[1] if held else None
     except (prs.GitHubError, ValueError, TypeError) as error:
         print(f'[imprint] mend could not read CI for {repo}@{branch}: {error}', file=sys.stderr, flush=True)
         _ci_cache[key] = (time.monotonic(), None)

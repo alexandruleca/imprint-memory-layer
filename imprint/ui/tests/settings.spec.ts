@@ -404,3 +404,21 @@ test('a setting explains what it is for, with an example, and is found by words 
   await expect(page.getByText('model.device', { exact: true })).toBeVisible();
   await expect(page.getByText('chunker.overlap', { exact: true })).toHaveCount(0);
 });
+
+test('the Dispatcher section shows this device\'s gh calls and the GitHub budget left under its floor (ADR 0326)', async ({ page }) => {
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.route('**/api/workspaces', route => route.fulfill({ json: { active: 'default', workspaces: ['default'] } }));
+  await page.route('**/api/config', route => route.fulfill({ json: { settings: [
+    { key: 'dispatch.github.floor', value: 20, default: 20, type: 'int', source: 'default', env: 'IMPRINT_DISPATCH_GITHUB_FLOOR',
+      desc: "Percent of an hour's GitHub API budget below which optional polling waits for the reset; 0 never waits (up to 90)" },
+  ] } }));
+  const reset = Math.floor(Date.now() / 1000) + 900;
+  await page.route('**/api/tasks/dispatch/github', route => route.fulfill({ json: {
+    calls: 7, by_kind: { core: 5, graphql: 2 }, deferred: 0, floor: 20, notes: [],
+    stops: [], budget: { core: { limit: 5000, remaining: 4990, reset, read_at: reset - 60 } } } }));
+  await page.goto('/settings/#settings-dispatch');
+  const budget = page.getByTestId('github-budget');
+  await expect(page.getByText('dispatch.github.floor')).toBeVisible();
+  await expect(budget).toContainText('7 gh calls from this device in the last hour');
+  await expect(budget).toContainText(/REST: 4,990 of 5,000 left, resets at/);
+});

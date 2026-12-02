@@ -57,3 +57,13 @@ Each has a `dispatch.mend.*` threshold:
 Symptoms show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in Needs you's **Symptoms** group with their facts and age, whether or not Mend is on.
 Each disappears when its cause clears.
 While concurrency is full or a limit holds the Dispatcher, it starts nothing but still checks each Task it passed over: one no longer in line is forgotten, and one passed over for its project's folder or for work missing from this device is checked again, so its symptom ends when that is fixed.
+
+## GitHub budget
+
+Every `gh` call Imprint makes goes through one gate that counts it and keeps within your GitHub account's hourly budget, which every device, agent session and terminal signed in as you shares ([ADR 0326](../adr/0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
+Before background polling (the CI symptom above, pull-request reads for the strip, Needs you, Land's line-up and the Shepherd) it reads what is left with `gh api rate_limit`, which GitHub does not count, at most once a minute.
+While less than `dispatch.github.floor` percent (20 by default) of a budget is left, that polling waits until GitHub's reset, and the strip and status say so once.
+What you ask for and merges in progress still go through: opening or editing a pull request, a landing under way, the approval check before a merge, Land's base CI check and Mend's CI rerun.
+When GitHub refuses a call for a rate limit, every call of that kind (REST or GraphQL) waits until the time GitHub gives: the budget's reset when it is spent, a retry-after when GitHub names one, else a minute that doubles while GitHub keeps refusing.
+One list of a repository's open pull requests, asked at most every five minutes, answers every open Task branch there; a branch with none open is asked about alone.
+`imprint tasks dispatch status`, the Board's strip and Settings' Dispatcher section show this device's `gh` calls in the last hour and each budget left with the time it resets.
