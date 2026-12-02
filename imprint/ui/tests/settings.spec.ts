@@ -30,6 +30,34 @@ test('chat research token budget has a clear label and saves its numeric budget'
   expect(writes[0]).toEqual({ value: '131072' });
 });
 
+test('a setting saved as a temporary stopgap sends its condition and shows it beside the setting (ADR 0321)', async ({ page }) => {
+  const writes: unknown[] = [];
+  const limit = { key: 'dispatch.unlanded_limit', value: 5, default: 5, type: 'int', source: 'default',
+    env: 'IMPRINT_DISPATCH_UNLANDED_LIMIT', desc: 'Reviewed Tasks waiting to land before Work starts no more', choices: [] };
+  let stopgap: Record<string, unknown> | undefined;
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.route('**/api/workspaces', route => route.fulfill({ json: { active: 'default', workspaces: ['default'] } }));
+  await page.route('**/api/config', route => route.fulfill({ json: { settings: [{ ...limit, ...(stopgap ? { stopgap } : {}) }] } }));
+  await page.route('**/api/config/dispatch.unlanded_limit', async route => {
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    Object.assign(limit, { value: Number(body.value), source: 'config' });
+    stopgap = { id: 's1', previous: 5, current: Number(body.value), until_kind: 'tasks', until_value: ['T-99bj7'],
+      condition: 'until the installed release carries T-99bj7' };
+    await route.fulfill({ json: { ok: true, value: Number(body.value), stopgap } });
+  });
+  await page.goto('/settings/#settings-dispatch');
+  const input = page.getByRole('textbox', { name: 'Unlanded limit', exact: true });
+  await expect(input).toHaveValue('5');
+  await page.getByRole('checkbox', { name: 'Mark the next save as a temporary stopgap' }).check();
+  await page.getByRole('textbox', { name: 'Restore when Tasks ship' }).fill('T-99bj7');
+  await input.fill('0');
+  await input.press('Enter');
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toEqual({ value: '0', until_tasks: 'T-99bj7' });
+  await expect(page.getByText('Stopgap until the installed release carries T-99bj7')).toBeVisible();
+});
+
 test('audio ingestion offers model and language choices in Settings', async ({ page }) => {
   const state: Record<string, string> = { 'audio.model': 'large-v3-turbo', 'audio.language': 'auto' };
   const writes: unknown[] = [];

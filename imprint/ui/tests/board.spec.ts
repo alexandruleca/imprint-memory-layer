@@ -691,6 +691,34 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
   await expect(pills.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('the Dispatcher strip marks a role switch as a temporary stopgap and shows its condition (ADR 0321)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const changes = await mockDispatch(page, { roles: ['work', 'land'], stopgaps: [{ role: 'review', previous: 'on', current: 'off',
+    until_kind: 'date', until_value: '2026-12-24', condition: 'until 2026-12-24' }] });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  await strip.getByRole('button', { name: 'More' }).click();
+  await expect(strip).toContainText('Stopgap: back on until 2026-12-24');
+
+  // Ticked without a condition, the switch is refused before it reaches the server.
+  const temporary = strip.getByRole('checkbox', { name: 'Mark the next switch as a temporary stopgap' });
+  await temporary.click();
+  await strip.getByRole('switch', { name: 'Land', exact: true }).click();
+  await expect(page.getByText('Give the tasks or the date that end the stopgap.')).toBeVisible();
+  expect(changes).toHaveLength(0);
+
+  await strip.getByRole('textbox', { name: 'Restore when the installed release carries these tasks' }).fill('T-99bj7,T-28cja');
+  await strip.getByRole('switch', { name: 'Land', exact: true }).click();
+  await expect.poll(() => changes.length).toBe(1);
+  expect(changes[0]).toEqual({ roles: ['work'], until_tasks: 'T-99bj7,T-28cja' });
+  // The box clears after the switch: the next one is permanent again.
+  await expect(temporary).not.toBeChecked();
+  await strip.getByRole('switch', { name: 'Land', exact: true }).click();
+  await expect.poll(() => changes.length).toBe(2);
+  expect(changes[1]).toEqual({ roles: ['work', 'land'] });
+});
+
 test('the Dispatcher strip shows a running session with Stop, and groups alike symptoms with their Tasks as chips', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
