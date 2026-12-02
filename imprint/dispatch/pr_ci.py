@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sqlite3
 import sys
 import time
 from contextlib import closing
@@ -55,6 +56,9 @@ _TESTS = (
 _LINE_COL = re.compile(r':\d+:\d+(?= ›|$)')
 MAX_NAMES = 20
 LOG_TIMEOUT = 60.0
+READ_TRIES = 3  # failed reads of one run's log before its log counts as unreadable
+_GONE = re.compile(r'HTTP 404|HTTP 410|not found|expired|no longer available', re.I)  # a log that will not come
+_failed_reads: dict[tuple[str, str], int] = {}
 
 _found: dict[str, tuple[float, list[dict]]] = {}  # workspace -> (when, failing checks of Task pull requests)
 
@@ -70,6 +74,7 @@ def _setting(key: str):
 def reset() -> None:
     """Forget what the last check found (tests)."""
     _found.clear()
+    _failed_reads.clear()
 
 
 def task_of(head: str | None) -> str | None:
@@ -111,6 +116,8 @@ def parse_log(text: str) -> dict:
     """The failing tests, steps and jobs that ``gh run view --log-failed`` shows.
     Each line is ``<job>\\t<step>\\t<time> <text>``."""
     tests, steps, jobs = [], [], []
+    by_job: dict[str, dict[str, list[str]]] = {}
+    job = ''
     for raw in (text or '').splitlines():
         parts = raw.split('\t', 2)
         if len(parts) == 3:
@@ -119,6 +126,8 @@ def parse_log(text: str) -> dict:
                 jobs.append(job)
             if step and step not in steps:
                 steps.append(step)
+            if step and step not in by_job.setdefault(job, {'tests': [], 'steps': []})['steps']:
+                by_job[job]['steps'].append(step)
         else:
             line = raw
         line = _STAMP.sub('', _ANSI.sub('', line)).rstrip()
@@ -135,8 +144,22 @@ def parse_log(text: str) -> dict:
                 name = found.group(1)
             if name not in tests:
                 tests.append(name)
+            if name not in by_job.setdefault(job, {'tests': [], 'steps': []})['tests']:
+                by_job[job]['tests'].append(name)
             break
-    return {'tests': tests[:MAX_NAMES], 'steps': steps[:MAX_NAMES], 'jobs': jobs[:MAX_NAMES]}
+    return {'tests': tests[:MAX_NAMES], 'steps': steps[:MAX_NAMES], 'jobs': jobs[:MAX_NAMES],
+            'by_job': {name: {'tests': part['tests'][:MAX_NAMES], 'steps': part['steps'][:MAX_NAMES]}
+                       for name, part in list(by_job.items())[:MAX_NAMES]}}
+
+
+def of_check(found: dict | None, check: str) -> dict:
+    """The tests and steps of the job a check is (a check run is its job, by name);
+    the whole run's when the log names no job of that name."""
+    found = found or {}
+    part = (found.get('by_job') or {}).get(check)
+    if part and (part.get('tests') or part.get('steps')):
+        return {'tests': part.get('tests') or [], 'steps': part.get('steps') or []}
+    return {'tests': found.get('tests') or [], 'steps': found.get('steps') or []}
 
 
 def _stored_run(repo: str, run: str) -> dict | None:
@@ -145,15 +168,15 @@ def _stored_run(repo: str, run: str) -> dict | None:
     if not row:
         return None
     return {'tests': json.loads(row['tests']), 'steps': json.loads(row['steps']), 'jobs': json.loads(row['jobs']),
-            'error': row['error']}
+            'by_job': json.loads(row['by_job'] or '{}'), 'error': row['error']}
 
 
 def _store_run(repo: str, run: str, found: dict, error: str | None) -> None:
     with closing(store._connect()) as conn, conn:
-        conn.execute('INSERT OR REPLACE INTO pr_run_failures (repo, run, tests, steps, jobs, error, read_at)'
-                     ' VALUES (?, ?, ?, ?, ?, ?, ?)',
+        conn.execute('INSERT OR REPLACE INTO pr_run_failures (repo, run, tests, steps, jobs, by_job, error, read_at)'
+                     ' VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                      (repo, run, json.dumps(found.get('tests') or []), json.dumps(found.get('steps') or []),
-                      json.dumps(found.get('jobs') or []), error, time.time()))
+                      json.dumps(found.get('jobs') or []), json.dumps(found.get('by_job') or {}), error, time.time()))
 
 
 def run_failures(repo: str, run: str) -> dict | None:
@@ -168,9 +191,13 @@ def run_failures(repo: str, run: str) -> dict | None:
     except github.Deferred:
         return None
     except github.GitHubError as error:
-        if 'in progress' in str(error).lower():
+        text = str(error)
+        if 'in progress' in text.lower():
             return None  # the log comes once every job ended
-        found = {'tests': [], 'steps': [], 'jobs': [], 'error': str(error)[:300]}
+        tries = _failed_reads[(repo, run)] = _failed_reads.get((repo, run), 0) + 1
+        if not _GONE.search(text) and tries < READ_TRIES:
+            return None  # a timeout, the network, a rate limit: read again on a later check
+        found = {'tests': [], 'steps': [], 'jobs': [], 'by_job': {}, 'error': text[:300]}
         _store_run(repo, run, found, found['error'])
         return found
     found = parse_log(text)
@@ -230,11 +257,11 @@ def check(workspace: str) -> list[dict]:
                 continue
             for failed in failed_checks(pr):
                 logged = run_failures(repo, failed['run']) if failed['run'] else None
+                own = of_check(logged, failed['check'])
                 found.append({**failed, 'repo': repo, 'number': pr.get('number'), 'pr_url': pr.get('url') or '',
                               'head': pr.get('headRefOid') or '', 'branch': head, 'base': pr.get('baseRefName') or '',
                               'task': state['id'], 'title': state['title'], 'project': state.get('project'),
-                              'tests': (logged or {}).get('tests') or [], 'steps': (logged or {}).get('steps') or [],
-                              'logged': logged is not None})
+                              'tests': own['tests'], 'steps': own['steps'], 'logged': logged is not None})
     _found[workspace] = (time.monotonic(), found)
     return found
 
@@ -268,29 +295,69 @@ def _pr_label(entry: dict) -> str:
     return f"#{entry['number']} ({entry['task']}{run})"
 
 
+def _close_together(by_pr: dict[int, dict], window: float, now: float) -> dict[int, dict]:
+    """The most pull requests whose failures lie within ``window`` of one
+    another (the latest such set on a tie): the same failure is measured
+    between its occurrences, never from now, so it holds however long its fix takes."""
+    listed = sorted(by_pr.values(), key=lambda e: (e.get('at') or now, e['number']))
+    best: list[dict] = []
+    start = 0
+    for end, entry in enumerate(listed):
+        while (entry.get('at') or now) - (listed[start].get('at') or now) > window:
+            start += 1
+        if end - start + 1 >= len(best):
+            best = listed[start:end + 1]
+    return {e['number']: e for e in best}
+
+
 def flakes(entries: list[dict], *, now: float) -> list[dict]:
-    """The same failure on two or more pull requests of one base within the window:
-    groups of failure keys that the same pull requests share, each with its entries."""
+    """The same failure on two or more pull requests of one base, close
+    together in time: failure keys (check and test, or check and step) shared
+    by two or more pull requests whose failures lie within the window of each
+    other, joined when two keys share two pull requests. Each group's identity
+    is its earliest key, so it holds as pull requests and keys join."""
     hours = float(_setting('dispatch.mend.base_flake_hours'))
     if hours <= 0:
         return []
-    recent = [e for e in entries if (e.get('at') or now) >= now - hours * 3600]
     by_key: dict[tuple, dict[int, dict]] = {}
-    for entry in recent:
+    for entry in entries:
         for key in _keys(entry):
             by_key.setdefault((entry['repo'], entry['base'], key), {}).setdefault(entry['number'], entry)
+    shared = {}
+    for place, by_pr in by_key.items():
+        close = _close_together(by_pr, hours * 3600, now)
+        if len(close) >= 2:
+            shared[place] = close
+    # Join keys of one base that two or more pull requests share (union-find over keys).
+    parent = {place: place for place in shared}
+
+    def root(place):
+        while parent[place] != place:
+            parent[place] = parent[parent[place]]
+            place = parent[place]
+        return place
+    places = sorted(shared)
+    for i, one in enumerate(places):
+        for other in places[i + 1:]:
+            if one[:2] == other[:2] and len(set(shared[one]) & set(shared[other])) >= 2:
+                parent[root(other)] = root(one)
     groups: dict[tuple, dict] = {}
-    for (repo, base, key), by_pr in by_key.items():
-        if len(by_pr) < 2:
-            continue
-        shared = (repo, base, frozenset(by_pr))
-        group = groups.setdefault(shared, {'repo': repo, 'base': base, 'keys': [], 'entries': by_pr})
+    for place in places:
+        repo, base, key = place
+        group = groups.setdefault(root(place), {'repo': repo, 'base': base, 'keys': [], 'entries': {}})
         group['keys'].append(key)
+        group['entries'].update(shared[place])
+
+    def started(place) -> tuple:  # when the key became a shared failure: its second occurrence
+        stamps = sorted(e.get('at') or now for e in shared[place].values())
+        return (stamps[1], place[2])
     found = []
-    for group in groups.values():
-        group['keys'].sort()
+    for top, group in groups.items():
+        members = [place for place in places if root(place) == top]
+        first = min(members, key=started)
+        group['keys'] = [first[2]] + sorted(key for key in group['keys'] if key != first[2])
         group['entries'] = sorted(group['entries'].values(), key=lambda e: (e.get('at') or now, e['number']))
-        group['id'] = _flake_id(group['repo'], group['base'], group['keys'][0])
+        group['id'] = _flake_id(group['repo'], group['base'], first[2])
         found.append(group)
     return found
 
@@ -390,13 +457,36 @@ def _holds_fix(folder: dict | None, fix: str | None, head: str | None) -> bool:
         return False
 
 
+def filed_for(symptom_id: str) -> str | None:
+    """The Task a mending of base failure ``symptom_id`` already filed, or None."""
+    with closing(store._connect()) as conn:
+        row = conn.execute('SELECT fix_task FROM mend_flake_fixes WHERE symptom_id = ?', (symptom_id,)).fetchone()
+    return row['fix_task'] if row else None
+
+
+def _waiting(fix: dict, workspace: str, now: float) -> list[dict]:
+    """The pull requests waiting for the fix: those the mending saw, and any
+    that failed the same way since (the same base failure in the last check)."""
+    listed = list(fix['prs'])
+    seen = {(pr.get('repo'), pr.get('number')) for pr in listed}
+    for group in flakes(last_found(workspace), now=now):
+        if group['id'] != fix['symptom_id']:
+            continue
+        for e in group['entries']:
+            if (e['repo'], e['number']) not in seen:
+                seen.add((e['repo'], e['number']))
+                listed.append({key: e.get(key) for key in ('repo', 'number', 'task', 'run', 'head', 'branch',
+                                                            'pr_url', 'check')})
+    return listed
+
+
 def after_fixes(workspace: str, *, landed: dict | None = None) -> list[dict]:
     """For each base_flake whose filed Task has landed: rerun each waiting
     pull request's failed run once through ``rerun_ci``'s checks, and name
     the pull requests whose tested commit cannot hold the fix on their Task,
-    so the next worker takes the base in. Each in the Mend log; done once."""
+    so the next worker takes the base in. Each in the Mend log; done once,
+    whatever one pull request's rerun or comment meets."""
     from .. import landing
-    from . import mending, repairs
     pending = waiting_fixes(workspace)
     if not pending:
         return []
@@ -406,40 +496,56 @@ def after_fixes(workspace: str, *, landed: dict | None = None) -> list[dict]:
         if not (by_id.get(fix['fix_task']) or {}).get('landed'):
             continue
         try:
-            fixed = tasks.get(fix['fix_task'], workspace=workspace)
-        except LookupError:
-            fixed = {}
-        commit = (fixed.get('last_checkpoint') or {}).get('commit')
-        symptom = {'kind': BASE_FLAKE, 'id': fix['symptom_id'], 'workspace': workspace, 'task': None,
-                   'project': fixed.get('project')}
-        folder = folders.resolve(fixed['project'], workspace) if fixed.get('project') else None
-        try:  # every pull request of one base failure shares its repository: one list, cached by the gate
-            opened = {repo: prs.open_pulls(repo, optional=True) for repo in {pr.get('repo') for pr in fix['prs']} if repo}
-        except github.GitHubError:
-            continue  # asked again on a later pass, before anything is done
-        lines = []
-        for pr in fix['prs']:
-            repo, run, task, branch = pr.get('repo'), pr.get('run'), pr.get('task'), pr.get('branch') or ''
-            current = opened.get(repo, {}).get(branch)
-            if not current or current.get('headRefOid') != pr.get('head'):
-                lines.append(f"#{pr['number']} ({task}): its head moved or it closed since; its own checks decide.")
-                continue
-            base = current.get('baseRefName') or 'the base'
+            finished = _after_fix(fix, workspace)
+        except (LookupError, ValueError, OSError, sqlite3.Error, git.GitError, github.GitHubError) as error:
+            print(f"[imprint] mend could not finish {fix['symptom_id']} after {fix['fix_task']} landed: {error}",
+                  file=sys.stderr, flush=True)
+            continue  # asked again on a later pass; nothing was marked done
+        if finished is not None:
+            done.append(finished)
+    return done
+
+
+def _after_fix(fix: dict, workspace: str) -> dict | None:
+    from . import mending, repairs
+    try:
+        fixed = tasks.get(fix['fix_task'], workspace=workspace)
+    except LookupError:
+        fixed = {}
+    commit = (fixed.get('last_checkpoint') or {}).get('commit')
+    symptom = {'kind': BASE_FLAKE, 'id': fix['symptom_id'], 'workspace': workspace, 'task': None,
+               'project': fixed.get('project')}
+    folder = folders.resolve(fixed['project'], workspace) if fixed.get('project') else None
+    waiting = _waiting(fix, workspace, time.time())
+    try:  # every pull request of one base failure shares its repository: one list, cached by the gate
+        opened = {repo: prs.open_pulls(repo, optional=True) for repo in {pr.get('repo') for pr in waiting} if repo}
+    except github.GitHubError:
+        return None  # asked again on a later pass, before anything is done
+    lines = []
+    for pr in waiting:
+        repo, run, task, branch = pr.get('repo'), pr.get('run'), pr.get('task'), pr.get('branch') or ''
+        current = opened.get(repo, {}).get(branch)
+        if not current or current.get('headRefOid') != pr.get('head'):
+            lines.append(f"#{pr['number']} ({task}): its head moved or it closed since; its own checks decide.")
+            continue
+        base = current.get('baseRefName') or 'the base'
+        try:
             if run:
-                performed, reason = repairs.rerun(str(run), repo, targets=[task] if task else [], workspace=workspace,
-                                                  reserved_by=f"base_flake:{fix['symptom_id']}")
+                performed, reason = repairs.rerun(str(run), repo, targets=[task] if task else [],
+                                                  workspace=workspace, reserved_by=f"base_flake:{fix['symptom_id']}")
                 lines.append(f"#{pr['number']} ({task}): {'reran' if performed else 'no rerun'} run {run}: {reason}.")
             if not _holds_fix(folder, commit, pr.get('head')):
                 lines.append(f"#{pr['number']} ({task}): a rerun tests its head as it was, without "
                              f"{fix['fix_task']}'s fix; merge {base} into {branch} if it fails again.")
                 _name(task, workspace, fix['fix_task'], commit, base, branch)
-        mending.add_log(workspace=workspace, symptom=symptom, run_id=None, outcome='performed',
-                        diagnosis=(f"{fix['fix_task']} landed for this base failure. " + ' '.join(lines))[:4000],
-                        detail=f"rerun_ci after {fix['fix_task']} landed")
-        with closing(store._connect()) as conn, conn:
-            conn.execute('UPDATE mend_flake_fixes SET done = 1 WHERE symptom_id = ?', (fix['symptom_id'],))
-        done.append({**fix, 'lines': lines})
-    return done
+        except (LookupError, ValueError, PermissionError, sqlite3.Error, git.GitError, github.GitHubError) as error:
+            lines.append(f"#{pr['number']} ({task}): left alone: {error}.")
+    mending.add_log(workspace=workspace, symptom=symptom, run_id=None, outcome='performed',
+                    diagnosis=(f"{fix['fix_task']} landed for this base failure. " + ' '.join(lines))[:4000],
+                    detail=f"rerun_ci after {fix['fix_task']} landed")
+    with closing(store._connect()) as conn, conn:
+        conn.execute('UPDATE mend_flake_fixes SET done = 1 WHERE symptom_id = ?', (fix['symptom_id'],))
+    return {**fix, 'prs': waiting, 'lines': lines}
 
 
 def _name(task: str | None, workspace: str, fix_task: str, commit: str | None, base: str, branch: str) -> None:

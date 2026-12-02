@@ -316,6 +316,9 @@ def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
         pr_ci.check(workspace)
         return []
     pr_ci.check(workspace)  # failing checks of Task pull requests, from the batched list (ADR 0322)
+    if not _setting('dispatch.mend.ci_failed'):
+        _ci_found[workspace] = (time.monotonic(), [])  # no base CI asked for: only the pull requests'
+        return []
     from . import git
     found, seen = [], set()
     land = {(state['repo'], state['base']) for state in store.base_ci_rows(workspace)

@@ -83,7 +83,10 @@ class PullRequestCase(unittest.TestCase):
         if args[:2] == ('pr', 'list'):
             return json.dumps(self.open)
         if args[:2] == ('run', 'view') and '--log-failed' in args:
-            return self.logs.get(args[2], '')
+            found = self.logs.get(args[2], '')
+            if isinstance(found, Exception):
+                raise found
+            return found
         if args[:2] == ('run', 'view'):
             return json.dumps({'databaseId': int(args[2]), 'status': 'completed', 'conclusion': 'failure',
                                'url': f'https://github.com/{REPO}/actions/runs/{args[2]}', 'name': 'CI'})
@@ -161,6 +164,14 @@ class PrCiFailed(PullRequestCase):
         self.assertEqual(len(self.calls('pr', 'list')), 2)
         self.assertEqual(len(self.calls('run', 'view')), 2)
 
+    def test_with_the_base_ci_symptom_off_only_pull_requests_are_asked(self):
+        from imprint import config_schema
+        config_schema.set_value('dispatch.mend.ci_failed', 'false')
+        self.open = [pull(94, self.a, [check('python', 501)])]
+        with patch.object(symptoms.folders, 'open_projects', side_effect=AssertionError('base CI asked')):
+            self.assertEqual(len(self.found(symptoms.PR_CI_FAILED)), 1)
+        self.assertEqual(self.calls('run', 'list'), [])
+
     def test_needs_you_reads_what_the_last_check_found_without_asking(self):
         self.open = [pull(94, self.a, [check('python', 501)])]
         self.found()
@@ -204,6 +215,59 @@ class BaseFlake(PullRequestCase):
         self.logs.update({'501': playwright_log('auth.spec.ts'), '502': playwright_log('auth.spec.ts')})
         self.assertEqual(self.found(symptoms.BASE_FLAKE), [])
         self.assertEqual(len(self.found(symptoms.PR_CI_FAILED)), 2)
+
+    def test_the_window_is_between_the_failures_not_from_now(self):
+        """A slow fix: the failures are over a day old, but close together, and stay one base failure."""
+        self.open = [pull(94, self.a, [check('frontend (firefox)', 501, ago=30 * 3600)]),
+                     pull(99, self.b, [check('frontend (firefox)', 502, ago=30 * 3600 - 600)])]
+        self.logs.update({'501': playwright_log('auth.spec.ts'), '502': playwright_log('auth.spec.ts')})
+        self.assertEqual(len(self.found(symptoms.BASE_FLAKE)), 1)
+        self.assertEqual(self.found(symptoms.PR_CI_FAILED), [])
+
+    def test_a_newcomer_sharing_only_some_failures_joins_the_same_base_failure(self):
+        both = '\n'.join([playwright_log('auth.spec.ts'), playwright_log('cookies.spec.ts')])
+        self.open = [pull(94, self.a, [check('frontend (firefox)', 501)]),
+                     pull(99, self.b, [check('frontend (firefox)', 502)])]
+        self.logs.update({'501': both, '502': both, '503': playwright_log('cookies.spec.ts')})
+        [first] = self.found(symptoms.BASE_FLAKE)
+        self.open.append(pull(92, self.c, [check('frontend (firefox)', 503)]))
+        symptoms.reset()
+        prs.reset()
+        [later] = self.found(symptoms.BASE_FLAKE)
+        self.assertEqual(later['id'], first['id'])
+        self.assertEqual(sorted(pr['number'] for pr in later['prs']), [92, 94, 99])
+
+    def test_each_failed_check_gets_the_tests_of_its_own_job(self):
+        matrix = '\n'.join(['py (3.11)\tRun\tFAIL: test_a (m.C.test_a)', 'py (3.12)\tRun\tFAIL: test_b (m.C.test_b)'])
+        self.open = [pull(94, self.a, [check('py (3.11)', 501), check('py (3.12)', 501)]),
+                     pull(99, self.b, [check('py (3.11)', 502)])]
+        self.logs.update({'501': matrix, '502': 'py (3.11)\tRun\tFAIL: test_b (m.C.test_b)'})
+        self.assertEqual(self.found(symptoms.BASE_FLAKE), [])  # #94's 3.11 failed test_a, not test_b
+        self.assertEqual(len(self.found(symptoms.PR_CI_FAILED)), 2)
+
+    def test_a_log_that_could_not_be_read_for_a_passing_reason_is_read_again(self):
+        self.open = [pull(94, self.a, [check('frontend (firefox)', 501)]),
+                     pull(99, self.b, [check('frontend (firefox)', 502)])]
+        self.logs.update({'501': playwright_log('auth.spec.ts'), '502': github.GitHubError('gh: HTTP 502: Bad Gateway')})
+        self.assertEqual(self.found(symptoms.BASE_FLAKE), [])
+        self.logs['502'] = playwright_log('auth.spec.ts')
+        symptoms.reset()
+        prs.reset()
+        pr_ci._failed_reads.clear()
+        self.assertEqual(len(self.found(symptoms.BASE_FLAKE)), 1)
+
+    def test_its_retry_is_told_the_task_already_filed(self):
+        self.open = [pull(94, self.a, [check('frontend (firefox)', 501)]),
+                     pull(99, self.b, [check('frontend (firefox)', 502)])]
+        self.logs.update({'501': playwright_log('auth.spec.ts'), '502': playwright_log('auth.spec.ts')})
+        flake = self.found(symptoms.BASE_FLAKE)[0]
+        fix = tasks.create('Fix the flake', project='shop', status='backlog',
+                           description=f"{pr_ci.MARKER} {flake['id']}")['id']
+        run = store.add({'id': 'run-1', 'workspace': 'default', 'task': None, 'title': 'base_flake', 'project': 'shop',
+                         'client': 'claude-code', 'role': 'mend', 'session': None, 'started_at': time.time() - 5})
+        pr_ci.record_filed(run, flake)
+        lines = '\n'.join(dispatched.pull_request_lines(flake))
+        self.assertIn(f'already filed {fix}: do not file another', lines)
 
     def test_its_identity_holds_as_more_prs_fail_the_same_way(self):
         self.open = [pull(94, self.a, [check('frontend (firefox)', 501)]),
@@ -288,6 +352,38 @@ class AfterTheFix(PullRequestCase):
         self.assertTrue(repairs.rerun('501', REPO, targets=[self.a], workspace='default', reserved_by='earlier')[0])
         pr_ci.after_fixes('default', landed={fix: {'landed': True}})
         self.assertEqual(self.reran, ['501', '502'])
+
+    def test_a_rerun_that_raises_leaves_that_pr_alone_and_finishes_the_rest_once(self):
+        flake = self.flake()
+        run, [fix] = self.mended(flake)
+        pr_ci.record_filed(run, flake)
+        from imprint.dispatch import repairs
+        real = repairs.rerun
+
+        def deleted_task(gh_run, repo, **kw):
+            if gh_run == '501':
+                raise LookupError(f'No task {self.a}')
+            return real(gh_run, repo, **kw)
+        with patch.object(repairs, 'rerun', side_effect=deleted_task):
+            [done] = pr_ci.after_fixes('default', landed={fix: {'landed': True}})
+            self.assertEqual(pr_ci.after_fixes('default', landed={fix: {'landed': True}}), [])
+        self.assertEqual(self.reran, ['502'])
+        self.assertIn('left alone', ' '.join(done['lines']))
+        named = [c for c in tasks.get(self.b)['comments'] if 'fixed the failure' in c['text']]
+        self.assertEqual(len(named), 1)
+
+    def test_a_pr_that_failed_the_same_way_after_the_mending_waits_for_the_fix_too(self):
+        flake = self.flake()
+        run, [fix] = self.mended(flake)
+        pr_ci.record_filed(run, flake)
+        self.open.append(pull(92, self.c, [check('frontend (firefox)', 503)]))
+        self.logs['503'] = playwright_log('auth.spec.ts')
+        symptoms.reset()
+        prs.reset()
+        self.found()
+        pr_ci.after_fixes('default', landed={fix: {'landed': True}})
+        self.assertEqual(sorted(self.reran), ['501', '502', '503'])
+        self.assertTrue(any('fixed the failure' in c['text'] for c in tasks.get(self.c)['comments']))
 
     def test_only_a_base_flake_records_a_filed_task(self):
         self.open = [pull(94, self.a, [check('python', 501)])]

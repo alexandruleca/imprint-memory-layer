@@ -201,6 +201,12 @@ def pull_request_lines(symptom: dict | None) -> list[str]:
     if kind == pr_ci.BASE_FLAKE:
         waiting = '; '.join(f"#{pr.get('number')} ({pr.get('task')}, run {pr.get('run') or '?'}, {pr.get('pr_url') or ''})"
                             for pr in (symptom.get('prs') or [])[:10])
+        filed = pr_ci.filed_for(symptom['id'])
+        if filed:
+            return [f'- Waiting pull requests: {_line(waiting)}',
+                    f'- An earlier mending of this base failure already filed {filed}: do not file another. '
+                    f'Diagnose, and comment what you find on {filed}. Once it lands, Imprint re-runs each waiting '
+                    'run once; do not ask for rerun_ci on them yourself.']
         return [f'- Waiting pull requests: {_line(waiting)}',
                 '- The same check fails the same way on several pull requests into one base: diagnose it once, '
                 'on the base, and file one Task for it in Backlog (task_edit create) with the evidence, putting '

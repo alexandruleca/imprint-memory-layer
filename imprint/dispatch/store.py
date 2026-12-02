@@ -182,7 +182,8 @@ def _prepare(conn: sqlite3.Connection) -> None:
     # Failed Actions runs of Task pull requests, read once for their failing tests and steps, and the
     # Task each base failure's mending filed, with the runs that wait for it to land (ADR 0322).
     conn.execute('CREATE TABLE IF NOT EXISTS pr_run_failures (repo TEXT NOT NULL, run TEXT NOT NULL, tests TEXT NOT NULL,'
-                 ' steps TEXT NOT NULL, jobs TEXT NOT NULL, error TEXT, read_at REAL NOT NULL, PRIMARY KEY (repo, run))')
+                 ' steps TEXT NOT NULL, jobs TEXT NOT NULL, by_job TEXT, error TEXT, read_at REAL NOT NULL,'
+                 ' PRIMARY KEY (repo, run))')
     conn.execute('CREATE TABLE IF NOT EXISTS mend_flake_fixes (symptom_id TEXT PRIMARY KEY, workspace TEXT NOT NULL,'
                  ' fix_task TEXT NOT NULL, run_id TEXT, at REAL NOT NULL, prs TEXT NOT NULL, done INTEGER NOT NULL)')
 
