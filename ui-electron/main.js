@@ -405,7 +405,7 @@ async function openDashboard(id) {
 }
 
 function stopRegisteredServer(dir) {
-  // A daemon we did not spawn holds no secret for this window (ADR 0320).
+  // A server this window did not start holds no secret for it (ADR 0320).
   try {
     const st = JSON.parse(fs.readFileSync(path.join(dir, 'imprint_ui.json'), 'utf8'));
     if (st?.pid) try { process.kill(st.pid); } catch { /* already gone */ }
@@ -445,24 +445,29 @@ async function start() {
     if (quitting || id !== attempt) return;
     service = null;
     const up = await ping();
-    // `imprint ui open` passes a secret: take the port so this window holds it
-    // (ADR 0320). An OS relaunch against an existing daemon opens read-only for
-    // person-acting until the next launcher-owned start.
-    if (!up || NAMED_SECRET) {
-      if (quitting || id !== attempt) return;
-      const runtime = await desktopRuntime(NAMED_RUNTIME,
-        { platform: process.platform, execPath: process.execPath, env: process.env, execFile });
-      if (quitting || id !== attempt) return;
-      if (up && NAMED_SECRET) {
-        stopRegisteredServer(runtime.dataDir);
-        const clearBy = Date.now() + 5000;
-        while (await ping() && Date.now() < clearBy) {
-          await new Promise(resolve => setTimeout(resolve, 150));
-        }
+    if (quitting || id !== attempt) return;
+    // This window can act for the person only on a server it started, holding
+    // its secret (ADR 0320). So it takes over one already running, whether an
+    // earlier window left it behind or `imprint ui start` started it, rather
+    // than show it read-only (ADR 0336).
+    const runtime = await desktopRuntime(NAMED_RUNTIME,
+      { platform: process.platform, execPath: process.execPath, env: process.env, execFile });
+    if (quitting || id !== attempt) return;
+    if (up) {
+      message = 'Taking over the running local service…';
+      updateStartup();
+      stopRegisteredServer(runtime.dataDir);
+      const clearBy = Date.now() + 5000;
+      while (await ping() && Date.now() < clearBy) {
+        await new Promise(resolve => setTimeout(resolve, 150));
       }
-      if (quitting || id !== attempt) return;
-      await startOwnedService(runtime, id);
+      // Opening that server anyway would show a window whose actions it refuses.
+      if (await ping()) {
+        throw new Error(`Another Imprint server still answers on port ${PORT} and could not be stopped. Run "imprint ui stop", then try again.`);
+      }
     }
+    if (quitting || id !== attempt) return;
+    await startOwnedService(runtime, id);
     if (quitting || id !== attempt) return;
     await openDashboard(id);
   } catch (err) {
