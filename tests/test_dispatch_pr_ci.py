@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import tasks
+from imprint import agent_activity, tasks
 from imprint.dispatch import dispatched, github, mending, pr_ci, prs, store, symptoms
 
 REPO = 'alex/shop'
@@ -56,6 +56,10 @@ class PullRequestCase(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        # Some of these tests reach code that opens agent_activity's database in this data folder;
+        # close it before the folder goes, or Windows refuses to delete the open file.
+        agent_activity.close()
+        self.addCleanup(agent_activity.close)
         for forget in (prs.reset, symptoms.reset, github._said_held.clear):
             forget()
             self.addCleanup(forget)
