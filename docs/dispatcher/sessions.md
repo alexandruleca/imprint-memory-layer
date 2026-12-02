@@ -42,7 +42,7 @@ Each has a `dispatch.mend.*` threshold:
 - `dispatch.mend.deploy_conflicts` (2) times Land met conflicts on one Done Task within `dispatch.mend.deploy_conflict_hours` (24): each landing session that began with Git stopped on conflicts counts once.
   The symptom can appear on any paired device that has received the conflict notes and clears when the Task lands or the count in the window falls below the threshold;
 - a finished CI run on the base that failed, when `gh` is available (`dispatch.mend.ci_failed`): checked at most every five minutes: `imprint tasks dispatch status` waits for the check, the Board's strip starts it in the background and shows the last answer, and Needs you shows what it last found.
-- a recorded stopgap whose restore condition holds on this device (`dispatch.mend.stopgap_due`): the installed release carries the named Tasks or commits, or the date has passed; its mending asks the person to restore or keep ([ADR 0321](../adr/0321-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md)).
+- a recorded stopgap whose restore condition holds on this device (`dispatch.mend.stopgap_due`): the installed release carries the named Tasks or commits, or the date has passed; its mending asks the person to restore or keep ([ADR 0324](../adr/0324-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md)).
 
 Symptoms show on the Board's Dispatcher strip, in `imprint tasks dispatch status`, and in Needs you's **Symptoms** group with their facts and age, whether or not Mend is on.
 Each disappears when its cause clears.
