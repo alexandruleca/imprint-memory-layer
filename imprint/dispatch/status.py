@@ -12,11 +12,12 @@ from ..device import current
 from . import base_ci, clients, folders, git, guards, loop, setup, store, symptoms, worktrees
 
 
-def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False) -> set[str]:
+def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False,
+              failure: dict | None = None) -> set[str]:
     """Switch exactly ``roles`` on for ``workspace`` on this device (ADR
     0237), tell paired devices through the Board, and have a running
     Dispatcher look at once. Returns the roles now on."""
-    now = store.set_roles(workspace, roles, legacy=legacy, review_branches=review_branches)
+    now = store.set_roles(workspace, roles, legacy=legacy, review_branches=review_branches, failure=failure)
     here = current()
     tasks.announce_dispatching(here['id'], here['name'], bool(now), workspace=workspace, roles=now,
                                review_branches=store.review_branches(workspace))

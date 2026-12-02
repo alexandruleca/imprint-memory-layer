@@ -139,12 +139,12 @@ def _failures(*, now: float, workspace: str) -> list[dict]:
 
 
 def _switch_off(*, now: float, workspace: str) -> list[dict]:
-    """The failure limit switched this workspace's Dispatcher off, and no role is on again: only a
+    """The failure limit switched this workspace's Dispatcher off, and its flow roles are still off: only a
     switch-off the Dispatcher recorded counts, never the person's own off (ADR 0299)."""
     if not _setting('dispatch.mend.switch_off'):
         return []
     off = store.switch_off(workspace)
-    if not off or store.roles(workspace):
+    if not off or store.roles(workspace) - {'mend'}:
         return []
     device = current()
     last = f" The last was on {off['task']}." if off.get('task') else ''
@@ -402,19 +402,29 @@ def compute(workspace: str | None = None, *, now: float | None = None, ci: str =
 def needs_you_rows(workspace: str, *, now: float | None = None) -> list[dict]:
     """Needs-you rows for the Symptoms group (kind ``symptom``). Needs you answers
     in about a second, so its CI symptom is what the strip or status last found."""
+    from . import mending
+
     rows = []
     for item in compute(workspace, now=now, ci=CACHED):
+        diagnoses = mending.failed_diagnoses(item)
+        reason = item['facts']
+        row_id = item['id']
+        if len(diagnoses) >= 2:
+            row_id = f'mend-failed:{item.get("task") or item["device"]}:{mending.board_key(item)}'
+            reason += '\n\nTwo mendings failed. ' + ' '.join(
+                f'Attempt {number}: {diagnosis}' for number, diagnosis in enumerate(diagnoses[:2], 1))
+
         rows.append({
             'kind': 'symptom',
-            'id': item['id'],
+            'id': row_id,
             'task': item.get('task'),
             'title': item['title'],
-            'reason': item['facts'],
+            'reason': reason,
             'since': item.get('since'),
             'workspace': workspace,
             'project': item.get('project'),
             'symptom': item['kind'],
-            'facts': item['facts'],
+            'facts': reason,
             'age': item.get('age'),
             'device': item.get('device'),
             **({'links': item['links']} if item.get('links') else {}),
