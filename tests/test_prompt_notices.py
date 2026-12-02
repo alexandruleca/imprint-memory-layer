@@ -4,6 +4,7 @@ lines of shell print it once, after the next tool call or on the next
 prompt, without starting Python."""
 import asyncio
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -177,6 +178,43 @@ class PromptNoticeTests(unittest.TestCase):
         tasks_tool.refresh_prompt_notices(client='claude-code')
         self.assertFalse(tasks_tool.poked())
         self.assertIn('Stop and check the tax table', self.hook(event='PostToolUse').stdout)
+
+    def test_poked_compares_the_poke_file_to_its_recorded_mtime(self):
+        """A poke whose filesystem mtime sits ahead of wall clock (Windows/NTFS)
+        must still look answered after refresh: compare file state to file state,
+        never poke.st_mtime to time.time() (T-p93xa)."""
+        poke = self.data / 'prompt-notices' / f'{CONVERSATION}.poke'
+        tasks.claim(self.task, actor=tasks_tool.actor('claude-code'), workspace='default')
+        tasks_tool.refresh_prompt_notices(client='claude-code')
+        self.assertFalse(tasks_tool.poked())
+        tasks.comment(self.task, 'Stop and check the tax table first', actor=tasks.USER, workspace='default')
+        self.assertTrue(tasks_tool.poked())
+        future = time.time() + 60
+        os.utime(poke, (future, future))
+        self.assertGreater(poke.stat().st_mtime, time.time())
+        tasks_tool.refresh_prompt_notices(client='claude-code')
+        self.assertFalse(tasks_tool.poked())
+        self.assertGreater(poke.stat().st_mtime, time.time())  # wall clock still behind
+        tasks.comment(self.task, 'And the shipping rates too', actor=tasks.USER, workspace='default')
+        self.assertTrue(tasks_tool.poked())
+
+    def test_holder_poke_cycle_with_coarse_mtime_fifty_times(self):
+        """Force whole-second last-writes ahead of wall clock, as a coarse FS
+        can, and the poke/refresh cycle must stay stable for 50 rounds."""
+        poke = self.data / 'prompt-notices' / f'{CONVERSATION}.poke'
+        tasks.claim(self.task, actor=tasks_tool.actor('claude-code'), workspace='default')
+        # Monotonic coarse stamps so two rounds in the same wall-clock second
+        # still change the poke's recorded state.
+        base = math.ceil(time.time()) + 10
+        for i in range(50):
+            tasks_tool.refresh_prompt_notices(client='claude-code')
+            self.assertFalse(tasks_tool.poked(), f'round {i}: still poked after refresh')
+            tasks.comment(self.task, f'Coarse note {i}', actor=tasks.USER, workspace='default')
+            self.assertTrue(tasks_tool.poked(), f'round {i}: poke not seen')
+            os.utime(poke, (base + i, base + i))
+            self.assertGreater(poke.stat().st_mtime, time.time())
+            tasks_tool.refresh_prompt_notices(client='claude-code')
+            self.assertFalse(tasks_tool.poked(), f'round {i}: future mtime still looks new')
 
     def test_a_stale_takeover_pokes_the_replaced_conversation(self):
         """ADR 0317: an idle session hears that its Stale claim was taken over on its person's next prompt."""
