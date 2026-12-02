@@ -7,7 +7,8 @@ title: Agents Live
 [`agent_conversation.py`](../../imprint/agent_conversation.py) reads the conversation panel, and [`agent_messages.py`](../../imprint/agent_messages.py) keeps messages redacted in `agent_activity.sqlite3`.
 For paired devices the panel uses the [live link](../sync.md#live-link-between-paired-devices).
 [`claude_inbox.py`](../../imprint/claude_inbox.py) handles Claude Code delivery and [`permission_prompts.py`](../../imprint/permission_prompts.py) records pending prompts in `data/prompts/`.
-The page has five tabs, **Live** (the first), **Needs you**, **Board**, **Features** and **History**; the address keeps the open one (`/agents/#live`, `#needs-you`, `#board`, `#features`, `#history`).
+The page has six tabs, **Live** (the first), **Needs you**, **Board**, **Features**, **History** and **Mend**; the address keeps the open one (`/agents/#live`, `#needs-you`, `#board`, `#features`, `#history`, `#mend`).
+The simple dashboard leaves History and [Mend](mend.md) out.
 Older `#sessions` addresses open History, a `?task=T-…` link without a tab opens the Task on the Board, and a `?needs=<reason>` link opens Needs you filtered to that reason.
 **Live** shows what each agent on this device is doing right now ([ADR 0233](../adr/0233-live-reads-running-agents-from-local-records-and-transcripts-without-a-model.md)), and on each paired device linked to it ([ADR 0251](../adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md)).
 It reads Imprint's session records, the Board, the Dispatcher and the tail of each agent's own transcript every 3 seconds while open, and asks no model.

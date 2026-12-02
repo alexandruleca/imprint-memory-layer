@@ -128,6 +128,10 @@ _Avoid_: medic, doctor, janitor, watchdog
 A sign, checked by the Dispatcher without an agent, that the flow has stopped moving a Task or a device: a Task passed over for the same reason too long, failed runs in a row, a switch-off, Done work not landed, repeated deploy conflicts, or a failed CI run on the base. A symptom wakes Mend.
 _Avoid_: alert, alarm, incident, stuck signal
 
+**Mend log**:
+One device's record of what Mend did there: each mending with its diagnosis, each repair Imprint performed or refused, and the Tasks a mending filed. The Agents page's Mend tab shows it, and Needs you sums up each ended day of it in one Mend digest.
+_Avoid_: mend history, audit log, report
+
 **Dispatched session**:
 An Agent session the Dispatcher started without the person to work, review or refine one Task.
 _Avoid_: background agent, headless agent, worker, job

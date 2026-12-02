@@ -21,6 +21,7 @@ import { FeaturesView } from "@/components/agents/board/features";
 import { LiveView, openTask, tokens } from "@/components/agents/live";
 import { HostedTaskLauncher } from "@/components/agents/hosted";
 import { NeedsYouView } from "@/components/agents/needs-you-view";
+import { MendLogView } from "@/components/agents/mend";
 import { useNeedsYou } from "@/components/home/needs-you";
 import { Switch } from "@/components/ui/switch";
 import { TaskLink } from "@/components/agents/board/links";
@@ -41,11 +42,12 @@ const BOARD_DESCRIPTION = "The workspace's Tasks, shared by every connected agen
 const SIMPLE_DESCRIPTION = "What your AI agents are working on, what is ready for them, and what waits for you.";
 const LIVE_DESCRIPTION = "What each agent on this device is doing right now, its Task and its tokens, read from its own transcript without asking any model.";
 const FEATURES_DESCRIPTION = "Each piece of work planned as a Feature: how far it is, what of it waits for you, and its tasks in the order they can be done. A Feature is Done once its tasks are.";
+const MEND_DESCRIPTION = "What Mend did on this device: each mending's diagnosis, the repairs Imprint performed or refused, and the tasks a mending filed, newest first.";
 const NEEDS_YOU_DESCRIPTION = "Everything your agents and the board wait on you for, one entry per task: comments to you, tasks assigned to you or waiting for your review or move, stale work and agents waiting for an answer.";
 /** The page's tabs; the address keeps the open one (/agents/#board). */
-const TABS = ["live", "needs-you", "board", "features", "history"] as const;
+const TABS = ["live", "needs-you", "board", "features", "history", "mend"] as const;
 type Tab = (typeof TABS)[number];
-/** The simple dashboard's tabs: no session history (ADR 0217). */
+/** The simple dashboard's tabs: no session history (ADR 0217) and no Mend log (ADR 0315). */
 const SIMPLE_TABS: Tab[] = ["live", "needs-you", "board", "features"];
 /** Addresses from before History had its name. */
 const ALIASES: Record<string, Tab> = { sessions: "history" };
@@ -87,7 +89,7 @@ export default function AgentsPage() {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   }
   const description = simple ? SIMPLE_DESCRIPTION : tab === "board" ? BOARD_DESCRIPTION : tab === "live" ? LIVE_DESCRIPTION
-    : tab === "features" ? FEATURES_DESCRIPTION : tab === "needs-you" ? NEEDS_YOU_DESCRIPTION : DESCRIPTION;
+    : tab === "features" ? FEATURES_DESCRIPTION : tab === "needs-you" ? NEEDS_YOU_DESCRIPTION : tab === "mend" ? MEND_DESCRIPTION : DESCRIPTION;
   // The tab counts what waits, as the list groups it (ADR 0248).
   const { entries } = useNeedsYou();
   return (
@@ -106,6 +108,7 @@ export default function AgentsPage() {
             <TabsTrigger value="board" className="flex-none px-2.5 sm:px-3">Board</TabsTrigger>
             <TabsTrigger value="features" className="flex-none px-2.5 sm:px-3">Features</TabsTrigger>
             {!simple && <TabsTrigger value="history" className="flex-none px-2.5 sm:px-3">History</TabsTrigger>}
+            {!simple && <TabsTrigger value="mend" className="flex-none px-2.5 sm:px-3">Mend</TabsTrigger>}
           </TabsList>
         </div>
         <TabsContent value="live"><LiveView /></TabsContent>
@@ -113,6 +116,7 @@ export default function AgentsPage() {
         <TabsContent value="board"><BoardView /></TabsContent>
         <TabsContent value="features"><FeaturesView /></TabsContent>
         {!simple && <TabsContent value="history"><SessionsView /></TabsContent>}
+        {!simple && <TabsContent value="mend"><MendLogView /></TabsContent>}
       </Tabs>
       {/* Work on this in Cursor from any Task card or drawer on the page (ADR 0297). */}
       <HostedTaskLauncher />

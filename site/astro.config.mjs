@@ -102,6 +102,7 @@ export default defineConfig({
                 { label: 'Board', slug: 'agents/board' },
                 { label: 'Features', slug: 'agents/features' },
                 { label: 'History', slug: 'agents/history' },
+                { label: 'Mend', slug: 'agents/mend' },
                 { label: 'Hosted Cursor sessions', slug: 'agents/hosted-cursor' },
               ],
             },

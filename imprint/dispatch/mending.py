@@ -24,6 +24,8 @@ from . import clients, folders, guards, store, symptoms
 
 ROLE = 'mend'
 MEND_MARK = 'Dispatched to mend'
+# The person's own request, with or without a symptom (ADR 0314): each request is its own attempt.
+ASKED = 'asked'
 
 DEFAULT_DAILY = 6
 # Attempts outlive a symptom's brief absence (a claim clears the pass-over; status
@@ -126,7 +128,7 @@ def attempt_key(symptom: dict) -> str:
     """
     subject = symptom.get('task') or f"device:{symptom.get('device') or ''}"
     facts = (symptom.get('facts') or symptom.get('reason') or '').strip()
-    if symptom['kind'] in (symptoms.SWITCH_OFF, symptoms.CI_FAILED):
+    if symptom['kind'] in (symptoms.SWITCH_OFF, symptoms.CI_FAILED, ASKED):
         facts = f"{symptom['id']}:{facts}"
     return f"{symptom['kind']}:{subject}:{facts}"
 

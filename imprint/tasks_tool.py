@@ -782,7 +782,22 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
                         feature=feature or None, blockers=blockers or (), kind=kind or 'task', actor=actor,
                         workspace=workspace or None)
     made['generation'] = tasks.generation(made['id'], workspace=workspace or None)
+    _note_filed(made['id'], workspace)
     return f"{note}Created {made['id']}.\n{detail(made)}"
+
+
+def _note_filed(task: str, workspace: str) -> None:
+    """A mending's Imprint server records the Tasks it files, for the Mend log
+    and its digest (ADR 0315); any other session's call records nothing."""
+    run_id = os.environ.get('IMPRINT_DISPATCH_RUN')
+    if not run_id:
+        return
+    try:
+        from .dispatch import mend_log
+        from .workspace_policy import workspace_name
+        mend_log.note_filed(run_id, task, workspace_name(workspace or None))
+    except Exception:  # the Task is made; the Mend log finds it again when the mending ends
+        pass
 
 
 def change(action: str, task: str, *, actor: dict, workspace: str = '', title=None, description=None,
