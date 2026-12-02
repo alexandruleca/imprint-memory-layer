@@ -26,6 +26,34 @@ const PAGE = 20;
 /** A diagnosis this long or longer folds behind "Show all". */
 const FOLD_CHARS = 280;
 
+/** The first page plus any older pages already loaded for one workspace. */
+type MendLoaded = {
+  workspace: string;
+  device: string;
+  total: number;
+  entries: MendLogEntry[];
+  next: number | null;
+  olderLoaded: boolean;
+};
+
+/** A fresh first page over what is loaded: older pages stay, so a poll that
+ * shifts the offset window never drops the former boundary row; new entries
+ * join at the top (same idea as the Agents History list). */
+function mergeMendHead(prev: MendLoaded, head: MendLogPage): MendLoaded {
+  if (prev.workspace !== head.workspace || !prev.olderLoaded) {
+    return {
+      workspace: head.workspace, device: head.device, total: head.total,
+      entries: head.entries, next: head.next, olderLoaded: false,
+    };
+  }
+  const seen = new Set(head.entries.map((e) => e.id));
+  const rest = prev.entries.filter((e) => !seen.has(e.id));
+  return {
+    workspace: head.workspace, device: head.device, total: head.total,
+    entries: [...head.entries, ...rest], next: prev.next, olderLoaded: true,
+  };
+}
+
 /** What each outcome of a mending or repair is called (ADRs 0311, 0315; repairs: ADR 0313). */
 const OUTCOMES: Record<string, { label: string; tone: string }> = {
   mended: { label: "Diagnosed", tone: "border-border text-muted-foreground" },
@@ -134,37 +162,62 @@ function MendEntry({ entry, now }: { entry: MendLogEntry; now: Date }) {
  */
 export function MendLogView() {
   const first = useCached<MendLogPage>("mend-log", () => getMendLog(0, PAGE), { refreshInterval: 15_000, persist: false });
-  // Older pages belong to the workspace they were read from: another workspace starts from its newest page.
-  const [loaded, setLoaded] = useState<{ workspace: string; entries: MendLogEntry[]; next: number | null } | null>(null);
+  // Merged window for the workspace on show: a poll replaces only the head.
+  const [data, setData] = useState<MendLoaded | null>(null);
+  const [mergedHead, setMergedHead] = useState<MendLogPage | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const now = useNow(30_000);
 
-  if (!first.data) {
+  // Each new first page merges into what is loaded (workspace change replaces it).
+  if (first.data && mergedHead !== first.data) {
+    const head = first.data;
+    setMergedHead(head);
+    setData((prev) => (prev ? mergeMendHead(prev, head) : {
+      workspace: head.workspace, device: head.device, total: head.total,
+      entries: head.entries, next: head.next, olderLoaded: false,
+    }));
+  }
+
+  if (!data && !first.error) {
     return (
-      <div className="px-4 sm:px-8" aria-busy={!first.error}>
-        {first.error ? (
-          <Alert variant="destructive">
-            <AlertDescription>The Mend log could not be read: {first.error.message}</AlertDescription>
-            <AlertAction><Button variant="outline" size="xs" onClick={() => void first.refresh()}>Retry</Button></AlertAction>
-          </Alert>
-        ) : <Skeleton className="h-24 w-full" />}
+      <div className="px-4 sm:px-8" aria-busy>
+        <Skeleton className="h-24 w-full" />
       </div>
     );
   }
-  const page = first.data;
-  const older = loaded?.workspace === page.workspace ? loaded : null;
-  // The newest page moves as mendings end: an older page may repeat an entry, never skip one.
-  const seen = new Set<string>();
-  const entries = [...page.entries, ...(older?.entries ?? [])].filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)));
-  const more = older ? older.next : page.next;
+  if (!data) {
+    return (
+      <div className="px-4 sm:px-8">
+        <Alert variant="destructive">
+          <AlertDescription>The Mend log could not be read: {first.error!.message}</AlertDescription>
+          <AlertAction><Button variant="outline" size="xs" onClick={() => void first.refresh()}>Retry</Button></AlertAction>
+        </Alert>
+      </div>
+    );
+  }
+
+  const { entries, next: more, total, device } = data;
 
   async function loadOlder() {
-    if (more === null || more === undefined) return;
+    if (more === null || more === undefined || loading) return;
     setLoading(true);
     try {
       const got = await getMendLog(more, PAGE);
-      setLoaded({ workspace: got.workspace, entries: [...(older?.entries ?? []), ...got.entries], next: got.next });
+      setData((prev) => {
+        if (!prev || prev.workspace !== got.workspace) {
+          return {
+            workspace: got.workspace, device: got.device, total: got.total,
+            entries: got.entries, next: got.next, olderLoaded: false,
+          };
+        }
+        const have = new Set(prev.entries.map((e) => e.id));
+        return {
+          ...prev, device: got.device, total: got.total,
+          entries: [...prev.entries, ...got.entries.filter((e) => !have.has(e.id))],
+          next: got.next, olderLoaded: true,
+        };
+      });
       setFailed(false);
     } catch (e) {
       setFailed(true);
@@ -179,7 +232,7 @@ export function MendLogView() {
       <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <h2 id="mend-log-title" className="text-sm font-semibold">Mend log</h2>
         <span className="text-xs text-muted-foreground">
-          {page.device ? `on ${page.device}` : "on this device"} · {count(page.total, "entry", "entries")}
+          {device ? `on ${device}` : "on this device"} · {count(total, "entry", "entries")}
         </span>
       </div>
       {entries.length === 0 ? (
@@ -201,7 +254,7 @@ export function MendLogView() {
           <LoadMore hasMore={more !== null && more !== undefined} loading={loading} failed={failed} onLoad={() => void loadOlder()}
             label="Load older entries"
             status={more !== null && more !== undefined
-              ? `Showing ${entries.length.toLocaleString()} of ${page.total.toLocaleString()}`
+              ? `Showing ${entries.length.toLocaleString()} of ${total.toLocaleString()}`
               : "That is every entry on this device."} />
         </>
       )}

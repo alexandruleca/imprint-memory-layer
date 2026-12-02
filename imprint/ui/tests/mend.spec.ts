@@ -55,7 +55,8 @@ const digestRow = () => ({
 });
 
 /** /api/tasks over a small Board, the Mend log and Needs you; returns what was asked of it.
- * With `older`, the log's later pages answer only once it resolves. */
+ * With `older`, the log's later pages answer only once it resolves.
+ * `entries` is the live log array: tests may prepend after older pages have loaded. */
 async function mockMend(page: Page, { refuse = '', older }: { refuse?: string; older?: Promise<void> } = {}) {
   const asked: { method: string; path: string; query: URLSearchParams }[] = [];
   const entries = log();
@@ -98,7 +99,7 @@ async function mockMend(page: Page, { refuse = '', older }: { refuse?: string; o
     }
     return route.fulfill({ status: 404, json: { error: 'Not here' } });
   });
-  return asked;
+  return { asked, entries };
 }
 
 async function noSidewaysScroll(page: Page) {
@@ -110,7 +111,7 @@ for (const width of [1280, 390]) {
   test(`at ${width}px: Mend this task on the card and in the drawer starts a mending on this device`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'advanced', tutorials: false });
-    const asked = await mockMend(page);
+    const { asked } = await mockMend(page);
     await page.goto('/agents/#board');
 
     await page.getByRole('button', { name: 'Move T-stuck' }).click();
@@ -143,7 +144,7 @@ for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'advanced', tutorials: false });
     let release!: () => void;
-    const asked = await mockMend(page, { older: new Promise<void>(done => { release = done; }) });
+    const { asked } = await mockMend(page, { older: new Promise<void>(done => { release = done; }) });
     await page.goto('/agents/#mend');
     await expect(page.getByRole('tab', { name: 'Mend' })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByText('on northrend · 25 entries')).toBeVisible();
@@ -169,10 +170,44 @@ for (const width of [1280, 390]) {
     await expect(page).toHaveURL(/task=T-filed#board$/);
   });
 
+  test(`at ${width}px: a new Mend log entry after older pages are loaded keeps every row`, async ({ page }) => {
+    // Offset pagination: a poll that replaces the first page must not drop the
+    // former twentieth row when the older page still starts after it.
+    await page.setViewportSize({ width, height: 900 });
+    await base(page, { mode: 'advanced', tutorials: false });
+    let release!: () => void;
+    const { asked, entries } = await mockMend(page, { older: new Promise<void>(done => { release = done; }) });
+    await page.goto('/agents/#mend');
+    const items = page.getByRole('list', { name: 'Mend log' }).locator(':scope > li');
+    await expect(items).toHaveCount(20);
+    const boundary = 'Diagnosis 19:';
+    await expect(items.nth(19)).toContainText(boundary);
+    await page.getByText('Showing 20 of 25').scrollIntoViewIfNeeded();
+    release();
+    await expect(items).toHaveCount(25);
+    await expect(page.getByText('That is every entry on this device.')).toBeVisible();
+    await expect(page.locator(`[data-mend="m19"]`)).toHaveCount(1);
+
+    const before = asked.filter(a => a.path === '/api/tasks/mend-log' && a.query.get('offset') === '0').length;
+    entries.unshift(entry(-1, {
+      id: 'm-new', kind: 'asked', outcome: 'mended',
+      diagnosis: 'Fresh ask after both pages loaded',
+    }));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect.poll(() => asked.filter(a => a.path === '/api/tasks/mend-log' && a.query.get('offset') === '0').length)
+      .toBeGreaterThan(before);
+    await expect(page.getByText('on northrend · 26 entries')).toBeVisible();
+    await expect(items).toHaveCount(26);
+    await expect(items.first()).toContainText('Fresh ask after both pages loaded');
+    await expect(page.locator(`[data-mend="m19"]`)).toHaveCount(1);
+    await expect(page.locator(`[data-mend="m20"]`)).toHaveCount(1);
+    await expect(page.getByText('That is every entry on this device.')).toBeVisible();
+  });
+
   test(`at ${width}px: the day's Mend digest is read in Needs you and ends when dismissed`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await base(page, { mode: 'advanced', tutorials: false });
-    const asked = await mockMend(page);
+    const { asked } = await mockMend(page);
     await page.goto('/agents/#needs-you');
     const list = page.getByRole('list', { name: 'What needs you' });
     const digest = list.locator('li[data-entry="mend-digest:dev1:2026-12-01"]');
