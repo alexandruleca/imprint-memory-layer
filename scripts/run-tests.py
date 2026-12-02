@@ -158,9 +158,11 @@ def main() -> int:
                     print(f'===== {title}', flush=True)
                     sys.stdout.writelines(output)
                 sys.stdout.flush()
-        except KeyboardInterrupt:
-            for *_, process in running:
-                process.terminate()
+        except BaseException:  # Ctrl+C, or the runner failing: no worker outlives it
+            for *_, log, _, process in running:
+                process.kill()
+                process.wait()
+                log.close()
             raise
     wall = time.monotonic() - began
     print(f"\nRan {totals['ran']} tests in {len(groups)} workers in {wall / 60:.1f} min "

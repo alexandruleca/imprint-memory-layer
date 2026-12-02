@@ -1,5 +1,6 @@
 """scripts/run-tests.py: the suite in parallel workers (ADR 0333)."""
 import importlib.util
+import os
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,14 @@ class RunTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn('test_fine', done.stdout)
         self.assertIn('skipped=1', done.stdout)
+
+    def test_output_the_console_cannot_show_is_escaped_not_fatal(self):
+        # On Windows the console was cp1252 and a worker's output crashed the runner (2026-12-02).
+        self.module('test_arrows', "def test_prints(self):\n    print('learn: reading \u2192 1/1 \u00b7 done')\n")
+        done = subprocess.run([sys.executable, str(SCRIPT), '--start-dir', str(self.start), '-v'], capture_output=True,
+                              timeout=120, env={**os.environ, 'PYTHONIOENCODING': 'ascii'})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(b'learn: reading \\u2192 1/1 \\xb7 done', done.stdout)
 
     def test_a_hung_worker_prints_its_stacks_and_fails(self):
         self.module('test_hangs', 'def test_waits(self):\n    import time\n    time.sleep(60)\n')
