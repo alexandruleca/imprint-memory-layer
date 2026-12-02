@@ -1210,6 +1210,38 @@ test('the owned service credential reaches new and existing Agents windows with 
   assert.equal(agents.url, `${ORIGIN}/agents/?window=agents&needs=1#dashboard=${secret}`);
 });
 
+test('a desktop reload re-adds the person-acting secret after the page stripped it (ADR 0324)', async () => {
+  const secret = 'from-launcher';
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`] });
+  await settle();
+  const dashboard = h.windows[1];
+  // The page consumes the fragment into memory; a bare reload would open without it.
+  dashboard.url = `${ORIGIN}/agents/`;
+  const reload = { prevented: false, preventDefault() { this.prevented = true; } };
+  dashboard.webContents.emit('before-input-event', reload, {
+    type: 'keyDown', key: 'r', control: true, meta: false, alt: false, shift: false,
+  });
+  assert.equal(reload.prevented, true);
+  assert.equal(dashboard.url, `${ORIGIN}/agents/#dashboard=${secret}`);
+
+  dashboard.url = `${ORIGIN}/settings/`;
+  const navigate = { prevented: false, preventDefault() { this.prevented = true; } };
+  dashboard.webContents.emit('will-navigate', navigate, `${ORIGIN}/chat/`);
+  assert.equal(navigate.prevented, true);
+  assert.equal(dashboard.url, `${ORIGIN}/chat/#dashboard=${secret}`);
+
+  h.calls.menu.find(item => item.label === 'Open Agents').click();
+  await settle();
+  const agents = h.windows.at(-1);
+  agents.url = `${ORIGIN}/agents/?window=agents`;
+  const agentsReload = { prevented: false, preventDefault() { this.prevented = true; } };
+  agents.webContents.emit('before-input-event', agentsReload, {
+    type: 'keyDown', key: 'F5', control: false, meta: false, alt: false, shift: false,
+  });
+  assert.equal(agentsReload.prevented, true);
+  assert.equal(agents.url, `${ORIGIN}/agents/?window=agents#dashboard=${secret}`);
+});
+
 test('closing the Agents window keeps the app, the dashboard and the orb; it minimizes and maximizes itself', async () => {
   const h = harness({ alreadyUp: true }); await settle();
   const dashboard = h.windows[1];

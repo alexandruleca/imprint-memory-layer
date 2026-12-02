@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const http = require('node:http');
 const { execFile } = require('node:child_process');
-const { dashboardURL, withDashboardSecret, sameOrigin, externalURL } = require('./navigation');
+const { dashboardURL, withDashboardSecret, hasDashboardSecret, sameOrigin, externalURL } = require('./navigation');
 const { DesktopService } = require('./service');
 const { voicePage, listenerPage, audioPermission, displayCapturePermission, clipboardWritePermission, macMicrophoneConsent,
   requestMicrophoneAccess, microphoneSettingsURL, systemAudioStreams } = require('./voice-permissions');
@@ -331,6 +331,47 @@ function showError(error) {
   updateStartup();
 }
 
+/** Same-origin URL with the person-acting fragment when this window holds one. */
+function authorizeURL(url) {
+  return service?.secret ? withDashboardSecret(url, service.secret) : String(url);
+}
+
+/** Load a dashboard URL in the window that owns these contents. */
+function loadInWindow(contents, url) {
+  const window = BrowserWindow.fromWebContents(contents);
+  if (!window || window.isDestroyed()) return;
+  window.loadURL(url).catch(() => {});
+}
+
+/** Re-supply the person-acting fragment after the page strips it (ADR 0324).
+ * Same-origin navigations keep it; F5 / Ctrl+R / Cmd+R reload with it. */
+function keepPersonActingSecret(contents, { onCloseKey } = {}) {
+  contents.on('will-navigate', (e, url) => {
+    if (!sameOrigin(url, UI_ORIGIN)) {
+      e.preventDefault();
+      if (externalURL(url)) shell.openExternal(url);
+      return;
+    }
+    if (service?.secret && !hasDashboardSecret(url)) {
+      e.preventDefault();
+      loadInWindow(contents, withDashboardSecret(url, service.secret));
+    }
+  });
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const key = String(input.key).toLowerCase();
+    if (onCloseKey && (input.control || input.meta) && !input.alt && !input.shift && key === 'w') {
+      onCloseKey(event);
+      return;
+    }
+    if (!service?.secret) return;
+    const reload = key === 'f5' || ((input.control || input.meta) && !input.alt && !input.shift && key === 'r');
+    if (!reload) return;
+    event.preventDefault();
+    loadInWindow(contents, authorizeURL(contents.getURL() || UI_URL));
+  });
+}
+
 async function openDashboard(id) {
   phase = 'loading';
   message = 'Loading your dashboard…';
@@ -344,20 +385,14 @@ async function openDashboard(id) {
   window.on('closed', () => { if (win === window) win = null; });
   window.on('minimize', () => { if (!quitting && phase === 'ready') void hideDashboard({ minimized: true }); });
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (sameOrigin(url, UI_ORIGIN)) window.loadURL(url).catch(err => showError(err.message));
+    if (sameOrigin(url, UI_ORIGIN)) window.loadURL(authorizeURL(url)).catch(err => showError(err.message));
     else if (externalURL(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  window.webContents.on('will-navigate', (e, url) => {
-    if (!sameOrigin(url, UI_ORIGIN)) {
-      e.preventDefault();
-      if (externalURL(url)) shell.openExternal(url);
-    }
-  });
+  keepPersonActingSecret(window.webContents);
   window.webContents.on('render-process-gone', () => showError('The dashboard stopped responding. Please try again.'));
   // Person-acting secret stays in the fragment only (ADR 0320); never on HTTP.
-  const open = service?.secret ? withDashboardSecret(UI_URL, service.secret) : UI_URL;
-  await window.loadURL(open);
+  await window.loadURL(authorizeURL(UI_URL));
   if (quitting || id !== attempt) return;
   phase = 'ready';
   window.show();
@@ -1003,24 +1038,18 @@ function openAgents(task = null) {
   agentsWin = window;
   window.on('close', () => saveCompanionBounds(window, AGENTS_BOUNDS));
   window.on('closed', () => { if (agentsWin === window) agentsWin = null; });
-  // Ctrl+W (Cmd+W) closes it, as a window with an app menu would.
-  window.webContents.on('before-input-event', (event, input) => {
-    if (input.type === 'keyDown' && (input.control || input.meta) && !input.alt && !input.shift
-        && String(input.key).toLowerCase() === 'w') {
+  // Ctrl+W (Cmd+W) closes it, as a window with an app menu would; reload
+  // re-supplies the person-acting fragment (ADR 0324).
+  keepPersonActingSecret(window.webContents, {
+    onCloseKey(event) {
       event.preventDefault();
       saveCompanionBounds(window, AGENTS_BOUNDS);
       window.destroy();
-    }
+    },
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (externalURL(url) && !sameOrigin(url, UI_ORIGIN)) shell.openExternal(url);
     return { action: 'deny' };
-  });
-  window.webContents.on('will-navigate', (e, url) => {
-    if (!sameOrigin(url, UI_ORIGIN)) {
-      e.preventDefault();
-      if (externalURL(url)) shell.openExternal(url);
-    }
   });
   window.loadURL(agentsURL(target, list)).then(() => {
     if (!window.isDestroyed()) { window.show(); window.focus(); }

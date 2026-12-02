@@ -461,6 +461,7 @@ The floating button also acts as a drag handle.
   The top bar's **Floating Echo** switch shows or hides Echo's window.
 - **The Agents window.** **Open Agents** in the tray, or the floating button's **Agents** action, opens the Agents page (Live, Board and History) in a window of its own, without the sidebar, or brings it forward ([ADR 0232](adr/0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md)).
   It keeps its size and place.
+  A reload of the dashboard or Agents window re-attaches the person-acting secret the launcher holds, so answering prompts and switching roles keep working; a browser tab that reloads without the launcher stays read-only and says to reopen from the app or `imprint ui open` ([ADR 0324](adr/0324-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md)).
   Closing it closes only it: the dashboard, the floating button and Imprint stay.
   A Task alert (a comment for you, a Task reaching Review) opens the Task there, and the Agents window raises no alerts of its own, so nothing is told twice.
   Recordings, updates and Echo stay with the main window.
