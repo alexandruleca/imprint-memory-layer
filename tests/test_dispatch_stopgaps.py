@@ -101,6 +101,9 @@ class StopgapCase(StopgapBase):
         value, _ = config_schema.resolve('dispatch.unlanded_limit')
         self.assertEqual(value, entry['previous'])
         self.assertIsNotNone(stopgaps.get(entry['id'])['resolved_at'])
+        closed = tasks.get(asked_task['id'])
+        self.assertEqual(closed['status'], 'done')  # the answered restore Task leaves the Board's open work
+        self.assertTrue(any('Restored dispatch.unlanded_limit to 5' in c['text'] for c in closed['comments']))
 
     def test_keep_clears_stopgap_without_restoring(self):
         config_schema.set_value('dispatch.unlanded_limit', '0', until_date='2026-01-01')
@@ -110,6 +113,9 @@ class StopgapCase(StopgapBase):
         value, _ = config_schema.resolve('dispatch.unlanded_limit')
         self.assertEqual(value, 0)
         self.assertIsNotNone(stopgaps.get(entry['id'])['resolved_at'])
+        closed = tasks.get(asked_task['id'])
+        self.assertEqual(closed['status'], 'done')
+        self.assertTrue(any('Kept dispatch.unlanded_limit at 0' in c['text'] for c in closed['comments']))
 
     def test_dispatched_session_cannot_set_value(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'run1'}):
@@ -302,6 +308,7 @@ class PersonOnlyCase(StopgapBase):
         self.assertEqual(found, [])
         self.assertEqual(config_schema.resolve('dispatch.unlanded_limit')[0], entry['previous'])
         self.assertIsNotNone(stopgaps.get(entry['id'])['resolved_at'])
+        self.assertEqual(tasks.get(asked['id'])['status'], 'done')
 
     def test_a_synced_answer_that_cannot_apply_leaves_the_stopgap_for_the_next_pass(self):
         config_schema.set_value('dispatch.unlanded_limit', '0', until_date='2026-01-01')

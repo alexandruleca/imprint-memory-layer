@@ -962,7 +962,9 @@ def cli_set(key: str, value: str, until_tasks: str = '', until_commits: str = ''
         from .dispatch import stopgaps
         active = stopgaps.active(key=key)
         if active:
-            print(f"  stopgap: restore to previous when {stopgaps.condition_text(active[-1])}")
+            entry = active[-1]
+            print(f"  stopgap: restore to {display_value(SETTINGS_BY_KEY[key], entry['previous'])} "
+                  f"{stopgaps.condition_text(entry)}")
     _install_tool(key, val)
     _print_effect(key, val)
 

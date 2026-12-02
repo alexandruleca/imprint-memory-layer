@@ -78,7 +78,14 @@ export function SettingRow({ setting: s, onSave, onReset }: Props) {
       setStopgapError(true);
       return false;
     }
-    return persist(() => onSave(s.key, value, tasks ? { until_tasks: tasks } : { until_date: day }));
+    const ok = await persist(() => onSave(s.key, value, tasks ? { until_tasks: tasks } : { until_date: day }));
+    if (ok) {  // the mark is for the next save only: the one after is permanent again
+      setMarkTemporary(false);
+      setUntilTasks("");
+      setUntilDate("");
+      setStopgapError(false);
+    }
+    return ok;
   }
   const reset = () => persist(() => onReset(s));
 

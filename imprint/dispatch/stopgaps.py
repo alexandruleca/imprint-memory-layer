@@ -534,10 +534,27 @@ def apply_answer(asked: dict, reply: str, option: int | None) -> dict | None:
         return None
     options = asked.get('options') or []
     picked = options[option] if isinstance(option, int) and 0 <= option < len(options) else reply
-    if picked == restore_option(entry):
+    restored = picked == restore_option(entry)
+    if restored:
         _restore(entry)
     resolve(entry['id'])
+    _close_question_task(entry, restored)
     return entry
+
+
+def _close_question_task(entry: dict, restored: bool) -> None:
+    """The restore Task is done once the person answered: say what was applied and move it to Done."""
+    task = entry.get('question_task')
+    if not task:
+        return
+    from ..tasks.actors import SYSTEM
+    what = (f"Restored {label(entry)} to {entry['previous']}" if restored
+            else f"Kept {label(entry)} at {entry['current']}")
+    try:
+        tasks.comment(task, f'{what} on this device, as you answered.', actor=SYSTEM, workspace=entry['workspace'])
+        tasks.move(task, 'done', actor=SYSTEM, workspace=entry['workspace'])
+    except (LookupError, ValueError, PermissionError) as error:  # deleted, or moved by the person meanwhile
+        print(f"[imprint] could not close {task} after the stopgap answer: {error}", file=sys.stderr, flush=True)
 
 
 def _raw(value) -> str:

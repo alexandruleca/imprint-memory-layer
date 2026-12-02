@@ -52,13 +52,16 @@ test('a setting saved as a temporary stopgap sends its condition and shows it be
   await page.getByRole('checkbox', { name: 'Mark the next save as a temporary stopgap' }).check();
   await input.fill('0');
   await input.press('Enter');
-  await expect(page.getByRole('alert')).toHaveText('Enter Tasks or a date to save a temporary stopgap.');
+  // Next's route announcer is an alert too: name the one this row shows.
+  await expect(page.getByRole('alert').filter({ hasText: 'Enter Tasks' })).toHaveText('Enter Tasks or a date to save a temporary stopgap.');
   expect(writes).toHaveLength(0);
   await page.getByRole('textbox', { name: 'Restore when Tasks ship' }).fill('T-99bj7');
   await input.press('Enter');
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toEqual({ value: '0', until_tasks: 'T-99bj7' });
   await expect(page.getByText('Stopgap until the installed release carries T-99bj7')).toBeVisible();
+  // The mark was for that save only.
+  await expect(page.getByRole('checkbox', { name: 'Mark the next save as a temporary stopgap' })).not.toBeChecked();
 });
 
 test('audio ingestion offers model and language choices in Settings', async ({ page }) => {
