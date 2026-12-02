@@ -1,9 +1,9 @@
-"""Failing checks on Task pull requests, and the same failure on several (ADR 0325).
+"""Failing checks on Task pull requests, and the same failure on several (ADR 0327).
 
 ``pr_ci_failed``: an open pull request of a Task's branch (``task/<id>-…``) or
 of the one Land keeps for it (``land/T-<id>-…``, ADR 0290) whose checks on
 its current head failed. It is read from the repository's open pull requests,
-which the GitHub gate lists once per TTL for every Task branch (ADR 0324),
+which the GitHub gate lists once per TTL for every Task branch (ADR 0326),
 plus one read of each failed run's log for the names of its failing tests and
 steps, kept in this device's Dispatcher store so a run is read once.
 
@@ -19,7 +19,7 @@ tested commit cannot hold the fix, so their next worker takes the base in.
 and fail on a head that differs from it only by the base it took in (a clean
 merge of the base, or the same change replayed onto a newer base), while the
 failure shows neither on the base nor on other pull requests: a conflict in
-meaning git cannot see, such as a budget two changes each kept alone (ADR 0326).
+meaning git cannot see, such as a budget two changes each kept alone (ADR 0328).
 Each head's outcome is kept in the store; git, in this device's folder of the
 project, tells the move apart and names the Tasks behind the commits taken in.
 """

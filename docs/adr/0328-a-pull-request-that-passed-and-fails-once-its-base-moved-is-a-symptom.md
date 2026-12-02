@@ -1,18 +1,18 @@
 ---
-title: ADR 0326 — A pull request that passed and fails once its base moved is a symptom
+title: ADR 0328 — A pull request that passed and fails once its base moved is a symptom
 description: A Task pull request green on an earlier head and red on a head that only took in newer base work, by a clean merge or a rebase, is a base_moved_broke symptom naming both runs and the Tasks behind the commits taken in, unless the base or other pull requests fail the same way.
 ---
 
 - Status: Accepted
 - Date: 2026-12-02
-- Amends: [ADR 0325](0325-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md) — a pull request's failure after its base moved is told apart from `pr_ci_failed`
-- Related: [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md), [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) (`comment_instructions`), [ADR 0324](0324-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md), [the Dispatcher's sessions](../dispatcher/sessions.md#symptoms)
+- Amends: [ADR 0327](0327-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md) — a pull request's failure after its base moved is told apart from `pr_ci_failed`
+- Related: [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md), [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) (`comment_instructions`), [ADR 0326](0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md), [the Dispatcher's sessions](../dispatcher/sessions.md#symptoms)
 
 ## Context
 
 gdpr #99 (T-241rx) and #89 (T-rvc0q) each kept the loader under its 5 KB compressed budget on their own base, and together went over it.
 git merged them cleanly, so Land would merge the first and leave the second's pull request red with no explanation; on the night of 2026-12-01 an interactive session had to measure both, make room and test again (Feature T-zg454).
-[ADR 0325](0325-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md) shows that pull request as `pr_ci_failed`, which tells its mending what failed but not that the Task's own change passed until other work landed.
+[ADR 0327](0327-failing-checks-on-task-pull-requests-are-symptoms-and-the-same-failure-on-several-is-one-on-the-base.md) shows that pull request as `pr_ci_failed`, which tells its mending what failed but not that the Task's own change passed until other work landed.
 A budget, a renamed API and a test that counts things all fail this way: a conflict in meaning between two changes that git cannot see as a conflict in text.
 
 ## Decision
@@ -22,7 +22,7 @@ A budget, a renamed API and a test that counts things all fail this way: a confl
 - its checks passed on an earlier head (every check ended successful, neutral or skipped), as Imprint recorded when its check saw that head;
 - they fail on the current head;
 - the current head differs from the green one only by the base work it took in: either a merge commit whose first parent is the green head and whose tree is exactly git's clean merge of its second parent into it, or the green head's change replayed onto a newer base (the merge base with the base's tip moved forward, and the green head's change applied there gives exactly the new tree);
-- the base's own latest CI run has not failed, and no other pull request fails the same way (then it is `base_flake`, ADR 0325).
+- the base's own latest CI run has not failed, and no other pull request fails the same way (then it is `base_flake`, ADR 0327).
 
 It takes the pull request's place as `pr_ci_failed`, on its Task.
 Its facts name the earlier green run, the new red run, how the head moved, the number of base commits taken in, and the Tasks their messages name, else the pull requests they name, else their subjects.
@@ -59,5 +59,5 @@ If commit messages stop naming Tasks or pull requests, name the Tasks from Land'
 - A rebase onto the newer dev is one too; a merge that added a file of its own is not, and stays `pr_ci_failed`; a failure the base's own CI shows stays `pr_ci_failed`; the same failure on another pull request is `base_flake`; git is asked once per pair of heads.
 - The mending's prompt names the other Task and asks for a conflict in meaning; when the session's diagnosis leaves that Task out, Imprint's comment on the Task names it, and not when the diagnosis does; one mending per red head.
 
-The ADR 0325 suite passes with repositories carrying their folder.
+The ADR 0327 suite passes with repositories carrying their folder.
 Not run: a real pull request on GitHub, or a head fetched by its commit from GitHub.

@@ -140,13 +140,16 @@ def pid_file(run_id: str) -> str:
     return f'/tmp/imprint-dispatch-{run_id}.pid'
 
 
-def launch(distro: str, cwd: str, argv: list[str], run_id: str) -> list[str]:
+def launch(distro: str, cwd: str, argv: list[str], run_id: str, variables: dict[str, str] | None = None) -> list[str]:
     """The ``wsl.exe`` command line that starts ``argv`` in ``cwd`` inside
     ``distro`` as the leader of its own process group, whose id it writes
     to ``pid_file(run_id)``; ``setsid --wait`` keeps ``wsl.exe`` running
-    until the client ends and passes its exit code back."""
+    until the client ends and passes its exit code back. ``variables`` are
+    set inside the distribution only (the run's temp folder, ADR 0324):
+    on ``wsl.exe``'s own environment a Linux ``TMP`` would be wrong."""
+    settings = ['env', *(f'{name}={value}' for name, value in variables.items())] if variables else []
     return ['wsl.exe', '-d', distro, '--cd', cwd, '--exec', 'setsid', '--wait', 'sh', '-c',
-            'echo $$ > "$0"; exec "$@"', pid_file(run_id), *argv]
+            'echo $$ > "$0"; exec "$@"', pid_file(run_id), *settings, *argv]
 
 
 def launch_env(env: dict, carry: tuple[str, ...] = ()) -> dict:

@@ -1,5 +1,5 @@
 ---
-title: ADR 0325 — Failing checks on Task pull requests are symptoms, and the same failure on several is one on the base
+title: ADR 0327 — Failing checks on Task pull requests are symptoms, and the same failure on several is one on the base
 description: An open Task pull request whose checks failed on its head is a pr_ci_failed symptom; the same check failing the same way on two or more pull requests of one base within a day is one base_flake symptom whose mending files one Task, after whose landing Imprint reruns the waiting runs once.
 ---
 
@@ -7,15 +7,15 @@ description: An open Task pull request whose checks failed on its head is a pr_c
 - Date: 2026-12-02
 - Amends: [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md) — two symptom kinds read from Task pull requests
   - [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md) — a `base_flake` mending files one Task, and its landing reruns the runs that waited
-- Amended by: [ADR 0326](0326-a-pull-request-that-passed-and-fails-once-its-base-moved-is-a-symptom.md) — a pull request's failure after its base moved is `base_moved_broke`
-- Related: [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) (the pull request Land keeps), [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) (`rerun_ci`), [ADR 0324](0324-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md) (the GitHub gate and the batched list), [the Dispatcher's sessions](../dispatcher/sessions.md#symptoms)
+- Amended by: [ADR 0328](0328-a-pull-request-that-passed-and-fails-once-its-base-moved-is-a-symptom.md) — a pull request's failure after its base moved is `base_moved_broke`
+- Related: [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) (the pull request Land keeps), [ADR 0313](0313-a-mending-asks-for-one-of-five-repairs-and-imprint-performs-it-only-when-its-own-check-holds.md) (`rerun_ci`), [ADR 0326](0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md) (the GitHub gate and the batched list), [the Dispatcher's sessions](../dispatcher/sessions.md#symptoms)
 
 ## Context
 
 Mend's `ci_failed` symptom read only each project's base branch ([ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md), `symptoms._ci_failed`).
 A failing check on a Task's pull request, the Task branch's own or one Land keeps ([ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md)), only made `prs.approved()` false, and the pull request waited with no diagnosis.
 On the night of 2026-12-01 a Firefox sign-in flake failed gdpr pull requests #92, #94 (three times) and #99; only the failures across pull requests showed it was main's own, and an interactive session found it by hand and filed T-xf5j2 (Feature T-zg454).
-Land and the Shepherd already read each pull request with `statusCheckRollup`, and since [ADR 0324](0324-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md) one list per repository and TTL answers every open Task branch.
+Land and the Shepherd already read each pull request with `statusCheckRollup`, and since [ADR 0326](0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md) one list per repository and TTL answers every open Task branch.
 
 ## Decision
 
@@ -24,7 +24,7 @@ Two symptom kinds join ADR 0299's, computed with the base's CI check (asked by t
 - **`pr_ci_failed`**, one per open pull request whose head is a Task's branch (`task/<id>-…`) or Land's (`land/T-<id>-…`) of a Task on the Board, when a check of its current head failed (failure, error, timed out or startup failure; a cancelled run was superseded, not failed). Its facts name the pull request, its head, the failed checks and runs, and the failing tests, or else the failed steps, as `gh run view <run> --log-failed` names them (unittest, pytest, Playwright, Go, Jest and Vitest lines). The symptom is on the pull request's Task, so its mending is comment-only there.
 - **`base_flake`**, when the same check fails on the same test, or the same step when the log names no test, on two or more pull requests into one base whose failures lie within `dispatch.mend.base_flake_hours` (24) of each other. The window is measured between the failures, never from now, so a base failure stays one while its fix takes days. Failures two or more of the same pull requests share are one symptom on the base, listing them with their Tasks and runs; their `pr_ci_failed` symptoms wait under it and are not mended. Its identity is the base and its earliest shared failure, so it keeps one mending as more pull requests, and more failures they share, join.
 
-Building them costs no GitHub call beyond ADR 0324's batched list and one log read per failed run; each run's failing tests and steps are kept in the Dispatcher store, by job, and never read again. Each failed check gets the tests and steps of its own job (a check run is its job, by name), else the run's. A run still in progress is read once it ends, and a read that fails for a passing reason (a timeout, the network, a rate limit) is tried again on later checks, up to three times; a log GitHub says is gone counts as unreadable at once.
+Building them costs no GitHub call beyond ADR 0326's batched list and one log read per failed run; each run's failing tests and steps are kept in the Dispatcher store, by job, and never read again. Each failed check gets the tests and steps of its own job (a check run is its job, by name), else the run's. A run still in progress is read once it ends, and a read that fails for a passing reason (a timeout, the network, a rate limit) is tried again on later checks, up to three times; a log GitHub says is gone counts as unreadable at once.
 With `dispatch.mend.ci_failed` off, the same check asks for the pull requests' failures only, never the base's CI.
 Both kinds get one mending per identity (`pr_ci_failed` per head), whatever their facts gain later.
 
@@ -37,7 +37,7 @@ Mend still merges, pushes and changes nothing on GitHub but the rerun.
 
 ## Rejected alternatives
 
-- **A `gh pr checks` call per pull request.** The batched list already carries `statusCheckRollup` for every open Task pull request; another call each would undo ADR 0324's batching.
+- **A `gh pr checks` call per pull request.** The batched list already carries `statusCheckRollup` for every open Task pull request; another call each would undo ADR 0326's batching.
 - **Grouping by check name alone.** Two pull requests can fail one job for unrelated reasons; the same failing test, or the same step when no test is named, is what showed main's own flake on 2026-12-01.
 - **Keying the base failure by its pull requests.** The set grows as more pull requests fail, which would start a new mending, and file another Task, for each.
 - **Only naming the pull requests after the fix, never rerunning.** The motivating failure was a flake, which a rerun can pass; the rerun costs one run per pull request, once, and the naming still tells the next worker when the rerun cannot hold the fix.

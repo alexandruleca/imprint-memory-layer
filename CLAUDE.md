@@ -97,7 +97,7 @@ Store cross-project findings with `type: "pattern"`.
 
 - **The Dispatcher** runs opted-in Task sessions, including Mend diagnoses, through [`imprint/dispatch/`](imprint/dispatch/__init__.py).
   See [Dispatcher roles](docs/dispatcher/roles.md), [claims and limits](docs/dispatcher/sessions.md), and the [Dispatcher guide](docs/tasks.md#dispatched-sessions) for the other topics.
-  Every `gh` call goes through one gate, [`github.py`](imprint/dispatch/github.py), that counts it and holds background polling below `dispatch.github.floor` of the account's hourly budget ([ADR 0324](docs/adr/0324-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
+  Every `gh` call goes through one gate, [`github.py`](imprint/dispatch/github.py), that counts it and holds background polling below `dispatch.github.floor` of the account's hourly budget ([ADR 0326](docs/adr/0326-every-gh-call-goes-through-one-gate-inside-the-accounts-github-budget.md)).
 
 - **Organize** proposes placements and drafts guidelines through [`organize.py`](imprint/organize.py).
   See [Organize](docs/dashboard.md#organize).

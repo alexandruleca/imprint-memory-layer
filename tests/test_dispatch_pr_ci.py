@@ -1,4 +1,4 @@
-"""Failing checks on Task pull requests are symptoms, and the same failure on several is one on the base (ADR 0325).
+"""Failing checks on Task pull requests are symptoms, and the same failure on several is one on the base (ADR 0327).
 
 ``gh`` is a stub at ``github._run`` behind the real GitHub gate: it answers the
 repository's open pull requests from ``self.open``, each run's failed log from

@@ -1,5 +1,5 @@
 ---
-title: ADR 0324 — Every gh call goes through one gate inside the account's GitHub budget
+title: ADR 0326 — Every gh call goes through one gate inside the account's GitHub budget
 description: Imprint's gh calls pass one gate that counts them, holds optional polling below a floor of the hour's budget, stops a kind of call when GitHub refuses for a rate limit, and lists a repository's open pull requests once per TTL.
 ---
 

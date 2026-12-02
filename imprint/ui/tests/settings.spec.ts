@@ -405,7 +405,7 @@ test('a setting explains what it is for, with an example, and is found by words 
   await expect(page.getByText('chunker.overlap', { exact: true })).toHaveCount(0);
 });
 
-test('the Dispatcher section shows this device\'s gh calls and the GitHub budget left under its floor (ADR 0324)', async ({ page }) => {
+test('the Dispatcher section shows this device\'s gh calls and the GitHub budget left under its floor (ADR 0326)', async ({ page }) => {
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.route('**/api/workspaces', route => route.fulfill({ json: { active: 'default', workspaces: ['default'] } }));
   await page.route('**/api/config', route => route.fulfill({ json: { settings: [

@@ -130,7 +130,7 @@ def attempt_key(symptom: dict) -> str:
     facts = (symptom.get('facts') or symptom.get('reason') or '').strip()
     if symptom['kind'] in (symptoms.PR_CI_FAILED, symptoms.BASE_FLAKE, symptoms.BASE_MOVED_BROKE):
         # One mending per failure: its id names the head, or the base and failure; the facts grow
-        # as logs are read and more pull requests fail the same way (ADR 0325).
+        # as logs are read and more pull requests fail the same way (ADR 0327).
         return f"{symptom['kind']}:{subject}:{symptom['id']}"
     if symptom['kind'] in (symptoms.SWITCH_OFF, symptoms.CI_FAILED, ASKED):
         facts = f"{symptom['id']}:{facts}"
@@ -485,7 +485,7 @@ def release_if_held(run: dict, state: dict | None) -> None:
 
 def _name_the_other_work(run: dict, state: dict | None, symptom: dict, diagnosis: str) -> None:
     """A ``base_moved_broke`` mending's Task always names the work its pull
-    request met (ADR 0326): when the session's diagnosis does not, Imprint does."""
+    request met (ADR 0328): when the session's diagnosis does not, Imprint does."""
     others = symptom.get('others') or []
     task = run.get('task')
     if symptom.get('kind') != symptoms.BASE_MOVED_BROKE or not task or state is None or not others:
