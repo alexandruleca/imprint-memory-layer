@@ -118,7 +118,7 @@ export default defineConfig({
                 { label: 'Projects, folders and clones', slug: 'dispatcher/projects' },
                 { label: 'Clients and sandboxes', slug: 'dispatcher/clients' },
                 { label: 'Branches, base merges and worktrees', slug: 'dispatcher/worktrees' },
-                { label: 'Pushing, Deploy, Shepherd and Blockers landing', slug: 'dispatcher/landing' },
+                { label: 'Pushing, Land and Blockers landing', slug: 'dispatcher/landing' },
                 { label: 'Claims, stopping, failures and limits', slug: 'dispatcher/sessions' },
                 { label: 'Refine', slug: 'dispatcher/refine' },
               ],

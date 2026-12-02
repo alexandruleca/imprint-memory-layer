@@ -22,12 +22,16 @@ from imprint import agent_activity, chat_store, config, imprint_graph, queue, ta
 from imprint.tasks import store as tasks_store
 
 
+# A process's threads share one pooled connection (_pool_lock), so each racer
+# opens its own the way a second process would.
 def _open_taxonomy():
-    taxonomy._get_conn('default')
+    with closing(taxonomy._open('default')):
+        pass
 
 
 def _open_chat():
-    chat_store._get_conn('default')
+    with closing(chat_store._open('default')):
+        pass
 
 
 def _open_queue():
@@ -71,9 +75,10 @@ def _cleanup_pools():
     imprint_graph._close_all()
     imprint_graph._conns.clear()
     agent_activity.close()
-    # Race opens can leave a connection the pool never held; sqlite3.Connection
-    # sits in a reference cycle, so only the collector closes it. Without this,
-    # Windows TemporaryDirectory cleanup raises WinError 32 on the .sqlite3 file.
+    # imprint_graph._get_conn, raced here without the _lock its callers hold, can
+    # leave a connection the pool never held; sqlite3.Connection sits in a
+    # reference cycle, so only the collector closes it. Without this, Windows
+    # TemporaryDirectory cleanup raises WinError 32 on the .sqlite3 file.
     gc.collect()
 
 
