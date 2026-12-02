@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate and cancel Branch tests so landed tips and queued CI do not hold runners.
+"""Gate and cancel Branch tests so landed tips and online CI do not hold runners.
 
 Branch tests share the trusted Linux runners with ci.yml. A Task branch often
 lands in online before its Branch tests start or finish, and while those runs
@@ -8,8 +8,8 @@ hold every runner a ci.yml push stays queued (T-z4zy5). This module:
 - ``gate``: skip the suite when HEAD is already on origin/dev or origin/main,
   or when a CI run for those branches is queued waiting for a runner.
 - ``cancel``: cancel Branch tests whose tip is already on the pushed online
-  commit, and cancel every *queued* Branch tests run while CI for online is
-  queued, so the next free runner goes to CI.
+  commit, and while CI for online needs a runner cancel every queued *and*
+  in-progress Branch tests run so a trusted runner frees within minutes.
 
 The canceler runs on a GitHub-hosted runner so it never waits on the trusted
 pool it frees.
@@ -59,7 +59,13 @@ def runs_to_cancel(
     is_ancestor: Callable[[str, str], bool],
     ci_queued: bool,
 ) -> list[dict[str, Any]]:
-    """Branch-tests runs to cancel: landed tips, or any queued run while CI waits."""
+    """Branch-tests runs to cancel: landed tips, or every active run while CI waits.
+
+    Leaving non-landed in-progress runs alone lets four of them occupy every
+    trusted runner for up to the Branch tests timeout, so online CI can wait
+    far longer than minutes (T-z4zy5 review). When CI needs a runner, cancel
+    queued and in-progress Branch tests alike.
+    """
     online_sha = online_sha.strip()
     chosen: list[dict[str, Any]] = []
     seen: set[int] = set()
@@ -70,7 +76,7 @@ def runs_to_cancel(
         status = run.get('status') or ''
         head = (run.get('head_sha') or '').strip()
         landed = bool(head and online_sha and is_ancestor(head, online_sha))
-        if landed or (ci_queued and status == 'queued'):
+        if landed or (ci_queued and status in ('queued', 'in_progress')):
             chosen.append(run)
             seen.add(run_id)
     return chosen

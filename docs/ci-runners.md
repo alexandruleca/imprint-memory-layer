@@ -16,7 +16,7 @@ Every workflow job runs on the owner's machines ([ADR 0112](adr/0112-ci-runs-on-
 A push to a branch other than dev and main, such as a Task's branch, runs only `branch-tests.yml`: the Python suite once on `self-hosted, linux, x64`, with no builds ([ADR 0273](adr/0273-branches-run-a-quick-python-test-and-the-full-ci-runs-on-dev-main-and-pull-requests.md)).
 The full `ci.yml` matrix runs for pushes to dev and main and for pull requests into them.
 Branch tests skip when their tip is already on `origin/dev` or `origin/main`, or when a `ci.yml` run for those branches is queued for a runner.
-Each push to `dev` or `main` also cancels those obsolete and queued Branch tests from a GitHub-hosted job so the trusted pool is free for CI ([ADR 0321](adr/0321-branch-tests-yield-to-online-ci-and-skip-tips-already-on-dev.md)).
+Each push to `dev` or `main` also cancels every active Branch tests run (queued and in-progress) from a GitHub-hosted job so the trusted pool is free for CI within minutes ([ADR 0321](adr/0321-branch-tests-yield-to-online-ci-and-skip-tips-already-on-dev.md)).
 
 Pull requests run no Windows or macOS jobs. The Windows VMs persist between jobs, and the macOS VMs, though discarded after each job, can reach the laptop's network, so PR code never reaches them.
 
@@ -76,10 +76,13 @@ macOS jobs run in throwaway Tart VMs that a LaunchAgent starts one per job; see
 
 ## Runner contention with Branch tests
 
-On 2026-12-01, `ci.yml` for `dev` at `a50bf57c` stayed queued from 22:31 UTC until a newer `dev` push replaced it at 23:04 UTC (33 minutes) without starting, while all trusted Linux runners ran Branch tests of Task branches already on `dev` (T-z4zy5).
-After [ADR 0321](adr/0321-branch-tests-yield-to-online-ci-and-skip-tips-already-on-dev.md), those Branch tests skip or are cancelled, and queued Branch tests yield while CI for `dev` or `main` is queued.
-The wait for a `dev` or `main` CI run is then bounded by at most one in-progress Branch tests suite for a tip that has not landed (a few minutes), not by Land's merge rate.
-Live post-change queue time was not measured in the implementing session (no Actions API token); the first busy push to `dev` or `main` after merge confirms it.
+**Before (measured).**
+On 2026-12-01, `ci.yml` for `dev` at `a50bf57c` stayed queued from 22:31 UTC until a newer `dev` push replaced it at 23:04 UTC (**33 minutes**) without starting, while all trusted Linux runners ran Branch tests of Task branches already on `dev` (T-z4zy5).
+
+**After (mechanism; live contention not yet observed).**
+After [ADR 0321](adr/0321-branch-tests-yield-to-online-ci-and-skip-tips-already-on-dev.md), Branch tests skip when their tip has landed or when CI for `dev` or `main` is queued, and each push to those branches cancels every active Branch tests run from `free-runners-for-ci.yml` on `ubuntu-latest` (job timeout 5 minutes).
+That removes the Branch tests suite duration from the online CI wait: runners free when GitHub applies those cancels, not when a 30-minute suite finishes.
+A live post-change queue time under contention has not been recorded yet (no usable Actions API token in the implementing sessions, and the change is not on `dev`); the first busy push to `dev` or `main` after merge should record created→started for that `ci.yml` run here.
 
 ## Known gaps
 

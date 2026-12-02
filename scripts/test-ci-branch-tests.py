@@ -45,7 +45,7 @@ assert mod.should_skip_suite(landed=True, ci_queued=False)[0] is True
 assert mod.should_skip_suite(landed=False, ci_queued=True)[0] is True
 assert mod.should_skip_suite(landed=False, ci_queued=False) == (False, 'run the suite')
 
-# runs_to_cancel: landed in_progress, queued while CI waits, leave other in_progress
+# runs_to_cancel: while CI waits, cancel landed and every active (queued + in_progress)
 is_anc = ancestors({('landed', 'online'), ('fresh', 'fresh-only')})
 runs = [
     {'id': 1, 'status': 'in_progress', 'head_sha': 'landed', 'head_branch': 'task/a'},
@@ -56,11 +56,25 @@ runs = [
 cancelled = {int(r['id']) for r in mod.runs_to_cancel(
     runs, online_sha='online', is_ancestor=is_anc, ci_queued=True,
 )}
-assert cancelled == {1, 2, 4}, cancelled
+assert cancelled == {1, 2, 3, 4}, cancelled
 
 cancelled_idle = {int(r['id']) for r in mod.runs_to_cancel(
     runs, online_sha='online', is_ancestor=is_anc, ci_queued=False,
 )}
 assert cancelled_idle == {1, 4}, cancelled_idle
+
+# all-runners-busy: four non-landed in_progress runs must yield when CI waits
+busy = [
+    {'id': 10 + i, 'status': 'in_progress', 'head_sha': f'tip{i}', 'head_branch': f'task/{i}'}
+    for i in range(4)
+]
+busy_anc = ancestors(set())
+busy_cancelled = {int(r['id']) for r in mod.runs_to_cancel(
+    busy, online_sha='online', is_ancestor=busy_anc, ci_queued=True,
+)}
+assert busy_cancelled == {10, 11, 12, 13}, busy_cancelled
+assert not mod.runs_to_cancel(
+    busy, online_sha='online', is_ancestor=busy_anc, ci_queued=False,
+)
 
 print('test-ci-branch-tests: ok')
