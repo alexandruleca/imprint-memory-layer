@@ -48,7 +48,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
         'temp_writable': bool(temp) and os.path.isdir(temp) and os.access(temp, os.W_OK)}}))
     if temp and os.path.isdir(temp):
         # What a session leaves in its temp folder: a build copy with a read-only
-        # module cache, as Go makes one (ADR 0321).
+        # module cache, as Go makes one (ADR 0323).
         cache = os.path.join(temp, 'build', 'gomodcache', 'mod@v1')
         os.makedirs(cache, exist_ok=True)
         with open(os.path.join(cache, 'go.mod'), 'w') as made:
@@ -318,7 +318,7 @@ class DispatchCase(unittest.TestCase):
         (self.root / 'bin').mkdir()
         fake = executable(self.root / 'bin' / 'claude', FAKE_CLAUDE.format(python=sys.executable, repo=str(REPO)))
         # A Cursor CLI installed on the machine running the tests is never found: its tests write a fake.
-        # The temp-space gate (ADR 0322) is off unless a test switches it on: a nearly full
+        # The temp-space gate (ADR 0324) is off unless a test switches it on: a nearly full
         # disk on the machine running the tests must not hold every Dispatcher test.
         from imprint.dispatch import run_temp
         run_temp.reset()

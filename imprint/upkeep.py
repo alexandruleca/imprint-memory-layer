@@ -28,7 +28,7 @@ Steps, each finite, resumable and safe to repeat:
   holds, as one change by Imprint that syncs like any other. A folder this
   device cannot name waits a week, or until the Task's project changes. It
   reads the Board, never the vector store.
-- ``run-temp`` (ADR 0321): the temp folders of Dispatched runs that are no
+- ``run-temp`` (ADR 0323): the temp folders of Dispatched runs that are no
   longer under way, which the run's end did not remove (a crash, a file
   still in use), here and in each running WSL distribution runs started
   in. It belongs to the device and never reads the vector store.
@@ -498,7 +498,7 @@ def _board_run(workspace: str, entry: dict, run: Pass) -> bool:
     return True
 
 
-# ── run-temp (ADR 0321) ───────────────────────────────────────────────
+# ── run-temp (ADR 0323) ───────────────────────────────────────────────
 
 TEMP_RETRY_SECONDS = 6 * 3600  # a run temp folder that could not go is tried again after this
 

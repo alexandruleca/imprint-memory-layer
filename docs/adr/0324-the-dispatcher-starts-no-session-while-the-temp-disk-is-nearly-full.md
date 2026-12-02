@@ -1,18 +1,18 @@
 ---
-title: ADR 0322 — The Dispatcher starts no session while the temp disk is nearly full
+title: ADR 0324 — The Dispatcher starts no session while the temp disk is nearly full
 description: While the disk holding the runs' temp folders, or /tmp, here or in a WSL distribution runs start in, has less than dispatch.min_free_percent free (10% by default), the Dispatcher starts no session and its status names the disk.
 ---
 
 - Status: Accepted
 - Date: 2026-12-02
-- Related: [ADR 0321](0321-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md) (the runs' temp folders), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the daily limit, which holds the same way), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (`dispatch run` keeps the limits), [ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md) (failures toward switching off), [claims, stopping and limits](../dispatcher/sessions.md#temp-folders-and-free-space)
+- Related: [ADR 0323](0323-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md) (the runs' temp folders), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the daily limit, which holds the same way), [ADR 0229](0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md) (`dispatch run` keeps the limits), [ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md) (failures toward switching off), [claims, stopping and limits](../dispatcher/sessions.md#temp-folders-and-free-space)
 
 ## Context
 
 On 2026-12-02 at 10:10, `/tmp` in Northrend's WSL distribution, a 16 GB tmpfs, was 99% full with 250 MB free.
 The Dispatcher kept starting sessions: T-2crq2's review run then had 94 Playwright failures with `ENOSPC: no space left on device`, and an interactive landing run retried flaky tests.
 A review that fails on a full disk judges the disk, not the work, and its failures count toward switching the Dispatcher off.
-[ADR 0321](0321-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md) moves what runs make into folders on disk that go when the run ends, but a disk can still fill: the person's own work, sessions writing to `/tmp` by name, or a disk that was nearly full already.
+[ADR 0323](0323-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md) moves what runs make into folders on disk that go when the run ends, but a disk can still fill: the person's own work, sessions writing to `/tmp` by name, or a disk that was nearly full already.
 
 ## Decision
 
@@ -31,7 +31,7 @@ An answer stands for a minute, so the strip's polling does not start a `wsl.exe`
 ## Rejected alternatives
 
 - **Letting runs fail.** That was the state on 2026-12-02: 94 failures in one review, a verdict about the disk, and failures counted toward switching off.
-- **Freeing space by itself.** What fills `/tmp` or the home is not Imprint's to delete; [ADR 0321](0321-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md) removes only the runs' own folders.
+- **Freeing space by itself.** What fills `/tmp` or the home is not Imprint's to delete; [ADR 0323](0323-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md) removes only the runs' own folders.
 - **A fixed 10% with no setting.** A 2 TB disk that is 92% full still has 160 GB free, and would hold the Dispatcher for good; the setting lets the person lower or switch off the check.
 - **Holding only the starts in the place that is full.** It would keep native projects running while a distribution's `/tmp` is full, but the person reads one reason on the strip either way, and a WSL distribution's disk is a file on the Windows disk: one device, one hold.
 

@@ -145,7 +145,7 @@ def launch(distro: str, cwd: str, argv: list[str], run_id: str, variables: dict[
     ``distro`` as the leader of its own process group, whose id it writes
     to ``pid_file(run_id)``; ``setsid --wait`` keeps ``wsl.exe`` running
     until the client ends and passes its exit code back. ``variables`` are
-    set inside the distribution only (the run's temp folder, ADR 0321):
+    set inside the distribution only (the run's temp folder, ADR 0323):
     on ``wsl.exe``'s own environment a Linux ``TMP`` would be wrong."""
     settings = ['env', *(f'{name}={value}' for name, value in variables.items())] if variables else []
     return ['wsl.exe', '-d', distro, '--cd', cwd, '--exec', 'setsid', '--wait', 'sh', '-c',
