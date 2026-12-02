@@ -3,7 +3,7 @@ name: Free runners for CI
 # On every push to dev or main, cancel every active Branch tests run so CI can take
 # a trusted runner within minutes: tips already on the pushed commit, and every
 # queued or in-progress Branch tests run while CI for dev or main is waiting. Runs
-# on GitHub-hosted so it never queues behind the pool it frees (ADR 0321 / T-z4zy5).
+# on GitHub-hosted so it never queues behind the pool it frees (ADR 0323 / T-z4zy5).
 on:
   push:
     branches: [main, dev]

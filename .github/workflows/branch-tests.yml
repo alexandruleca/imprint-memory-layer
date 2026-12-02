@@ -8,7 +8,7 @@ name: Branch tests
 #
 # When the tip is already on origin/dev or origin/main, or a CI run for those
 # branches is queued for a runner, this job skips the suite so those runners
-# stay free for ci.yml (ADR 0321 / T-z4zy5).
+# stay free for ci.yml (ADR 0323 / T-z4zy5).
 on:
   push:
     branches-ignore: [main, dev]

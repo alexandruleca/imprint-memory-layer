@@ -1,5 +1,5 @@
 ---
-title: ADR 0321 — Branch tests yield to CI on dev and main and skip tips already there
+title: ADR 0323 — Branch tests yield to CI on dev and main and skip tips already there
 description: Branch tests skip when their tip is already on origin/dev or origin/main, or when a CI run for those branches is queued; a hosted canceler on each push to dev or main cancels every active Branch tests run so ci.yml can take a trusted runner within minutes.
 ---
 
