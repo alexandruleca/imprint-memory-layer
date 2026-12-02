@@ -57,9 +57,31 @@ def _ensure(conn) -> None:
         ' key TEXT NOT NULL, previous TEXT NOT NULL, current TEXT NOT NULL,'
         ' until_kind TEXT NOT NULL, until_value TEXT NOT NULL,'
         ' at REAL NOT NULL, question_task TEXT, resolved_at REAL)')
-    # One active stopgap per setting or role; resolved ones stay as history.
-    conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS stopgaps_active ON stopgaps (workspace, kind, key)'
-                 ' WHERE resolved_at IS NULL')
+    # Config is device-wide. Roles belong to a workspace.
+    conn.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS stopgaps_active_role ON stopgaps (workspace, key)'
+        " WHERE resolved_at IS NULL AND kind = 'role'")
+    if conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'stopgaps_active'"
+    ).fetchone():
+        # Development builds could have multiple workspace records for one setting.
+        with conn:
+            conn.execute('BEGIN IMMEDIATE')
+            duplicates = conn.execute(
+                "SELECT key FROM stopgaps WHERE kind = 'setting' AND resolved_at IS NULL"
+                ' GROUP BY key HAVING COUNT(*) > 1').fetchall()
+            for duplicate in duplicates:
+                entries = conn.execute(
+                    "SELECT id, previous FROM stopgaps WHERE kind = 'setting' AND resolved_at IS NULL"
+                    ' AND key = ? ORDER BY at, rowid', (duplicate['key'],)).fetchall()
+                conn.executemany('DELETE FROM stopgaps WHERE id = ?', [(row['id'],) for row in entries[:-1]])
+                # Old Questions may offer a different baseline. Give the surviving record a new ID.
+                conn.execute('UPDATE stopgaps SET id = ?, previous = ?, question_task = NULL WHERE id = ?',
+                             (uuid.uuid4().hex, entries[0]['previous'], entries[-1]['id']))
+            conn.execute('DROP INDEX IF EXISTS stopgaps_active')
+    conn.execute(
+        'CREATE UNIQUE INDEX IF NOT EXISTS stopgaps_active_setting ON stopgaps (key)'
+        " WHERE resolved_at IS NULL AND kind = 'setting'")
     # digest_day: the ended day whose Mend digest lists the drift, NULL until listed.
     conn.execute(
         'CREATE TABLE IF NOT EXISTS setting_changes ('
@@ -134,9 +156,13 @@ def record(workspace: str, kind: str, key: str, previous, current, until_kind: s
         raise ValueError(f'kind must be {KIND_SETTING} or {KIND_ROLE}')
     if until_kind not in UNTIL_KINDS:
         raise ValueError(f'until_kind must be one of {", ".join(UNTIL_KINDS)}')
-    earlier = [entry for entry in active(workspace, key=key) if entry['kind'] == kind]
-    if earlier:
-        previous = earlier[0]['previous']
+    if kind == KIND_SETTING and _secret_setting(key):
+        raise ValueError(f'Secret setting {key} cannot be marked temporary')
+    scope = 'resolved_at IS NULL AND kind = ? AND key = ?'
+    args = [kind, key]
+    if kind == KIND_ROLE:
+        scope += ' AND workspace = ?'
+        args.append(workspace)
     entry = {
         'id': uuid.uuid4().hex,
         'workspace': workspace,
@@ -152,14 +178,28 @@ def record(workspace: str, kind: str, key: str, previous, current, until_kind: s
     }
     with closing(store._connect()) as conn, conn:
         _ensure(conn)
-        conn.execute('DELETE FROM stopgaps WHERE workspace = ? AND kind = ? AND key = ? AND resolved_at IS NULL',
-                     (workspace, kind, key))
+        conn.execute('BEGIN IMMEDIATE')
+        earlier = conn.execute(f'SELECT previous FROM stopgaps WHERE {scope}', args).fetchone()
+        if earlier is not None:
+            entry['previous'] = _decode(earlier['previous'])
+            conn.execute(f'DELETE FROM stopgaps WHERE {scope}', args)
         conn.execute(
             'INSERT INTO stopgaps (id, workspace, kind, key, previous, current, until_kind, until_value, at,'
             ' question_task, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)',
-            (entry['id'], workspace, kind, key, _encode(previous), _encode(current),
+            (entry['id'], workspace, kind, key, _encode(entry['previous']), _encode(current),
              until_kind, _encode(until_value), entry['at']))
     return entry
+
+
+def _secret_setting(key: str) -> bool:
+    from ..config_schema import SETTINGS_BY_KEY
+
+    setting = SETTINGS_BY_KEY.get(key)
+    return setting is not None and setting.secret
+
+
+def _is_secret(entry) -> bool:
+    return entry['kind'] == KIND_SETTING and _secret_setting(entry['key'])
 
 
 def active(workspace: str | None = None, *, key: str | None = None) -> list[dict]:
@@ -176,7 +216,7 @@ def active(workspace: str | None = None, *, key: str | None = None) -> list[dict
             args.append(key)
         sql += ' ORDER BY at'
         rows = conn.execute(sql, args).fetchall()
-    return [_row(row) for row in rows]
+    return [_row(row) for row in rows if not _is_secret(row)]
 
 
 def resolve_key(kind: str, key: str | None = None, *, workspace: str | None = None) -> None:
@@ -199,7 +239,7 @@ def get(stopgap_id: str) -> dict | None:
     with closing(store._connect()) as conn:
         _ensure(conn)
         row = conn.execute('SELECT * FROM stopgaps WHERE id = ?', (stopgap_id,)).fetchone()
-    return _row(row) if row else None
+    return _row(row) if row and not _is_secret(row) else None
 
 
 def resolve(stopgap_id: str, *, at: float | None = None) -> None:
@@ -452,6 +492,8 @@ def ask_restore(entry: dict, *, actor: dict | None = None) -> dict:
     from ..tasks.actors import SYSTEM
     from ..tasks import changes
 
+    if _is_secret(entry):
+        raise ValueError('Secret settings cannot have restore Questions')
     if entry.get('question_task'):
         try:
             return tasks.get(entry['question_task'], workspace=entry['workspace'])
@@ -539,7 +581,7 @@ def drift(*, now: float | None = None) -> list[dict]:
     found = []
     for row in rows:
         setting = SETTINGS_BY_KEY.get(row['key'])
-        if setting is None or row['key'] in marked:
+        if setting is None or setting.secret or row['key'] in marked:
             continue
         current, _source = resolve_setting(row['key'])
         if current == setting.default:

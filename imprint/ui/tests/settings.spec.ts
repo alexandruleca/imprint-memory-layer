@@ -30,7 +30,7 @@ test('chat research token budget has a clear label and saves its numeric budget'
   expect(writes[0]).toEqual({ value: '131072' });
 });
 
-test('a setting saved as a temporary stopgap sends its condition and shows it beside the setting (ADR 0321)', async ({ page }) => {
+test('a setting saved as a temporary stopgap sends its condition and shows it beside the setting (ADR 0324)', async ({ page }) => {
   const writes: unknown[] = [];
   const limit = { key: 'dispatch.unlanded_limit', value: 5, default: 5, type: 'int', source: 'default',
     env: 'IMPRINT_DISPATCH_UNLANDED_LIMIT', desc: 'Reviewed Tasks waiting to land before Work starts no more', choices: [] };
@@ -50,8 +50,11 @@ test('a setting saved as a temporary stopgap sends its condition and shows it be
   const input = page.getByRole('textbox', { name: 'Unlanded limit', exact: true });
   await expect(input).toHaveValue('5');
   await page.getByRole('checkbox', { name: 'Mark the next save as a temporary stopgap' }).check();
-  await page.getByRole('textbox', { name: 'Restore when Tasks ship' }).fill('T-99bj7');
   await input.fill('0');
+  await input.press('Enter');
+  await expect(page.getByRole('alert')).toHaveText('Enter Tasks or a date to save a temporary stopgap.');
+  expect(writes).toHaveLength(0);
+  await page.getByRole('textbox', { name: 'Restore when Tasks ship' }).fill('T-99bj7');
   await input.press('Enter');
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toEqual({ value: '0', until_tasks: 'T-99bj7' });

@@ -787,7 +787,7 @@ def set_value(key: str, raw: str, *, until_tasks=None, until_commits=None, until
               workspace: str | None = None) -> Any:
     """Validate and persist a setting to config.json. Returns the cast value.
 
-    A Dispatched session may not change settings (ADRs 0229, 0321). With an
+    A Dispatched session may not change settings (ADRs 0229, 0324). With an
     until_* condition the change is a stopgap: this device records the
     earlier value to restore. Without one, the person's change ends any
     stopgap on the key, and a restore from a stopgap Question comes through
@@ -808,6 +808,8 @@ def set_value(key: str, raw: str, *, until_tasks=None, until_commits=None, until
         raise ValueError(f"invalid value for {key}: expected one of {', '.join(str(c.value) for c in s.options())}")
     condition = stopgaps.parse_until(until_tasks=until_tasks, until_commits=until_commits,
                                      until_date=until_date)
+    if condition is not None and s.secret:
+        raise ValueError(f'Secret setting {key} cannot be marked temporary')
     previous, _source = resolve(key)
     # For JSON, bools stay native; ints/floats stay numeric
     json_val: Any = val
@@ -820,7 +822,7 @@ def set_value(key: str, raw: str, *, until_tasks=None, until_commits=None, until
                         previous, val, condition[0], condition[1])
     else:
         stopgaps.resolve_key(stopgaps.KIND_SETTING, key)
-    if val == s.default:
+    if s.secret or val == s.default:
         stopgaps.clear_setting_change(key)
     else:
         stopgaps.note_setting_change(key, val)

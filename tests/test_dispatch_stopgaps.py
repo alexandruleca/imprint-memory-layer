@@ -1,4 +1,4 @@
-"""Stopgap settings: record, due symptom, restore Question, Dispatched refuse (ADR 0321)."""
+"""Stopgap settings: record, due symptom, restore Question, Dispatched refuse (ADR 0324)."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import agent_activity, cli_tasks, config_schema, landing, needs_you, tasks, workspace_policy
+from imprint import agent_activity, cli_tasks, config, config_schema, landing, needs_you, tasks, workspace_policy
 from imprint.device import current
 from imprint.dispatch import mend_log, stopgaps, store, symptoms
 from imprint.dispatch import status as dispatch_status
@@ -125,6 +125,37 @@ class StopgapCase(StopgapBase):
     @staticmethod
     def _drift_rows(rows):
         return [row['id'] for row in rows if row['digest']['settings']]
+
+    def test_secret_setting_cannot_be_a_stopgap_or_appear_in_drift(self):
+        key = 'huggingface.token'
+        config_schema.set_value(key, 'example-original')
+        with self.assertRaisesRegex(ValueError, 'cannot be marked temporary'):
+            config_schema.set_value(key, 'example-replacement', until_date='2026-01-01')
+        self.assertEqual(config_schema.resolve(key)[0], 'example-original')
+        self.assertEqual(stopgaps.active(key=key), [])
+        with closing(store._connect()) as conn, conn:
+            self.assertIsNone(conn.execute('SELECT value FROM setting_changes WHERE key = ?', (key,)).fetchone())
+        # A row from a development build must also stay out of the digest.
+        stopgaps.note_setting_change(key, 'example-original')
+        self._age_drift(key)
+        self.assertEqual(stopgaps.drift(), [])
+
+    def test_legacy_secret_stopgap_is_hidden_and_cannot_create_a_question(self):
+        from imprint.api import api_config
+
+        key = 'huggingface.token'
+        with closing(store._connect()) as conn, conn:
+            stopgaps._ensure(conn)
+            conn.execute(
+                'INSERT INTO stopgaps (id, workspace, kind, key, previous, current, until_kind, until_value, at)'
+                ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                ('old-secret', 'default', stopgaps.KIND_SETTING, key, '"example-original"',
+                 '"example-temporary"', stopgaps.UNTIL_DATE, '"2026-01-01"', time.time()))
+        row = next(row for row in api_config()['settings'] if row['key'] == key)
+        self.assertNotIn('stopgap', row)
+        self.assertIsNone(stopgaps.get('old-secret'))
+        with self.assertRaisesRegex(ValueError, 'cannot have restore Questions'):
+            stopgaps.ask_restore({'kind': stopgaps.KIND_SETTING, 'key': key})
 
     def test_drift_stays_on_its_digest_until_read_then_is_not_listed_again(self):
         config_schema.set_value('dispatch.unlanded_limit', '0')
@@ -300,6 +331,46 @@ class PersonOnlyCase(StopgapBase):
         config_schema.set_value('dispatch.unlanded_limit', '1', until_tasks='T-99bj7')
         [entry] = stopgaps.active('default')
         self.assertEqual((entry['previous'], entry['current'], entry['until_kind']), (previous, 1, 'tasks'))
+
+    def test_replacement_across_workspaces_invalidates_the_old_question(self):
+        config.register_workspace("other")
+        key = 'dispatch.unlanded_limit'
+        previous, _ = config_schema.resolve(key)
+        config_schema.set_value(key, '0', until_date='2026-01-01', workspace='default')
+        [first] = stopgaps.active('default')
+        asked = stopgaps.ask_restore(first)
+
+        config_schema.set_value(key, '1', until_date='2026-02-01', workspace='other')
+        [replacement] = stopgaps.active()
+        self.assertEqual((replacement['workspace'], replacement['previous']), ('other', previous))
+        self.assertEqual(stopgaps.active('default'), [])
+
+        tasks.answer(asked['id'], option=1, workspace='default')
+        self.assertEqual(config_schema.resolve(key)[0], 1)
+        self.assertEqual(stopgaps.active(), [replacement])
+        asked = stopgaps.ask_restore(replacement)
+        tasks.answer(asked['id'], option=1, workspace='other')
+        self.assertEqual(config_schema.resolve(key)[0], previous)
+        self.assertEqual(stopgaps.active(), [])
+
+    def test_legacy_workspace_duplicates_keep_the_original_baseline_and_latest_condition(self):
+        key = 'dispatch.unlanded_limit'
+        config_schema.set_value(key, '0', until_date='2026-01-01')
+        [first] = stopgaps.active()
+        with closing(store._connect()) as conn, conn:
+            conn.execute('DROP INDEX stopgaps_active_setting')
+            conn.execute('CREATE UNIQUE INDEX stopgaps_active ON stopgaps (workspace, kind, key)'
+                         ' WHERE resolved_at IS NULL')
+            conn.execute(
+                'INSERT INTO stopgaps (id, workspace, kind, key, previous, current, until_kind, until_value,'
+                ' at, question_task) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                ('old-latest', 'other', stopgaps.KIND_SETTING, key, '0', '1',
+                 stopgaps.UNTIL_DATE, '"2026-02-01"', first['at'] + 1, 'T-old'))
+        [entry] = stopgaps.active()
+        self.assertEqual((entry['workspace'], entry['previous'], entry['until_value'], entry['question_task']),
+                         ('other', first['previous'], '2026-02-01', None))
+        self.assertIsNone(stopgaps.get(first['id']))
+        self.assertIsNone(stopgaps.get('old-latest'))
 
 
 class RoleStopgapCase(StopgapBase):

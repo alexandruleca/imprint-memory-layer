@@ -52,6 +52,7 @@ export function SettingRow({ setting: s, onSave, onReset }: Props) {
   const [markTemporary, setMarkTemporary] = useState(false);
   const [untilTasks, setUntilTasks] = useState("");
   const [untilDate, setUntilDate] = useState("");
+  const [stopgapError, setStopgapError] = useState(false);
 
   useEffect(() => {
     if (!saved) return;
@@ -69,13 +70,16 @@ export function SettingRow({ setting: s, onSave, onReset }: Props) {
       setBusy(false);
     }
   }
-  const stopgapInput = (): StopgapInput | undefined => {
-    if (!markTemporary) return undefined;
-    if (untilTasks.trim()) return { until_tasks: untilTasks.trim() };
-    if (untilDate.trim()) return { until_date: untilDate.trim() };
-    return undefined;
-  };
-  const save = (value: string) => persist(() => onSave(s.key, value, stopgapInput()));
+  async function save(value: string) {
+    if (!markTemporary || s.secret) return persist(() => onSave(s.key, value));
+    const tasks = untilTasks.trim();
+    const day = untilDate.trim();
+    if (!tasks && !day) {
+      setStopgapError(true);
+      return false;
+    }
+    return persist(() => onSave(s.key, value, tasks ? { until_tasks: tasks } : { until_date: day }));
+  }
   const reset = () => persist(() => onReset(s));
 
   let control: React.ReactNode;
@@ -142,14 +146,14 @@ export function SettingRow({ setting: s, onSave, onReset }: Props) {
             {current.unavailable}
           </p>
         )}
-        {!fromEnv && (
+        {!fromEnv && !s.secret && (
           <div className="space-y-1.5 @2xl:pr-10">
             <label className="flex items-center gap-2 text-xs text-muted-foreground">
               <input
                 type="checkbox"
                 className="size-3.5"
                 checked={markTemporary}
-                onChange={(e) => setMarkTemporary(e.target.checked)}
+                onChange={(e) => { setMarkTemporary(e.target.checked); setStopgapError(false); }}
               />
               Mark the next save as a temporary stopgap
             </label>
@@ -157,16 +161,25 @@ export function SettingRow({ setting: s, onSave, onReset }: Props) {
               <div className="grid gap-1.5">
                 <Input
                   aria-label="Restore when Tasks ship"
+                  aria-invalid={stopgapError}
+                  aria-describedby={stopgapError ? `${id}-stopgap-error` : undefined}
                   placeholder="Until Tasks (T-99bj7,T-28cja)"
                   value={untilTasks}
-                  onChange={(e) => { setUntilTasks(e.target.value); if (e.target.value) setUntilDate(""); }}
+                  onChange={(e) => { setUntilTasks(e.target.value); setStopgapError(false); if (e.target.value) setUntilDate(""); }}
                 />
                 <Input
                   aria-label="Restore on date"
+                  aria-invalid={stopgapError}
+                  aria-describedby={stopgapError ? `${id}-stopgap-error` : undefined}
                   type="date"
                   value={untilDate}
-                  onChange={(e) => { setUntilDate(e.target.value); if (e.target.value) setUntilTasks(""); }}
+                  onChange={(e) => { setUntilDate(e.target.value); setStopgapError(false); if (e.target.value) setUntilTasks(""); }}
                 />
+                {stopgapError && (
+                  <p id={`${id}-stopgap-error`} role="alert" className="text-xs text-warning">
+                    Enter Tasks or a date to save a temporary stopgap.
+                  </p>
+                )}
               </div>
             )}
           </div>

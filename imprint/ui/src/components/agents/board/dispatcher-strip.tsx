@@ -329,7 +329,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
     return getDispatch(refresh);
   }, { refreshInterval: 5000 });
   const [saving, setSaving] = useState(false);
-  // A role switch the person marks temporary: a stopgap with what restores it (ADR 0321).
+  // A role switch the person marks temporary: a stopgap with what restores it (ADR 0324).
   const [temporary, setTemporary] = useState(false);
   const [untilTasks, setUntilTasks] = useState("");
   const [untilDate, setUntilDate] = useState("");

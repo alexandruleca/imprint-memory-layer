@@ -283,7 +283,7 @@ imprint tasks comment T-7f3kq "Use the new tax table" --to codex
 imprint tasks next --feature T-2b9hd           # a Feature's frontier: what can be taken now
 imprint tasks delete T-7f3kq --yes             # gone here, leaving a tombstone
 imprint tasks dispatch roles review,land     # what this device's Dispatcher does for this workspace: refine, work, review, land, or none (ADR 0291)
-imprint tasks dispatch roles work,review --until-tasks T-99bj7  # a temporary switch: Mend asks you to switch Land back once the installed release carries T-99bj7 (ADR 0321)
+imprint tasks dispatch roles work,review --until-tasks T-99bj7  # a temporary switch: Mend asks you to switch Land back once the installed release carries T-99bj7 (ADR 0324)
 imprint tasks dispatch on                      # shortcut: the Work and Review roles on; `off` switches every role off (ADR 0220)
 imprint tasks dispatch refine on               # shortcut: the Refine role, Backlog refinement, on or off (ADR 0230)
 imprint tasks dispatch feature T-2b9h0 on      # let every device's Dispatcher work this Feature's Tasks; off stops it (ADR 0258)

@@ -57,7 +57,11 @@ imprint config set dispatch.unlanded_limit 0 --until-tasks T-99bj7,T-28cja
 ```
 
 **Stopgaps.** `--until-tasks T-…,T-…`, `--until-commits <sha>,…` or `--until-date YYYY-MM-DD` on `imprint config set` marks the change temporary, and so does a row's "temporary stopgap" box in Settings, which then shows the condition beside the setting.
-This device records the earlier value. When the installed release carries the named commits (each Task's landed commit), or the date has passed, the `stopgap_due` symptom appears and Mend asks whether to restore it or keep it; only your answer changes the setting.
+Settings requires a restore condition before saving a temporary change.
+Secret settings are excluded from stopgaps and the Mend settings digest.
+Each device records one active stopgap per setting across all workspaces.
+The stopgap keeps the original value and routes the Question to the workspace that recorded the latest temporary change.
+When the installed release carries the named commits (each Task's landed commit), or the date has passed, the `stopgap_due` symptom appears and Mend asks whether to restore it or keep it; only your answer changes the setting.
 Setting or resetting the value yourself ends the stopgap.
 Dispatched sessions cannot set or reset settings.
 See [ADR 0324](adr/0324-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md).

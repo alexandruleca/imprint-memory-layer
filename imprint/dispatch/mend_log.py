@@ -218,7 +218,7 @@ def digests(workspace: str, *, now: float | None = None) -> list[dict]:
     newest first. Its id names this device and the day, so reading it
     (dismissing it) ends that day's digest only.
 
-    Unconditioned settings unchanged for 14+ days (ADR 0321) are listed on
+    Unconditioned settings unchanged for 14+ days (ADR 0324) are listed on
     one digest: yesterday's, unless the person has read it already, when
     they wait for the next day's. That digest keeps them until it is read
     or ages out, and none lists them again until the setting changes."""

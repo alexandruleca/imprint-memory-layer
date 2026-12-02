@@ -691,7 +691,7 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
   await expect(pills.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('the Dispatcher strip marks a role switch as a temporary stopgap and shows its condition (ADR 0321)', async ({ page }) => {
+test('the Dispatcher strip marks a role switch as a temporary stopgap and shows its condition (ADR 0324)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
   const changes = await mockDispatch(page, { roles: ['work', 'land'], stopgaps: [{ role: 'review', previous: 'on', current: 'off',

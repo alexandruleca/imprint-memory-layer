@@ -1733,7 +1733,7 @@ export type DispatchStatus = {
     /** A not-landed Task's reason and what to do about it; the strip groups symptoms alike in both. */
     cause?: string | null; action?: string | null;
   }[];
-  /** Role switches marked temporary on this device, with what restores them (ADR 0321); an older API omits it. */
+  /** Role switches marked temporary on this device, with what restores them (ADR 0324); an older API omits it. */
   stopgaps?: { role: DispatchRole; previous: "on" | "off"; current: "on" | "off"; until_kind: "tasks" | "commits" | "date";
     until_value: string | string[]; condition: string }[];
 };
@@ -1743,7 +1743,7 @@ export function getDispatch(refresh = false) {
 }
 /** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), pin role
  * clients, keep-to-device, or the older on/refine switches; the person's choice only. With `roles`,
- * an `until_*` condition marks the roles it switches as a temporary stopgap (ADR 0321). */
+ * an `until_*` condition marks the roles it switches as a temporary stopgap (ADR 0324). */
 export function setDispatch(change: {
   roles?: DispatchRole[]; role_clients?: Partial<Record<DispatchClientRole, string>>;
   on?: boolean; refine?: boolean; keep?: boolean;

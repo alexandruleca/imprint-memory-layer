@@ -172,7 +172,7 @@ def _parser() -> argparse.ArgumentParser:
     until = roles.add_mutually_exclusive_group()
     until.add_argument('--until-tasks', default=None, metavar='T-…,T-…',
                        help='Mark the roles this switches as a temporary stopgap until the installed release '
-                            'carries these Tasks (ADR 0321)')
+                            'carries these Tasks (ADR 0324)')
     until.add_argument('--until-commits', default=None, metavar='SHA,…',
                        help='A stopgap until the installed release carries these commits')
     until.add_argument('--until-date', default=None, metavar='YYYY-MM-DD', help='A stopgap until this date')

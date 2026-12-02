@@ -21,7 +21,9 @@ That condition lived only in one session's notes.
 **A stopgap.** When the person changes a setting or switches a Dispatcher role, they may mark the change temporary with a restore condition: until the installed release carries named Task ids or commits, or until a date.
 Settings take it from `imprint config set <key> <value> --until-tasks|--until-commits|--until-date` and from a row's "temporary stopgap" box in Settings.
 Roles take it from `imprint tasks dispatch roles <roles> --until-…`, from the same box on the Board's strip, and from `until_*` beside `roles` in `PUT /api/tasks/dispatch`; each role that call switches gets its own stopgap.
-The record keeps the earlier value: a second stopgap on the same key keeps the first one's, so the restore goes back to the value before any temporary change.
+A config setting has one active stopgap per device, and a role has one per device and workspace.
+A replacement keeps the value from before the first temporary change and routes its Question to the workspace that recorded the replacement.
+Secret settings are excluded from stopgaps and setting drift to keep their values out of the dashboard, synced Questions and Mend digests.
 It lives in this device's Dispatcher store (`dispatch.sqlite3`, never synced) and is shown beside the setting or role.
 When the person changes the value again by hand (a plain set, a reset, `reset --all`, or switching that role), the stopgap ends: nothing is left to restore.
 
