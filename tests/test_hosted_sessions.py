@@ -428,9 +428,9 @@ class StopTests(HostedCase):
         session._kill()  # closes its pipes: the process is gone
 
     def test_the_cap_limits_running_sessions_and_the_api_says_so(self):
-        from fastapi.testclient import TestClient
         from imprint.api import app
-        api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        from dashboard_client import dashboard_client
+        api = dashboard_client(app)
         os.environ['IMPRINT_AGENTS_HOSTED_MAX'] = '1'
         started = api.post('/api/agents/hosted', json={'project': 'shop', 'text': 'Say hello'})
         self.assertEqual(started.status_code, 200, started.text)
@@ -765,10 +765,10 @@ class TaskStartTests(HostedCase):
         self.assertEqual(len(self.prompts_sent()), 1)
 
     def test_the_api_starts_a_session_on_a_task_and_says_why_it_will_not(self):
-        from fastapi.testclient import TestClient
         from imprint import tasks
         from imprint.api import app
-        api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        from dashboard_client import dashboard_client
+        api = dashboard_client(app)
         task = self.task()
         started = api.post('/api/agents/hosted', json={'task': task['id'], 'text': '', 'model': None, 'mode': 'ask'})
         self.assertEqual(started.status_code, 200, started.text)

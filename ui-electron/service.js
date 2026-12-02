@@ -1,5 +1,6 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
@@ -10,8 +11,10 @@ const { spawn } = require('node:child_process');
 const RESTART_EXIT_CODE = 75;
 
 class DesktopService {
-  constructor({ python, projectDir, dataDir, port, spawnProcess = spawn }) {
+  constructor({ python, projectDir, dataDir, port, secret, spawnProcess = spawn }) {
     Object.assign(this, { python, projectDir, dataDir, port, spawnProcess });
+    // The desktop app holds the person-acting secret (ADR 0320); never on HTTP.
+    this.secret = secret || crypto.randomBytes(32).toString('base64url');
     this.logPath = path.join(dataDir, 'imprint_ui.log');
     this.proc = null;
     this.failure = null;
@@ -28,7 +31,12 @@ class DesktopService {
         ['-m', 'imprint.desktop_server', '--port', String(this.port)],
         {
           cwd: this.projectDir,
-          env: { ...process.env, PYTHONPATH: this.projectDir, IMPRINT_DATA_DIR: this.dataDir },
+          env: {
+            ...process.env,
+            PYTHONPATH: this.projectDir,
+            IMPRINT_DATA_DIR: this.dataDir,
+            IMPRINT_DASHBOARD_SECRET: this.secret,
+          },
           windowsHide: true,
           detached: false,
           // EOF is the cross-platform shutdown signal. Keep the pipe open

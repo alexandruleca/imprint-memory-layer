@@ -26,7 +26,7 @@ import sys
 import time
 import uuid
 
-from .. import processes, tasks
+from .. import dashboard_auth, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from . import folders, git, guards, landing_session, runners, store, worktrees
@@ -65,7 +65,7 @@ LOG_TAIL = 1500
 # Variables of the process that starts a session that must not reach it: a
 # client's own session markers, the WSL bridge's, and refused ones.
 _DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SSE_PORT',
-                'IMPRINT_CLIENT_SESSION', *runners.REFUSED_ENV)
+                'IMPRINT_CLIENT_SESSION', dashboard_auth.ENV, *runners.REFUSED_ENV)
 
 
 class ClaimLost(LookupError):

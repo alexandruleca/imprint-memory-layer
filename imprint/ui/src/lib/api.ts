@@ -51,17 +51,48 @@ export function decideProjectAssociation(body: { workspace: string; source: stri
   return fetchAPI<AssociationReview>("/api/projects/associations", { method: "POST", body: JSON.stringify(body) });
 }
 
+/** Per-launch secret for routes that act for the person (ADR 0320).
+ * Taken once from the URL fragment the desktop app / ``imprint ui open`` set;
+ * never fetched over HTTP. ``null`` when the page was opened without one. */
+let dashboardSecret: string | null | undefined;
+
+const DASHBOARD_FRAGMENT = "dashboard";
+
+function takeSecretFromLocation(): string | null {
+  if (typeof window === "undefined") return null;
+  const raw = window.location.hash.replace(/^#/, "");
+  if (!raw) return null;
+  const params = new URLSearchParams(raw);
+  const value = params.get(DASHBOARD_FRAGMENT);
+  if (!value) return null;
+  params.delete(DASHBOARD_FRAGMENT);
+  const next = params.toString();
+  const url = `${window.location.pathname}${window.location.search}${next ? `#${next}` : ""}`;
+  window.history.replaceState(null, "", url);
+  return value;
+}
+
+function ensureDashboardSecret() {
+  if (dashboardSecret !== undefined) return;
+  dashboardSecret = takeSecretFromLocation();
+}
+
 async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
+  ensureDashboardSecret();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(dashboardSecret ? { "X-Imprint-Dashboard": dashboardSecret } : {}),
       ...init?.headers,
     },
   });
   if (!res.ok) {
-    const detail = await res.json().catch(() => ({}));
-    throw new ApiError(typeof detail.detail === "string" ? detail.detail : (detail.error || `Request failed (${res.status})`), detail);
+    const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
+    const message = typeof detail.detail === "string"
+      ? detail.detail
+      : (typeof detail.error === "string" ? detail.error : `Request failed (${res.status})`);
+    throw new ApiError(message, detail);
   }
   return res.json();
 }
@@ -857,7 +888,8 @@ async function readChatEvents(res: Response, onEvent: (ev: ChatEvent) => void) {
 
 // ── Config ──────────────────────────────────────────────────────
 
-/** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183). */
+/** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
+ * The person-acting secret arrives out-of-band in the URL fragment (ADR 0320). */
 export async function getUiState() {
   return fetchAPI<{ mode?: string; tutorials?: boolean }>("/api/ui");
 }

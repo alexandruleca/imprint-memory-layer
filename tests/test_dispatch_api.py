@@ -7,11 +7,10 @@ import time
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
-
 from imprint import cli_tasks, tasks
 from imprint.dispatch import loop, store
 
+from dashboard_client import dashboard_client
 from test_dispatch_run import DispatchCase
 
 
@@ -20,7 +19,7 @@ class DispatchApiCase(DispatchCase):
         super().setUp()
         # Without the app's startup: no Dispatcher thread runs in these tests.
         from imprint.api import app
-        self.api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        self.api = dashboard_client(app)
 
 
 class StripTests(DispatchApiCase):
@@ -163,7 +162,7 @@ class ServerStartupTests(DispatchCase):
         with patch('imprint.updates.auto_loop', lambda: __import__('asyncio').sleep(0)), \
                 patch.object(queue, '_dispatcher_loop', None), patch.object(queue, '_dispatcher_wake', None), \
                 patch.object(clients, 'detected'), \
-                TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234)) as api:
+                dashboard_client(app) as api:
             self.assertEqual(api.get('/api/tasks/dispatch').status_code, 200)
         self.assertEqual(store.get('r1')['outcome'], 'stopped')
 

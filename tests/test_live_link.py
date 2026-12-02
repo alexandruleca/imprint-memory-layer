@@ -1109,10 +1109,13 @@ async def main():
     say(event='online', name=state()['name'])
     if mode == 'dashboard':
         from fastapi.testclient import TestClient
+        from imprint import dashboard_auth
         from imprint.api import app
 
         # manage() is already running on this device; leave app lifespan off.
-        with contextlib.closing(TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))) as api:
+        with contextlib.closing(TestClient(app, base_url='http://127.0.0.1:8420',
+                                           client=('127.0.0.1', 1234))) as api:
+            api.headers[dashboard_auth.HEADER] = app.state.dashboard_secret
             while line := await asyncio.to_thread(sys.stdin.readline):
                 op, body = json.loads(line)
                 base = f"/api/agents/remote/{peer}/{body.pop('agent')}"
