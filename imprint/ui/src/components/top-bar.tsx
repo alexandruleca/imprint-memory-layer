@@ -26,8 +26,9 @@ export function TopBar() {
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 px-4 sm:px-6">
       {isElectron && agentsWindow && <TrafficLights closeTitle="Close the Agents window" className="mr-2" />}
-      <PersonActingNotice />
+      {/* The first header div must stay the drag handle in Electron (desktop.spec). */}
       {isElectron ? <div className="app-drag h-full min-w-0 flex-1" /> : <div className="min-w-0 flex-1" />}
+      <PersonActingNotice />
       <RecordingIndicator />
       <WakeIndicator />
       <ActivityIndicator />
