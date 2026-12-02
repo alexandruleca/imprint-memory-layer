@@ -1084,7 +1084,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         runners.check(runner.argv(binary, context))  # a refused command line goes no further
         fields = {'worktree': worktree['path'], 'branch': worktree['branch'], 'base': worktree['base']}
         if landing:
-            fields['refs'] = json.dumps({**landing, 'conflicts': worktree['landing_conflicts']})
+            fields['refs'] = json.dumps({**worktree['landing'], 'conflicts': worktree['landing_conflicts']})
         publish_integration = worktree.get('integrated') or (
             role == 'review' and start_at and not worktree.get('catch_up') and not worktree.get('handoff_pending')
             and (start_at != worktree['tip'] or on_branch != worktree['branch']))

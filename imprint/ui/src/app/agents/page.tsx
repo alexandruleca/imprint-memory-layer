@@ -294,7 +294,7 @@ function SessionsView() {
               {filtered && <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>}
               <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground"
                 title="Sessions under a minute that called nothing and have no agent name: a hook or a command that started Imprint's server and left">
-                <Switch checked={showBrief} onCheckedChange={(on) => setShowBrief(on === true)} aria-label="Show brief sessions that called nothing" />
+                <Switch checked={showBrief} onCheckedChange={(on) => setShowBrief(on === true)} />
                 Show empty sessions
               </label>
             </div>

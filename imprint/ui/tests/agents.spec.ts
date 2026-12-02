@@ -252,7 +252,9 @@ test.describe('session history', () => {
     await busy.getByRole('button', { name: '+3 more' }).click();
     await expect(busy.getByRole('button', { name: /^T-aaa/ })).toHaveCount(9);
 
-    await page.getByRole('switch', { name: 'Show brief sessions that called nothing' }).click();
+    const showEmpty = page.getByRole('switch', { name: 'Show empty sessions', exact: true });
+    await expect(showEmpty).toHaveAccessibleName('Show empty sessions');  // the visible label alone names it
+    await showEmpty.click();
     await expect(rows).toHaveCount(2);
     expect(requests.at(-1)?.searchParams.get('substantial')).toBeNull();
     await page.reload();  // kept in this browser
