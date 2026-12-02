@@ -6,6 +6,7 @@ No host configuration is changed. Use --with-storage for Qdrant write/read or
 --with-embeddings for default-model semantic store/search.
 """
 import asyncio
+import contextlib
 import gc
 import os
 import socket
@@ -21,7 +22,7 @@ def free_port():
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix='imprint-smoke-') as directory:
+    with tempfile.TemporaryDirectory(prefix='imprint-smoke-') as directory, contextlib.ExitStack() as cleanup:
         os.environ['IMPRINT_DATA_DIR'] = directory
         os.environ['IMPRINT_QDRANT_PORT'] = str(free_port())
         os.environ['IMPRINT_QDRANT_GRPC_PORT'] = str(free_port())
@@ -29,6 +30,10 @@ def main():
         from fastmcp import Client
         from fastmcp.client.transports import StdioTransport
         import imprint
+        from imprint import agent_activity
+        # On Windows the API's startup leaves agent_activity's database in this folder open, and Windows
+        # will not remove an open file: close it before the folder goes.
+        cleanup.callback(agent_activity.close)
         from imprint.api import app, mount_static
         import av
         import ctranslate2
