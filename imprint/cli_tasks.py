@@ -237,6 +237,8 @@ def _dispatch_status_text(status: dict) -> str:
     lines.append('Clients:')
     lines += [f"  {c['label']}: {'default' if c['default'] else 'allowed' if c['allowed'] else 'unticked' if c['available'] else c['reason']}"
               f"{' (' + c['version'] + ')' if c['version'] else ''}" for c in status['clients']]
+    if pending := status.get('client_checks_pending'):
+        lines.append('Client checks incomplete: ' + ', '.join(pending))
     pins = status.get('role_clients') or {}
     if any(pins.values()):
         lines.append('Role clients: ' + ', '.join(f"{role}={client or 'any'}" for role, client in pins.items()
@@ -352,7 +354,8 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
                f"Dispatcher for {name} on this device: {action}.{note}")
         return
     if action == 'status':
-        status = dispatch_status.status(name, refresh=True)
+        budget = dispatch_status.CLI_CLIENT_CHECK_SECONDS if sys.platform == 'win32' else None
+        status = dispatch_status.status(name, refresh=True, client_check_seconds=budget)
         _print(status, as_json, _dispatch_status_text(status))
         return
     if action == 'stop':
