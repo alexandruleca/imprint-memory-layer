@@ -4,12 +4,10 @@ If the device has ``gh`` and the remote is on GitHub, Imprint opens one pull
 request for the Task into its base. The person can merge it on GitHub. Land
 can also merge an approved pull request where its permissions allow.
 
-Its head is the Task's own branch, unless that branch is stacked: made from
-another Task's branch, or carrying another Task's last checkpoint commit
-that the base does not have. Then the head is ``land/<task-id>-<slug>``,
-cut from the base, with only the commits naming the Task cherry-picked onto
-it (``-x``). Stacked and conflicting reviewed work is prepared in a
-Dispatched landing session before Land opens its pull request (ADR 0292).
+Land uses ``land/<task-id>-<slug>`` for a numbered ADR integration or
+when a landing session has prepared the work. For a stack the branch
+contains only the Task's own cherry-picks and retains their source IDs
+(ADRs 0292 and 0321). An ordinary clean PR uses the Task branch.
 
 One pull request per Task, found by its head. An open one is left alone
 until the Task changes (a checkpoint, a move, the person); then the Task's
@@ -26,7 +24,7 @@ import re
 import time
 import uuid
 
-from .. import tasks
+from .. import adr_landing, tasks
 from ..tasks.actors import SYSTEM
 from . import git, guards, prs, worktrees
 
@@ -36,6 +34,7 @@ WAITS = 'waits for you to merge it on GitHub'
 CLOSED = 'was closed without merging'
 CONFLICTS = 'conflicts with the base'
 UNNAMED = 'none of its own commits name'
+ADR_PREPARED = 'ADR integration against'
 MARKERS = (WAITS, CLOSED, CONFLICTS, UNNAMED)
 LASTING = (CLOSED, CONFLICTS, UNNAMED)
 _HEAD = re.compile(r'\(head (\S+)\)')
@@ -243,13 +242,13 @@ def prepared_head(noted: tuple[dict, str] | None, head: str) -> str | None:
 
 def merged(path: str, remote_url: str | None, history: list[dict], target: str) -> dict | None:
     """The Task's own pull request, as Imprint noted it, when it is merged
-    with its merge commit in ``target``: ``{number, url, merge}``."""
+    with its merge commit in ``target``: ``{number, url, merge, head}``."""
     noted = noted_head(history)
     if not noted or not remote_url:
         return None
     pr = prs.pull_request(remote_url, noted[1])
     oid = _merge_commit(path, pr, target) if pr and pr.get('state') == 'MERGED' else None
-    return {'number': pr.get('number'), 'url': pr.get('url'), 'merge': oid} if oid else None
+    return {'number': pr.get('number'), 'url': pr.get('url'), 'merge': oid, 'head': noted[1]} if oid else None
 
 
 def held(state: dict, history: list[dict], remote_url: str | None, stamp: float) -> bool:
@@ -276,7 +275,7 @@ def _comment(task: str, workspace: str, text: str) -> None:
 
 def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remote: str, remote_url: str,
          into: str, target: str, base: str, branch: str | None, work: str,
-         prepared: dict | None = None) -> dict | None:
+         prepared: dict | None = None, adr_result: adr_landing.Landing | None = None) -> dict | None:
     """Open, update or settle the Task's pull request into ``into``: a run
     record when Imprint opened, updated or saw it merged, or None when
     there was nothing to do now. GitError or ``prs.GitHubError`` when git or
@@ -285,7 +284,15 @@ def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remo
     path, task = folder['path'], state['id']
     stacked = stacked_on(path, state, workspace, base, work, target)
     existing_head = (prepared or {}).get('pr_head')
-    head = existing_head or (land_branch(task, branch, state['title']) if prepared or stacked or not branch else branch)
+    generated = land_branch(task, branch, state['title'])
+    numbered = (adr_result and adr_result.commit
+                and git.tree_id(path, adr_result.commit) != git.tree_id(path, work))
+    noted = noted_head(history)
+    if not prepared and adr_result and adr_result.commit and (numbered or (noted and noted[1] == generated)):
+        return _land_adrs(folder, state, workspace, history, remote=remote, remote_url=remote_url,
+                          into=into, target=target, base=base, branch=branch, work=work,
+                          generated=generated, result=adr_result)
+    head = existing_head or (generated if prepared or stacked or not branch else branch)
     every = commits(path, target, work)
     own, rest = naming(every, task, branch) if stacked else (every, [])
     pr = prs.find(remote_url, head, refresh=bool(existing_head))
@@ -310,7 +317,7 @@ def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remo
             return None
         pr = None  # the person acted since: a new one
     started, run_id = time.time(), uuid.uuid4().hex[:12]
-    if not prepared and (stacked or conflicts(path, target, work)):
+    if not prepared and (stacked or (adr_result.conflicts if adr_result else conflicts(path, target, work))):
         return None  # preflight must prepare these through a landing session
     if prepared and pr is None and git.tree_id(path, prepared['tip']) == git.tree_id(path, target):
         return _deployed(folder, state, workspace, remote, into, branch, None, work, None, target,
@@ -321,6 +328,8 @@ def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remo
     prepared_note = ''
     if prepared:
         prepared_note = f" (prepared {prepared['tip']})"
+        if prepared.get('adr_base'):
+            prepared_note += f" ({ADR_PREPARED} {prepared['adr_base']})"
         heading = '\n## Landing resolutions and checks\n\n'
         resolutions = '\n'.join('> ' + line for note in prepared['resolutions'] for line in note.splitlines())
         if existing_head and pr and pr.get('headRefOid') != prepared['tip']:
@@ -345,6 +354,46 @@ def land(folder: dict, state: dict, workspace: str, history: list[dict], *, remo
         detail = f"opened pull request #{pr.get('number')} into {remote}/{into}"
     _checked[task] = deploy._task_stamp(tasks.history(task, workspace=workspace))
     return deploy._record(run_id, state, workspace, started, 'pull-request', detail, branch, into)
+
+
+def _land_adrs(folder: dict, state: dict, workspace: str, history: list[dict], *, remote: str, remote_url: str,
+               into: str, target: str, base: str, branch: str | None, work: str,
+               generated: str, result: adr_landing.Landing) -> dict | None:
+    """Publish the numbered tree on Land's branch, retaining an open head by fast-forward."""
+    path = folder['path']
+    tip = result.commit
+    pending = prs.find(remote_url, generated, refresh=True)
+    prepared = {'tip': tip, 'adr_base': target, 'resolutions': [
+        'Land integrated the ADR records and index against ' + target[:12] + '.',
+        *(f'{old} → {new}' for old, new in result.renumbered.items())]}
+    if pending and pending.get('state') == 'OPEN':
+        if pending.get('isCrossRepository') or pending.get('baseRefName') != into:
+            return None
+        previous = _remote_tip(path, remote, generated)
+        if not previous or previous != pending.get('headRefOid'):
+            return None
+        pinned = prepared_head(noted_head(history), generated)
+        # An interrupted publication can be retried if the remote already has
+        # the exact tree and integrates this base and reviewed commit.
+        if (git.is_ancestor(path, target, previous) and git.is_ancestor(path, work, previous)
+                and git.tree_id(path, previous) == git.tree_id(path, tip)):
+            tip = previous
+        elif previous != pinned:
+            return None
+        elif not git.is_ancestor(path, previous, tip):
+            tip = git.run(path, 'commit-tree', git.tree_id(path, tip), '-p', previous, '-p', tip,
+                          '-m', f'Update landing of {state["id"]} against {into}')
+        prepared.update(tip=tip, pr_head=generated, pr_tip=previous)
+    elif branch and branch != generated:
+        previous_pr = prs.find(remote_url, branch)
+        if previous_pr and previous_pr.get('state') == 'OPEN':
+            from .deploy import _say_once
+            marker = f"Pull request #{previous_pr['number']} needs a numbered landing branch"
+            _say_once(state['id'], workspace, marker,
+                      f'{marker}. Close it and act on the Task to let Land open the replacement.')
+            return None
+    return land(folder, state, workspace, history, remote=remote, remote_url=remote_url, into=into, target=target,
+                base=base, branch=branch, work=work, prepared=prepared)
 
 
 def _deployed(folder: dict, state: dict, workspace: str, remote: str, into: str, branch: str | None,

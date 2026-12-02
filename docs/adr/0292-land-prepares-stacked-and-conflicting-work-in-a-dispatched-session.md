@@ -9,7 +9,9 @@ description: Land integrates reviewed work on a fresh branch when the Task is st
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — a conflict starts a landing session
   - [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) — Land prepares a conflicted or stacked PR head in a session, and its "Deployed" note lets a land branch's merge count for the Tasks the landed Task blocks
   - [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md) — Land can start a session as well as perform Git operations
-- Amended by: [ADR 0305](0305-the-merge-path-numbers-a-branchs-adrs-and-merges-their-index.md) — a conflict in the ADR index alone no longer starts a landing session
+- Amended by:
+  - [ADR 0305](0305-the-merge-path-numbers-a-branchs-adrs-and-merges-their-index.md) — a conflict in the ADR index alone no longer starts a landing session
+  - [ADR 0321](0321-land-integrates-adrs-before-publication.md) — number ADRs in selected stacked picks before the landing session checks them
 - Related: [ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md), [ADR 0256](0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md), [the Board](../tasks.md)
 
 ## Context
