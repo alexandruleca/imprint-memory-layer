@@ -8,7 +8,7 @@ export type Ui = { mode: 'simple' | 'advanced'; tutorials: boolean };
 
 export async function mockUi(page: Page, ui: Ui) {
   const writes: { key: string; value: unknown }[] = [];
-  // Out-of-band secret (ADR 0319): fragment before the app module reads it.
+  // Out-of-band secret (ADR 0320): fragment before the app module reads it.
   await page.addInitScript(() => {
     const url = new URL(location.href);
     url.hash = 'dashboard=test-dashboard-secret';

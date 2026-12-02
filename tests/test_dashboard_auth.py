@@ -1,4 +1,4 @@
-"""Person-acting routes need the per-launch dashboard secret (ADR 0319)."""
+"""Person-acting routes need the per-launch dashboard secret (ADR 0320)."""
 from __future__ import annotations
 
 import os
@@ -142,7 +142,7 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(response.status_code, 200, path)
 
     def test_no_http_route_issues_the_secret(self):
-        # Out-of-band only (ADR 0319): GET /api/ui never carries it; the old
+        # Out-of-band only (ADR 0320): GET /api/ui never carries it; the old
         # POST /api/ui/dashboard bootstrap is gone.
         from imprint.api import app
         bare = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))

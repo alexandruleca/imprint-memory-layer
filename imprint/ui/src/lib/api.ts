@@ -51,7 +51,7 @@ export function decideProjectAssociation(body: { workspace: string; source: stri
   return fetchAPI<AssociationReview>("/api/projects/associations", { method: "POST", body: JSON.stringify(body) });
 }
 
-/** Per-launch secret for routes that act for the person (ADR 0319).
+/** Per-launch secret for routes that act for the person (ADR 0320).
  * Taken once from the URL fragment the desktop app / ``imprint ui open`` set;
  * never fetched over HTTP. ``null`` when the page was opened without one. */
 let dashboardSecret: string | null | undefined;
@@ -889,7 +889,7 @@ async function readChatEvents(res: Response, onEvent: (ev: ChatEvent) => void) {
 // ── Config ──────────────────────────────────────────────────────
 
 /** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
- * The person-acting secret arrives out-of-band in the URL fragment (ADR 0319). */
+ * The person-acting secret arrives out-of-band in the URL fragment (ADR 0320). */
 export async function getUiState() {
   return fetchAPI<{ mode?: string; tutorials?: boolean }>("/api/ui");
 }

@@ -1,4 +1,4 @@
-"""Per-launch secret for routes that act for the person (ADR 0319).
+"""Per-launch secret for routes that act for the person (ADR 0320).
 
 The dashboard API already refuses remote peers and foreign Origins
 (``reject_remote_origin``). A loopback request with no Origin still reaches
@@ -20,7 +20,7 @@ HEADER = "X-Imprint-Dashboard"
 ENV = "IMPRINT_DASHBOARD_SECRET"
 FRAGMENT = "dashboard"
 
-# Person-acting writes named by T-ew8n2 / ADR 0319. Path is matched after the
+# Person-acting writes named by T-ew8n2 / ADR 0320. Path is matched after the
 # query string is stripped; hosted session ids and prompt ids are opaque.
 # Remote ``message`` and ``stop`` mirror hosted send and Dispatcher stop on a
 # paired device (live_link._act), so they take the same gate as the local routes.

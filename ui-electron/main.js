@@ -355,7 +355,7 @@ async function openDashboard(id) {
     }
   });
   window.webContents.on('render-process-gone', () => showError('The dashboard stopped responding. Please try again.'));
-  // Person-acting secret stays in the fragment only (ADR 0319); never on HTTP.
+  // Person-acting secret stays in the fragment only (ADR 0320); never on HTTP.
   const open = service?.secret ? withDashboardSecret(UI_URL, service.secret) : UI_URL;
   await window.loadURL(open);
   if (quitting || id !== attempt) return;
@@ -370,7 +370,7 @@ async function openDashboard(id) {
 }
 
 function stopRegisteredServer(dir) {
-  // A daemon we did not spawn holds no secret for this window (ADR 0319).
+  // A daemon we did not spawn holds no secret for this window (ADR 0320).
   try {
     const st = JSON.parse(fs.readFileSync(path.join(dir, 'imprint_ui.json'), 'utf8'));
     if (st?.pid) try { process.kill(st.pid); } catch { /* already gone */ }
@@ -411,7 +411,7 @@ async function start() {
     service = null;
     const up = await ping();
     // `imprint ui open` passes a secret: take the port so this window holds it
-    // (ADR 0319). An OS relaunch against an existing daemon opens read-only for
+    // (ADR 0320). An OS relaunch against an existing daemon opens read-only for
     // person-acting until the next launcher-owned start.
     if (!up || NAMED_SECRET) {
       if (quitting || id !== attempt) return;

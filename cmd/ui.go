@@ -118,7 +118,7 @@ func superviseUI(pyArgs []string) {
 			"PYTHONPATH=" + projectDir,
 			"IMPRINT_DATA_DIR=" + dataDir,
 		}
-		// Launcher-held person-acting secret (ADR 0319); never issued over HTTP.
+		// Launcher-held person-acting secret (ADR 0320); never issued over HTTP.
 		if secret := strings.TrimSpace(os.Getenv("IMPRINT_DASHBOARD_SECRET")); secret != "" {
 			env = append(env, "IMPRINT_DASHBOARD_SECRET="+secret)
 		}
@@ -381,7 +381,7 @@ func uiOpen(args []string) {
 	}
 
 	// Browser fallback: this open must hold the secret, so (re)start the
-	// daemon with it and put the secret only in the URL fragment (ADR 0319).
+	// daemon with it and put the secret only in the URL fragment (ADR 0320).
 	if ok && st != nil {
 		_ = stopProcess(st.PID)
 		_ = os.Remove(uiStateFile(dataDir))

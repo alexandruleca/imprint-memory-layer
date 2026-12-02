@@ -1,5 +1,5 @@
 ---
-title: ADR 0319 — Only the person's dashboard may act for the person on the API
+title: ADR 0320 — Only the person's dashboard may act for the person on the API
 description: Person-acting dashboard writes require a per-launch secret that only the desktop app or imprint ui open holds and hands to the page out-of-band; no HTTP route issues it, while read-only routes stay open.
 ---
 

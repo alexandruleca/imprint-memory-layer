@@ -119,7 +119,7 @@ async def reject_remote_origin(request: Request, call_next):
 @app.middleware("http")
 async def require_dashboard_secret(request: Request, call_next):
     # Person-acting writes need the per-launch secret the dashboard UI holds
-    # (ADR 0319). Read-only routes and every other write stay as they are.
+    # (ADR 0320). Read-only routes and every other write stay as they are.
     if dashboard_auth.person_action(request.method, request.url.path):
         if not dashboard_auth.authorized(request.headers, app.state.dashboard_secret):
             return JSONResponse(
@@ -1857,7 +1857,7 @@ def api_ui():
     """The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
 
     The per-launch person-acting secret is never on this API: the desktop app
-    and ``imprint ui open`` hand it to the page out-of-band (ADR 0319).
+    and ``imprint ui open`` hand it to the page out-of-band (ADR 0320).
     """
     from . import ui_mode
     return ui_mode.state()

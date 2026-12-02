@@ -13,7 +13,7 @@ const RESTART_EXIT_CODE = 75;
 class DesktopService {
   constructor({ python, projectDir, dataDir, port, secret, spawnProcess = spawn }) {
     Object.assign(this, { python, projectDir, dataDir, port, spawnProcess });
-    // The desktop app holds the person-acting secret (ADR 0319); never on HTTP.
+    // The desktop app holds the person-acting secret (ADR 0320); never on HTTP.
     this.secret = secret || crypto.randomBytes(32).toString('base64url');
     this.logPath = path.join(dataDir, 'imprint_ui.log');
     this.proc = null;

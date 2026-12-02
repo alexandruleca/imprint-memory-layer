@@ -9,7 +9,7 @@ function dashboardURL(value) {
   return url;
 }
 
-/** Put the person-acting secret in the fragment (ADR 0319); never sent on HTTP. */
+/** Put the person-acting secret in the fragment (ADR 0320); never sent on HTTP. */
 function withDashboardSecret(value, secret) {
   const url = dashboardURL(value);
   const params = new URLSearchParams(url.hash.replace(/^#/, ''));
