@@ -134,8 +134,8 @@ function MendEntry({ entry, now }: { entry: MendLogEntry; now: Date }) {
  */
 export function MendLogView() {
   const first = useCached<MendLogPage>("mend-log", () => getMendLog(0, PAGE), { refreshInterval: 15_000, persist: false });
-  const [older, setOlder] = useState<MendLogEntry[]>([]);
-  const [next, setNext] = useState<number | null | undefined>(undefined);
+  // Older pages belong to the workspace they were read from: another workspace starts from its newest page.
+  const [loaded, setLoaded] = useState<{ workspace: string; entries: MendLogEntry[]; next: number | null } | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const now = useNow(30_000);
@@ -153,18 +153,18 @@ export function MendLogView() {
     );
   }
   const page = first.data;
+  const older = loaded?.workspace === page.workspace ? loaded : null;
   // The newest page moves as mendings end: an older page may repeat an entry, never skip one.
   const seen = new Set<string>();
-  const entries = [...page.entries, ...older].filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)));
-  const more = next === undefined ? page.next : next;
+  const entries = [...page.entries, ...(older?.entries ?? [])].filter((e) => (seen.has(e.id) ? false : (seen.add(e.id), true)));
+  const more = older ? older.next : page.next;
 
   async function loadOlder() {
     if (more === null || more === undefined) return;
     setLoading(true);
     try {
       const got = await getMendLog(more, PAGE);
-      setOlder((list) => [...list, ...got.entries]);
-      setNext(got.next);
+      setLoaded({ workspace: got.workspace, entries: [...(older?.entries ?? []), ...got.entries], next: got.next });
       setFailed(false);
     } catch (e) {
       setFailed(true);
