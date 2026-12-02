@@ -104,7 +104,19 @@ def _status(workspace: str, *, projects: bool, refresh: bool) -> dict:
     places = folders.distributions(workspace, max_age=0.0 if refresh else folders.RUNNING_TTL)
     listed = clients.listing(refresh=refresh, workspace=workspace, places=places)
     landings, waiting = _landings(workspace) if 'land' in roles else ([], [])
-    next_states = [*(loop.reviews(workspace) if 'review' in shown and store.review_branches(workspace) else []),
+    from . import mending
+    mendings = []
+    if 'mend' in roles:
+        for s in mending.due(workspace):
+            task_id = s.get('id') or (s.get('symptom') or {}).get('task') or ''
+            mendings.append({
+                'id': task_id,  # empty for a device symptom: the strip must not link a fake Task
+                'title': s.get('title') or (s.get('symptom') or {}).get('kind') or 'mend',
+                'project': s.get('project'), 'client': s['client'], 'role': 'mend',
+                'symptom_id': (s.get('symptom') or {}).get('id'),
+            })
+    next_states = [*mendings,
+                   *(loop.reviews(workspace) if 'review' in shown and store.review_branches(workspace) else []),
                    *(loop.candidates(workspace) if 'work' in shown else []),
                    *(loop.handbacks(workspace) if 'review' in roles and store.review_handbacks(workspace) else []),
                    *(loop.refinements(workspace) if 'refine' in shown else []),

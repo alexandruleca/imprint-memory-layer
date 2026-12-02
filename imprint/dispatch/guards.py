@@ -66,16 +66,24 @@ def held() -> str | None:
     return None
 
 
+def outside_failure_row(run: dict) -> bool:
+    """Whether ``run`` neither counts toward nor ends a row of failures: it
+    has not ended, was stopped or refused, is a deploy (ADR 0274) or is a
+    mending (ADR 0311), whose diagnosis must not reset the row or change the
+    facts of the ``failures`` symptom it diagnoses."""
+    return (run['ended_at'] is None or run['outcome'] in ('stopped', 'refused')
+            or run['role'] in store.LAND_ROLES or run['role'] == 'mend')
+
+
 def failures_in_a_row() -> int:
     """Failed runs since the last success, counting only runs started after
-    the Dispatcher was last switched on; stopped and refused runs do not
-    count. A failed start counts once per Task in that row. A deploy
-    neither counts nor ends the row (ADR 0274)."""
+    the Dispatcher was last switched on (``outside_failure_row`` skips the
+    rest). A failed start counts once per Task in that row."""
     since = store.last_switched_on()
     count = 0
     failed_starts = set()
     for run in store.recent(100):
-        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused') or run['role'] in store.LAND_ROLES:
+        if outside_failure_row(run):
             continue
         if run['started_at'] < since or run['outcome'] != 'failed':
             break
@@ -209,9 +217,13 @@ def after_failure(run: dict) -> None:
 def switch_off_after_failures(run: dict) -> bool:
     """Switch every role of every workspace's Dispatcher on this device off
     after ``dispatch.failure_limit`` failures in a row (ADR 0237), and tell
-    the person once, on the last failed Task. True when it switched off."""
+    the person once, on the last failed Task. True when it switched off.
+
+    A run outside the row (``outside_failure_row``: a mending, whose device
+    symptoms have no Task, or a deploy, ADR 0274) never trips it, even when
+    the row already meets the limit (ADR 0311)."""
     limit = _setting('dispatch.failure_limit')
-    if limit <= 0 or failures_in_a_row() < limit:
+    if outside_failure_row(run) or limit <= 0 or failures_in_a_row() < limit:
         return False
     from . import status
     failures = failures_in_a_row()

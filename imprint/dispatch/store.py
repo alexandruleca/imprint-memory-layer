@@ -19,7 +19,8 @@ from ..sqlite_wal import enable_wal
 _TIMEOUT = 5  # seconds a connection waits for another's write lock
 
 # What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0291).
-ROLES = ('refine', 'work', 'review', 'land')
+# Mend diagnoses flow-health symptoms on a throwaway copy (ADR 0299 / Mend 2).
+ROLES = ('refine', 'work', 'review', 'land', 'mend')
 LAND_ROLES = ('deploy', 'land')  # Git-only operations, including the old role's records
 LANDING_ROLE = 'landing'  # a session started by Land
 LEGACY_ROLES = {'deploy', 'shepherd'}

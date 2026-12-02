@@ -21,7 +21,7 @@ PR = {'number': 7, 'url': 'https://github.com/alex/shop/pull/7', 'state': 'OPEN'
 
 class RoleTests(LoopCase):
     def test_land_is_a_fourth_role_off_by_default(self):
-        self.assertEqual(store.ROLES, ('refine', 'work', 'review', 'land'))
+        self.assertEqual(store.ROLES, ('refine', 'work', 'review', 'land', 'mend'))
         self.assertEqual(store.roles('default'), set())
         status.set_roles('default', {'land', 'review'}, legacy={'shepherd'})
         self.assertEqual(store.roles('default'), {'land', 'review'})

@@ -643,7 +643,7 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
   const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
   // Folded: the roles are toggle buttons, each named once by its label.
   const pills = strip.getByRole('group', { name: 'Roles on this device' });
-  for (const name of ['Review', 'Work', 'Refine Backlog', 'Land']) {
+  for (const name of ['Mend', 'Review', 'Work', 'Refine Backlog', 'Land']) {
     await expect(pills.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'false');
   }
   await expect(strip).toContainText('Off. Switch on a role');
@@ -655,8 +655,9 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
 
   // Open: a switch per role, with its client, and Keep to this device (ADR 0272).
   await strip.getByRole('button', { name: 'More' }).click();
-  await expect(strip.getByRole('switch')).toHaveCount(5);
-  for (const name of ['Review', 'Work', 'Refine Backlog', 'Land', 'Keep to this device']) {
+  const switches = ['Mend', 'Review', 'Work', 'Refine Backlog', 'Land', 'Keep to this device'];
+  await expect(strip.getByRole('switch')).toHaveCount(switches.length);
+  for (const name of switches) {
     await expect(strip.getByRole('switch', { name, exact: true })).toHaveAccessibleName(name);
   }
   await expect(strip.getByRole('switch', { name: 'Land', exact: true })).toBeChecked();
@@ -726,6 +727,46 @@ test('the Dispatcher strip shows a running session with Stop, and groups alike s
   await expect(groups.nth(2)).toContainText('2 Dispatched sessions failed in a row on this device.');
   await groups.nth(0).getByRole('button', { name: 'T-dddd4' }).click();
   await expect(page).toHaveURL(/\?task=T-dddd4#board$/);
+});
+
+test('the Dispatcher strip names a taskless device mending by its symptom title, with no empty Task button', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const title = "laptop's Dispatcher";
+  await mockDispatch(page, {
+    roles: ['mend'], on: true,
+    running: [{ id: 'r-mend', task: '', title, role: 'mend', client: 'cursor', started_at: now - 90,
+      ended_at: null, outcome: null, detail: null }],
+    recent: [{ id: 'r-done', task: '', title, role: 'mend', client: 'cursor', started_at: now - 600,
+      ended_at: now - 300, outcome: 'mended', detail: null }],
+    next: [],
+  });
+  const stops: string[] = [];
+  await page.route('**/api/tasks/dispatch/*/stop', route => { stops.push(route.request().url()); return route.fulfill({ json: { run: {} } }); });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  // Folded: the symptom title stands in for the missing Task id; Stop names it too.
+  await expect(strip).toContainText(`Mending ${title}`);
+  await expect(strip.getByRole('button', { name: `Stop the session on ${title}` })).toBeVisible();
+  await expect(strip.getByRole('button', { name: '', exact: true })).toHaveCount(0);
+  await strip.getByRole('button', { name: `Stop the session on ${title}` }).click();
+  await expect.poll(() => stops.length).toBe(1);
+  await expect(page.getByText(`Stopped the session on ${title}`)).toBeVisible();
+
+  await strip.getByRole('button', { name: 'More' }).click();
+  const nowPart = strip.getByRole('region', { name: 'Now', exact: true });
+  await expect(nowPart).toContainText(title);
+  await expect(nowPart.getByRole('button', { name: `Stop the session on ${title}` })).toBeVisible();
+  // No nameless Task control that would clear the Board selection via open('').
+  await expect(nowPart.getByRole('button', { name: '', exact: true })).toHaveCount(0);
+  await expect(nowPart.getByRole('button', { name: /^T-/ })).toHaveCount(0);
+
+  await strip.getByRole('button', { name: /Recent results/ }).click();
+  const recent = strip.getByRole('list', { name: 'Recent Dispatched sessions' });
+  await expect(recent).toContainText(title);
+  await expect(recent).toContainText('mended: diagnosis recorded');
+  await expect(recent.getByRole('button', { name: '', exact: true })).toHaveCount(0);
+  await expect(recent.getByRole('button', { name: /^T-/ })).toHaveCount(0);
 });
 
 test('the Dispatcher strip fits a phone folded and open', async ({ page }) => {

@@ -2,7 +2,7 @@
 title: Dispatcher roles
 ---
 
-A device's **Dispatcher** does what you switch on for a workspace, role by role, each off by default ([ADR 0291](../adr/0291-work-review-land-are-the-dispatchers-flow.md)): **Refine**, **Work**, **Review** and **Land**, so one device can review and land while another works.
+A device's **Dispatcher** does what you switch on for a workspace, role by role, each off by default ([ADR 0291](../adr/0291-work-review-land-are-the-dispatchers-flow.md)): **Refine**, **Work**, **Review**, **Land** and **Mend**, so one device can review and land while another works.
 With them on, that device starts agent sessions for Tasks itself, with nobody at the keyboard: with Review on it reviews Tasks in Review first, in a different client from the one that did the work where it can (a passing review moves the Task to Done and tells you its branch is ready to merge; a failing one sends it back to Ready with its findings; either decision still counts when another session claims or moves the Task before the run is recorded ([ADR 0304](../adr/0304-a-review-run-that-returned-or-passed-finishes-even-when-the-task-moved-on.md)),
 including when the branch cannot land alone — stacked on another Task's unlanded commits, unable to take in its base cleanly, or an interactive worker's checkpoint still unpushed — and the review prompt carries those Landability facts when Imprint already knows them; after `dispatch.review_rounds` (four by default), counted across your paired devices, or sooner when a review finds an earlier finding still unfixed, you get the Task; a session that failed because its client was not signed in, or crashed before it took the claim over, does not count toward that,
 and a client that is not signed in waits until it is ([ADR 0255](../adr/0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md))), then, with Work on, takes over Stale Tasks and works Ready ones, by the same rules as taking work unasked — and when a project has `dispatch.unlanded_limit` (5 by default; `0` never) or more Done Tasks that have not landed, starts no new Ready Task there until the count drops, while Review, Land, landing rework (a Task sent back after Done) and other projects keep running, and the strip,
@@ -10,6 +10,8 @@ and a client that is not signed in waits until it is ([ADR 0255](../adr/0255-fou
 never another Task's branch ([ADR 0268](../adr/0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md)), at that branch's tip on its remote, fetched then, not your checkout's possibly older commit (more below).
 
 See [branches, base merges and worktrees](worktrees.md) for how a session starts from its base.
+
+With Mend on, a due symptom starts a [mending](../tasks.md#mending) before other Dispatched session starts in the pass.
 
 ## Features and follow-ups
 

@@ -93,7 +93,7 @@ Store cross-project findings with `type: "pattern"`.
 - **The Board** projects Task events in [`imprint/tasks/`](imprint/tasks/__init__.py).
   See [the Board](docs/tasks.md) for claims, comments, Needs you and the Task workflow.
 
-- **The Dispatcher** runs opted-in Task sessions through [`imprint/dispatch/`](imprint/dispatch/__init__.py).
+- **The Dispatcher** runs opted-in Task sessions, including Mend diagnoses, through [`imprint/dispatch/`](imprint/dispatch/__init__.py).
   See [Dispatcher roles](docs/dispatcher/roles.md), [claims and limits](docs/dispatcher/sessions.md), and the [Dispatcher guide](docs/tasks.md#dispatched-sessions) for the other topics.
 
 - **Organize** proposes placements and drafts guidelines through [`organize.py`](imprint/organize.py).

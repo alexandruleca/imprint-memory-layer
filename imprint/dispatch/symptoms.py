@@ -92,6 +92,9 @@ def _pass_overs(workspace: str, *, now: float) -> list[dict]:
         if now - since < threshold:
             continue
         task = entry['task']
+        # A refused mending must never become a pass_over symptom (mend:… is not a Task id).
+        if isinstance(task, str) and task.startswith('mend:'):
+            continue
         try:
             state = tasks.get(task, workspace=workspace)
             title = state['title']
@@ -112,14 +115,15 @@ def _failures(*, now: float, workspace: str) -> list[dict]:
     count = guards.failures_in_a_row()
     if count < threshold:
         return []
-    recent = [r for r in store.recent(100) if r.get('outcome') == 'failed' and r.get('ended_at')]
+    runs = [run for run in store.recent(100) if not guards.outside_failure_row(run)]
+    recent = [run for run in runs if run['outcome'] == 'failed']
     since = recent[0]['ended_at'] if recent else now
-    # The streak's oldest failure among the consecutive ones.
+    # The streak's oldest failure among the consecutive ones, read as failures_in_a_row
+    # reads them: a mending of this symptom must not change its facts (ADR 0311).
     streak = []
-    for run in store.recent(100):
-        if run['ended_at'] is None or run['outcome'] in ('stopped', 'refused'):
-            continue
-        if run['started_at'] < store.last_switched_on() or run['outcome'] != 'failed':
+    switched_on = store.last_switched_on()
+    for run in runs:
+        if run['started_at'] < switched_on or run['outcome'] != 'failed':
             break
         streak.append(run)
     if streak:

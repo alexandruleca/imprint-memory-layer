@@ -454,6 +454,10 @@ HELP: dict[str, dict[str, str]] = {
         "help": "Whether the latest finished CI run on a project's base that failed is a symptom when gh is available. The answer is cached for a few minutes so a Dispatcher pass stays cheap. On by default.",
         "example": "false: when this device has no GitHub access or you do not want CI red as a symptom.",
     },
+    "dispatch.mend.daily_limit": {
+        "help": "How many mending sessions this device may start in a day when Mend is on. Mendings also count toward dispatch.concurrency and dispatch.daily_limit. 6 by default; 0 starts none.",
+        "example": "2: to keep Mend diagnoses rare on a quiet device.",
+    },
     "dispatch.setup_projects": {
         "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Imprint never deletes a clone. On by default.",
         "example": "false: to keep this device to the projects you set up yourself.",
