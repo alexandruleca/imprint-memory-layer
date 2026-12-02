@@ -179,7 +179,7 @@ class PromptNoticeTests(unittest.TestCase):
         self.assertIn('Stop and check the tax table', self.hook(event='PostToolUse').stdout)
 
     def test_a_stale_takeover_pokes_the_replaced_conversation(self):
-        """ADR 0312: an idle session hears that its Stale claim was taken over on its person's next prompt."""
+        """ADR 0317: an idle session hears that its Stale claim was taken over on its person's next prompt."""
         tasks.claim(self.task, actor=tasks_tool.actor('claude-code'), workspace='default')
         tasks_tool.refresh_prompt_notices(client='claude-code')
         self.assertFalse(tasks_tool.poked())

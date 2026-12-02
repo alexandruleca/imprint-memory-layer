@@ -403,7 +403,7 @@ class TasksToolTests(unittest.TestCase):
         self.assertNotIn('lost your claim', second)
 
     def test_a_stale_takeover_is_told_once_to_the_replaced_session(self):
-        """ADR 0312: the session whose Stale claim was taken over hears who took it, when and why."""
+        """ADR 0317: the session whose Stale claim was taken over hears who took it, when and why."""
         task = tasks.create('Quiet', project='imprint', acceptance=['x'], status='ready', workspace='default')['id']
         self.as_session('conv-1', ('task_edit', {'action': 'claim', 'task': task}))
         later = time.time() + 121 * 60

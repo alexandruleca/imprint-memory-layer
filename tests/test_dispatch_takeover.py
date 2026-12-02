@@ -1,5 +1,5 @@
 """Stale takeovers by the Dispatcher (ADR 0220, ADR 0223, Dispatcher 8), and
-the quiet holder whose work exists only on this device (ADR 0311)."""
+the quiet holder whose work exists only on this device (ADR 0316)."""
 
 import json
 import subprocess

@@ -1,5 +1,5 @@
 ---
-title: ADR 0311 — Unasked takeovers leave a quiet local holder's unpushed work to the person
+title: ADR 0316 — Unasked takeovers leave a quiet local holder's unpushed work to the person
 description: Neither the Dispatcher nor tasks(action="next") takes over a Stale Task whose holder still runs on this device while its work is on no remote-tracking branch; the Task gets one comment to the person and a Needs-you row instead.
 ---
 
@@ -8,7 +8,7 @@ description: Neither the Dispatcher nor tasks(action="next") takes over a Stale 
 - Amends:
   - [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) — its "Stale" claims: a Stale claim of a holder still running here, on work that exists only here, is not released to agents taking work unasked
   - [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) — which Stale Tasks an agent and the Dispatcher take unasked
-- Related: [ADR 0312](0312-a-session-hears-that-its-stale-claim-was-taken-over.md) (the replaced holder is told), [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (takeovers only where the work exists), [ADR 0285](0285-the-dispatcher-passes-over-occupied-task-branches.md) (occupied Task branches), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you), [ADR 0266](0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md) (Ready for pickup), [the Board](../tasks.md)
+- Related: [ADR 0317](0317-a-session-hears-that-its-stale-claim-was-taken-over.md) (the replaced holder is told), [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (takeovers only where the work exists), [ADR 0285](0285-the-dispatcher-passes-over-occupied-task-branches.md) (occupied Task branches), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you), [ADR 0266](0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md) (Ready for pickup), [the Board](../tasks.md)
 
 ## Context
 
@@ -44,7 +44,7 @@ Everything else stays as it was:
 - An agent the person asks can still claim the Task with `task_edit(action="claim")`.
 - Ready for pickup releases the Stale claim, and the Dispatcher then takes the Task as a Ready one.
 - A Stale Task whose holder's process ended or whose lease lapsed, whose work is on a remote-tracking branch, that has neither a commit nor a local branch, or that is held on another device is taken over as before; on another device `guards.takeover`'s rule applies.
-- When nobody took the Task over, the holder gets its claim back by working again: the Stale check reads the lease's activity, which its next Imprint call renews, and its own `task_edit(action="claim")` renews it at once ([ADR 0312](0312-a-session-hears-that-its-stale-claim-was-taken-over.md)).
+- When nobody took the Task over, the holder gets its claim back by working again: the Stale check reads the lease's activity, which its next Imprint call renews, and its own `task_edit(action="claim")` renews it at once ([ADR 0317](0317-a-session-hears-that-its-stale-claim-was-taken-over.md)).
 
 A project whose branch tracks no remote has all of its work only on this device, so its quiet holders still running here always go to the person.
 

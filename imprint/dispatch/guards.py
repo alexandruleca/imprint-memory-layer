@@ -896,14 +896,14 @@ def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take th
     return False, handoff
 
 
-# What the one comment and the Needs-you row of a quiet holder's Task say (ADR 0311).
+# What the one comment and the Needs-you row of a quiet holder's Task say (ADR 0316).
 QUIET_WORK = 'exists only on this device'
 
 
 def quiet_work(state: dict, workspace: str | None, *, memo: dict | None = None) -> str | None:
     """The commit of a Stale Task's work when it exists only on this device:
     the Handoff's last commit, else the tip of its branch here, on no
-    remote-tracking branch of the project's repository (ADR 0311). None when
+    remote-tracking branch of the project's repository (ADR 0316). None when
     the project has no folder here, the work is on a remote-tracking branch,
     there is neither a commit nor a local branch, or the commit is not here
     (``takeover``'s rule then applies). Local reads only, never a fetch."""
@@ -928,7 +928,7 @@ def quiet_work(state: dict, workspace: str | None, *, memo: dict | None = None) 
 
 
 def quiet_said(state: dict, workspace: str | None) -> bool:
-    """Whether the Task has its one comment for its current Stale claim (ADR 0311)."""
+    """Whether the Task has its one comment for its current Stale claim (ADR 0316)."""
     since = (state.get('previous_holder') or {}).get('since') or 0
     return any(e['kind'] == 'comment' and e['actor'] == 'system' and e['recorded_at'] >= since
                and QUIET_WORK in e['data'].get('text', '') for e in tasks.history(state['id'], workspace=workspace))
@@ -936,7 +936,7 @@ def quiet_said(state: dict, workspace: str | None) -> bool:
 
 def leave_quiet_holder(state: dict, workspace: str | None, *, memo: dict | None = None) -> bool:
     """Whether agents taking work unasked leave a Stale Task to the person
-    (ADR 0311): its holder runs on this device (the caller checks its
+    (ADR 0316): its holder runs on this device (the caller checks its
     lease) and its work exists only here. The Task then gets one comment
     to the person for this Stale claim, which Needs you shows."""
     work = quiet_work(state, workspace, memo=memo)

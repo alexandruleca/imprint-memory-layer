@@ -162,7 +162,7 @@ def _claimed(state: dict, event: dict) -> dict:
     if holder:
         state['previous_holder'] = _short(holder)
         if data.get('token_hash') != holder.get('token_hash') and event['session'] != holder['session']:
-            # Another session took a Stale claim over: its holder is told (ADR 0312).
+            # Another session took a Stale claim over: its holder is told (ADR 0317).
             state.setdefault('taken_over', []).append({
                 'claim': holder['claim'], 'session': holder['session'], 'at': event['recorded_at'],
                 'why': data.get('stale'), 'by': {'session': event['session'], 'name': event['agent'],

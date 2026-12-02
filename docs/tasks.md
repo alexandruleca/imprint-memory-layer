@@ -101,7 +101,7 @@ A claim's lease renewals travel too, so a holder on another device stays live wh
 When two offline devices give out the same id, the older Task keeps it and the other gets a new one, the same on every device; it lists its former id ([ADR 0218](adr/0218-imprint-renames-a-task-whose-id-another-device-gave-out.md)).
 
 Another agent takes over a Stale Task by claiming it, starting from its **handoff** (`tasks(action="handoff")` or `imprint tasks handoff T-…`): the last checkpoint, the branch and commit, the files touched, and the previous holder's conversation, which `read_source` opens once Imprint has learned it.
-The previous holder is told once that its claim was taken over, by whom, when and why it was Stale, and to stop working on it: on its next Imprint reply, and in Claude Code and Codex after its next tool call or on its next prompt, also when the takeover was made on a paired device ([ADR 0312](adr/0312-a-session-hears-that-its-stale-claim-was-taken-over.md)).
+The previous holder is told once that its claim was taken over, by whom, when and why it was Stale, and to stop working on it: on its next Imprint reply, and in Claude Code and Codex after its next tool call or on its next prompt, also when the takeover was made on a paired device ([ADR 0317](adr/0317-a-session-hears-that-its-stale-claim-was-taken-over.md)).
 A claim taken back with its own token, by a resumed conversation, a restarted server or a Dispatched session, tells nobody.
 
 Agents also take work without being asked.
@@ -110,7 +110,7 @@ The highest priority goes first, then the position you gave it, then the oldest.
 It says so in its reply and on the Task.
 The project is the session's own, named from the folder it runs in as the session-start lines and `imprint tasks` name it; an agent cannot point `next` at another project.
 A Feature's Tasks are taken only when you ask for that Feature: the agent works its frontier (`tasks(action="next", feature="T-…")`), which keeps their blockers and order ([ADR 0219](adr/0219-agents-take-only-standalone-tasks-unasked.md)).
-Neither `next` nor the Dispatcher takes a Stale Task over unasked while its holder's session still runs on this computer and its work, the Handoff's last commit or else its branch's tip, is on no remote-tracking branch: the work exists only here ([ADR 0311](adr/0311-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)).
+Neither `next` nor the Dispatcher takes a Stale Task over unasked while its holder's session still runs on this computer and its work, the Handoff's last commit or else its branch's tip, is on no remote-tracking branch: the work exists only here ([ADR 0316](adr/0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)).
 The Task gets one comment to you instead, and stays on Needs you until the holder works again, pushes or releases it, or you mark it Ready for pickup; an agent you ask can still claim it.
 A project whose branch tracks no remote has all its work only here, so its quiet holders always wait for you.
 `tasks.autonomy` limits this: `ready` (Ready and Stale; the default), `stale` (Stale only) or `off`.

@@ -1,16 +1,16 @@
 ---
-title: ADR 0312 — A session hears that its Stale claim was taken over
+title: ADR 0317 — A session hears that its Stale claim was taken over
 description: When another session takes over a Stale claim, the replaced session is told once through the notice registry, who took it, when and why, poked at once on this device and also when the takeover arrives by sync; a claim taken back with its own token tells nobody.
 ---
 
 - Status: Accepted
 - Date: 2026-12-02
 - Amends: [ADR 0240](0240-the-persons-comments-reach-a-working-agent-after-its-next-tool-call.md) — its notice registry: the Board's section also tells a session that its Stale claim was taken over, and a takeover pokes that session as a comment does
-- Related: [ADR 0311](0311-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md) (which Stale Tasks are taken unasked), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (claims and Stale), [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (notices), [the Board](../tasks.md)
+- Related: [ADR 0316](0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md) (which Stale Tasks are taken unasked), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (claims and Stale), [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (notices), [the Board](../tasks.md)
 
 ## Context
 
-On 2026-11-30 the Dispatcher took T-z9c79 over from mergesmith, an idle Claude Code session still running on the same device ([ADR 0311](0311-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)).
+On 2026-11-30 the Dispatcher took T-z9c79 over from mergesmith, an idle Claude Code session still running on the same device ([ADR 0316](0316-unasked-takeovers-leave-a-quiet-local-holders-unpushed-work-to-the-person.md)).
 mergesmith was never told.
 The Board's notice section (`tasks_tool._pending`) told a session only of a claim it lost to an earlier one (`lost:`), comments (`notified:`) and its Stalling claims (`stalling:`).
 A session whose Stale claim was replaced (`state._claimed` makes it `previous_holder`) found out only when `_held` refused its next checkpoint, at 22:38, three and a half hours later.

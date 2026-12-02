@@ -192,7 +192,7 @@ NOTICE_COMMENTS = 3
 NOTICE_CHARS = 300
 
 
-# Why a claim went Stale, as a takeover notice says it (ADR 0312).
+# Why a claim went Stale, as a takeover notice says it (ADR 0317).
 STALE_WHY = {'idle': 'with no progress from you for tasks.stale_minutes',
              'lease': 'its lease was not renewed for tasks.lease_minutes',
              'ended': 'its process had ended',

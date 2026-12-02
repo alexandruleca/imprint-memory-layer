@@ -298,7 +298,7 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
              and not kept_away(s, kept, here)]
     from ..dispatch.guards import leave_quiet_holder, unlanded_blockers
     memo: dict = {}  # one read asks git each question once
-    # A quiet holder still running here keeps work that exists only here (ADR 0311).
+    # A quiet holder still running here keeps work that exists only here (ADR 0316).
     quiet = {s['uid'] for s in found if view.claim(s)[1] and view.holder_alive_here(s)}
     shown = [view.public(s) for s in sorted(found, key=_order)
              if s['uid'] not in quiet or not leave_quiet_holder(view.public(s), workspace, memo=memo)]
