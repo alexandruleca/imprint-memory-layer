@@ -242,13 +242,13 @@ def prepared_head(noted: tuple[dict, str] | None, head: str) -> str | None:
 
 def merged(path: str, remote_url: str | None, history: list[dict], target: str) -> dict | None:
     """The Task's own pull request, as Imprint noted it, when it is merged
-    with its merge commit in ``target``: ``{number, url, merge}``."""
+    with its merge commit in ``target``: ``{number, url, merge, head}``."""
     noted = noted_head(history)
     if not noted or not remote_url:
         return None
     pr = prs.pull_request(remote_url, noted[1])
     oid = _merge_commit(path, pr, target) if pr and pr.get('state') == 'MERGED' else None
-    return {'number': pr.get('number'), 'url': pr.get('url'), 'merge': oid} if oid else None
+    return {'number': pr.get('number'), 'url': pr.get('url'), 'merge': oid, 'head': noted[1]} if oid else None
 
 
 def held(state: dict, history: list[dict], remote_url: str | None, stamp: float) -> bool:

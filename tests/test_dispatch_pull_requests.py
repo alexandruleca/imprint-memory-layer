@@ -215,6 +215,7 @@ class OpenTests(PullRequestCase):
         self.assertIn('title: ADR 0004 — Mine', show('docs/adr/0004-mine.md'))
         self.assertIn('| [0004](0004-mine.md) | 2026-12-01 | Accepted | Mine |', show('docs/adr/README.md'))
         self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
+        self.assertEqual(_out('--git-dir', str(self.bare), 'branch', '--list', head), '')
 
     def test_the_current_remote_default_is_protected_even_with_a_stale_local_head(self):
         _git(self.repo, 'checkout', '-q', 'dev')

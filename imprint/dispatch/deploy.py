@@ -643,6 +643,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         _say_once(task, workspace, NO_REMOTE, f'The Dispatcher on this device {NO_REMOTE} ({into}). Merge it yourself, '
                   f'or give the branch an upstream. {_merge_link(folder, None, into, branch)}')
         return None
+    spent_pr = None
     started, run_id = time.time(), uuid.uuid4().hex[:12]
     try:
         git.fetch_branch(path, remote, into)
@@ -751,6 +752,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 how = f"pull request #{pr['number']} merged as {pr['merge'][:12]}" + \
                     (f" ({pr['url']})" if pr.get('url') else '')
                 pushed = pr['merge']
+                spent_pr = pr['head']
         elif state.get('held_pr') and not (pr_work or can_open_pr):
             return None  # an unchanged PR still waits for the person
         # Where the role may not push, a pull request the person merges (ADR 0290), once its
@@ -800,6 +802,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             how, pushed = outcome[1], outcome[2]
             base_ci.pushed(remote_url, into, task, pushed)
             if pr_work:
+                spent_pr = pr_head
                 how = f"pull request #{approved['number']} ({approved.get('url') or pr_head}); {how}"
     except (git.GitError, prs.GitHubError) as error:
         detail = f'could not deploy to {remote}/{into}: {error}'
@@ -808,8 +811,10 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
         print(f'[imprint] dispatcher {detail} ({task})', file=sys.stderr, flush=True)
         _failed(task, workspace, run_id, folder, remote, into, branch, str(error))
         return run
-    if branch and branch.startswith('task/') and branch != into:
-        git.result(path, 'push', '--quiet', remote, '--delete', branch, timeout=git.NETWORK_TIMEOUT, network=True)
+    spent = (branch if branch and branch.startswith('task/') else None,
+             spent_pr if spent_pr and spent_pr.startswith(pr_landing.LAND) else None)
+    for name in dict.fromkeys(b for b in spent if b and b != into):
+        git.result(path, 'push', '--quiet', remote, '--delete', name, timeout=git.NETWORK_TIMEOUT, network=True)
     if state['status'] == 'review':  # an approved pull request the Shepherd merged (ADR 0270)
         tasks.move(task, 'done', actor=SYSTEM, workspace=workspace)
     shown = commit if commit and git.has_commit(path, commit) else work

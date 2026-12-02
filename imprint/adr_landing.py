@@ -51,8 +51,8 @@ def configure(command, error: type[Exception]) -> None:
 class Landing:
     """How a branch lands on a base: ``source`` is the commit to merge (the
     branch's own, or its records numbered on top of it), ``renumbered`` its
-    records' old and new filenames, ``commit`` the merge when Git's only
-    conflicts were the index, else ``conflicts`` what is left to resolve and
+    records' old and new filenames, ``commit`` the merge when all conflicts
+    were resolved mechanically, else ``conflicts`` what is left to resolve and
     ``index`` the index as resolved, when it could be."""
     source: str
     renumbered: dict[str, str] = field(default_factory=dict)
@@ -103,8 +103,7 @@ def _merge_tree(path: str, target: str, source: str, base: str | None = None,
             merged = merge_amendments(before, ours, theirs)
             if merged is not None:
                 edits[filename] = ('100644', _write_blob(path, merged))
-                amendments[name[:4]] = {match[0] for entry in parse(merged)['links']['Amended by']
-                                        for match in LINK.finditer(entry)}
+                amendments[name[:4]] = set(parse(merged)['links']['Amended by'])
     others = [name for name in conflicted if name != INDEX and name not in edits]
     if others:
         return tree, [name for name in conflicted if name not in edits], None

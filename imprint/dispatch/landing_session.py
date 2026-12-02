@@ -94,7 +94,8 @@ def instructions(worktree: dict) -> list[str]:
                       '- Conflicting files: ' + json.dumps(worktree['landing_conflicts'], ensure_ascii=False)])
         if worktree['landing'].get('adr_picks'):
             lines.append('- Preserve the numbered records and index when resolving conflicts. '
-                         'After the sequence, run the project’s ADR checks and rebuild its Decision log if needed.')
+                         'After the sequence, run the project’s ADR checks. If the Decision log needs rebuilding, '
+                         'amend the final pick while retaining its provenance.')
     else:
         lines.append('- Git applied the planned integration. Run the project checks in this worktree.')
     return lines
