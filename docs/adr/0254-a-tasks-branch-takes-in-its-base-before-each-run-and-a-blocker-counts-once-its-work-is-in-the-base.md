@@ -3,12 +3,14 @@ title: ADR 0254 — A Task's branch takes in its base before each run, and a Blo
 description: Before every work or review run, Imprint merges the Task's freshly fetched base into its branch and leaves any conflict for the session to resolve, and a Task blocked by another becomes takeable only once that Blocker's work is in the base.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-29
 - Amends:
   - [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — Imprint takes in the base and the session may finish that merge
   - [ADR 0211](0211-agents-take-ready-and-stale-tasks-unasked-within-their-project.md) — Done Blockers in the same project with checkpoint commits must be in the base
   - [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) — Imprint also publishes automatic integrations before launching the session
+- Amended by:
+  - [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) — its Blocker rule: a Done Blocker's work counts once `landed` is true (ancestry, recorded landing, or evidence plus no-op content), including in the project's main base when the recorded base is a Task branch
 - Related: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy merges a reviewed Task into its base)
 
 ## Context
@@ -66,3 +68,9 @@ Until then the Task waits, and the Needs-you entry says which Blocker's work has
 ## Validation
 
 The Dispatcher tests use disposable repositories and local remotes to cover base updates, merge parents and author identity, review diffs, conflict handoff, interrupted worktree recovery, cached upstream fallback, and Blocker ancestry. The same tests run in the native Linux and Windows CI matrix. The original remote and merge regression suite passed on Linux and native Windows. The follow-up handoff publication and interactive review regressions passed on Linux, including abbreviated Handoffs with conflicts, rejected pushes at a passing verdict, and prior Task history beyond the ten most recent checkpoints. Native Windows execution of those follow-up cases remains unverified because this session could not launch a Windows process from WSL. The full Linux suite stalled in the FastAPI TestClient on both the base revision and this branch.
+
+- **Published Task tip before the Handoff (T-ef2d4, folded from T-cyhks):** the prior tip is the latest Task-branch checkpoint, unless an earlier checkpoint's commit already holds it, and the fetched remote-tracking tip only when it holds that one. When a device already has the Task branch and the prior tip is not in HEAD, `worktrees.prepare` takes that tip in before integrating the Handoff—fast-forward when possible, else a merge commit—only on a clean worktree with no merge in progress. A Dispatched review or takeover starts at that tip, never at an older Dispatcher "continuing at" commit that outranked a worker's later checkpoint as the Handoff's last event, and never merges back a checkpointed commit the worker amended or reset away. Covered by `test_third_interactive_review_back_on_a_stale_local_task_branch` (A→B→A interactive reviews), `test_review_elsewhere_starts_at_worker_commit_after_dispatcher_continuing_at` and `test_review_never_merges_back_a_commit_amended_away` in `tests/test_dispatch_remote.py`. The refresh of the remote Task branch keeps its own once-a-minute mark, so it never stops the next run from fetching a Handoff commit pushed in the same minute (`test_a_review_soon_after_another_fetches_a_commit_pushed_between`; `test_dispatch_pull_requests` first showed it).
+
+- **Seen on real devices, 2026-11-29 to 2026-12-01** (T-r86rp, T-g4kmb): dev holds 83 `Merge base dev` commits, the message the Dispatcher writes when it takes a Task branch's base in before a run (`worktrees.prepare`).
+- **Seen by Alex, 2026-12-01:** a Task that waited on its Blocker started once the Blocker's work reached the base.
+

@@ -6,7 +6,10 @@ description: When a Dispatched work run ends in Review, Imprint, not the session
 - Status: Amended
 - Date: 2026-11-28
 - Amends: [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — its "Never push or merge" (Imprint, not the session, pushes the Task's branch) and its "Takeovers from another device" (a device fetches before it checks for the commit)
-- Amended by: [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) — Imprint also publishes automatic integrations before launching the session
+- Amended by:
+  - [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) — Imprint also publishes automatic integrations before launching the session
+  - [ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md) — its "When a Dispatched work run ends with its Task in Review": push when the run's outcome is review, including after the Task has left Review
+  - [ADR 0329](0329-a-dispatched-runs-commits-reach-the-remote-however-the-run-ends.md) — a run that ends without reaching Review also has its Task branch pushed when the remote lacks its last commit
 - Related: [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) (roles), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (deploy)
 
 ## Context
@@ -19,7 +22,7 @@ With roles ([ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-
 
 ## Decision
 
-**Imprint pushes the Task's branch.** When a Dispatched work run ends with its Task in Review, Imprint pushes `task/<id>-<slug>` to the remote the run's base branch tracks, without force. The session itself still never pushes. A failed push leaves a comment on the Task, which stays in Review.
+**Imprint pushes the Task's branch.** When a Dispatched work run ends with outcome `review` — the Task is still in Review, or the session moved it to Review during the run even if it has left Review since ([ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md)) — Imprint pushes `task/<id>-<slug>` to the remote the run's base branch tracks, without force. The session itself still never pushes. A failed push leaves a comment on the Task; when the Task is still in Review it stays there.
 
 **No upstream, no push.** A base branch without an upstream pushes nothing. Other devices then leave the Task's reviews and takeovers as before, and the missing-work comment says the branch was not pushed.
 

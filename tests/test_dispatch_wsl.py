@@ -8,10 +8,11 @@ import os
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import call, patch
 
 from imprint import tasks, workspace_policy
-from imprint.dispatch import clients, dispatched, folders, runners, store, worktrees, wsl
+from imprint.dispatch import clients, dispatched, folders, git, runners, store, worktrees, wsl
 
 from test_dispatch_run import DispatchCase
 
@@ -55,6 +56,24 @@ class WslCommandTests(DispatchCase):
         self.assertEqual([argv[:6] for argv in seen[:2]], [['wsl.exe', '-d', DISTRO, '--cd', worktree, '--exec']] * 2)
         self.assertEqual([argv[6] for argv in seen[:2]], ['sh', '/usr/bin/codex'])
         self.assertEqual(seen[2], ['wsl.exe', '-d', DISTRO, '--exec', 'true'])  # a call without a folder, as before
+
+    def test_local_git_reads_share_the_deadline_inside_wsl(self):
+        with patch.object(git.sys, 'platform', 'win32'), \
+                patch.object(git.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True), \
+                patch.object(git.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'', b'')) as ran, \
+                patch.object(git, 'time') as clock:
+            clock.monotonic.side_effect = [10.0, 10.5, 12.0, 13.0]
+            with git.local_reads(3):
+                git.run(FOLDER['path'], 'rev-parse', 'HEAD')
+                git.branches(FOLDER['path'])
+                with self.assertRaises(git.GitError):
+                    git.run(FOLDER['path'], 'remote')
+
+        self.assertEqual(len(ran.call_args_list), 2)
+        for call, remaining in zip(ran.call_args_list, (2.5, 1.0)):
+            self.assertEqual(call.args[0][:10], ['wsl.exe', '-d', DISTRO, '--exec', 'env',
+                             'GIT_NO_LAZY_FETCH=1', 'GIT_ALLOW_PROTOCOL=', 'git', '-C', FOLDER['repository']])
+            self.assertEqual(call.kwargs['timeout'], remaining)
 
     def test_a_worktree_goes_under_the_distributions_home(self):
         with patch.object(wsl, 'home', return_value='/home/me'):
@@ -113,8 +132,46 @@ class WslClientTests(DispatchCase):
 
     def test_a_linux_path_setting_names_the_client_in_the_distribution(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': '/opt/claude'}), \
-             patch.object(wsl, 'is_file', return_value=True):
+             patch.object(wsl, 'is_program', return_value=True):
             self.assertEqual(clients.binary(runners.CLAUDE_CODE, DISTRO), '/opt/claude')
+
+    def test_a_set_path_that_is_missing_there_says_so(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': '/opt/claude'}), \
+             patch.object(wsl, 'is_program', return_value=False):
+            self.assertIsNone(clients.binary(runners.CLAUDE_CODE, DISTRO))
+            found = clients.detect(runners.CLAUDE_CODE, DISTRO)
+        self.assertEqual(found['reason'], f'dispatch.claude_code.command names /opt/claude, which is not a program in {DISTRO}')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': r'C:\tools\claude.exe'}), \
+             patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]):
+            found = clients.detect(runners.CLAUDE_CODE, DISTRO)
+        self.assertIn('not installed: no claude on PATH or in VS Code, and dispatch.claude_code.command', found['reason'])
+        self.assertIn('is no Linux path', found['reason'])
+
+    @unittest.skipIf(sys.platform == 'win32', 'runs the check with a POSIX shell, as the distribution does')
+    def test_a_set_path_is_checked_inside_the_distribution_following_its_links(self):
+        """Cursor's installer puts a link to an absolute Linux path on PATH,
+        which the \\\\wsl.localhost share cannot follow: the check runs there."""
+        import tempfile
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(root, ignore_errors=True))
+        target = root / 'versions' / 'cursor-agent'
+        target.parent.mkdir()
+        target.write_text('#!/bin/sh\n')
+        target.chmod(0o755)
+        link = root / 'agent'
+        link.symlink_to(target)  # absolute, as Cursor's installer makes it
+        plain = root / 'notes.txt'
+        plain.write_text('')
+
+        def call(distro, argv, timeout=30, cwd=None):
+            done = subprocess.run(argv, capture_output=True, text=True, check=False)
+            return done.returncode, done.stdout, done.stderr
+        with patch.object(wsl, 'call', side_effect=call):
+            self.assertTrue(wsl.is_program(DISTRO, str(link)))
+            self.assertFalse(wsl.is_program(DISTRO, str(plain)))  # not executable
+            self.assertFalse(wsl.is_program(DISTRO, str(root / 'gone')))
+            with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(link)}):
+                self.assertEqual(clients.binary(runners.CURSOR, DISTRO), str(link))
 
     def test_imprint_is_connected_when_the_distributions_profile_starts_it(self):
         with patch.object(wsl, 'home', return_value='/home/me'), \
@@ -188,6 +245,14 @@ class WslClientTests(DispatchCase):
             self.assertEqual(folders.distributions(), [])
 
 
+def _removes_only(distro, argv, timeout=None, cwd=None):
+    """``wsl.call`` that answers a run temp folder's removal (ADR 0324) and, as
+    without ``wsl.exe``, fails anything else."""
+    if argv[:2] == ['sh', '-c'] and 'rm -rf' in argv[2]:
+        return 0, '', ''
+    raise RuntimeError('wsl.exe is not here')
+
+
 class WslStartTests(DispatchCase):
     def test_a_task_in_a_distribution_starts_its_client_there_and_stops_it_there(self):
         worktree = {'path': '/home/me/.imprint/worktrees/shop/T-1', 'cwd': '/home/me/.imprint/worktrees/shop/T-1',
@@ -204,20 +269,26 @@ class WslStartTests(DispatchCase):
                               **{**options, 'cwd': None})
 
         with patch.object(folders, 'resolve', return_value=FOLDER), \
+             patch.object(worktrees.git, 'run', return_value='') as git_run, \
              patch.object(worktrees, 'prepare', return_value=worktree), \
              patch.object(clients, 'allowed', return_value=['claude-code']), \
              patch.object(clients, 'detected', return_value=[{'client': 'claude-code', 'available': True}]), \
              patch.object(clients, 'binary', return_value='/home/me/bin/claude'), \
              patch.object(wsl, 'linux_path', return_value='/mnt/c/data/dispatch/r.last'), \
+             patch.object(wsl, 'home', return_value='/home/me'), \
              patch.object(dispatched.subprocess, 'Popen', side_effect=popen), \
              patch.object(wsl, 'kill', return_value=True) as killed, \
              patch.object(wsl, 'group_alive', side_effect=[True, False, False]), \
+             patch.object(wsl, 'call', side_effect=_removes_only) as called, \
              patch.object(wsl, 'run', return_value='') as ran:
             run, proc = dispatched.start(self.task)
             session = dispatched.Session(run, proc)
             session.stop('was stopped by the person')
             ended = session.step()
 
+        # One worktree listing at start; the run's end may also ask for the base's remote (ADR 0329).
+        self.assertEqual([c for c in git_run.call_args_list if c.args[1:2] == ('worktree',)],
+                         [call(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')])
         self.assertEqual(started['argv'][:7], ['wsl.exe', '-d', DISTRO, '--cd', worktree['cwd'], '--exec', 'setsid'])
         self.assertIn('/home/me/bin/claude', started['argv'])
         self.assertIn('--session-id', started['argv'])
@@ -229,6 +300,17 @@ class WslStartTests(DispatchCase):
         self.assertIn(['rm', '-f', f"/tmp/imprint-dispatch-{run['id']}.pid"], [c.args[1] for c in ran.call_args_list])
         first = next(e for e in tasks.history(self.task) if e['kind'] == 'checkpoint')
         self.assertIn(f'on this device in {DISTRO}', first['data']['text'])
+        # Its temp folder is made in the distribution's home, set there only, and removed there (ADR 0324).
+        temp = f"/home/me/.imprint/tmp/{run['id']}"
+        self.assertIn(['mkdir', '-p', '-m', '700', '--', temp], [c.args[1] for c in ran.call_args_list])
+        binary = started['argv'].index('/home/me/bin/claude')
+        self.assertEqual(started['argv'][binary - 4:binary],
+                         ['env', f'TMPDIR={temp}', f'TMP={temp}', f'TEMP={temp}'])
+        self.assertEqual(started['argv'][started['argv'].index('--add-dir') + 1], temp)
+        self.assertNotEqual(started['env'].get('TMP'), temp)  # wsl.exe itself keeps this system's
+        self.assertNotIn('TMPDIR', started['env'].get('WSLENV', ''))
+        removed = [c.args[1] for c in called.call_args_list if c.args[1][:2] == ['sh', '-c'] and 'rm -rf' in c.args[1][2]]
+        self.assertEqual([argv[-1] for argv in removed], [temp])
 
     def test_cursor_cli_in_a_distribution_reads_its_own_settings_through_the_windows_folder(self):
         """Cursor CLI's run settings are written beside the run's log on this
@@ -252,6 +334,7 @@ class WslStartTests(DispatchCase):
                               **{**options, 'cwd': None})
 
         with patch.object(folders, 'resolve', return_value=FOLDER), \
+             patch.object(worktrees.git, 'run', return_value='') as git_run, \
              patch.object(worktrees, 'prepare', return_value=worktree), \
              patch.object(clients, 'detected', return_value=[{'client': 'cursor', 'available': True}]), \
              patch.object(clients, 'binary', return_value='/home/me/.local/bin/agent'), \
@@ -262,14 +345,19 @@ class WslStartTests(DispatchCase):
              patch.object(dispatched.subprocess, 'Popen', side_effect=popen), \
              patch.object(wsl, 'kill', return_value=True), \
              patch.object(wsl, 'group_alive', side_effect=[True, False, False]), \
+             patch.object(wsl, 'call', side_effect=_removes_only), \
              patch.object(wsl, 'run', return_value=''):
             run, proc = dispatched.start(self.task, client='cursor')
             session = dispatched.Session(run, proc)
             session.stop('was stopped by the person')
             session.step()
 
-        self.assertEqual(started['argv'][-7:], ['/home/me/.local/bin/agent', '-p', '--output-format', 'stream-json',
-                                                '--sandbox', 'enabled', '--trust'])
+        # One worktree listing at start; the run's end may also ask for the base's remote (ADR 0329).
+        self.assertEqual([c for c in git_run.call_args_list if c.args[1:2] == ('worktree',)],
+                         [call(FOLDER['path'], 'worktree', 'list', '--porcelain', '-z')])
+        temp = f"/home/me/.imprint/tmp/{run['id']}"
+        self.assertEqual(started['argv'][-9:], ['/home/me/.local/bin/agent', '-p', '--output-format', 'stream-json',
+                                                '--sandbox', 'enabled', '--trust', '--add-dir', temp])
         self.assertEqual(started['env']['CURSOR_CONFIG_DIR'], '/mnt/c/data/dispatch/r.client')
         self.assertIn('CURSOR_CONFIG_DIR', started['env']['WSLENV'].split(':'))
         self.assertEqual(started['config']['approvalMode'], 'allowlist')

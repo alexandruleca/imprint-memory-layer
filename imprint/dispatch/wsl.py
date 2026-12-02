@@ -25,6 +25,8 @@ from ..wsl_paths import linux_to_windows
 TIMEOUT = 30
 # The variables Dispatched sessions get, carried into the distribution and back to Windows.
 CARRIED = ('IMPRINT_WORKSPACE', 'IMPRINT_DISPATCH_RUN')
+# The variable that marks a run's processes, whatever group they end up in; hosted sessions have their own (ADR 0278).
+MARKER = 'IMPRINT_DISPATCH_RUN'
 
 
 def _options() -> dict:
@@ -115,11 +117,15 @@ def linux_path(distro: str, windows_path: str) -> str:
     return run(distro, ['wslpath', '-u', windows_path]).strip()
 
 
-def is_file(distro: str, path: str) -> bool:
+def is_program(distro: str, path: str) -> bool:
+    """Whether ``path`` is an executable file in ``distro``, asked there:
+    the \\\\wsl.localhost share cannot follow a symbolic link to an absolute
+    Linux path, such as the one Cursor's installer puts on PATH."""
     try:
-        return os.path.isfile(native(path, distro))
-    except (OSError, ValueError):
+        code, _, _ = call(distro, ['sh', '-c', 'test -f "$1" && test -x "$1"', 'sh', path])
+    except RuntimeError:
         return False
+    return code == 0
 
 
 def read(distro: str, path: str) -> str | None:
@@ -134,13 +140,16 @@ def pid_file(run_id: str) -> str:
     return f'/tmp/imprint-dispatch-{run_id}.pid'
 
 
-def launch(distro: str, cwd: str, argv: list[str], run_id: str) -> list[str]:
+def launch(distro: str, cwd: str, argv: list[str], run_id: str, variables: dict[str, str] | None = None) -> list[str]:
     """The ``wsl.exe`` command line that starts ``argv`` in ``cwd`` inside
     ``distro`` as the leader of its own process group, whose id it writes
     to ``pid_file(run_id)``; ``setsid --wait`` keeps ``wsl.exe`` running
-    until the client ends and passes its exit code back."""
+    until the client ends and passes its exit code back. ``variables`` are
+    set inside the distribution only (the run's temp folder, ADR 0324):
+    on ``wsl.exe``'s own environment a Linux ``TMP`` would be wrong."""
+    settings = ['env', *(f'{name}={value}' for name, value in variables.items())] if variables else []
     return ['wsl.exe', '-d', distro, '--cd', cwd, '--exec', 'setsid', '--wait', 'sh', '-c',
-            'echo $$ > "$0"; exec "$@"', pid_file(run_id), *argv]
+            'echo $$ > "$0"; exec "$@"', pid_file(run_id), *settings, *argv]
 
 
 def launch_env(env: dict, carry: tuple[str, ...] = ()) -> dict:
@@ -158,22 +167,23 @@ def _group(run_id: str) -> str:
     return f'pgid=$(cat {shlex.quote(pid_file(run_id))} 2>/dev/null) && [ -n "$pgid" ] || exit 1; '
 
 
-def _marked(run_id: str) -> str:
+def _marked(run_id: str, variable: str = MARKER) -> str:
     """Shell that sets ``$marked``: the processes, this shell aside, whose
-    environment carries the run's ``IMPRINT_DISPATCH_RUN``. A client may run
-    commands in sessions of their own, which outlive its group: Cursor CLI's
-    sandboxed shell, re-parented once the client ends (ADR 0247)."""
-    marker = shlex.quote(f'IMPRINT_DISPATCH_RUN={run_id}')
+    environment carries the run's ``IMPRINT_DISPATCH_RUN`` (``variable``). A
+    client may run commands in sessions of their own, which outlive its
+    group: Cursor CLI's sandboxed shell, re-parented once the client ends (ADR 0247)."""
+    marker = shlex.quote(f'{variable}={run_id}')
     return (f'marked=$(grep -lzxF {marker} /proc/[0-9]*/environ 2>/dev/null | '
             "sed -n 's#^/proc/\\([0-9]*\\)/environ$#\\1#p' | grep -vx \"$$\"); ")
 
 
-def kill(distro: str, run_id: str, *, force: bool) -> bool:
+def kill(distro: str, run_id: str, *, force: bool, variable: str = MARKER) -> bool:
     """Signal the session's process group inside ``distro``, and every
-    process there that carries its run's marker; False when none is left.
-    procps' kill takes ``--`` before a group; dash's builtin, Ubuntu's sh, does not."""
+    process there that carries its run's marker (``variable``); False when
+    none is left. procps' kill takes ``--`` before a group; dash's builtin,
+    Ubuntu's sh, does not."""
     signal = 'KILL' if force else 'TERM'
-    script = (_marked(run_id) + f'pgid=$(cat {shlex.quote(pid_file(run_id))} 2>/dev/null); found=; '
+    script = (_marked(run_id, variable) + f'pgid=$(cat {shlex.quote(pid_file(run_id))} 2>/dev/null); found=; '
               f'if [ -n "$pgid" ] && {{ if [ -x /bin/kill ]; then /bin/kill -s {signal} -- "-$pgid"; '
               f'else kill -{signal} "-$pgid"; fi; }} 2>/dev/null; then found=1; fi; '
               f'if [ -n "$marked" ]; then kill -{signal} $marked 2>/dev/null; found=1; fi; [ -n "$found" ]')
@@ -184,10 +194,10 @@ def kill(distro: str, run_id: str, *, force: bool) -> bool:
         return False
 
 
-def group_alive(distro: str, run_id: str) -> bool:
+def group_alive(distro: str, run_id: str, variable: str = MARKER) -> bool:
     """Whether any process of the session's group, or any carrying its run's
-    marker, still runs inside ``distro``."""
-    script = (_marked(run_id) + '[ -n "$marked" ] && exit 0; ' + _group(run_id) + 'ps -o pid= -g "$pgid" >/dev/null')
+    marker (``variable``), still runs inside ``distro``."""
+    script = (_marked(run_id, variable) + '[ -n "$marked" ] && exit 0; ' + _group(run_id) + 'ps -o pid= -g "$pgid" >/dev/null')
     try:
         run(distro, ['sh', '-c', script], timeout=10)
         return True

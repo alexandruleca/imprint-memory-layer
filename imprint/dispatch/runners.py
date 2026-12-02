@@ -76,8 +76,9 @@ class Runner:
     def argv(self, binary: str, context: dict) -> list[str]:
         """The command line; ``context`` holds ``session_id``, ``cwd``,
         ``git_dir`` (the repository's git folder, which commits write to),
-        ``last_message`` (a file for the client's final message) and
-        ``client_dir`` (a folder of this run's own, as the client sees it)."""
+        ``last_message`` (a file for the client's final message),
+        ``client_dir`` (a folder of this run's own, as the client sees it) and
+        ``tmp_dir`` (the run's temp folder, its ``TMPDIR``, ADR 0324)."""
         raise NotImplementedError
 
     def prepare(self, folder: Path, context: dict, where: str | None = None) -> dict[str, str]:
@@ -86,6 +87,12 @@ class Runner:
         variables the client gets beside the Dispatcher's. ``where`` is the
         WSL distribution the client runs in, or None. Nothing by default."""
         return {}
+
+    def unsupported(self, where: str | None = None) -> str | None:
+        """Why this client never runs Dispatched sessions on this system, or
+        in the WSL distribution ``where``, whether or not it is installed
+        there; None when it may. Checked before the client is looked for."""
+        return None
 
     def problem(self, binary: str, call, where: str | None = None) -> str | None:
         """Why this client cannot run Dispatched sessions where it was found,
@@ -143,7 +150,10 @@ class ClaudeCode(Runner):
     def argv(self, binary: str, context: dict) -> list[str]:
         # The prompt goes in on stdin. "auto" has a classifier check each
         # action; stream-json with --verbose keeps every event in the log.
-        return [binary, '-p', '--permission-mode', 'auto', '--session-id', context['session_id'],
+        # The run's temp folder is one of its working folders, as its worktree
+        # is: files it writes there need no extra check (ADR 0324).
+        extra = ['--add-dir', context['tmp_dir']] if context.get('tmp_dir') else []
+        return [binary, '-p', '--permission-mode', 'auto', '--session-id', context['session_id'], *extra,
                 '--output-format', 'stream-json', '--verbose']
 
 
@@ -248,7 +258,10 @@ class Codex(Runner):
         # (Codex refuses --sandbox beside it). The sandbox writes in the
         # worktree only, plus the repository's git folder its commits go to;
         # where ``offers`` found it safe, its commands may use loopback (ADR 0260).
-        writable = f"sandbox_workspace_write.writable_roots=[{toml_string(context['git_dir'])}]"
+        # Its sandbox writes in $TMPDIR, the run's own temp folder, unless the
+        # person's settings exclude it: named here too (ADR 0324).
+        roots = [context['git_dir'], *([context['tmp_dir']] if context.get('tmp_dir') else [])]
+        writable = f"sandbox_workspace_write.writable_roots=[{', '.join(toml_string(root) for root in roots)}]"
         loopback = list(CODEX_LOOPBACK) if context.get('loopback') else []
         return [binary, 'exec', '--approve-for-me', '-C', context['cwd'], '-c', writable, *loopback, '--json',
                 '--output-last-message', context['last_message']]
@@ -337,7 +350,10 @@ class Cursor(Runner):
         # confines its shell to the worktree, whatever the person's own
         # setting; the run's own settings (``prepare``) keep the allow-list,
         # allow Imprint's tools and attribute nothing to the agent (ADR 0247).
-        return [binary, '-p', '--output-format', 'stream-json', '--sandbox', 'enabled', '--trust']
+        # The run's temp folder is a workspace root of its own, which its
+        # sandbox lets the shell write, as it does the worktree (ADR 0324).
+        extra = ['--add-dir', context['tmp_dir']] if context.get('tmp_dir') else []
+        return [binary, '-p', '--output-format', 'stream-json', '--sandbox', 'enabled', '--trust', *extra]
 
     def prepare(self, folder: Path, context: dict, where: str | None = None) -> dict[str, str]:
         # The person's cli-config.json is never written: the run reads its own
@@ -348,12 +364,18 @@ class Cursor(Runner):
                                                 encoding='utf-8')
         return {'CURSOR_CONFIG_DIR': context['client_dir']}
 
-    def problem(self, binary: str, call, where: str | None = None) -> str | None:
+    def unsupported(self, where: str | None = None) -> str | None:
         # Its sandbox runs on Linux (Landlock) and macOS (Seatbelt); native
         # Windows has none, and a WSL distribution is Linux (ADRs 0247, 0269).
-        mac = not where and not _linux() and sys.platform == 'darwin'
-        if not where and not _linux() and not mac:
+        if not where and not _linux() and sys.platform != 'darwin':
             return 'its sandbox does not run on native Windows: for projects inside WSL the Dispatcher starts it there'
+        return None
+
+    def problem(self, binary: str, call, where: str | None = None) -> str | None:
+        mac = not where and not _linux() and sys.platform == 'darwin'
+        unsupported = self.unsupported(where)
+        if unsupported:
+            return unsupported
         try:
             code, output = call(['sh', '-c', CURSOR_PROBE, binary, CURSOR_POLICY, 'macos' if mac else 'linux'])
         except (OSError, RuntimeError, ValueError) as error:
@@ -387,9 +409,10 @@ CODEX = Codex('codex', 'Codex', 'codex', 'dispatch.codex.command', help_args=('e
 CURSOR = Cursor('cursor', 'Cursor CLI', 'cursor-agent', 'dispatch.cursor.command', also=('agent',),
                 auth=('status',), login='cursor-agent login',
                 signed_out_marks=('Not logged in', 'Authentication required', 'not authenticated'),
-                required=('--print', '--output-format', 'stream-json', '--sandbox', '--trust'),
-                note=('Your shell runs in Cursor\'s sandbox: it writes in your worktree, the repository\'s git folder '
-                      'and /tmp, and nowhere else. Commit with the person\'s git identity alone: add no '
+                required=('--print', '--output-format', 'stream-json', '--sandbox', '--trust', '--add-dir'),
+                note=('Your shell runs in Cursor\'s sandbox: it writes in your worktree, the repository\'s git folder, '
+                      '$TMPDIR and /tmp, and nowhere else; build throwaway copies under $TMPDIR. '
+                      'Commit with the person\'s git identity alone: add no '
                       'Co-authored-by trailer and no other mention of Cursor to commits.'))
 # In the default order: the first allowed one is the default client (ADR 0222).
 RUNNERS = {runner.client: runner for runner in (CLAUDE_CODE, CODEX, CURSOR)}
@@ -402,13 +425,24 @@ def get(client: str) -> Runner:
         raise LookupError(f'No Dispatcher runner for {client}: available are {", ".join(sorted(RUNNERS))}') from None
 
 
-def find(runner: Runner) -> str | None:
-    """The client's binary on this system: the runner's setting when set,
-    else PATH, else the binary a VS Code extension bundles."""
+def configured(runner: Runner, where: str | None = None) -> str:
+    """The binary the runner's setting names for this system, or for the WSL
+    distribution ``where``; empty when it names none for that place. In a
+    distribution only a Linux path counts; on Windows a Linux path names the
+    binary in WSL, not here."""
     from ..config_schema import resolve
-    configured = str(resolve(runner.setting)[0] or '').strip()
-    if configured:
-        return configured if os.path.isfile(configured) else shutil.which(configured)
+    value = str(resolve(runner.setting)[0] or '').strip()
+    if where:
+        return value if value.startswith('/') else ''
+    return '' if sys.platform == 'win32' and value.startswith('/') else value
+
+
+def find(runner: Runner) -> str | None:
+    """The client's binary on this system: the runner's setting when it names
+    one for this system, else PATH, else the binary a VS Code extension bundles."""
+    named = configured(runner)
+    if named:
+        return named if os.path.isfile(named) else shutil.which(named)
     found = next((path for name in runner.names if (path := shutil.which(name))), None)
     if found:
         return found

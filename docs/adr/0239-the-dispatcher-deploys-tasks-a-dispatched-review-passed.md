@@ -8,7 +8,17 @@ description: On a device with the Deploy role, Imprint's own git code merges the
 - Amends:
   - [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) — its "Never push or merge" and its rejected "reviewer merging a passing branch": on a device with the Deploy role, Imprint merges and pushes a Task a Dispatched review passed
   - [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) — its "Pass": the branch a passing review names is deployed by a device with the Deploy role, else merged by the person
-- Amended by: [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — its "When it cannot": a Task deploy may not merge is a Needs-you entry with links, not only a comment
+- Amended by:
+  - [ADR 0295](0295-the-persons-done-means-land-it.md) — its "What it deploys": a Done Task the person moved to Done waits for Land like a Dispatched review's pass
+  - [ADR 0292](0292-land-prepares-stacked-and-conflicting-work-in-a-dispatched-session.md) — Dispatched landing sessions
+  - [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md) — Land owns landing
+  - [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — its "When it cannot": a Task deploy may not merge is a Needs-you entry with links, not only a comment
+  - [ADR 0274](0274-a-failed-deploy-waits-and-tells-the-person-once-and-never-switches-the-dispatcher-off.md) — its "When it cannot": a failed deploy counts toward no limit, tells the person once and waits until the Task's branch or base moves or the person acts; a base that is a Task's branch or gone from the remote waits for the person
+  - [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) — lasting refusals and settled pull requests are not re-checked every pass
+  - [ADR 0282](0282-deploy-waits-for-a-tasks-blockers-to-land.md) — what it deploys: a Task a Dispatched review passed waits until its Blockers have landed in the base it merges into
+  - [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) — its "already in the base": ancestry alone is replaced by one `landed` check that also recognises squash, cherry-pick and pull-request merges
+  - [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) — its "When it cannot": a base that is the remote's default branch gets one GitHub pull request per reviewed Task for the person to merge, not only a comment
+  - [ADR 0308](0308-land-waits-for-the-remote-bases-ci.md) — Land waits on the current base CI
 - Related: [ADR 0234](0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md) (end-of-run tags), [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) (the Deploy role), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches on the remote)
 
 ## Context

@@ -134,7 +134,8 @@ jobs:
     needs: branch-policy
     strategy:
       matrix:
-        arch: [amd64, arm64]
+        # Linux arm64 is built and attached after the release, nightly (ADR 0334).
+        arch: [amd64]
     runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v4
@@ -234,10 +235,6 @@ jobs:
           path: build/electron/linux-amd64/
       - uses: actions/download-artifact@v4
         with:
-          name: electron-linux-arm64
-          path: build/electron/linux-arm64/
-      - uses: actions/download-artifact@v4
-        with:
           name: electron-macos
           path: build/electron/
       - uses: actions/download-artifact@v4
@@ -258,15 +255,16 @@ jobs:
       - name: Fix Electron permissions
         run: chmod +x build/electron/linux-*/imprint-ui
 
+      # Every platform but Linux arm64, which arm64-nightly.yml attaches later (ADR 0334).
       - name: Build all platforms
         env:
           VERSION: ${{ inputs.version }}
-        run: make all
+        run: make all PLATFORMS="linux/amd64 darwin/arm64 windows/amd64"
 
       - name: Package per-platform archives
         env:
           VERSION: ${{ inputs.version }}
-        run: REQUIRE_ELECTRON=1 REQUIRE_VOICE_ENGINE=1 make package
+        run: REQUIRE_ELECTRON=1 REQUIRE_VOICE_ENGINE=1 make package PLATFORMS="linux/amd64 darwin/arm64 windows/amd64"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -494,14 +492,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Linux arm64 is smoked by arm64-nightly.yml before it is attached (ADR 0334).
         include:
           - arch: amd64
             runner: [self-hosted, linux, x64]
-          - arch: arm64
-            runner: [imprint-arm64]
     runs-on: ${{ matrix.runner }}
-    # arm64 runs under qemu-user emulation, several times slower (ADR 0112).
-    timeout-minutes: ${{ matrix.arch == 'arm64' && 90 || 60 }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -549,7 +545,7 @@ jobs:
         working-directory: dist
         run: |
           set -euo pipefail
-          for asset in imprint-linux-amd64.tar.gz imprint-linux-arm64.tar.gz \
+          for asset in imprint-linux-amd64.tar.gz \
             imprint-darwin-arm64.tar.gz \
             imprint-windows-amd64.zip imprint-windows-amd64-setup.exe \
             imprint-darwin-arm64.pkg \

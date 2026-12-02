@@ -32,10 +32,12 @@ export function settingTitle(key: string) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+export type StopgapInput = { until_tasks?: string; until_date?: string; until_commits?: string };
+
 type Props = {
   setting: ConfigSetting;
   /** Persist a value; resolves false when the server refused it. */
-  onSave: (key: string, value: string) => Promise<boolean>;
+  onSave: (key: string, value: string, stopgap?: StopgapInput) => Promise<boolean>;
   onReset: (setting: ConfigSetting) => Promise<boolean>;
 };
 
@@ -47,6 +49,10 @@ export function SettingRow({ setting: s, onSave, onReset }: Props) {
   const current = choices.find((c) => String(c.value) === String(s.value));
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [markTemporary, setMarkTemporary] = useState(false);
+  const [untilTasks, setUntilTasks] = useState("");
+  const [untilDate, setUntilDate] = useState("");
+  const [stopgapError, setStopgapError] = useState(false);
 
   useEffect(() => {
     if (!saved) return;
@@ -64,7 +70,23 @@ export function SettingRow({ setting: s, onSave, onReset }: Props) {
       setBusy(false);
     }
   }
-  const save = (value: string) => persist(() => onSave(s.key, value));
+  async function save(value: string) {
+    if (!markTemporary || s.secret) return persist(() => onSave(s.key, value));
+    const tasks = untilTasks.trim();
+    const day = untilDate.trim();
+    if (!tasks && !day) {
+      setStopgapError(true);
+      return false;
+    }
+    const ok = await persist(() => onSave(s.key, value, tasks ? { until_tasks: tasks } : { until_date: day }));
+    if (ok) {  // the mark is for the next save only: the one after is permanent again
+      setMarkTemporary(false);
+      setUntilTasks("");
+      setUntilDate("");
+      setStopgapError(false);
+    }
+    return ok;
+  }
   const reset = () => persist(() => onReset(s));
 
   let control: React.ReactNode;
@@ -88,6 +110,11 @@ export function SettingRow({ setting: s, onSave, onReset }: Props) {
         <div className="flex flex-wrap items-center gap-2">
           <Label htmlFor={id} className="text-sm font-medium">{title}</Label>
           {s.source === "config" && <Badge variant="secondary" className="text-[10px]">Changed</Badge>}
+          {s.stopgap && (
+            <Hint label={`Restore to ${String(s.stopgap.previous)} ${s.stopgap.condition}`}>
+              <Badge variant="outline" className="text-[10px]">Stopgap {s.stopgap.condition}</Badge>
+            </Hint>
+          )}
           {fromEnv && (
             <Hint label={`Set by ${s.env}; environment variables override config.json`}>
               <Badge variant="outline" className="font-mono text-[10px]">{s.env}</Badge>
@@ -125,6 +152,44 @@ export function SettingRow({ setting: s, onSave, onReset }: Props) {
             <AlertTriangle className="mt-px size-3.5 shrink-0" />
             {current.unavailable}
           </p>
+        )}
+        {!fromEnv && !s.secret && (
+          <div className="space-y-1.5 @2xl:pr-10">
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                type="checkbox"
+                className="size-3.5"
+                checked={markTemporary}
+                onChange={(e) => { setMarkTemporary(e.target.checked); setStopgapError(false); }}
+              />
+              Mark the next save as a temporary stopgap
+            </label>
+            {markTemporary && (
+              <div className="grid gap-1.5">
+                <Input
+                  aria-label="Restore when Tasks ship"
+                  aria-invalid={stopgapError}
+                  aria-describedby={stopgapError ? `${id}-stopgap-error` : undefined}
+                  placeholder="Until Tasks (T-99bj7,T-28cja)"
+                  value={untilTasks}
+                  onChange={(e) => { setUntilTasks(e.target.value); setStopgapError(false); if (e.target.value) setUntilDate(""); }}
+                />
+                <Input
+                  aria-label="Restore on date"
+                  aria-invalid={stopgapError}
+                  aria-describedby={stopgapError ? `${id}-stopgap-error` : undefined}
+                  type="date"
+                  value={untilDate}
+                  onChange={(e) => { setUntilDate(e.target.value); setStopgapError(false); if (e.target.value) setUntilTasks(""); }}
+                />
+                {stopgapError && (
+                  <p id={`${id}-stopgap-error`} role="alert" className="text-xs text-warning">
+                    Enter Tasks or a date to save a temporary stopgap.
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>

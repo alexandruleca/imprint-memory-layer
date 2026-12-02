@@ -514,13 +514,14 @@ async def _accept(ws, room_id: str, pin: str) -> tuple[_Channel, dict]:
     return channel, _peer_info(hello)
 
 
-async def _join(ws, room_id: str, pin: str, identity: dict) -> _Channel:
+async def _join(ws, room_id: str, pin: str, identity: dict, wait: float | None = 30) -> _Channel:
     """Consumer side: run the key exchange and send this device's sealed
-    HELLO. Raises HandshakeError."""
+    HELLO. Raises HandshakeError. ``wait``: how long the other machine may
+    take to answer (None: until it joins the room; a live link waits there)."""
     exchange = KeyExchange("consumer", pin, room_id)
     await ws.send(json.dumps({"method": "PAKE", "version": PROTOCOL, "msg": exchange.message}))
     try:
-        frame = await asyncio.wait_for(ws.recv(), 30)
+        frame = await asyncio.wait_for(ws.recv(), wait)
     except asyncio.TimeoutError:
         raise NoAnswer("The other machine did not answer the key exchange") from None
     reply = _plain(frame)

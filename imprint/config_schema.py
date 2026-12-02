@@ -98,7 +98,28 @@ DISPATCH_LIMITS = {
     'dispatch.session_minutes': (5, 1440),
     'dispatch.failure_limit': (0, 100),
     'dispatch.review_rounds': (1, 20),
+    'dispatch.decision_wait_hours': (0, 720),
+    'dispatch.unlanded_limit': (0, 100),
+    'dispatch.min_free_percent': (0, 50),
+    # Mend symptom thresholds (ADR 0299); 0 turns that check off.
+    'dispatch.ci_wait_minutes': (1, 1440),
+    'dispatch.mend.pass_over_minutes': (0, 24 * 60),
+    'dispatch.mend.failures_in_a_row': (0, 100),
+    'dispatch.mend.not_landed_hours': (0, 720),
+    'dispatch.mend.deploy_conflicts': (0, 20),
+    'dispatch.mend.deploy_conflict_hours': (0, 720),
+    'dispatch.mend.daily_limit': (0, 100),
+    'dispatch.mend.base_flake_hours': (0, 720),
+    # Percent of an hour's GitHub budget below which optional polling waits (ADR 0326).
+    'dispatch.github.floor': (0, 90),
 }
+
+
+def _bounded_float(raw: Any, low: float, high: float) -> float:
+    value = float(raw)
+    if value < low or value > high:
+        raise ValueError(f'must be between {low} and {high}')
+    return value
 
 
 def dispatch_concurrency(raw: Any) -> int:
@@ -107,6 +128,10 @@ def dispatch_concurrency(raw: Any) -> int:
 
 def dispatch_daily_limit(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.daily_limit'])
+
+
+def dispatch_min_free_percent(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.min_free_percent'])
 
 
 def dispatch_session_minutes(raw: Any) -> int:
@@ -119,6 +144,51 @@ def dispatch_failure_limit(raw: Any) -> int:
 
 def dispatch_review_rounds(raw: Any) -> int:
     return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.review_rounds'])
+
+
+def dispatch_decision_wait_hours(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.decision_wait_hours'])
+
+
+def dispatch_unlanded_limit(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.unlanded_limit'])
+
+
+def dispatch_ci_wait_minutes(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.ci_wait_minutes'])
+
+
+def dispatch_mend_pass_over_minutes(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.pass_over_minutes'])
+
+
+def dispatch_mend_failures_in_a_row(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.failures_in_a_row'])
+
+
+def dispatch_mend_not_landed_hours(raw: Any) -> float:
+    value = float(raw)
+    low, high = DISPATCH_LIMITS['dispatch.mend.not_landed_hours']
+    if value < low or value > high:
+        raise ValueError(f'must be between {low} and {high}')
+    return value
+
+
+def dispatch_mend_deploy_conflicts(raw: Any) -> int:
+    return _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.deploy_conflicts'])
+
+
+def dispatch_mend_deploy_conflict_hours(raw: Any) -> float:
+    value = float(raw)
+    low, high = DISPATCH_LIMITS['dispatch.mend.deploy_conflict_hours']
+    if value < low or value > high:
+        raise ValueError(f'must be between {low} and {high}')
+    return value
+
+
+def hosted_max(raw: Any) -> int:
+    """Hosted agent sessions at once on this device (ADR 0278): 0 starts none."""
+    return _bounded_integer(raw, 0, 16)
 
 
 def research_tokens(raw):
@@ -450,10 +520,18 @@ SETTINGS: list[Setting] = [
             "Dispatched sessions the Dispatcher starts a day on this device (0 to 500)"),
     Setting("dispatch.failure_limit",       "IMPRINT_DISPATCH_FAILURE_LIMIT",       3,  dispatch_failure_limit,
             "Failed Dispatched sessions in a row after which the Dispatcher switches itself off; 0 never (up to 100)"),
+    Setting("dispatch.unlanded_limit",      "IMPRINT_DISPATCH_UNLANDED_LIMIT",      5,  dispatch_unlanded_limit,
+            "Done Tasks of one project that may wait to land before Work starts no new Ready Task there; 0 never (up to 100)"),
+    Setting("dispatch.min_free_percent",    "IMPRINT_DISPATCH_MIN_FREE_PERCENT",    10, dispatch_min_free_percent,
+            "Percent of the temp filesystem (the runs' temp folders, or /tmp) that must be free for a Dispatched "
+            "session to start; 0 never holds (up to 50, ADR 0325)"),
     Setting("dispatch.setup_projects",      "IMPRINT_DISPATCH_SETUP_PROJECTS",      True, bool,
             "Clone the projects this device's Dispatcher has work for but no folder for"),
     Setting("dispatch.review_rounds",       "IMPRINT_DISPATCH_REVIEW_ROUNDS",       4,  dispatch_review_rounds,
             "Returned Dispatched reviews after which a Task goes to the person (1 to 20)"),
+    Setting("dispatch.decision_wait_hours", "IMPRINT_DISPATCH_DECISION_WAIT_HOURS", 12, dispatch_decision_wait_hours,
+            "Hours to answer a decision Question before its recommendation is assumed, or to object before a Refinement moves to Ready. "
+            "Other Question categories always wait. 0 disables both automatic actions (ADRs 0256 and 0257)"),
     Setting("dispatch.claude_code.command", "IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND", "", str,
             "Claude Code's binary for Dispatched sessions when it is not on PATH"),
     Setting("dispatch.codex.command",       "IMPRINT_DISPATCH_CODEX_COMMAND",       "", str,
@@ -465,7 +543,53 @@ SETTINGS: list[Setting] = [
     Setting("dispatch.excluded_clients",    "IMPRINT_DISPATCH_EXCLUDED_CLIENTS",    "", str,
             "Comma-separated clients the Dispatcher never starts, though available"),
     Setting("dispatch.deploy_branches",     "IMPRINT_DISPATCH_DEPLOY_BRANCHES",     "", str,
-            "Comma-separated branches deploy may push to though they are the remote's default (ADR 0239)"),
+            "Comma-separated branches Land may push to though they are the remote's default (ADR 0239)"),
+    Setting("dispatch.ci_wait_minutes", "IMPRINT_DISPATCH_CI_WAIT_MINUTES", 60, dispatch_ci_wait_minutes,
+            "Minutes Land waits for an unknown base CI verdict; a known failure always holds"),
+    # Mend symptoms (ADR 0299): computed and shown whether or not the Mend role is on.
+    Setting("dispatch.mend.pass_over_minutes", "IMPRINT_DISPATCH_MEND_PASS_OVER_MINUTES", 30,
+            dispatch_mend_pass_over_minutes,
+            "Minutes the same pass-over reason for one Task must last before it is a symptom; 0 off"),
+    Setting("dispatch.mend.failures_in_a_row", "IMPRINT_DISPATCH_MEND_FAILURES_IN_A_ROW", 2,
+            dispatch_mend_failures_in_a_row,
+            "Failed Dispatched sessions in a row on this device that make a symptom; 0 off"),
+    Setting("dispatch.mend.switch_off", "IMPRINT_DISPATCH_MEND_SWITCH_OFF", True, bool,
+            "Whether a failure-limit switch-off is shown as a symptom"),
+    Setting("dispatch.mend.not_landed_hours", "IMPRINT_DISPATCH_MEND_NOT_LANDED_HOURS", 2.0,
+            dispatch_mend_not_landed_hours,
+            "Hours a Done Task may wait to land before it is a symptom; 0 off"),
+    Setting("dispatch.mend.deploy_conflicts", "IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICTS", 2,
+            dispatch_mend_deploy_conflicts,
+            "Landing sessions that began with conflicts on one Task within deploy_conflict_hours that make a symptom; 0 off"),
+    Setting("dispatch.mend.deploy_conflict_hours", "IMPRINT_DISPATCH_MEND_DEPLOY_CONFLICT_HOURS", 24.0,
+            dispatch_mend_deploy_conflict_hours,
+            "Hours over which deploy conflicts are counted for a symptom; 0 off"),
+    Setting("dispatch.mend.ci_failed", "IMPRINT_DISPATCH_MEND_CI_FAILED", True, bool,
+            "Whether a finished failing CI run on a project's base is a symptom when gh is available"),
+    Setting("dispatch.mend.stopgap_due", "IMPRINT_DISPATCH_MEND_STOPGAP_DUE", True, bool,
+            "Whether a recorded stopgap whose restore condition holds on this device is a symptom"),
+    # Failing checks on Task pull requests (ADR 0327).
+    Setting("dispatch.mend.pr_ci_failed", "IMPRINT_DISPATCH_MEND_PR_CI_FAILED", True, bool,
+            "Whether failing checks on an open Task pull request are a symptom when gh is available"),
+    Setting("dispatch.mend.base_flake_hours", "IMPRINT_DISPATCH_MEND_BASE_FLAKE_HOURS", 24.0,
+            lambda raw: _bounded_float(raw, *DISPATCH_LIMITS['dispatch.mend.base_flake_hours']),
+            "Hours within which the same failure on two or more pull requests of one base is one symptom on the base; 0 off"),
+    # Landed work waiting for a release (ADR 0332).
+    Setting("dispatch.mend.release_due", "IMPRINT_DISPATCH_MEND_RELEASE_DUE", True, bool,
+            "Whether landed work waiting for a release that a green base commit could carry is a symptom when gh is available"),
+    Setting("dispatch.mend.daily_limit", "IMPRINT_DISPATCH_MEND_DAILY_LIMIT", 6,
+            lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.daily_limit']),
+            "Mending sessions this device may start a day when Mend is on; 0 starts none"),
+    # The GitHub gate every gh call goes through (ADR 0326).
+    Setting("dispatch.github.floor", "IMPRINT_DISPATCH_GITHUB_FLOOR", 20,
+            lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.github.floor']),
+            "Percent of an hour's GitHub API budget below which optional polling waits for the reset; 0 never waits (up to 90)"),
+
+    # ── Hosted agent sessions (ADR 0278) ──────────────────────
+    # Sessions the person starts and talks to on the Agents page; the
+    # Dispatcher's limits do not count them.
+    Setting("agents.hosted_max",            "IMPRINT_AGENTS_HOSTED_MAX",            4,  hosted_max,
+            "Hosted Cursor sessions that may run at once on this device (0 to 16; 0 starts none)"),
 
     # ── Client rules (ADR 0214) ───────────────────────────────
     # Setup gives clients that load skills a short rules block pointing to
@@ -690,9 +814,18 @@ def display_value(setting: Setting, value: Any) -> Any:
 
 # ── Mutations ────────────────────────────────────────────────
 
-def set_value(key: str, raw: str) -> Any:
-    """Validate and persist a setting to config.json.
-    Returns the cast value."""
+def set_value(key: str, raw: str, *, until_tasks=None, until_commits=None, until_date=None,
+              workspace: str | None = None) -> Any:
+    """Validate and persist a setting to config.json. Returns the cast value.
+
+    A Dispatched session may not change settings (ADRs 0229, 0324). With an
+    until_* condition the change is a stopgap: this device records the
+    earlier value to restore. Without one, the person's change ends any
+    stopgap on the key, and a restore from a stopgap Question comes through
+    here like any other change."""
+    from .dispatch import stopgaps
+
+    stopgaps.refuse_dispatched(f'changing {key}')
     s = SETTINGS_BY_KEY.get(key)
     if s is None:
         raise KeyError(f"unknown setting: {key}")
@@ -704,28 +837,52 @@ def set_value(key: str, raw: str) -> Any:
         raise ValueError(f"invalid value for {key}{expected}: {e}")
     if s.choices and not s.custom and val not in {c.value for c in s.options()}:
         raise ValueError(f"invalid value for {key}: expected one of {', '.join(str(c.value) for c in s.options())}")
+    condition = stopgaps.parse_until(until_tasks=until_tasks, until_commits=until_commits,
+                                     until_date=until_date)
+    if condition is not None and s.secret:
+        raise ValueError(f'Secret setting {key} cannot be marked temporary')
+    previous, _source = resolve(key)
     # For JSON, bools stay native; ints/floats stay numeric
     json_val: Any = val
     cfg = read_config()
     _set_nested(cfg, key, json_val)
     write_config(cfg)
+    if condition is not None:
+        from . import config as config_mod
+        stopgaps.record(workspace or config_mod.get_active_workspace(), stopgaps.KIND_SETTING, key,
+                        previous, val, condition[0], condition[1])
+    else:
+        stopgaps.resolve_key(stopgaps.KIND_SETTING, key)
+    if s.secret or val == s.default:
+        stopgaps.clear_setting_change(key)
+    else:
+        stopgaps.note_setting_change(key, val)
     return val
 
 
 def reset_value(key: str) -> bool:
-    """Remove a setting override. Returns True if it existed."""
+    """Remove a setting override. Returns True if it existed. The person's
+    reset ends any stopgap on the key."""
+    from .dispatch import stopgaps
+    stopgaps.refuse_dispatched(f'resetting {key}')
     if key not in SETTINGS_BY_KEY:
         raise KeyError(f"unknown setting: {key}")
     cfg = read_config()
     removed = _del_nested(cfg, key)
     if removed:
         write_config(cfg)
+    stopgaps.resolve_key(stopgaps.KIND_SETTING, key)
+    stopgaps.clear_setting_change(key)
     return removed
 
 
 def reset_all() -> None:
-    """Clear all overrides."""
+    """Clear all overrides, and with them every setting stopgap on this device."""
+    from .dispatch import stopgaps
+    stopgaps.refuse_dispatched('resetting every setting')
     write_config({})
+    stopgaps.resolve_key(stopgaps.KIND_SETTING)
+    stopgaps.clear_setting_change()
 
 
 # ── CLI output functions (called from Go via python -c) ──────
@@ -790,18 +947,27 @@ def cli_get(key: str) -> None:
     print(f"  {s.desc}")
 
 
-def cli_set(key: str, value: str) -> None:
-    """Set a config value."""
+def cli_set(key: str, value: str, until_tasks: str = '', until_commits: str = '',
+            until_date: str = '') -> None:
+    """Set a config value, optionally recording a stopgap restore condition."""
     try:
-        val = set_value(key, value)
+        val = set_value(key, value, until_tasks=until_tasks or None,
+                        until_commits=until_commits or None, until_date=until_date or None)
     except KeyError:
         print(f"unknown setting: {key}", file=sys.stderr)
         _print_did_you_mean(key)
         sys.exit(1)
-    except ValueError as e:
+    except (ValueError, PermissionError) as e:
         print(str(e), file=sys.stderr)
         sys.exit(1)
     print(f"{C_GREEN}[+]{C_RESET} {key} = {display_value(SETTINGS_BY_KEY[key], val)}")
+    if until_tasks or until_commits or until_date:
+        from .dispatch import stopgaps
+        active = stopgaps.active(key=key)
+        if active:
+            entry = active[-1]
+            print(f"  stopgap: restore to {display_value(SETTINGS_BY_KEY[key], entry['previous'])} "
+                  f"{stopgaps.condition_text(entry)}")
     _install_tool(key, val)
     _print_effect(key, val)
 
@@ -838,6 +1004,9 @@ def cli_reset(key: str) -> None:
         print(f"unknown setting: {key}", file=sys.stderr)
         _print_did_you_mean(key)
         sys.exit(1)
+    except PermissionError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(1)
     if removed:
         s = SETTINGS_BY_KEY[key]
         print(f"{C_GREEN}[+]{C_RESET} {key} reset to default ({s.default})")
@@ -848,7 +1017,11 @@ def cli_reset(key: str) -> None:
 
 def cli_reset_all() -> None:
     """Reset all settings to defaults."""
-    reset_all()
+    try:
+        reset_all()
+    except PermissionError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(1)
     print(f"{C_GREEN}[+]{C_RESET} all config overrides cleared")
 
 

@@ -1,0 +1,152 @@
+name: Linux arm64 release archive
+
+# One release's Linux arm64 archive: tested and smoked under qemu-user on
+# bedrock, built on x64 as build-release.yml builds the others, then attached
+# to the release with its SHA256SUMS line (ADR 0334). Called by arm64-nightly.yml.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "The release's tag, such as v0.68.0 or v0.69.0-dev.1"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: [imprint-arm64]
+    # qemu-user emulation is several times slower than native (ADR 0112).
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Dependencies baked into the runner
+        id: baked
+        shell: bash
+        run: |
+          if [ -x /opt/imprint-ci/bin/python ]; then
+            echo /opt/imprint-ci/bin >> "$GITHUB_PATH"
+            echo VIRTUAL_ENV=/opt/imprint-ci >> "$GITHUB_ENV"
+            echo venv=true >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.baked.outputs.venv != 'true'
+        with:
+          python-version: '3.12'
+      - run: go vet ./...
+      # go test under qemu once printed nothing until the job's timeout (T-4rcdd).
+      # The 20-minute cap is above go test's own 10-minute -timeout plus the minute
+      # cmd/go waits before it kills a hung test binary; SIGABRT makes a stuck go
+      # command dump its goroutines.
+      - name: Go tests (emulated arm64)
+        timeout-minutes: 22
+        shell: bash
+        run: |
+          status=0
+          timeout --signal=ABRT --kill-after=30s 20m go test ./... || status=$?
+          if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
+            echo "::error::go test ./... ran past 20 minutes and was aborted; the go command's goroutine stacks are above (T-4rcdd)"
+          fi
+          exit "$status"
+      - run: go build -o build/ .
+      - run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
+      - run: python -m pip check
+      # A release made before the parallel runner (ADR 0333) runs its suite the old way.
+      - name: Python tests
+        shell: bash
+        run: |
+          if [ -f scripts/run-tests.py ]; then
+            python scripts/run-tests.py -v
+          else
+            python -X faulthandler -m unittest discover -s tests -v
+          fi
+
+  build:
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install FUSE2
+        run: sudo apt-get install -y libfuse2
+      - run: make dashboard-build
+      - name: Build the arm64 desktop app
+        run: make ui-dist-linux ARCH=arm64
+      - name: Verify packaged preload and navigation
+        run: |
+          node ui-electron/node_modules/@electron/asar/bin/asar.js list dist/electron/linux-arm64-unpacked/resources/app.asar > "$RUNNER_TEMP/asar-files"
+          for file in preload navigation service companion runtime activity recording-relay wake voice-permissions startup; do
+            grep -Fx "/$file.js" "$RUNNER_TEMP/asar-files"
+          done
+          grep -Fx /startup.html "$RUNNER_TEMP/asar-files"
+          grep -Fx /startup.css "$RUNNER_TEMP/asar-files"
+      - name: Package the arm64 archive
+        env:
+          VERSION: ${{ inputs.tag }}
+          REQUIRE_ELECTRON: '1'
+        run: |
+          chmod +x build/electron/linux-arm64/imprint-ui
+          make package-local PLAT=linux/arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imprint-linux-arm64-${{ inputs.tag }}
+          path: dist/imprint-linux-arm64.tar.gz
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    runs-on: [imprint-arm64]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: imprint-linux-arm64-${{ inputs.tag }}
+          path: dist/
+      - name: Bootstrap extracted release without host Python
+        run: |
+          set -euo pipefail
+          tar -xzf dist/imprint-linux-arm64.tar.gz -C dist
+          ROOT="$PWD/dist/imprint-linux-arm64"
+          "$ROOT/bin/imprint" bootstrap --profile cpu --non-interactive
+          PYTHONPATH="$ROOT" "$ROOT/.venv/bin/python" scripts/smoke-runtime.py --with-embeddings
+
+  attach:
+    needs: [test, smoke]
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: imprint-linux-arm64-${{ inputs.tag }}
+          path: dist/
+      - name: Attach the archive and its checksum
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --clobber
+          grep -v ' imprint-linux-arm64.tar.gz$' SHA256SUMS > SHA256SUMS.new || true
+          sha256sum imprint-linux-arm64.tar.gz >> SHA256SUMS.new
+          sort -k2 SHA256SUMS.new > SHA256SUMS
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber imprint-linux-arm64.tar.gz SHA256SUMS
+          echo "Attached imprint-linux-arm64.tar.gz to $TAG"

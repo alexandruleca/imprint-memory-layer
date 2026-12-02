@@ -394,7 +394,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "30: to hear sooner when an agent stops making progress.",
     },
     "tasks.stale_minutes": {
-        "help": "How long a claimed Task can go without progress from its holder before its claim is released and the Task is Stale, even while the holder's session still runs, so another agent can take it over from its last checkpoint. A session left waiting for your input loses its claim after this long. 120 minutes by default.",
+        "help": "How long a claimed Task can go without progress from its holder before its claim is released and the Task is Stale, even while the holder's session still runs, so another agent can take it over from its last checkpoint. A session left waiting for your input loses its claim after this long, but while it still runs on this computer and its work is pushed nowhere, agents and the Dispatcher leave the Task to you rather than take it over unasked. 120 minutes by default.",
         "example": "240: when agents work on long tasks between checkpoints and you do not want them taken over.",
     },
     "tasks.autonomy": {
@@ -402,6 +402,10 @@ HELP: dict[str, dict[str, str]] = {
         "example": "stale: to let agents finish abandoned work but start nothing new by themselves.",
     },
     # ── The Dispatcher ───────────────────────────────────────────────────
+    "agents.hosted_max": {
+        "help": "How many Cursor sessions you started from the Agents page (New Cursor session) may run at once on this device. Imprint runs each one and you talk to it in its panel; they have no sandbox, so commands outside Cursor's allowlist ask you there. The Dispatcher's limits do not count them. 4 by default; 0 starts none.",
+        "example": "2: to keep at most two hosted Cursor sessions open at a time.",
+    },
     "dispatch.concurrency": {
         "help": "How many Dispatched sessions may run at once on this device, across every workspace whose Dispatcher you switched on, counting ones started with imprint tasks dispatch run. Each one works in its own worktree and uses your client's usage. 1 by default; 0 starts none.",
         "example": "2: to let two Tasks be worked at the same time.",
@@ -415,8 +419,68 @@ HELP: dict[str, dict[str, str]] = {
         "example": "4: to keep the Dispatcher's use of your clients' plans small.",
     },
     "dispatch.failure_limit": {
-        "help": "How many Dispatched sessions may fail in a row (end without reaching Review, crash, or run past their time limit) before the Dispatcher switches itself off on this device and tells you in a comment. Sessions you stop do not count. 3 by default; 0 never switches it off.",
+        "help": "How many Dispatched sessions may fail in a row (end without reaching Review, crash, or run past their time limit) before the Dispatcher switches its other roles off on this device and tells you in a comment. Mend stays on if you enabled it. Stopped sessions and mendings leave the streak unchanged. 3 by default; 0 never switches it off.",
         "example": "1: to look at the very first failure before anything else runs.",
+    },
+    "dispatch.min_free_percent": {
+        "help": "How much of the temp filesystem must be free, in percent, for the Dispatcher to start a session: the disk that holds each run's own temp folder (~/.imprint/tmp, inside WSL for projects there) and /tmp, which WSL keeps in memory. Below it the Dispatcher starts nothing and its status says which disk is short, instead of letting builds and tests fail with \"no space left on device\". Running sessions go on. 10 by default; 0 never holds.",
+        "example": "5: on a large disk that stays above 5% free but under 10%.",
+    },
+    "dispatch.unlanded_limit": {
+        "help": "How many Done Tasks of one project may wait to land on its base before Work starts no new Ready Task in that project. Review, Land, landing rework (a Task sent back after Done) and other projects keep running. The Board's strip and Needs you say when Work is paused. 5 by default; 0 never pauses Work.",
+        "example": "3: to pause new work in a project sooner when reviewed Tasks pile up off its base.",
+    },
+    "dispatch.mend.pass_over_minutes": {
+        "help": "How long the Dispatcher may pass over one Task for the same reason before that is a symptom on the Board's strip, in imprint tasks dispatch status, and in Needs you's Symptoms group, whether or not Mend is on. 30 minutes by default; 0 turns the check off.",
+        "example": "15: to hear sooner when a Task is stuck behind the same pass-over reason.",
+    },
+    "dispatch.mend.failures_in_a_row": {
+        "help": "How many Dispatched sessions may fail in a row on this device before that streak is a symptom, short of the failure limit that switches roles off. 2 by default; 0 turns the check off.",
+        "example": "1: to see the first failure as a symptom at once.",
+    },
+    "dispatch.mend.switch_off": {
+        "help": "Whether a Dispatcher that switched itself off after dispatch.failure_limit failures shows as a symptom, until a role other than Mend is switched on again. Only a switch-off the Dispatcher recorded counts, never roles you switched off yourself. Turning this setting off also hides the switch-off from Needs you. On by default.",
+        "example": "false: hide the switch-off symptom. The comment on the last failed Task still appears.",
+    },
+    "dispatch.mend.not_landed_hours": {
+        "help": "How many hours a Done Task may wait to land on its base before that wait is a symptom. Waiting to land still lists every not-landed Done Task. 2 hours by default; 0 turns the check off.",
+        "example": "6: to treat a shorter wait as ordinary Landing work.",
+    },
+    "dispatch.mend.deploy_conflicts": {
+        "help": "How many times Land may meet conflicts on one Done Task within dispatch.mend.deploy_conflict_hours before that is a symptom: each landing session Land starts that begins with Git stopped on conflicts counts once, on this device or a paired one. 2 by default; 0 turns the check off.",
+        "example": "3: to wait for a third conflict before calling it a symptom.",
+    },
+    "dispatch.mend.deploy_conflict_hours": {
+        "help": "The window, in hours, over which deploy conflicts on one Task are counted for a symptom. 24 by default; 0 turns the check off.",
+        "example": "12: to count only conflicts from the last half day.",
+    },
+    "dispatch.mend.ci_failed": {
+        "help": "Whether the latest finished CI run on a project's base that failed is a symptom when gh is available. The answer is cached for a few minutes so a Dispatcher pass stays cheap. On by default.",
+        "example": "false: when this device has no GitHub access or you do not want CI red as a symptom.",
+    },
+    "dispatch.mend.stopgap_due": {
+        "help": "Whether a stopgap recorded on this device (a setting or role changed with --until-tasks, --until-commits or --until-date, or marked temporary in Settings or on the Board's strip) is a symptom once its restore condition holds: the installed release carries the named Tasks or commits, or the date has passed. Its mending asks you to restore or keep the value; only your answer changes it. On by default.",
+        "example": "false: to stop being asked about stopgaps on this device; they stay recorded and shown beside the setting.",
+    },
+    "dispatch.mend.pr_ci_failed": {
+        "help": "Whether failing checks on an open pull request of a Task's branch, or of the one Land keeps for it, are a symptom when gh is available (ADR 0327). Imprint reads them from the list of the repository's open pull requests the GitHub gate keeps, and reads each failed run's log once for the names of its failing tests and steps. On by default.",
+        "example": "false: when pull requests' checks are watched elsewhere.",
+    },
+    "dispatch.mend.base_flake_hours": {
+        "help": "Hours within which the same check failing on the same test (or step) on two or more pull requests into one base is one symptom on the base instead of one per pull request (ADR 0327). Its mending diagnoses once and files one Task; once that lands, Imprint reruns the waiting runs once. 24 by default; 0 keeps every pull request's failure apart.",
+        "example": "72: to gather failures that recur over a few days.",
+    },
+    "dispatch.mend.release_due": {
+        "help": "Whether landed work that waits for a release is a symptom when gh is available (ADR 0332): Tasks a stopgap on this device waits for, or Done Tasks tagged needs-release, when the base's CI passed on a commit that carries them all and no release carries it. With Mend on, its mending asks you once per commit whether to build a prerelease; only your yes runs the project's release workflow (imprint tasks dispatch release-workflow), once. On by default.",
+        "example": "false: when releases are built on a schedule elsewhere.",
+    },
+    "dispatch.mend.daily_limit": {
+        "help": "How many mending sessions this device may start in a day when Mend is on. Mendings also count toward dispatch.concurrency and dispatch.daily_limit. 6 by default; 0 starts none.",
+        "example": "2: to keep Mend diagnoses rare on a quiet device.",
+    },
+    "dispatch.github.floor": {
+        "help": "Every gh call Imprint makes goes through one gate that counts it and reads what is left of your GitHub account's hourly budget, which every device and agent session signed in as you shares (ADR 0326). While less than this percent of a budget is left, background polling (CI and pull-request checks, Mend's symptoms) waits until GitHub's reset; what you ask for and merges in progress still go through. 20 by default; 0 never holds polling.",
+        "example": "40: to keep more of the hour for your own gh and agents on a busy account.",
     },
     "dispatch.setup_projects": {
         "help": "When a role of this device's Dispatcher has work in a project this device has no folder for, clone that project's repository into ~/.imprint/projects/<project> (on Windows, inside the WSL distribution your other projects live in, if they all share one) and use it, from the remote and branch another device that has the project recorded (ADR 0253). The clone uses this device's own git credentials; one that fails shows on the Board's strip and is tried again later. Imprint never deletes a clone. On by default.",
@@ -425,6 +489,10 @@ HELP: dict[str, dict[str, str]] = {
     "dispatch.review_rounds": {
         "help": "How many times Dispatched reviews may send a Task back to Ready, counted on every paired device, before the Dispatcher hands the Task to you (ADR 0255). A reviewer that finds an earlier round's finding still unfixed hands it to you sooner. 4 by default.",
         "example": "2: to see a Task after its second failed review.",
+    },
+    "dispatch.decision_wait_hours": {
+        "help": "How long a decision Question an agent asked on a Task waits for your answer before Imprint takes the agent's recommendation, records it as an Assumption and offers the Task again (ADR 0256). Questions about security, data loss, spending or access always wait for you. You can still answer later: an answer that differs sends the work back. The same wait gives you time to object before a complete Refinement moves to Ready (ADR 0257). 12 by default; 0 disables both automatic actions.",
+        "example": "48: to have two days to answer before agents go ahead.",
     },
     "dispatch.codex.command": {
         "help": "The Codex binary the Dispatcher starts for Dispatched sessions, when codex is neither on the PATH of the system the project lives on nor bundled with the ChatGPT/Codex VS Code extension. Empty by default.",
@@ -435,11 +503,15 @@ HELP: dict[str, dict[str, str]] = {
         "example": "/home/me/.local/bin/cursor-agent: when Cursor CLI is installed outside PATH.",
     },
     "dispatch.default_client": {
-        "help": "Empty by default: Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead. A Task assigned to a client always goes to that client, or waits when it is not available here.",
+        "help": "Empty by default: when a role has no pin of its own, Tasks assigned to no client go to the clients you allow in turn, one after another (Claude Code, Codex, Cursor CLI), skipping one that is unavailable or already running a session, and each review goes to the next client that did not do the work (ADR 0261). Set it to claude-code, codex or cursor to send every unassigned Task to that client instead, unless a role pin or Task assignee says otherwise. Per-role pins are set on the Board's strip or with imprint tasks dispatch client (ADR 0298). A Task assigned to a client always goes to that client, or waits when it is not available here.",
         "example": "codex: to have Codex work every unassigned Task, and the other clients review it.",
     },
+    "dispatch.ci_wait_minutes": {
+        "help": "Minutes Land waits for an unknown GitHub base CI result before it may push. The wait survives a restart. A known failure always holds that base until its current commit passes CI. The default is 60 minutes.",
+        "example": "90: give CI 90 minutes to report a result before Land may proceed on an unknown verdict.",
+    },
     "dispatch.deploy_branches": {
-        "help": "Deploy, a role of the Dispatcher you tick per device, merges each Task a Dispatched review passed into the branch its work started from and pushes it (ADR 0239). It never pushes to the remote's default branch, usually main, unless that branch is listed here. Empty by default: deploy pushes to working branches such as dev only.",
+        "help": "Land pushes to the remote’s default branch (usually main) only if it is listed here. The list is empty by default. A device migrated from Shepherd alone lands only approved pull requests into non-default branches, regardless of this list.",
         "example": "main: when Tasks are worked from main and a passed review should reach it by itself.",
     },
     "dispatch.excluded_clients": {

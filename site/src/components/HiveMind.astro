@@ -1,13 +1,14 @@
 ---
 import Icon from './Icon.astro';
 
-// The Dispatcher's roles, in the order a pass takes them (ADRs 0237, 0270).
+// The Dispatcher's roles (store.ROLES) in the order each pass tries them (loop.dispatch):
+// a due mending first, then landing, reviews and work, and refining last (ADRs 0291, 0311).
 const roles = [
-  { name: 'Refine', body: 'gives Backlog tasks the criteria they lack' },
+  { name: 'Mend', body: 'diagnoses tasks the flow stopped moving' },
+  { name: 'Land', body: 'merges reviewed work and approved PRs, or opens a PR for you' },
+  { name: 'Review', body: 'checks the work with another client, hands stalled tasks back' },
   { name: 'Work', body: 'takes Ready tasks, each in its own worktree' },
-  { name: 'Review', body: 'checks the work with another client' },
-  { name: 'Deploy', body: 'merges what a review passed' },
-  { name: 'Shepherd', body: 'merges approved PRs, hands stalled tasks back' },
+  { name: 'Refine', body: 'gives Backlog tasks the criteria they lack' },
 ];
 
 const cards = [
@@ -19,12 +20,12 @@ const cards = [
   {
     icon: 'laptop',
     title: 'Roles per device',
-    body: 'Tick a device’s roles and it starts agent sessions by itself, one at a time: one laptop works while a server only reviews and deploys. Each role is off until you switch it on, and claims reach your other devices before an agent starts, so two never work one task.',
+    body: 'Tick a device’s roles and it starts agent sessions by itself, one at a time: one laptop works while a server only reviews and lands. Each role is off until you switch it on, and claims reach your other devices before an agent starts, so two never work one task.',
   },
   {
     icon: 'merge',
-    title: 'The Shepherd',
-    body: 'Merges tasks whose review passed or whose GitHub pull request is approved into dev, and never into main: those wait for you with a link. It also reads each task the review-round limit gave you and hands it back to the agents unless it really needs your input.',
+    title: 'Land and Mend',
+    body: 'Land merges tasks whose review passed or whose GitHub pull request is approved into dev, and never into main unless you allow it: there a reviewed task gets a pull request for you to merge, or waits for you with a link. Mend diagnoses tasks the flow stopped moving and asks for small repairs, which Imprint makes only when its own check holds.',
   },
   {
     icon: 'sync',
@@ -45,7 +46,7 @@ const cards = [
 
 const steps = [
   { title: 'A device that works', cmd: 'imprint tasks dispatch roles work,review' },
-  { title: 'A server that reviews and merges', cmd: 'imprint tasks dispatch roles review,shepherd' },
+  { title: 'A server that reviews and lands', cmd: 'imprint tasks dispatch roles review,land' },
   { title: 'Hand a task back to the hive', cmd: 'imprint tasks pickup T-7f3kq' },
 ];
 ---
@@ -57,12 +58,12 @@ const steps = [
       <h2 class="h2">Your agents, working as one.</h2>
       <p class="lede">
         Every agent you run, in every tool and on every device you pair, shares one memory and one Board. Switch a
-        device’s roles on and it picks up work by itself: refining, building, reviewing and merging. You steer it.
-        Nothing starts until you tick a role, and nothing reaches main without you.
+        device’s roles on and it picks up work by itself: refining, building, reviewing, landing and mending. You steer
+        it. Nothing starts until you tick a role, and nothing reaches main without you.
       </p>
     </div>
 
-    <figure class="mt-12 card p-5 sm:p-8" aria-label="The Dispatcher's roles, in the order a device takes work">
+    <figure class="mt-12 card p-5 sm:p-8" aria-label="The Dispatcher's roles, in the order each pass tries them">
       <ol class="grid gap-3 lg:grid-cols-5">
         {roles.map((r, i) => (
           <li class="relative rounded-xl border border-[color:var(--color-border-strong)] bg-[color:var(--color-bg)] p-4">

@@ -5,7 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const http = require('node:http');
 const { execFile } = require('node:child_process');
-const { dashboardURL, sameOrigin, externalURL } = require('./navigation');
+const { dashboardURL, withDashboardSecret, hasDashboardSecret, sameOrigin, externalURL } = require('./navigation');
 const { DesktopService } = require('./service');
 const { voicePage, listenerPage, audioPermission, displayCapturePermission, clipboardWritePermission, macMicrophoneConsent,
   requestMicrophoneAccess, microphoneSettingsURL, systemAudioStreams } = require('./voice-permissions');
@@ -27,6 +27,7 @@ function arg(name) {
 const UI_URL = arg('--imprint-url') ?? 'http://127.0.0.1:8420';
 const UI_ORIGIN = dashboardURL(UI_URL).origin;
 const NAMED_RUNTIME = { projectDir: arg('--project-dir'), dataDir: arg('--data-dir'), python: arg('--python') };
+const NAMED_SECRET = arg('--imprint-dashboard-secret');
 const PORT = new URL(UI_URL).port || '80';
 const PROFILE_DIR = arg('--user-data-dir');
 if (PROFILE_DIR) app.setPath('userData', path.resolve(PROFILE_DIR));
@@ -330,6 +331,47 @@ function showError(error) {
   updateStartup();
 }
 
+/** Same-origin URL with the person-acting fragment when this window holds one. */
+function authorizeURL(url) {
+  return service?.secret ? withDashboardSecret(url, service.secret) : String(url);
+}
+
+/** Load a dashboard URL in the window that owns these contents. */
+function loadInWindow(contents, url) {
+  const window = BrowserWindow.fromWebContents(contents);
+  if (!window || window.isDestroyed()) return;
+  window.loadURL(url).catch(() => {});
+}
+
+/** Re-supply the person-acting fragment after the page strips it (ADR 0330).
+ * Same-origin navigations keep it; F5 / Ctrl+R / Cmd+R reload with it. */
+function keepPersonActingSecret(contents, { onCloseKey } = {}) {
+  contents.on('will-navigate', (e, url) => {
+    if (!sameOrigin(url, UI_ORIGIN)) {
+      e.preventDefault();
+      if (externalURL(url)) shell.openExternal(url);
+      return;
+    }
+    if (service?.secret && !hasDashboardSecret(url)) {
+      e.preventDefault();
+      loadInWindow(contents, withDashboardSecret(url, service.secret));
+    }
+  });
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const key = String(input.key).toLowerCase();
+    if (onCloseKey && (input.control || input.meta) && !input.alt && !input.shift && key === 'w') {
+      onCloseKey(event);
+      return;
+    }
+    if (!service?.secret) return;
+    const reload = key === 'f5' || ((input.control || input.meta) && !input.alt && !input.shift && key === 'r');
+    if (!reload) return;
+    event.preventDefault();
+    loadInWindow(contents, authorizeURL(contents.getURL() || UI_URL));
+  });
+}
+
 async function openDashboard(id) {
   phase = 'loading';
   message = 'Loading your dashboard…';
@@ -343,18 +385,14 @@ async function openDashboard(id) {
   window.on('closed', () => { if (win === window) win = null; });
   window.on('minimize', () => { if (!quitting && phase === 'ready') void hideDashboard({ minimized: true }); });
   window.webContents.setWindowOpenHandler(({ url }) => {
-    if (sameOrigin(url, UI_ORIGIN)) window.loadURL(url).catch(err => showError(err.message));
+    if (sameOrigin(url, UI_ORIGIN)) window.loadURL(authorizeURL(url)).catch(err => showError(err.message));
     else if (externalURL(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  window.webContents.on('will-navigate', (e, url) => {
-    if (!sameOrigin(url, UI_ORIGIN)) {
-      e.preventDefault();
-      if (externalURL(url)) shell.openExternal(url);
-    }
-  });
+  keepPersonActingSecret(window.webContents);
   window.webContents.on('render-process-gone', () => showError('The dashboard stopped responding. Please try again.'));
-  await window.loadURL(UI_URL);
+  // Person-acting secret stays in the fragment only (ADR 0320); never on HTTP.
+  await window.loadURL(authorizeURL(UI_URL));
   if (quitting || id !== attempt) return;
   phase = 'ready';
   window.show();
@@ -364,6 +402,35 @@ async function openDashboard(id) {
   void orbChoice().then(() => refreshTray(true));
   void refreshWaiting();
   setInterval(refreshWaiting, WAITING_POLL);
+}
+
+function stopRegisteredServer(dir) {
+  // A daemon we did not spawn holds no secret for this window (ADR 0320).
+  try {
+    const st = JSON.parse(fs.readFileSync(path.join(dir, 'imprint_ui.json'), 'utf8'));
+    if (st?.pid) try { process.kill(st.pid); } catch { /* already gone */ }
+    try { fs.unlinkSync(path.join(dir, 'imprint_ui.json')); } catch { /* gone */ }
+  } catch { /* no registration */ }
+}
+
+async function startOwnedService(runtime, id) {
+  dataDir = runtime.dataDir;
+  service = new DesktopService({ ...runtime, port: PORT, secret: NAMED_SECRET || undefined });
+  service.start(error => showError(error));
+  let deadline = Date.now() + 60000;
+  while (!quitting && id === attempt) {
+    if (await ping()) return;
+    const busy = readActivity(dataDir);
+    if (busy) {
+      message = `Waiting for ${describeActivity(busy)}…`;
+      updateStartup();
+      // Setup holds the service back while it changes the runtime
+      // (ADR 0084); it is not late while setup works.
+      if (busy.command === 'setup') deadline = Date.now() + 60000;
+    }
+    if (Date.now() >= deadline) throw new Error('The local service did not become ready within 60 seconds. Check the startup log, then try again.');
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
 }
 
 async function start() {
@@ -377,28 +444,24 @@ async function start() {
     await service?.stop();
     if (quitting || id !== attempt) return;
     service = null;
-    if (!await ping()) {
+    const up = await ping();
+    // `imprint ui open` passes a secret: take the port so this window holds it
+    // (ADR 0320). An OS relaunch against an existing daemon opens read-only for
+    // person-acting until the next launcher-owned start.
+    if (!up || NAMED_SECRET) {
       if (quitting || id !== attempt) return;
       const runtime = await desktopRuntime(NAMED_RUNTIME,
         { platform: process.platform, execPath: process.execPath, env: process.env, execFile });
       if (quitting || id !== attempt) return;
-      dataDir = runtime.dataDir;
-      service = new DesktopService({ ...runtime, port: PORT });
-      service.start(error => showError(error));
-      let deadline = Date.now() + 60000;
-      while (!quitting && id === attempt) {
-        if (await ping()) break;
-        const busy = readActivity(dataDir);
-        if (busy) {
-          message = `Waiting for ${describeActivity(busy)}…`;
-          updateStartup();
-          // Setup holds the service back while it changes the runtime
-          // (ADR 0084); it is not late while setup works.
-          if (busy.command === 'setup') deadline = Date.now() + 60000;
+      if (up && NAMED_SECRET) {
+        stopRegisteredServer(runtime.dataDir);
+        const clearBy = Date.now() + 5000;
+        while (await ping() && Date.now() < clearBy) {
+          await new Promise(resolve => setTimeout(resolve, 150));
         }
-        if (Date.now() >= deadline) throw new Error('The local service did not become ready within 60 seconds. Check the startup log, then try again.');
-        await new Promise(resolve => setTimeout(resolve, 300));
       }
+      if (quitting || id !== attempt) return;
+      await startOwnedService(runtime, id);
     }
     if (quitting || id !== attempt) return;
     await openDashboard(id);
@@ -944,6 +1007,12 @@ function agentsURL(task, needsYou = false) {
   const url = new URL('/agents/', UI_ORIGIN);
   url.searchParams.set('window', 'agents');
   if (task) url.searchParams.set('task', task);
+  if (service?.secret) {
+    // The Agents page already selects the tab from these query parameters
+    // while the dashboard credential occupies the fragment.
+    if (needsYou) url.searchParams.set('needs', '1');
+    return withDashboardSecret(url, service.secret);
+  }
   url.hash = task ? 'board' : needsYou ? 'needs-you' : 'live';
   return url.toString();
 }
@@ -969,24 +1038,18 @@ function openAgents(task = null) {
   agentsWin = window;
   window.on('close', () => saveCompanionBounds(window, AGENTS_BOUNDS));
   window.on('closed', () => { if (agentsWin === window) agentsWin = null; });
-  // Ctrl+W (Cmd+W) closes it, as a window with an app menu would.
-  window.webContents.on('before-input-event', (event, input) => {
-    if (input.type === 'keyDown' && (input.control || input.meta) && !input.alt && !input.shift
-        && String(input.key).toLowerCase() === 'w') {
+  // Ctrl+W (Cmd+W) closes it, as a window with an app menu would; reload
+  // re-supplies the person-acting fragment (ADR 0330).
+  keepPersonActingSecret(window.webContents, {
+    onCloseKey(event) {
       event.preventDefault();
       saveCompanionBounds(window, AGENTS_BOUNDS);
       window.destroy();
-    }
+    },
   });
   window.webContents.setWindowOpenHandler(({ url }) => {
     if (externalURL(url) && !sameOrigin(url, UI_ORIGIN)) shell.openExternal(url);
     return { action: 'deny' };
-  });
-  window.webContents.on('will-navigate', (e, url) => {
-    if (!sameOrigin(url, UI_ORIGIN)) {
-      e.preventDefault();
-      if (externalURL(url)) shell.openExternal(url);
-    }
   });
   window.loadURL(agentsURL(target, list)).then(() => {
     if (!window.isDestroyed()) { window.show(); window.focus(); }

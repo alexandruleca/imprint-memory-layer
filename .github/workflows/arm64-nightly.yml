@@ -1,0 +1,66 @@
+name: Linux arm64 nightly
+
+# Releases publish without the Linux arm64 archive; each night it is tested,
+# built and attached to the newest stable release and the newest prerelease
+# that lack it, the two the update channels install (ADR 0334). A manual run
+# can name one release instead.
+on:
+  schedule:
+    - cron: '17 1 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Build the arm64 archive of this release (empty: the newest stable release and prerelease without one)"
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+# One night's builds at a time; qemu-user has two slots on bedrock.
+concurrency:
+  group: arm64-nightly
+  cancel-in-progress: false
+
+jobs:
+  pending:
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 10
+    outputs:
+      tags: ${{ steps.find.outputs.tags }}
+    steps:
+      - name: Find releases without a Linux arm64 archive
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "${TAG:-}" ]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+)?$ ]] || { echo "::error::Not a release tag: $TAG"; exit 1; }
+            tags="[\"$TAG\"]"
+          else
+            tags=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '
+              [.[] | select(.draft | not)] as $published
+              | [($published | map(select(.prerelease | not)) | first),
+                 ($published | map(select(.prerelease)) | first)]
+              | map(select(. != null)
+                    | select(any(.assets[]; .name == "imprint-linux-arm64.tar.gz") | not)
+                    | .tag_name)')
+          fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "Releases to build: $tags"
+
+  arm64:
+    needs: pending
+    if: needs.pending.outputs.tags != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.pending.outputs.tags) }}
+    uses: ./.github/workflows/arm64-release.yml
+    permissions:
+      contents: write
+    with:
+      tag: ${{ matrix.tag }}

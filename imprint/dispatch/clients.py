@@ -7,9 +7,10 @@ CLI's sandbox, ADR 0247), and Imprint is connected to it, so the session
 can take its claim over. Every available client is allowed until the person
 unticks it (``dispatch.excluded_clients``). A Task assigned to no client
 goes to the next allowed client in this device's Rotation for the
-workspace and place, in the runners' order, unless ``dispatch.default_client``
-names one (ADR 0261). The check runs when the dashboard server starts,
-every hour, and when the Board's strip asks for it.
+workspace and place, in the runners' order, unless a role pins a client or
+``dispatch.default_client`` names one (ADR 0261, amended for per-role
+clients). The check runs when the dashboard server starts, every hour, and
+when the Board's strip asks for it.
 """
 
 from __future__ import annotations
@@ -23,6 +24,9 @@ import sys
 import threading
 import time
 import tomllib
+from concurrent.futures import Future, wait
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from . import runners
@@ -43,6 +47,7 @@ CHECK_EVERY = 3600.0
 TIMEOUT = 15
 _cache: dict = {}
 _lock = threading.Lock()
+_status_snapshot: ContextVar[dict | None] = ContextVar('dispatch_client_snapshot', default=None)
 
 
 def _setting(key: str) -> str:
@@ -84,9 +89,9 @@ def binary(runner: runners.Runner, where: str | None = None) -> str | None:
     if not where:
         return runners.find(runner)
     from . import wsl
-    configured = _setting(runner.setting)
-    if configured.startswith('/'):
-        return configured if wsl.is_file(where, configured) else None
+    configured = runners.configured(runner, where)
+    if configured:
+        return configured if wsl.is_program(where, configured) else None
     found = next((path for name in runner.names if (path := wsl.which(where, name))), None)
     if found:
         return found
@@ -145,13 +150,15 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     'reason'}`` for one client on this system, or in the WSL distribution ``where``."""
     found = {'client': runner.client, 'label': runner.label, 'where': where, 'available': False, 'version': None,
              'binary': None, 'reason': None}
+    unsupported = runner.unsupported(where)
+    if unsupported:
+        return {**found, 'reason': unsupported}
     try:
         binary = globals()['binary'](runner, where)
     except RuntimeError as error:
         return {**found, 'reason': str(error)}
     if not binary:
-        places = 'on PATH or in VS Code' if runner.extension else 'on PATH'
-        return {**found, 'reason': f'not installed: no {runner.names_text} {places}, and {runner.setting} is not set'}
+        return {**found, 'reason': _missing(runner, where)}
     found['binary'] = binary
     try:
         found['version'] = (_run([binary, '--version'], where).strip().splitlines() or [''])[0][:80] or None
@@ -164,7 +171,11 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
     problem = runner.problem(binary, lambda argv: _call(argv, where), where)
     if problem:
         return {**found, 'reason': problem}
-    if not connected(runner, where):
+    if where and not connected(runner, where):
+        # A distribution's profile is enrolled by imprint wsl setup, not by connect (ADR 0235).
+        return {**found, 'reason': f'Imprint is not connected to {runner.label} in {where}: '
+                                   f'run `imprint wsl setup --distribution {where} --target {runner.client}`'}
+    if not where and not connected(runner):
         return {**found, 'reason': f'Imprint is not connected to {runner.label}: run `imprint connect {runner.client}`'}
     if runner.auth:
         # Only a clear "not signed in" makes it unavailable: an answer it cannot read leaves it available (ADR 0255).
@@ -175,6 +186,20 @@ def detect(runner: runners.Runner, where: str | None = None) -> dict:
         if runner.signed_out(output):
             return {**found, 'reason': f'{runner.label} is not signed in here: run `{runner.login}`'}
     return {**found, 'available': True}
+
+
+def _missing(runner: runners.Runner, where: str | None = None) -> str:
+    """Why the client was not found here, or in the WSL distribution ``where``."""
+    named = runners.configured(runner, where)
+    if named:
+        return f'{runner.setting} names {named}, which is not a program {f"in {where}" if where else "on this system"}'
+    places = 'on PATH or in VS Code' if runner.extension else 'on PATH'
+    value = _setting(runner.setting)
+    if not value:
+        return f'not installed: no {runner.names_text} {places}, and {runner.setting} is not set'
+    # The setting names the binary for the other place: a Linux path for WSL, or a Windows one for here.
+    other = 'is no Linux path' if where else 'names a program in WSL'
+    return f'not installed: no {runner.names_text} {places}, and {runner.setting} ({value}) {other}'
 
 
 def offers(runner: runners.Runner, binary: str, where: str | None = None, cwd: str | None = None) -> dict:
@@ -206,6 +231,9 @@ def installed(name: str, where: str | None = None) -> str | None:
 def detected(*, refresh: bool = False, where: str | None = None) -> list[dict]:
     """Every runner's client on this system, or in the WSL distribution
     ``where``, in the runners' order, checked at most hourly unless ``refresh``."""
+    snapshot = _status_snapshot.get()
+    if snapshot is not None:
+        return [dict(found) for found in snapshot.get(where, ())]
     with _lock:
         cached = _cache.get(where)
         if refresh or cached is None or time.monotonic() - cached['at'] >= CHECK_EVERY:
@@ -215,6 +243,33 @@ def detected(*, refresh: bool = False, where: str | None = None) -> list[dict]:
                       for client, label, name in UNSAFE if (binary := installed(name, where))]
             _cache[where] = cached = {'at': time.monotonic(), 'found': found}
         return [dict(found) for found in cached['found']]
+
+
+@contextmanager
+def status_snapshot(places, *, refresh: bool, seconds: float):
+    """Use one bounded detection snapshot throughout an advisory status read."""
+    checks: dict[str | None, Future] = {where: Future() for where in (None, *places)}
+
+    def probe() -> None:
+        for where, check in checks.items():
+            if not check.set_running_or_notify_cancel():
+                continue
+            try:
+                check.set_result(detected(refresh=refresh, where=where))
+            except Exception as error:
+                check.set_exception(error)
+
+    # A CLI process can exit while a probe is still inside a subprocess timeout.
+    threading.Thread(target=probe, name='imprint-status-clients', daemon=True).start()
+    done, pending = wait(checks.values(), timeout=seconds)
+    for check in pending:
+        check.cancel()
+    snapshot = {where: check.result() for where, check in checks.items() if check in done}
+    token = _status_snapshot.set(snapshot)
+    try:
+        yield [where or 'this system' for where, check in checks.items() if check in pending]
+    finally:
+        _status_snapshot.reset(token)
 
 
 def forget(where: str | None = None) -> None:
@@ -250,16 +305,18 @@ def busy(place: str | None = None) -> set[str]:
 
 
 def default(choices: list[str] | None = None, *, workspace: str | None = None, place: str | None = None,
-            skip=()) -> str | None:
+            skip=(), rotate_only: bool = False) -> str | None:
     """The client for a Task assigned to none (ADR 0261): the one
     ``dispatch.default_client`` names, when allowed; else the next in this
     device's Rotation for ``workspace`` at ``place``, preferring one with no
     session running there. ``skip``: clients not to choose (a reviewer's
-    worker)."""
+    worker). ``rotate_only``: skip ``dispatch.default_client`` and go straight
+    to the Rotation (an unavailable role pin)."""
     choices = allowed(where=place) if choices is None else choices
-    chosen = _setting('dispatch.default_client')
-    if chosen in choices and chosen not in skip:
-        return chosen
+    if not rotate_only:
+        chosen = _setting('dispatch.default_client')
+        if chosen in choices and chosen not in skip:
+            return chosen
     from . import store
     order = [c for c in rotation(choices, store.rotation_last(workspace or '', place or '')) if c not in skip]
     running = busy(place)
@@ -283,11 +340,13 @@ def listing(*, refresh: bool = False, places=(), workspace: str | None = None) -
 
 
 def for_task(state: dict, choices: list[str], device: str, *, workspace: str | None = None,
-             place: str | None = None) -> str | None:
+             place: str | None = None, role: str | None = None) -> str | None:
     """Which client works ``state``: a client it is assigned to (alone, or
-    on this device) when allowed, else the next in the Rotation of
-    ``workspace`` at ``place`` (``default``); None when it is assigned only
-    to clients that are not allowed here."""
+    on this device) when allowed; else the role's pinned client when that
+    role has one and it is allowed here; else ``dispatch.default_client``
+    then the Rotation of ``workspace`` at ``place``. An unavailable role pin
+    falls back to the Rotation alone. None when it is assigned only to
+    clients that are not allowed here."""
     named = []
     for assignee in state.get('assignees') or []:
         client, _, on = assignee.partition('@')
@@ -297,4 +356,56 @@ def for_task(state: dict, choices: list[str], device: str, *, workspace: str | N
             named.append(client)  # a client no runner starts: never the default instead
     if named:
         return next((client for client in named if client in choices), None)
+    pinned = role_pin(workspace, role) if role else ''
+    if pinned:
+        if pinned in choices:
+            return pinned
+        return default(choices, workspace=workspace, place=place, rotate_only=True)
     return default(choices, workspace=workspace, place=place)
+
+
+def role_pin(workspace: str | None, role: str | None) -> str:
+    """The client pinned for ``role`` in ``workspace``, or '' for Any."""
+    if not workspace or not role:
+        return ''
+    from . import store
+    if role not in store.CLIENT_ROLES:
+        return ''
+    return store.role_client(workspace, role)
+
+
+def role_notes(workspace: str, choices_by_place: dict[str | None, list[str]], *,
+               next_reviews: list[dict] | None = None) -> list[dict]:
+    """What the Board's strip says about role pins: an unavailable pin falls
+    back to Rotation, and a Review pin that matches the worker yields to the
+    next client. Each note once while the condition holds."""
+    from . import runners, store
+    notes = []
+    pins = store.role_clients(workspace)
+    # Availability is per place; a pin is unavailable when it is missing from
+    # every place's allowed list (or from this system's when there is only one).
+    allowed_anywhere = {client for choices in choices_by_place.values() for client in choices}
+    for role, pinned in pins.items():
+        if not pinned:
+            continue
+        label = runners.RUNNERS[pinned].label if pinned in runners.RUNNERS else pinned
+        if pinned not in allowed_anywhere:
+            notes.append({'role': role, 'kind': 'unavailable',
+                          'text': f"{role.capitalize()} is pinned to {label}, which cannot run here; "
+                                  'clients take those tasks in turn.'})
+    for state in next_reviews or ():
+        if state.get('role') != 'review':
+            continue
+        pinned = pins.get('review') or ''
+        if not pinned:
+            continue
+        from . import guards
+        did = guards.worker_client(state, workspace)
+        if pinned == did and state.get('client') and state['client'] != pinned:
+            label = runners.RUNNERS[pinned].label if pinned in runners.RUNNERS else pinned
+            other = runners.RUNNERS[state['client']].label if state['client'] in runners.RUNNERS else state['client']
+            notes.append({'role': 'review', 'kind': 'independence', 'task': state['id'],
+                          'text': f"Review is pinned to {label}, which did {state['id']}'s work; "
+                                  f"{other} reviews it."})
+            break  # one note: the strip says so once
+    return notes

@@ -12,7 +12,9 @@ description: The Dispatcher starts a reviewer session for Tasks in Review that a
   - [ADR 0234](0234-the-dispatcher-counts-review-rounds-and-failures-across-paired-devices.md) — its "Second failed review": the review rounds are counted on every paired device
   - [ADR 0255](0255-four-review-rounds-before-the-person-and-failures-that-are-not-the-tasks-do-not-count.md) — its "Second failed review": `dispatch.review_rounds` (4) returned reviews hand a Task to the person, sooner for an unfixed earlier finding
   - [ADR 0261](0261-the-dispatcher-hands-new-work-to-its-clients-in-turn.md) — its reviewer: the next client in the Rotation that did not do the work
+  - [ADR 0298](0298-each-dispatcher-role-may-pin-its-own-client.md) — its reviewer: a Review pin is used when it did not do the work; otherwise the next allowed client
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — its "Pass": the branch a passing review names is deployed by a device with the Deploy role, else merged by the person
+  - [ADR 0304](0304-a-review-run-that-returned-or-passed-finishes-even-when-the-task-moved-on.md) — its Pass and Fail: success is the review session's own move to Done or Ready during the run, not only the Task still being Done or Ready when the run is recorded
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher), [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (which clients), [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (branches and merging)
 
 ## Context

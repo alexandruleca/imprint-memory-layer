@@ -17,6 +17,57 @@ from .view import _View, _view
 _MENTION = re.compile(r'(?<![\w@])@([A-Za-z0-9][A-Za-z0-9._-]*(?:@[A-Za-z0-9][A-Za-z0-9._-]*)?)')
 
 
+_FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
+_PARAGRAPH_BREAK = re.compile(r'(\n[ \t\r]*\n)')
+_BACKTICKS = re.compile(r'`+')
+
+
+def _mentions(text: str) -> list[str]:
+    """The ``@name`` mentions of a comment's prose: what its Markdown code
+    says (``@dataclass``, ``npm install -g @github/copilot``) addresses nobody,
+    nor does an ``@name`` followed by ``/``, a package scope or a path
+    (``@types/node``)."""
+    prose = ''.join(_outside_code_spans(part) for part in _PARAGRAPH_BREAK.split(_outside_fences(text)))
+    return [match.group(1).rstrip('.') for match in _MENTION.finditer(prose)
+            if not prose.startswith('/', match.end())]
+
+
+def _outside_fences(text: str) -> str:
+    """``text`` with each fenced code block's lines emptied, as CommonMark
+    reads fences: up to three spaces, then three or more backticks or tildes,
+    closed by a run of the same character at least as long, or by the end."""
+    lines, fence = [], ''
+    for line in text.split('\n'):
+        run = _FENCE.match(line)
+        rest = line[run.end():] if run else ''
+        if fence:
+            if run and run.group(1)[0] == fence[0] and len(run.group(1)) >= len(fence) and not rest.strip():
+                fence = ''
+            line = ''
+        elif run and not (run.group(1)[0] == '`' and '`' in rest):  # ```x``` on one line is a code span
+            fence, line = run.group(1), ''
+        lines.append(line)
+    return '\n'.join(lines)
+
+
+def _outside_code_spans(paragraph: str) -> str:
+    """``paragraph`` with each inline code span replaced by a space. A span
+    opens with a run of backticks and closes at the next run of the same
+    length; a run nothing closes is a literal backtick."""
+    runs = list(_BACKTICKS.finditer(paragraph))
+    kept, at, index = [], 0, 0
+    while index < len(runs):
+        opening = runs[index]
+        closing = next((later for later in range(index + 1, len(runs))
+                        if len(runs[later].group()) == len(opening.group())), None)
+        if closing is None:
+            index += 1
+            continue
+        kept += [paragraph[at:opening.start()], ' ']
+        at, index = runs[closing].end(), closing + 1
+    return ''.join(kept) + paragraph[at:]
+
+
 _ADDRESS = re.compile(r'^(?:@?[a-z0-9][a-z0-9._-]{0,63}|[a-z0-9][a-z0-9._-]{0,63}@[a-z0-9][a-z0-9._-]{0,63})$')
 
 
@@ -25,7 +76,7 @@ INBOX = 20
 
 def _addresses(values, text: str) -> list[str]:
     found = []
-    for value in [*(values or []), *(m.rstrip('.') for m in _MENTION.findall(text))]:
+    for value in [*(values or []), *_mentions(text)]:
         address = str(value or '').strip().lower()
         if not _ADDRESS.match(address):
             raise ValueError(f'{value!r} is not an address: use "user", "holder", a name, a client, '
@@ -35,22 +86,24 @@ def _addresses(values, text: str) -> list[str]:
     return found[:ASSIGNEES]
 
 
-DISPATCH_OUTCOMES = ('passed', 'returned', 'failed', 'stopped', 'deployed', 'conflict', 'handed-back', 'kept')
-DISPATCH_ROLES = ('work', 'review', 'refine', 'deploy', 'shepherd')
+DISPATCH_OUTCOMES = ('passed', 'returned', 'failed', 'stopped', 'deployed', 'conflict', 'handed-back', 'kept',
+                     'prepared', 'mended', 'refined')
+DISPATCH_ROLES = ('work', 'review', 'refine', 'land', 'deploy', 'shepherd', 'landing', 'mend')
 
 
 def comment(task: str, text: str, *, to=(), actor: dict | None = None, workspace: str | None = None,
-            dispatch: dict | None = None) -> dict:
+            dispatch: dict | None = None, check=None) -> dict:
     """Comment on a Task, optionally addressed; ``@name`` in the text
-    addresses too. ``dispatch`` tags Imprint's own note at the end of a
+    addresses too, outside Markdown code and unless ``/`` follows it. ``dispatch`` tags Imprint's own note at the end of a
     Dispatched run: ``{'run', 'role', 'outcome', 'started'}``, and
     ``'counted': False`` for a failure outside the Task (ADR 0255), which
-    every paired device counts (ADR 0234); only Imprint itself may tag a note."""
+    every paired device counts (ADR 0234). A Land deployment can carry its
+    reviewed and landed commit IDs (ADR 0292). Only Imprint may tag a note."""
     text = _redacted([_text(text, 'comment', TEXT_CHARS, required=True)])[0]
     data = {'text': text, 'to': _addresses(to, text)}
     if dispatch is not None:
         data['dispatch'] = _dispatch_tag(dispatch, actor)
-    state = _change(task, 'comment', data, actor, workspace)
+    state = _change(task, 'comment', data, actor, workspace, check)
     _poke(state, data['to'], workspace)
     return state
 
@@ -84,12 +137,28 @@ def _dispatch_tag(tag: dict, actor: dict | None) -> dict:
     if not isinstance(tag, dict) or not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', str(tag.get('run') or '')) \
             or tag.get('role') not in DISPATCH_ROLES or tag.get('outcome') not in DISPATCH_OUTCOMES \
             or not isinstance(tag.get('started'), bool):
-        raise ValueError('a dispatch tag is {"run", "role", "outcome", "started"}, and "counted": false at most')
+        raise ValueError('a dispatch tag requires run, role, outcome and started, with counted false when supplied')
     if 'counted' in tag and tag['counted'] is not False:
-        raise ValueError('a dispatch tag is {"run", "role", "outcome", "started"}, and "counted": false at most')
+        raise ValueError('a dispatch tag requires run, role, outcome and started, with counted false when supplied')
     kept = {key: tag[key] for key in ('run', 'role', 'outcome', 'started')}
     if tag.get('counted') is False:
         kept['counted'] = False
+    if 'landing' in tag:
+        evidence = tag['landing']
+        if (tag['role'] != 'land' or tag['outcome'] != 'deployed' or not isinstance(evidence, dict)
+                or set(evidence) != {'reviewed', 'commit'} or any(
+                    not isinstance(oid, str) or not re.fullmatch(r'(?:[a-f0-9]{40}|[a-f0-9]{64})', oid)
+                    for oid in evidence.values())):
+            raise ValueError('landing evidence requires reviewed and landed Git object IDs on a Land deployment')
+        kept['landing'] = evidence
+    if 'conflicts' in tag:
+        # The files Git stopped on when a landing session began, which Mend counts on
+        # every device (ADR 0299).
+        files = tag['conflicts']
+        if (tag['role'] != 'landing' or not isinstance(files, list) or not 0 < len(files) <= 20
+                or any(not isinstance(name, str) or not 0 < len(name) <= 300 for name in files)):
+            raise ValueError('conflicts requires 1 to 20 file names on a landing session')
+        kept['conflicts'] = list(files)
     return kept
 
 

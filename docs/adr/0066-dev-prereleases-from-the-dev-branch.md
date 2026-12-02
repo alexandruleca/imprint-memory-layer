@@ -8,7 +8,9 @@ description: Pushes to dev publish prereleases of the next stable version throug
 - Amends:
   - [ADR 0014](0014-main-only-release-packaging.md) — restores automatic dev releases; release builds require main or dev
   - [ADR 0027](0027-symmetric-uninstall-and-branch-sync.md) — releases are no longer main-only: dev publishes prereleases
-- Amended by: [ADR 0108](0108-installations-opt-in-to-dev-builds-in-settings.md) — the dashboard offers dev builds to installations that opt in
+- Amended by:
+  - [ADR 0108](0108-installations-opt-in-to-dev-builds-in-settings.md) — the dashboard offers dev builds to installations that opt in
+  - [ADR 0293](0293-dev-prereleases-are-published-on-demand.md) — dev prereleases come from a manual run on dev, not from every dev push
 - Related: [ADR 0002](0002-build-and-validate-before-publication.md), [ADR 0023](0023-update-by-installation-type.md), [building and releases](../building.md#release-workflow), [installation](../installation.md#install-a-specific-version-or-channel)
 
 ## Context

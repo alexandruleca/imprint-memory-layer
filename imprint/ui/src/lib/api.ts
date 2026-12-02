@@ -51,17 +51,68 @@ export function decideProjectAssociation(body: { workspace: string; source: stri
   return fetchAPI<AssociationReview>("/api/projects/associations", { method: "POST", body: JSON.stringify(body) });
 }
 
+const DASHBOARD_FRAGMENT = "dashboard";
+
+/** Removes the `dashboard=` part from the address's fragment and returns its
+ * value. Every other part, such as a tab (`#board`), stays exactly as written:
+ * rebuilding the fragment with URLSearchParams would turn `board` into `board=`,
+ * which names no tab. */
+function takeSecretFromLocation(): string | null {
+  if (typeof window === "undefined") return null;
+  const parts = window.location.hash.replace(/^#/, "").split("&");
+  const found = parts.find((part) => part.startsWith(`${DASHBOARD_FRAGMENT}=`));
+  if (found === undefined) return null;
+  const rest = parts.filter((part) => part !== found).join("&");
+  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${rest ? `#${rest}` : ""}`);
+  return new URLSearchParams(found).get(DASHBOARD_FRAGMENT) || null;
+}
+
+/** Per-launch secret for routes that act for the person (ADR 0320), from the
+ * URL fragment the desktop app / ``imprint ui open`` set; never fetched over
+ * HTTP. ``null`` when the page was opened without one. */
+let dashboardSecret: string | null | undefined;
+
+/** Server detail when a person-acting write lacks the launch secret (ADR 0320). */
+const PERSON_ACTING_REFUSED = "Only the person's dashboard may do this";
+
+/** What the page shows instead of that bare 403 (ADR 0330). */
+export const PERSON_ACTING_CLOSED =
+  "This page can only read. Reopen the dashboard from the desktop app or run imprint ui open.";
+
+function ensureDashboardSecret() {
+  if (dashboardSecret !== undefined || typeof window === "undefined") return;
+  // The layout's head script has usually moved it out of the address already.
+  const early = window as Window & { __imprintDashboard?: string };
+  const moved = early.__imprintDashboard;
+  delete early.__imprintDashboard;
+  dashboardSecret = moved !== undefined ? moved || null : takeSecretFromLocation();
+}
+
+/** True when this page holds the launch secret and can act for the person. */
+export function canActForPerson(): boolean {
+  ensureDashboardSecret();
+  return !!dashboardSecret;
+}
+
 async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
+  ensureDashboardSecret();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
+      ...(dashboardSecret ? { "X-Imprint-Dashboard": dashboardSecret } : {}),
       ...init?.headers,
     },
   });
   if (!res.ok) {
-    const detail = await res.json().catch(() => ({}));
-    throw new ApiError(typeof detail.detail === "string" ? detail.detail : (detail.error || `Request failed (${res.status})`), detail);
+    const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
+    const message = typeof detail.detail === "string"
+      ? detail.detail
+      : (typeof detail.error === "string" ? detail.error : `Request failed (${res.status})`);
+    throw new ApiError(
+      res.status === 403 && message === PERSON_ACTING_REFUSED ? PERSON_ACTING_CLOSED : message,
+      detail,
+    );
   }
   return res.json();
 }
@@ -452,8 +503,10 @@ export interface SkillVersion {
   replaced_at: number;
   paths: string[];
 }
-export interface SkillFolder { kind: SkillKind; folder: string; clients: string[] }
+export interface SkillFolder { kind: SkillKind; folder: string; clients: string[]; distribution?: string }
 export interface SkillProblem { path: string; problem: string }
+/** A folder in a WSL distribution that is not running: written once it runs (ADR 0301). */
+export interface SkillWaiting { kind: SkillKind; folder: string; distribution: string }
 /** What the last write into the clients' folders did. */
 export interface SkillReport {
   folders: SkillFolder[];
@@ -462,6 +515,8 @@ export interface SkillReport {
   taken: string[];
   kept: string[];
   problems: SkillProblem[];
+  /** An older API omits it. */
+  waiting?: SkillWaiting[];
   at: number;
   error?: string;
 }
@@ -853,7 +908,8 @@ async function readChatEvents(res: Response, onEvent: (ev: ChatEvent) => void) {
 
 // ── Config ──────────────────────────────────────────────────────
 
-/** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183). */
+/** The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
+ * The person-acting secret arrives out-of-band in the URL fragment (ADR 0320). */
 export async function getUiState() {
   return fetchAPI<{ mode?: string; tutorials?: boolean }>("/api/ui");
 }
@@ -882,10 +938,14 @@ export async function getConfig() {
   return fetchAPI<{ settings: ConfigSetting[] }>("/api/config");
 }
 
-export async function setConfigValue(key: string, value: unknown) {
-  return fetchAPI<{ ok: boolean; value: unknown }>(`/api/config/${encodeURIComponent(key)}`, {
+export async function setConfigValue(
+  key: string,
+  value: unknown,
+  stopgap?: { until_tasks?: string; until_date?: string; until_commits?: string },
+) {
+  return fetchAPI<{ ok: boolean; value: unknown; stopgap?: unknown }>(`/api/config/${encodeURIComponent(key)}`, {
     method: "PUT",
-    body: JSON.stringify({ value }),
+    body: JSON.stringify({ value, ...stopgap }),
   });
 }
 
@@ -1200,6 +1260,8 @@ export type AgentSession = {
   project?: string; tasks?: string[]; outcome?: string | null; dispatched_role?: string | null; model?: string | null;
   tokens?: { new_input: number; cached_input: number; output: number } | null;
   conversation?: { source: string; project: string } | null;
+  /** A Cursor session Imprint hosted: History opens its record and can reopen it (ADR 0283). */
+  hosted?: boolean; reopenable?: boolean;
 };
 export type AgentClient = { client: string; sessions: number; connected: number; calls: number; errors: number; last_seen: number };
 export type AgentCall = {
@@ -1226,22 +1288,41 @@ export type LiveActivity = {
   /** The prompt its client shows, which the dashboard can answer (ADR 0249). */
   prompt?: AgentPrompt;
 };
-/** A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249). */
+/**
+ * A permission prompt or question Claude Code shows, recorded by Imprint's PermissionRequest hook (ADR 0249),
+ * a Cursor CLI shell or MCP call about to be asked in its terminal (`client: "cursor"`, ADR 0277), or the
+ * request or question of a session this device hosts (`hosted`, ADR 0281).
+ */
 export type AgentPrompt = {
   id: string; tool: string; kind: "permission" | "question"; description: string | null; preview: string;
   questions: { question: string; header: string; multi: boolean; options: { label: string; description: string }[] }[];
-  /** What "Allow always" adds, in words: Claude Code's own suggestions. */
-  suggestions: string[]; created_at: number; expires_at: number; answered?: boolean;
+  /** What "Allow always" adds, in words: Claude Code's own suggestions, or for a hosted session Cursor's allowlist entry. */
+  suggestions: string[]; created_at: number;
+  /** When it stops waiting; none for a hosted session's, which waits as long as its turn. */
+  expires_at: number | null; answered?: boolean;
   session?: string; cwd?: string | null;
+  /** Cursor's: Deny here, Allow only in its terminal, whose prompt shows once this closes (`expires_at`). */
+  client?: "cursor" | null; terminal_allow?: boolean | null; answered_from?: string | null;
+  /** The hosted session it belongs to (ADR 0281): answered with its client's own choices, a question with Skip. */
+  hosted?: string | null; project?: string | null;
+  /** The entries Cursor adds to its allowlist when Allow always is chosen, as it names them (`Shell(echo)`). */
+  allowlist?: string[] | null;
+  /** Its client's own choices, by name and kind (`allow_once`, `allow_always`, `reject_once`). */
+  options?: { name: string; kind: string }[] | null;
 };
 export type PromptAnswer =
   | { decision: "allow" | "allow_always" }
   | { decision: "deny"; message?: string }
-  | { decision: "answer"; answers: { options: number[]; text?: string }[] };
-/** Claude Code's prompts waiting on this device. */
+  | { decision: "answer"; answers: { options: number[]; text?: string }[] }
+  /** Cursor's: let its own prompt ask in the terminal at once. */
+  | { decision: "terminal" }
+  /** A hosted session's question, left unanswered: its client goes on without the answers. */
+  | { decision: "skip" };
+/** Claude Code's prompts, Cursor's calls about to be asked and hosted sessions' requests, waiting on this device. */
 export const getAgentPrompts = () => fetchAPI<{ prompts: AgentPrompt[] }>("/api/agents/prompts");
 /** Answer one; its hook gives it to Claude Code (`delivered`), or will on its next look (`sent`). 409 when another answer already won or the terminal answered first. */
-export function answerAgentPrompt(id: string, answer: PromptAnswer) {
+export function answerAgentPrompt(id: string, answer: PromptAnswer, remote?: { fingerprint: string; agent: string }) {
+  if (remote) return remoteAgentAction<{ state: "delivered" | "sent" }>(remote.fingerprint, remote.agent, "answer", { prompt: id, answer });
   return fetchAPI<{ state: "delivered" | "sent" }>(`/api/agents/prompts/${encodeURIComponent(id)}/answer`, {
     method: "POST", body: JSON.stringify(answer),
   });
@@ -1266,6 +1347,8 @@ export type LiveAgent = {
   messages?: AgentMessage[];
   /** Prompts its client shows, which the dashboard can answer (ADR 0249). */
   prompts?: AgentPrompt[];
+  /** A Cursor session Imprint hosts over ACP: panel reads Imprint's record (ADR 0283). */
+  hosted?: boolean; title?: string | null;
 };
 /** One of the person's messages to an agent session, and how far it got (ADR 0245). */
 export type AgentMessage = {
@@ -1275,21 +1358,42 @@ export type AgentMessage = {
   seen_at?: number | null;
 };
 /** Send the person's message to a running agent session on this device. */
-export function sendAgentMessage(sessionId: string, text: string) {
+export function sendAgentMessage(sessionId: string, text: string, fingerprint?: string) {
+  if (fingerprint) return remoteAgentAction<{ message: AgentMessage }>(fingerprint, sessionId, "message", { text });
   return fetchAPI<{ message: AgentMessage }>(`/api/agents/${encodeURIComponent(sessionId)}/messages`, { method: "POST", body: JSON.stringify({ text }) });
 }
 export function getAgentMessages(sessionId: string) {
   return fetchAPI<{ messages: AgentMessage[] }>(`/api/agents/${encodeURIComponent(sessionId)}/messages`);
 }
-/** One part of a session's conversation, read from its transcript (ADR 0244). */
+/** One part of a session's conversation, read from its transcript (ADR 0244). A Cursor tool call has
+ * `no_result` (Cursor records none), and `turn` is the end of a Cursor turn with its `status` (ADR 0276).
+ * A hosted session's record (ADR 0278) adds `permission` (the person's answer to a request or a question, its
+ * `decision`; ADR 0281), `notice` (what Imprint says: a failed start, a stop) and `open` on a reply still being written. */
 export type ConversationEntry = {
-  kind: "prompt" | "reply" | "tool" | "result" | "context"; id: string; at: number | null;
-  text?: string; call?: string; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
+  kind: "prompt" | "reply" | "tool" | "result" | "context" | "turn" | "permission" | "notice"; id: string; at: number | null;
+  text?: string; call?: string | null; tool?: string; label?: string; detail?: string; input?: string; error?: boolean; origin?: string | null;
+  no_result?: boolean; status?: string | null; open?: boolean;
+  /** A hosted record's order and version (ADR 0278); a transcript's entries have neither. */
+  n?: number; v?: number;
+  decision?: "allowed" | "rejected" | "unanswered" | "answered" | "skipped";
 };
 export type ConversationPart = {
-  client: "claude" | "codex" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
+  client: "claude" | "codex" | "cursor" | null; entries: ConversationEntry[]; start: number; next: number; size: number; more_before: boolean;
   messages: AgentMessage[]; transcript: boolean;
+  /** Over the live link: how many of the oldest messages were left out to fit a frame (ADR 0251). */
+  messages_left_out?: number;
+  remote_actions?: ConversationEntry[];
 };
+
+function remoteAgentAction<T>(fingerprint: string, agent: string, action: "answer" | "message" | "stop", body: object) {
+  return fetchAPI<T>(`/api/agents/remote/${encodeURIComponent(fingerprint)}/${encodeURIComponent(agent)}/actions/${action}`, {
+    method: "POST", body: JSON.stringify(body),
+  });
+}
+
+export function stopRemoteAgent(fingerprint: string, agent: string, run: string) {
+  return remoteAgentAction<{ stopped: boolean }>(fingerprint, agent, "stop", { run });
+}
 /** A running session's conversation: its end, an earlier part (`before`), or what was written since `after`. */
 export function getConversation(sessionId: string, at: { after?: number; before?: number } = {}) {
   const qs = new URLSearchParams();
@@ -1297,17 +1401,99 @@ export function getConversation(sessionId: string, at: { after?: number; before?
   if (at.before !== undefined) qs.set("before", String(at.before));
   return fetchAPI<ConversationPart>(`/api/agents/${encodeURIComponent(sessionId)}/conversation${qs.size ? `?${qs}` : ""}`);
 }
+/** A linked device's agent's conversation through the live link (ADR 0251): read and redacted on that device. */
+export function getRemoteConversation(fingerprint: string, sessionId: string, at: { after?: number; before?: number } = {}) {
+  const qs = new URLSearchParams();
+  if (at.after !== undefined) qs.set("after", String(at.after));
+  if (at.before !== undefined) qs.set("before", String(at.before));
+  return fetchAPI<ConversationPart>(
+    `/api/agents/remote/${encodeURIComponent(fingerprint)}/${encodeURIComponent(sessionId)}/conversation${qs.size ? `?${qs}` : ""}`);
+}
 export type LiveOther = { name: string | null; client: string | null; device: string | null; task: string; title: string;
   project: string; status: TaskStatus; next: string | null; progress_at: number | null; stalling: boolean };
+/** A device this one keeps a live link with (ADR 0251): online or not, and its agents in Live's own shape as its
+ * last report carried them, while the Agents page watches. None while it is offline or before its first report. */
+export type LiveDevice = {
+  fingerprint: string; name: string; online: boolean; since: number | null; seen_at: number | null;
+  answer_workspaces?: string[];
+  /** When its report came; null until one has. */
+  report_at: number | null; agents: LiveAgent[];
+  counts: { needs_answer: number; waiting: number; working: number; idle: number };
+  /** Agents its report left out to fit a frame. */
+  truncated: number; error: string | null;
+};
 export type LiveReport = {
   now: number; device: string; agents: LiveAgent[]; others: LiveOther[];
+  /** Board holders shown as a linked device's agents are not in `others`; `counts.others` counts both. */
   counts: { needs_answer?: number; working: number; waiting: number; idle: number; others: number };
   today: { client: string; new_input: number; cached_input: number; output: number }[];
+  /** Linked devices (ADR 0251); absent from an older server. */
+  devices?: LiveDevice[];
 };
 
-/** This device's running agents and what each is doing (ADR 0233). */
+/** This device's running agents and what each is doing (ADR 0233), with linked devices' (ADR 0251). */
 export function getLive() {
   return fetchAPI<LiveReport>("/api/agents/live");
+}
+
+// ── Hosted sessions (ADR 0278) ─────────────────────────────────
+
+export type HostedState = "starting" | "working" | "waiting" | "idle" | "stopping" | "ended";
+/** A Cursor session Imprint hosts over ACP: started, talked to and stopped from the dashboard. */
+export type HostedSession = {
+  id: string; client: string; label: string; project: string; workspace: string; folder: string | null; distro: string | null;
+  model: string | null; mode: "agent" | "plan" | "ask"; title: string | null;
+  /** The Task it was started to work on (ADR 0297); an older server omits it. */
+  task?: { id: string; title: string } | null;
+  state: HostedState; turn_at: number | null;
+  started_at: number; ended_at: number | null; outcome: string | null; detail: string | null; last_at: number | null;
+  active_at?: number | null; sandbox: boolean; notice: string; hosted?: boolean; reopenable?: boolean;
+  queue: { id: string; text: string; sent_at: number }[];
+  /** Its permission requests and questions, as Live and Needs you show them, answered with `answerAgentPrompt` (ADR 0281). */
+  prompts: AgentPrompt[];
+};
+export type HostedEntry = ConversationEntry & { n: number; v?: number };
+export type HostedList = { sessions: HostedSession[]; max: number; running: number; notice: string };
+export type HostedProject = { project: string; path: string | null; distro: string | null; cwd: string | null; available: boolean; reason: string | null };
+export type HostedOptions = {
+  client: string; label: string; workspace: string; projects: HostedProject[]; modes: string[]; max: number; running: number; notice: string;
+};
+export type HostedModel = { id: string; name: string; current: boolean };
+export type HostedConversation = { session: HostedSession; entries: HostedEntry[]; version: number };
+
+export function getHostedSessions() {
+  return fetchAPI<HostedList>("/api/agents/hosted");
+}
+/** What the start form offers: the projects with a folder here, the modes and the cap; `project` (a Task's) is
+ * among them, unavailable with its reason when it cannot run here. */
+export function getHostedOptions(project?: string) {
+  return fetchAPI<HostedOptions>(`/api/agents/hosted/options${project ? `?${new URLSearchParams({ project })}` : ""}`);
+}
+/** Cursor's models where the project's session would run. */
+export function getHostedModels(project: string) {
+  return fetchAPI<{ models: HostedModel[] }>(`/api/agents/hosted/models?${new URLSearchParams({ project })}`);
+}
+/** A session in `project` with `text` first; or, with `task`, one on that Task in its project, `text` a note after it. */
+export function startHosted(body: ({ project: string; task?: never } | { task: string; project?: never }) & {
+  text: string; model?: string | null; mode?: string;
+}) {
+  return fetchAPI<{ session: HostedSession }>("/api/agents/hosted", { method: "POST", body: JSON.stringify(body) });
+}
+/** The session and the entries of its record changed after `after` (0: all of it). */
+export function getHostedConversation(id: string, after = 0) {
+  return fetchAPI<HostedConversation>(`/api/agents/hosted/${encodeURIComponent(id)}/conversation?after=${after}`);
+}
+/** Sent at once when no turn runs, else when it ends; `now` cancels the running turn and sends it next. */
+export function sendHostedMessage(id: string, text: string, now = false) {
+  return fetchAPI<{ message: { id: string; text: string; sent_at: number; state: "waiting" | "sent" } }>(
+    `/api/agents/hosted/${encodeURIComponent(id)}/messages`, { method: "POST", body: JSON.stringify({ text, now }) });
+}
+export function stopHosted(id: string) {
+  return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/stop`, { method: "POST" });
+}
+/** Reopen an ended hosted session: a new process loads Cursor's ACP session (ADR 0283). */
+export function reopenHosted(id: string) {
+  return fetchAPI<{ session: HostedSession }>(`/api/agents/hosted/${encodeURIComponent(id)}/reopen`, { method: "POST" });
 }
 
 export function getAgents({ limit = 50, before, client, q, project, agent, substantial }: {
@@ -1352,11 +1538,17 @@ export type BoardTask = {
   dispatch?: boolean;
   position: number | null; acceptance: string[]; tags: string[]; assignees: string[];
   feature: string | null; feature_title: string | null; blockers: string[]; open_blockers: string[]; tasks: string[];
+  /** Unix seconds when a ready-to-go Refinement can move to Ready. */
+  ready_at?: number;
   /** The Tasks that wait on this one. */
   blocking: string[];
-  blocked: { reason: string; by: TaskPerson; at: number } | null;
+  /** `question`: the id of the Question the mark asks (ADR 0256). */
+  blocked: { reason: string; by: TaskPerson; at: number; question?: string } | null;
   holder: TaskHolder | null; previous_holder: TaskHolder | null; stalling: boolean; stale: boolean; worked_by: string | null;
   last_checkpoint: TaskCheckpoint | null; checkpoints: number; comments: TaskComment[]; comment_count: number;
+  /** On a Done Task: whether its work is on the project's base (ADR 0288). */
+  landing?: { landed: boolean; reason?: string | null; label: string; action?: string | null;
+    links?: { label: string; url: string }[]; since?: number | null; escalated?: boolean; unknown?: boolean };
   created_at: number; created_by: TaskPerson; updated_at: number; ended_at: number | null; status_at: number;
   /** Ids it had before another device's Task with the same id made it take a new one. */
   former_ids?: string[];
@@ -1399,27 +1591,56 @@ export type TaskAction = "move" | "edit" | "append" | "comment" | "tags" | "assi
 export type TaskInbox = { workspace?: string; comments: (TaskComment & { task: string; title: string; workspace?: string })[]; review: BoardTask[] };
 
 /** One thing waiting for the person, with its reason (ADR 0241). */
+/** A Question an agent asked on a Task (ADR 0256): its options, the recommended one (an index) and its category.
+ * `assumed` is what Imprint took once a decision's wait was over; `until`, when a decision will be assumed. */
+export type TaskQuestion = {
+  id: string; text: string; options: string[]; recommendation: number | null;
+  category: "decision" | "security" | "data-loss" | "spending" | "access";
+  assumed: string | null; assumed_at: number | null; until: number | null;
+};
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
+  /** The Question the row answers (ADR 0256). */
+  question?: TaskQuestion;
   /** Its Task's project; absent from an older API (ADR 0248). */
   project?: string | null;
-  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270). */
+  /** Where the person acts on it: a reviewed Task's pull request or compare page (ADR 0270), or a Done Task waiting to land (ADR 0288). */
   links?: { label: string; url: string }[];
+  /** A Waiting-to-land row older than a day, counted on the orb and tray (ADR 0288). */
+  escalated?: boolean;
+  /** A day's Mend digest (ADR 0315): its first entries, how many more, and the Tasks Mend filed. */
+  digest?: MendDigest;
+};
+export type MendDigest = {
+  day: string;
+  counts: { mendings: number; diagnosed: number; undiagnosed: number; performed: number; refused: number };
+  entries: MendLogEntry[]; more: number; filed: MendFiled[];
 };
 export type NeedsYouList = { workspace: string; rows: NeedsYouRow[] };
-export function getNeedsYou() {
-  return fetchAPI<NeedsYouList>("/api/tasks/needs-you");
+/** How long the Needs-you list may take before the dashboard says so and offers a retry. */
+export const NEEDS_YOU_TIMEOUT_MS = 30_000;
+export async function getNeedsYou() {
+  try {
+    return await fetchAPI<NeedsYouList>("/api/tasks/needs-you", { signal: AbortSignal.timeout(NEEDS_YOU_TIMEOUT_MS) });
+  } catch (e) {
+    if ((e as { name?: string } | null)?.name === "TimeoutError") {
+      throw new Error(`The list did not answer within ${NEEDS_YOU_TIMEOUT_MS / 1000} seconds.`);
+    }
+    throw e;
+  }
 }
 /** Dismiss one row: a comment is read; another row hides until its reason starts again (ADR 0265). */
 export function dismissNeedsYou(row: Pick<NeedsYouRow, "id" | "workspace">) {
   return fetchAPI<{ dismissed: boolean }>("/api/tasks/needs-you/dismiss", { method: "POST", body: JSON.stringify({ id: row.id, workspace: row.workspace }) });
 }
-/** Dismiss several rows of one workspace in one call; answers how many were shown (ADR 0248). */
-export function dismissNeedsYouRows(ids: string[], workspace: string) {
-  return fetchAPI<{ dismissed: number }>("/api/tasks/needs-you/dismiss", { method: "POST", body: JSON.stringify({ ids, workspace }) });
+/** Dismiss any rows, of any workspaces, in one call; answers how many were shown (ADR 0248). */
+export function dismissNeedsYouRows(rows: Pick<NeedsYouRow, "id" | "workspace">[]) {
+  return fetchAPI<{ dismissed: number }>("/api/tasks/needs-you/dismiss", {
+    method: "POST", body: JSON.stringify({ rows: rows.map(({ id, workspace }) => ({ id, workspace })) }),
+  });
 }
 
 /** The workspace's Board by status, filtered, with what every filter offers. */
@@ -1450,6 +1671,11 @@ export function changeTask(id: string, action: TaskAction, body: Record<string, 
 export function readyForPickup(id: string) {
   return fetchAPI<{ task: BoardTask; read: number }>(`/api/tasks/${encodeURIComponent(id)}/pickup`, { method: "POST" });
 }
+/** Answer a Task's Question (ADR 0256): an option by its number from 1, or the person's own words. */
+export function answerQuestion(id: string, answer: { option?: number; text?: string; question?: string; workspace?: string }) {
+  return fetchAPI<{ task: BoardTask; reopened: boolean; follow_up: string | null }>(
+    `/api/tasks/${encodeURIComponent(id)}/answer`, { method: "POST", body: JSON.stringify(answer) });
+}
 export function deleteTask(id: string) {
   return fetchAPI<{ id: string; deleted: boolean }>(`/api/tasks/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
@@ -1467,10 +1693,22 @@ export function setAutonomy(value: Autonomy) {
 export type DispatchRun = {
   id: string; workspace: string; task: string; title: string; project: string; client: string; role: string;
   pid: number | null; worktree: string | null; branch: string | null; base: string | null; started_at: number;
-  ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "conflict" | null; detail: string | null;
+  ended_at: number | null; exit_code: number | null; outcome: "review" | "passed" | "returned" | "refined" | "mended" | "failed" | "stopped" | "lost" | "refused" | "deployed" | "pull-request" | "conflict" | null; detail: string | null;
 };
 /** What a device's Dispatcher may do in a workspace, each switched on by the person (ADR 0237). */
-export type DispatchRole = "work" | "review" | "refine" | "deploy" | "shepherd";
+export type DispatchRole = "work" | "review" | "refine" | "land" | "mend";
+/** The GitHub gate's account of this device (ADR 0326): gh calls in the last hour, each budget
+ * left as last read (with its reset, seconds since the epoch), and what the gate holds, each said once. */
+export type GitHubBudget = {
+  calls: number; by_kind: { core: number; graphql: number }; deferred: number;
+  budget: Partial<Record<"core" | "graphql", { limit: number; remaining: number; reset: number | null; read_at: number }>>;
+  floor: number; stops: { kind: string; until: number; reason: string }[]; notes: string[];
+};
+export function getDispatchGitHub() {
+  return fetchAPI<GitHubBudget>("/api/tasks/dispatch/github");
+}
+/** Session-starting roles that may pin a client; Land and Mend join when those roles exist. */
+export type DispatchClientRole = "work" | "review" | "refine" | "land" | "mend";
 /** This device's Dispatcher for the active workspace: the Board's strip. */
 export type DispatchStatus = {
   workspace: string; on: boolean; server: boolean; autonomy: Autonomy; running: DispatchRun[]; recent: DispatchRun[];
@@ -1484,7 +1722,12 @@ export type DispatchStatus = {
   limits?: { today: number; daily: number; concurrency: number };
   /** The clients the person unticked (dispatch.excluded_clients), also those this device cannot start right now. */
   excluded?: string[];
-  next: { id: string; title: string; project: string; client: string; role: DispatchRole }[];
+  next: { id: string; title: string; project: string; client: string; role: DispatchRole; handback?: boolean }[];
+  /** Reviewed Tasks Land leaves until their Blockers land (ADR 0282), with what it says of
+   * each ("waits for T-… to land"): a wait, not a failure. An older API omits it. */
+  waiting?: { id: string; title: string; project: string; role: DispatchRole; waits_for: string[]; waits: string }[];
+  /** Projects where Work starts no new Ready Task while reviewed work waits to land (ADR 0289); an older API omits it. */
+  paused?: { project: string; count: number; since?: number | null; message: string }[];
   /** The clients it can start here (ADR 0222): available ones with a version, the rest with the reason. */
   clients: { client: string; label: string; available: boolean; version: string | null; reason: string | null;
     allowed: boolean; default: boolean;
@@ -1494,6 +1737,12 @@ export type DispatchStatus = {
     where: string | null }[];
   /** The client every unassigned Task goes to, or "" when they go to the clients in turn (ADR 0261); an older API omits it. */
   default_client?: string;
+  /** Optional client per session-starting role; "" is Any (Rotation). An older API omits it. */
+  role_clients?: Partial<Record<DispatchClientRole, string>>;
+  /** The roles that may pin a client, including ones the strip does not show yet. */
+  client_roles?: DispatchClientRole[];
+  /** Unavailable pins and Review independence: each once while the condition holds. */
+  role_client_notes?: { role: string; kind: string; text: string; task?: string }[];
   /** Projects this device clones because a role has work there and it has no folder (ADR 0253); an older API omits it. */
   setup?: { project: string; state: "cloning" | "failed" | "ready"; reason?: string; remote?: string; path?: string;
     distro?: string | null; next_at?: number; at: number; imprint_clone?: boolean }[];
@@ -1503,18 +1752,59 @@ export type DispatchStatus = {
   keep?: boolean;
   /** Paired devices, by id, that keep to themselves. */
   keeping?: string[];
+  /** Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299). */
+  symptoms?: {
+    kind: string; id: string; task?: string | null; title: string; facts: string; reason?: string;
+    since?: number | null; age?: number; workspace: string; project?: string | null; device?: string | null;
+    /** A not-landed Task's reason and what to do about it; the strip groups symptoms alike in both. */
+    cause?: string | null; action?: string | null;
+  }[];
+  /** Role switches marked temporary on this device, with what restores them (ADR 0331); an older API omits it. */
+  stopgaps?: { role: DispatchRole; previous: "on" | "off"; current: "on" | "off"; until_kind: "tasks" | "commits" | "date";
+    until_value: string | string[]; condition: string }[];
+  /** This device's gh calls and the GitHub budget left (ADR 0326); an older API omits it. */
+  github?: GitHubBudget;
 };
 /** ``refresh`` checks the clients again, as the strip does when it first opens. */
 export function getDispatch(refresh = false) {
   return fetchAPI<DispatchStatus>(`/api/tasks/dispatch${refresh ? "?refresh=true" : ""}`);
 }
-/** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), or the older
- * on/refine switches; the person's choice only. */
-export function setDispatch(change: { roles?: DispatchRole[]; on?: boolean; refine?: boolean; keep?: boolean }) {
+/** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), pin role
+ * clients, keep-to-device, or the older on/refine switches; the person's choice only. With `roles`,
+ * an `until_*` condition marks the roles it switches as a temporary stopgap (ADR 0331). */
+export function setDispatch(change: {
+  roles?: DispatchRole[]; role_clients?: Partial<Record<DispatchClientRole, string>>;
+  on?: boolean; refine?: boolean; keep?: boolean;
+  until_tasks?: string; until_commits?: string; until_date?: string;
+}) {
   return fetchAPI<DispatchStatus>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });
 }
 export function stopDispatched(id: string) {
   return fetchAPI<{ run: DispatchRun }>(`/api/tasks/dispatch/${encodeURIComponent(id)}/stop`, { method: "POST" });
+}
+/** "Mend this Task" (ADR 0314): a mending of the Task on this device now, with or without a symptom.
+ * The API refuses it with the reason when a limit or another device holds it back. */
+export function mendTask(id: string) {
+  return fetchAPI<{ run: { id: string; task: string; client: string; role: string; started_at: number } }>(
+    `/api/tasks/${encodeURIComponent(id)}/mend`, { method: "POST", body: "{}" });
+}
+/** A Task a mending filed, as the Board knows it now. */
+export type MendFiled = { id: string; title: string | null; status: TaskStatus | null };
+/** One entry of this device's Mend log (ADRs 0311, 0315): a mending's diagnosis, or a repair
+ * Imprint performed or refused (outcome `performed` or `refused`). */
+export type MendLogEntry = {
+  id: string; at: number; kind: string; task: string | null; title: string | null; project: string | null;
+  diagnosis: string; outcome: string | null; detail: string | null; run: string | null; live_holder: boolean;
+  filed: MendFiled[];
+};
+export type MendLogPage = {
+  workspace: string; device: string; total: number; offset: number; entries: MendLogEntry[];
+  /** The offset of the next page, or null at the end. */
+  next: number | null;
+};
+/** This device's Mend log for the workspace on show, newest first, one page at a time. */
+export function getMendLog(offset = 0, limit = 20) {
+  return fetchAPI<MendLogPage>(`/api/tasks/mend-log?offset=${offset}&limit=${limit}`);
 }
 /** Comments agents addressed to the user, unread, and the Tasks waiting in Review. */
 export function getTaskInbox() {

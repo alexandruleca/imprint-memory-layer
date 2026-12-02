@@ -381,6 +381,12 @@ starts a new one.
 
 ## Hey Echo
 
+[`wake.js`](../ui-electron/wake.js) keeps the choice in the desktop profile's unsynced `wake.json` and opens the listener at `/wake/`.
+The listener's energy gate sends the start of each speech burst to `WS /api/voice/wake/stream`.
+[`wake_worker.py`](../imprint/wake_worker.py) runs the low-priority check, using Silero and Whisper `tiny.en` with the phrase as hotwords in [`wake.py`](../imprint/wake.py).
+A detected phrase shows Echo without taking focus.
+The rest of the sentence becomes the first question.
+
 In the desktop app, Echo can wake when you say **“Hey Echo”** (also “Hi Echo” or
 “OK Echo”), with your question in the same sentence: “Hey Echo, what did we
 decide yesterday?” It is off until you turn it on, and it is not offered in a

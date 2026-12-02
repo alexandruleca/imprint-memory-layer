@@ -120,6 +120,18 @@ def _board_project() -> str | None:
     return derive_project(client_path(_session.get('directory') or '')) or None
 
 
+def _request_meta(context) -> dict:
+    """A tool call's ``_meta``: the request's, as the SDK keeps it, with the
+    keys a client added beside the protocol's own."""
+    request = getattr(getattr(context, 'fastmcp_context', None), 'request_context', None)
+    meta = getattr(request, 'meta', None)
+    if meta is None:
+        meta = getattr(context.message, 'meta', None)
+    if hasattr(meta, 'model_dump'):
+        meta = meta.model_dump(by_alias=True)
+    return meta if isinstance(meta, dict) else {}
+
+
 class _SessionNotice(Middleware):
     """Prefix the session's workspace question to its first tool result."""
 
@@ -146,11 +158,20 @@ class _BoardNotice(Middleware):
     prefix what the Board has for this session (ADRs 0210, 0212)."""
 
     async def on_call_tool(self, context, call_next):
+        client = _calling_client(context.fastmcp_context)
+        try:
+            from . import tasks_tool
+            from .tasks import client_id
+            # Bind Codex's conversation before the tool can name or claim it.
+            if client_id(client) == 'codex':
+                tasks_tool.learn_conversation(_request_meta(context))
+        except Exception:  # Learning it must never cost the agent its call.
+            pass
         result = await call_next(context)
         try:
             from . import tasks_tool
             tasks_tool.touch()
-            notice = tasks_tool.notices(client=_calling_client(context.fastmcp_context))
+            notice = tasks_tool.notices(client=client)
         except Exception:  # The Board must not cost the agent its result.
             return result
         if not notice or not isinstance(result, ToolResult):
@@ -1754,6 +1775,9 @@ def task_edit(
     next_step: str = "",
     name: str = "",
     to: list[str] | None = None,
+    options: list[str] | None = None,
+    recommendation: str = "",
+    category: str = "",
     workspace: str = "",
     ctx: Context | None = None,
 ) -> str:
@@ -1765,8 +1789,8 @@ def task_edit(
     Args:
         action: "create"; on an existing task: "edit" (replace the fields given), "append" (add
                 text to the description), "move" (to status), "tag"/"assign" (add, remove),
-                "link" (feature, and blockers to add/remove), "block" (text is the reason),
-                "unblock" or "cancel"; "claim" (take it to work on), "checkpoint" (record
+                "link" (feature, and blockers to add/remove), "block" (text is the reason; with
+                options, a Question to the person), "unblock" or "cancel"; "claim" (take it to work on), "checkpoint" (record
                 progress while you hold it) or "release" (let it go unfinished); "name" (choose
                 the name you go by on the Board, before your first claim or comment); "comment"
                 (text, optionally to someone)
@@ -1795,6 +1819,10 @@ def task_edit(
         name: For name, 2 to 24 letters, digits and hyphens that others will know you by
         to: For comment, whom it is for: "user", "holder", an agent's name, a client ("codex"),
             "@device" or "client@device"; @name in the text addresses too; none means the holder
+        options: For block, a Question to the person (text is the question): 2 to 4 choices
+        recommendation: For a Question, the option you recommend (its text or number, from 1)
+        category: For a Question: "decision" (assumed as recommended after the wait),
+                  "security", "data-loss", "spending" or "access" (these always wait for the person)
         workspace: Target workspace (default: the session's)
     """
     from . import tasks_tool
@@ -1810,7 +1838,43 @@ def task_edit(
                              project=project, status=status, priority=priority, position=position,
                              acceptance=acceptance, feature=feature, add=add, remove=remove, text=text,
                              token=token, branch=branch, commit=commit, files=files, next_step=next_step, to=to,
-                             kind=kind or None)
+                             kind=kind or None, options=options, recommendation=recommendation, category=category)
+
+
+@mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
+def mend_repair(
+    repair: Literal["remove_blocker", "repoint_handoff", "release_claim", "rerun_ci", "comment_instructions"],
+    task: str = "",
+    blocker: str = "",
+    evidence: str = "",
+    run_id: str = "",
+    instructions: str = "",
+    workspace: str = "",
+) -> str:
+    """Ask Imprint to perform one of five Mend repairs. Only a running mending
+    may call this. Imprint re-runs its own check and performs the repair only
+    when the check holds; every request is logged, and refusals belong in the
+    diagnosis comment.
+
+    Args:
+        repair: One of remove_blocker, repoint_handoff, release_claim, rerun_ci,
+                comment_instructions
+        task: The Task the repair is for (required except for some CI re-runs)
+        blocker: For remove_blocker, the Blocker Task id whose work is on the base
+        evidence: Why you ask (logged; Imprint does not trust it for the check)
+        run_id: For rerun_ci, the GitHub Actions run id (or put a run URL in evidence)
+        instructions: For comment_instructions, numbered steps for the next worker
+        workspace: Target workspace (default: the session's)
+    """
+    from .dispatch import repairs
+    try:
+        result = repairs.request(
+            repair, task=task, blocker=blocker, evidence=evidence, run_id=run_id,
+            instructions=instructions, workspace=workspace)
+    except repairs.RepairError as error:
+        return str(error)
+    verb = 'Performed' if result['performed'] else 'Refused'
+    return f"{verb} {result['repair']}: {result['reason']}"
 
 
 def _first_meaningful_line(text: str, max_len: int = 200) -> str:

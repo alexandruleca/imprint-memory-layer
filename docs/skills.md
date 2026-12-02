@@ -19,11 +19,19 @@ Each client reads skills and personas from its own folders. Imprint writes each 
 | GitHub Copilot | `~/.agents/skills`, `~/.copilot/skills` | — |
 | OpenCode | `~/.agents/skills`, `~/.config/opencode/skills`, `~/.claude/skills` | — |
 
-With Claude Code and Codex connected, skills go to `~/.claude/skills` and `~/.agents/skills`, and personas to `~/.claude/agents` and `~/.codex/agents`; Cursor, Copilot and OpenCode already read one of those skill folders, and Cursor reads Claude Code's agents. Cline, Claude Desktop, ChatGPT Desktop and OpenClaw read no such folders: they reach your items [through Imprint's MCP server](#through-imprints-mcp-server). The Skills page shows the folders in use and which clients read each.
+With Claude Code and Codex connected, skills go to `~/.claude/skills` and `~/.agents/skills`, and personas to `~/.claude/agents` and `~/.codex/agents`; Copilot and OpenCode already read one of those skill folders, and Cursor reads Claude Code's agents. Cline, Claude Desktop, ChatGPT Desktop and OpenClaw read no such folders: they reach your items [through Imprint's MCP server](#through-imprints-mcp-server). The Skills page shows the folders in use and which clients read each.
 
-Only this computer's folders are written: WSL profiles connected to a Windows installation get no files yet, and their sessions reach your items through the MCP server.
+Cursor's coverage list still feeds the fewest-folders plan, and wherever Cursor is connected every skill also goes into its own `~/.cursor/skills` as a required target, because only that folder reaches every Cursor surface ([ADR 0300](adr/0300-cursors-skills-go-into-its-own-folder.md)). Cursor lists a name it finds in several folders once, preferring its own copy. Skills you already keep there stay as they are and show up for adoption.
+
+### In WSL
+
+On a Windows installation, every WSL profile you registered a client in (`imprint wsl setup`, or the installer's WSL choices) gets the same folders in that profile's home: `~/.cursor/skills` for Cursor there, `~/.claude/skills` and `~/.claude/agents` for Claude Code, `~/.agents/skills` and `~/.codex/agents` for Codex, `~/.agents/skills` for Copilot. Imprint addresses them as `\\wsl.localhost\<distribution>` paths and, when the registration names a Linux user, reads and writes as that user inside the distribution (so a private home works and the files are theirs); otherwise ordinary path I/O is enough because UNC is the default user ([ADR 0301](adr/0301-skills-and-personas-reach-the-homes-of-registered-wsl-profiles.md)). The Skills page lists them as, for example, "Cursor in WSL Ubuntu".
+
+Opening a stopped distribution's files starts it, so Imprint writes into a distribution only while it runs. Until then its folders show as waiting on the Skills page and in `imprint skills apply`, and the dashboard's next pass after the distribution starts (at most 5 minutes) brings them up to date. `imprint wsl setup` and `imprint wsl remove` write or clean that profile's folders at once.
 
 ### Personas in Codex
+
+[`registry_formats.py`](../imprint/registry_formats.py) renders the TOML Codex loads.
 
 Codex reads a custom agent as a TOML file, so a persona sits in `~/.codex/agents` as `<name>.toml` with its `name`, `description` and, as `developer_instructions`, the text after its front matter. Settings for Codex alone go in the persona's front matter under `codex:` and are written as top-level keys; Claude Code and Cursor ignore them:
 
@@ -43,6 +51,8 @@ Only text, numbers and true/false values carry over. An edit made in the TOML fi
 
 ## What Imprint touches
 
+[`registry.py`](../imprint/registry.py) stores the files verbatim in `data/registry.sqlite3`, and [`registry_files.py`](../imprint/registry_files.py) reconciles the client copies.
+
 Each folder Imprint writes into holds `.imprint-managed.json`, listing what Imprint wrote there. From it:
 
 - **What you made yourself stays yours.** A skill folder or persona file Imprint did not write is never overwritten or removed. When one has the name of an item in the registry, the Skills page reports it; adopt it or rename one of the two.
@@ -53,9 +63,11 @@ Passes run after every change in Imprint, after a sync brings items, when the da
 
 ## Through Imprint's MCP server
 
+[`skills_tool.py`](../imprint/skills_tool.py) implements the MCP registry tools.
+
 Every client connected to Imprint, the desktop apps and WSL sessions included, can find and use your items without any folder:
 
-- **Listed at the start of each session.** The MCP server's instructions name each active skill and persona with its description, after your guidelines, within about 1,500 tokens. A client that already loads them from its own folders on this computer (Claude Code, Codex, Cursor or OpenCode, as the last write reported) is not given that list again.
+- **Listed at the start of each session.** The MCP server's instructions name each active skill and persona with its description, after your guidelines, within about 1,500 tokens. A client that already loads them from its own folders on this computer (Claude Code, Codex, Cursor or OpenCode, as the last write reported) is not given that list again. WSL sessions still get the list, though their folders now hold the items too.
 - **`skills`** (read-only) lists them with `action="list"` and reads one with `action="get", name=...`: its `SKILL.md` or `PERSONA.md`, or another file of a skill with `path`, paged with `start`.
 - **`skill_edit`** creates one (`action="create"`, from a name, description and instructions, or from its files) or changes one (`action="edit"`: a new description or instructions, files added, replaced or removed with `null`, or `state` `disabled` or `active`). Each change is written into the clients' folders at once and reaches your paired devices with the next sync; the replaced version stays in this device's history. Removing an item is yours to do, here or on the Skills page.
 - Built-in skills are listed, marked `built-in`, and read like your own. `skill_edit` only enables or disables one: asked to change it, it refuses and points to forking. A skill it creates with a built-in's name is that built-in's fork.

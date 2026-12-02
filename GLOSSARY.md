@@ -41,7 +41,7 @@ Where a Task stands: **Backlog** (captured, not yet ready to start), **Ready** (
 _Avoid_: column, state, stage
 
 **Blocked**:
-A mark on a Task, with a reason, that work on it cannot continue; it is not a Status, so the Task keeps its place.
+A mark that pauses work, review and landing for a Task and gives the reason. The Task keeps its Status.
 _Avoid_: on hold, stuck
 
 **Question**:
@@ -113,15 +113,27 @@ _Avoid_: hijack, steal, reassignment
 ### Dispatching
 
 **Dispatcher**:
-The part of Imprint on one device that, for each role the person switches on for a workspace (Work, Review, Refine), picks Tasks that are open, waiting for Review or in Backlog without criteria and starts Dispatched sessions for them; it is not an agent itself.
+The part of Imprint on one device that takes Board Tasks through the roles the person switches on for a workspace. Its flow for a Task is Work → Review → Land.
 _Avoid_: loop agent, orchestrator, scheduler, runner
 
 **Role** (of a Dispatcher):
-One kind of work a device's Dispatcher takes on for a workspace, each switched on by the person on its own: Work (Stale and Ready Tasks), Review (Tasks in Review) and Refine (Backlog Tasks without criteria).
+One kind of work a device's Dispatcher takes on for a workspace. Refine prepares Backlog Tasks, Work takes Stale and Ready Tasks, Review checks finished work and judges hand-backs, Land brings reviewed work onto its base, and Mend diagnoses and frees work the flow has stopped moving.
 _Avoid_: mode, job type, capability
 
+**Mend**:
+The Role whose Dispatched sessions diagnose why the flow has stopped moving a Task or a device, and free it where a repair is proven safe. It wakes on symptoms or on the person's request, never on a schedule. It keeps running when the failure limit switches the other Roles off, and never switches them back on.
+_Avoid_: medic, doctor, janitor, watchdog
+
+**Symptom**:
+A sign, checked by the Dispatcher without an agent, that the flow has stopped moving a Task or a device: a Task passed over for the same reason too long, failed runs in a row, a switch-off, Done work not landed, repeated deploy conflicts, or a failed CI run on the base. A symptom wakes Mend.
+_Avoid_: alert, alarm, incident, stuck signal
+
+**Mend log**:
+One device's record of what Mend did there: each mending with its diagnosis, each repair Imprint performed or refused, and the Tasks a mending filed. The Agents page's Mend tab shows it, and Needs you sums up each ended day of it in one Mend digest.
+_Avoid_: mend history, audit log, report
+
 **Dispatched session**:
-An Agent session the Dispatcher started, without the person, to work on one Task, to review it, or to refine it.
+An Agent session the Dispatcher started without the person to work, review or refine one Task.
 _Avoid_: background agent, headless agent, worker, job
 
 **Refinement**:

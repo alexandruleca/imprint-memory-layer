@@ -20,7 +20,14 @@ def _order(state: dict) -> tuple:
 
 
 def _archived(state: dict, now: float) -> bool:
-    return state['ended_at'] is not None and now - state['ended_at'] > ARCHIVE_DAYS * 86400
+    ended = state['ended_at']
+    if ended is None or now - ended <= ARCHIVE_DAYS * 86400:
+        return False
+    if state['status'] == 'done':
+        since = max(ended, state.get('_landing_at', 0))
+        if any(q.get('landing') and q['at'] > since for q in state.get('questions', ())):
+            return False  # keep the landing Question and its resumption available past the archive date
+    return True
 
 
 def _minutes(key: str) -> float:
@@ -87,9 +94,29 @@ class _View:
 
     def claim(self, state: dict) -> tuple[bool, bool]:
         """(stalling, stale) for the Task's claim."""
+        why, stalling = self._judge(state)
+        return stalling, why is not None
+
+    def stale_why(self, state: dict) -> str | None:
+        """Why the Task's claim is Stale: ``ended`` (its process ended on this
+        device), ``lease`` (its lease went unrenewed) or ``idle`` (no progress
+        for ``tasks.stale_minutes``); None while it is live."""
+        return self._judge(state)[0]
+
+    def holder_alive_here(self, state: dict) -> bool:
+        """Whether the claim's lease was last renewed on this device by a
+        process that is still alive."""
+        holder = state.get('holder')
+        lease = (self.leases.get(holder['claim']) or {}) if holder else {}
+        if lease.get('device') != self.device or not lease.get('pid'):
+            return False
+        from ..processes import is_alive
+        return is_alive(lease['pid'])
+
+    def _judge(self, state: dict) -> tuple[str | None, bool]:
         holder = state.get('holder')
         if not holder:
-            return False, False
+            return None, False
         if self.limits is None:
             self.limits = (_minutes('tasks.lease_minutes'), _minutes('tasks.stalling_minutes'),
                            _minutes('tasks.stale_minutes'))
@@ -100,17 +127,19 @@ class _View:
         if lease.get('device') == self.device and lease.get('pid'):
             from ..processes import is_alive
             if not is_alive(lease['pid']):
-                return False, True  # Its process ended on this device: released at once.
-        if self.now - renewed > lease_limit or self.now - active > stale_limit:
-            return False, True
-        return self.now - active > stalling_limit, False
+                return 'ended', False  # Its process ended on this device: released at once.
+        if self.now - renewed > lease_limit:
+            return 'lease', False
+        if self.now - active > stale_limit:
+            return 'idle', False
+        return None, self.now - active > stalling_limit
 
     def id(self, uid: str | None) -> str | None:
         state = self.by_uid.get(uid) if uid else None
         return state['id'] if state else None
 
     def public(self, state: dict) -> dict:
-        shown = {key: value for key, value in state.items() if key not in ('uid', 'appended')}
+        shown = {key: value for key, value in state.items() if key not in ('uid', 'appended', '_landing_at')}
         shown['description'] = '\n\n'.join(part for part in [state['description'], *state['appended']] if part)
         shown['feature'] = self.id(state['feature'])
         shown['feature_title'] = self.by_uid[state['feature']]['title'] if shown['feature'] else None
@@ -120,6 +149,9 @@ class _View:
         children = self.tasks_of.get(state['uid'], [])
         feature = state['uid'] in self.features
         shown['kind'] = 'feature' if feature else 'task'
+        mark = shown.pop('ready_to_go', None)
+        if mark and not feature:
+            shown['ready_at'] = mark['at']
         # Whether the person lets the Dispatcher work it, on a Feature only (ADR 0258).
         shown.pop('dispatch', None)
         if feature:
@@ -134,9 +166,12 @@ class _View:
         holder = state.get('holder')
         shown['stalling'], shown['stale'] = stalling, stale
         shown['holder'] = None if stale or not holder else {**_short(holder), 'progress_at': holder['progress_at']}
+        if shown['holder'] and holder.get('landing'):
+            shown['holder']['landing'] = True
         if stale:
             shown['previous_holder'] = _short(holder)
         shown.pop('lost_claims', None)
+        shown.pop('taken_over', None)
         return shown
 
 

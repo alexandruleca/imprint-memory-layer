@@ -27,7 +27,7 @@ from typing import Any
 from urllib.parse import unquote
 
 import uvicorn
-from fastapi import FastAPI, Query, Request, UploadFile, File
+from fastapi import FastAPI, HTTPException, Query, Request, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -40,6 +40,7 @@ from . import chat_replies, chat_store
 from . import commands
 from . import queue as job_queue
 from . import updates
+from . import dashboard_auth
 from .http_security import local_origin, local_host, loopback_address
 from .workspace_policy import workspace_name
 from .processes import is_alive
@@ -70,6 +71,7 @@ from .cli_viz import (
 app = FastAPI(title="Imprint API", version="1.0.0")
 app.state.container_bind = False
 app.state.server = None  # The DashboardServer serving this app, if any.
+app.state.dashboard_secret = dashboard_auth.consume_launch_secret()
 
 
 @app.exception_handler(vs.EmbeddingProfileError)
@@ -114,6 +116,19 @@ async def reject_remote_origin(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def require_dashboard_secret(request: Request, call_next):
+    # Person-acting writes need the per-launch secret the dashboard UI holds
+    # (ADR 0320). Read-only routes and every other write stay as they are.
+    if dashboard_auth.person_action(request.method, request.url.path):
+        if not dashboard_auth.authorized(request.headers, app.state.dashboard_secret):
+            return JSONResponse(
+                {"detail": "Only the person's dashboard may do this"},
+                status_code=403,
+            )
+    return await call_next(request)
+
+
 from .browser_api import router as browser_router
 app.include_router(browser_router)
 from .voice_api import router as voice_router
@@ -122,6 +137,8 @@ from .schedule_api import router as schedule_router
 app.include_router(schedule_router)
 from .tasks_api import router as tasks_router
 app.include_router(tasks_router)
+from .hosted_api import router as hosted_router
+app.include_router(hosted_router)
 
 
 @app.middleware("http")
@@ -162,6 +179,9 @@ async def _start_queue_dispatcher():
     asyncio.create_task(job_queue.reaper_loop())
     from .sync_pairs import run
     app.state.sync_worker = asyncio.create_task(run())
+    # A live link with each paired device, for its agents on the Agents page (ADR 0251).
+    from . import live_link
+    app.state.live_links = asyncio.create_task(live_link.run())
     # Reminders, timers and scheduled jobs fire from this process (ADR 0158).
     from . import schedule
     schedule.start(run_prompt=_scheduled_prompt)
@@ -171,6 +191,9 @@ async def _start_queue_dispatcher():
         dispatch_loop.start()
     except Exception as error:  # The dashboard serves everything else without its Dispatcher.
         print(f"[imprint] the Dispatcher could not start: {error}", file=sys.stderr, flush=True)
+    # Hosted sessions an earlier server left running end now (ADR 0278).
+    from . import hosted
+    app.state.hosted_sweep = asyncio.create_task(asyncio.to_thread(hosted.sweep))
     # Skills and personas: written into the clients, edits there taken back (ADR 0169).
     from . import registry_files
     app.state.registry_pass = asyncio.create_task(registry_files.loop())
@@ -189,8 +212,11 @@ async def _stop_sync_worker():
     schedule.stop()
     from .dispatch import loop as dispatch_loop
     await asyncio.to_thread(dispatch_loop.stop)
+    # Hosted sessions belong to this server: they end with it, their process groups included (ADR 0278).
+    from . import hosted
+    await asyncio.to_thread(hosted.stop_all)
     chat_replies.stop_all()
-    for name in ('sync_worker', 'registry_pass'):
+    for name in ('sync_worker', 'live_links', 'registry_pass'):
         task = getattr(app.state, name, None)
         if task:
             task.cancel()
@@ -1304,9 +1330,11 @@ def _auto_shutdown_watcher():
     """Background thread: shuts down server when UI disconnects."""
     while not _shutdown_event.is_set():
         _shutdown_event.wait(5)
+        from . import hosted
         from .dispatch import loop as dispatch_loop
-        # A Dispatched session this server watches keeps it up until the session ends (ADR 0220).
-        if _last_ui_ping and time.time() - _last_ui_ping > _SHUTDOWN_GRACE and not dispatch_loop.busy():
+        # A Dispatched session this server watches keeps it up until the session ends (ADR 0220), as a hosted one does (ADR 0278).
+        if (_last_ui_ping and time.time() - _last_ui_ping > _SHUTDOWN_GRACE and not dispatch_loop.busy()
+                and not hosted.busy()):
             _shutdown_event.set()
             os.kill(os.getpid(), signal.SIGINT)
             break
@@ -1490,9 +1518,14 @@ def api_agents(limit: int = 50, before: str | None = None, client: str | None = 
 def api_agents_live():
     """This device's running agents and what each is doing, paired devices'
     Board holders, counts and today's tokens (ADR 0233). Read from session
-    records, the Board, the Dispatcher and the clients' transcripts; no model."""
-    from . import agents_live
-    return agents_live.live()
+    records, the Board, the Dispatcher and the clients' transcripts; no model.
+    ``devices``: each linked device's agents as its last push carried them
+    (ADR 0251). Only the Agents page asks for this, so each request asks the
+    linked devices to push for the next WATCH_LEASE seconds: they stop within
+    seconds of the page closing."""
+    from . import agents_live, live_link
+    live_link.want(live_link.WATCH_LEASE)
+    return agents_live.with_devices(agents_live.live())
 
 
 @app.post("/api/agents/{session_id}/messages")
@@ -1530,31 +1563,72 @@ def api_agent_conversation(session_id: str, after: int | None = None, before: in
     """A running session's conversation from its transcript on this device,
     redacted, without its thinking (ADR 0244): the end of it, an earlier
     part (``before``), or what was written since ``after``; with the
-    person's messages to it and their states."""
-    from . import agent_conversation, agent_messages, agents_live
-    found = agents_live.transcript_for(session_id)
-    board_session = agent_messages.board_session_of(session_id, running=False)
-    sent = agent_messages.messages(board_session) if board_session else []
-    if found is None:
-        return {"client": None, "entries": [], "start": 0, "next": 0, "size": 0, "more_before": False,
-                "messages": sent, "transcript": False}
-    path, client = found
+    person's messages to it and their states. A Cursor transcript records
+    no tool results, where its messages would show, so none is marked seen
+    (ADR 0276)."""
+    from . import agents_live
     try:
-        part = agent_conversation.read(path, client, after=after, before=before)
+        return agents_live.conversation(session_id, after=after, before=before)
     except OSError as error:
         return JSONResponse({"error": f"Its transcript could not be read: {error}"}, status_code=409)
-    raw = part.pop("raw")
-    shown = agent_conversation.seen(raw, sent)
-    if shown:
-        agent_messages.mark_seen(shown)
-        sent = agent_messages.messages(board_session)
-    return {**part, "client": client, "messages": sent, "transcript": True}
+
+
+@app.get("/api/agents/remote/{fingerprint}/{session_id}/conversation")
+def api_remote_agent_conversation(fingerprint: str, session_id: str,
+                                  after: int | None = None, before: int | None = None):
+    """A linked device's agent's conversation through the live link (ADR 0251):
+    the agent's own device reads and redacts it as its own panel does. The panel
+    polls while open; an offline device is 503 with ``offline: true`` so what
+    was already loaded stays. An agent that device does not share, or an
+    unknown one, is refused."""
+    from . import live_link
+    peer = next((p for p in live_link.peers() if p.get("fingerprint") == fingerprint), None)
+    if peer is None or not peer.get("online"):
+        name = (peer or {}).get("name") or "That device"
+        return JSONResponse({"error": f"{name} is offline", "offline": True}, status_code=503)
+    body: dict = {"agent": session_id}
+    if after is not None:
+        body["after"] = after
+    if before is not None:
+        body["before"] = before
+    try:
+        return live_link.call(fingerprint, "trail", body)
+    except live_link.Refused as error:  # that device answered: its reason, never "offline"
+        text = str(error)
+        return JSONResponse({"error": text}, status_code=404 if "not shared" in text.lower() else 502)
+    except live_link.LinkError as error:
+        text = str(error)
+        lowered = text.lower()
+        if "offline" in lowered or "closed" in lowered or "no live link" in lowered:
+            return JSONResponse({"error": text, "offline": True}, status_code=503)
+        return JSONResponse({"error": text}, status_code=502)
+
+
+@app.post("/api/agents/remote/{fingerprint}/{session_id}/actions/{action}")
+async def api_remote_agent_action(fingerprint: str, session_id: str, action: str, request: Request):
+    """Forward an action. Only the agent's device can authorize it (ADR 0252)."""
+    from . import live_link
+    if action not in {"answer", "message", "stop"}:
+        return JSONResponse({"error": "Unknown agent action"}, status_code=404)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        return JSONResponse({"error": "JSON object body required"}, status_code=400)
+    try:
+        return await live_link.request(fingerprint, action, {**body, "agent": session_id})
+    except live_link.Refused as error:
+        return JSONResponse({"error": str(error)}, status_code=409)
+    except live_link.LinkError as error:
+        return JSONResponse({"error": str(error)}, status_code=503)
 
 
 @app.get("/api/agents/prompts")
 def api_agent_prompts():
     """Claude Code's permission prompts and questions waiting on this
-    device, which the dashboard can answer (ADR 0249)."""
+    device, which the dashboard can answer (ADR 0249), with Cursor CLI's
+    calls (ADR 0277) and the requests and questions of hosted sessions (ADR 0281)."""
     from . import agents_live
     return {"prompts": [{key: p.get(key) for key in (*agents_live.PROMPT_FIELDS, "session", "cwd")}
                         for p in agents_live.prompts()]}
@@ -1567,7 +1641,9 @@ async def api_agent_prompt_answer(prompt_id: str, request: Request):
     options and typed answers. Its hook gives it to Claude Code; the reply
     says whether the hook took this submission (``delivered``) or will on
     its next look (``sent``); 409 when another answer already won or the
-    terminal answered first, even while this answer was being written."""
+    terminal answered first, even while this answer was being written. A
+    hosted session's request takes allow, allow_always or deny as its client
+    offers them, and a question its options or ``skip`` (ADR 0281)."""
     from . import config, permission_prompts
     try:
         body = await request.json()
@@ -1591,9 +1667,10 @@ def api_agents_waiting():
     ``needs_you_listed``, every entry the Needs-you tab shows, an asking
     agent's too, so a count leads there whenever the tab holds something."""
     from . import agents_live, needs_you
-    found = agents_live.waiting()
+    report = agents_live.live(tokens=False)  # read once for both: Live's rules and Needs you's answers
+    found = agents_live.waiting(report=report)
     try:
-        rows = needs_you.rows()['rows']
+        rows = needs_you.rows(live=report)['rows']
     except (ValueError, LookupError, OSError) as error:  # the agents still count without the list
         print(f'[imprint] needs-you count failed: {error}', file=sys.stderr, flush=True)
         rows = []
@@ -1777,7 +1854,11 @@ def api_job_cancel(job_id: str):
 
 @app.get("/api/ui")
 def api_ui():
-    """The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183)."""
+    """The dashboard's mode and whether tutorials start by themselves (ADRs 0182, 0183).
+
+    The per-launch person-acting secret is never on this API: the desktop app
+    and ``imprint ui open`` hand it to the page out-of-band (ADR 0320).
+    """
     from . import ui_mode
     return ui_mode.state()
 
@@ -1788,11 +1869,14 @@ def api_config():
     from dataclasses import asdict
     from .config_schema import SETTINGS, display_value, resolve
     from .config_help import HELP
+    from .dispatch import stopgaps
+    by_key = {entry['key']: entry for entry in stopgaps.active()
+              if entry['kind'] == stopgaps.KIND_SETTING}
     settings = []
     for s in SETTINGS:
         val, source = resolve(s.key)
         explained = HELP.get(s.key, {})
-        settings.append({
+        row = {
             "key": s.key,
             "value": display_value(s, val),
             "source": source,
@@ -1805,7 +1889,15 @@ def api_config():
             "secret": s.secret,
             "choices": [asdict(c) for c in s.options()],
             "custom": s.custom,
-        })
+        }
+        entry = by_key.get(s.key)
+        if entry:
+            row["stopgap"] = {
+                "id": entry["id"], "previous": entry["previous"], "current": entry["current"],
+                "until_kind": entry["until_kind"], "until_value": entry["until_value"],
+                "condition": stopgaps.condition_text(entry),
+            }
+        settings.append(row)
     return {"settings": settings}
 
 
@@ -1853,15 +1945,33 @@ async def api_config_set(key: str, request: Request):
     if value is None:
         return JSONResponse({"error": "value required"}, status_code=400)
     from .config_schema import SETTINGS_BY_KEY, display_value, set_value
+    from .dispatch import stopgaps
     try:
-        val = set_value(key, str(value))
+        val = set_value(
+            key, str(value),
+            until_tasks=body.get("until_tasks") or body.get("untilTasks"),
+            until_commits=body.get("until_commits") or body.get("untilCommits"),
+            until_date=body.get("until_date") or body.get("untilDate"),
+            workspace=workspace_name(body.get("workspace")),
+        )
     except KeyError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
+    except PermissionError as e:
+        return JSONResponse({"error": str(e)}, status_code=403)
     _tagging_settings_changed(key)
     _optional_tool_changed(key, val)
-    return {"ok": True, "value": display_value(SETTINGS_BY_KEY[key], val)}
+    active = stopgaps.active(key=key)
+    payload = {"ok": True, "value": display_value(SETTINGS_BY_KEY[key], val)}
+    if active:
+        entry = active[-1]
+        payload["stopgap"] = {
+            "id": entry["id"], "previous": entry["previous"], "current": entry["current"],
+            "until_kind": entry["until_kind"], "until_value": entry["until_value"],
+            "condition": stopgaps.condition_text(entry),
+        }
+    return payload
 
 
 @app.delete("/api/config/{key:path}")
@@ -1872,6 +1982,8 @@ def api_config_reset(key: str):
         removed = reset_value(key)
     except KeyError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
+    except PermissionError as e:
+        return JSONResponse({"error": str(e)}, status_code=403)
     _tagging_settings_changed(key)
     return {"ok": True, "removed": removed}
 
@@ -2189,7 +2301,7 @@ async def api_sync_peers():
 
 @app.post('/api/sync/peers/{pair_id}')
 async def api_sync_peer_control(pair_id: str, request: Request):
-    from .sync_pairs import forget, remove, set_enabled, pairs
+    from .sync_pairs import forget, remove, set_enabled, set_lets_peer_answer, pairs
     try:
         body = await request.json()
         if not isinstance(body, dict):
@@ -2200,8 +2312,10 @@ async def api_sync_peer_control(pair_id: str, request: Request):
             remove(pair_id, confirmed=body.get('confirm') is True)
         elif body.get('action') == 'enabled':
             set_enabled(pair_id, body.get('enabled'))
+        elif body.get('action') == 'lets_peer_answer':
+            set_lets_peer_answer(pair_id, body.get('enabled'))
         else:
-            raise ValueError('action must be enabled, forget or remove')
+            raise ValueError('action must be enabled, lets_peer_answer, forget or remove')
         return {'peers': pairs(public=True)}
     except ValueError as exc:
         return JSONResponse({'error': str(exc)}, status_code=400)

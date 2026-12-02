@@ -10,6 +10,7 @@ description: Every workflow job runs on self-hosted runners on bedrock and the A
 - Amended by:
   - [ADR 0115](0115-apple-silicon-jobs-run-in-disposable-tart-vms.md) — the macOS runner no longer persists between jobs
   - [ADR 0119](0119-throwaway-runners-carry-cis-dependencies.md) — the throwaway runners start from an image with CI's dependencies
+  - [ADR 0334](0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md) — Linux arm64 jobs no longer run for pull requests and pushes; they run nightly for releases
 - Related: [ADR 0111](0111-intel-macs-are-not-supported.md), [docs/ci-runners.md](../ci-runners.md)
 
 ## Context

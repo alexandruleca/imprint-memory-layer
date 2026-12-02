@@ -3,13 +3,18 @@ title: ADR 0270 — A Shepherd role merges reviewed work, never into main, and f
 description: A fifth Dispatcher role, Shepherd, off by default, merges Tasks whose Dispatched review passed or whose GitHub pull request is approved with no failing checks into their base when that base is not the remote's default branch, and turns every Task it may not merge (a base that is main, or tracks no remote) into a Needs-you entry with links.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-30
 - Amends:
   - [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) — its roles: a fifth, Shepherd
   - [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — its "When it cannot": a Task deploy may not merge is a Needs-you entry with links, not only a comment
   - [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md) — what waits: a Done Task waiting for the person to merge it is a reason of its own, as its invalidation condition foresaw
-- Related: [ADR 0271](0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md) (the Shepherd's other pass), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches travel through the base's remote), [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) (Task bases are mainlines)
+- Amended by:
+  - [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md) — approved pull requests move into Land
+  - [ADR 0280](0280-deploy-skips-settled-prs-and-lasting-refusals-until-the-task-changes.md) — pull-request lookups once per project per pass; settled PRs until the Task changes
+  - [ADR 0282](0282-deploy-waits-for-a-tasks-blockers-to-land.md) — its merge: a Task whose pull request is approved waits for its Blockers to land
+  - [ADR 0290](0290-where-deploy-may-not-push-imprint-opens-one-pull-request-per-reviewed-task.md) — its "What it flags": a reviewed Task whose base is the remote's default branch also gets one GitHub pull request for the person to merge
+- Related: [ADR 0308](0308-land-waits-for-the-remote-bases-ci.md) (base CI for approved PRs), [ADR 0271](0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md) (the Shepherd's other pass), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Task branches travel through the base's remote), [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md) (Task bases are mainlines)
 
 ## Context
 

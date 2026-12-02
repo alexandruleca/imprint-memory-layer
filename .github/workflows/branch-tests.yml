@@ -2,15 +2,20 @@ name: Branch tests
 
 # A branch other than dev and main (a Task's, a fix's) runs the Python suite
 # once on Linux: no dashboard build, no native matrix, no installers or smoke
-# (ADR 0273). The full CI runs when the work reaches dev, main or a pull
+# (ADR 0273). The full CI runs when the work reaches dev or main or a pull
 # request. Only people with write access push branches here, so the trusted
 # runners take it (ADR 0112).
+#
+# When the tip is already on origin/dev or origin/main, or a CI run for those
+# branches is queued for a runner, this job skips the suite so those runners
+# stay free for ci.yml (ADR 0323 / T-z4zy5).
 on:
   push:
     branches-ignore: [main, dev]
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: branch-tests-${{ github.ref }}
@@ -22,9 +27,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Skip when landed or yield to CI
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_branch_tests.py gate >> "$GITHUB_OUTPUT"
       # The runners' image carries the locked dependencies; pip below adds only changes.
       - name: Dependencies baked into the runner
         id: baked
+        if: steps.gate.outputs.skip != 'true'
         shell: bash
         run: |
           if [ -x /opt/imprint-ci/bin/python ]; then
@@ -33,8 +44,10 @@ jobs:
             echo venv=true >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-python@v5
-        if: steps.baked.outputs.venv != 'true'
+        if: steps.gate.outputs.skip != 'true' && steps.baked.outputs.venv != 'true'
         with:
           python-version: '3.12'
-      - run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
-      - run: python -m unittest discover -s tests
+      - if: steps.gate.outputs.skip != 'true'
+        run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
+      - if: steps.gate.outputs.skip != 'true'
+        run: python scripts/run-tests.py

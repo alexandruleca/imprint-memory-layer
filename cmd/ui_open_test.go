@@ -52,6 +52,15 @@ func TestUIOpenLaunchesShellBeforeRuntimeStartup(t *testing.T) {
 					t.Fatalf("missing argument %q in %v", expected, args)
 				}
 			}
+			hasSecret := false
+			for _, a := range args {
+				if strings.HasPrefix(a, "--imprint-dashboard-secret=") && len(a) > len("--imprint-dashboard-secret=") {
+					hasSecret = true
+				}
+			}
+			if !hasSecret {
+				t.Fatalf("missing --imprint-dashboard-secret in %v", args)
+			}
 			break
 		}
 		if time.Now().After(deadline) {

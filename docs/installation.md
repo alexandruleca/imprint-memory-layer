@@ -75,7 +75,7 @@ The Windows installer offers **Connect clients in WSL** after copying its files.
 
 Repair and silent updates reuse saved WSL choices. A fresh silent install does not change WSL profiles. Selected registration failures appear in the setup log and fail setup. Unchecking a profile stops future add/repair work for that choice; use the removal command to disconnect an existing profile.
 
-You can enroll or remove profiles later in the dashboard: **Settings → WSL profiles** lists each distribution's default-user profile for every client a WSL profile can be registered for, with whether it was found and whether this installation enrolled it. **Enroll** and **Remove** (asked first) run `imprint wsl setup` / `imprint wsl remove` through the job queue and show its log. The list comes from `imprint wsl list --json`, which reads the CLI's client table, so a client added there appears without a dashboard change. Checking runs every distribution, which starts stopped ones, so the section checks only when you ask. Enrolling registers the installed Windows runtime and installs nothing ([ADR 0053](adr/0053-connect-clients-without-touching-the-runtime.md)). Profiles enrolled this way are not installer selections: Repair does not replay them, and they keep working because the installation path does not change. Other Linux users and custom homes remain CLI-only.
+You can enroll or remove profiles later in the dashboard: **Settings → WSL profiles** lists each distribution's default-user profile for every client a WSL profile can be registered for, with whether it was found and whether this installation enrolled it. **Enroll** and **Remove** (asked first) run `imprint wsl setup` / `imprint wsl remove` through the job queue and show its log. The list comes from `imprint wsl list --json`, which reads the CLI's client table, so a client added there appears without a dashboard change. Checking runs every distribution, which starts stopped ones, so the section checks only when you ask. Enrolling registers the installed Windows runtime and installs nothing ([ADR 0053](adr/0053-connect-clients-without-touching-the-runtime.md)). Enrolling also writes your [skills and personas](skills.md#in-wsl) into that profile's folders, and removing takes them out ([ADR 0301](adr/0301-skills-and-personas-reach-the-homes-of-registered-wsl-profiles.md)). Profiles enrolled this way are not installer selections: Repair does not replay them, and they keep working because the installation path does not change. Other Linux users and custom homes remain CLI-only.
 
 Or from PowerShell (`imprint wsl list` prints the same listing as a table; `--json` for scripts):
 
@@ -207,14 +207,16 @@ imprint learn --desktop --path ~/Archive   # extra folder(s) in addition to Down
 
 ## Install a specific version or channel
 
-The default installer resolves `/releases/latest`, which GitHub maps to the most recent **stable** (non-prerelease) build. Two release channels are published ([ADR 0066](adr/0066-dev-prereleases-from-the-dev-branch.md)):
+The default installer resolves `/releases/latest`, which GitHub maps to the most recent **stable** (non-prerelease) build. Two release channels are published ([ADR 0066](adr/0066-dev-prereleases-from-the-dev-branch.md), [ADR 0293](adr/0293-dev-prereleases-are-published-on-demand.md)):
 
 | Channel | Tag pattern | Produced by |
 |---|---|---|
-| **stable** | `vX.Y.Z` | conventional-commit release on every merge to `main` |
-| **dev** | `vX.Y.Z-dev.N` | prerelease of the next stable version on each push to `dev` that has a `feat`, `fix`, `perf` or breaking change; `N` counts the builds of that version |
+| **stable** | `vX.Y.Z` | conventional-commit release of `main`, started by hand (`gh workflow run release.yml --ref main`) |
+| **dev** | `vX.Y.Z-dev.N` | prerelease of the next stable version, built on demand by a manual Release run on `dev` (`gh workflow run release.yml --ref dev`, once CI has passed on that dev commit) when the commits since the last stable release hold a `feat`, `fix`, `perf` or breaking change; `N` counts the builds of that version |
 
 Dev builds go through the same packaging and native checks as stable releases. A dev build ranks below the stable release it leads to: `v0.25.0-dev.3` comes after `v0.24.1` and before `v0.25.0`. The dev channel installs the highest version published, prerelease or stable. Once `dev` has been released as stable, that stable release is also the dev channel's latest build, because no prerelease is built for a commit that `main` holds.
+
+A new release's Linux arm64 archive is attached the night after it is published ([ADR 0334](adr/0334-linux-arm64-is-tested-and-attached-to-each-release-nightly.md)). Until then, updating or installing on Linux arm64 reports that the release has no archive for that platform; it works once the archive is attached.
 
 Pin a specific release or switch channels via env var or CLI flag.
 

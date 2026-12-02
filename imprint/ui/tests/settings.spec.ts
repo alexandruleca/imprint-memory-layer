@@ -30,6 +30,40 @@ test('chat research token budget has a clear label and saves its numeric budget'
   expect(writes[0]).toEqual({ value: '131072' });
 });
 
+test('a setting saved as a temporary stopgap sends its condition and shows it beside the setting (ADR 0331)', async ({ page }) => {
+  const writes: unknown[] = [];
+  const limit = { key: 'dispatch.unlanded_limit', value: 5, default: 5, type: 'int', source: 'default',
+    env: 'IMPRINT_DISPATCH_UNLANDED_LIMIT', desc: 'Reviewed Tasks waiting to land before Work starts no more', choices: [] };
+  let stopgap: Record<string, unknown> | undefined;
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.route('**/api/workspaces', route => route.fulfill({ json: { active: 'default', workspaces: ['default'] } }));
+  await page.route('**/api/config', route => route.fulfill({ json: { settings: [{ ...limit, ...(stopgap ? { stopgap } : {}) }] } }));
+  await page.route('**/api/config/dispatch.unlanded_limit', async route => {
+    const body = route.request().postDataJSON();
+    writes.push(body);
+    Object.assign(limit, { value: Number(body.value), source: 'config' });
+    stopgap = { id: 's1', previous: 5, current: Number(body.value), until_kind: 'tasks', until_value: ['T-99bj7'],
+      condition: 'until the installed release carries T-99bj7' };
+    await route.fulfill({ json: { ok: true, value: Number(body.value), stopgap } });
+  });
+  await page.goto('/settings/#settings-dispatch');
+  const input = page.getByRole('textbox', { name: 'Unlanded limit', exact: true });
+  await expect(input).toHaveValue('5');
+  await page.getByRole('checkbox', { name: 'Mark the next save as a temporary stopgap' }).check();
+  await input.fill('0');
+  await input.press('Enter');
+  // Next's route announcer is an alert too: name the one this row shows.
+  await expect(page.getByRole('alert').filter({ hasText: 'Enter Tasks' })).toHaveText('Enter Tasks or a date to save a temporary stopgap.');
+  expect(writes).toHaveLength(0);
+  await page.getByRole('textbox', { name: 'Restore when Tasks ship' }).fill('T-99bj7');
+  await input.press('Enter');
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0]).toEqual({ value: '0', until_tasks: 'T-99bj7' });
+  await expect(page.getByText('Stopgap until the installed release carries T-99bj7')).toBeVisible();
+  // The mark was for that save only.
+  await expect(page.getByRole('checkbox', { name: 'Mark the next save as a temporary stopgap' })).not.toBeChecked();
+});
+
 test('audio ingestion offers model and language choices in Settings', async ({ page }) => {
   const state: Record<string, string> = { 'audio.model': 'large-v3-turbo', 'audio.language': 'auto' };
   const writes: unknown[] = [];
@@ -403,4 +437,22 @@ test('a setting explains what it is for, with an example, and is found by words 
   await page.getByRole('textbox', { name: 'Filter settings' }).fill('computed');
   await expect(page.getByText('model.device', { exact: true })).toBeVisible();
   await expect(page.getByText('chunker.overlap', { exact: true })).toHaveCount(0);
+});
+
+test('the Dispatcher section shows this device\'s gh calls and the GitHub budget left under its floor (ADR 0326)', async ({ page }) => {
+  await page.route('**/api/**', route => route.fulfill({ json: {} }));
+  await page.route('**/api/workspaces', route => route.fulfill({ json: { active: 'default', workspaces: ['default'] } }));
+  await page.route('**/api/config', route => route.fulfill({ json: { settings: [
+    { key: 'dispatch.github.floor', value: 20, default: 20, type: 'int', source: 'default', env: 'IMPRINT_DISPATCH_GITHUB_FLOOR',
+      desc: "Percent of an hour's GitHub API budget below which optional polling waits for the reset; 0 never waits (up to 90)" },
+  ] } }));
+  const reset = Math.floor(Date.now() / 1000) + 900;
+  await page.route('**/api/tasks/dispatch/github', route => route.fulfill({ json: {
+    calls: 7, by_kind: { core: 5, graphql: 2 }, deferred: 0, floor: 20, notes: [],
+    stops: [], budget: { core: { limit: 5000, remaining: 4990, reset, read_at: reset - 60 } } } }));
+  await page.goto('/settings/#settings-dispatch');
+  const budget = page.getByTestId('github-budget');
+  await expect(page.getByText('dispatch.github.floor')).toBeVisible();
+  await expect(budget).toContainText('7 gh calls from this device in the last hour');
+  await expect(budget).toContainText(/REST: 4,990 of 5,000 left, resets at/);
 });

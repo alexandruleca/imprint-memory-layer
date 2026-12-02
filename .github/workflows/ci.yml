@@ -13,9 +13,13 @@ on:
 permissions:
   contents: read
 
+# A started CI run on dev or main finishes (ADR 0294). GitHub still keeps
+# one running and one pending run per group; a newer push replaces the
+# pending one, so the queue never grows and a waiting SHA may never run.
+# A pull request's newer push still cancels its older run.
 concurrency:
   group: ci-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
 
 jobs:
   dashboard:
@@ -38,17 +42,18 @@ jobs:
 
   native:
     needs: dashboard
-    # arm64 runs under qemu-user emulation, several times slower (ADR 0112).
-    timeout-minutes: ${{ matrix.os == 'ubuntu-24.04-arm' && 90 || 60 }}
+    # The Python suite runs in parallel workers (ADR 0333); this catches hangs, not slow runs.
+    # Linux arm64 is tested nightly for each release instead (ADR 0334).
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         # PR code runs only in throwaway containers, so pull requests skip the
         # Windows VMs and the laptop (ADR 0112). Intel macOS is not supported
         # (ADR 0111).
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "ubuntu-24.04-arm"]' || '["ubuntu-latest", "ubuntu-24.04-arm", "macos-latest", "windows-latest"]') }}
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: >-
-      ${{ fromJSON(github.event_name == 'pull_request' && '{"ubuntu-latest": ["imprint-pr"], "ubuntu-24.04-arm": ["imprint-arm64"]}' || '{"ubuntu-latest": ["self-hosted", "linux", "x64"], "ubuntu-24.04-arm": ["imprint-arm64"], "windows-latest": ["self-hosted", "windows", "x64", "imprint-windows"], "macos-latest": ["self-hosted", "macOS", "ARM64", "imprint-apple-silicon"]}')[matrix.os] }}
+      ${{ fromJSON(github.event_name == 'pull_request' && '{"ubuntu-latest": ["imprint-pr"]}' || '{"ubuntu-latest": ["self-hosted", "linux", "x64"], "windows-latest": ["self-hosted", "windows", "x64", "imprint-windows"], "macos-latest": ["self-hosted", "macOS", "ARM64", "imprint-apple-silicon"]}')[matrix.os] }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -100,7 +105,9 @@ jobs:
       - run: go build -o build/ .
       - run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt -r requirements/llm.lock.txt
       - run: python -m pip check
-      - run: python -m unittest discover -s tests -v
+      # Parallel workers, packed by scripts/test-durations.json (ADR 0333). Each runs with
+      # faulthandler, so a crash or a hang prints every thread's Python stack.
+      - run: python scripts/run-tests.py -v
       # The dashboard static export is not tracked; the smoke serves it. It is
       # the same on every platform, so it is built once.
       - uses: actions/download-artifact@v4
@@ -187,3 +194,5 @@ jobs:
       - run: actionlint -shellcheck=''
       - name: Release version history regression
         run: python3 scripts/test-release-versioning.py
+      - name: Branch-tests gate and cancel regression
+        run: python3 scripts/test-ci-branch-tests.py

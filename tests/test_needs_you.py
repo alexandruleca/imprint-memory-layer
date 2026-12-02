@@ -1,5 +1,6 @@
 """What waits for the person, one row per reason (ADR 0241)."""
 
+import os
 import time
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ from test_dispatch_api import DispatchApiCase
 class NeedsYouCase(DispatchApiCase):
     def setUp(self):
         super().setUp()
-        patcher = patch('imprint.agents_live.live', return_value={'agents': []})
+        patcher = patch('imprint.agents_live.answer_report', return_value={'agents': []})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -112,24 +113,57 @@ class ReasonTests(NeedsYouCase):
             [row] = self.rows('stale')
         self.assertEqual(row['task'], self.task)
 
-    def test_a_dispatcher_that_switched_itself_off_is_a_row(self):
-        status.set_roles('default', {'work'})
+    def _failed_runs(self):
         now = time.time() + 1
         for number in range(3):
             store.add({'id': f'f{number}', 'workspace': 'default', 'task': self.task, 'title': 'x', 'project': 'shop',
                        'client': 'claude-code', 'role': 'work', 'started_at': now + number,
                        'ended_at': now + number + 0.5, 'outcome': 'failed', 'pid': 4242})
-        self.assertTrue(guards.switch_off_after_failures(store.get('f2')))
-        [row] = self.rows('dispatcher')
-        self.assertIn('switched itself off after 3', row['reason'])
-        status.set_roles('default', {'work'})  # the person switches it on again
-        self.assertEqual(self.rows('dispatcher'), [])
+        return store.get('f2')
+
+    def switch_off_rows(self, workspace='default'):
+        return [r for r in needs_you.rows(workspace, live={'agents': []})['rows']
+                if r.get('symptom') == 'switch_off' or r['id'].startswith('dispatcher:')]
+
+    def test_an_automatic_switch_off_is_one_symptom_until_a_role_is_on(self):
+        status.set_roles('default', {'work'})
+        self.assertTrue(guards.switch_off_after_failures(self._failed_runs()))
+        rows = self.switch_off_rows()
+        [row] = rows
+        self.assertEqual((row['kind'], row['symptom']), ('symptom', 'switch_off'))
+        self.assertEqual(needs_you.entries(rows), 1)
+        self.assertEqual(needs_you.beyond(rows, []), [row])
+        status.set_roles('default', {'work'})
+        self.assertEqual(self.switch_off_rows(), [])
+
+    def test_manually_switching_off_after_failures_shows_no_switch_off(self):
+        status.set_roles('default', {'work'})
+        self._failed_runs()
+        status.set_roles('default', set())
+        self.assertEqual(self.switch_off_rows(), [])
+
+    def test_a_workspace_that_was_never_on_shows_no_switch_off(self):
+        from imprint import config
+
+        config.register_workspace('other')
+        status.set_roles('default', {'work'})
+        self.assertTrue(guards.switch_off_after_failures(self._failed_runs()))
+        self.assertEqual(self.switch_off_rows('other'), [])
+
+    def test_disabling_the_switch_off_symptom_leaves_the_task_comment(self):
+        status.set_roles('default', {'work'})
+        self.assertTrue(guards.switch_off_after_failures(self._failed_runs()))
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_MEND_SWITCH_OFF': 'false'}):
+            self.assertEqual(self.switch_off_rows(), [])
+            [comment] = self.rows('comment')
+        self.assertEqual(comment['task'], self.task)
+        self.assertIn('switched itself off', comment['reason'])
 
     def test_an_agent_waiting_for_an_answer_is_a_row(self):
         agent = {'id': 'sess-1', 'name': 'grimforge', 'client': 'claude-code', 'state': 'needs_answer',
                  'question': 'Ship it to main too?', 'since': 1795800000.0, 'workspace': 'default',
                  'task': {'id': self.task, 'title': 'Add a done file'}, 'activity': {}}
-        with patch('imprint.agents_live.live', return_value={'agents': [agent, {**agent, 'id': 'b', 'state': 'working'}]}):
+        with patch('imprint.agents_live.answer_report', return_value={'agents': [agent, {**agent, 'id': 'b', 'state': 'working'}]}):
             [row] = self.rows('answer')
         self.assertEqual(row['task'], self.task)
         self.assertIn('grimforge asks: Ship it to main too?', row['reason'])
@@ -142,11 +176,14 @@ class ReasonTests(NeedsYouCase):
             tasks.assign(task, add=['user'], actor=SYSTEM)
         tasks.move(self.task, 'done')
         tasks.move(other, 'cancelled')
+        # Comments and assignments of Done/Cancelled do not wait (ADR 0265), and a Done
+        # Task with no commit of its own has nothing to land either (ADR 0306).
         self.assertEqual(self.rows(), [])
         self.assertEqual(tasks.user_inbox(mark=False), [])
         self.assertEqual(self.api.get('/api/tasks/inbox').json()['comments'], [])  # the toasts and the drawer
         tasks.move(other, 'ready')  # reopened: what was written to the person waits again
-        self.assertEqual({r['kind'] for r in self.rows()}, {'comment', 'assigned'})
+        self.assertEqual({r['kind'] for r in self.rows() if r['kind'] != 'landing'},
+                         {'comment', 'assigned'})
 
     def test_every_unread_comment_waits_not_only_the_newest(self):
         agent = tasks.agent('conversation:worker', name='anvil', client='codex')
@@ -207,6 +244,34 @@ class ReasonTests(NeedsYouCase):
         self.assertEqual(len(self.rows()), 1)  # nothing was dismissed
         self.assertIn('error', self.api.post('/api/tasks/needs-you/dismiss', json={'ids': 'not a list'}).json())
 
+    def test_dismiss_all_takes_rows_of_several_workspaces_in_one_call(self):
+        from imprint import config
+        config.register_workspace('research')
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        tasks.comment(self.task, 'Which tax table applies?', to=['user'], actor=agent)
+        tasks.assign(self.task, add=['user'], actor=SYSTEM)
+        elsewhere = tasks.create('Read the paper', project='lab', workspace='research')['id']
+        tasks.comment(elsewhere, 'Which section?', to=['user'], actor=agent, workspace='research')
+        found = self.rows()
+        self.assertEqual(sorted(r['workspace'] for r in found), ['default', 'default', 'research'])
+        answer = self.api.post('/api/tasks/needs-you/dismiss',
+                               json={'rows': [{'id': r['id'], 'workspace': r['workspace']} for r in found]})
+        self.assertEqual(answer.status_code, 200)
+        self.assertEqual(answer.json(), {'dismissed': 3})
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(tasks.user_inbox(mark=False, workspace='research'), [])  # read in its own workspace
+
+    def test_a_dismissal_across_workspaces_checks_every_row_first(self):
+        tasks.assign(self.task, add=['user'], actor=SYSTEM)
+        [row] = self.rows()
+        mine = {'id': row['id'], 'workspace': row['workspace']}
+        for refused in ([mine, {'id': 'c1', 'workspace': 'nowhere'}], [mine, {'id': 'x' * 300, 'workspace': 'default'}],
+                        [mine, 'c1'], [mine, {'id': 'c1', 'workspace': ['default']}], 'not a list'):
+            answer = self.api.post('/api/tasks/needs-you/dismiss', json={'rows': refused})
+            self.assertEqual(answer.status_code, 400, refused)
+            self.assertIn('error', answer.json())
+        self.assertEqual(len(self.rows()), 1)  # nothing was dismissed
+
     def test_a_row_id_must_be_short_text(self):
         self.assertEqual(self.api.post('/api/tasks/needs-you/dismiss', json={'id': ''}).status_code, 400)
         self.assertEqual(self.api.post('/api/tasks/needs-you/dismiss', json={'id': 'x' * 300}).status_code, 400)
@@ -235,6 +300,16 @@ class CountTests(NeedsYouCase):
         # The count stays one, and the desktop app learns the Needs-you tab has an entry to open.
         self.assertEqual((found['count'], found['needs_you'], found['needs_you_listed']), (1, 0, 1))
 
+    def test_the_orb_reads_live_once_for_both_counts_without_todays_tokens(self):
+        report = {'agents': []}
+        with patch('imprint.agents_live.live', return_value=report) as live, \
+                patch('imprint.agents_live.answer_report', return_value=report) as answers:
+            self.api.get('/api/agents/waiting')
+            live.assert_called_once_with(tokens=False)
+            answers.assert_not_called()
+            self.rows()
+            answers.assert_called_once_with()
+
     def test_nothing_listed_on_a_quiet_board(self):
         found = self.api.get('/api/agents/waiting').json()
         self.assertEqual((found['count'], found['needs_you'], found['needs_you_listed']), (0, 0, 0))
@@ -256,3 +331,98 @@ class CountTests(NeedsYouCase):
         rows = [{'kind': 'answer', 'id': 'answer:sess-1:5'}, {'kind': 'answer', 'id': 'answer:sess-9:5'},
                 {'kind': 'comment', 'id': 'abc'}]
         self.assertEqual([r['id'] for r in needs_you.beyond(rows, ['sess-1'])], ['answer:sess-9:5', 'abc'])
+
+
+class QuestionTests(NeedsYouCase):
+    """A Question on a Task is answered in the list (ADR 0256)."""
+
+    def ask(self, category='decision'):
+        agent = tasks.agent('conversation:worker', name='anvil', client='codex')
+        return tasks.block(self.task, 'Which tax table applies?', options=['2025', '2026'], recommendation='2026',
+                           category=category, actor=agent)
+
+    def test_a_question_is_a_row_with_its_options_and_recommendation(self):
+        store.set_roles('default', {'work'})  # this device would assume it
+        self.ask()
+        [row] = self.rows('question')
+        self.assertEqual(row['task'], self.task)
+        self.assertIn('anvil (codex) asks: Which tax table applies?', row['reason'])
+        question = row['question']
+        self.assertEqual((question['options'], question['recommendation'], question['category'], question['assumed']),
+                         (['2025', '2026'], 1, 'decision', None))
+        self.assertGreater(question['until'], time.time())
+
+    def test_a_decision_has_a_deadline_only_while_a_device_with_work_on_would_assume_it(self):
+        # Only a Dispatcher with the Work role assumes a recommendation (ADR 0256):
+        # Review or Land, or no Dispatcher at all, leaves a plain decision to the person.
+        self.ask()
+        store.set_roles('default', {'review', 'land'})
+        tasks.announce_dispatching('device-b', 'Bedrock', True, workspace='default', roles=['review'])
+        [row] = self.rows('question')
+        self.assertIsNone(row['question']['until'])
+        tasks.announce_dispatching('device-b', 'Bedrock', True, workspace='default', roles=['work'])
+        [row] = self.rows('question')
+        self.assertAlmostEqual(row['question']['until'], row['since'] + 12 * 3600, delta=1)
+        tasks.announce_dispatching('device-b', 'Bedrock', False, workspace='default', roles=[])
+        store.set_roles('default', {'work'})
+        [row] = self.rows('question')
+        self.assertIsNotNone(row['question']['until'])
+
+    def test_land_alone_promises_a_deadline_only_for_a_landing_question(self):
+        # Land assumes only a landing session's Questions; Work assumes every decision's.
+        self.ask()
+        other = tasks.create('Land the tax table', project='shop', acceptance=['ok'], status='ready')['id']
+        tasks.move(other, 'done')
+        lander = tasks.agent('conversation:lander', name='lander', client='claude-code')
+        tasks.claim(other, actor=lander, landing=True)
+        tasks.block(other, 'Keep both tables?', options=['Keep', 'Drop'], recommendation='Keep',
+                    category='decision', actor=lander)
+        store.set_roles('default', {'land'})
+        rows = {r['task']: r['question'] for r in self.rows('question')}
+        self.assertIsNone(rows[self.task]['until'])
+        self.assertIsNotNone(rows[other]['until'])
+        store.set_roles('default', set())
+        rows = {r['task']: r['question'] for r in self.rows('question')}
+        self.assertIsNone(rows[other]['until'])
+
+    def test_a_question_the_person_asked_says_so(self):
+        tasks.block(self.task, 'Which?', options=['a', 'b'], recommendation='a', category='decision')
+        [row] = self.rows('question')
+        self.assertTrue(row['reason'].startswith('You ask: Which?'))
+
+    def test_a_question_that_never_times_out_has_no_deadline(self):
+        self.ask('security')
+        [row] = self.rows('question')
+        self.assertIsNone(row['question']['until'])
+
+    def test_tapping_an_option_answers_it_unblocks_the_task_and_ends_the_row(self):
+        self.ask()
+        [row] = self.rows('question')
+        answered = self.api.post(f'/api/tasks/{self.task}/answer',
+                                 json={'option': 1, 'question': row['question']['id'], 'workspace': 'default'}).json()
+        self.assertIsNone(answered['task']['blocked'])
+        self.assertEqual(answered['task']['questions'][0]['answer']['text'], '2025')
+        self.assertEqual(self.rows('question'), [])
+
+    def test_the_person_may_write_their_own_answer(self):
+        self.ask()
+        answered = self.api.post(f'/api/tasks/{self.task}/answer', json={'text': 'Ask the accountant'}).json()
+        self.assertEqual(answered['task']['questions'][0]['answer']['text'], 'Ask the accountant')
+        refused = self.api.post(f'/api/tasks/{self.task}/answer', json={'text': 'again'})
+        self.assertEqual(refused.status_code, 400)
+
+    def test_an_assumed_question_stays_a_row_the_person_can_still_answer(self):
+        with patch.object(time, 'time', return_value=time.time() - 13 * 3600):
+            self.ask()
+        self.assertEqual(tasks.assume_due('default', hours=12), [self.task])
+        [row] = self.rows('question')
+        self.assertTrue(row['id'].startswith('assumed:'))
+        self.assertEqual(row['question']['assumed'], '2026')
+        self.assertIn('Imprint assumed "2026"', row['reason'])
+        self.api.post(f'/api/tasks/{self.task}/answer', json={'option': 2})
+        self.assertEqual(self.rows('question'), [])
+
+    def test_a_question_can_be_asked_through_the_api(self):
+        asked = self.api.post(f'/api/tasks/{self.task}/block', json={
+            'reason': 'Which?', 'options': ['a', 'b'], 'recommendation': 2, 'category': 'access'}).json()
+        self.assertEqual(asked['task']['questions'][0]['recommendation'], 1)

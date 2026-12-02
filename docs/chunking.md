@@ -31,3 +31,8 @@ A data file kept whole is the exception to span sizing: a JSON, CSV, TSV or XLSX
 Conversations preserve ordered readable messages, available analysis and rationale, tool calls and outputs, with role/kind/call metadata. Client-injected content is labelled `context`; it does not become a human question. Opaque reasoning and binary attachments are counted as unavailable, and so are runs of NUL bytes a crash left unwritten in a transcript ([ADR 0088](adr/0088-bytes-a-crash-never-wrote-are-counted-omissions.md)). This is an exact reconstruction of the stored readable representation, not of raw transcript JSON. See [source memory](source-memory.md).
 
 `learn` uses learner version 3, the source profile (format, chunk sizes, overlap and Privacy Filter setting), the transcript modification time and the current manifest's ID set to decide whether to skip. Changes trigger learning again, reusing unchanged embeddings and tags. Missing or mismatched snapshot versions and missing/extra chunks trigger repair. A completion watermark is published after every batch and the source snapshot succeed. File refresh applies the profile and manifest checks to modern sources too. Legacy file chunks have no proof of coverage; use `refresh --force` once to create snapshots.
+
+A learned tool call or result longer than `chunker.hard_max` remains one chunk, embedded from a reduced view of its header, opening, error and closing lines.
+See [the embedding contract](embeddings.md#encoding-contract) and [the data-file implementation](../imprint/data_files.py).
+
+See [source memory](source-memory.md#lifecycle-and-upgrade) for how a missing file leaves search while its snapshot remains available for restore.

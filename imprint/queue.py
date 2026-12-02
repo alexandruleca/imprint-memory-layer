@@ -40,6 +40,7 @@ from typing import Any, AsyncIterator, Iterable
 
 from . import queue_lock, tag_backlog
 from .processes import is_alive
+from .sqlite_wal import enable_wal
 
 # The background tagging job's command (ADR 0067). The dispatcher starts it
 # itself; no client can submit it.
@@ -136,7 +137,7 @@ def _connect():
     conn = sqlite3.connect(str(path), timeout=10.0, isolation_level=None)
     try:
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL")
+        enable_wal(conn, 10.0)  # a first connection may find another creating the file
         conn.execute("PRAGMA synchronous=NORMAL")
         with conn:
             yield conn

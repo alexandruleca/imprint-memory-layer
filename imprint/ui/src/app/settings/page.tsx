@@ -9,7 +9,8 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { getConfig, getFsRoots, resetConfigValue, setConfigValue } from "@/lib/api";
+import { getConfig, getDispatchGitHub, getFsRoots, resetConfigValue, setConfigValue, type GitHubBudget } from "@/lib/api";
+import { GitHubBudgetDetail } from "@/components/agents/board/github-usage";
 import { useCached } from "@/lib/use-cached";
 import { refreshUiState, useUiMode } from "@/lib/ui-mode";
 import { buttonVariants } from "@/components/ui/button";
@@ -39,7 +40,8 @@ const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> 
   organize: { title: "Organize", desc: "Sorting memories into projects: whether it runs by itself when the queue is idle, and whether moves with strong evidence apply without review. Its moves and proposals reach paired devices.", icon: WandSparkles },
   upkeep: { title: "Upkeep", desc: "Bringing what is already stored up to date while the queue is idle, a piece at a time at low priority: synced memories keep the date they were first stored, and large data files are kept whole without a refresh.", icon: MoonStar },
   tasks: { title: "Board", desc: "The Board of Tasks agents share: how long a claim lasts before a Task turns Stale or Stalling, and what agents take without being asked once they finish what you asked.", icon: ClipboardList },
-  dispatch: { title: "Dispatcher", desc: "The limits of this device's Dispatcher, which starts agent sessions for Tasks with the roles you tick on the Board: how many run at once, how many start a day, how long each may run, and after how many failures in a row it switches itself off. Changes apply on its next pass. Which clients it may start is set on the Board too.", icon: Workflow },
+  agents: { title: "Hosted sessions", desc: "Cursor sessions you start from the Agents page, which Imprint runs and you talk to there: how many may run at once on this device. They have no sandbox, so commands outside Cursor's allowlist ask you; the Dispatcher's limits do not count them.", icon: SquareTerminal },
+  dispatch: { title: "Dispatcher", desc: "The limits of this device's Dispatcher, which starts agent sessions for Tasks with the Mend, Refine, Work, Review and Land roles you tick on the Board. Set how many sessions run at once, how many start a day, how long each may run, Mend's own daily cap, and after how many failures in a row it switches itself off. Changes apply on its next pass. Which clients it may start is set on the Board too.", icon: Workflow },
   instructions: { title: "Client rules", desc: "The rules block setup gives each connected AI client. Clients that load skills get a short block pointing to Imprint's skill; the clients listed here get the full block.", icon: ScrollText },
   recall: { title: "Recall", desc: "The recall tool lets agents run several memory lookups in one call; optionally, a model on this computer plans those lookups and answers with citations.", icon: Search },
   workspace: {
@@ -55,6 +57,7 @@ const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> 
 };
 const SUBGROUPS: Record<string, string> = {
   "tagger.local": "Local model (llama.cpp)", "dispatch.claude_code": "Claude Code", "dispatch.codex": "Codex",
+  "dispatch.github": "GitHub",
 };
 // The GPU section gathers these from the groups their keys name, in this
 // order, each under a heading for the model it is for: the GPU device
@@ -126,9 +129,9 @@ function AdvancedSettings({ simple }: { simple: boolean }) {
 
   // Rows confirm success inline. Secret values never appear in these
   // messages: only the key does.
-  async function saveValue(key: string, value: string) {
+  async function saveValue(key: string, value: string, stopgap?: { until_tasks?: string; until_date?: string; until_commits?: string }) {
     try {
-      await setConfigValue(key, value);
+      await setConfigValue(key, value, stopgap);
       await load();
       if (key.startsWith("ui.")) void refreshUiState();
       return true;
@@ -253,6 +256,7 @@ function AdvancedSettings({ simple }: { simple: boolean }) {
                       <p className="bg-muted/40 px-4 py-1.5 text-xs font-medium text-muted-foreground sm:px-6">{heading}</p>
                     )}
                     <SettingRow setting={s} onSave={saveValue} onReset={resetValue} />
+                    {s.key === "dispatch.github.floor" && <GitHubBudgetRow />}
                   </div>
                 );
               })}
@@ -292,4 +296,17 @@ function SectionHeader({ icon: Icon, title, desc }: { icon: LucideIcon; title: s
       </div>
     </CardHeader>
   );
+}
+
+/** This device's gh calls in the last hour and the GitHub budget left, under
+ * the floor setting (ADR 0326); read once when the section shows. */
+function GitHubBudgetRow() {
+  const [github, setGitHub] = useState<GitHubBudget | null>(null);
+  useEffect(() => {
+    let live = true;
+    getDispatchGitHub().then((found) => { if (live) setGitHub(found); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  if (!github) return null;
+  return <div className="px-4 pb-3 sm:px-6"><GitHubBudgetDetail github={github} /></div>;
 }

@@ -63,6 +63,8 @@ def board(project: str = "", feature: str = "", tag: str = "", status: str = "",
         return _refused(error)
     # A Feature's status follows its Tasks, so it has no column: the Features tab shows it (ADR 0242).
     shown = [state for state in shown if state['kind'] != 'feature']
+    from . import landing
+    landing.attach(shown, workspace)  # Done Tasks carry landed / not landed (ADR 0288)
     columns = {name: [] for name in tasks.STATUSES}
     for state in shown:
         columns[state['status']].append(state)
@@ -122,12 +124,15 @@ def needs_you():
 
 @router.post("/needs-you/dismiss")
 async def needs_you_dismiss(request: Request):
-    """Dismiss one row (``id``) or several of one workspace (``ids``): a
-    comment is marked read, any other row is hidden until its Task changes;
-    the mark reaches paired devices (ADRs 0241, 0248)."""
+    """Dismiss one row (``id``), several of one workspace (``ids``) or any
+    rows of any workspaces (``rows``: ``{id, workspace}`` each): a comment is
+    marked read, any other row is hidden until its Task changes; the mark
+    reaches paired devices (ADRs 0241, 0248)."""
     from . import needs_you as listing
     try:
         body = await _body(request)
+        if 'rows' in body:
+            return {'dismissed': listing.dismiss_rows(body['rows'])}
         workspace = str(body.get('workspace') or '') or None
         if 'ids' in body:
             return {'dismissed': listing.dismiss_many(body['ids'], workspace=workspace)}
@@ -166,12 +171,25 @@ def dispatch_status(refresh: bool = False):
         return _refused(error)
 
 
+@router.get("/dispatch/github")
+def dispatch_github():
+    """This device's gh calls in the last hour and the GitHub budget left,
+    as the gate last read it (ADR 0326): Settings' Dispatcher section."""
+    from .dispatch import github
+    try:
+        return github.summary()
+    except (ValueError, OSError) as error:
+        return _refused(error)
+
+
 @router.put("/dispatch")
 async def dispatch_switch(request: Request):
     """Switch this device's Dispatcher for the active workspace; the person's
     choice, made on the Board (agents have no tool for it). ``roles`` sets
-    exactly the roles on (ADR 0237); ``on`` and ``refine`` are the older
-    switches, kept as shortcuts."""
+    exactly the roles on (ADR 0237); ``role_clients`` pins a client per
+    session-starting role; ``on`` and ``refine`` are the older switches,
+    kept as shortcuts. With ``roles``, ``until_tasks``, ``until_commits`` or
+    ``until_date`` marks the switch temporary (a stopgap, ADR 0331)."""
     from .dispatch import status
     try:
         body = await _body(request)
@@ -181,11 +199,21 @@ async def dispatch_switch(request: Request):
         roles = body.get('roles')
         if roles is not None and (not isinstance(roles, list) or not all(isinstance(r, str) for r in roles)):
             raise ValueError('roles is a list of role names')
-        if not given and roles is None:
-            raise ValueError('give roles, on, refine or keep')
+        role_clients = body.get('role_clients')
+        if role_clients is not None and (not isinstance(role_clients, dict)
+                                         or not all(isinstance(k, str) and isinstance(v, str)
+                                                    for k, v in role_clients.items())):
+            raise ValueError('role_clients is a map of role name to client name or ""')
+        if not given and roles is None and role_clients is None:
+            raise ValueError('give roles, role_clients, on, refine or keep')
+        until = {key: body.get(key) for key in ('until_tasks', 'until_commits', 'until_date') if body.get(key)}
+        if until and roles is None:
+            raise ValueError('until_tasks, until_commits and until_date mark a roles change temporary: give roles')
         workspace = config.get_active_workspace()
         if roles is not None:
-            status.set_roles(workspace, roles)
+            status.set_roles(workspace, roles, **until)  # until_*: a stopgap (ADR 0331)
+        if role_clients is not None:
+            status.set_role_clients(workspace, role_clients)
         if 'on' in body:
             status.switch(workspace, body['on'])
         if 'refine' in body:
@@ -193,8 +221,34 @@ async def dispatch_switch(request: Request):
         if 'keep' in body:
             tasks.set_keep_to_device(body['keep'], workspace=workspace)  # this device keeps to itself (ADR 0272)
         return status.status(workspace, projects=False)
+    except (ValueError, LookupError, PermissionError, OSError) as error:
+        return _refused(error)
+
+
+@router.get("/mend-log")
+def mend_log_page(offset: int = 0, limit: int = 20):
+    """This device's Mend log for the workspace on show, newest first, one
+    page at a time (ADR 0315): the Agents page's Mend tab."""
+    from .dispatch import mend_log
+    try:
+        return mend_log.page(config.get_active_workspace(), offset=offset, limit=limit)
     except (ValueError, LookupError, OSError) as error:
         return _refused(error)
+
+
+@router.post("/{task_id}/mend")
+def mend(task_id: str):
+    """The person's "Mend this Task" (ADR 0314): a mending of the Task on
+    this device now, with or without a symptom, watched by this server's
+    Dispatcher. Agents have no tool for it."""
+    from .dispatch import dispatched, loop
+    try:
+        run = loop.mend_now(task_id, config.get_active_workspace())
+    except (ValueError, LookupError, PermissionError) as error:
+        return _refused(error)
+    except (dispatched.Cancelled, RuntimeError, OSError) as error:
+        return JSONResponse({"error": str(error)}, status_code=503)
+    return {'run': {key: run.get(key) for key in ('id', 'task', 'client', 'role', 'started_at', 'worktree')}}
 
 
 @router.post("/dispatch/{run_id}/stop")
@@ -227,7 +281,10 @@ async def create(request: Request):
 def details(task_id: str):
     """One Task with its Generation (ADR 0259), its history, its handoff and the Tasks it links to."""
     try:
-        return {'task': {**tasks.get(task_id), 'generation': tasks.generation(task_id)}, 'history': tasks.history(task_id),
+        state = {**tasks.get(task_id), 'generation': tasks.generation(task_id)}
+        from . import landing
+        landing.attach([state])
+        return {'task': state, 'history': tasks.history(task_id),
                 'handoff': tasks.handoff(task_id), 'related': tasks.related(task_id)}
     except (ValueError, LookupError) as error:
         return _refused(error)
@@ -243,8 +300,8 @@ def delete(task_id: str):
 
 @router.post("/{task_id}/{action}")
 async def change(task_id: str, action: str, request: Request):
-    """move, edit, append, comment, tags, assignees, link, block, unblock,
-    release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
+    """move, edit, append, comment, tags, assignees, link, block (a Question
+    with ``options``), answer (a Question, ADR 0256), unblock, release, pickup (Ready for pickup, ADR 0266) or dispatch (a Feature, ADR
     0258), as the user."""
     try:
         body = await _body(request) if action not in ('unblock', 'release', 'pickup') else {}
@@ -273,7 +330,18 @@ async def change(task_id: str, action: str, request: Request):
                 links['feature'] = str(body.get('feature') or '')
             state = tasks.link(task_id, **links)
         elif action == 'block':
-            state = tasks.block(task_id, str(body.get('reason') or ''))
+            if body.get('options') is not None:
+                state = tasks.block(task_id, str(body.get('reason') or ''), options=_list(body, 'options'),
+                                    recommendation=body.get('recommendation'), category=str(body.get('category') or ''))
+            else:
+                state = tasks.block(task_id, str(body.get('reason') or ''))
+        elif action == 'answer':
+            # The person's answer to its Question (ADR 0256), from Needs you or the Task.
+            option = body.get('option')
+            done = tasks.answer(task_id, str(body.get('text') or ''), option=option,
+                                question=str(body.get('question') or '') or None,
+                                workspace=str(body.get('workspace') or '') or None)
+            return {'task': done['task'], 'reopened': done['reopened'], 'follow_up': done['follow_up']}
         elif action == 'unblock':
             state = tasks.unblock(task_id)
         elif action == 'release':

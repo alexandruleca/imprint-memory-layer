@@ -3,11 +3,12 @@ title: ADR 0261 — The Dispatcher hands new work to its clients in turn
 description: Each device's Dispatcher rotates new work and reviews through the clients allowed where the project lives, skipping unavailable or busy ones, while a Task assigned to a client keeps going to it, and dispatch.default_client becomes the opt-out that sends every unassigned Task to one client.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-29
 - Amends:
   - [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) — its default client: unassigned Tasks go to the allowed clients in turn, and `dispatch.default_client` becomes the opt-out
   - [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) — its reviewer: the next client in the Rotation that did not do the work
+- Amended by: [ADR 0298](0298-each-dispatcher-role-may-pin-its-own-client.md) — an optional client pin per session-starting role sits between a Task's assignee and `dispatch.default_client` / the Rotation
 - Related: [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) (Cursor CLI as a third client)
 
 ## Context
@@ -53,4 +54,4 @@ A Task assigned to no client goes to `dispatch.default_client`, else to the firs
   - a started run moving the Rotation on, so the next candidate goes to the next client, and the strip's status naming it.
 - `test_dispatch_*` passes on Linux.
 - The dashboard's TypeScript checks and ESLint pass for the strip's "In turn" choice.
-- **Not run:** the Rotation over a day of real runs, and a review taken by Cursor CLI.
+- **Seen on real devices, 2026-11-28 to 2026-12-01** (T-r86rp, T-g4kmb): Northrend's Dispatched starts went to Claude Code 147, Codex 142 and Cursor CLI 76 (Outland.local's 89 and bedrock's 66 used all three too). Its Work starts on 2026-12-01 took the clients in turn (Claude Code, Cursor CLI, Codex, …), and its Rotation record names the last client it started. Cursor CLI took reviews, e.g. T-z9c79's on 2026-11-30 at 23:10.

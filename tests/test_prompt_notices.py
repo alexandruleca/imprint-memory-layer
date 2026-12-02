@@ -1,8 +1,10 @@
-"""Claude Code's notice hooks (ADRs 0212, 0240): the session's Imprint server
+"""Claude Code and Codex notice hooks (ADRs 0212, 0240, 0275): the Imprint server
 prepares what it would announce in a file for its conversation, and a few
 lines of shell print it once, after the next tool call or on the next
 prompt, without starting Python."""
+import asyncio
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -11,6 +13,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from emulation import slack
@@ -175,6 +178,95 @@ class PromptNoticeTests(unittest.TestCase):
         tasks_tool.refresh_prompt_notices(client='claude-code')
         self.assertFalse(tasks_tool.poked())
         self.assertIn('Stop and check the tax table', self.hook(event='PostToolUse').stdout)
+
+    def test_poked_compares_the_poke_file_to_its_recorded_mtime(self):
+        """A poke whose filesystem mtime sits ahead of wall clock (Windows/NTFS)
+        must still look answered after refresh: compare file state to file state,
+        never poke.st_mtime to time.time() (T-p93xa)."""
+        poke = self.data / 'prompt-notices' / f'{CONVERSATION}.poke'
+        tasks.claim(self.task, actor=tasks_tool.actor('claude-code'), workspace='default')
+        tasks_tool.refresh_prompt_notices(client='claude-code')
+        self.assertFalse(tasks_tool.poked())
+        tasks.comment(self.task, 'Stop and check the tax table first', actor=tasks.USER, workspace='default')
+        self.assertTrue(tasks_tool.poked())
+        future = time.time() + 60
+        os.utime(poke, (future, future))
+        self.assertGreater(poke.stat().st_mtime, time.time())
+        tasks_tool.refresh_prompt_notices(client='claude-code')
+        self.assertFalse(tasks_tool.poked())
+        self.assertGreater(poke.stat().st_mtime, time.time())  # wall clock still behind
+        tasks.comment(self.task, 'And the shipping rates too', actor=tasks.USER, workspace='default')
+        self.assertTrue(tasks_tool.poked())
+
+    def test_holder_poke_cycle_with_coarse_mtime_fifty_times(self):
+        """Force whole-second last-writes ahead of wall clock, as a coarse FS
+        can, and the poke/refresh cycle must stay stable for 50 rounds."""
+        poke = self.data / 'prompt-notices' / f'{CONVERSATION}.poke'
+        tasks.claim(self.task, actor=tasks_tool.actor('claude-code'), workspace='default')
+        # Monotonic coarse stamps so two rounds in the same wall-clock second
+        # still change the poke's recorded state.
+        base = math.ceil(time.time()) + 10
+        for i in range(50):
+            tasks_tool.refresh_prompt_notices(client='claude-code')
+            self.assertFalse(tasks_tool.poked(), f'round {i}: still poked after refresh')
+            tasks.comment(self.task, f'Coarse note {i}', actor=tasks.USER, workspace='default')
+            self.assertTrue(tasks_tool.poked(), f'round {i}: poke not seen')
+            os.utime(poke, (base + i, base + i))
+            self.assertGreater(poke.stat().st_mtime, time.time())
+            tasks_tool.refresh_prompt_notices(client='claude-code')
+            self.assertFalse(tasks_tool.poked(), f'round {i}: future mtime still looks new')
+
+    def test_a_stale_takeover_pokes_the_replaced_conversation(self):
+        """ADR 0317: an idle session hears that its Stale claim was taken over on its person's next prompt."""
+        tasks.claim(self.task, actor=tasks_tool.actor('claude-code'), workspace='default')
+        tasks_tool.refresh_prompt_notices(client='claude-code')
+        self.assertFalse(tasks_tool.poked())
+        time.sleep(0.05)
+        other = tasks.agent('conversation:other', name='quill', client='codex')
+        with patch.object(time, 'time', return_value=time.time() + 121 * 60):
+            tasks.claim(self.task, actor=other, workspace='default')
+            self.assertTrue(tasks_tool.poked())
+            tasks_tool.refresh_prompt_notices(client='claude-code')
+        self.assertFalse(tasks_tool.poked())
+        said = self.hook(event='UserPromptSubmit').stdout
+        self.assertIn(f'took over your claim on {self.task}', said)
+        self.assertEqual(self.hook(event='UserPromptSubmit').stdout, '')
+
+    def test_codex_claim_and_hook_share_the_mcp_session_id(self):
+        from fastmcp.server.middleware import MiddlewareContext
+        from mcp.types import CallToolRequestParams, Implementation
+
+        from imprint.server import _BoardNotice
+
+        params = CallToolRequestParams.model_validate({
+            'name': 'task_edit',
+            '_meta': {'sessionId': CONVERSATION, 'threadId': 'different-thread-id'},
+        })
+        client = Implementation(name='codex-mcp-client', version='0.171.0')
+        context = MiddlewareContext(
+            message=params,
+            fastmcp_context=SimpleNamespace(
+                request_context=SimpleNamespace(meta=params.meta),
+                session=SimpleNamespace(client_params=SimpleNamespace(client_info=client)),
+            ),
+        )
+
+        async def claim(_):
+            tasks.claim(self.task, actor=tasks_tool.actor('codex', 'default'), workspace='default')
+
+        with patch.dict(os.environ), patch.object(tasks_tool, '_codex_conversation', None):
+            os.environ.pop('CLAUDE_CODE_SESSION_ID', None)
+            os.environ.pop('IMPRINT_CLIENT_SESSION', None)
+            asyncio.run(_BoardNotice().on_call_tool(context, claim))
+            self.assertEqual(tasks.get(self.task, workspace='default')['holder']['session'],
+                             f'conversation:{CONVERSATION}')
+            self.assertFalse(tasks_tool.learn_conversation({'sessionId': 'different-session-id'}))
+            tasks.comment(self.task, 'Use the updated invoice rules', workspace='default')
+            self.assertTrue(tasks_tool.poked())
+            tasks_tool.refresh_prompt_notices(workspace='default')
+            reply = json.loads(self.hook(event='PostToolUse').stdout)['hookSpecificOutput']
+            self.assertIn('Use the updated invoice rules', reply['additionalContext'])
+            self.assertEqual(self.hook(event='PostToolUse').stdout, '')
 
     @unittest.skipIf(os.name == 'nt', 'Git Bash timing is measured by hand (ADR 0212)')
     def test_the_hook_adds_well_under_100_ms(self):

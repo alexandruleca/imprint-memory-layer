@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Bot, ChevronDown, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, UserRound, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, CircleAlert, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, MessagesSquare, RotateCw, UserRound, Wrench, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,6 +11,9 @@ import { Timestamp } from "@/components/timestamp";
 import { useNow } from "@/components/home/activity";
 import { dismissNeedsYou, dismissNeedsYouRows, getNeedsYou, readyForPickup, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
 import { PromptAnswer } from "@/components/agents/prompt-answer";
+import { QuestionAnswer } from "@/components/agents/question-answer";
+import { MendDigestLines, openMendLog } from "@/components/agents/mend";
+import { useUiMode } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
@@ -35,6 +38,7 @@ type Kind = NeedsYouRow["kind"];
 /** Each reason: its icon, what one row of it is, and the filter's name for them, in the order the filters show. */
 export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: string }> = {
   answer: { icon: CircleHelp, label: "Waiting for your answer", plural: "Answers" },
+  question: { icon: MessagesSquare, label: "Question for you", plural: "Questions" },
   comment: { icon: MessageSquare, label: "Comment for you", plural: "Comments" },
   assigned: { icon: UserRound, label: "Assigned to you", plural: "Assigned" },
   review: { icon: Eye, label: "To review", plural: "To review" },
@@ -42,6 +46,9 @@ export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: stri
   stale: { icon: Clock, label: "Stale", plural: "Stale" },
   blocker: { icon: Hand, label: "Waiting for a blocker to land", plural: "Blockers" },
   merge: { icon: GitMerge, label: "Ready to merge", plural: "To merge" },
+  landing: { icon: GitMerge, label: "Waiting to land", plural: "Waiting to land" },
+  symptom: { icon: Bot, label: "Symptom", plural: "Symptoms" },
+  digest: { icon: Wrench, label: "Mend digest", plural: "Mend digests" },
   dispatcher: { icon: Bot, label: "Dispatcher", plural: "Dispatcher" },
 };
 export const KIND_ORDER = Object.keys(KINDS) as Kind[];
@@ -70,7 +77,14 @@ export function groupNeedsYou(rows: NeedsYouRow[]): NeedsYouEntry[] {
       kinds: KIND_ORDER.filter((k) => sorted.some((r) => r.kind === k)),
     };
   });
-  const blocked = (e: NeedsYouEntry) => (e.kinds.includes("answer") ? 0 : 1);
+  // An agent waiting for an answer is blocked now; a Task's Question holds its work (ADR 0256).
+  // Waiting-to-land entries older than a day come next (ADR 0288).
+  const blocked = (e: NeedsYouEntry) => (
+    e.kinds.includes("answer") ? 0
+      : e.kinds.includes("question") ? 1
+        : e.rows.some((r) => r.kind === "landing" && r.escalated) ? 2
+          : 3
+  );
   return entries.sort((a, b) => blocked(a) - blocked(b) || (b.since ?? 0) - (a.since ?? 0));
 }
 
@@ -95,28 +109,30 @@ export function useOpenTask() {
  * The Needs-you list (ADR 0241), shared by Home, the Board and the Agents
  * page's tab, which each read the same cached answer: its rows without those
  * the person just dismissed, grouped into entries, and a dismissal of one
- * entry or many through one call per workspace (ADR 0248).
+ * entry or many through one call, whatever workspaces they belong to (ADR 0248).
  */
 export function useNeedsYou() {
-  const list = useCached<NeedsYouList>("tasks-needs-you", () => getNeedsYou(), { refreshInterval: 15_000, persist: false });
+  // A failed or slow answer is tried again at the list's own pace, not every few seconds.
+  const list = useCached<NeedsYouList>("tasks-needs-you", () => getNeedsYou(),
+    { refreshInterval: 15_000, retryMs: 15_000, persist: false });
   const [gone, setGone] = useState<Set<string>>(new Set());
   // An older API answers without the list: nothing to show.
   const ready = !!list.data && Array.isArray(list.data.rows);
   const rows = ready ? list.data!.rows.filter((row) => !gone.has(row.id)) : [];
 
-  async function dismiss(dropped: NeedsYouRow[]) {
-    if (!dropped.length) return;
+  /** Dismiss rows in one call; true once every one is dismissed, false when the call failed and they are back. */
+  async function dismiss(dropped: NeedsYouRow[]): Promise<boolean> {
+    if (!dropped.length) return false;
     const ids = dropped.map((row) => row.id);
     setGone((before) => new Set([...before, ...ids]));
-    const byWorkspace = new Map<string, NeedsYouRow[]>();
-    for (const row of dropped) byWorkspace.set(row.workspace, [...(byWorkspace.get(row.workspace) ?? []), row]);
     try {
-      await Promise.all([...byWorkspace.entries()].map(([workspace, some]) =>
-        some.length === 1 ? dismissNeedsYou(some[0]) : dismissNeedsYouRows(some.map((row) => row.id), workspace)));
+      await (dropped.length === 1 ? dismissNeedsYou(dropped[0]) : dismissNeedsYouRows(dropped));
       void list.refresh();
+      return true;
     } catch (e) {
       setGone((before) => { const after = new Set(before); ids.forEach((id) => after.delete(id)); return after; });
       toast.error("Not dismissed", { description: e instanceof Error ? e.message : String(e) });
+      return false;
     }
   }
 
@@ -137,7 +153,30 @@ export function useNeedsYou() {
     }
   }
 
-  return { ready, rows, entries: groupNeedsYou(rows), here: list.data?.workspace ?? null, dismiss, pickup, refresh: list.refresh };
+  return {
+    ready, rows, entries: groupNeedsYou(rows), here: list.data?.workspace ?? null, dismiss, pickup, refresh: list.refresh,
+    // Why there is nothing to show yet, and whether a new request is on its way.
+    error: ready ? undefined : list.error, retrying: list.loading,
+  };
+}
+
+/** The list could not be read: what went wrong, and a way to try again now. */
+export function NeedsYouError({ error, retrying, onRetry, className }: {
+  error: Error; retrying: boolean; onRetry: () => void; className?: string;
+}) {
+  return (
+    <div role="alert" className={cn("flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm", className)}>
+      <CircleAlert aria-hidden className="size-4 shrink-0 text-destructive" />
+      <span className="min-w-0 flex-1">
+        <span className="font-medium">Needs you could not be loaded.</span>{" "}
+        <span className="text-muted-foreground">{error.message}</span>
+      </span>
+      <Button variant="outline" size="xs" disabled={retrying} onClick={onRetry}>
+        <RotateCw aria-hidden className={cn("size-3", retrying && "animate-spin")} />
+        {retrying ? "Retrying" : "Retry"}
+      </Button>
+    </div>
+  );
 }
 
 /** How many entries hold each reason, for the filters and the preview's summary. */
@@ -164,6 +203,12 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
   const count = entry.rows.length;
   // An agent's prompt is answered in the entry itself, in the previews too: it blocks the agent (ADR 0249).
   const prompt = entry.rows.find((row) => row.prompt)?.prompt;
+  // A Task's Question is answered in the entry too, so its work can go on (ADR 0256).
+  const question = entry.rows.find((row) => row.question);
+  // A day's Mend digest is read in the entry; its title opens the Mend log where there is one (ADR 0315).
+  const digest = entry.rows.find((row) => row.digest)?.digest;
+  const { simple } = useUiMode();
+  const openEntry = () => (digest && !simple ? openMendLog() : onOpen(entry.task));
   return (
     <li className={cn("flex items-start gap-2.5 px-3 text-sm", dense ? "py-1.5" : "py-2.5")} data-entry={entry.task ?? first.id}>
       <Icon aria-label={kind.label} className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground", first.kind === "answer" && "text-rose-600 dark:text-rose-400")} />
@@ -175,7 +220,7 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
               <span className="text-xs font-normal text-muted-foreground">(workspace {entry.workspace})</span>
             </span>
           ) : (
-            <button type="button" onClick={() => onOpen(entry.task)}
+            <button type="button" onClick={openEntry}
               className={cn("min-w-0 rounded text-left font-medium underline-offset-2 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50",
                 dense && "max-w-[60%] shrink-0 truncate")}>
               {entry.task && <span className="mr-1.5 font-mono text-xs text-muted-foreground">{entry.task}</span>}{entry.title}
@@ -197,7 +242,14 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
             ))}
           </p>
         )}
+        {digest && !dense && (
+          <MendDigestLines digest={digest} title={entry.title} onOpenTask={(id) => onOpen(id)} />
+        )}
         {prompt && !elsewhere && <PromptAnswer key={prompt.id} prompt={prompt} onAnswered={onAnswered} className="mt-2" />}
+        {question?.question && question.task && !elsewhere && (
+          <QuestionAnswer key={question.question.id} task={question.task} workspace={question.workspace} question={question.question}
+            now={now} onAnswered={onAnswered} className="mt-2" />
+        )}
         {rest.length > 0 && (
           <>
             <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
@@ -245,8 +297,8 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
  * entries of each reason, the first few, and the way to the whole list on
  * the Agents page's Needs-you tab. Each entry is one Task's reasons: comments
  * written to the person, tasks assigned to them or waiting for their review
- * or move, stale work left elsewhere, a Dispatcher that switched itself off,
- * and agents waiting for an answer. An entry leaves when its reasons end,
+ * or move, stale work left elsewhere, Dispatcher Symptoms (including automatic switch-offs),
+ * agents waiting for an answer, and Questions agents asked on Tasks (ADR 0256). An entry leaves when its reasons end,
  * or when the person dismisses it.
  */
 export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit = 5 }: {
@@ -260,7 +312,7 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
   /** How many entries show here. */
   limit?: number;
 }) {
-  const { ready, entries, here, dismiss, pickup, refresh } = useNeedsYou();
+  const { ready, entries, here, dismiss, pickup, refresh, error, retrying } = useNeedsYou();
   const navigate = useOpenTask();
   const router = useRouter();
   const openTask = (id: string | null) => (id && onOpen ? onOpen(id) : navigate(id));
@@ -268,7 +320,15 @@ export function NeedsYou({ className, onOpen, onSeeAll, foldable = false, limit 
     : router.push(`/agents/${kind ? `?needs=${kind}` : ""}#needs-you`));
   const now = new Date(useNow(30_000));
   const folded = useSyncExternalStore(subscribeFolded, () => foldable && readFolded(), () => false);
-  if (!ready) return null;
+  if (!ready) {
+    if (!error) return null;
+    return (
+      <Card className={cn("gap-3", className)} size="sm" data-tour="home-needs-you" aria-labelledby="needs-you-title">
+        <CardHeader><CardTitle className="text-sm"><h2 id="needs-you-title">Needs you</h2></CardTitle></CardHeader>
+        <CardContent><NeedsYouError error={error} retrying={retrying} onRetry={() => void refresh()} /></CardContent>
+      </Card>
+    );
+  }
   const shown = entries.slice(0, limit);
   const counts = kindCounts(entries);
   const projects = new Set(entries.map((e) => e.project).filter(Boolean));

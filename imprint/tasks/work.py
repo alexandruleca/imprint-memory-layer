@@ -48,7 +48,7 @@ _ROLE = re.compile(r'[a-z]{1,16}')
 
 
 def announce_dispatching(device: str, name: str, on: bool, workspace: str | None = None,
-                         roles=None) -> None:
+                         roles=None, *, review_branches: bool = True) -> None:
     """Tell paired devices whether this device's Dispatcher is switched on
     for this workspace (ADR 0220), and with which roles (ADR 0237). The
     switches stay on the device; this copy travels with the Board only so
@@ -56,6 +56,8 @@ def announce_dispatching(device: str, name: str, on: bool, workspace: str | None
     value = {'on': bool(on), 'name': str(name)[:64]}
     if roles is not None:
         value['roles'] = sorted({str(role) for role in roles if _ROLE.fullmatch(str(role))})
+    if not review_branches:
+        value['review_branches'] = False
     value = json.dumps(value)
     with _writing(workspace) as conn:
         conn.execute('INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) '
@@ -80,7 +82,8 @@ def dispatching(workspace: str | None = None) -> list[dict]:
             roles = sorted({r for r in roles if isinstance(r, str) and _ROLE.fullmatch(r)}) \
                 if isinstance(roles, list) else (list(_SWITCH_ROLES) if on else [])
             found.append({'device': row['key'][len(DISPATCHING):], 'name': str(value['name']), 'on': on,
-                          'roles': roles, 'at': float(row['updated_at'])})
+                          'roles': roles, 'at': float(row['updated_at']),
+                          'review_branches': value.get('review_branches') is not False})
         except (ValueError, KeyError, TypeError):
             continue
     return sorted(found, key=lambda d: d['name'].lower())
@@ -293,11 +296,15 @@ def takeable(*, projects=None, client: str | None = None, device: str | None = N
              and (_standalone(view, s) or (features and _dispatched_feature(view, s)))
              and _for_agent(s['assignees'], client, device) and _takeable(view, s, ready=mode == 'ready')
              and not kept_away(s, kept, here)]
-    shown = [view.public(s) for s in sorted(found, key=_order)]
+    from ..dispatch.guards import leave_quiet_holder, unlanded_blockers
+    memo: dict = {}  # one read asks git each question once
+    # A quiet holder still running here keeps work that exists only here (ADR 0316).
+    quiet = {s['uid'] for s in found if view.claim(s)[1] and view.holder_alive_here(s)}
+    shown = [view.public(s) for s in sorted(found, key=_order)
+             if s['uid'] not in quiet or not leave_quiet_holder(view.public(s), workspace, memo=memo)]
     if not check_base:
         return shown
-    from ..dispatch.guards import unlanded_blockers
-    return [s for s in shown if not unlanded_blockers(s, workspace)]
+    return [s for s in shown if not unlanded_blockers(s, workspace, memo=memo)]
 
 
 def next_task(*, project: str, client: str | None = None, device: str | None = None,
@@ -321,7 +328,8 @@ def frontier(feature: str, workspace: str | None = None) -> list[dict]:
              if s['feature'] == uid and 'user' not in s['assignees'] and _takeable(view, s, ready=True)]
     from ..dispatch.guards import unlanded_blockers
     shown = [view.public(s) for s in sorted(found, key=_order)]
-    return [s for s in shown if not unlanded_blockers(s, workspace)]
+    memo: dict = {}  # one read asks git each question once
+    return [s for s in shown if not unlanded_blockers(s, workspace, memo=memo)]
 
 
 def _conversation(holder: dict | None) -> str | None:
@@ -337,18 +345,28 @@ def _conversation(holder: dict | None) -> str | None:
 
 def handoff(task: str, workspace: str | None = None) -> dict:
     """What the next agent starts from: the Task, who held it, its
-    checkpoints, where the work is, and the previous holder's conversation."""
+    checkpoints, where the work is, and the previous holder's conversation.
+
+    The latest non-landing checkpoint supplies the progress note. Branch and
+    commit come from the newest non-landing checkpoint that recorded either,
+    so a later branchless checkpoint (a read-only Dispatched start) does not
+    hide earlier Git work (ADR 0223)."""
     with _reading(workspace) as conn:
         uid = _uid(conn, task)
         view = _view(conn)
         events = _events(conn, uid)
     shown = view.public(view.by_uid[uid])
     checkpoints = [{**e['data'], 'by': _who(e), 'at': e['recorded_at']} for e in events if e['kind'] == 'checkpoint']
-    last = checkpoints[-1] if checkpoints else None
+    last = next((checkpoint for checkpoint in reversed(checkpoints) if not checkpoint.get('landing')), None)
+    # Same event for both fields: a newer branch-only or commit-only record
+    # replaces an older pair, and a checkpoint with neither is skipped.
+    located = next((checkpoint for checkpoint in reversed(checkpoints)
+                    if not checkpoint.get('landing')
+                    and (checkpoint.get('branch') or checkpoint.get('commit'))), None)
     files = []
     for checkpoint in reversed(checkpoints):
         files.extend(f for f in checkpoint.get('files', []) if f not in files)
     previous = shown['holder'] or shown.get('previous_holder')
     return {'task': shown, 'previous_holder': previous, 'last_checkpoint': last, 'checkpoints': checkpoints[-10:],
-            'branch': (last or {}).get('branch'), 'commit': (last or {}).get('commit'), 'files': files[:100],
+            'branch': (located or {}).get('branch'), 'commit': (located or {}).get('commit'), 'files': files[:100],
             'conversation': _conversation(previous)}

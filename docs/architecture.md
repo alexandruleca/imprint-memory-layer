@@ -22,7 +22,7 @@ graph LR
     end
 
     subgraph "Python (imprint/)"
-        MCP[FastMCP Server<br/><small>23 tools</small>]
+        MCP[FastMCP Server<br/><small>24 tools</small>]
         VS[vectorstore.py<br/><small>Qdrant HTTP client</small>]
         RED[redaction.py<br/><small>secrets → placeholders</small>]
         QR[qdrant_runner.py<br/><small>auto-spawn daemon</small>]
@@ -98,10 +98,11 @@ graph LR
 | Source memory | SQLite + zlib | Complete redacted readable sources and versioned span manifests, published after vector replacement. [Read and verify](source-memory.md). |
 | Imprint graph | SQLite | Temporal facts with valid_from/ended |
 | Redaction | `redaction.py` + opt-in `privacy_filter.py` | Every memory and fact write, and every tagger or summarizer prompt, replaces credentials with `[REDACTED:<kind>:<length>]` before IDs and embeddings are computed or a model sees the text: deterministic rules always, OpenAI Privacy Filter's secret and account-number spans when `redact.privacy_filter` is on. Sync imports are redacted on arrival, and each write keeps the most redacted version of a memory, so one `imprint scrub` reaches every synced device. See [secret redaction](redaction.md) and [ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md). |
-| MCP server | FastMCP (Python) | 23 tools — `search`/`get_memory`/`neighbors`/`graph_scope`/`list_sources`/`file_summary`/`file_chunks`/`read_source`/`device_context` for reads, `recall` for several reads in one call, `store`/`delete`/`ingest_url`/`ingest_content`/`purge_sources` for writes, `kg_query`/`kg_edit` for facts, `status` for stats, `use_workspace` for binding, `skills`/`skill_edit` for the user's skills and personas, and `tasks`/`task_edit` for the workspace's [Board](tasks.md). Connects to Qdrant via HTTP. See [MCP tools](mcp.md). |
+| MCP server | FastMCP (Python) | 24 tools — `search`/`get_memory`/`neighbors`/`graph_scope`/`list_sources`/`file_summary`/`file_chunks`/`read_source`/`device_context` for reads, `recall` for several reads in one call, `store`/`delete`/`ingest_url`/`ingest_content`/`purge_sources` for writes, `kg_query`/`kg_edit` for facts, `status` for stats, `use_workspace` for binding, `skills`/`skill_edit` for the user's skills and personas, `tasks`/`task_edit` for the workspace's [Board](tasks.md), and `mend_repair` for a running mending's checked repairs. Connects to Qdrant via HTTP. See [MCP tools](mcp.md). |
 | CLI | Go | `setup`, `status`, `enable`, `disable`, `update`, `uninstall`, `ingest`, `learn`, `ingest-url`, `refresh`, `refresh-urls`, `retag`, `scrub`, `restore`, `migrate`, `server`, `workspace`, `wipe`, `sync`, `relay`, `ui`, `config` |
 | Relay | Go (nhooyr/websocket) | Stateless WebSocket forwarder for P2P sync; sees only ciphertext |
 | Peer sync | `imprint/sync_ws.py` + `imprint/sync_crypto.py` | The one sync implementation, used by `imprint sync` (`imprint/cli_sync.py`) and the dashboard. End-to-end encrypted: SPAKE2 from the PIN in the one-time share code, then AES-256-GCM per direction. Joining receives only unless the user opts in and confirms the receiving device. See [sync](sync.md). |
+| Live link | `imprint/live_link.py` | One encrypted relay room per paired device that sends both ways, kept by the dashboard server: a versioned hello, bounded frames, requests with timeouts and the device's Live report every 3 s while the other device watches, only for the workspaces of pairs both devices have on. Nothing stored. See [sync](sync.md#live-link-between-paired-devices) and [ADR 0251](adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md). |
 | Command queue | `imprint/queue.py` + `imprint/queue_lock.py` + `internal/queuelock` | Single-slot FIFO (SQLite at `data/queue.sqlite3`, advisory flock at `data/queue.lock`). Serializes heavy jobs across the Go CLI and the FastAPI dispatcher; cancel sends SIGTERM → SIGKILL (3s) to the subprocess process group. See [queue.md](queue.md) and [ADR 0064](adr/0064-single-slot-command-queue-and-shared-lock.md). |
 
 ## Data Flow
@@ -146,6 +147,8 @@ sequenceDiagram
 ```
 
 ## Concurrency: Auto-Spawned Local Server
+
+[`vectorstore.py`](../imprint/vectorstore.py) configures int8 scalar quantization, on-disk payloads and payload indexes for fields including `project`, `type`, `source` and the structured tags.
 
 Every Imprint process — MCP servers, hooks, CLI commands and the dashboard — uses one **auto-spawned local Qdrant server** on `127.0.0.1:6333`, started by the first process that needs it. Embedded mode would admit one process at a time; the reasoning, rejected alternatives and the conditions for revisiting it are in [ADR 0063](adr/0063-auto-spawned-local-qdrant-server.md).
 
@@ -215,7 +218,14 @@ Heavy commands — those that index or rewrite memories, such as ingest, refresh
 
 See [queue.md](queue.md) for endpoint reference, SQLite schema, and verification steps.
 
+## Persistent storage
+
+The gitignored `data/` directory holds `qdrant_storage/`, the downloaded daemon in `qdrant-bin/`, the `imprint_graph*.sqlite3` and `tasks*.sqlite3` databases, and the active workspace in `workspace.json`.
+See [workspace storage](workspaces.md#workspaces) for workspace-specific names.
+
 ## Lifecycle Commands
+
+The shared client command table is in [`cmd/dispatch.go`](../cmd/dispatch.go).
 
 ```bash
 imprint status            # is the system enabled? server pid? memory count?

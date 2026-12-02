@@ -41,8 +41,20 @@ FAKE_CLAUDE = textwrap.dedent('''\
         print(json.dumps({{'loggedIn': signed_in, 'authMethod': 'claude.ai'}}, indent=2)); sys.exit(0 if signed_in else 1)
     session = args[args.index('--session-id') + 1]
     prompt = sys.stdin.read()
+    temp = os.environ.get('TMPDIR')
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd(),
-        'workspace': os.environ.get('IMPRINT_WORKSPACE'), 'run': os.environ.get('IMPRINT_DISPATCH_RUN')}}))
+        'workspace': os.environ.get('IMPRINT_WORKSPACE'), 'run': os.environ.get('IMPRINT_DISPATCH_RUN'),
+        'temp': {{name: os.environ.get(name) for name in ('TMPDIR', 'TMP', 'TEMP')}},
+        'temp_writable': bool(temp) and os.path.isdir(temp) and os.access(temp, os.W_OK)}}))
+    if temp and os.path.isdir(temp):
+        # What a session leaves in its temp folder: a build copy with a read-only
+        # module cache, as Go makes one (ADR 0324).
+        cache = os.path.join(temp, 'build', 'gomodcache', 'mod@v1')
+        os.makedirs(cache, exist_ok=True)
+        with open(os.path.join(cache, 'go.mod'), 'w') as made:
+            made.write('module mod')
+        os.chmod(os.path.join(cache, 'go.mod'), 0o444)
+        os.chmod(cache, 0o555)
     mode = os.environ.get('FAKE_MODE', 'review')
     if mode == 'signed-out':
         # What Claude Code printed for T-ja5sb on 2026-11-28, 0.8 s after it started (ADR 0255).
@@ -63,8 +75,10 @@ FAKE_CLAUDE = textwrap.dedent('''\
         if mode.endswith('hang'):
             time.sleep(600)
         sys.exit(0)
-    task = re.search(r'- Task: (T-[0-9a-z]+)', prompt).group(1)
-    token = re.search(r'- Your claim token: (\\S+)', prompt).group(1)
+    task_match = re.search(r'- Task: (T-[0-9a-z]+)', prompt)
+    token_match = re.search(r'- Your claim token: (\\S+)', prompt)
+    task = task_match.group(1) if task_match else ''
+    token = token_match.group(1) if token_match else ''
     me = tasks.agent('conversation:' + session, client='claude-code')
     if mode in ('take-and-hang', 'release-and-hang'):
         # Takes the claim over as a server whose process then ended: the Task is Stale at once.
@@ -78,7 +92,70 @@ FAKE_CLAUDE = textwrap.dedent('''\
             tasks.claim(task, actor=me, token=token, pid=gone.pid)
         open(os.environ['FAKE_RECORD'] + '.took', 'w').write('1')
         time.sleep(600)
-    tasks.claim(task, actor=me, token=token)
+    # Mend comment-only sessions (live holder, Done, device symptom) have no token; do not claim.
+    if token or '- Your role: mend' not in prompt:
+        tasks.claim(task, actor=me, token=token)
+    if '- Your role: landing.' in prompt and mode != 'ask':
+        import subprocess
+        files = subprocess.check_output(['git', 'diff', '--name-only', '--diff-filter=U'], text=True).splitlines()
+        if files:
+            for file in files:
+                with open(file, 'w') as stream:
+                    stream.write('resolved base and task\\n')
+            subprocess.run(['git', 'add', '--', *files], check=True)
+            cherry = subprocess.run(['git', 'rev-parse', '--verify', 'CHERRY_PICK_HEAD'],
+                                    capture_output=True, text=True)
+            if cherry.returncode:
+                subprocess.run(['git', 'commit', '--no-edit'], check=True)
+            else:
+                subprocess.run(['git', 'commit', '-m',
+                                'Resolve conflict\\n\\n(cherry picked from commit ' + cherry.stdout.strip() + ')'], check=True)
+            tasks.checkpoint(task, 'Resolved the integrated changes', files=files, actor=me)
+        if mode == 'landing-extra-commit':
+            subprocess.run(['git', 'commit', '--allow-empty', '-m', 'Out of scope'], check=True)
+        branch = subprocess.check_output(['git', 'branch', '--show-current'], text=True).strip()
+        tip = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+        tasks.checkpoint(task, 'Checked the integrated tree', branch=branch, commit=tip,
+                         next_step='Ready for Land', actor=me)
+        sys.exit(0)
+    if mode == 'ask':
+        # Needs the person's decision: asks a Question with its recommendation and ends (ADR 0256).
+        tasks.block(task, 'Which tax table applies?', options=['2025', '2026'], recommendation='2026',
+                    category=os.environ.get('FAKE_CATEGORY', 'decision'), actor=me)
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Asked the person'}}))
+        sys.exit(0)
+    if mode in ('commit-then-ask', 'commit-then-fail'):
+        # Commits work and ends without Review: the commit stays here unless Imprint pushes it (T-vv0dt).
+        import subprocess
+        open('done.txt', 'w').write('done')
+        who = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
+                   GIT_COMMITTER_EMAIL='t@t')
+        subprocess.run(['git', 'add', '-A'], check=True, env=who)
+        subprocess.run(['git', 'commit', '-q', '-m', 'Add done.txt'], check=True, env=who)
+        if mode == 'commit-then-fail':
+            print(json.dumps({{'type': 'result', 'subtype': 'error', 'result': 'The test suite would not start'}}))
+            sys.exit(3)
+        tasks.block(task, 'Which tax table applies?', options=['2025', '2026'], recommendation='2026',
+                    category='decision', actor=me)
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Asked the person'}}))
+        sys.exit(0)
+    if mode == 'link-blocker':
+        # Missing work lives on another Task: link it as a Blocker and end (ADR 0284).
+        project = tasks.get(task)['project']
+        blocker = tasks.create('Prerequisite', project=project, status='ready', acceptance=['landed'], actor=me)['id']
+        tasks.link(task, add_blockers=[blocker], actor=me)
+        tasks.checkpoint(task, 'Linked ' + blocker + '; waits for it to land', actor=me)
+        tasks.comment(task, 'Needs ' + blocker + ' on the base before this work can start.', to=['user'], actor=me)
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Linked a Blocker and stopped'}}))
+        sys.exit(0)
+    if mode == 'link-done-blocker':
+        # Linked a Blocker that is already Done: still a failure (ADR 0284).
+        project = tasks.get(task)['project']
+        blocker = tasks.create('Already landed', project=project, status='ready', acceptance=['landed'], actor=me)['id']
+        tasks.move(blocker, 'done', actor=me)
+        tasks.link(task, add_blockers=[blocker], actor=me)
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Linked a Done Blocker'}}))
+        sys.exit(0)
     if mode == 'stop-on-comment':
         # Works until the person says stop, then checkpoints and releases, as its skill says (ADR 0243).
         deadline = time.time() + 60
@@ -89,13 +166,16 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.release(task, actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Released it, as the person asked'}}))
         sys.exit(0)
-    if '- Your role: shepherd' in prompt:
+    if '- Your role: review (hand-back)' in prompt:
         verdict = os.environ.get('FAKE_SHEPHERD', 'hand back - the findings were fixed and nothing is asked of the person')
-        said = 'Read the Task, its reviews and the commits since.' + ('\\n\\nSHEPHERD: ' + verdict if verdict else '')
+        said = 'Read the Task, its reviews and the commits since.' + ('\\n\\nREVIEW: ' + verdict if verdict else '')
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': said}}))
         sys.exit(0)
     if '- Your role: review' in prompt:
         verdict = os.environ.get('FAKE_REVIEW', 'pass')
+        hang = verdict.endswith('-then-hang')
+        if hang:
+            verdict = verdict[:-len('-then-hang')]
         if verdict == 'resolve':
             import subprocess
             open('done.txt', 'w').write('resolved by review')
@@ -113,19 +193,49 @@ FAKE_CLAUDE = textwrap.dedent('''\
                 tasks.checkpoint(task, 'Reviewed the integrated branch', branch=branch, commit=tip, actor=me)
             tasks.comment(task, 'Checked both criteria: they hold', actor=me)
             tasks.move(task, 'done', actor=me)
-        elif verdict == 'return':
+        elif verdict in ('return', 'return-twice'):
             tasks.comment(task, 'done.txt is empty: write the word done in it', to=['holder'], actor=me)
             tasks.move(task, 'ready', actor=me)
+            if verdict == 'return-twice':
+                # Same-status Ready move: status_at stays on the first placement (ADR 0304).
+                tasks.move(task, 'ready', actor=me)
+        if hang:
+            # Stays up so another session or the person can move the Task on before the run is recorded (ADR 0304).
+            open(os.environ['FAKE_RECORD'] + '.decided', 'w').write(verdict)
+            time.sleep(600)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Reviewed: ' + verdict}}))
         sys.exit(0)
     if '- Your role: refine' in prompt:
         verdict = os.environ.get('FAKE_REFINE', 'criteria')
-        if verdict in ('criteria', 'ready'):
+        if verdict in ('criteria', 'ready', 'ready-to-go', 'question-ready-to-go'):
             tasks.edit(task, acceptance=['It works when run twice'], actor=me)
             tasks.comment(task, 'Added a criterion: it works when run twice', to=['user'], actor=me)
         if verdict == 'ready':
             tasks.move(task, 'ready', actor=me)
-        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Refined: ' + verdict}}))
+        if verdict in ('question', 'question-ready-to-go'):
+            tasks.block(task, 'Which export?', options=['CSV', 'JSON'], recommendation='CSV',
+                        category='decision', actor=me)
+        result = 'REFINEMENT: ready to go' if verdict.endswith('ready-to-go') else 'Refined: ' + verdict
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': result}}))
+        sys.exit(0)
+    if '- Your role: mend' in prompt:
+        verdict = os.environ.get('FAKE_MEND', 'diagnosis')
+        text = os.environ.get('FAKE_MEND_TEXT',
+                              'The Blocker already landed; the pass-over is a stale link.')
+        live = 'Live holder:' in prompt
+        if os.environ.get('FAKE_MEND_FILE'):  # a systemic cause, filed in Backlog (ADR 0312's digest)
+            project = re.search(r'- Project: (\\S+):', prompt).group(1)
+            tasks.create(os.environ['FAKE_MEND_FILE'], project=project, actor=me)
+        if task and 'No Board Task' not in prompt:
+            if 'No claim token' in prompt or live:
+                tasks.comment(task, text, to=['holder'] if live else ['user'], actor=me)
+            else:
+                tasks.claim(task, actor=me, token=token)
+                tasks.comment(task, text, to=['holder'] if live else ['user'], actor=me)
+            result = 'Mended: ' + verdict
+        else:
+            result = 'MEND: diagnosis — ' + text
+        print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': result}}))
         sys.exit(0)
     print(json.dumps({{'type': 'assistant', 'message': {{'content': [{{'type': 'text', 'text': 'Working on it'}}]}}}}))
     if mode == 'review':
@@ -134,18 +244,25 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.move(task, 'review', actor=me)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Moved it to Review'}}))
         sys.exit(0)
-    if mode == 'commit':
+    if mode in ('commit', 'commit-then-hang'):
         # As a real worker does: commits its work on the task branch and names the commit (ADR 0238's tests).
         import subprocess
         open('done.txt', 'w').write('done')
+        for name, text in json.loads(os.environ.get('FAKE_WRITE') or '{{}}').items():  # more of its work
+            os.makedirs(os.path.dirname(name) or '.', exist_ok=True)
+            open(name, 'w', encoding='utf-8', newline='').write(text)
         who = dict(os.environ, GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
                    GIT_COMMITTER_EMAIL='t@t')
-        subprocess.run(['git', 'add', 'done.txt'], check=True, env=who)
+        subprocess.run(['git', 'add', '-A'], check=True, env=who)
         subprocess.run(['git', 'commit', '-q', '-m', 'Add done.txt'], check=True, env=who)
         git = lambda *a: subprocess.run(['git', *a], capture_output=True, text=True, check=True).stdout.strip()
         tasks.checkpoint(task, 'All criteria hold: done.txt committed', branch=git('branch', '--show-current'),
                          commit=git('rev-parse', 'HEAD'), actor=me)
         tasks.move(task, 'review', actor=me)
+        if mode == 'commit-then-hang':
+            # Stays up so the person can move the Task on before the run is recorded (ADR 0296).
+            open(os.environ['FAKE_RECORD'] + '.reviewed', 'w').write('1')
+            time.sleep(600)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Moved it to Review'}}))
         sys.exit(0)
     print(json.dumps({{'type': 'result', 'subtype': 'error', 'result': 'The test suite would not start'}}))
@@ -209,6 +326,11 @@ class DispatchCase(unittest.TestCase):
         folders._running.update(at=0.0, names=None)  # which WSL distributions run: asked afresh in each test
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        # watch() checks a running session every dispatched.POLL seconds (2 in use); the fake
+        # sessions here end within moments, so a test need not wait 2 s for each check.
+        poll = patch.object(dispatched, 'POLL', 0.05)
+        poll.start()
+        self.addCleanup(poll.stop)
         self.root = Path(temp.name)
         self.home = self.root / 'home'
         self.home.mkdir()
@@ -216,7 +338,13 @@ class DispatchCase(unittest.TestCase):
         (self.root / 'bin').mkdir()
         fake = executable(self.root / 'bin' / 'claude', FAKE_CLAUDE.format(python=sys.executable, repo=str(REPO)))
         # A Cursor CLI installed on the machine running the tests is never found: its tests write a fake.
+        # The temp-space gate (ADR 0325) is off unless a test switches it on: a nearly full
+        # disk on the machine running the tests must not hold every Dispatcher test.
+        from imprint.dispatch import run_temp
+        run_temp.reset()
+        self.addCleanup(run_temp.reset)
         env = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.root / 'data'), 'IMPRINT_WORKSPACE': 'default',
+                                      'IMPRINT_DISPATCH_MIN_FREE_PERCENT': '0',
                                       'IMPRINT_DISPATCH_CLAUDE_CODE_COMMAND': str(fake), 'HOME': str(self.home),
                                       'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'bin' / 'no-cursor'),
                                       'USERPROFILE': str(self.home), 'FAKE_RECORD': str(self.record),
@@ -472,6 +600,30 @@ class PromptTests(unittest.TestCase):
         text = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
                                  worktree=self.WORKTREE, token='t', handoff=handoff)
         self.assertIn('- Last checkpoint: Done:\n  - the parser\n\n  - the tests\n', text)
+
+    def test_a_review_prompt_carries_landability_facts_when_known(self):
+        handoff = {'checkpoints': [{}], 'last_checkpoint': {
+            'text': 'Done.', 'branch': 'task/abc12-fix-it', 'commit': 'deadbeef',
+            'pushed': False, 'stacked_on': ['T-other'],
+        }}
+        unclean = {**self.WORKTREE, 'merge_pending': 'abc1234'}
+        text = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
+                                 worktree=unclean, token='t', role='review', base='abc1234', handoff=handoff)
+        self.assertIn('- Your role: review', text)
+        self.assertIn('- Landability: not pushed — push task/abc12-fix-it so others and Land can see it.', text)
+        self.assertIn('- Landability: stacked on T-other — the branch carries another Task\'s commits '
+                      'that are not on the base.', text)
+        self.assertIn('- Landability: base merge unclean — Imprint could not take the base in cleanly', text)
+        clean = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
+                                  worktree=self.WORKTREE, token='t', role='review', base='abc1234')
+        self.assertIn('- Landability: base merge clean — Imprint took dev at abc1234 into the Task branch '
+                      'without conflict', clean)
+        self.assertNotIn('Landability: not pushed', clean)
+        self.assertNotIn('Landability: stacked', clean)
+        # Work sessions do not carry landability; the reviewer is the one who judges it.
+        work = dispatched.prompt({'id': 'T-abc12', 'title': 'Fix it', 'project': 'shop'}, workspace='default',
+                                 worktree=unclean, token='t', handoff=handoff)
+        self.assertNotIn('Landability:', work)
 
 
 class RunnerTests(unittest.TestCase):

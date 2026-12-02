@@ -135,7 +135,7 @@ GROUPS: tuple[Group, ...] = (
              key="redact.privacy_filter"),
     ), advanced=(("settings-redact", "Redaction"),)),
     Group("agents", "Agents", "What your AI agents take from the Board by themselves, and the limits of this "
-          "device's Dispatcher, which starts agents for the roles you tick on the Board.", (
+          "device's Dispatcher, which starts agents for the Mend, Refine, Work, Review and Land roles you tick on the Board.", (
         Item("agents-unasked", "What agents take without being asked",
              "Once they finish what you asked, agents may take the next task in their project.",
              own_choices="tasks.autonomy"),
@@ -169,6 +169,14 @@ GROUPS: tuple[Group, ...] = (
                  Option("After 3", "The default", {"dispatch.failure_limit": 3}),
                  Option("After 5", "More patient", {"dispatch.failure_limit": 5}),
                  Option("Never", "Keep going whatever fails", {"dispatch.failure_limit": 0}),
+             )),
+        Item("agents-unlanded", "Pause new work while reviewed tasks wait to land",
+             "In one project, once this many reviewed tasks are still off its base, Work starts no new task there until some land. Reviews and fixing those that came back keep going.",
+             options=(
+                 Option("3", "Pause sooner", {"dispatch.unlanded_limit": 3}),
+                 Option("5", "The default", {"dispatch.unlanded_limit": 5}),
+                 Option("10", "A larger backlog is fine", {"dispatch.unlanded_limit": 10}),
+                 Option("Never", "Keep starting new work whatever waits", {"dispatch.unlanded_limit": 0}),
              )),
         Item("agents-client", "Agent for tasks assigned to none",
              "A task assigned to an agent always goes to that one.",

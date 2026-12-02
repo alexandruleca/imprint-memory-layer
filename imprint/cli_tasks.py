@@ -20,11 +20,13 @@ Usage:
     python -m imprint.cli_tasks autonomy [off|stale|ready]
     python -m imprint.cli_tasks comment TASK TEXT [--to A]...
     python -m imprint.cli_tasks inbox [--read]
-    python -m imprint.cli_tasks block TASK REASON
+    python -m imprint.cli_tasks block TASK REASON [--option O --option O... --recommend O --category C]
+    python -m imprint.cli_tasks answer TASK [ANSWER] [--option N]
     python -m imprint.cli_tasks unblock|cancel|release TASK
     python -m imprint.cli_tasks pickup TASK
     python -m imprint.cli_tasks delete TASK --yes
     python -m imprint.cli_tasks dispatch on|off|status
+    python -m imprint.cli_tasks dispatch client ROLE client|any
     python -m imprint.cli_tasks dispatch feature TASK on|off
     python -m imprint.cli_tasks dispatch keep on|off
     python -m imprint.cli_tasks dispatch run TASK [--client claude-code] [--minutes N] [--review]
@@ -130,12 +132,30 @@ def _parser() -> argparse.ArgumentParser:
                          '"@device", "client@device" or "holder"')
     inbox = commands.add_parser('inbox', parents=[common], help='Unread comments agents addressed to you')
     inbox.add_argument('--read', action='store_true', help='Mark them read')
-    block = commands.add_parser('block', parents=[common], help='Mark it Blocked')
+    block = commands.add_parser('block', parents=[common],
+                                help='Mark it Blocked; with --option, a Question to the person (ADR 0256)')
     block.add_argument('task')
-    block.add_argument('reason')
+    block.add_argument('reason', help='Why it is blocked, or the question')
+    block.add_argument('--option', action='append', default=[], help="A Question's option (2 to 4, repeatable)")
+    block.add_argument('--recommend', default='', help='The recommended option: its text or number, from 1')
+    block.add_argument('--category', default='',
+                       help='decision (assumed as recommended after dispatch.decision_wait_hours), security, '
+                            'data-loss, spending or access (these always wait)')
+    answer = commands.add_parser('answer', parents=[common],
+                                 help="Answer a Task's Question: an option or your own words (ADR 0256)")
+    answer.add_argument('task')
+    answer.add_argument('text', nargs='?', default='', help='Your answer in your own words')
+    answer.add_argument('--option', default='', help='The option you choose: its number, from 1, or its text')
     delete = commands.add_parser('delete', parents=[common], help='Delete it, leaving only a tombstone')
     delete.add_argument('task')
     delete.add_argument('--yes', action='store_true', help='Confirm the deletion')
+    mend = commands.add_parser('mend', parents=[common],
+                               help='Ask for a mending of a Task on this device now, with or without a symptom, '
+                                    'and wait for it to end (ADR 0314)')
+    mend.add_argument('task')
+    mend.add_argument('--client', default=None,
+                      help="The client to start (default: Mend's pinned client, else this device's choice)")
+    mend.add_argument('--minutes', type=float, help='Its time limit (default: dispatch.session_minutes)')
     dispatch = commands.add_parser('dispatch', help='Start agent sessions for Tasks (ADR 0220)')
     actions = dispatch.add_subparsers(dest='dispatch_command', required=True)
     run = actions.add_parser('run', parents=[common],
@@ -147,14 +167,26 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument('--review', action='store_true', help='Review a Task in Review instead of working on it')
     roles = actions.add_parser('roles', parents=[common],
                                help="Choose what this device's Dispatcher does for the workspace (ADR 0237)")
-    roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: work, review, refine, '
-                       'deploy, shepherd; or none')
+    roles.add_argument('roles', help='Comma-separated roles to switch on, the rest off: refine, work, review, land, mend; '
+                       'or none. Legacy deploy and shepherd names are accepted for this release.')
+    until = roles.add_mutually_exclusive_group()
+    until.add_argument('--until-tasks', default=None, metavar='T-…,T-…',
+                       help='Mark the roles this switches as a temporary stopgap until the installed release '
+                            'carries these Tasks (ADR 0331)')
+    until.add_argument('--until-commits', default=None, metavar='SHA,…',
+                       help='A stopgap until the installed release carries these commits')
+    until.add_argument('--until-date', default=None, metavar='YYYY-MM-DD', help='A stopgap until this date')
     actions.add_parser('on', parents=[common], help="Switch the Work and Review roles on for the workspace")
     actions.add_parser('off', parents=[common], help="Switch every role of this device's Dispatcher off for the "
                        'workspace')
     refine = actions.add_parser('refine', parents=[common],
                                 help="Switch the Refine role, Backlog refinement, on or off for the workspace (ADR 0230)")
     refine.add_argument('state', choices=('on', 'off'))
+    client = actions.add_parser('client', parents=[common],
+                                help="Pin a client for a session-starting role, or any for Rotation "
+                                     "(work, review, refine, land, mend)")
+    client.add_argument('role', help='The role: work, review, refine, land or mend')
+    client.add_argument('client', help='A client (claude-code, codex, cursor) or any')
     keep = actions.add_parser('keep', parents=[common],
                               help='Keep to this device: take only Tasks made on it, and have paired devices leave '
                                    'those alone (ADR 0272)')
@@ -163,6 +195,11 @@ def _parser() -> argparse.ArgumentParser:
                                  help="Let every device's Dispatcher work a Feature's Tasks, or stop it (ADR 0258)")
     feature.add_argument('task', help='The Feature, e.g. T-gx3ck')
     feature.add_argument('state', choices=('on', 'off'))
+    release = actions.add_parser('release-workflow', parents=[common],
+                                 help="Name the workflow that builds a project's releases, which Mend's prerelease "
+                                      'offers run on your yes (ADR 0332); without a file, show it')
+    release.add_argument('project')
+    release.add_argument('file', nargs='?', default=None, help='A file in .github/workflows (default release.yml)')
     actions.add_parser('status', parents=[common], help='What the Dispatcher does on this device')
     actions.add_parser('stop', parents=[common], help='Stop a running Dispatched session').add_argument('run')
     return parser
@@ -173,6 +210,20 @@ def _filters(args) -> dict:
                               priority=args.priority, assignee=args.assignee, holder=args.holder, text=args.text)
 
 
+def _age(seconds: float) -> str:
+    """How long a symptom has lasted, in the largest two units (ADR 0299)."""
+    minutes = int(max(0.0, seconds) // 60)
+    if minutes < 1:
+        return 'under a minute'
+    if minutes < 60:
+        return f'{minutes} min'
+    hours, minutes = divmod(minutes, 60)
+    if hours < 24:
+        return f'{hours} h {minutes} min' if minutes else f'{hours} h'
+    days, hours = divmod(hours, 24)
+    return f'{days} d {hours} h' if hours else f'{days} d'
+
+
 def _dispatch_status_text(status: dict) -> str:
     roles = status.get('roles') or []
     lines = [f"Dispatcher for {status['workspace']} on this device: {', '.join(roles) if roles else 'off'}"
@@ -180,6 +231,8 @@ def _dispatch_status_text(status: dict) -> str:
              f"Agents take unasked here: {status['autonomy']}"]
     if status['on'] and status['held']:
         lines.append(f"Starting nothing now: {status['held']}")
+    for pause in status.get('paused') or []:
+        lines.append(pause['message'] if isinstance(pause, dict) else str(pause))
     if status.get('keep'):
         lines.append('Keeps to this device: takes only Tasks made here, and paired devices leave those alone')
     if status['devices']:
@@ -189,14 +242,44 @@ def _dispatch_status_text(status: dict) -> str:
     lines.append('Clients:')
     lines += [f"  {c['label']}: {'default' if c['default'] else 'allowed' if c['allowed'] else 'unticked' if c['available'] else c['reason']}"
               f"{' (' + c['version'] + ')' if c['version'] else ''}" for c in status['clients']]
+    if pending := status.get('client_checks_pending'):
+        lines.append('Client checks incomplete: ' + ', '.join(pending))
+    pins = status.get('role_clients') or {}
+    if any(pins.values()):
+        lines.append('Role clients: ' + ', '.join(f"{role}={client or 'any'}" for role, client in pins.items()
+                                                  if client or role in (status.get('roles') or [])))
+    for note in status.get('role_client_notes') or ():
+        lines.append(note['text'])
     lines.append('Running:' if status['running'] else 'Running: none')
     lines += [f"  {r['id']}  {r['task']} {r['title']} ({r['client']}, since "
               f"{time.strftime('%H:%M', time.localtime(r['started_at']))})" for r in status['running']]
     if status['next']:
         lines.append('Next to take: ' + ', '.join(s['id'] for s in status['next']))
-    lines.append('Projects with open Tasks:' if status['projects'] else 'Projects with open Tasks: none')
-    lines += [f"  {p['project']}: {p['path']} ({p['branch'] or 'detached'})" if p['ok'] else f"  {p['project']}: {p['reason']}"
-              for p in status['projects']]
+    lines += [f"Passed over {s['id']}: {s['reason']}" for s in status.get('skipped', [])]
+    if status.get('waiting'):
+        lines.append('Waiting to land:')
+        lines += [f"  {s['id']} {s['title']}: {s['waits']}" for s in status['waiting']]
+    lines.extend(status.get('base_ci_notes') or ())
+    if status.get('github'):
+        from .dispatch import github
+        if status['github']['calls'] or status['github']['budget'] or status['github']['notes']:
+            lines.append(github.summary_text(status['github']))
+        lines.extend(status['github']['notes'])
+    if status.get('symptoms'):
+        lines.append('Symptoms:')
+        for s in status['symptoms']:
+            who = s.get('task') or s.get('title') or s.get('kind')
+            since = s.get('since')
+            when = ''
+            if since:
+                shape = '%H:%M' if (s.get('age') or 0) < 86400 else '%Y-%m-%d %H:%M'
+                when = f" (for {_age(s.get('age') or 0)}, since {time.strftime(shape, time.localtime(since))})"
+            lines.append(f"  {who}: {s.get('facts') or s.get('reason')}{when}")
+    projects = status.get('projects')
+    if projects is not None:
+        lines.append('Projects with open Tasks:' if projects else 'Projects with open Tasks: none')
+        lines += [f"  {p['project']}: {p['path']} ({p['branch'] or 'detached'})" if p['ok'] else f"  {p['project']}: {p['reason']}"
+                  for p in projects]
     if status['recent']:
         lines.append('Recent:')
         lines += [f"  {r['id']}  {r['task']} {r['outcome'] or 'running'}"
@@ -216,9 +299,24 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     from .dispatch import dispatched, guards, loop, status as dispatch_status
     from .workspace_policy import workspace_name
     action, name = args.dispatch_command, workspace_name(workspace)
-    if action in ('on', 'run', 'keep') or (action in ('refine', 'feature') and args.state == 'on'):
+    if action in ('on', 'run', 'client', 'keep') or (action in ('refine', 'feature') and args.state == 'on'):
         _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on',
+                                   'client': f'client {getattr(args, "role", "")}',
                                    'keep': f'keep {getattr(args, "state", "")}'}.get(action, action))
+    if action == 'release-workflow':
+        from .dispatch import releases
+        name_now = (releases.set_workflow(args.project, args.file, workspace=name) if args.file is not None
+                    else releases.workflow(args.project, workspace=name))
+        _print({'project': args.project, 'workflow': name_now}, as_json,
+               f"{args.project}'s releases are built by {name_now}.")
+        return
+    if action == 'client':
+        role = args.role.strip().lower()
+        pins = dispatch_status.set_role_client(name, role, args.client.strip())
+        pinned = pins.get(role, '')
+        _print({'workspace': name, 'role': role, 'client': pinned or 'any', 'role_clients': pins}, as_json,
+               f"{role} for {name} on this device: {pinned or 'any (Rotation)'}.")
+        return
     if action == 'feature':
         state = tasks.dispatch_feature(args.task, args.state == 'on', workspace=name)
         _print({'task': state['id'], 'dispatch': state.get('dispatch') is True}, as_json,
@@ -229,12 +327,27 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
         wanted = set() if args.roles.strip().lower() == 'none' else \
             {role.strip().lower() for role in args.roles.split(',') if role.strip()}
         from .dispatch import store as dispatch_store
-        if wanted - dispatch_store.roles(name):  # switching a role on (ADR 0229)
+        review_branches = 'review' in wanted
+        legacy = wanted & dispatch_store.LEGACY_ROLES
+        if legacy:
+            wanted = (wanted - legacy) | {'land'} | ({'review'} if 'shepherd' in legacy else set())
+        if legacy or wanted - dispatch_store.roles(name):  # switching a role on (ADR 0229)
             _refuse_inside_dispatched(f'roles {args.roles}')
-        now = dispatch_status.set_roles(name, wanted)
+        now = dispatch_status.set_roles(name, wanted, legacy=legacy,
+                                        review_branches=bool(legacy and review_branches),
+                                        until_tasks=args.until_tasks, until_commits=args.until_commits,
+                                        until_date=args.until_date)
         shown = [role for role in dispatch_store.ROLES if role in now]
         note = ('' if not now or loop.server_running() else
                 ' It dispatches while the dashboard server runs: start it with `imprint ui start`.')
+        if args.until_tasks or args.until_commits or args.until_date:
+            from .dispatch import stopgaps
+            marked = [entry for entry in stopgaps.active(name) if entry['kind'] == stopgaps.KIND_ROLE]
+            note += ''.join(f" Stopgap: {entry['key']} back {entry['previous']} "
+                            f"{stopgaps.condition_text(entry)}." for entry in marked)
+        if legacy:
+            print('Legacy Dispatcher roles map to Land and, for shepherd, Review hand-backs.',
+                  file=sys.stderr)
         _print({'workspace': name, 'roles': shown, 'on': bool(now)}, as_json,
                f"Dispatcher for {name} on this device: {', '.join(shown) if shown else 'off'}.{note}")
         return
@@ -258,7 +371,8 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
                f"Dispatcher for {name} on this device: {action}.{note}")
         return
     if action == 'status':
-        status = dispatch_status.status(name, refresh=True)
+        budget = dispatch_status.CLI_CLIENT_CHECK_SECONDS if sys.platform == 'win32' else None
+        status = dispatch_status.status(name, refresh=True, client_check_seconds=budget)
         _print(status, as_json, _dispatch_status_text(status))
         return
     if action == 'stop':
@@ -290,10 +404,35 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
         raise SystemExit(1)
 
 
+def _mend(args, workspace: str | None, as_json: bool) -> None:
+    """The person's mending of one Task on this device (ADR 0314): refused
+    inside a Dispatched session, as switching roles on is (ADR 0229)."""
+    from .dispatch import mend_ask, store as dispatch_store
+
+    def started(run):
+        if not as_json:
+            print(f"Mending {run['task']} with {run['client']} on this device: a read-only copy at {run['worktree']}.\n"
+                  f"Its log: {dispatch_store.log_path(run['id'])}\nWaiting for the session to end "
+                  '(Ctrl+C stops it)...', flush=True)
+
+    run = mend_ask.run(args.task, workspace, client=args.client, minutes=args.minutes, on_start=started)
+    if run['outcome'] == 'mended':
+        from .dispatch import mending
+        entry = next(iter(mending.list_log(workspace=run['workspace'], limit=1)), None)
+        said = f": {entry['diagnosis']}" if entry and entry.get('run_id') == run['id'] else ''
+        _print(run, as_json, f"{run['task']} mended{said}")
+        return
+    _print(run, as_json, f"{run['task']} {run['outcome']}: the mending {run['detail']}")
+    raise SystemExit(1)
+
+
 def _run(args, workspace: str | None, as_json: bool) -> None:
     command = args.command or 'board'
     if command == 'dispatch':
         _dispatch(args, workspace, as_json)
+        return
+    if command == 'mend':
+        _mend(args, workspace, as_json)
         return
     user = {'actor': tasks.USER, 'workspace': workspace}
     if command == 'board':
@@ -379,7 +518,18 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
             links['feature'] = '' if args.no_feature else args.feature
         state = tasks.link(args.task, **links, **user)
     elif command == 'block':
-        state = tasks.block(args.task, args.reason, **user)
+        if args.option or args.recommend or args.category:
+            state = tasks.block(args.task, args.reason, options=args.option, recommendation=args.recommend,
+                                category=args.category, **user)
+        else:
+            state = tasks.block(args.task, args.reason, **user)
+    elif command == 'answer':
+        done = tasks.answer(args.task, args.text, option=args.option or None, **user)
+        state = done['task']
+        said = (' It goes back to Ready: the work followed a different assumption.' if done['reopened'] else '') + \
+            (f" {done['follow_up']} changes what was done on the assumption." if done['follow_up'] else '')
+        _print(done, as_json, f"Answered {state['id']}.{said}\n{tasks_tool.detail(state)}")
+        return
     elif command == 'comment':
         state = tasks.comment(args.task, args.text, to=args.to, **user)
     elif command == 'release':

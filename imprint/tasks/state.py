@@ -103,7 +103,45 @@ def _linked(state: dict, event: dict) -> dict:
 
 
 def _blocked(state: dict, event: dict) -> dict:
-    state['blocked'] = {'reason': event['data']['reason'], 'by': _who(event), 'at': event['recorded_at']}
+    data = event['data']
+    state['blocked'] = {'reason': data['reason'], 'by': _who(event), 'at': event['recorded_at']}
+    question = data.get('question')
+    if isinstance(question, dict) and isinstance(question.get('options'), list):
+        # A Question (ADR 0256): the Blocked mark's text, its options, the recommended one and its category.
+        asked = {'id': event['id'], 'text': data['reason'], 'options': list(question['options']),
+                 'recommendation': question.get('recommendation'), 'category': question.get('category'),
+                 'by': _who(event), 'at': event['recorded_at'], 'answer': None}
+        if question.get('stopgap'):
+            asked['stopgap'] = question['stopgap']
+        if (state['holder'] or {}).get('landing') and state['holder']['session'] == event['session']:
+            asked['landing'] = True
+        state['blocked']['question'] = asked['id']
+        state['questions'] = [*state.get('questions', []), asked]
+    return state
+
+
+def _answered(state: dict, event: dict) -> dict:
+    """The person's answer to a Question, or Imprint's assumption of its
+    recommendation once its wait is over (ADR 0256). An assumption applies
+    only to an unanswered ``decision`` Question, whatever a device sends;
+    the person's first answer stands, and replaces an assumption, which is
+    kept beside it."""
+    data = event['data']
+    question = next((q for q in state.get('questions', []) if q['id'] == data.get('question')), None)
+    if question is None:
+        return state
+    assumed = data.get('assumed') is True
+    held = question.get('answer')
+    if assumed and (held or question.get('category') != 'decision'):
+        return state
+    if held and not held.get('assumed'):
+        return state
+    if held:
+        question['assumption'] = held
+    question['answer'] = {'text': data.get('answer', ''), 'option': data.get('option'), 'assumed': assumed,
+                          'by': _who(event), 'at': event['recorded_at']}
+    if (state.get('blocked') or {}).get('question') == question['id']:
+        state['blocked'] = None
     return state
 
 
@@ -114,8 +152,9 @@ def _unblocked(state: dict, event: dict) -> dict:
 
 def _claimed(state: dict, event: dict) -> dict:
     """A claim takes a free Task, or replaces the claim it names (a Stale
-    holder's, or its own after a restart). Any other claim lost: of two
-    made on two devices before they synced, the earlier one holds."""
+    holder's, which is then told, or its own after a restart, which is not).
+    Any other claim lost: of two made on two devices before they synced, the
+    earlier one holds."""
     data, holder = event['data'], state['holder']
     if holder and data.get('replaces') != holder['claim']:
         state['lost_claims'].append({'claim': event['id'], 'session': event['session'], 'name': event['agent'],
@@ -124,9 +163,17 @@ def _claimed(state: dict, event: dict) -> dict:
         return state
     if holder:
         state['previous_holder'] = _short(holder)
+        if data.get('token_hash') != holder.get('token_hash') and event['session'] != holder['session']:
+            # Another session took a Stale claim over: its holder is told (ADR 0317).
+            state.setdefault('taken_over', []).append({
+                'claim': holder['claim'], 'session': holder['session'], 'at': event['recorded_at'],
+                'why': data.get('stale'), 'by': {'session': event['session'], 'name': event['agent'],
+                                                 'client': event['client'], 'device': event['device']}})
     state['holder'] = {'claim': event['id'], 'session': event['session'], 'name': event['agent'],
                        'client': event['client'], 'device': event['device'], 'since': event['recorded_at'],
                        'token_hash': data.get('token_hash'), 'progress_at': event['recorded_at']}
+    if data.get('landing'):
+        state['holder']['landing'] = True
     if state['status'] in ('backlog', 'ready'):
         state['status'], state['status_at'] = 'in_progress', event['recorded_at']
     return state
@@ -139,11 +186,28 @@ def _released(state: dict, event: dict) -> dict:
         state['holder'] = None
         if event['data'].get('status') and event['data']['status'] != state['status']:
             state['status'], state['status_at'] = event['data']['status'], event['recorded_at']
+        if event['actor'] == 'system' and event['data'].get('ready_at') is not None and _can_promote(state):
+            state['ready_to_go'] = {'id': event['id'], 'at': event['data']['ready_at']}
+    return state
+
+
+def _can_promote(state: dict) -> bool:
+    return (state['status'] == 'backlog' and bool(state['acceptance']) and not state['blocked']
+            and not state['holder'] and state['kind'] != 'feature' and 'user' not in state['assignees'])
+
+
+def _refinement_promoted(state: dict, event: dict) -> dict:
+    # Recheck the exact mark on replay: another device may sync a timely objection later.
+    mark = state.get('ready_to_go')
+    if (event['actor'] == 'system' and mark and mark['id'] == event['data'].get('mark')
+            and event['recorded_at'] >= mark['at'] and _can_promote(state)):
+        return _moved(state, {**event, 'data': {'status': 'ready'}})
     return state
 
 
 def _checkpoint(state: dict, event: dict) -> dict:
-    state['last_checkpoint'] = {**event['data'], 'by': _who(event), 'at': event['recorded_at']}
+    if not event['data'].get('landing'):
+        state['last_checkpoint'] = {**event['data'], 'by': _who(event), 'at': event['recorded_at']}
     state['checkpoints'] += 1
     return state
 
@@ -156,6 +220,11 @@ def _commented(state: dict, event: dict) -> dict:
                'by': _who(event), 'at': event['recorded_at']}
     state['comments'] = (state['comments'] + [comment])[-COMMENTS_KEPT:]
     state['comment_count'] += 1
+    tag = event['data'].get('dispatch')
+    if event['actor'] == 'system' and isinstance(tag, dict) and (tag.get('role'), tag.get('outcome')) == ('land', 'deployed'):
+        if isinstance(tag.get('landing'), dict):
+            state['landing_commit'] = tag['landing']
+            state['_landing_at'] = event['recorded_at']
     return state
 
 
@@ -170,7 +239,8 @@ def _renamed(state: dict, event: dict) -> dict:
 
 
 _APPLY = {'renamed': _renamed, 'created': _created, 'comment': _commented, 'claimed': _claimed, 'released': _released, 'checkpoint': _checkpoint, 'edited': _edited, 'appended': _appended, 'moved': _moved, 'tagged': _tagged,
-          'assigned': _assigned, 'linked': _linked, 'blocked': _blocked, 'unblocked': _unblocked}
+          'assigned': _assigned, 'linked': _linked, 'blocked': _blocked, 'unblocked': _unblocked,
+          'answered': _answered, 'refinement_promoted': _refinement_promoted}
 
 
 def _fold(events: list[dict]) -> dict:
@@ -183,7 +253,13 @@ def _fold(events: list[dict]) -> dict:
         apply = _APPLY.get(event['kind'])
         if apply is None or (state is None and event['kind'] != 'created'):
             continue  # A kind from a newer release, or an event before its Task's creation arrived.
+        mark = state.get('ready_to_go') if state else None
+        if (mark and event['actor'] == 'user' and event['recorded_at'] <= mark['at']
+                and event['kind'] in ('comment', 'edited', 'appended', 'tagged', 'assigned', 'linked')):
+            state.pop('ready_to_go')
         state = apply(state, event)
+        if state.get('ready_to_go') and (event['kind'] == 'moved' or not _can_promote(state)):
+            state.pop('ready_to_go')
         state['updated_at'] = max(state['updated_at'], event['recorded_at'])
         holder = state['holder']
         if holder and event['session'] == holder['session']:  # Anything the holder writes is progress.

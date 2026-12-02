@@ -5,14 +5,16 @@ import os
 import stat
 import sys
 import textwrap
+import threading
 import tomllib
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
+from emulation import slack
 from imprint import tasks
-from imprint.dispatch import clients, dispatched, loop, runners, status, store
+from imprint.dispatch import clients, dispatched, landing_session, loop, runners, status, store
 
 from test_dispatch_run import DispatchCase, REPO, executable
 
@@ -195,7 +197,9 @@ class CodexRunTests(ClientsCase):
         self.assertIn('escalated permissions', seen['prompt'])  # how to commit from its sandbox
         key, roots = seen['argv'][seen['argv'].index('-c') + 1].split('=', 1)
         self.assertEqual(key, 'sandbox_workspace_write.writable_roots')
-        self.assertEqual(tomllib.loads(f'roots = {roots}')['roots'], [str((self.repo / '.git').resolve())])
+        # Its git folder, and its run's own temp folder (ADR 0324).
+        self.assertEqual(tomllib.loads(f'roots = {roots}')['roots'],
+                         [str((self.repo / '.git').resolve()), str(self.home / '.imprint' / 'tmp' / run['id'])])
         claims = [e for e in tasks.history(self.task) if e['kind'] == 'claimed']
         self.assertTrue(claims[-1]['session'].startswith('process:'))
         self.assertIn(claims[-1]['session'], tasks.dispatched_sessions())
@@ -364,6 +368,175 @@ class RotationTests(ClientsCase):
         self.assertTrue({c['client']: c for c in shown['clients'] if not c['where']}['codex']['next'])
 
 
+class RoleClientCase(unittest.TestCase):
+    """Selection and storage without a project git repo (amends ADR 0261)."""
+
+    def setUp(self):
+        import tempfile
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        env = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(Path(temp.name) / 'data'),
+                                      'IMPRINT_WORKSPACE': 'default'})
+        env.start()
+        self.addCleanup(env.stop)
+        # These tests are not a Dispatched session: the CLI would refuse them (ADR 0229).
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        clients._cache.clear()
+        self.addCleanup(clients._cache.clear)
+
+
+class RoleClientTests(RoleClientCase):
+    """Each session-starting role may pin a client (amends ADR 0261)."""
+    THREE = ['claude-code', 'codex', 'cursor']
+
+    def test_precedence_is_assignee_then_role_then_default_then_rotation(self):
+        store.rotated('default', '', 'claude-code')
+        store.set_role_client('default', 'work', 'cursor')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            # Task assignee wins over the role pin.
+            self.assertEqual(clients.for_task({'assignees': ['claude-code']}, self.THREE, 'here',
+                                              workspace='default', role='work'), 'claude-code')
+            # Role pin wins over default_client.
+            self.assertEqual(clients.for_task({'assignees': []}, self.THREE, 'here',
+                                              workspace='default', role='work'), 'cursor')
+            store.set_role_client('default', 'work', 'any')
+            # With Any, default_client wins over Rotation.
+            self.assertEqual(clients.for_task({'assignees': []}, self.THREE, 'here',
+                                              workspace='default', role='work'), 'codex')
+        store.set_role_client('default', 'work', '')
+        # With neither pin nor default_client: Rotation after the last start.
+        self.assertEqual(clients.for_task({'assignees': []}, self.THREE, 'here',
+                                          workspace='default', role='work'), 'codex')
+
+    def test_an_unavailable_role_pin_falls_back_to_rotation(self):
+        store.rotated('default', '', 'claude-code')
+        store.set_role_client('default', 'work', 'cursor')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'claude-code'}):
+            # cursor is not in the choices: Rotation, not default_client.
+            self.assertEqual(clients.for_task({'assignees': []}, ['claude-code', 'codex'], 'here',
+                                              workspace='default', role='work'), 'codex')
+        notes = clients.role_notes('default', {None: ['claude-code', 'codex']})
+        self.assertEqual([n['kind'] for n in notes], ['unavailable'])
+        self.assertIn('Work is pinned to Cursor', notes[0]['text'])
+
+    def test_review_pin_yields_when_it_did_the_work(self):
+        from imprint.dispatch import guards
+        store.set_role_client('default', 'review', 'codex')
+        with patch.object(guards, 'worker_client', return_value='codex'):
+            # Pinned to the worker: the next other client reviews.
+            self.assertEqual(guards.reviewer({}, self.THREE, 'default'), 'claude-code')
+            # Only that client: a fresh session of the same one.
+            self.assertEqual(guards.reviewer({}, ['codex'], 'default'), 'codex')
+        with patch.object(guards, 'worker_client', return_value='claude-code'):
+            self.assertEqual(guards.reviewer({}, self.THREE, 'default'), 'codex')  # pin used
+        with patch.object(guards, 'worker_client', return_value='codex'):
+            notes = clients.role_notes('default', {None: self.THREE},
+                                       next_reviews=[{'id': 'T-rev01', 'role': 'review', 'client': 'claude-code'}])
+        self.assertEqual([n['kind'] for n in notes], ['independence'])
+        self.assertIn('T-rev01', notes[0]['text'])
+
+    def test_land_and_mend_accept_pins(self):
+        store.set_role_client('default', 'land', 'cursor')
+        store.set_role_client('default', 'mend', 'codex')
+        pins = store.role_clients('default')
+        self.assertEqual(pins['land'], 'cursor')
+        self.assertEqual(pins['mend'], 'codex')
+        self.assertEqual(clients.for_task({'assignees': []}, self.THREE, 'here',
+                                          workspace='default', role='land'), 'cursor')
+
+    def test_review_handback_uses_the_review_pin(self):
+        state = tasks.create('Ready for a hand-back judgment', project='example', status='ready',
+                             acceptance=['ok'], assignees=['user'], workspace='default')
+        store.set_role_client('default', 'review', 'cursor')
+        with patch.object(loop.guards, 'awaits_shepherd', return_value=True), \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            [picked] = loop.handbacks('default', choices=self.THREE)
+        self.assertEqual((picked['id'], picked['role'], picked['handback'], picked['client']),
+                         (state['id'], 'review', True, 'cursor'))
+
+    def test_landing_start_uses_the_land_pin(self):
+        state = {'id': 'T-land1', 'status': 'done', 'project': 'example', 'assignees': []}
+        store.set_role_client('default', 'land', 'cursor')
+        with patch.object(tasks, 'get', return_value=state), \
+             patch.object(dispatched.folders, 'resolve', return_value={'ok': True}), \
+             patch.object(clients, 'allowed', return_value=self.THREE), \
+             patch.object(clients, 'detected', return_value=[]), \
+             patch.object(runners, 'get', wraps=runners.get) as runner, \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            # Stop at the availability check, before claiming or launching a client.
+            with self.assertRaisesRegex(LookupError, 'is not available'):
+                dispatched.start(state['id'], workspace='default', role=landing_session.ROLE,
+                                 landing={'mode': 'merge'})
+        runner.assert_called_once_with('cursor')
+
+    def test_review_handback_start_uses_the_review_pin(self):
+        state = {'id': 'T-back1', 'status': 'ready', 'project': 'example', 'assignees': ['user']}
+        store.set_role_client('default', 'review', 'cursor')
+        with patch.object(tasks, 'get', return_value=state), \
+             patch.object(dispatched.guards, 'awaits_shepherd', return_value=True), \
+             patch.object(dispatched.folders, 'resolve', return_value={'ok': True}), \
+             patch.object(clients, 'allowed', return_value=self.THREE), \
+             patch.object(clients, 'detected', return_value=[]), \
+             patch.object(runners, 'get', wraps=runners.get) as runner, \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_DEFAULT_CLIENT': 'codex'}):
+            with self.assertRaisesRegex(LookupError, 'is not available'):
+                dispatched.start(state['id'], workspace='default', role='review', handback=True)
+        runner.assert_called_once_with('cursor')
+
+    def test_status_reports_pins(self):
+        store.set_role_client('default', 'review', 'cursor')
+        with patch.object(clients, 'listing', return_value=[]), \
+             patch.object(loop, 'reviews', return_value=[]), \
+             patch.object(loop, 'candidates', return_value=[]), \
+             patch.object(loop, 'refinements', return_value=[]), \
+             patch('imprint.dispatch.folders.distributions', return_value=()), \
+             patch('imprint.dispatch.setup.status', return_value=[]):
+            shown = status.status('default', projects=False)
+        self.assertEqual(shown['role_clients']['review'], 'cursor')
+        self.assertEqual(shown['client_roles'], list(store.CLIENT_ROLES))
+
+
+class RoleClientCliTests(RoleClientCase):
+    """CLI and Board API for role pins without a project folder."""
+
+    def test_client_command_pins_and_clears(self):
+        import io
+        from contextlib import redirect_stdout
+        from imprint import cli_tasks
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = cli_tasks.main(['dispatch', 'client', 'review', 'cursor'])
+        self.assertEqual(code, 0)
+        self.assertEqual(store.role_client('default', 'review'), 'cursor')
+        self.assertIn('review for default on this device: cursor.', out.getvalue())
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(cli_tasks.main(['dispatch', 'client', 'review', 'any']), 0)
+        self.assertEqual(store.role_client('default', 'review'), '')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'r1'}):
+            err = io.StringIO()
+            with redirect_stdout(io.StringIO()), patch('sys.stderr', err):
+                self.assertEqual(cli_tasks.main(['dispatch', 'client', 'work', 'codex']), 1)
+            self.assertIn('refused inside a Dispatched session', err.getvalue())
+
+    def test_the_board_sets_role_clients(self):
+        from imprint.api import app
+        from dashboard_client import dashboard_client
+        api = dashboard_client(app)
+        with patch.object(loop, 'poke'), \
+             patch.object(clients, 'listing', return_value=[]), \
+             patch.object(loop, 'reviews', return_value=[]), \
+             patch.object(loop, 'candidates', return_value=[]), \
+             patch.object(loop, 'refinements', return_value=[]), \
+             patch('imprint.dispatch.folders.distributions', return_value=()), \
+             patch('imprint.dispatch.setup.status', return_value=[]):
+            shown = api.put('/api/tasks/dispatch', json={'role_clients': {'review': 'cursor'}}).json()
+            self.assertEqual(shown['role_clients']['review'], 'cursor')
+            cleared = api.put('/api/tasks/dispatch', json={'role_clients': {'review': ''}}).json()
+        self.assertEqual(cleared['role_clients']['review'], '')
+        self.assertEqual(store.role_client('default', 'review'), '')
+        self.assertEqual(api.put('/api/tasks/dispatch', json={'role_clients': 'cursor'}).status_code, 400)
+
+
 FAKE_CURSOR = textwrap.dedent('''\
     #!{python}
     import json, os, re, sys, uuid
@@ -397,10 +570,13 @@ FAKE_CURSOR = textwrap.dedent('''\
         sys.exit(0)
     print(json.dumps({{'type': 'assistant', 'message': {{'role': 'assistant',
                        'content': [{{'type': 'text', 'text': 'The sandbox refused the test run'}}]}}}}))
+    print(json.dumps({{'type': 'result', 'subtype': 'success', 'is_error': False,
+                       'result': 'Working on itThe sandbox refused the test run'}}))
     sys.exit(1)
 ''')
 CURSOR_HELP = ('-p, --print  Print responses to console --output-format <format> text | json | stream-json '
-               '--sandbox <mode> (choices: "enabled", "disabled") --approve-mcps --trust -f, --force --yolo')
+               '--sandbox <mode> (choices: "enabled", "disabled") --approve-mcps --trust -f, --force --yolo '
+               '--add-dir <path>')
 # The person's own Cursor settings, which a run copies and never writes.
 PERSON_CURSOR = {'version': 1, 'approvalMode': 'unrestricted', 'model': {'modelId': 'gpt-5'},
                  'permissions': {'allow': ['Shell(ls)'], 'deny': ['Shell(rm)']},
@@ -487,8 +663,25 @@ class CursorDetectionTests(CursorCase):
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/home/me/.local/bin/agent')
         self.assertEqual(asked, ['cursor-agent', 'agent'])
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/opt/cursor/cursor-agent'}), \
-             patch.object(wsl, 'is_file', return_value=True):
+             patch.object(wsl, 'is_program', return_value=True):
             self.assertEqual(clients.binary(runners.CURSOR, 'Ubuntu-26.04'), '/opt/cursor/cursor-agent')
+
+    def test_a_setting_that_names_no_program_is_named_in_the_reason(self):
+        from imprint.dispatch import wsl
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'gone')}):
+            missing = self.cursor_found()
+        self.assertIn(f'dispatch.cursor.command names {self.root / "gone"}, which is not a program on this system',
+                      missing['reason'])
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}), \
+             patch.object(wsl, 'is_program', return_value=False):
+            missing = self.cursor_found('Ubuntu-26.04')
+        self.assertIn('dispatch.cursor.command names /home/me/.local/bin/agent, which is not a program in Ubuntu-26.04',
+                      missing['reason'])
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': 'C:\\cursor\\agent.exe'}), \
+             patch.object(wsl, 'which', return_value=None), patch.object(wsl, 'bundled', return_value=[]):
+            missing = self.cursor_found('Ubuntu-26.04')
+        self.assertIn('no cursor-agent or agent on PATH, and dispatch.cursor.command', missing['reason'])
+        self.assertIn('is no Linux path', missing['reason'])
 
     def test_imprint_is_connected_to_cursor_cli_by_its_user_mcp_json_here_and_in_wsl(self):
         from imprint.dispatch import wsl
@@ -510,6 +703,18 @@ class CursorDetectionTests(CursorCase):
         self.assertFalse(found['available'])
         self.assertIn('Imprint is not connected to Cursor CLI: run `imprint connect cursor`', found['reason'])
         self.assertNotIn('cursor', clients.allowed())
+
+    def test_in_a_distribution_it_says_to_enroll_the_distribution(self):
+        from imprint.dispatch import wsl
+        with patch.object(wsl, 'which', side_effect=lambda d, n: '/home/me/.local/bin/agent' if n == 'agent' else None), \
+             patch.object(wsl, 'run', side_effect=lambda d, argv, timeout=30: '2026.11.22' if argv[-1] == '--version'
+                          else CURSOR_HELP), \
+             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'read', return_value=None), \
+             patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': ''}):
+            found = self.cursor_found('Ubuntu-26.04')
+        self.assertFalse(found['available'])
+        self.assertIn('Imprint is not connected to Cursor CLI in Ubuntu-26.04: run '
+                      '`imprint wsl setup --distribution Ubuntu-26.04 --target cursor`', found['reason'])
 
     def test_an_older_cursor_cli_without_the_flags_it_needs_is_refused(self):
         self.write_cursor('-p, --print --output-format <format> stream-json --sandbox <mode>')
@@ -547,6 +752,34 @@ class CursorDetectionTests(CursorCase):
         self.assertIn('does not run on native Windows', reason)
         self.assertEqual(probed, [])  # nothing is tried there
 
+    def test_on_native_windows_cursor_cli_says_its_sandbox_does_not_run_there_installed_or_not(self):
+        # Only Cursor's own check: other clients' lookups would ask Windows' APIs.
+        with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'win32'):
+            installed = clients.detect(runners.CURSOR)
+            with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '', 'PATH': str(self.root / 'empty')}):
+                missing = clients.detect(runners.CURSOR)
+        for found in (installed, missing):
+            self.assertFalse(found['available'])
+            self.assertIn('its sandbox does not run on native Windows', found['reason'])
+        self.assertEqual(self.probes, [])  # nothing is tried there
+
+    def test_on_windows_a_linux_path_setting_names_the_binary_in_wsl_not_here(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': '/home/me/.local/bin/agent'}):
+            with patch.object(runners.sys, 'platform', 'win32'):
+                self.assertEqual(runners.configured(runners.CURSOR), '')
+                self.assertEqual(runners.configured(runners.CURSOR, 'Ubuntu-26.04'), '/home/me/.local/bin/agent')
+            with patch.object(runners.sys, 'platform', 'linux'):
+                self.assertEqual(runners.configured(runners.CURSOR), '/home/me/.local/bin/agent')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': 'cursor-agent'}):
+            self.assertEqual(runners.configured(runners.CURSOR, 'Ubuntu-26.04'), '')  # in WSL only a Linux path
+
+    def test_a_set_path_that_is_not_a_program_here_is_named(self):
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': str(self.root / 'gone' / 'agent'),
+                                     'PATH': str(self.root / 'empty')}):
+            found = self.cursor_found()
+        self.assertEqual(found['reason'], f"dispatch.cursor.command names {self.root / 'gone' / 'agent'}, "
+                                          'which is not a program on this system')
+
     def test_on_macos_cursor_cli_runs_where_its_sandbox_does(self):
         """Seatbelt, which Cursor's sandbox uses there and refuses to start without (ADR 0269)."""
         with patch.object(runners, '_linux', return_value=False), patch.object(runners.sys, 'platform', 'darwin'):
@@ -568,7 +801,7 @@ class CursorDetectionTests(CursorCase):
         with patch.object(wsl, 'which', side_effect=lambda d, n: '/home/me/.local/bin/agent' if n == 'agent' else None), \
              patch.object(wsl, 'run', side_effect=lambda d, argv, timeout=30: '2026.11.22' if argv[-1] == '--version'
                           else CURSOR_HELP), \
-             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'is_file', return_value=False), \
+             patch.object(wsl, 'home', return_value='/home/me'), patch.object(wsl, 'is_program', return_value=False), \
              patch.object(wsl, 'read', return_value='{"mcpServers": {"imprint": {}}}'), \
              patch.dict(os.environ, {'IMPRINT_DISPATCH_CURSOR_COMMAND': ''}):
             found = self.cursor_found('Ubuntu-26.04')
@@ -648,7 +881,8 @@ class CursorRunTests(CursorCase):
         self.assertEqual(run['client'], 'cursor')
         self.assertEqual(run['outcome'], 'review', run)
         seen = json.loads(self.record.read_text())
-        self.assertEqual(seen['argv'], ['-p', '--output-format', 'stream-json', '--sandbox', 'enabled', '--trust'])
+        self.assertEqual(seen['argv'], ['-p', '--output-format', 'stream-json', '--sandbox', 'enabled', '--trust',
+                                        '--add-dir', str(self.home / '.imprint' / 'tmp' / run['id'])])
         self.assertIn('- Your claim token: ', seen['prompt'])  # on stdin
         self.assertIn("Cursor's sandbox", seen['prompt'])
         self.assertIn('no Co-authored-by trailer', seen['prompt'])
@@ -667,11 +901,61 @@ class CursorRunTests(CursorCase):
         self.assertEqual(run['outcome'], 'failed')
         comment = [e for e in tasks.history(self.task) if e['kind'] == 'comment'][-1]
         self.assertIn('The Dispatched session (Cursor CLI) ended (exit code 1)', comment['data']['text'])
-        self.assertIn('The sandbox refused the test run', comment['data']['text'])
+        self.assertEqual(comment['data']['text'].split('The end of its log:\n\n', 1)[1],
+                         'The sandbox refused the test run')
         self.assertFalse(dispatched.client_dir_path(run['id']).exists())
 
 
+    def test_cursor_log_tail_falls_back_when_the_final_event_has_no_text(self):
+        path = store.log_path('cursor-test')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        events = [
+            {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Earlier message'}]}},
+            {'type': 'assistant', 'message': {'content': [{'type': 'tool_use'}]}},
+            {'type': 'result', 'result': 'Fallback result'},
+        ]
+        path.write_text('\n'.join(json.dumps(event) for event in events), encoding='utf-8')
+        self.assertEqual(dispatched.log_tail(path, client='cursor'), 'Fallback result')
+
+        events[1]['message']['content'].append({'type': 'text', 'text': 'Final message'})
+        path.write_text('\n'.join(json.dumps(event) for event in events), encoding='utf-8')
+        path.with_suffix('.last').write_text('Sidecar message', encoding='utf-8')
+        self.assertEqual(dispatched.log_tail(path, client='cursor'), 'Sidecar message')
+
+
 class StripClientsTests(ClientsCase):
+    def test_status_returns_while_a_wsl_client_probe_is_still_running(self):
+        from imprint.cli_tasks import _dispatch_status_text
+
+        release = threading.Event()
+        finished = threading.Event()
+        detect = clients.detect
+
+        def detect_client(runner, where):
+            if where == 'Ubuntu':
+                try:
+                    self.assertTrue(release.wait(slack(10)))
+                finally:
+                    finished.set()
+                return {'available': False}
+            return detect(runner, where)
+
+        with patch.object(status.folders, 'distributions', return_value=['Ubuntu']), \
+             patch.object(clients, 'detect', side_effect=detect_client), \
+             patch.object(clients, 'installed', return_value=None):
+            try:
+                shown = status.status('default', projects=False, refresh=True, client_check_seconds=slack(2))
+                self.assertFalse(finished.is_set())
+                self.assertEqual(shown['client_checks_pending'], ['Ubuntu'])
+                self.assertIn('Client checks incomplete: Ubuntu', _dispatch_status_text(shown))
+                self.assertIn('codex', {c['client'] for c in shown['clients']})
+                self.assertEqual(shown['next'][0]['client'], 'claude-code')
+            finally:
+                release.set()
+                # Wait for the probe group before restoring its mocks and environment.
+                with clients._lock:
+                    pass
+
     def test_the_status_lists_the_clients_with_their_state(self):
         shown = status.status('default', projects=False, refresh=True)
         listed = {c['client']: c for c in shown['clients']}

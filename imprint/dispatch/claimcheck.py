@@ -113,6 +113,12 @@ def confirm(task: str, workspace: str, session: str, claimed_at: float, *, on_wa
     """Wait until the claim ``session`` made at ``claimed_at`` has reached
     the paired devices to wait for, then say how it stands (``standing``):
     (HELD, None) when the client may start."""
+    exchange(workspace, claimed_at, on_wait=on_wait, wait=wait)
+    return standing(task, workspace, session)
+
+
+def exchange(workspace: str, claimed_at: float, *, on_wait=None, wait: float = WAIT_SECONDS) -> None:
+    """Give recently seen peers a chance to exchange a newly recorded Board event."""
     from .. import sync_pairs
     waiting = peers(workspace)
     if waiting:
@@ -126,4 +132,3 @@ def confirm(task: str, workspace: str, session: str, claimed_at: float, *, on_wa
             if on_wait:
                 on_wait()
             time.sleep(POLL)
-    return standing(task, workspace, session)

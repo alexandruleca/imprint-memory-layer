@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Bot, ChevronRight, RotateCw, Search, X } from "lucide-react";
+import { toast } from "sonner";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,11 +14,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { PageHeader } from "@/components/split-page";
 import { Timestamp, useNow } from "@/components/timestamp";
 import { clientName, folderName, plural, sessionLength, whenInGroup } from "@/components/agents/format";
+import { HostedPanel } from "@/components/agents/hosted";
 import { LoadMore } from "@/components/agents/load-more";
 import { BoardView } from "@/components/agents/board/board";
 import { FeaturesView } from "@/components/agents/board/features";
 import { LiveView, openTask, tokens } from "@/components/agents/live";
+import { HostedTaskLauncher } from "@/components/agents/hosted";
 import { NeedsYouView } from "@/components/agents/needs-you-view";
+import { MendLogView } from "@/components/agents/mend";
 import { useNeedsYou } from "@/components/home/needs-you";
 import { Switch } from "@/components/ui/switch";
 import { TaskLink } from "@/components/agents/board/links";
@@ -26,7 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SessionDetails } from "@/components/agents/session-details";
 import { SearchFirstPanel } from "@/components/agents/search-first";
 import { StatusDot } from "@/components/agents/status";
-import { getAgents, type AgentClient, type AgentSession, type AgentsPage } from "@/lib/api";
+import { getAgents, reopenHosted, type AgentClient, type AgentSession, type AgentsPage } from "@/lib/api";
 import { useUiMode } from "@/lib/ui-mode";
 import { groupByTime } from "@/lib/time-groups";
 import { useCached } from "@/lib/use-cached";
@@ -38,11 +42,12 @@ const BOARD_DESCRIPTION = "The workspace's Tasks, shared by every connected agen
 const SIMPLE_DESCRIPTION = "What your AI agents are working on, what is ready for them, and what waits for you.";
 const LIVE_DESCRIPTION = "What each agent on this device is doing right now, its Task and its tokens, read from its own transcript without asking any model.";
 const FEATURES_DESCRIPTION = "Each piece of work planned as a Feature: how far it is, what of it waits for you, and its tasks in the order they can be done. A Feature is Done once its tasks are.";
+const MEND_DESCRIPTION = "What Mend did on this device: each mending's diagnosis, the repairs Imprint performed or refused, and the tasks a mending filed, newest first.";
 const NEEDS_YOU_DESCRIPTION = "Everything your agents and the board wait on you for, one entry per task: comments to you, tasks assigned to you or waiting for your review or move, stale work and agents waiting for an answer.";
 /** The page's tabs; the address keeps the open one (/agents/#board). */
-const TABS = ["live", "needs-you", "board", "features", "history"] as const;
+const TABS = ["live", "needs-you", "board", "features", "history", "mend"] as const;
 type Tab = (typeof TABS)[number];
-/** The simple dashboard's tabs: no session history (ADR 0217). */
+/** The simple dashboard's tabs: no session history (ADR 0217) and no Mend log (ADR 0315). */
 const SIMPLE_TABS: Tab[] = ["live", "needs-you", "board", "features"];
 /** Addresses from before History had its name. */
 const ALIASES: Record<string, Tab> = { sessions: "history" };
@@ -84,7 +89,7 @@ export default function AgentsPage() {
     window.dispatchEvent(new HashChangeEvent("hashchange"));
   }
   const description = simple ? SIMPLE_DESCRIPTION : tab === "board" ? BOARD_DESCRIPTION : tab === "live" ? LIVE_DESCRIPTION
-    : tab === "features" ? FEATURES_DESCRIPTION : tab === "needs-you" ? NEEDS_YOU_DESCRIPTION : DESCRIPTION;
+    : tab === "features" ? FEATURES_DESCRIPTION : tab === "needs-you" ? NEEDS_YOU_DESCRIPTION : tab === "mend" ? MEND_DESCRIPTION : DESCRIPTION;
   // The tab counts what waits, as the list groups it (ADR 0248).
   const { entries } = useNeedsYou();
   return (
@@ -103,6 +108,7 @@ export default function AgentsPage() {
             <TabsTrigger value="board" className="flex-none px-2.5 sm:px-3">Board</TabsTrigger>
             <TabsTrigger value="features" className="flex-none px-2.5 sm:px-3">Features</TabsTrigger>
             {!simple && <TabsTrigger value="history" className="flex-none px-2.5 sm:px-3">History</TabsTrigger>}
+            {!simple && <TabsTrigger value="mend" className="flex-none px-2.5 sm:px-3">Mend</TabsTrigger>}
           </TabsList>
         </div>
         <TabsContent value="live"><LiveView /></TabsContent>
@@ -110,7 +116,10 @@ export default function AgentsPage() {
         <TabsContent value="board"><BoardView /></TabsContent>
         <TabsContent value="features"><FeaturesView /></TabsContent>
         {!simple && <TabsContent value="history"><SessionsView /></TabsContent>}
+        {!simple && <TabsContent value="mend"><MendLogView /></TabsContent>}
       </Tabs>
+      {/* Work on this in Cursor from any Task card or drawer on the page (ADR 0297). */}
+      <HostedTaskLauncher />
     </div>
   );
 }
@@ -196,6 +205,7 @@ function SessionsView() {
   const [project, setProject] = useState<string | null>(null);
   const [agent, setAgent] = useState<string | null>(null);
   const [reading, setReading] = useState<ReaderTarget | null>(null);
+  const [hostedId, setHostedId] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [q, setQ] = useState("");
   useEffect(() => {
@@ -244,7 +254,13 @@ function SessionsView() {
   const nothingYet = !filtered && data.running.length === 0 && data.sessions.length === 0;
   const groups = groupByTime(data.sessions, (s) => s.last_seen * 1000, { now });
   const clearFilters = () => { setClient(null); setText(""); setQ(""); setProject(null); setAgent(null); };
-  const read = (s: AgentSession) => s.conversation && setReading({ source: s.conversation.source, project: s.conversation.project });
+  const read = (s: AgentSession) => {
+    if (s.hosted || s.client === "cursor-hosted") {
+      setHostedId(s.id);
+      return;
+    }
+    if (s.conversation) setReading({ source: s.conversation.source, project: s.conversation.project });
+  };
 
   return (
     <div className="mx-auto max-w-5xl pb-10">
@@ -278,7 +294,7 @@ function SessionsView() {
               {filtered && <Button variant="ghost" size="sm" onClick={clearFilters}>Clear filters</Button>}
               <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground"
                 title="Sessions under a minute that called nothing and have no agent name: a hook or a command that started Imprint's server and left">
-                <Switch checked={showBrief} onCheckedChange={(on) => setShowBrief(on === true)} aria-label="Show brief sessions that called nothing" />
+                <Switch checked={showBrief} onCheckedChange={(on) => setShowBrief(on === true)} />
                 Show empty sessions
               </label>
             </div>
@@ -296,7 +312,8 @@ function SessionsView() {
                   Running now <span className="font-normal text-muted-foreground tabular-nums">{data.running.length}</span>
                 </h2>
                 <ul className="divide-y divide-border overflow-hidden rounded-xl bg-card ring-1 ring-success/30">
-                  {data.running.map((s) => <SessionRow key={s.id} session={s} now={now} onOpen={() => setOpen(s)} onRead={() => read(s)} />)}
+                  {data.running.map((s) => <SessionRow key={s.id} session={s} now={now} onOpen={() => setOpen(s)} onRead={() => read(s)}
+                    onReopened={(id) => { setHostedId(id); void retry(); }} />)}
                 </ul>
               </section>
             )}
@@ -337,7 +354,8 @@ function SessionsView() {
                           </span>
                         </h3>
                         <ul className="divide-y divide-border overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
-                          {g.items.map((s) => <SessionRow key={s.id} session={s} group={g.key} now={now} onOpen={() => setOpen(s)} onRead={() => read(s)} />)}
+                          {g.items.map((s) => <SessionRow key={s.id} session={s} group={g.key} now={now} onOpen={() => setOpen(s)} onRead={() => read(s)}
+                            onReopened={(id) => { setHostedId(id); void retry(); }} />)}
                         </ul>
                       </section>
                     );
@@ -353,6 +371,11 @@ function SessionsView() {
       <Sheet open={!!shown} onOpenChange={(o) => { if (!o) close(); }}>
         <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
           {shown && <SessionDetails key={shown.id} session={shown} />}
+        </SheetContent>
+      </Sheet>
+      <Sheet open={!!hostedId} onOpenChange={(o) => { if (!o) setHostedId(null); }}>
+        <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-2xl">
+          {hostedId && <HostedPanel key={hostedId} id={hostedId} now={now} onChanged={() => void retry()} />}
         </SheetContent>
       </Sheet>
       <SourceReader target={reading} onClose={() => setReading(null)} />
@@ -404,13 +427,16 @@ function ClientFilter({ clients, selected, onSelect, now }: {
   );
 }
 
-function SessionRow({ session: s, group, now, onOpen, onRead }: {
+function SessionRow({ session: s, group, now, onOpen, onRead, onReopened }: {
   session: AgentSession; group?: string; now: Date; onOpen: () => void; onRead: () => void;
+  onReopened?: (id: string) => void;
 }) {
+  const [reopening, setReopening] = useState(false);
   const name = clientName(s.client);
-  const folder = folderName(s.directory);
+  const folder = folderName(s.directory) || s.project || "Hosted session";
   const errors = s.errors > 0 ? `, ${plural(s.errors, "error")}` : "";
   const tasks = s.tasks ?? [];
+  const hosted = !!(s.hosted || s.client === "cursor-hosted");
   // The row opens the session; its Task links and conversation sit above that button (as on the Board's cards).
   return (
     <li className="group relative flex min-w-0 items-center gap-3 px-4 py-2.5 text-sm hover:bg-muted/50 has-[[data-row]:focus-visible]:bg-muted/50">
@@ -427,18 +453,35 @@ function SessionRow({ session: s, group, now, onOpen, onRead }: {
         <span className="block truncate text-xs text-muted-foreground tabular-nums">
           {name}{s.client_version && <span className="hidden sm:inline"> {s.client_version}</span>}
           {s.model && <span>{" · "}{s.model}</span>}
-          {" · "}{plural(s.calls, "call")}
+          {!hosted && <>{" · "}{plural(s.calls, "call")}</>}
           {s.errors > 0 && <span className="text-destructive">{" · "}{plural(s.errors, "error")}</span>}
           {" · "}<span title={s.connected ? "Running for" : "Ran for"}>{sessionLength(s, now)}</span>
           {s.tokens && <span title="New input, cached input and output tokens">{" · "}{tokens(s.tokens.new_input + s.tokens.cached_input + s.tokens.output)} tokens</span>}
           {s.last_tool && <span className="hidden md:inline">{" · last "}<span className="font-mono">{s.last_tool}</span></span>}
         </span>
-        {(tasks.length > 0 || s.conversation) && (
+        {(tasks.length > 0 || s.conversation || hosted) && (
           <span className="relative z-10 mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
             {tasks.length > 0 && <SessionTasks tasks={tasks} />}
-            {s.conversation && (
+            {(hosted || s.conversation) && (
               <button type="button" onClick={onRead} className="rounded underline decoration-muted-foreground/40 underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50">
-                Read its conversation
+                {hosted ? "Open conversation" : "Read its conversation"}
+              </button>
+            )}
+            {hosted && s.reopenable && !s.connected && (
+              <button type="button" data-testid={`reopen-hosted-${s.id}`} disabled={reopening} onClick={async (e) => {
+                e.stopPropagation();
+                if (reopening) return;
+                setReopening(true);
+                try {
+                  const { session } = await reopenHosted(s.id);
+                  onReopened?.(session.id);
+                } catch (err) {
+                  toast.error("Not reopened", { description: err instanceof Error ? err.message : String(err) });
+                } finally {
+                  setReopening(false);
+                }
+              }} className="rounded underline decoration-muted-foreground/40 underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50">
+                {reopening ? "Reopening…" : "Reopen"}
               </button>
             )}
           </span>
@@ -450,8 +493,8 @@ function SessionRow({ session: s, group, now, onOpen, onRead }: {
           : <Timestamp seconds={s.last_seen} now={now} text={whenInGroup(s.last_seen, group ?? "", now)} />}
       </span>
       <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden />
-      <button type="button" data-row onClick={onOpen}
-        aria-label={`${s.agent_name ? `${s.agent_name}, ` : ""}${folder}, ${name}, ${s.connected ? "running" : "finished"}, ${plural(s.calls, "call")}${errors}. Show calls`}
+      <button type="button" data-row onClick={hosted ? onRead : onOpen}
+        aria-label={`${s.agent_name ? `${s.agent_name}, ` : ""}${folder}, ${name}, ${s.connected ? "running" : "finished"}${hosted ? "" : `, ${plural(s.calls, "call")}${errors}`}. ${hosted ? "Open conversation" : "Show calls"}`}
         className="absolute inset-0 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset" />
     </li>
   );
