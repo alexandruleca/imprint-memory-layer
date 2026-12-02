@@ -2,7 +2,7 @@
 
 ``mending.add_log`` writes one entry per mending on this device (ADR 0311),
 and a repair Imprint performs or refuses is an entry too, with the outcome
-``repaired`` or ``refused``. This module reads the log for the Agents page,
+``performed`` or ``refused`` (Mend 4). This module reads the log for the Agents page,
 newest first and a page at a time, records the Tasks each mending filed, and
 makes one Needs-you digest per local day that has ended: that day's
 mendings, repairs performed or refused, and the Tasks filed. The digest
@@ -32,7 +32,7 @@ DIGEST_LINES = 8
 DIGEST_KIND = 'digest'
 DIGEST_PREFIX = 'mend-digest:'
 LOG_URL = '/agents/#mend'
-REPAIRED, REFUSED = 'repaired', 'refused'
+PERFORMED, REFUSED = 'performed', 'refused'  # a repair's outcomes (Mend 4)
 MENDED = 'mended'
 REASON_CHARS = 240
 LINE_CHARS = 200
@@ -165,10 +165,10 @@ def _midnight(day: datetime.date) -> float:
 
 
 def _counts(entries: list[dict]) -> dict:
-    mendings = [entry for entry in entries if entry.get('outcome') not in (REPAIRED, REFUSED)]
+    mendings = [entry for entry in entries if entry.get('outcome') not in (PERFORMED, REFUSED)]
     diagnosed = sum(1 for entry in mendings if entry.get('outcome') == MENDED)
     return {'mendings': len(mendings), 'diagnosed': diagnosed, 'undiagnosed': len(mendings) - diagnosed,
-            'repaired': sum(1 for entry in entries if entry.get('outcome') == REPAIRED),
+            'performed': sum(1 for entry in entries if entry.get('outcome') == PERFORMED),
             'refused': sum(1 for entry in entries if entry.get('outcome') == REFUSED)}
 
 
@@ -184,8 +184,8 @@ def summary(counts: dict, filed: list[dict]) -> str:
         if counts['undiagnosed']:
             how.append(f"{counts['undiagnosed']} without a diagnosis")
         parts.append(_times(counts['mendings'], 'mending') + (f" ({', '.join(how)})" if how else ''))
-    if counts['repaired']:
-        parts.append(_times(counts['repaired'], 'repair') + ' performed')
+    if counts['performed']:
+        parts.append(_times(counts['performed'], 'repair') + ' performed')
     if counts['refused']:
         parts.append(_times(counts['refused'], 'repair') + ' refused')
     text = '; '.join(parts) + '.'

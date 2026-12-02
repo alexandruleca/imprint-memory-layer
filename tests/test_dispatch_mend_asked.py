@@ -212,10 +212,10 @@ class LogTests(BoardCase):
         self.assertEqual(mend_log.page('other')['entries'], [])
 
     def test_repairs_and_refusals_are_entries_with_their_outcome(self):
-        _log(time.time() - 30, outcome='repaired', task=self.task, diagnosis='Removed the landed Blocker T-other')
+        _log(time.time() - 30, outcome='performed', task=self.task, diagnosis='Removed the landed Blocker T-other')
         _log(time.time() - 20, outcome='refused', task=self.task, diagnosis='T-other has not landed')
         outcomes = [e['outcome'] for e in mend_log.page('default')['entries']]
-        self.assertEqual(outcomes, ['refused', 'repaired'])
+        self.assertEqual(outcomes, ['refused', 'performed'])
 
     def test_only_a_mending_records_what_it_filed(self):
         _run('work1', task=self.task, role='work')
@@ -255,7 +255,7 @@ class DigestTests(BoardCase):
         mend_log.note_filed('mend1', filed, 'default')
         _log(_noon(1) - 500, run_id='mend1', task=self.task)
         _log(_noon(1) - 200, run_id='mend2', task=self.task, outcome='failed', diagnosis='ended without a diagnosis')
-        _log(_noon(1) - 100, outcome='repaired', task=self.task, diagnosis='Removed the landed Blocker')
+        _log(_noon(1) - 100, outcome='performed', task=self.task, diagnosis='Removed the landed Blocker')
         _log(_noon(1), outcome='refused', task=self.task, diagnosis='The claim holder is still alive')
         return filed
 
@@ -273,9 +273,9 @@ class DigestTests(BoardCase):
                                         f'1 repair refused. Filed {filed}.')
         digest = row['digest']
         self.assertEqual(digest['day'], day.isoformat())
-        self.assertEqual(digest['counts'], {'mendings': 2, 'diagnosed': 1, 'undiagnosed': 1, 'repaired': 1,
+        self.assertEqual(digest['counts'], {'mendings': 2, 'diagnosed': 1, 'undiagnosed': 1, 'performed': 1,
                                             'refused': 1})
-        self.assertEqual([e['outcome'] for e in digest['entries']], ['refused', 'repaired', 'failed', 'mended'])
+        self.assertEqual([e['outcome'] for e in digest['entries']], ['refused', 'performed', 'failed', 'mended'])
         self.assertEqual(digest['filed'], [{'id': filed, 'title': 'Blocker links outlive squash merges',
                                             'status': 'backlog'}])
         self.assertEqual(row['links'], [{'label': 'Mend log', 'url': '/agents/#mend'}])
