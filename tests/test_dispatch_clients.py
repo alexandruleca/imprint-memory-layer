@@ -5,12 +5,14 @@ import os
 import stat
 import sys
 import textwrap
+import threading
 import tomllib
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 
+from emulation import slack
 from imprint import tasks
 from imprint.dispatch import clients, dispatched, landing_session, loop, runners, status, store
 
@@ -918,6 +920,38 @@ class CursorRunTests(CursorCase):
 
 
 class StripClientsTests(ClientsCase):
+    def test_status_returns_while_a_wsl_client_probe_is_still_running(self):
+        from imprint.cli_tasks import _dispatch_status_text
+
+        release = threading.Event()
+        finished = threading.Event()
+        detect = clients.detect
+
+        def detect_client(runner, where):
+            if where == 'Ubuntu':
+                try:
+                    self.assertTrue(release.wait(slack(10)))
+                finally:
+                    finished.set()
+                return {'available': False}
+            return detect(runner, where)
+
+        with patch.object(status.folders, 'distributions', return_value=['Ubuntu']), \
+             patch.object(clients, 'detect', side_effect=detect_client), \
+             patch.object(clients, 'installed', return_value=None):
+            try:
+                shown = status.status('default', projects=False, refresh=True, client_check_seconds=slack(2))
+                self.assertFalse(finished.is_set())
+                self.assertEqual(shown['client_checks_pending'], ['Ubuntu'])
+                self.assertIn('Client checks incomplete: Ubuntu', _dispatch_status_text(shown))
+                self.assertIn('codex', {c['client'] for c in shown['clients']})
+                self.assertEqual(shown['next'][0]['client'], 'claude-code')
+            finally:
+                release.set()
+                # Wait for the probe group before restoring its mocks and environment.
+                with clients._lock:
+                    pass
+
     def test_the_status_lists_the_clients_with_their_state(self):
         shown = status.status('default', projects=False, refresh=True)
         listed = {c['client']: c for c in shown['clients']}
