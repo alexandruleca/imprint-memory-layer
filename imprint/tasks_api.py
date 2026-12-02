@@ -171,6 +171,17 @@ def dispatch_status(refresh: bool = False):
         return _refused(error)
 
 
+@router.get("/dispatch/github")
+def dispatch_github():
+    """This device's gh calls in the last hour and the GitHub budget left,
+    as the gate last read it (ADR 0321): Settings' Dispatcher section."""
+    from .dispatch import github
+    try:
+        return github.summary()
+    except (ValueError, OSError) as error:
+        return _refused(error)
+
+
 @router.put("/dispatch")
 async def dispatch_switch(request: Request):
     """Switch this device's Dispatcher for the active workspace; the person's

@@ -294,7 +294,8 @@ def _rerun_ci(run: dict, *, task: str, run_id: str, evidence: str, workspace: st
         return False, 'GitHub CLI (gh) is missing'
     repo_args = ('--repo', repo) if repo else ()
     try:
-        raw = prs._gh('run', 'view', gh_run, '--json', 'databaseId,status,conclusion,url,name', *repo_args)
+        raw = prs._gh('run', 'view', gh_run, '--json', 'databaseId,status,conclusion,url,name', *repo_args,
+                      optional=False)
         viewed = json.loads(raw or '{}')
     except (prs.GitHubError, ValueError, TypeError) as error:
         return False, f'could not read CI run {gh_run}: {error}'
@@ -316,7 +317,7 @@ def _rerun_ci(run: dict, *, task: str, run_id: str, evidence: str, workspace: st
         try:
             # Board writers have a ten-second SQLite busy timeout.
             timeout = 5 if targets else git.NETWORK_TIMEOUT
-            prs._gh('run', 'rerun', gh_run, *repo_args, timeout=timeout)
+            prs._gh('run', 'rerun', gh_run, *repo_args, timeout=timeout, optional=False)
         except prs.GitHubError as error:
             return False, f'CI rerun submission failed or could not be confirmed; reservation kept: {error}'
     return True, f"re-ran CI run {gh_run}" + (f" ({viewed.get('url')})" if viewed.get('url') else '')

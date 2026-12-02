@@ -9,7 +9,8 @@ import {
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { getConfig, getFsRoots, resetConfigValue, setConfigValue } from "@/lib/api";
+import { getConfig, getDispatchGitHub, getFsRoots, resetConfigValue, setConfigValue, type GitHubBudget } from "@/lib/api";
+import { GitHubBudgetDetail } from "@/components/agents/board/github-usage";
 import { useCached } from "@/lib/use-cached";
 import { refreshUiState, useUiMode } from "@/lib/ui-mode";
 import { buttonVariants } from "@/components/ui/button";
@@ -56,6 +57,7 @@ const GROUPS: Record<string, { title: string; desc: string; icon: LucideIcon }> 
 };
 const SUBGROUPS: Record<string, string> = {
   "tagger.local": "Local model (llama.cpp)", "dispatch.claude_code": "Claude Code", "dispatch.codex": "Codex",
+  "dispatch.github": "GitHub",
 };
 // The GPU section gathers these from the groups their keys name, in this
 // order, each under a heading for the model it is for: the GPU device
@@ -254,6 +256,7 @@ function AdvancedSettings({ simple }: { simple: boolean }) {
                       <p className="bg-muted/40 px-4 py-1.5 text-xs font-medium text-muted-foreground sm:px-6">{heading}</p>
                     )}
                     <SettingRow setting={s} onSave={saveValue} onReset={resetValue} />
+                    {s.key === "dispatch.github.floor" && <GitHubBudgetRow />}
                   </div>
                 );
               })}
@@ -293,4 +296,17 @@ function SectionHeader({ icon: Icon, title, desc }: { icon: LucideIcon; title: s
       </div>
     </CardHeader>
   );
+}
+
+/** This device's gh calls in the last hour and the GitHub budget left, under
+ * the floor setting (ADR 0321); read once when the section shows. */
+function GitHubBudgetRow() {
+  const [github, setGitHub] = useState<GitHubBudget | null>(null);
+  useEffect(() => {
+    let live = true;
+    getDispatchGitHub().then((found) => { if (live) setGitHub(found); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  if (!github) return null;
+  return <div className="px-4 pb-3 sm:px-6"><GitHubBudgetDetail github={github} /></div>;
 }

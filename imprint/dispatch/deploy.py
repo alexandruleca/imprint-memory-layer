@@ -578,7 +578,7 @@ def _landing_plan(path: str, state: dict, history: list[dict], *, into: str, tar
     if pr_remote and (noted := pr_landing.noted_head(history)):
         remote, url = pr_remote
         head = noted[1]
-        pr = prs.find(url, head)
+        pr = prs.find(url, head, optional=False)  # a landing in progress (ADR 0321)
         if pr and pr['state'] == 'OPEN' and pr.get('baseRefName') == into and not pr.get('isCrossRepository'):
             tip = pr_landing._remote_tip(path, remote, head)
             if tip and tip == pr.get('headRefOid'):
@@ -774,7 +774,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             return None
         else:
             if pr_work:
-                latest = prs.pull_request(remote_url, pr_head, refresh=True)
+                latest = prs.pull_request(remote_url, pr_head, refresh=True, optional=False)
                 if (not prs.approved(latest) or latest.get('number') != approved['number']
                         or latest.get('baseRefName') != into or latest.get('headRefOid') != pr_work):
                     return None  # the approval, base or head changed since this pass lined it up
