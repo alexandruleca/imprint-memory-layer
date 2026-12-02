@@ -134,7 +134,11 @@ The prompt carries the symptom and its facts.
 The session leaves a diagnosis comment on the Task and ends its final message with a `MEND: diagnosis — …` line.
 Imprint records the result in the device's Mend log.
 When a checked repair applies, the session asks through `mend_repair`; Imprint re-runs its own check and performs only one of five repairs: remove a Blocker proven landed, repoint a handoff to the pushed tip, release a Stale claim whose process is gone, re-run a CI job once, or comment numbered instructions.
-Each request, performed or refused, is a Mend log entry; refusals belong in the diagnosis.
+Each request, performed or refused, is a Mend log entry.
+Imprint includes refusal reasons in the final diagnosis comment and log, and a run still needs its own diagnosis to count as mended.
+Handoff repair checks every configured remote and refuses if it cannot prove the recorded commit is absent.
+A Stale claim repair preserves the Task's status.
+Mend reserves a CI run before submitting the rerun and keeps the reservation if submission fails or its result is uncertain.
 Nothing else is repairable, and no repair touches a Task a live interactive session holds, merges, pushes, deletes, moves a status, changes settings or touches the person's checkout.
 Systemic causes and lessons for agents become **Backlog** Tasks with evidence.
 A mending never claims its Task: it comments only, so the Task's Handoff and any live or Stale claim stay.

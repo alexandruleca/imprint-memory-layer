@@ -411,12 +411,6 @@ def finish_mending(run: dict, state: dict | None, label: str, *,
     symptom = refs.get('symptom') or symptom_of(run) or {}
     live = bool(refs.get('live_holder'))
     diagnosis = diagnosis_from(run, state)
-    from . import repairs
-    refused = repairs.refusals_for(run['id'])
-    if refused:
-        lines = [f"- {entry.get('detail') or entry.get('diagnosis')}" for entry in refused]
-        block = 'Refused repairs:\n' + '\n'.join(lines)
-        diagnosis = f'{diagnosis.rstrip()}\n\n{block}'.strip() if diagnosis else block
     if outcome_hint:
         outcome = outcome_hint
     elif exit_code not in (0, None) or not diagnosis:
@@ -429,14 +423,24 @@ def finish_mending(run: dict, state: dict | None, label: str, *,
         detail = 'client exited with an error'
     else:
         detail = 'ended without a diagnosis'
+    logged_diagnosis = diagnosis or detail
+    from . import repairs
+    refused = repairs.refusals_for(run['id'])
+    if refused:
+        lines = [f"- {entry.get('detail') or entry.get('diagnosis')}" for entry in refused]
+        block = 'Refused repairs:\n' + '\n'.join(lines)
+        logged_diagnosis = f'{diagnosis or detail}\n\n{block}'
     add_log(workspace=run['workspace'], symptom=symptom or {
         'kind': run.get('title') or 'mend', 'id': None, 'task': run.get('task'),
         'device': current().get('id'), 'project': run.get('project'), 'workspace': run['workspace'],
-    }, diagnosis=diagnosis or detail, run_id=run['id'], live_holder=live,
+    }, diagnosis=logged_diagnosis, run_id=run['id'], live_holder=live,
             outcome=outcome, detail=detail)
     release_if_held(run, state)
     task = run.get('task')
-    if task and state is not None and not live and not diagnosis:
+    if task and state is not None and refused:
+        tasks.comment(task, f'The Dispatched mending ({label})\n\n{logged_diagnosis}'[:4000],
+                      actor=SYSTEM, workspace=run['workspace'])
+    elif task and state is not None and not live and not diagnosis:
         tasks.comment(task, f'The Dispatched mending ({label}) {detail}.',
                       actor=SYSTEM, workspace=run['workspace'])
     return outcome, detail

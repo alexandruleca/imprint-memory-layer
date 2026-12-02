@@ -143,7 +143,7 @@ def checkpoint(task: str, text: str, *, branch: str | None = None, commit: str |
 
 
 def system_checkpoint(task: str, text: str, *, branch: str, commit: str,
-                      next_step: str | None = None, workspace: str | None = None) -> dict:
+                      next_step: str | None = None, workspace: str | None = None, check=None) -> dict:
     """Record a checkpoint as Imprint without a claim (Mend repoint, ADR 0312)."""
     texts = _redacted([_text(text, 'checkpoint', TEXT_CHARS, required=True), _text(next_step, 'next step', TEXT_CHARS)])
     data = {'text': texts[0], 'branch': _text(branch, 'branch', TITLE_CHARS),
@@ -152,6 +152,8 @@ def system_checkpoint(task: str, text: str, *, branch: str, commit: str,
         data['next'] = texts[1]
     with _writing(workspace) as conn:
         uid = _uid(conn, task)
+        if check:
+            check(conn, uid, _state(conn, uid))
         _append(conn, uid, 'checkpoint', data, _actor(actors.SYSTEM))
         _project(conn, uid)
         view = _view(conn)
@@ -159,7 +161,7 @@ def system_checkpoint(task: str, text: str, *, branch: str, commit: str,
 
 
 def release(task: str, *, status: str | None = None, actor: dict | None = None,
-            workspace: str | None = None, expected_session: str | None = None) -> dict:
+            workspace: str | None = None, expected_session: str | None = None, preserve_status: bool = False, check=None) -> dict:
     """End a claim without finishing: its holder, the user, or Imprint
     itself (the Dispatcher ending a Dispatched session's claim, ADR 0220)
     lets it go. Work in progress goes back to Ready (Backlog without
@@ -172,7 +174,9 @@ def release(task: str, *, status: str | None = None, actor: dict | None = None,
             raise ValueError(f"{state['id']} has no claim to release")
         if expected_session and (actor['kind'] != 'system' or state['holder']['session'] != expected_session):
             raise PermissionError(f"The claim on {state['id']} changed")
-        if status is None and state['status'] == 'in_progress':
+        if check:
+            check(conn, uid, state)
+        if not preserve_status and status is None and state['status'] == 'in_progress':
             status = 'ready' if state['acceptance'] else 'backlog'
         data = {'claim': state['holder']['claim']}
         if status:

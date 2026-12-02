@@ -1850,7 +1850,6 @@ def mend_repair(
     run_id: str = "",
     instructions: str = "",
     workspace: str = "",
-    ctx: Context | None = None,
 ) -> str:
     """Ask Imprint to perform one of five Mend repairs. Only a running mending
     may call this. Imprint re-runs its own check and performs the repair only
@@ -1867,13 +1866,11 @@ def mend_repair(
         instructions: For comment_instructions, numbered steps for the next worker
         workspace: Target workspace (default: the session's)
     """
-    from . import tasks_tool
     from .dispatch import repairs
-    who = tasks_tool.actor(_calling_client(ctx), workspace)
     try:
         result = repairs.request(
             repair, task=task, blocker=blocker, evidence=evidence, run_id=run_id,
-            instructions=instructions, workspace=workspace, actor=who)
+            instructions=instructions, workspace=workspace)
     except repairs.RepairError as error:
         return str(error)
     verb = 'Performed' if result['performed'] else 'Refused'

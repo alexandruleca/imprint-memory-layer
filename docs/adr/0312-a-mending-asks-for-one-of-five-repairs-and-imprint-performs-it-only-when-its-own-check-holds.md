@@ -23,7 +23,16 @@ A running mending (the process carries `IMPRINT_DISPATCH_RUN` for an unfinished 
 4. **rerun_ci** — the named GitHub Actions run finished as failed or cancelled, and Mend has not already re-run that run; Imprint runs `gh run rerun` once and remembers it on this device.
 5. **comment_instructions** — the text includes numbered steps; Imprint comments them on the Task for the next worker or reviewer.
 
-Every request, performed or refused, is a Mend log entry with its reason. Refusals are also commented on the Task when there is one, and are merged into the run's diagnosis when the mending finishes. No repair touches a Task held by a live interactive session. No repair merges, pushes, deletes, moves a status, changes settings, edits skills or touches the person's checkout. The built-in Mending section of `imprint-dispatch` tells the session to ask through `mend_repair` and to put refusals in its diagnosis.
+Imprint checks for a live interactive holder in the Board transaction that writes a repair or submits a Task-associated CI rerun.
+Handoff repair checks advertised refs on all configured remotes and refuses when reachability is unknown or the checkpoint changed during the check.
+Stale claim repair clears only the claim and preserves the Task's status.
+CI rerun reservations are written before submission and kept when submission fails or its result is uncertain, to prevent duplicate reruns.
+Every request, performed or refused, is a Mend log entry with its reason.
+When the mending finishes, Imprint includes refusals in the diagnosis log and in a diagnosis comment on the mending's Task.
+A refusal alone does not count as a diagnosis.
+No repair touches a Task held by a live interactive session.
+No repair merges, pushes, deletes, moves a status, changes settings, edits skills or touches the person's checkout.
+The built-in Mending section of `imprint-dispatch` tells the session to ask through `mend_repair` and to put refusals in its diagnosis.
 
 ## Rejected alternatives
 
@@ -41,4 +50,5 @@ If a sixth repair is needed, amend this record with its check rather than lettin
 
 ## Validation
 
-Python tests cover each repair performed when its check holds and refused when it does not (Blocker not landed, commit present on a remote, live holder process, second re-run of one CI run, live interactive holder), that only a running mending may call the tool, and that refusals are logged and appear in the finished diagnosis. `docs/tasks.md` and the built-in Mending skill describe the tool.
+Python tests cover each repair performed when its check holds and refused when it does not (Blocker not landed, commit present on a remote, live holder process, second re-run of one CI run, live interactive holder), that only a running mending may call the tool, and that refusals are logged and appear in the finished diagnosis.
+Focused regressions cover a holder or checkpoint arriving during lookup, reachability through a second remote, missing Git objects, status preservation, overlapping CI requests and uncertain submissions, and a mending that ends with refusals but no diagnosis. `docs/tasks.md` and the built-in Mending skill describe the tool.

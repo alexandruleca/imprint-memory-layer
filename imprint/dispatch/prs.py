@@ -42,12 +42,12 @@ def available() -> bool:
     return shutil.which('gh') is not None
 
 
-def _gh(*args: str, body: str | None = None) -> str:
+def _gh(*args: str, body: str | None = None, timeout: float = git.NETWORK_TIMEOUT) -> str:
     """``gh``'s standard output; GitHubError with its reason when it cannot
     run or fails. ``body`` goes to its standard input (``--body-file -``)."""
     options = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
     try:
-        done = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=git.NETWORK_TIMEOUT, check=False,
+        done = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=timeout, check=False,
                               input=body, **({} if body is not None else {'stdin': subprocess.DEVNULL}), **options)
     except (OSError, subprocess.SubprocessError) as error:
         raise GitHubError(f'gh could not run: {error}') from None

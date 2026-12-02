@@ -119,6 +119,7 @@ class ReleaseClaimTests(RepairCase):
         after = tasks.get(self.task)
         self.assertFalse(after.get('stale'))
         self.assertIsNone(after.get('holder'))
+        self.assertEqual(after['status'], state['status'])
 
     def test_stale_claim_with_live_process_is_refused(self):
         agent = tasks.agent('conversation:slow-holder', name='bellows', client='codex')
@@ -154,6 +155,67 @@ class RerunCiTests(RepairCase):
             second = self.ask('rerun_ci', run_id='99')
             self.assertFalse(second['performed'], second)
             self.assertIn('already re-run', second['reason'])
+
+    def test_live_holder_on_explicit_or_mending_task_blocks_rerun(self):
+        agent = tasks.agent('conversation:ci-holder', name='ci-holder', client='codex')
+        other = tasks.create('Other work', project='shop', status='ready', acceptance=['done'])['id']
+        tasks.claim(other, actor=agent, pid=os.getpid())
+        with patch.object(repairs.prs, '_gh') as gh:
+            explicit = self.ask('rerun_ci', task=other, run_id='99')
+            tasks.claim(self.task, actor=agent, pid=os.getpid())
+            implicit = self.ask('rerun_ci', run_id='99')
+            gh.assert_not_called()
+        for result in (explicit, implicit):
+            self.assertFalse(result['performed'])
+            self.assertIn('live interactive', result['reason'])
+
+    def test_overlapping_views_issue_one_rerun(self):
+        calls = []
+        interleaved = []
+
+        def fake_gh(*args, **kwargs):
+            calls.append(args[:2])
+            if args[:2] == ('run', 'view'):
+                if len(calls) == 1:
+                    interleaved.append(self.ask('rerun_ci', run_id='99'))
+                return json.dumps({'databaseId': 99, 'status': 'completed', 'conclusion': 'failure'})
+            return ''
+
+        with patch.object(repairs.prs, 'available', return_value=True), \
+             patch.object(repairs.prs, '_gh', side_effect=fake_gh):
+            outer = self.ask('rerun_ci', run_id='00099')
+        self.assertTrue(interleaved[0]['performed'])
+        self.assertFalse(outer['performed'])
+        self.assertEqual(calls.count(('run', 'rerun')), 1)
+
+    def test_holder_who_claims_during_ci_lookup_blocks_submission(self):
+        agent = tasks.agent('conversation:ci-late-holder', name='late-holder', client='codex')
+
+        def fake_gh(*args, **kwargs):
+            self.assertEqual(args[:2], ('run', 'view'))
+            tasks.claim(self.task, actor=agent, pid=os.getpid())
+            return json.dumps({'databaseId': 99, 'status': 'completed', 'conclusion': 'failure'})
+
+        with patch.object(repairs.prs, 'available', return_value=True), \
+             patch.object(repairs.prs, '_gh', side_effect=fake_gh):
+            result = self.ask('rerun_ci', run_id='99')
+        self.assertFalse(result['performed'])
+        self.assertIn('live interactive', result['reason'])
+
+    def test_uncertain_submission_keeps_reservation(self):
+        def fake_gh(*args, **kwargs):
+            if args[:2] == ('run', 'view'):
+                return json.dumps({'databaseId': 99, 'status': 'completed', 'conclusion': 'cancelled'})
+            raise repairs.prs.GitHubError('timed out')
+
+        with patch.object(repairs.prs, 'available', return_value=True), \
+             patch.object(repairs.prs, '_gh', side_effect=fake_gh) as gh:
+            first = self.ask('rerun_ci', run_id='99')
+            second = self.ask('rerun_ci', run_id='99')
+        self.assertFalse(first['performed'])
+        self.assertIn('reservation kept', first['reason'])
+        self.assertFalse(second['performed'])
+        self.assertEqual(sum(call.args[:2] == ('run', 'rerun') for call in gh.call_args_list), 1)
 
     def test_successful_run_is_refused(self):
         with patch.object(repairs.prs, 'available', return_value=True), \
@@ -226,22 +288,80 @@ class RepointHandoffTests(RepairCase):
         _git(self.repo, 'remote', 'add', 'origin', str(self.bare))
         _git(self.repo, 'push', '-q', '-u', 'origin', 'dev')
 
-    def test_unpushed_recorded_commit_is_repointed_to_remote_tip(self):
+    def unpushed_checkpoint(self):
         branch = f'task/{self.task[2:]}-work'
         _git(self.repo, 'checkout', '-qb', branch)
-        pushed = _commit(self.repo, 'a.txt', 'pushed\n', f'{self.task} pushed tip')
+        pushed = _commit(self.repo, 'a.txt', 'pushed', f'{self.task} pushed tip')
         _git(self.repo, 'push', '-q', '-u', 'origin', branch)
-        # Local-only commit that never reaches the remote (Outland-style).
-        local_only = _commit(self.repo, 'b.txt', 'local only\n', f'{self.task} never pushed')
+        recorded = _commit(self.repo, 'b.txt', 'local only', f'{self.task} never pushed')
         agent = tasks.agent('conversation:repoint', name='quench', client='codex')
         tasks.claim(self.task, actor=agent)
-        tasks.checkpoint(self.task, 'review merge on Outland', branch=branch, commit=local_only, actor=agent)
+        tasks.checkpoint(self.task, 'review merge on Outland', branch=branch, commit=recorded, actor=agent)
         tasks.release(self.task, actor=agent)
+        return branch, pushed, recorded
+
+    def test_unpushed_recorded_commit_is_repointed_to_remote_tip(self):
+        branch, pushed, _ = self.unpushed_checkpoint()
         result = self.ask('repoint_handoff', task=self.task, evidence='commit only on Outland')
         self.assertTrue(result['performed'], result)
         handoff = tasks.handoff(self.task)
         self.assertEqual(handoff.get('commit'), pushed)
         self.assertEqual(handoff.get('branch'), branch)
+
+    def test_checkpoint_object_from_another_device_can_be_absent_locally(self):
+        branch, pushed, _ = self.unpushed_checkpoint()
+        tasks.system_checkpoint(self.task, 'different device', branch=branch, commit='a' * 40)
+        result = self.ask('repoint_handoff', task=self.task)
+        self.assertTrue(result['performed'], result)
+        self.assertEqual(tasks.handoff(self.task)['commit'], pushed)
+
+    def test_commit_reachable_on_second_remote_is_refused(self):
+        branch, _, recorded = self.unpushed_checkpoint()
+        backup = self.root / 'backup.git'
+        _git(self.root, 'init', '-q', '--bare', str(backup))
+        _git(self.repo, 'remote', 'add', 'backup', str(backup))
+        _commit(self.repo, 'c.txt', 'descendant', 'advance the backup tip')
+        _git(self.repo, 'push', '-q', 'backup', branch)
+        result = self.ask('repoint_handoff', task=self.task)
+        self.assertFalse(result['performed'])
+        self.assertIn('already on a reachable remote (backup)', result['reason'])
+        self.assertEqual(tasks.handoff(self.task)['commit'], recorded)
+
+    def test_missing_remote_tip_is_unknown(self):
+        _, _, recorded = self.unpushed_checkpoint()
+        listed = repairs._remote_refs
+
+        def refs(path, remote):
+            return {**listed(path, remote), 'refs/heads/unknown': 'a' * 40}
+
+        with patch.object(repairs, '_remote_refs', side_effect=refs):
+            result = self.ask('repoint_handoff', task=self.task)
+        self.assertFalse(result['performed'])
+        self.assertIn('could not prove', result['reason'])
+        self.assertEqual(tasks.handoff(self.task)['commit'], recorded)
+
+    def test_new_checkpoint_during_remote_lookup_is_kept(self):
+        branch, pushed, _ = self.unpushed_checkpoint()
+        listed = repairs._remote_refs
+        agent = tasks.agent('conversation:next-holder', name='new-holder', client='codex')
+
+        for release in (True, False):
+            with self.subTest(release=release):
+                def refs(path, remote):
+                    tasks.claim(self.task, actor=agent, pid=os.getpid())
+                    tasks.checkpoint(self.task, 'new checkpoint', branch=branch, commit=pushed, actor=agent)
+                    if release:
+                        tasks.release(self.task, actor=agent)
+                    return listed(path, remote)
+
+                with patch.object(repairs, '_remote_refs', side_effect=refs):
+                    result = self.ask('repoint_handoff', task=self.task)
+                self.assertFalse(result['performed'])
+                self.assertIn('handoff changed' if release else 'live interactive', result['reason'])
+                self.assertEqual(tasks.handoff(self.task)['last_checkpoint']['text'], 'new checkpoint')
+                if release:
+                    newer = _commit(self.repo, 'restore.txt', 'local', 'another local checkpoint')
+                    tasks.system_checkpoint(self.task, 'local checkpoint', branch=branch, commit=newer)
 
     def test_commit_already_on_remote_is_refused(self):
         branch = f'task/{self.task[2:]}-work'
@@ -261,13 +381,26 @@ class DiagnosisMergeTests(RepairCase):
     def test_refusals_join_the_finished_diagnosis(self):
         self.ask('comment_instructions', task=self.task, instructions='no numbers here')
         run = store.get(self.run_id)
-        outcome, detail = mending.finish_mending(run, tasks.get(self.task), 'mend-test',
-                                                 outcome_hint='mended')
+        with patch.object(mending, 'diagnosis_from', return_value='The diagnosis'):
+            outcome, detail = mending.finish_mending(run, tasks.get(self.task), 'mend-test', exit_code=0)
         self.assertEqual(outcome, 'mended')
         logged = mending.list_log(workspace='default')
         final = next(e for e in logged if e['outcome'] == 'mended')
         self.assertIn('Refused repairs', final['diagnosis'])
         self.assertIn('comment_instructions', final['diagnosis'])
+
+        comment = tasks.get(self.task)['comments'][-1]['text']
+        self.assertIn('The diagnosis', comment)
+        self.assertIn('Refused repairs', comment)
+
+    def test_refused_repair_without_diagnosis_still_fails(self):
+        self.assertTrue(self.ask('comment_instructions', task=self.task, instructions='1. Read CI')['performed'])
+        self.ask('comment_instructions', task=self.task, instructions='no numbers here')
+        run = store.get(self.run_id)
+        outcome, detail = mending.finish_mending(run, tasks.get(self.task), 'mend-test', exit_code=0)
+        self.assertEqual(outcome, 'failed')
+        self.assertEqual(detail, 'ended without a diagnosis')
+        self.assertIn('Refused repairs', tasks.get(self.task)['comments'][-1]['text'])
 
 
 class SkillDocsTests(unittest.TestCase):
