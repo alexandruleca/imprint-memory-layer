@@ -383,11 +383,14 @@ test("Devices and Agents edit the same local grant", async ({ page }) => {
     return route.fulfill({ json: { peers: [peer] } });
   });
   await page.goto('/sync/');
-  const grant = page.getByRole('switch', { name: 'Let bedrock answer my agents' });
+  // The visible label alone names it, with the pair's workspace: one device can be paired in several.
+  const grant = page.getByRole('switch', { name: 'Let bedrock answer my agents · default', exact: true });
+  await expect(grant).toHaveAccessibleName('Let bedrock answer my agents · default');
   await expect(grant).not.toBeChecked();
   await grant.click();
   await expect(grant).toBeChecked();
   await page.goto('/agents/#live');
+  await expect(grant).toHaveAccessibleName('Let bedrock answer my agents · default');
   await expect(grant).toBeChecked();
   await grant.click();
   await expect(grant).not.toBeChecked();

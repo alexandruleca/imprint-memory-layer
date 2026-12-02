@@ -1,4 +1,4 @@
-"""Each Dispatched run's own temp folder (ADR 0323), and the free-space gate (ADR 0324).
+"""Each Dispatched run's own temp folder (ADR 0324), and the free-space gate (ADR 0325).
 
 On 2026-12-02 WSL's /tmp, a 16 GB tmpfs, filled with build copies and caches
 Dispatched sessions left behind until Playwright failed with ENOSPC. A run

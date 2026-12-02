@@ -246,7 +246,7 @@ class WslClientTests(DispatchCase):
 
 
 def _removes_only(distro, argv, timeout=None, cwd=None):
-    """``wsl.call`` that answers a run temp folder's removal (ADR 0323) and, as
+    """``wsl.call`` that answers a run temp folder's removal (ADR 0324) and, as
     without ``wsl.exe``, fails anything else."""
     if argv[:2] == ['sh', '-c'] and 'rm -rf' in argv[2]:
         return 0, '', ''
@@ -298,7 +298,7 @@ class WslStartTests(DispatchCase):
         self.assertIn(['rm', '-f', f"/tmp/imprint-dispatch-{run['id']}.pid"], [c.args[1] for c in ran.call_args_list])
         first = next(e for e in tasks.history(self.task) if e['kind'] == 'checkpoint')
         self.assertIn(f'on this device in {DISTRO}', first['data']['text'])
-        # Its temp folder is made in the distribution's home, set there only, and removed there (ADR 0323).
+        # Its temp folder is made in the distribution's home, set there only, and removed there (ADR 0324).
         temp = f"/home/me/.imprint/tmp/{run['id']}"
         self.assertIn(['mkdir', '-p', '-m', '700', '--', temp], [c.args[1] for c in ran.call_args_list])
         binary = started['argv'].index('/home/me/bin/claude')

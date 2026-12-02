@@ -514,7 +514,7 @@ SETTINGS: list[Setting] = [
             "Done Tasks of one project that may wait to land before Work starts no new Ready Task there; 0 never (up to 100)"),
     Setting("dispatch.min_free_percent",    "IMPRINT_DISPATCH_MIN_FREE_PERCENT",    10, dispatch_min_free_percent,
             "Percent of the temp filesystem (the runs' temp folders, or /tmp) that must be free for a Dispatched "
-            "session to start; 0 never holds (up to 50, ADR 0324)"),
+            "session to start; 0 never holds (up to 50, ADR 0325)"),
     Setting("dispatch.setup_projects",      "IMPRINT_DISPATCH_SETUP_PROJECTS",      True, bool,
             "Clone the projects this device's Dispatcher has work for but no folder for"),
     Setting("dispatch.review_rounds",       "IMPRINT_DISPATCH_REVIEW_ROUNDS",       4,  dispatch_review_rounds,

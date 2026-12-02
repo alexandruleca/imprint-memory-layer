@@ -59,7 +59,7 @@ def started_today(now: float | None = None) -> int:
 
 def held() -> str | None:
     """Why the Dispatcher starts nothing now despite being on, or None: the
-    daily limit, or a temp filesystem too full for a run (ADR 0324)."""
+    daily limit, or a temp filesystem too full for a run (ADR 0325)."""
     limit = _setting('dispatch.daily_limit')
     if started_today() >= limit:
         return (f'{limit} Dispatched sessions started today, the daily limit (dispatch.daily_limit): '

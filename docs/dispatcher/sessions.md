@@ -20,7 +20,7 @@ When the run ends, however it ends (done, failed, stopped, past its time limit, 
 A folder its run's end could not remove, such as one still in use or one a crash left, Upkeep removes once that run is no longer under way; it removes only the folders of runs this device recorded, never another Imprint data folder's.
 The Dispatcher starts no session while the disk holding the run temp folders, or `/tmp`, has less than `dispatch.min_free_percent` free (10% by default, `0` never holds), here or in a running WSL distribution its projects live in.
 The Board's strip and `imprint tasks dispatch status` say which disk is short, in the same place as the daily limit; sessions already running go on.
-[ADR 0323](../adr/0323-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md), [ADR 0324](../adr/0324-the-dispatcher-starts-no-session-while-the-temp-disk-is-nearly-full.md).
+[ADR 0324](../adr/0324-each-dispatched-run-gets-a-temp-folder-of-its-own-on-disk.md), [ADR 0325](../adr/0325-the-dispatcher-starts-no-session-while-the-temp-disk-is-nearly-full.md).
 
 ## Pass-overs and failures
 

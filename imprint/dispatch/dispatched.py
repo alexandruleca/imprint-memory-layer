@@ -713,7 +713,7 @@ def _remove_client_dir(run_id: str) -> None:
 
 
 def _remove_temp(run: dict) -> None:
-    """The run's temp folder goes with it (ADR 0323); what cannot go now, Upkeep sweeps later."""
+    """The run's temp folder goes with it (ADR 0324); what cannot go now, Upkeep sweeps later."""
     try:
         if not run_temp.remove(run['id'], run.get('distro')):
             print(f"[imprint] dispatcher could not remove the temp folder of run {run['id']} yet",
@@ -1090,7 +1090,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
                                            base=base, target=target, refresh_error=refresh_error,
                                            prior_branch=prior_branch, prior_tip=prior_tip))
-        # The run's own temp folder on disk, gone when the run ends however it ends (ADR 0323).
+        # The run's own temp folder on disk, gone when the run ends however it ends (ADR 0324).
         tmp_dir = run_temp.make(run_id, distro)
         # The client's own folder beside the .last file, as the client sees it.
         context = {'session_id': conversation, 'cwd': worktree['cwd'], 'git_dir': worktree['git_dir'],

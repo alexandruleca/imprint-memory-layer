@@ -1,4 +1,4 @@
-"""A temp folder of each Dispatched run's own (ADR 0323), and the free-space gate (ADR 0324).
+"""A temp folder of each Dispatched run's own (ADR 0324), and the free-space gate (ADR 0325).
 
 Each run gets ``~/.imprint/tmp/<run id>``, in the home of the WSL
 distribution its project lives in when it runs there, as ``TMPDIR``,
