@@ -548,6 +548,8 @@ SETTINGS: list[Setting] = [
             "Hours over which deploy conflicts are counted for a symptom; 0 off"),
     Setting("dispatch.mend.ci_failed", "IMPRINT_DISPATCH_MEND_CI_FAILED", True, bool,
             "Whether a finished failing CI run on a project's base is a symptom when gh is available"),
+    Setting("dispatch.mend.stopgap_due", "IMPRINT_DISPATCH_MEND_STOPGAP_DUE", True, bool,
+            "Whether a recorded stopgap whose restore condition holds on this device is a symptom"),
     Setting("dispatch.mend.daily_limit", "IMPRINT_DISPATCH_MEND_DAILY_LIMIT", 6,
             lambda raw: _bounded_integer(raw, *DISPATCH_LIMITS['dispatch.mend.daily_limit']),
             "Mending sessions this device may start a day when Mend is on; 0 starts none"),
@@ -781,9 +783,16 @@ def display_value(setting: Setting, value: Any) -> Any:
 
 # ── Mutations ────────────────────────────────────────────────
 
-def set_value(key: str, raw: str) -> Any:
+def set_value(key: str, raw: str, *, until_tasks=None, until_commits=None, until_date=None,
+              stopgap: bool = True, _stopgap_restore: bool = False,
+              workspace: str | None = None) -> Any:
     """Validate and persist a setting to config.json.
-    Returns the cast value."""
+    Returns the cast value. A Dispatched session may not change settings.
+    Optional until_* records a device-local stopgap for the earlier value."""
+    from .dispatch import stopgaps
+
+    if not _stopgap_restore:
+        stopgaps.refuse_dispatched(f'changing {key}')
     s = SETTINGS_BY_KEY.get(key)
     if s is None:
         raise KeyError(f"unknown setting: {key}")
@@ -795,22 +804,39 @@ def set_value(key: str, raw: str) -> Any:
         raise ValueError(f"invalid value for {key}{expected}: {e}")
     if s.choices and not s.custom and val not in {c.value for c in s.options()}:
         raise ValueError(f"invalid value for {key}: expected one of {', '.join(str(c.value) for c in s.options())}")
+    condition = None
+    if stopgap and not _stopgap_restore:
+        condition = stopgaps.parse_until(until_tasks=until_tasks, until_commits=until_commits,
+                                         until_date=until_date)
+    previous, _source = resolve(key)
     # For JSON, bools stay native; ints/floats stay numeric
     json_val: Any = val
     cfg = read_config()
     _set_nested(cfg, key, json_val)
     write_config(cfg)
+    if condition is not None:
+        from . import config as config_mod
+        stopgaps.record(workspace or config_mod.get_active_workspace(), stopgaps.KIND_SETTING, key,
+                        previous, val, condition[0], condition[1])
+    elif not _stopgap_restore:
+        if val == s.default:
+            stopgaps.clear_setting_change(key)
+        else:
+            stopgaps.note_setting_change(key, val)
     return val
 
 
 def reset_value(key: str) -> bool:
     """Remove a setting override. Returns True if it existed."""
+    from .dispatch import stopgaps
+    stopgaps.refuse_dispatched(f'resetting {key}')
     if key not in SETTINGS_BY_KEY:
         raise KeyError(f"unknown setting: {key}")
     cfg = read_config()
     removed = _del_nested(cfg, key)
     if removed:
         write_config(cfg)
+        stopgaps.clear_setting_change(key)
     return removed
 
 
@@ -881,18 +907,25 @@ def cli_get(key: str) -> None:
     print(f"  {s.desc}")
 
 
-def cli_set(key: str, value: str) -> None:
-    """Set a config value."""
+def cli_set(key: str, value: str, until_tasks: str = '', until_commits: str = '',
+            until_date: str = '') -> None:
+    """Set a config value, optionally recording a stopgap restore condition."""
     try:
-        val = set_value(key, value)
+        val = set_value(key, value, until_tasks=until_tasks or None,
+                        until_commits=until_commits or None, until_date=until_date or None)
     except KeyError:
         print(f"unknown setting: {key}", file=sys.stderr)
         _print_did_you_mean(key)
         sys.exit(1)
-    except ValueError as e:
+    except (ValueError, PermissionError) as e:
         print(str(e), file=sys.stderr)
         sys.exit(1)
     print(f"{C_GREEN}[+]{C_RESET} {key} = {display_value(SETTINGS_BY_KEY[key], val)}")
+    if until_tasks or until_commits or until_date:
+        from .dispatch import stopgaps
+        active = stopgaps.active(key=key)
+        if active:
+            print(f"  stopgap: restore to previous when {stopgaps.condition_text(active[-1])}")
     _install_tool(key, val)
     _print_effect(key, val)
 

@@ -128,7 +128,7 @@ def attempt_key(symptom: dict) -> str:
     """
     subject = symptom.get('task') or f"device:{symptom.get('device') or ''}"
     facts = (symptom.get('facts') or symptom.get('reason') or '').strip()
-    if symptom['kind'] in (symptoms.SWITCH_OFF, symptoms.CI_FAILED, ASKED):
+    if symptom['kind'] in (symptoms.SWITCH_OFF, symptoms.CI_FAILED, symptoms.STOPGAP_DUE, ASKED):
         facts = f"{symptom['id']}:{facts}"
     return f"{symptom['kind']}:{subject}:{facts}"
 

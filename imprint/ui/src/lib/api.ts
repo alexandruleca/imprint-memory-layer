@@ -922,10 +922,14 @@ export async function getConfig() {
   return fetchAPI<{ settings: ConfigSetting[] }>("/api/config");
 }
 
-export async function setConfigValue(key: string, value: unknown) {
-  return fetchAPI<{ ok: boolean; value: unknown }>(`/api/config/${encodeURIComponent(key)}`, {
+export async function setConfigValue(
+  key: string,
+  value: unknown,
+  stopgap?: { until_tasks?: string; until_date?: string; until_commits?: string },
+) {
+  return fetchAPI<{ ok: boolean; value: unknown; stopgap?: unknown }>(`/api/config/${encodeURIComponent(key)}`, {
     method: "PUT",
-    body: JSON.stringify({ value }),
+    body: JSON.stringify({ value, ...stopgap }),
   });
 }
 

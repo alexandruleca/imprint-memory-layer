@@ -111,6 +111,8 @@ def _blocked(state: dict, event: dict) -> dict:
         asked = {'id': event['id'], 'text': data['reason'], 'options': list(question['options']),
                  'recommendation': question.get('recommendation'), 'category': question.get('category'),
                  'by': _who(event), 'at': event['recorded_at'], 'answer': None}
+        if question.get('stopgap'):
+            asked['stopgap'] = question['stopgap']
         if (state['holder'] or {}).get('landing') and state['holder']['session'] == event['session']:
             asked['landing'] = True
         state['blocked']['question'] = asked['id']

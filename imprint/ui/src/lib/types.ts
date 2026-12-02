@@ -197,6 +197,15 @@ export interface SourceSummary {
   first_chunk_preview: string;
 }
 
+export interface ConfigStopgap {
+  id: string;
+  previous: unknown;
+  current: unknown;
+  until_kind: "tasks" | "commits" | "date";
+  until_value: string | string[];
+  condition: string;
+}
+
 export interface ConfigSetting {
   key: string;
   value: unknown;
@@ -214,6 +223,8 @@ export interface ConfigSetting {
   choices?: ConfigChoice[];
   /** Values outside `choices` are valid too. */
   custom?: boolean;
+  /** A temporary restore condition recorded on this device (Mend 5.4). */
+  stopgap?: ConfigStopgap;
 }
 
 export interface ConfigChoice {

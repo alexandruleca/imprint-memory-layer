@@ -3,9 +3,10 @@ title: ADR 0315 — The person reads what Mend did in the Mend log and one diges
 description: The Agents page's Mend tab pages this device's Mend log newest first, and Needs you shows one Mend digest per ended day until it is read.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-02
 - Amends: [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) — what waits: one Mend digest for each ended day with Mend log entries
+- Amended by: [ADR 0321](0321-stopgap-settings-carry-a-restore-condition-and-mend-asks-the-person.md) — uncconditioned settings unchanged for 14 days are listed once in the digest
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md), [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md), [ADR 0265](0265-what-waits-for-the-person-ends-with-its-task-and-a-dismissal-holds-until-its-reason-starts-again.md), [ADR 0299](0299-mend-symptoms-are-detected-and-shown-whether-or-not-mend-is-on.md), [ADR 0311](0311-the-mend-role-starts-mending-sessions-that-diagnose-symptoms.md), [ADR 0314](0314-the-person-asks-for-a-mending-of-a-task-on-this-device.md), [the Board](../tasks.md#mending)
 
 ## Context

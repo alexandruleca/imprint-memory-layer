@@ -25,8 +25,9 @@ SWITCH_OFF = 'switch_off'
 NOT_LANDED = 'not_landed'
 DEPLOY_CONFLICTS = 'deploy_conflicts'
 CI_FAILED = 'ci_failed'
+STOPGAP_DUE = 'stopgap_due'
 
-KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED)
+KINDS = (PASS_OVER, FAILURES, SWITCH_OFF, NOT_LANDED, DEPLOY_CONFLICTS, CI_FAILED, STOPGAP_DUE)
 
 # Defaults match the Mend grill of 2026-12-01; 0 / false turns a check off.
 DEFAULTS = {
@@ -37,6 +38,7 @@ DEFAULTS = {
     'dispatch.mend.deploy_conflicts': 2,
     'dispatch.mend.deploy_conflict_hours': 24,
     'dispatch.mend.ci_failed': True,
+    'dispatch.mend.stopgap_due': True,
 }
 
 CI_TTL = 300.0  # seconds a finished-base CI answer is kept
@@ -153,6 +155,26 @@ def _switch_off(*, now: float, workspace: str) -> list[dict]:
     return [_row(kind=SWITCH_OFF, key=f"symptom:switch_off:{workspace}:{off['at']:.3f}",
                  title=f"{device.get('name') or 'This device'}'s Dispatcher",
                  facts=facts, since=off['at'], workspace=workspace, device=device['id'], now=now)]
+
+
+def _stopgaps_due(*, now: float, workspace: str) -> list[dict]:
+    """A recorded stopgap whose restore condition holds on this device (Mend 5.4)."""
+    if not _setting('dispatch.mend.stopgap_due'):
+        return []
+    from . import stopgaps
+    device = current()
+    found = []
+    for entry in stopgaps.due(workspace, now=now):
+        facts = (f"Stopgap due: {stopgaps.label(entry)} is {entry['current']} "
+                 f"(was {entry['previous']}), {stopgaps.condition_text(entry)}.")
+        found.append(_row(
+            kind=STOPGAP_DUE, key=f"symptom:stopgap_due:{entry['id']}",
+            title=f"Restore {stopgaps.label(entry)}",
+            facts=facts, since=entry['at'], workspace=workspace,
+            device=device['id'], now=now, stopgap=entry['id'],
+            setting=entry['key'] if entry['kind'] == stopgaps.KIND_SETTING else None,
+            role=entry['key'] if entry['kind'] == stopgaps.KIND_ROLE else None))
+    return found
 
 
 def _not_landed(workspace: str, by_id: dict, *, now: float) -> list[dict]:
@@ -391,6 +413,7 @@ def compute(workspace: str | None = None, *, now: float | None = None, ci: str =
         *_pass_overs(active, now=at),
         *_failures(now=at, workspace=active),
         *_switch_off(now=at, workspace=active),
+        *_stopgaps_due(now=at, workspace=active),
         *_not_landed(active, by_id, now=at),
         *_deploy_conflicts(active, by_id, now=at),
         *_ci_failed(active, now=at, ci=ci),

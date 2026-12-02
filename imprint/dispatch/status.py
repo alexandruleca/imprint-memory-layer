@@ -13,11 +13,26 @@ from . import base_ci, clients, folders, git, guards, loop, setup, store, sympto
 
 
 def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False,
-              failure: dict | None = None) -> set[str]:
+              failure: dict | None = None, until_tasks=None, until_commits=None, until_date=None) -> set[str]:
     """Switch exactly ``roles`` on for ``workspace`` on this device (ADR
     0237), tell paired devices through the Board, and have a running
-    Dispatcher look at once. Returns the roles now on."""
+    Dispatcher look at once. Returns the roles now on. Optional until_*
+    records a stopgap for each role that turned off or on as a temporary
+    change (Mend 5.4)."""
+    from . import stopgaps
+    previous = store.roles(workspace)
+    wanted = set(roles)
+    condition = None
+    if failure is None and (until_tasks or until_commits or until_date):
+        condition = stopgaps.parse_until(until_tasks=until_tasks, until_commits=until_commits,
+                                         until_date=until_date)
     now = store.set_roles(workspace, roles, legacy=legacy, review_branches=review_branches, failure=failure)
+    if condition is not None:
+        for role in sorted((previous | wanted) - (previous & wanted)):
+            was_on = role in previous
+            stopgaps.record(workspace, stopgaps.KIND_ROLE, role,
+                            'on' if was_on else 'off', 'on' if role in now else 'off',
+                            condition[0], condition[1])
     here = current()
     tasks.announce_dispatching(here['id'], here['name'], bool(now), workspace=workspace, roles=now,
                                review_branches=store.review_branches(workspace))
