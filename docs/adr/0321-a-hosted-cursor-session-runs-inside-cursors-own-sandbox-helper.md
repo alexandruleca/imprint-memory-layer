@@ -38,7 +38,11 @@ The person chose, on 2026-12-02, that a session where confinement is unavailable
 | Processes | Linux programs the person may run | Windows programs, through WSL interop |
 | Imprint's tools | — | Imprint's configured server does not run inside: from WSL it is a Windows program, and natively it cannot write Imprint's data folder |
 
-**Checked at each start.** Before the session starts, one script runs where it will run: the helper's `--preflight-only` with the session's own policy, then one command inside the helper with that policy that must write a marker in `/tmp` and must fail to write a canary file in the person's home folder. The session is confined only when the preflight passes, the marker was written and the canary was not. A canary that was written is removed.
+**Checked at each start.** Imprint runs the helper's preflight with the session's policy in the environment where the session will run.
+The check then creates and removes a canary file in the person's home folder to establish that the write can succeed before confinement.
+Inside the helper, the same write must fail and a marker in `/tmp` must succeed.
+If the canary cannot be created and removed before confinement, the session starts unconfined with a notice explaining why.
+A canary that was written inside the helper is removed.
 
 **A session from a Task is not confined.** "Work on this in Cursor" ([ADR 0297](0297-work-on-this-in-cursor-starts-a-hosted-session-that-claims-the-task-itself.md)) starts a session that must claim its Task with Imprint's tools, which do not run inside. It starts as before, unconfined.
 
@@ -68,7 +72,7 @@ The person chose, on 2026-12-02, that a session where confinement is unavailable
 - Not covered: reads and the network. A confined command can read the person's files (`~/.ssh` included) and send them anywhere, as in Cursor's own sandbox. On the dashboard API it can do what any local process can ([ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)).
 - Steering files that do not exist yet in `~/.cursor` are not protected: a confined command can create a `hooks.json` or `rules/` the person does not have. Imprint's own entry makes `mcp.json` exist wherever Imprint is connected to Cursor.
 - `/tmp` is shared with the person's other processes; Cursor's own sandbox allows it too.
-- The confinement depends on a helper Cursor ships but does not document. The canary check makes a changed format fall back to "No sandbox (…)", never to a false "Confined".
+- The confinement depends on a helper Cursor ships but does not document. The canary check detects whether the helper blocks the test write, including when a policy format change leaves that write allowed.
 - Each start runs the helper twice more: 0.09 s inside WSL (measured 2026-12-02), plus one more `wsl.exe` call on a Windows runtime.
 - The helper protects every `.git/config` under its writable folders by mounting it read-only. One such file that vanished between its search and the mount (another process's test in `/tmp`) failed a start once with "Failed to mount … read-only: No such file or directory". Such a start ends with Cursor's error, and starting again works.
 

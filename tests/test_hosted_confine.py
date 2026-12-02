@@ -17,14 +17,17 @@ from imprint.hosted import clients, confine
 from test_hosted_sessions import HostedCase
 
 # Stands in for cursorsandbox: logs the policy it got, deletes the file as the
-# real one does, then runs the command, which a test makes fail to write the
-# canary by giving it a home folder nobody may write.
+# real one does, then runs the command. In denial mode it directs only the
+# sandboxed canary write to a directory, where opening it for writing fails.
 FAKE_HELPER = """#!/bin/sh
 log="$(dirname "$0")/helper.log"
 [ "$1" = --policy ] || exit 64
 cat "$2" >> "$log"; echo >> "$log"; rm -f "$2"; shift 2
 if [ "$1" = --preflight-only ]; then [ -n "$FAKE_PREFLIGHT_FAILS" ] && { echo "Landlock is not supported" >&2; exit 2; }; exit 0; fi
 [ "$1" = -- ] && shift
+if [ -n "$FAKE_DENY_CANARY" ] && [ "$1" = /bin/sh ] && [ "$2" = -c ]; then
+    set -- "$1" "$2" "$3" "$4" "$5" "$(dirname "$0")"
+fi
 exec "$@"
 """
 
@@ -127,7 +130,7 @@ class ShellTests(unittest.TestCase):
         helper.write_text(FAKE_HELPER, encoding='utf-8')
         helper.chmod(0o755)
 
-    def check(self, *, writable_home=False):
+    def check(self, *, writable_home=True):
         from imprint.dispatch import clients as dispatch_clients
         self.home.chmod(0o755 if writable_home else 0o555)
         self.addCleanup(self.home.chmod, 0o755)
@@ -136,7 +139,8 @@ class ShellTests(unittest.TestCase):
 
     def test_confined_only_when_the_preflight_passes_and_the_canary_is_refused(self):
         self.helper()
-        found = self.check()
+        with patch.dict(os.environ, {'FAKE_DENY_CANARY': '1'}):
+            found = self.check()
         self.assertTrue(found.confined, found.reason)
         logged = [json.loads(line) for line in (self.root / 'helper.log').read_text().splitlines() if line]
         self.assertEqual(len(logged), 2)   # the preflight, then the canary command
@@ -145,8 +149,15 @@ class ShellTests(unittest.TestCase):
 
     def test_a_canary_that_was_written_is_removed_and_the_session_is_not_confined(self):
         self.helper()
-        found = self.check(writable_home=True)
+        found = self.check()
         self.assertEqual(found.reason, "Cursor's sandbox let a test write outside the project through")
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_an_unwritable_canary_without_confinement_cannot_verify_the_sandbox(self):
+        self.helper()
+        found = self.check(writable_home=False)
+        self.assertFalse(found.confined)
+        self.assertEqual(found.reason, "the sandbox test path could not be created and removed before confinement")
         self.assertEqual(list(self.home.iterdir()), [])
 
     def test_no_helper_and_a_failed_preflight_are_told_apart(self):
@@ -164,8 +175,6 @@ class ShellTests(unittest.TestCase):
         self.assertEqual((self.root / 'helper.log').read_text(), '{"sandbox":{"cwd":"/x"}}\n')
 
 
-@unittest.skipUnless(sys.platform.startswith('linux') and os.geteuid() != 0,
-                     'the canary needs a folder its user cannot write')
 class ConfinedSessionTests(HostedCase):
     """A hosted session started under the stand-in helper beside its binary."""
 
@@ -178,11 +187,10 @@ class ConfinedSessionTests(HostedCase):
         self.helper_log = root / 'helper.log'
         home = root / 'home'
         home.mkdir()
-        home.chmod(0o555)
-        self.addCleanup(home.chmod, 0o755)
-        patcher = patch.object(confine, '_home', return_value=str(home))
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for patcher in (patch.object(confine, '_home', return_value=str(home)),
+                        patch.dict(os.environ, {'FAKE_DENY_CANARY': '1'})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_an_ordinary_session_starts_confined_and_says_so(self):
         session = self.start()

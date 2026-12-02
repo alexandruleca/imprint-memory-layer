@@ -14,11 +14,11 @@ which on a Windows runtime is a Windows program, does not run inside, and
 natively it could not write Imprint's data folder: a session started from a
 Task, which needs Imprint's tools to claim it (ADR 0297), is not confined.
 
-Each start is checked first where the session runs: the helper's preflight
-with the session's own policy, then one command inside it that must write
-its marker in ``/tmp`` and must fail to write a canary in the home folder.
-Only when both hold is the session confined; otherwise it runs as before,
-and its notice says why (the person's choice on T-2v0wr, 2026-12-02).
+Each start checks the helper's preflight with the session's own policy.
+The check verifies that it can create and remove a canary in the home folder
+before asking the helper to deny that write and allow a marker in ``/tmp``.
+If any check fails, the session runs as before and its notice says why
+(the person's choice on T-2v0wr, 2026-12-02).
 """
 
 from __future__ import annotations
@@ -42,15 +42,17 @@ TASK_REASON = "a session for a Task needs Imprint's tools, which do not run insi
 # Run where the session runs, as ``sh -c CHECK <binary> <policy> <canary>``.
 # 0: confined; 2: the helper cannot confine here (no Landlock, Seatbelt
 # refused); 3: no helper beside the binary; 5: the canary was written;
-# 6: the command inside did not run; 7: no temporary file could be made.
+# 6: the command inside did not run; 7: no temporary file could be made;
+# 8: the canary could not be created and removed outside the helper.
 # The helper deletes each policy file once it has read it.
 CHECK = ('helper="$(dirname "$(readlink -f "$0")")/cursorsandbox"; [ -x "$helper" ] || exit 3; '
          'p=$(mktemp) || exit 7; printf %s "$1" > "$p"; '
          '"$helper" --policy "$p" --preflight-only -- /bin/sh -c : >/dev/null; code=$?; rm -f "$p"; '
          '[ "$code" = 0 ] || exit 2; '
+         '(set -C; echo canary > "$2") 2>/dev/null && rm -f "$2" || exit 8; '
          'p=$(mktemp) && ok=$(mktemp /tmp/imprint-hosted-ok.XXXXXX) || exit 7; rm -f "$ok"; '
          'printf %s "$1" > "$p"; '
-         '"$helper" --policy "$p" -- /bin/sh -c \'(echo canary > "$2") 2>/dev/null; echo ok > "$1"\' sh "$ok" "$2"; '
+         '"$helper" --policy "$p" -- /bin/sh -c \'(set -C; echo canary > "$2") 2>/dev/null; echo ok > "$1"\' sh "$ok" "$2"; '
          'rm -f "$p"; '
          'if [ -e "$2" ]; then rm -f "$2" "$ok"; exit 5; fi; '
          '[ -s "$ok" ] || exit 6; rm -f "$ok"')
@@ -65,6 +67,7 @@ REASONS = {
     5: "Cursor's sandbox let a test write outside the project through",
     6: "Cursor's sandbox did not run its test command",
     7: 'no temporary file could be made for its policy',
+    8: 'the sandbox test path could not be created and removed before confinement',
 }
 
 
