@@ -101,6 +101,38 @@ def _api_is_ancestor(older: str, newer: str, *, repo: str, token: str) -> bool:
     return int(payload.get('behind_by') or 0) == 0
 
 
+class GitHubAPIError(RuntimeError):
+    """GitHub refused a request; ``code`` is its HTTP status."""
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def cancel_runs(targets: list[dict[str, Any]], cancel: Callable[[int], Any]) -> int:
+    """Cancel each target run with ``cancel(run_id)``; the number cancelled.
+
+    A run that finished between listing and its cancel request answers 409:
+    there is nothing left to cancel, so it is reported and the rest go on.
+    Any other refusal still fails the command.
+    """
+    cancelled = 0
+    for run in targets:
+        run_id = int(run['id'])
+        head = (run.get('head_sha') or '')[:8]
+        branch = run.get('head_branch') or ''
+        print(f'cancel: run {run_id} {branch}@{head} status={run.get("status")}', file=sys.stderr)
+        try:
+            cancel(run_id)
+        except GitHubAPIError as error:
+            if error.code != 409:
+                raise
+            print(f'cancel: run {run_id} had already finished', file=sys.stderr)
+            continue
+        cancelled += 1
+    return cancelled
+
+
 def _gh_api(path: str, *, token: str, method: str = 'GET', data: dict[str, Any] | None = None) -> Any:
     url = f'https://api.github.com{path}'
     body = None if data is None else json.dumps(data).encode()
@@ -120,7 +152,7 @@ def _gh_api(path: str, *, token: str, method: str = 'GET', data: dict[str, Any] 
             raw = response.read().decode()
     except urllib.error.HTTPError as err:
         detail = err.read().decode() if err.fp else ''
-        raise RuntimeError(f'GitHub API {method} {path} -> {err.code}: {detail}') from err
+        raise GitHubAPIError(err.code, f'GitHub API {method} {path} -> {err.code}: {detail}') from err
     return json.loads(raw) if raw else {}
 
 
@@ -210,13 +242,9 @@ def cmd_cancel(args: argparse.Namespace) -> int:
     # even if its run row is not visible as queued yet (same-event race).
     ci_queued = True
     targets = runs_to_cancel(active, base_sha=base_sha, is_ancestor=is_ancestor, ci_queued=ci_queued)
-    for run in targets:
-        run_id = int(run['id'])
-        head = (run.get('head_sha') or '')[:8]
-        branch = run.get('head_branch') or ''
-        print(f'cancel: run {run_id} {branch}@{head} status={run.get("status")}', file=sys.stderr)
-        _gh_api(f'/repos/{repo}/actions/runs/{run_id}/cancel', token=token, method='POST')
-    print(f'cancelled={len(targets)}')
+    cancelled = cancel_runs(
+        targets, lambda run_id: _gh_api(f'/repos/{repo}/actions/runs/{run_id}/cancel', token=token, method='POST'))
+    print(f'cancelled={cancelled}')
     return 0
 
 
