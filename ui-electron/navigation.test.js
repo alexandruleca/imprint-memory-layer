@@ -2,7 +2,7 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { dashboardURL, sameOrigin, externalURL } = require('./navigation');
+const { dashboardURL, withDashboardSecret, hasDashboardSecret, sameOrigin, externalURL } = require('./navigation');
 
 test('dashboard accepts loopback and rejects lookalike hosts and credentials', () => {
   for (const host of ['localhost', '127.0.0.1', '[::1]']) {
@@ -12,6 +12,14 @@ test('dashboard accepts loopback and rejects lookalike hosts and credentials', (
     'https://localhost', 'file:///etc/passwd', 'http://user@localhost']) {
     assert.throws(() => dashboardURL(url));
   }
+});
+
+test('withDashboardSecret puts the secret in the fragment and hasDashboardSecret sees it', () => {
+  const open = withDashboardSecret('http://127.0.0.1:8420/agents/?window=agents#board', 'secret');
+  assert.equal(open, 'http://127.0.0.1:8420/agents/?window=agents#board=&dashboard=secret');
+  assert.equal(hasDashboardSecret(open), true);
+  assert.equal(hasDashboardSecret('http://127.0.0.1:8420/agents/'), false);
+  assert.equal(hasDashboardSecret('http://127.0.0.1:8420/#dashboard='), false);
 });
 
 test('navigation stays on the exact dashboard origin', () => {

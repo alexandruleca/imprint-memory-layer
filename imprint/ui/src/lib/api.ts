@@ -72,6 +72,13 @@ function takeSecretFromLocation(): string | null {
  * HTTP. ``null`` when the page was opened without one. */
 let dashboardSecret: string | null | undefined;
 
+/** Server detail when a person-acting write lacks the launch secret (ADR 0320). */
+const PERSON_ACTING_REFUSED = "Only the person's dashboard may do this";
+
+/** What the page shows instead of that bare 403 (ADR 0330). */
+export const PERSON_ACTING_CLOSED =
+  "This page can only read. Reopen the dashboard from the desktop app or run imprint ui open.";
+
 function ensureDashboardSecret() {
   if (dashboardSecret !== undefined || typeof window === "undefined") return;
   // The layout's head script has usually moved it out of the address already.
@@ -79,6 +86,12 @@ function ensureDashboardSecret() {
   const moved = early.__imprintDashboard;
   delete early.__imprintDashboard;
   dashboardSecret = moved !== undefined ? moved || null : takeSecretFromLocation();
+}
+
+/** True when this page holds the launch secret and can act for the person. */
+export function canActForPerson(): boolean {
+  ensureDashboardSecret();
+  return !!dashboardSecret;
 }
 
 async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
@@ -96,7 +109,10 @@ async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
     const message = typeof detail.detail === "string"
       ? detail.detail
       : (typeof detail.error === "string" ? detail.error : `Request failed (${res.status})`);
-    throw new ApiError(message, detail);
+    throw new ApiError(
+      res.status === 403 && message === PERSON_ACTING_REFUSED ? PERSON_ACTING_CLOSED : message,
+      detail,
+    );
   }
   return res.json();
 }
