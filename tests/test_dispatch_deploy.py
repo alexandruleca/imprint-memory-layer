@@ -589,10 +589,6 @@ class BlockerTests(DeployCase):
     def test_a_block_or_question_on_a_passed_task_is_a_visible_wait(self):
         work = self.passed()
         blocker = self.blocker()
-        # Landing answered in full before the baseline: a read gives git landing.READ_BUDGET and
-        # leaves the rest to a background refresh, so on a slow runner the baseline lacked the
-        # Task's waiting-to-land row and the check, after that refresh, had it (T-xjgr5).
-        landing.refresh('default', force=True)
         with patch('imprint.agents_live.answer_report', return_value={'agents': []}):
             existing_rows = {r['id'] for r in needs_you.rows()['rows'] if r['task'] == self.task}
 

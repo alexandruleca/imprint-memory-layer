@@ -338,6 +338,14 @@ class DispatchCase(unittest.TestCase):
         # project and reads its data. Windows deletes neither while it does (WinError 32 on CI,
         # 2026-12-03), so the folder goes only once the refresh has ended.
         self.addCleanup(landing_settled)
+        # A read answers landing within landing.READ_BUDGET (1 s) and leaves the rest to that
+        # refresh, so on a slow runner a test's read saw an answer the refresh changed moments
+        # later (T-xjgr5; Windows and macOS CI, 2026-12-03). These tests' reads answer in full;
+        # a test of the budget patches its own.
+        from imprint import landing
+        budget = patch.object(landing, 'READ_BUDGET', 60.0)
+        budget.start()
+        self.addCleanup(budget.stop)
         # watch() checks a running session every dispatched.POLL seconds (2 in use); the fake
         # sessions here end within moments, so a test need not wait 2 s for each check.
         poll = patch.object(dispatched, 'POLL', 0.05)
