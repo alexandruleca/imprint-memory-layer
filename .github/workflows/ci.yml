@@ -168,7 +168,7 @@ jobs:
           docker run --rm -d --name imprint-relay-ci -p 127.0.0.1:8430:8430 imprint-relay-ci
           trap 'docker rm -f imprint-relay-ci' EXIT
           test "$(docker exec imprint-relay-ci id -u)" != 0
-          curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:8430/health
+          curl --fail --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:8430/health
       # The published base when this commit's exists; a commit that changes
       # the base builds it here (amd64 only, natively).
       - name: Build the image on its base
