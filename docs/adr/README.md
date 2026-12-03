@@ -136,6 +136,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0011](0011-nightly-trivy-security-scanning.md) **Nightly Trivy security scanning.** Nightly Trivy repository scans, retained reports and a high/critical failure gate.
 - [ADR 0013](0013-remediate-security-scan-dependencies.md) **Remediate security scan dependencies.** Patched website/build dependencies, non-root relay and explicitly disabled LLM disk caching. Amended by [ADR 0186](0186-electron-builder-matches-the-desktop-apps-files-with-minimatch-11.md) (one range-scoped minimatch override in the desktop build).
 - [ADR 0186](0186-electron-builder-matches-the-desktop-apps-files-with-minimatch-11.md) **electron-builder matches the desktop app's files with minimatch 11.** A `minimatch@>=7.0.0 <11.0.1` override moves only the vulnerable copies in the desktop build to minimatch 11, after builds and a replay of every packaging decision showed it packages the same files.
+- [ADR 0338](0338-electron-builder-extracts-its-toolsets-with-tar-8.md) **electron-builder extracts its toolsets with tar 8.** A `tar@>=7.0.0 <8.0.2` override gives `app-builder-lib` and `node-gyp` tar 8.1.0, the only line that fixes the sixteen node-tar advisories, after the extracted toolsets and the built Linux app came out identical with tar 7 and tar 8.
 - [ADR 0024](0024-enforce-local-service-boundaries.md) **Enforce local service boundaries.** Loopback-only managed Qdrant, dashboard peer validation, legacy graph browser checks and explicit container isolation.
 - [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) **Only the person's dashboard may act for the person on the API.** Person-acting writes (prompt answers, hosted session control, Dispatcher switch/stop, Ready for pickup, remote answer/message/stop) require a per-launch secret only the desktop app or `imprint ui open` holds; read-only routes stay open. Amended by [ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) (desktop reload restores the fragment; browser tabs stay read-only with guidance).
 - [ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) **Desktop reload restores person-acting; browser tabs stay read-only.** The desktop app re-attaches `#dashboard=` on reload and same-origin navigation; a browser tab that lost the secret shows how to reopen.
@@ -746,6 +747,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0335](0335-releases-start-only-by-hand.md) | 2026-12-02 | Accepted | Releases start only by hand |
 | [0336](0336-the-desktop-app-takes-over-a-dashboard-server-it-did-not-start.md) | 2026-12-02 | Accepted | The desktop app takes over a dashboard server it did not start |
 | [0337](0337-a-dispatcher-switch-answers-with-the-switch-alone-off-the-event-loop.md) | 2026-12-03 | Accepted | A Dispatcher switch answers with the switch alone, off the event loop |
+| [0338](0338-electron-builder-extracts-its-toolsets-with-tar-8.md) | 2026-12-03 | Accepted | electron-builder extracts its toolsets with tar 8 |
 
 ## How to write and maintain ADRs
 
