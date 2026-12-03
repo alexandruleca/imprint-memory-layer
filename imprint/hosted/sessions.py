@@ -737,6 +737,10 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
         for old in ended[:max(0, len(ended) - ENDED_KEPT)]:
             del _sessions[old.id]
     _ensure_idle_watcher()
+    # Waiting before its process starts: a client that exits at once is ended by
+    # the watch thread, maybe before launch returns, and that end must count the
+    # first message as not sent.
+    session.queue.append({'id': secrets.token_hex(6), 'text': text, 'sent_at': time.time()})
     try:
         session.launch()
     except BaseException:
@@ -745,7 +749,6 @@ def start(project: str, text: str, *, model=None, mode=None, client: str = 'curs
         if session.proc is not None:
             session._kill()
         raise
-    session.queue.append({'id': secrets.token_hex(6), 'text': text, 'sent_at': time.time()})
     threading.Thread(target=session.boot, name=f'hosted-{session.id}-boot', daemon=True).start()
     return session.view()
 

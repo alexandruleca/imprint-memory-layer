@@ -135,6 +135,21 @@ class StartTests(HostedCase):
         self.assertIn('not signed in', notice['text'])
         self.assertIn('1 waiting message was not sent', notice['text'])
 
+    def test_a_client_that_ends_before_its_start_returns_still_counts_the_first_message(self):
+        # The watch thread ends a client that exits at once, maybe before start() goes on
+        # (ubuntu CI, 2026-12-03): the first message waits by then, so the end counts it.
+        launch = sessions.Session.launch
+
+        def launch_and_end(session):
+            launch(session)
+            session.finished.wait(15)
+
+        with patch.dict(os.environ, {'FAKE_ACP_EXIT': '3'}), patch.object(sessions.Session, 'launch', launch_and_end):
+            session = self.start()
+        self.wait_state(session, 'ended')
+        self.assertIn('1 waiting message was not sent', self.entries(session)[-1]['text'])
+        self.assertEqual(self.prompts_sent(), [])
+
     def test_a_flag_that_switches_approvals_off_never_reaches_the_command_line(self):
         for model in ('--force', '-f', '--yolo', 'a b', 'x;rm'):
             with self.assertRaises(ValueError):
