@@ -1,5 +1,6 @@
 """A device's Dispatcher does only the roles the person switches on (ADR 0237)."""
 
+import asyncio
 import io
 import json
 import os
@@ -349,6 +350,32 @@ class ApiTests(DispatchApiCase):
         self.assertEqual(store.roles('default'), {'review'})
         shown = self.api.get('/api/tasks/dispatch').json()
         self.assertEqual(shown['roles'], ['review'])
+
+    def test_a_switch_answers_with_the_switch_alone_and_off_the_event_loop(self):
+        # The whole status took 4-12 s on Northrend; built on the event loop it held the
+        # dashboard's ping, which then said the local service was unavailable (ADR 0337).
+        switching = []
+        real_set_roles = status.set_roles
+
+        def set_roles(*args, **kwargs):
+            try:
+                asyncio.get_running_loop()
+                switching.append('event loop')
+            except RuntimeError:
+                switching.append('worker thread')
+            return real_set_roles(*args, **kwargs)
+
+        with patch.object(status, 'set_roles', side_effect=set_roles), \
+             patch.object(status, 'status', side_effect=AssertionError('the whole status')):
+            response = self.api.put('/api/tasks/dispatch', json={'roles': ['review', 'mend']})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(switching, ['worker thread'])
+        self.assertEqual(response.json(), status.switch_state('default'))
+        self.assertEqual((response.json()['roles'], response.json()['on'], response.json()['keep']),
+                         (['review', 'mend'], True, False))
+        # The whole status holds the same switch state.
+        shown = self.api.get('/api/tasks/dispatch').json()
+        self.assertEqual({key: shown[key] for key in response.json()}, response.json())
 
     def test_roles_must_be_known_names_in_a_list(self):
         self.assertEqual(self.api.put('/api/tasks/dispatch', json={'roles': 'review'}).status_code, 400)

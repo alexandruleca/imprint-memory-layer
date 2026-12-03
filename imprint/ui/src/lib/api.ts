@@ -1769,6 +1769,9 @@ export type DispatchStatus = {
 export function getDispatch(refresh = false) {
   return fetchAPI<DispatchStatus>(`/api/tasks/dispatch${refresh ? "?refresh=true" : ""}`);
 }
+/** What a switch answers: the switch's own state, not the whole status (ADR 0337). An older API
+ * answers with the whole status, which holds these too. */
+export type DispatchSwitch = Pick<DispatchStatus, "workspace" | "on" | "roles" | "refine" | "role_clients" | "keep" | "keeping" | "stopgaps">;
 /** Switch this device's Dispatcher roles for the active workspace (exactly `roles` on), pin role
  * clients, keep-to-device, or the older on/refine switches; the person's choice only. With `roles`,
  * an `until_*` condition marks the roles it switches as a temporary stopgap (ADR 0331). */
@@ -1777,7 +1780,7 @@ export function setDispatch(change: {
   on?: boolean; refine?: boolean; keep?: boolean;
   until_tasks?: string; until_commits?: string; until_date?: string;
 }) {
-  return fetchAPI<DispatchStatus>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });
+  return fetchAPI<DispatchSwitch>("/api/tasks/dispatch", { method: "PUT", body: JSON.stringify(change) });
 }
 export function stopDispatched(id: string) {
   return fetchAPI<{ run: DispatchRun }>(`/api/tasks/dispatch/${encodeURIComponent(id)}/stop`, { method: "POST" });

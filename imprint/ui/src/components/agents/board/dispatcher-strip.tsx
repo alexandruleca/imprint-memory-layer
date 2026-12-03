@@ -346,8 +346,11 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   async function change(request: Parameters<typeof setDispatch>[0], done: string): Promise<boolean> {
     setSaving(true);
     try {
-      await setDispatch(request);
-      await status.refresh();
+      // The switch answers with its own state at once; the rest of the status, which takes
+      // seconds on a busy device, follows in the background (ADR 0337).
+      const switched = await setDispatch(request);
+      if (data) status.mutate({ ...data, ...switched });
+      void status.refresh();
       toast.success(done);
       return true;
     } catch (e) {
