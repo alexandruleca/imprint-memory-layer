@@ -3,7 +3,6 @@ the quiet holder whose work exists only on this device (ADR 0316)."""
 
 import json
 import subprocess
-import sys
 import time
 from unittest.mock import patch
 
@@ -11,14 +10,9 @@ from imprint import needs_you, tasks
 from imprint.dispatch import guards, loop
 from imprint.dispatch import status, store
 
+from gone_process import gone_pid as _gone_pid
 from test_dispatch_loop import LoopCase
 from test_dispatch_run import _git
-
-
-def _gone_pid() -> int:
-    done = subprocess.Popen([sys.executable, '-c', 'pass'])
-    done.wait()
-    return done.pid
 
 
 class TakeoverCase(LoopCase):

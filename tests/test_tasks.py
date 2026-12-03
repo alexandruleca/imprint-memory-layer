@@ -281,11 +281,8 @@ def at(seconds):
 
 
 def dead_pid():
-    import subprocess
-    import sys
-    child = subprocess.Popen([sys.executable, '-c', 'pass'])
-    child.wait()
-    return child.pid
+    from gone_process import gone_pid
+    return gone_pid()
 
 
 class ClaimTests(TasksTestCase):
