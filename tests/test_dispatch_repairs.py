@@ -6,7 +6,6 @@ import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -17,6 +16,7 @@ from imprint import agent_activity, processes, tasks, workspace_policy
 from imprint.dispatch import guards, mending, repairs, store
 from imprint.tasks.actors import SYSTEM
 
+from gone_process import gone_pid as _gone_pid
 from test_dispatch_symptoms import BoardCase
 
 
@@ -30,12 +30,6 @@ def _commit(cwd: Path, path: str, text: str, message: str) -> str:
     _git(cwd, 'add', path)
     _git(cwd, 'commit', '-qm', message)
     return _git(cwd, 'rev-parse', 'HEAD')
-
-
-def _gone_pid() -> int:
-    done = subprocess.Popen([sys.executable, '-c', 'pass'])
-    done.wait()
-    return done.pid
 
 
 class RepairCase(BoardCase):

@@ -34,6 +34,8 @@ The same minimatch advisory sits in the desktop build, where no electron-builder
 
 A recheck the same day cleared the two low `DS-0026` findings (no `HEALTHCHECK`) in `Dockerfile.base` and the CI runner image, `.github/runners/Dockerfile.ci-runner`. Neither runs a service a probe could check. The base is only the parent of `Dockerfile.imprint`, which declares its own API probe, and a child's `HEALTHCHECK` replaces the parent's. Each runner container takes one job and is removed by `docker run --rm`, which does nothing with health status. Both images now state `HEALTHCHECK NONE`. Neither upstream parent image (Python slim, `myoung34/github-runner`) declares a healthcheck, so the containers behave as before. Changing `Dockerfile.base` gives the base image a new tag, which the next `main` build creates. Only the unfixed diskcache finding remains.
 
+On 2026-12-02 the scan failed on the critical cross-spawn CVE-2026-137199 (7.0.6) in the dashboard and Electron locks, and on sixteen high node-tar advisories (tar 7.5.22) in the Electron lock. Every copy belongs to build tooling. cross-spawn 7.1.2 is inside every range that asks for it, so both locks take it. tar's fixes exist only in tar 8, which electron-builder and node-gyp do not require yet, so `ui-electron/package.json` overrides only the copies below the fix (`tar@>=7.0.0 <8.0.2`). The toolsets electron-builder extracts and the Linux app it builds are identical with tar 7 and tar 8 ([ADR 0338](adr/0338-electron-builder-extracts-its-toolsets-with-tar-8.md)).
+
 ## Reproduction and maintenance
 
 Use the workflow's pinned Trivy version (initially 0.76.1), with a separate output directory:

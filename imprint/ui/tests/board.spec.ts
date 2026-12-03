@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { base } from './ui-fixtures';
+import { slack } from './slack';
 
 // The Board tab of the Agents page (ADRs 0208-0212): the workspace's Tasks by
 // status, moved by dragging or from a card's menu, filtered and grouped, and
@@ -689,6 +690,40 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
   await strip.getByRole('button', { name: 'Less' }).click();
   await expect(strip.getByRole('switch')).toHaveCount(0);
   await expect(pills.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('a role switch shows at once from its answer while the whole status is slow (ADR 0337)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const dispatch: Record<string, unknown> & { roles: string[] } = {
+    workspace: 'default', on: false, server: true, autonomy: 'ready', running: [], recent: [], roles: [],
+    refine: false, held: null, next: [], devices: [], keep: false, role_clients: {}, limits: { today: 12, daily: 200, concurrency: 3 },
+    clients: [] };
+  const changes: Record<string, unknown>[] = [];
+  await page.route('**/api/tasks/dispatch**', async route => {
+    if (route.request().method() === 'PUT') {
+      const body = JSON.parse(route.request().postData() ?? '{}');
+      changes.push(body);
+      dispatch.roles = body.roles ?? dispatch.roles;
+      dispatch.on = dispatch.roles.length > 0;
+      // The switch answers with its own state only.
+      return route.fulfill({ json: { workspace: 'default', on: dispatch.on, roles: dispatch.roles, refine: false,
+        role_clients: {}, keep: false, keeping: [], stopgaps: [] } });
+    }
+    // Once switched, the whole status takes seconds, as on a busy Windows device.
+    if (changes.length) await new Promise(resolve => setTimeout(resolve, slack(8000)));
+    return route.fulfill({ json: dispatch }).catch(() => {});
+  });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  const mend = strip.getByRole('group', { name: 'Roles on this device' }).getByRole('button', { name: 'Mend', exact: true });
+  await expect(mend).toHaveAttribute('aria-pressed', 'false');
+  await mend.click();
+  await expect(mend).toHaveAttribute('aria-pressed', 'true', { timeout: slack(2000) });
+  await expect(mend).toBeEnabled({ timeout: slack(2000) });
+  expect(changes).toEqual([{ roles: ['mend'] }]);
+  // The rest of the status stays shown until the new one comes.
+  await expect(strip).toContainText('12/200 today');
 });
 
 test('the Dispatcher strip marks a role switch as a temporary stopgap and shows its condition (ADR 0331)', async ({ page }) => {

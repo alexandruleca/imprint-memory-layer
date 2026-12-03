@@ -50,6 +50,27 @@ def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_b
     return now
 
 
+def switch_state(workspace: str) -> dict:
+    """The part of the status the person's switches change: the roles on,
+    the client pinned to each, Keep to this device and the stopgaps. Read
+    from the stores alone, so a switch answers at once and the Board's strip
+    fetches the rest of the status in the background (ADR 0337)."""
+    roles = store.roles(workspace)
+    kept = tasks.keeping(workspace)
+    here = current()['id']
+    return {
+        'workspace': workspace, 'on': bool(roles), 'roles': [r for r in store.ROLES if r in roles],
+        'refine': 'refine' in roles,
+        # Optional client per session-starting role; '' is Any (Rotation). Land's Git merge has none.
+        'role_clients': store.role_clients(workspace),
+        # Whether this device keeps to itself, and the paired devices that do (ADR 0272).
+        'keep': here in kept,
+        'keeping': sorted(kept - {here}),
+        # Role switches marked temporary on this device, shown beside each role (ADR 0331).
+        'stopgaps': _role_stopgaps(workspace),
+    }
+
+
 def _role_stopgaps(workspace: str) -> list[dict]:
     from . import stopgaps
     return [{'role': entry['key'], 'previous': entry['previous'], 'current': entry['current'],
@@ -192,8 +213,8 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         if row.get('allowed'):
             choices_by_place[row.get('where')].append(row['client'])
     found = {
-        'workspace': workspace, 'on': bool(roles), 'roles': [r for r in store.ROLES if r in roles],
-        'refine': 'refine' in roles,
+        # The roles, role clients, Keep to this device and stopgaps: what a switch answers (ADR 0337).
+        **switch_state(workspace),
         'server': loop.server_running(),
         # Only this workspace's runs: the Board shows one workspace.
         'autonomy': tasks.autonomy(workspace),
@@ -208,8 +229,6 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         'setup': setup.status(workspace),
         # The client every unassigned Task goes to, or '' when they go to the clients in turn (ADR 0261).
         'default_client': clients._setting('dispatch.default_client'),
-        # Optional client per session-starting role; '' is Any (Rotation). Land's Git merge has none.
-        'role_clients': store.role_clients(workspace),
         'client_roles': list(store.CLIENT_ROLES),
         # Unavailable pins and Review independence: the strip says each once while it holds.
         'role_client_notes': [] if pending else clients.role_notes(workspace, choices_by_place, next_reviews=next_states),
@@ -225,14 +244,9 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         'paused': (landing.paused(workspace) if 'work' in roles else []),
         'devices': [{**d, 'roles': _display_roles(d), 'keep': d['device'] in kept} for d in tasks.dispatching(workspace)
                     if d['on'] and d['device'] != here],
-        # Whether this device keeps to itself, and the paired devices that do (ADR 0272).
-        'keep': here in kept,
-        'keeping': sorted(kept - {here}),
         # Deterministic flow-health signs, shown whether or not Mend is on (ADR 0299).
         # The strip shows the last CI answer and checks again in the background; the CLI asks.
         'symptoms': symptoms.compute(workspace, ci=symptoms.ASK if refresh else symptoms.SOON),
-        # Role switches marked temporary on this device, shown beside each role (ADR 0331).
-        'stopgaps': _role_stopgaps(workspace),
         # This device's gh calls in the last hour, the budget left and what the gate holds (ADR 0326).
         'github': github.summary(),
     }

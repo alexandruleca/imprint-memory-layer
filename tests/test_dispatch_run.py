@@ -320,12 +320,24 @@ def _git(folder, *args):
                         'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'})
 
 
+def landing_settled(seconds: float = 30) -> None:
+    """Wait until landing's background refresh (ADR 0302) has ended, at most ``seconds``."""
+    from imprint import landing
+    end_by = time.time() + seconds
+    while landing._refreshing and time.time() < end_by:
+        time.sleep(0.01)
+
+
 class DispatchCase(unittest.TestCase):
     def setUp(self):
         from imprint.dispatch import folders
         folders._running.update(at=0.0, names=None)  # which WSL distributions run: asked afresh in each test
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        # A read can start landing's background refresh (ADR 0302), which runs git in this folder's
+        # project and reads its data. Windows deletes neither while it does (WinError 32 on CI,
+        # 2026-12-03), so the folder goes only once the refresh has ended.
+        self.addCleanup(landing_settled)
         # watch() checks a running session every dispatched.POLL seconds (2 in use); the fake
         # sessions here end within moments, so a test need not wait 2 s for each check.
         poll = patch.object(dispatched, 'POLL', 0.05)

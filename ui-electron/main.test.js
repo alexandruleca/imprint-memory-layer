@@ -13,8 +13,12 @@ const RUNTIME_ARGS = ['--project-dir=/source', '--data-dir=/data', '--python=/wr
 function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, dashboardPending = false, packaged = true, savedPosition = null,
   runtimeArgs = RUNTIME_ARGS, cli = () => [new Error('spawn ENOENT'), ''], platform = 'darwin',
   mediaStatus = 'granted', consent = async () => true, activity = null, servicePending = false, messageBox = async () => ({ response: 1 }),
-  wakeFile = null, onBattery = false, themeFile = null, floatingOrb = true, waiting = () => ({ count: 0, agents: [] }), notifyWaiting = false } = {}) {
+  wakeFile = null, onBattery = false, themeFile = null, floatingOrb = true, waiting = () => ({ count: 0, agents: [] }), notifyWaiting = false,
+  stubborn = false } = {}) {
   // The orb tests run with the floating orb turned on; Imprint's default is off (ADR 0174), tested on its own.
+  // `alreadyUp`: a server this window did not start answers, registered in imprint_ui.json as pid 4242;
+  // `stubborn` keeps it answering after it is killed.
+  let daemonUp = alreadyUp;
   const windows = [];
   const services = [];
   const calls = [];
@@ -148,7 +152,7 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
       calls.push('ping');
       const req = new EventEmitter();
       req.destroy = () => {};
-      const up = alreadyUp || (!servicePending && services.some(service => !service.stopped));
+      const up = daemonUp || (!servicePending && services.some(service => !service.stopped));
       queueMicrotask(() => callback({ statusCode: up ? 200 : 503, resume() {} }));
       return req;
     },
@@ -170,10 +174,12 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
   } };
   const modules = { electron, 'node:path': path, 'node:http': http, 'node:child_process': childProcess, './runtime': require('./runtime'),
     'node:fs': { readFileSync: file => {
+      if (file.endsWith('imprint_ui.json')) { if (daemonUp) return JSON.stringify({ pid: 4242, port: 8420 }); throw Error('Not registered'); }
       if (file.endsWith('wake.json')) { if (wakeFile) return wakeFile; throw Error('No choice'); }
       if (file.endsWith('theme.json')) { if (themeFile) return themeFile; throw Error('No theme'); }
       if (savedPosition) return JSON.stringify(savedPosition); throw Error('No saved position');
-    }, mkdirSync() {}, writeFileSync(file, data) { calls.push(['write', path.basename(file), data]); }, renameSync() {} },
+    }, mkdirSync() {}, writeFileSync(file, data) { calls.push(['write', path.basename(file), data]); }, renameSync() {},
+    unlinkSync(file) { calls.push(['unlink', path.basename(file)]); } },
     './companion': require('./companion'),
     './navigation': require('./navigation'), './service': { DesktopService: Service },
     './activity': { readActivity: dir => { calls.push(['activity', dir]); return typeof activity === 'function' ? activity() : activity; },
@@ -182,6 +188,7 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'main.js'), 'utf8'), {
     require: name => { assert.ok(name in modules, name); return modules[name]; },
     process: { argv: ['electron', ...packaged ? [] : ['main.js'], ...runtimeArgs], platform, env: {},
+      kill: pid => { calls.push(['kill', pid]); if (pid === 4242 && !stubborn) daemonUp = false; },
       execPath: '/opt/imprint/bin/imprint-ui.app/Contents/MacOS/Imprint' },
     __dirname, console: { warn() {}, error() {} }, setTimeout, clearTimeout, Promise, URL, Date,
     setInterval: tick => { intervals.add(tick); return tick; }, clearInterval: tick => intervals.delete(tick),
@@ -268,11 +275,25 @@ test('a relaunch whose CLI is missing shows why on the startup screen', async ()
   assert.match(await h.invoke('startup-state', h.windows[0]).message, /could not locate its runtime/);
 });
 
-test('a running service needs no runtime, with or without arguments', async () => {
-  const h = harness({ alreadyUp: true, runtimeArgs: [] });
+test('a server this window did not start is stopped and started again as its own (ADR 0336)', async () => {
+  // After an update, or an earlier window left behind: its secret is not this window's.
+  const h = harness({ alreadyUp: true, runtimeArgs: [], cli: () => [null, JSON.stringify({ project_dir: '/opt/imprint',
+    data_dir: '/home/a/.local/share/imprint/data', python: '/home/a/.local/share/imprint/.venv/bin/python' })] });
   await settle();
-  assert.equal(h.calls.some(call => Array.isArray(call) && call[0] === 'cli'), false);
+  assert.ok(h.calls.some(call => Array.isArray(call) && call.join(' ') === 'kill 4242'));
+  assert.ok(h.calls.some(call => Array.isArray(call) && call.join(' ') === 'unlink imprint_ui.json'));
+  assert.equal(h.services.length, 1);
+  assert.equal(h.services[0].dataDir, '/home/a/.local/share/imprint/data');
   assert.ok(h.calls.includes('dashboard'));
+});
+
+test('a server that keeps answering after the stop is reported, not opened read-only', async () => {
+  const h = harness({ alreadyUp: true, stubborn: true });
+  await new Promise(resolve => setTimeout(resolve, 5600));
+  await settle();
+  assert.equal(h.services.length, 0);
+  assert.equal(h.calls.includes('dashboard'), false);
+  assert.match(await h.invoke('startup-state', h.windows[0]).message, /could not be stopped.*imprint ui stop/);
 });
 
 test('development launch also retains the first runtime option', async () => {
@@ -296,14 +317,15 @@ test('close hides without stopping, second launch restores, Quit stops owned API
   assert.ok(h.calls.includes('quit'));
 });
 
-test('reuses independent daemon and explicit Quit leaves it running', async () => {
+test('takes over an independent server, and Quit stops the one it started', async () => {
   const h = harness({ alreadyUp: true });
   await settle();
-  assert.equal(h.services.length, 0);
+  assert.ok(h.calls.some(call => Array.isArray(call) && call.join(' ') === 'kill 4242'));
+  assert.equal(h.services.length, 1);
   h.calls.menu.find(item => item.label === 'Quit Imprint').click();
   await settle();
   assert.ok(h.calls.includes('quit'));
-  assert.equal(h.calls.includes('stop'), false);
+  assert.equal(h.services[0].stopped, true);
 });
 
 test('macOS: the Dock icon goes to the menu bar with the dashboard and comes back with it', async () => {
@@ -540,7 +562,7 @@ test('Echo has a separate transparent sandboxed window, scoped IPC, pin and dest
   h.app.quit();
   await settle();
   assert.equal(h.windows[3].destroyed, true);
-  assert.equal(h.services.length, 0);
+  assert.equal(h.services[0].stopped, true);
 });
 
 test('minimize leaves a draggable launcher; only its own frame can move or open it', async () => {

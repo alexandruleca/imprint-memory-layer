@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import agent_activity, tasks, workspace_policy
+from imprint import agent_activity, landing, tasks, workspace_policy
 from imprint.dispatch import dispatched, github, mending, prs, releases, symptoms
 from imprint.tasks import merge, questions
 
@@ -43,6 +43,12 @@ class ReleaseCase(unittest.TestCase):
         # close it before the folder goes, or Windows refuses to delete the open file.
         agent_activity.close()
         self.addCleanup(agent_activity.close)
+        # These tests give the landing answers themselves. Reading symptoms can start landing's
+        # background refresh (ADR 0302), which outlived a test and held workspace-policy.sqlite3
+        # open while Windows deleted this folder (WinError 32 on CI, 2026-12-03).
+        later = patch.object(landing, '_refresh_later')
+        later.start()
+        self.addCleanup(later.stop)
         for forget in (prs.reset, symptoms.reset, github._said_held.clear):
             forget()
             self.addCleanup(forget)

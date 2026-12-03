@@ -4,7 +4,6 @@ import io
 import json
 import os
 import subprocess
-import sys
 import time
 import unittest
 from contextlib import redirect_stderr
@@ -14,15 +13,11 @@ from unittest.mock import patch
 from imprint import landing, tasks
 from imprint.dispatch import dispatched, guards, loop, mending, status, store, symptoms
 
+from gone_process import gone_pid as _gone_pid
 from test_dispatch_loop import LoopCase, _until
 from test_dispatch_run import _git
 from test_dispatch_symptoms import BoardCase
 
-
-def _gone_pid() -> int:
-    done = subprocess.Popen([sys.executable, '-c', 'pass'])
-    done.wait()
-    return done.pid
 
 ELSEWHERE = 'device-b-123456'
 
