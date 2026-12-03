@@ -712,7 +712,10 @@ class BlockerTests(DeployCase):
         dependent = self.task
         self.passed()  # reviewed first, so it would go first
         self.task = tasks.create('Prerequisite', project='shop', status='ready', acceptance=['ok'])['id']
-        prerequisite = self.passed()
+        # A file of its own: two identical commits made within one second share a SHA, and the
+        # prerequisite's work then looked stacked on the dependent's commit.
+        with patch.dict(os.environ, {'FAKE_WRITE': json.dumps({'prerequisite.txt': 'prerequisite\n'})}):
+            prerequisite = self.passed()
         blocker, self.task = self.task, dependent
         tasks.link(dependent, add_blockers=[blocker], actor=tasks.USER)
         self.assertEqual(self.ids(), [blocker])
