@@ -1283,6 +1283,9 @@ class Session:
         self.limit = 60 * float(minutes if minutes is not None else guards.limit('dispatch.session_minutes'))
         self.renewed, self.reason, self.stopped, self.lost = time.monotonic(), None, False, None
         self.checked = time.monotonic()
+        # The session ended its claim by moving the Task on (claimcheck.FINISHED), and
+        # whether its branch was pushed for that already (ADR 0339).
+        self.finished, self.published = False, False
 
     def running(self) -> bool:
         return self.proc.poll() is None if self.proc else alive(self.run)
@@ -1309,6 +1312,7 @@ class Session:
                     tasks.renew(self.run['session'], pid=self.pid)
                 self.renewed = time.monotonic()
             if self.running():
+                self._publish_review()
                 return None
         code = self.proc.wait() if self.proc else None  # An adopted session's exit code is not known.
         end_leftovers(self.run)
@@ -1344,12 +1348,26 @@ class Session:
             return 'released its claim without finishing and was stopped', False
         if verdict == claimcheck.ENDED:
             return f'was stopped: {who}', True
+        self.finished = verdict == claimcheck.FINISHED
         if verdict == claimcheck.HELD and self.run['role'] == landing_session.ROLE and (
                 state['status'] != 'done' or 'user' in state['assignees']):
             return 'was stopped because the Task is no longer available to Land', True
         if verdict == claimcheck.HELD and state.get('kind') == 'feature':
             return f'was stopped: {BECAME_FEATURE}', True  # a stop, not a failure: its claim is released
         return None
+
+    def _publish_review(self) -> None:
+        """Push a work run's Task branch as soon as the claim check sees the
+        session's own move to Review, while the session may still be writing
+        its last words (ADR 0339): the move reaches the paired devices at
+        once, and their reviews see only what the remote holds. Once a run.
+        A failure is only logged: ``finish`` pushes again and tells the
+        person if that fails too."""
+        if self.published or not self.finished or self.run.get('role') != 'work':
+            return
+        self.published = True
+        if moved_to_review_in_run(self.run):
+            _push(self.run, quiet=True)
 
 
 def watch(run: dict, proc: subprocess.Popen, *, minutes: float | None = None) -> dict:
@@ -1526,10 +1544,11 @@ def _lost(run: dict, winner: str, started: bool) -> str:
     return detail
 
 
-def _push(run: dict) -> tuple[bool | None, str]:
+def _push(run: dict, *, quiet: bool = False) -> tuple[bool | None, str]:
     """Push a run's Task branch to the remote its base tracks, never with
     force, as Imprint and not as the session (ADR 0238). Return whether
-    it succeeded (None when there is no remote), and a summary."""
+    it succeeded (None when there is no remote), and a summary. A failure
+    is said on the Task, or with ``quiet`` only logged (ADR 0339)."""
     if not run.get('branch'):
         return None, ''
     folder = folders.resolve(run['project'], run['workspace'])
@@ -1541,9 +1560,13 @@ def _push(run: dict) -> tuple[bool | None, str]:
     try:
         git.push_branch(folder['path'], remote, run['branch'])
     except git.GitError as error:
-        tasks.comment(run['task'], f"Imprint could not push {run['branch']} to {remote}: {error}. Other devices "
-                      'cannot review or take over this work until the branch is pushed.', to=['user'], actor=SYSTEM,
-                      workspace=run['workspace'])
+        if quiet:
+            print(f"[imprint] dispatcher could not push {run['branch']} to {remote}: {error}", file=sys.stderr,
+                  flush=True)
+        else:
+            tasks.comment(run['task'], f"Imprint could not push {run['branch']} to {remote}: {error}. Other devices "
+                          'cannot review or take over this work until the branch is pushed.', to=['user'],
+                          actor=SYSTEM, workspace=run['workspace'])
         return False, f"could not push {run['branch']} to {remote}"
     return True, f"pushed {run['branch']} to {remote}"
 

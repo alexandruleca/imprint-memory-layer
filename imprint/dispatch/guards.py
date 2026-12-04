@@ -274,6 +274,19 @@ def refined_since_change(task: str, workspace: str) -> bool:
 
 
 MISSING_WORK = "is not in this device's copy of the repository"
+# How long after a Task's move to Review a review here waits for the branch
+# before it says the work is missing: the move reaches this device before the
+# push of the device that did the work (ADR 0340).
+PUSH_WAIT = 600.0
+
+
+def push_may_follow(state: dict, now: float | None = None) -> bool:
+    """Whether a Task in Review entered it less than ``PUSH_WAIT`` ago, so
+    its branch may still be on its way to the remote (ADR 0340)."""
+    entered = state.get('status_at')
+    if state.get('status') != 'review' or entered is None:
+        return False
+    return (time.time() if now is None else now) - entered < PUSH_WAIT
 
 
 # How often one Task's branch is fetched at most: about once a pass (ADR 0238).
@@ -894,18 +907,24 @@ def refresh_branch(path: str, remote: str, branch: str) -> None:
         print(f'[imprint] dispatcher could not fetch {branch} from {remote}: {error}', file=sys.stderr, flush=True)
 
 
-def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take this Stale Task over') -> tuple[bool, dict]:
+def takeover(state: dict, folder: dict, workspace: str, *, doing: str = 'take this Stale Task over',
+             wait_for_push: bool = False) -> tuple[bool, dict]:
     """Whether this device can take ``state`` over (ADR 0223): it has no
     commit yet, or its Handoff's last commit is here, fetched first from
     the remote when it is not (ADR 0238). When it cannot, the Task gets one
     comment saying so, and is left to the device that has the work.
-    Returns (whether to take it, its Handoff)."""
+    ``wait_for_push`` (a review): while the Task entered Review only
+    minutes ago and this device can fetch, the comment waits, since the
+    push may still follow (ADR 0340). Returns (whether to take it, its
+    Handoff)."""
     from . import git
     handoff = tasks.handoff(state['id'], workspace=workspace)
     commit = handoff.get('commit')
     why = fetch_work(state['id'], folder, workspace, handoff) if commit else None
     if not commit or git.has_commit(folder['path'], commit):
         return True, handoff
+    if wait_for_push and why != NO_UPSTREAM and push_may_follow(state):
+        return False, handoff  # a later pass fetches again
     marker = f'{commit[:12]} {MISSING_WORK}'
     said = any(e['kind'] == 'comment' and e['actor'] == 'system' and marker in e['data'].get('text', '')
                for e in tasks.history(state['id'], workspace=workspace))

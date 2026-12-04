@@ -629,15 +629,16 @@ class Dispatcher:
     def _preflight(self, state: dict, workspace: str) -> tuple[str | None, dict | None]:
         """Why ``state`` cannot start on this device before any session is tried, or None,
         with its project's folder: the folder (resolved once a pass for a project), then the
-        work a review or a Stale takeover needs (ADRs 0223, 0238). Starts nothing: a held
-        pass makes these checks again (ADR 0299)."""
+        work a review or a Stale takeover needs (ADRs 0223, 0238; a review's work may still
+        be on its way, ADR 0340). Starts nothing: a held pass makes these checks again (ADR 0299)."""
         if not state.get('landing') and state['project'] in self.skipped:
             return self.skipped[state['project']], None
         folder = folders.resolve(state['project'], workspace)
         if not folder['ok']:
             self.skipped[state['project']] = folder['reason']
             return folder['reason'], folder
-        checks = ([{'doing': 'review this Task'}] if state['role'] == 'review' and not state.get('handback') else []) \
+        checks = ([{'doing': 'review this Task', 'wait_for_push': True}]
+                  if state['role'] == 'review' and not state.get('handback') else []) \
             + ([{}] if state.get('stale') else [])
         for extra in checks:
             ok, handoff = guards.takeover(state, folder, workspace, **extra)

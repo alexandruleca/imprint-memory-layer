@@ -153,6 +153,81 @@ class ReviewThenMovedTests(RemoteCase):
         self.assertEqual(guards.failures_in_a_row(), 1)
 
 
+def _remote_tip(bare: Path, branch: str) -> str | None:
+    out = subprocess.run(['git', '--git-dir', str(bare), 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}'],
+                         capture_output=True, text=True)
+    return out.stdout.strip() or None
+
+
+class EarlyPushTests(RemoteCase):
+    """A work run's branch is pushed as soon as its session's move to Review
+    is seen, not when the session exits (ADR 0339)."""
+
+    def _until_reviewed(self, session, marker: Path, deadline: float) -> None:
+        while time.monotonic() < deadline and not marker.exists():
+            self.assertIsNone(session.step())
+            time.sleep(0.05)
+        self.assertTrue(marker.exists(), 'the session never moved the Task to Review')
+
+    def _end(self, session, proc, deadline: float) -> dict:
+        end(proc.pid)
+        ended = None
+        while ended is None and time.monotonic() < deadline + 30:
+            ended = session.step()
+            time.sleep(0.1)
+        self.assertIsNotNone(ended, 'the run never ended')
+        return ended
+
+    def test_the_branch_is_on_the_remote_while_the_session_still_runs(self):
+        marker = Path(str(self.record) + '.reviewed')
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit-then-hang'}), patch.object(dispatched, 'LOST_CHECK', 0.1):
+            run, proc = dispatched.start(self.task)
+            session = dispatched.Session(run, proc)
+            deadline = time.monotonic() + 60
+            self._until_reviewed(session, marker, deadline)
+            commit = tasks.handoff(self.task)['commit']
+            while time.monotonic() < deadline and _remote_tip(self.bare, run['branch']) != commit:
+                self.assertIsNone(session.step())
+                time.sleep(0.05)
+            self.assertEqual(_remote_tip(self.bare, run['branch']), commit)
+            self.assertTrue(session.running(), 'the push waited for the session to exit')
+            ended = self._end(session, proc, deadline)
+        self.assertEqual(ended['outcome'], 'review', ended)
+        self.assertIn('pushed', ended['detail'])
+        self.assertFalse([c for c in tasks.user_inbox(mark=False) if 'push' in c['text']])
+
+    def test_a_failed_early_push_says_nothing_and_finish_still_tells_the_person(self):
+        marker = Path(str(self.record) + '.reviewed')
+        refused = git.GitError('the remote refused it')
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit-then-hang'}), patch.object(dispatched, 'LOST_CHECK', 0.1), \
+                patch.object(dispatched.git, 'push_branch', side_effect=refused) as push:
+            run, proc = dispatched.start(self.task)
+            session = dispatched.Session(run, proc)
+            deadline = time.monotonic() + 60
+            self._until_reviewed(session, marker, deadline)
+            while time.monotonic() < deadline and not push.called:
+                self.assertIsNone(session.step())
+                time.sleep(0.05)
+            self.assertEqual(push.call_count, 1, 'the early push was never tried')
+            for _ in range(5):  # tried once a run, not on every step
+                self.assertIsNone(session.step())
+                time.sleep(0.15)
+            self.assertEqual(push.call_count, 1)
+            self.assertFalse([c for c in tasks.user_inbox(mark=False) if 'could not push' in c['text']])
+            ended = self._end(session, proc, deadline)
+        self.assertEqual(ended['outcome'], 'review', ended)
+        self.assertEqual(push.call_count, 2)
+        said = [c['text'] for c in tasks.user_inbox(mark=False) if 'could not push' in c['text']]
+        self.assertEqual(len(said), 1, said)
+
+    def test_a_review_run_is_not_pushed_early(self):
+        session = dispatched.Session({**dispatched.store.get(self.worked_here()['id']), 'role': 'review'}, None)
+        session.finished = True
+        with patch.object(dispatched, '_push') as push:
+            session._publish_review()
+        push.assert_not_called()
+
+
 class FetchTests(RemoteCase):
     def elsewhere(self):
         """The project's folder is now the other device's copy, which lacks the work."""
@@ -866,3 +941,62 @@ class BlockerBaseTests(RemoteCase):
         self.assertEqual(self.blocker_rows(), [])
         tasks.move(self.task, 'ready', actor=tasks.USER)
         self.assertTrue(self.takeable())
+
+
+class PushWaitTests(RemoteCase):
+    """A review here waits for a Task that entered Review minutes ago: the
+    move arrives before the push of the device that did the work (ADR 0340)."""
+
+    def setUp(self):
+        super().setUp()
+        _git(self.repo, 'branch', '--unset-upstream', 'dev')  # the worker's push has not happened yet
+        self.run_here = self.worked_here()
+        self.handoff = FetchTests.elsewhere(self)
+        self.folder = folders.resolve('shop', 'default')
+
+    def said(self) -> list[str]:
+        return [e['data']['text'] for e in tasks.history(self.task)
+                if e['kind'] == 'comment' and guards.MISSING_WORK in e['data'].get('text', '')]
+
+    def review_check(self, state: dict | None = None) -> bool:
+        state = state or tasks.get(self.task)
+        return guards.takeover(state, self.folder, 'default', doing='review this Task', wait_for_push=True)[0]
+
+    def test_a_recent_move_is_passed_over_quietly_and_reviewed_once_the_push_arrives(self):
+        self.assertFalse(self.review_check())
+        self.assertEqual(self.said(), [])
+        _git(self.repo, 'push', '-q', 'origin', self.handoff['branch'])  # the worker's Dispatcher pushes
+        guards._fetched.clear()  # the next pass fetches again
+        self.assertTrue(self.review_check())
+        self.assertTrue(git.has_commit(str(self.other), self.handoff['commit']))
+        self.assertEqual(self.said(), [])
+
+    def test_once_the_wait_is_over_the_missing_work_is_said_once(self):
+        late = {**tasks.get(self.task), 'status_at': time.time() - guards.PUSH_WAIT - 1}
+        self.assertFalse(self.review_check(late))
+        guards._fetched.clear()
+        self.assertFalse(self.review_check(late))
+        [said] = self.said()
+        self.assertIn('did not review this Task', said)
+
+    def test_without_an_upstream_here_it_is_said_at_once(self):
+        _git(self.other, 'branch', '--unset-upstream', 'dev')  # no push could ever reach this device
+        self.assertFalse(self.review_check())
+        [said] = self.said()
+        self.assertIn('no upstream', said)
+
+    def test_the_dispatchers_review_check_waits_and_a_stale_takeover_does_not(self):
+        reason, _ = self.dispatcher._preflight({**tasks.get(self.task), 'role': 'review', 'client': 'codex'}, 'default')
+        self.assertIn(guards.MISSING_WORK, reason)
+        self.assertEqual(self.said(), [])
+        self.assertFalse(guards.takeover(tasks.get(self.task), self.folder, 'default')[0])
+        self.assertEqual(len(self.said()), 1)
+
+
+class PushMayFollowTests(RemoteCase):
+    def test_only_a_task_that_entered_review_recently(self):
+        now = time.time()
+        self.assertTrue(guards.push_may_follow({'status': 'review', 'status_at': now - 60}, now))
+        self.assertFalse(guards.push_may_follow({'status': 'review', 'status_at': now - guards.PUSH_WAIT}, now))
+        self.assertFalse(guards.push_may_follow({'status': 'in_progress', 'status_at': now}, now))
+        self.assertFalse(guards.push_may_follow({'status': 'review'}, now))
