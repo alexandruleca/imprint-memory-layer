@@ -1317,9 +1317,13 @@ class Session:
             if self.running():
                 self._publish_review()
                 return None
+        if self._early_push is not None and self._early_push.is_alive():
+            # finish's push must not race the early one, and waiting for it here would hold
+            # the watcher's lock on a stalled remote: a later step records the run (ADR 0339).
+            return None
+        self._early_push = None
         code = self.proc.wait() if self.proc else None  # An adopted session's exit code is not known.
         end_leftovers(self.run)
-        self._await_early_push()  # finish's push must not race the early one (ADR 0339)
         return finish(self.run['id'], code, reason=self.reason, stopped=self.stopped, lost=self.lost)
 
     def _claim_ended(self) -> tuple[str, bool] | None:
@@ -1366,8 +1370,8 @@ class Session:
         writing its last words (ADR 0339): the move reaches the paired devices
         at once, and their reviews see only what the remote holds. Once a run.
         The network push runs on a thread of its own so a stalled remote never
-        holds the Dispatcher's watcher lock; ``step`` joins it before
-        ``finish``, whose push still comments on failure."""
+        holds the Dispatcher's watcher lock; ``step`` records the run only once
+        it has ended, and ``finish``'s push still comments on failure."""
         if self.published or not self.finished or self.run.get('role') != 'work':
             return
         self.published = True
@@ -1380,7 +1384,8 @@ class Session:
         self._early_push.start()
 
     def _await_early_push(self) -> None:
-        """Wait for the early push so ``finish``'s push does not race it."""
+        """Block until the early push has ended. ``step`` never does: it
+        returns None while the push runs."""
         if self._early_push is not None:
             self._early_push.join()
             self._early_push = None

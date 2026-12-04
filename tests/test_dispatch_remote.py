@@ -285,6 +285,46 @@ class EarlyPushTests(RemoteCase):
         self.assertEqual(session._early_push, None)
 
 
+    def test_a_session_that_exits_during_a_slow_early_push_is_recorded_after_it_without_holding_the_watcher(self):
+        """The run is recorded only after the early push ends, so finish's push
+        never races it, and no step waits for it under the lock (ADR 0339)."""
+        release, started, order = threading.Event(), threading.Event(), []
+        self.addCleanup(release.set)
+
+        def stall(run, *, quiet=False):
+            started.set()
+            release.wait(timeout=30)
+            order.append('early push')
+            return True, 'pushed'
+
+        run = self.worked_here()
+        session = dispatched.Session({**run, 'ended_at': None}, None, minutes=60)
+        session.finished = True
+        running = [True]
+        with patch.object(dispatched, '_push', side_effect=stall), \
+                patch.object(dispatched, 'moved_to_review_in_run', return_value=True), \
+                patch.object(session, 'running', side_effect=lambda: running[0]), \
+                patch.object(session, '_claim_ended', return_value=None), \
+                patch.object(dispatched, 'end_leftovers'), \
+                patch.object(dispatched, 'finish',
+                             side_effect=lambda *a, **k: order.append('finish') or {'outcome': 'review'}) as finish:
+            self.assertIsNone(session.step())  # starts the early push
+            self.assertTrue(started.wait(1), 'the early push never started')
+            running[0] = False  # the session exits while its push stalls
+            with self.dispatcher._lock:
+                before = time.monotonic()
+                self.assertIsNone(session.step())
+                self.assertLess(time.monotonic() - before, 1.0, 'step waited for the early push under the lock')
+            finish.assert_not_called()
+            release.set()
+            deadline = time.monotonic() + 10
+            ended = None
+            while ended is None and time.monotonic() < deadline:
+                ended = session.step()
+                time.sleep(0.02)
+        self.assertEqual(ended, {'outcome': 'review'})
+        self.assertEqual(order, ['early push', 'finish'])
+
 class FetchTests(RemoteCase):
     def elsewhere(self):
         """The project's folder is now the other device's copy, which lacks the work."""
