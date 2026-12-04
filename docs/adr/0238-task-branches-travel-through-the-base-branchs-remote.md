@@ -10,6 +10,8 @@ description: When a Dispatched work run ends in Review, Imprint, not the session
   - [ADR 0254](0254-a-tasks-branch-takes-in-its-base-before-each-run-and-a-blocker-counts-once-its-work-is-in-the-base.md) — Imprint also publishes automatic integrations before launching the session
   - [ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md) — its "When a Dispatched work run ends with its Task in Review": push when the run's outcome is review, including after the Task has left Review
   - [ADR 0329](0329-a-dispatched-runs-commits-reach-the-remote-however-the-run-ends.md) — a run that ends without reaching Review also has its Task branch pushed when the remote lacks its last commit
+  - [ADR 0339](0339-imprint-pushes-a-work-runs-branch-as-soon-as-its-session-moves-the-task-to-review.md) — its "Imprint pushes the Task's branch" also happens while the run is still going, as soon as the session's move to Review is seen
+  - [ADR 0340](0340-a-review-waits-for-a-tasks-branch-for-ten-minutes-after-it-entered-review.md) — the missing-work comment of a review check waits ten minutes after the Task entered Review
 - Related: [ADR 0237](0237-a-devices-dispatcher-does-only-the-roles-the-person-switches-on.md) (roles), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (deploy)
 
 ## Context

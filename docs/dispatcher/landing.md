@@ -3,6 +3,8 @@ title: Dispatcher pushing and Land
 ---
 
 When a session moves its Task to Review, Imprint itself (never the session) pushes the Task's branch to the remote the base branch tracks, without force, so another device can review or take it over; before reviewing or taking over, a device fetches that branch ([ADR 0238](../adr/0238-task-branches-travel-through-the-base-branchs-remote.md)).
+The push follows the move within seconds, while the session may still be writing, and again when the session ends ([ADR 0339](../adr/0339-imprint-pushes-a-work-runs-branch-as-soon-as-its-session-moves-the-task-to-review.md)).
+A device whose review finds the Task's last commit missing even after fetching waits up to ten minutes from the move to Review, fetching again on each pass, before it comments that the work is not there; a Stale takeover, or a base that tracks no remote, comments at once ([ADR 0340](../adr/0340-a-review-waits-for-a-tasks-branch-for-ten-minutes-after-it-entered-review.md)).
 A Work or Review run that ends any other way (a Question, a release, a stop, its time limit or a failure) has its branch pushed the same way when the remote lacks its last commit ([ADR 0329](../adr/0329-a-dispatched-runs-commits-reach-the-remote-however-the-run-ends.md)).
 A project whose branch tracks no remote pushes nothing, and its work stays on the device that did it.
 
