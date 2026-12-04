@@ -261,8 +261,11 @@ FAKE_CLAUDE = textwrap.dedent('''\
         tasks.move(task, 'review', actor=me)
         if mode == 'commit-then-hang':
             # Stays up so the person can move the Task on before the run is recorded (ADR 0296).
+            # A sibling ``.stop`` file ends it without a signal (sandboxes that refuse kill).
             open(os.environ['FAKE_RECORD'] + '.reviewed', 'w').write('1')
-            time.sleep(600)
+            stop, until = os.environ['FAKE_RECORD'] + '.stop', time.time() + 600
+            while time.time() < until and not os.path.exists(stop):
+                time.sleep(0.05)
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': 'Moved it to Review'}}))
         sys.exit(0)
     print(json.dumps({{'type': 'result', 'subtype': 'error', 'result': 'The test suite would not start'}}))
