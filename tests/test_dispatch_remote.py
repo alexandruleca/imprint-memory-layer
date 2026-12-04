@@ -118,7 +118,11 @@ class ReviewThenMovedTests(RemoteCase):
             self.assertTrue(marker.exists(), 'the session never moved the Task to Review')
             self.assertEqual(tasks.get(self.task)['status'], 'review')
             tasks.move(self.task, then_status, actor=tasks.USER)
-            end(proc.pid)
+            Path(str(self.record) + '.stop').write_text('1')
+            try:
+                end(proc.pid)
+            except PermissionError:
+                pass
             ended = None
             while ended is None and time.monotonic() < deadline + 30:
                 ended = session.step()
@@ -170,7 +174,11 @@ class EarlyPushTests(RemoteCase):
         self.assertTrue(marker.exists(), 'the session never moved the Task to Review')
 
     def _end(self, session, proc, deadline: float) -> dict:
-        end(proc.pid)
+        Path(str(self.record) + '.stop').write_text('1')  # commit-then-hang exits without a signal
+        try:
+            end(proc.pid)
+        except PermissionError:
+            pass  # sandbox may refuse kill; the stop file is enough
         ended = None
         while ended is None and time.monotonic() < deadline + 30:
             ended = session.step()
@@ -198,16 +206,21 @@ class EarlyPushTests(RemoteCase):
 
     def test_a_failed_early_push_says_nothing_and_finish_still_tells_the_person(self):
         marker = Path(str(self.record) + '.reviewed')
-        refused = git.GitError('the remote refused it')
+
+        def refuse(*_args, **_kwargs):
+            raise git.GitError('the remote refused it')
+
         with patch.dict(os.environ, {'FAKE_MODE': 'commit-then-hang'}), patch.object(dispatched, 'LOST_CHECK', 0.1), \
-                patch.object(dispatched.git, 'push_branch', side_effect=refused) as push:
+                patch.object(dispatched.git, 'push_branch', side_effect=refuse) as push:
             run, proc = dispatched.start(self.task)
             session = dispatched.Session(run, proc)
+            self.addCleanup(lambda: Path(str(self.record) + '.stop').write_text('1'))
             deadline = time.monotonic() + 60
             self._until_reviewed(session, marker, deadline)
             while time.monotonic() < deadline and not push.called:
                 self.assertIsNone(session.step())
                 time.sleep(0.05)
+            session._await_early_push()
             self.assertEqual(push.call_count, 1, 'the early push was never tried')
             for _ in range(5):  # tried once a run, not on every step
                 self.assertIsNone(session.step())
@@ -226,6 +239,50 @@ class EarlyPushTests(RemoteCase):
         with patch.object(dispatched, '_push') as push:
             session._publish_review()
         push.assert_not_called()
+
+    def test_a_slow_early_push_leaves_the_watcher_and_shutdown_free(self):
+        """A stalled remote must not hold Dispatcher.watch's lock: another
+        session's step and shutdown's acquire stay responsive (ADR 0339)."""
+        release = threading.Event()
+        started = threading.Event()
+        self.addCleanup(release.set)
+
+        def stall(run, *, quiet=False):
+            started.set()
+            release.wait(timeout=30)
+            return True, 'pushed'
+
+        run = self.worked_here()
+        session = dispatched.Session({**run, 'ended_at': None}, None, minutes=60)
+        session.finished = True
+        other = dispatched.Session({**run, 'id': f"{run['id']}-other", 'ended_at': None}, None, minutes=60)
+        with patch.object(dispatched, '_push', side_effect=stall), \
+                patch.object(dispatched, 'moved_to_review_in_run', return_value=True), \
+                patch.object(session, 'running', return_value=True), \
+                patch.object(session, '_claim_ended', return_value=None), \
+                patch.object(other, 'running', return_value=True), \
+                patch.object(other, '_claim_ended', return_value=None), \
+                patch.object(other, '_publish_review'):
+            with self.dispatcher._lock:  # as Dispatcher.watch holds it around step
+                before = time.monotonic()
+                self.assertIsNone(session.step())
+                self.assertLess(time.monotonic() - before, 1.0,
+                                'step held the lock through a stalled early push')
+            self.assertTrue(started.wait(1), 'the early push never started')
+            with self.dispatcher._lock:
+                before = time.monotonic()
+                self.assertIsNone(other.step())
+                self.assertLess(time.monotonic() - before, 1.0,
+                                'another session waited on the stalled early push')
+            before = time.monotonic()
+            self.assertTrue(self.dispatcher._lock.acquire(timeout=1.0),
+                            'shutdown could not take the watch lock during the early push')
+            self.dispatcher._lock.release()
+            self.assertLess(time.monotonic() - before, 1.0)
+            release.set()
+            session._await_early_push()
+        self.assertTrue(session.published)
+        self.assertEqual(session._early_push, None)
 
 
 class FetchTests(RemoteCase):

@@ -27,9 +27,13 @@ Every ten seconds, `Session._claim_ended` asks `claimcheck.standing`, which answ
 
 ## Decision
 
-When the claim check of a running work run answers `FINISHED`, and the run's session moved the Task to Review during the run (`moved_to_review_in_run`, [ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md)), the Dispatcher pushes the run's Task branch at once.
+When the claim check of a running work run answers `FINISHED`, and the run's session moved the Task to Review during the run (`moved_to_review_in_run`, [ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md)), the Dispatcher starts pushing the run's Task branch at once.
 It does not wait for the session's process to exit.
 The push is ADR 0238's: done by Imprint, never forced, to the remote the run's base tracks.
+
+The network push runs on a thread of its own, not on the Dispatcher's watcher under its lock.
+A stalled remote (up to the Git network timeout) must not stop other running sessions from getting claim and time-limit checks, and must not hold `Dispatcher.stop` behind that timeout.
+The watcher joins that thread before `finish` so the push at the run's end does not race it.
 
 The early push happens once per run.
 A failure is only logged.
@@ -50,10 +54,15 @@ Review runs, read-only runs and landing sessions are not pushed early; ADR 0329 
 - **Relying on the reviewer's wait alone ([ADR 0340](0340-a-review-waits-for-a-tasks-branch-for-ten-minutes-after-it-entered-review.md)).**
   Without the early push, a review would start only after the session exits, minutes later.
   A session that stays up after its move would keep the work off the remote until its time limit.
+- **Pushing synchronously inside `Session.step` under the Dispatcher's lock.**
+  The first implementation did this.
+  A remote that stalls for the Git network timeout (120 seconds) then stopped every other watched session's claim and time-limit checks, and made `Dispatcher.stop` wait on that lock for the same time.
+  The early push belongs off the watcher; only joining it before `finish` stays on the session's end path.
 
 ## Consequences
 
 - The branch normally reaches the remote within about ten seconds of the move, plus the push's own time, while the session is still writing.
+- While that push is in flight, the Dispatcher keeps stepping every other running session, and shutdown can take its lock.
 - A work run that reaches Review makes one more `git push`.
   When nothing has changed since the early push, the push at the run's end finds the remote up to date.
 - If a session rewrites a commit it has already pushed (an amend after its move), the push at the run's end is refused, because it never forces.
@@ -70,7 +79,8 @@ Review runs, read-only runs and landing sessions are not pushed early; ADR 0329 
 On Linux, `tests/test_dispatch_remote.py` (`EarlyPushTests`):
 - a session that moves its Task to Review and stays up has its branch on the remote, at its Handoff commit, while it still runs;
 - a refused early push leaves no comment and is tried once, and the push at the run's end is tried again and comments once;
-- a review run is not pushed early.
+- a review run is not pushed early;
+- a stalled early push leaves another session's `step` free within a second, and leaves the Dispatcher's watch lock free for shutdown.
 
-With the call to the early push removed, the first two fail; with the early push made loud, the second fails.
+With the call to the early push removed, the first two fail; with the early push made loud, the second fails; with the early push made synchronous again under `step`, the stalled-push tests fail.
 Not yet run: Windows and macOS, and two physical devices with a hosted remote.

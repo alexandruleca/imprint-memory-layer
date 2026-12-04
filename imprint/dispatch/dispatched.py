@@ -23,6 +23,7 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -1284,8 +1285,10 @@ class Session:
         self.renewed, self.reason, self.stopped, self.lost = time.monotonic(), None, False, None
         self.checked = time.monotonic()
         # The session ended its claim by moving the Task on (claimcheck.FINISHED), and
-        # whether its branch was pushed for that already (ADR 0339).
+        # whether its branch was pushed for that already (ADR 0339). The push itself
+        # runs on a thread of its own so a stalled remote never holds the watcher.
         self.finished, self.published = False, False
+        self._early_push: threading.Thread | None = None
 
     def running(self) -> bool:
         return self.proc.poll() is None if self.proc else alive(self.run)
@@ -1316,6 +1319,7 @@ class Session:
                 return None
         code = self.proc.wait() if self.proc else None  # An adopted session's exit code is not known.
         end_leftovers(self.run)
+        self._await_early_push()  # finish's push must not race the early one (ADR 0339)
         return finish(self.run['id'], code, reason=self.reason, stopped=self.stopped, lost=self.lost)
 
     def _claim_ended(self) -> tuple[str, bool] | None:
@@ -1357,17 +1361,29 @@ class Session:
         return None
 
     def _publish_review(self) -> None:
-        """Push a work run's Task branch as soon as the claim check sees the
-        session's own move to Review, while the session may still be writing
-        its last words (ADR 0339): the move reaches the paired devices at
-        once, and their reviews see only what the remote holds. Once a run.
-        A failure is only logged: ``finish`` pushes again and tells the
-        person if that fails too."""
+        """Start pushing a work run's Task branch as soon as the claim check
+        sees the session's own move to Review, while the session may still be
+        writing its last words (ADR 0339): the move reaches the paired devices
+        at once, and their reviews see only what the remote holds. Once a run.
+        The network push runs on a thread of its own so a stalled remote never
+        holds the Dispatcher's watcher lock; ``step`` joins it before
+        ``finish``, whose push still comments on failure."""
         if self.published or not self.finished or self.run.get('role') != 'work':
             return
         self.published = True
-        if moved_to_review_in_run(self.run):
-            _push(self.run, quiet=True)
+        if not moved_to_review_in_run(self.run):
+            return
+        run = self.run
+        self._early_push = threading.Thread(
+            target=_push, args=(run,), kwargs={'quiet': True},
+            name=f"imprint-early-push-{run['id']}", daemon=True)
+        self._early_push.start()
+
+    def _await_early_push(self) -> None:
+        """Wait for the early push so ``finish``'s push does not race it."""
+        if self._early_push is not None:
+            self._early_push.join()
+            self._early_push = None
 
 
 def watch(run: dict, proc: subprocess.Popen, *, minutes: float | None = None) -> dict:
