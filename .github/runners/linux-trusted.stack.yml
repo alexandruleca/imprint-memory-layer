@@ -4,6 +4,9 @@
 # root on the host, so only pushes, releases and manual runs reach them: pull
 # requests run in the throwaway containers of jit-runners.sh (ADR 0112).
 #
+# One replica: bedrock runs one runner per lane, so CI cannot overload the
+# host again (ADR 0341). Ask the owner before raising it.
+#
 # Host networking makes 127.0.0.1 the host's, as on a hosted runner: jobs that
 # publish a container port and curl it (ci.yml `container`) need that.
 #
@@ -26,7 +29,7 @@ services:
     networks:
       - host
     deploy:
-      replicas: 5
+      replicas: 1
       restart_policy:
         condition: any
         delay: 5s

@@ -12,7 +12,8 @@
 # start wipe the disk and install Windows again. The installation media is
 # deleted too, as dockur would.
 #
-# Usage: register-windows.sh [win1 win2 ...]
+# Usage: register-windows.sh [win1 win2 ...]   (default: win1, the one VM that
+#        runs; ADR 0341)
 # Needs: gh logged in with admin rights on the repository, and
 #        IMPRINT_WINDOWS_PASSWORD (or .env beside compose.yml).
 set -euo pipefail
@@ -22,7 +23,7 @@ REPO="${IMPRINT_RUNNER_REPO:-alexandruleca/imprint-memory-layer}"
 [ -f "$HERE/.env" ] && . "$HERE/.env"
 : "${IMPRINT_WINDOWS_PASSWORD:?set it in $HERE/.env}"
 
-[ $# -gt 0 ] || set -- win1 win2
+[ $# -gt 0 ] || set -- win1
 for name in "$@"; do
     shared="$HERE/shared/$name"
     mkdir -p "$shared"
