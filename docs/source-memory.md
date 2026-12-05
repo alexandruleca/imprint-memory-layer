@@ -61,6 +61,11 @@ Snapshots have a 64 MiB readable-text limit and at most 100,000 manifest entries
 
 Restore reads snapshots and writes outside the data folder, so it runs beside a refresh without the queue lock. See [ADR 0197](adr/0197-restore-writes-indexed-files-back-from-their-snapshots.md).
 
+Stored notes (no `source_format` snapshot) are also kept in a per-workspace SQLite journal beside the Board.
+`imprint restore --notes` re-embeds what the collection lacks; `--apply` takes the ingest lock.
+When a collection folder is damaged so Qdrant cannot serve it, move it under `data/qdrant_set_aside`, then run `--notes` again.
+See [ADR 0391](adr/0391-stored-notes-are-journaled-outside-qdrant.md).
+
 ## Evidence and limits
 
 The [paired experiment](../benchmark/source-memory/README.md) on native macOS arm64 compares dev `1e8eb53` with this implementation, using disposable storage and the same Qwen embedding model. Twelve fixed synthetic queries require the returned chunk to contain the actual supporting evidence. Evidence Recall@1 and Recall@5 rose from **4/12 to 12/12**, because previously omitted content became indexable. All four controls already retrievable before remain first-ranked.
