@@ -128,7 +128,7 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
         isolated = isolation.prefix(windows=False if distro else None)
     except isolation.HooksFolderNotEmpty as error:
         raise GitError(str(error)) from None
-    env = {**isolation.env(windows=False if distro else None), **(env or {})}
+    env = {**isolation.own_env(windows=False if distro else None), **(env or {})}
     options: dict = {}
     if sys.platform == 'win32':
         # Output is captured; the windowless desktop service must not open a console (ADR 0026).
@@ -172,9 +172,11 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
     if args and args[0] == 'push':
         args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
-    args = isolation.submodules_by_commit(args)
+    args = isolation.out_of_submodules(args)
     if isolation.needs_drivers_off(args):
-        env = {**(env or {}), **_drivers_off(path, args, timeout)}
+        settings, listing = _drivers_off(path, args, timeout)
+        env = {**(env or {}), **settings}
+        args = isolation.pack_programs(args, listing)
         if deadline is not None:
             timeout = min(timeout, deadline - time.monotonic())
             if timeout <= 0:
@@ -192,12 +194,12 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             proc.stderr.decode('utf-8', 'replace').strip())
 
 
-def _drivers_off(path: str, args: tuple, timeout: float) -> dict[str, str]:
+def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str], bytes]:
     """git's environment settings that keep the merge drivers, filters and
     diff programs the repository's own settings define from running when git
     runs ``args``, and keep a status it starts out of submodules (ADR 0387).
     GitError when they cannot be read, or cannot be passed to git exactly:
-    then no command that could run one does."""
+    then no command that could run one does. Also returns the settings read."""
     end = time.monotonic() + timeout
 
     def run_query(*query: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
@@ -224,7 +226,7 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> dict[str, str]:
     try:
         submodules = isolation.submodules_by_commit_settings(args, listing, read)
         # Inside a WSL distribution command() numbers them from 0 again.
-        return isolation.drivers_env(listing, args, os.environ, submodules)
+        return isolation.drivers_env(listing, args, os.environ, submodules), listing
     except isolation.UnpassableSetting as error:
         raise GitError(f'{path}: {error}') from None
 

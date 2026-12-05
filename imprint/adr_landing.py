@@ -511,7 +511,7 @@ def _merge_entry_amendments(base: str, ours: str, theirs: str, allowed: set[str]
 
 def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
          env: dict | None = None) -> tuple[int, bytes]:
-    args = git_isolation.submodules_by_commit(args)
+    args = git_isolation.out_of_submodules(args)
     if git_isolation.needs_drivers_off(args):
         # No merge driver, filter or diff program the repository's own settings define (ADR 0387).
         _, listing = _git(path, *git_isolation.DRIVERS_QUERY, ok=(0, 1))
@@ -525,6 +525,7 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
             # numbers them from 0 again for git inside a WSL distribution.
             env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})},
                                                               submodules)}
+            args = git_isolation.pack_programs(args, listing)
         except git_isolation.UnpassableSetting as error:
             raise _error(f'{path}: {error}') from None
     try:
