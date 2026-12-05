@@ -5,7 +5,7 @@ description: Concurrency is taken under the run store's write lock; session time
 
 - Status: Accepted
 - Date: 2026-12-05
-- Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (Dispatcher limits), [ADR 0218](0218-tasks-sync-as-their-own-dataset.md) (id collisions rename), [ADR 0210](0210-a-task-claim-is-a-lease-the-holder-renews.md) (claim renewals), [tasks](../tasks.md)
+- Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (Dispatcher limits), [ADR 0218](0218-imprint-renames-a-task-whose-id-another-device-gave-out.md) (id collisions rename), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (claim renewals), [tasks](../tasks.md)
 
 ## Context
 
