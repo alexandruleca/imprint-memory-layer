@@ -514,8 +514,12 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
     if git_isolation.needs_drivers_off(args):
         # No merge driver, filter or diff program the repository's own settings define (ADR 0383).
         _, listing = _git(path, *git_isolation.DRIVERS_QUERY, ok=(0, 1))
-        env = {**(env or {}), **git_isolation.config_env(git_isolation.drivers_off(listing),
-                                                         {**os.environ, **(env or {})})}
+        try:
+            # Counted after this process's own; the Dispatcher's command
+            # numbers them from 0 again for git inside a WSL distribution.
+            env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})})}
+        except git_isolation.UnpassableSetting as error:
+            raise _error(f'{path}: {error}') from None
     try:
         argv, options = _command(path, *args, **({'env': env} if env else {}))
     except git_isolation.HooksFolderNotEmpty as error:

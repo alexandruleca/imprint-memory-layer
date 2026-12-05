@@ -143,7 +143,7 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
     if distro:
         # wsl.exe's own errors in UTF-8 rather than UTF-16; variables reach git inside through env.
         options['env'] = {**os.environ, 'WSL_UTF8': '1'}
-        added = [f'{key}={value}' for key, value in env.items()]
+        added = [f'{key}={value}' for key, value in isolation.renumbered(env).items()]
         return ['wsl.exe', '-d', distro, '--exec', 'env', *added, *git_args], options
     options['env'] = {**os.environ, **env}
     return git_args, options
@@ -173,7 +173,7 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
     if args and args[0] == 'push':
         args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
     if isolation.needs_drivers_off(args):
-        env = {**(env or {}), **_drivers_off(path, timeout)}
+        env = {**(env or {}), **_drivers_off(path, args, timeout)}
         if deadline is not None:
             timeout = min(timeout, deadline - time.monotonic())
             if timeout <= 0:
@@ -191,11 +191,11 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             proc.stderr.decode('utf-8', 'replace').strip())
 
 
-def _drivers_off(path: str, timeout: float) -> dict[str, str]:
+def _drivers_off(path: str, args: tuple, timeout: float) -> dict[str, str]:
     """git's environment settings that keep the merge drivers, filters and
-    diff programs the repository's own settings define from running (ADR
-    0383). GitError when they cannot be read, or cannot be passed into a
-    WSL distribution exactly: then no command that could run one does."""
+    diff programs the repository's own settings define from running when git
+    runs ``args`` (ADR 0383). GitError when they cannot be read, or cannot be
+    passed to git exactly: then no command that could run one does."""
     argv, options = command(path, *isolation.DRIVERS_QUERY)
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
@@ -206,18 +206,11 @@ def _drivers_off(path: str, timeout: float) -> dict[str, str]:
     if proc.returncode not in (0, 1):  # 1: nothing matched
         err = proc.stderr.decode('utf-8', 'replace').strip()
         raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
-    settings = isolation.drivers_off(proc.stdout)
-    distro, _ = location(path)
-    if distro:
-        # Variables reach git inside the distribution through wsl.exe's command line.
-        for key, _ in settings:
-            try:
-                key.encode('utf-8')
-            except UnicodeEncodeError:
-                raise GitError(f"{path}: a setting of the repository has a name Imprint cannot pass into "
-                               f"{distro}; remove it to let Imprint's git run there") from None
-        return isolation.config_env(settings)
-    return isolation.config_env(settings, os.environ)
+    try:
+        # Inside a WSL distribution command() numbers them from 0 again.
+        return isolation.drivers_env(proc.stdout, args, os.environ)
+    except isolation.UnpassableSetting as error:
+        raise GitError(f'{path}: {error}') from None
 
 
 def diagnostic(out: str, err: str, fallback: str) -> str:

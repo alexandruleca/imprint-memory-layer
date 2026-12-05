@@ -1,6 +1,6 @@
 ---
 title: ADR 0383 — Imprint's git runs no merge driver, filter or diff program a repository's own settings define
-description: Before a git command that can check out, merge or diff file content, Imprint reads the merge drivers, clean and smudge filters and diff programs the repository's own settings define and replaces each for that command, a merge driver by git's own merge, so a branch's .gitattributes cannot make Imprint's merges and checkouts run them; the person's global and system settings, and git-lfs's own filter, still apply.
+description: Before a git command that can check out, merge or diff file content, Imprint reads the merge drivers, clean and smudge filters and diff programs the repository's own settings define and replaces each for that command, a merge driver by git's own merge, and checks out new worktrees itself, so a branch's .gitattributes cannot make Imprint's merges and checkouts run them; the person's global and system settings, and git-lfs's own filter, still apply.
 ---
 
 - Status: Accepted
@@ -21,16 +21,21 @@ A `.gitattributes` file in the tree being worked on picks which name applies to 
 
 Before a git command that can check out, merge or diff file content, Imprint's git reads every setting with its scope (`git config -z --show-scope --list`) and picks the merge drivers, filters and diff programs the repository's own settings define (scopes `local` and `worktree`, names kept byte for byte).
 It then runs the command with each one replaced, so git runs none of them ([`git_isolation.py`](../../imprint/git_isolation.py), `drivers_off`):
-- a merge driver by git's own merge, `git merge-file --marker-size=%L %A %O %B`, so a file merges, or conflicts with markers, as it would with no driver;
+- a merge driver by git's own merge, `git merge-file --marker-size=%L %A %O %B || exit 1`, so a file merges, or conflicts with markers, as it would with no driver, and a binary file merge-file refuses is an ordinary conflict keeping ours; with `-Xours` or `-Xtheirs`, which git passes to no merge driver, `merge-file` takes `--ours` or `--theirs`;
 - a filter by none (an empty command, `required` false), so content passes through as stored;
 - a diff program by an empty one, so a diff that would run it fails rather than runs it.
 
-The replacements travel in git's own environment settings (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`), which carry any name exactly, an `=`, a space or bytes that are not text included; a command line `-c` cannot.
-Where a name cannot reach git exactly, through `wsl.exe` into a distribution, the command does not run.
+The replacements travel in git's own environment settings (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`), counted after any the environment already passes, which carry any name exactly, an `=`, a space or bytes that are not text included; a command line `-c` cannot.
+Inside a WSL distribution, which sees only what `wsl.exe` passes, they are numbered from 0.
+On Windows a process's environment and command line are UTF-16, so a name that is not valid UTF-8 cannot reach git exactly: there the command does not run (`drivers_env`).
+
+git's own checkout in a new worktree runs in a git of its own, which reads the settings as the new worktree sees them: an include conditional on its branch or git folder (`includeIf "onbranch:…"`, `"gitdir:…"`) applies there and not in the folder Imprint read them in.
+So Imprint makes a worktree without its checkout (`git worktree add --no-checkout`) and checks it out with its own git inside the new worktree (`reset --hard`, as `worktree add` itself does), whose settings it reads there first ([`dispatch/worktrees.py`](../../imprint/dispatch/worktrees.py), `add`).
+A worktree whose checkout fails is removed again.
 
 - **What stays.** The person's global and system settings stay, and so does a filter whose command is exactly what `git lfs install` writes (`git-lfs clean -- %f`, `git-lfs smudge -- %f`, `git-lfs filter-process`), wherever it is set.
 - **Which commands.** Every command except those that only read refs, objects or settings (`rev-parse`, `for-each-ref`, `cat-file`, `merge-base`, `fetch`, `push`, `config` and the like, and `hash-object --no-filters`).
-- **Where.** The Dispatcher's and Deploy's git (`dispatch/git.py`, `result`) and the landing script (`adr_landing.py`).
+- **Where.** The Dispatcher's and Deploy's git (`dispatch/git.py`, `result`), the worktrees the Dispatcher, Deploy and landing sessions make (`worktrees.add`), and the landing script (`adr_landing.py`).
 - **When the settings cannot be read**, the command does not run.
 
 ## Rejected alternatives
@@ -43,11 +48,16 @@ Where a name cannot reach git exactly, through `wsl.exe` into a distribution, th
   It stops the person's own merges of repositories that use such programs on purpose, and a filter also runs on checkout and status, not only on merge.
 - **Merge with `git merge-tree --write-tree`.**
   It still applies merge drivers, and checkouts and status would still run filters.
+- **Read the files a conditional include names, whatever its condition, and replace their drivers too.**
+  It repeats git's own reading of includes (relative paths, `~`, nested includes) in Imprint; reading the settings in the worktree the checkout runs in uses git's own.
 
 ## Consequences
 
 - A merge driver, filter or diff program a session adds to the repository's settings does not run in Imprint's own merges, checkouts, worktrees, status checks or diffs, whatever a branch's `.gitattributes` picks.
 - A repository that relies on a driver or filter set in its own settings gets git's own merge and no filter in Imprint's worktrees; set it in the person's global settings to have Imprint use it.
+- In a file whose attributes pick a merge driver the repository's settings define, `-X` options other than `ours` and `theirs` (whitespace, diff algorithm, renormalize) do not apply: it may conflict where git's own merge would not, never merge where git's would conflict.
+- On Windows, a repository whose settings define a merge driver, filter or diff program under a name that is not valid UTF-8 gets no Imprint merge, checkout or worktree until that setting is removed; the error names it.
+- Imprint's worktrees are checked out by a second git call, after `worktree add`.
 - Each command that can run one costs one more git call, to read the settings.
 - **Migration:** none.
 - **Rollback:** an earlier release runs them again.
@@ -63,11 +73,15 @@ On 2026-12-05, in WSL on Linux x64, with git 2.53 and the repository's virtual e
 
 - `tests/test_dispatch_git_drivers.py`:
   - checking out and merging a branch whose `.gitattributes` picks a driver, filter and diff program the repository's settings define runs none of them, and the merge conflicts as git's own merge would;
-  - a worktree of that branch is made without its filter;
+  - a worktree of that branch is made without its filter, and so is one whose filter only an include conditional on its own branch defines, on a new branch, an existing one and detached; a worktree whose checkout fails is removed;
   - the landing script merges without them;
   - names with `=`, a space or a byte that is not text, and a driver picked by `merge.default`, run nothing;
   - changes to different lines of a file a replaced driver would merge merge cleanly, as git's own merge does;
+  - a binary file a replaced driver would merge is an ordinary conflict keeping ours, and `-Xours`/`-Xtheirs` keep their side in such a file (`merge-tree` and `merge`);
+  - settings the environment already passes still apply; inside a distribution the replacements are numbered from 0;
+  - on Windows a name that is not UTF-8 stops the command, in the Dispatcher's git and the landing script;
   - the person's own global filter still runs;
   - a git-lfs filter and read-only commands are left alone.
 - The behaviour tests fail with the change removed, and the name and clean-merge tests fail on the first version of this change.
+- Each test of the second review's findings fails with its fix reverted: a plain `worktree add`, no `|| exit 1`, no `--ours`/`--theirs`, no Windows check, no renumbering.
 - The Dispatcher, Deploy, landing, worktree, WSL and refguard tests pass.

@@ -870,7 +870,7 @@ def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: s
     if worktrees._exists(folder, worktree):
         _remove(folder, worktree)
     worktrees._make_parent(folder, worktree)
-    git.run(path, 'worktree', 'add', '--detach', worktree, target)
+    worktrees.add(folder, worktree, target, '--detach')
     where = worktrees.wsl_native(folder, worktree)
     try:
         if git.is_ancestor(path, target, commit):

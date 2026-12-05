@@ -104,8 +104,12 @@ DRIVERS_QUERY = ('config', '-z', '--show-scope', '--list')
 _DRIVER = re.compile(DRIVER_KEYS, re.S)
 # What git-lfs itself writes, kept wherever it is set.
 _LFS = re.compile(r'^git-lfs (clean|smudge|filter-process)( -- %f)?$')
-# A replaced merge driver merges as git itself does, with its conflict markers.
-GITS_OWN_MERGE = 'git merge-file --marker-size=%L %A %O %B'
+# A replaced merge driver merges as git itself does, with its conflict
+# markers; a file merge-file refuses (a binary one) is an ordinary conflict
+# keeping ours, as git's own merge leaves it.
+GITS_OWN_MERGE = 'git merge-file --marker-size=%L %A %O %B || exit 1'
+# git's -X choices merge-file takes too; git passes none to a merge driver.
+_FAVOR = ('ours', 'theirs')
 # Commands that read refs, objects or settings and never check out, merge or
 # diff file content, so no driver, filter or diff program runs.
 _SAFE = frozenset({
@@ -136,13 +140,34 @@ def needs_drivers_off(args) -> bool:
     return command not in _SAFE
 
 
-def drivers_off(listing: bytes) -> list[tuple[str, str]]:
+def favor(args) -> str | None:
+    """The side ``-Xours`` or ``-Xtheirs`` in ``args`` keeps in a conflicting
+    hunk, for the merge that replaces a repository's merge driver."""
+    items = list(args)
+    for index, arg in enumerate(items):
+        following = items[index + 1] if index + 1 < len(items) else None
+        if arg in ('-X', '--strategy-option'):
+            choice = following
+        elif arg.startswith('--strategy-option='):
+            choice = arg.partition('=')[2]
+        elif arg.startswith('-X'):
+            choice = arg[2:]
+        else:
+            continue
+        if choice in _FAVOR:
+            return choice
+    return None
+
+
+def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str]]:
     """The settings that replace every merge driver, filter and diff program
     the repository's own settings define, from ``DRIVERS_QUERY``'s output
     (``scope NUL key LF value NUL``), keys kept byte for byte: a merge driver
-    merges as git does, a filter and a diff program are emptied. The
-    person's global and system settings, and Imprint's own (``command``
+    merges as git does (keeping ``favor``'s side of a conflicting hunk, as
+    ``-Xours``/``-Xtheirs`` do), a filter and a diff program are emptied.
+    The person's global and system settings, and Imprint's own (``command``
     scope), stay; a filter git-lfs wrote stays wherever it is set."""
+    merge = GITS_OWN_MERGE.replace('merge-file ', f'merge-file --{favor} ', 1) if favor in _FAVOR else GITS_OWN_MERGE
     fields = listing.split(b'\0')
     off: dict[str, str] = {}
     for scope, entry in zip(fields[::2], fields[1::2]):
@@ -152,12 +177,55 @@ def drivers_off(listing: bytes) -> list[tuple[str, str]]:
         if key.startswith('filter.lfs.') and _LFS.match(value.strip()):
             continue
         if key.startswith('merge.'):
-            off[key] = GITS_OWN_MERGE
+            off[key] = merge
         else:
             off[key] = ''
             if key.startswith('filter.'):
                 off[key.rsplit('.', 1)[0] + '.required'] = 'false'
     return list(off.items())
+
+
+class UnpassableSetting(ValueError):
+    """A repository setting Imprint must replace has a name that is not
+    valid UTF-8, which Windows cannot pass to git exactly."""
+
+
+def drivers_env(listing: bytes, args, environ: dict | None = None) -> dict[str, str]:
+    """git's environment settings that replace the drivers ``listing``
+    (``DRIVERS_QUERY``'s output) names, for running git with ``args``, after
+    the settings ``environ`` already passes. UnpassableSetting on Windows when
+    one has a name that is not valid UTF-8: Windows carries a process's
+    environment and command line as UTF-16, so git there could not be given
+    that name byte for byte, and nothing that could run the driver runs."""
+    settings = drivers_off(listing, favor(args))
+    if windows_host():
+        for key, _ in settings:
+            try:
+                key.encode('utf-8')
+            except UnicodeEncodeError:
+                shown = key.encode('utf-8', 'surrogateescape').decode('utf-8', 'backslashreplace')
+                raise UnpassableSetting(f'the repository setting {shown} has a name that is not UTF-8, which '
+                                        "Imprint's git cannot replace on Windows: remove it to let Imprint's "
+                                        'git run there') from None
+    return config_env(settings, environ)
+
+
+def renumbered(env: dict[str, str]) -> dict[str, str]:
+    """``env`` with the environment settings it holds itself numbered from
+    0: for a git that sees ``env`` alone, such as one inside a WSL
+    distribution, where GIT_CONFIG_COUNT counting settings this process's own
+    environment holds would name settings it never receives."""
+    if 'GIT_CONFIG_COUNT' not in env:
+        return env
+    kept = {key: value for key, value in env.items()
+            if key != 'GIT_CONFIG_COUNT' and not key.startswith(('GIT_CONFIG_KEY_', 'GIT_CONFIG_VALUE_'))}
+    try:
+        count = int(env['GIT_CONFIG_COUNT'])
+    except ValueError:
+        count = 0
+    pairs = [(env[f'GIT_CONFIG_KEY_{index}'], env.get(f'GIT_CONFIG_VALUE_{index}', ''))
+             for index in range(count) if f'GIT_CONFIG_KEY_{index}' in env]
+    return {**kept, **(config_env(pairs) or {})}
 
 
 def config_env(settings: list[tuple[str, str]], environ: dict | None = None) -> dict[str, str]:
