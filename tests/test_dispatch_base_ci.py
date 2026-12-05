@@ -227,27 +227,34 @@ class BaseCITests(DeployCase):
         _git(self.repo, 'push', '-q', 'origin', 'dev:main')
         self.answers['main', self.initial] = {'conclusion': 'success'}
         entered, release = threading.Event(), threading.Event()
+        probe_expired = threading.Event()
+        landing_thread = threading.current_thread()
 
         def answer(*args, optional=True):
             if '--workflow' in args and args[args.index('--branch') + 1] == 'dev':
+                self.assertIsNot(threading.current_thread(), landing_thread,
+                                 'Land ran the CI probe inline')
                 entered.set()
-                if not release.wait(10):
-                    raise AssertionError('Dispatcher waited for the CI probe')
+                # The foreground performs several real Git operations on Windows.
+                # This deadline is only a watchdog for a stuck landing pass.
+                if not release.wait(60):
+                    probe_expired.set()
                 return '[]'
             return self.answer(*args)
 
         self.gh.side_effect = answer
         try:
             self.assertIsNone(self.dispatcher.land())
-            self.assertTrue(entered.wait(5))
+            self.assertTrue(entered.wait(30), 'The dev CI probe did not start')
             self.assertIsNone(self.dispatcher.land())
             self.assertEqual(len(self.ci_calls()), 1)
             with patch.object(guards, 'recorded_base', side_effect=lambda task, _: 'dev' if task == self.task else 'main'), \
                     patch.dict('os.environ', {'IMPRINT_DISPATCH_DEPLOY_BRANCHES': 'main'}):
                 self.assertIsNone(self.dispatcher.land())
-                self.assertTrue(_until(lambda: store.base_ci(REPO, 'main')['verdict'] == 'green', timeout=5))
+                self.assertTrue(_until(lambda: store.base_ci(REPO, 'main')['verdict'] == 'green'))
                 self.assertEqual(self.dispatcher.land()['task'], second)
             self.assertEqual(self.remote('dev'), self.initial)
+            self.assertFalse(probe_expired.is_set(), 'Land did not finish while the dev CI probe was pending')
         finally:
             release.set()
 
