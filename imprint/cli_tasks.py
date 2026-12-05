@@ -231,7 +231,7 @@ def _dispatch_status_text(status: dict) -> str:
              f"Agents take unasked here: {status['autonomy']}"]
     if status['on'] and status['held']:
         lines.append(f"Starting nothing now: {status['held']}")
-    if hold := status.get('claim_hold'):
+    if status.get('on') and (hold := status.get('claim_hold')):
         lines.append(f'Dispatched claims on hold: {hold}')
     for pause in status.get('paused') or []:
         lines.append(pause['message'] if isinstance(pause, dict) else str(pause))

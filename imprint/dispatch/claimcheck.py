@@ -40,6 +40,12 @@ def _peer_hold(pair: dict) -> str | None:
         return f'Board delivery to {name} is unavailable on a receive-only pairing'
     if pair.get('peer_paused'):
         return f'{name} paused the pairing, so it cannot receive Board changes'
+    # A recent peer whose last exchange failed keeps last_error until a later
+    # attempt succeeds. Holding before claim stops claim/release churn while
+    # last_seen stays fresh from the handshake (ADR 0352 / T-dam8y).
+    error = (pair.get('last_error') or '').strip()
+    if error:
+        return f'Board delivery to {name} keeps failing: {error}'
     return None
 
 
