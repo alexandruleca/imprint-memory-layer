@@ -247,7 +247,7 @@ class OneWayTests(unittest.TestCase):
             self.assertEqual(sync_deletions.held(None, 'recordings'), {})
 
     def test_a_refused_recording_stays_refused_while_the_sender_does_not_list_it(self):
-        """ADR 0378: the recordings manifest lists finished recordings only,
+        """ADR 0385: the recordings manifest lists finished recordings only,
         and none while recordings do not sync, so a recording missing from it
         may still be held there; its refusal lasts until this device holds
         it again or the pairing ends."""

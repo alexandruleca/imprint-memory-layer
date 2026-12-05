@@ -1,5 +1,5 @@
 ---
-title: ADR 0378 — A refused recording lasts while its pairing does, and a removed pairing's refusals are swept
+title: ADR 0385 — A refused recording lasts while its pairing does, and a removed pairing's refusals are swept
 description: A receiving device refreshes the refusals it keeps for a pairing only in the datasets both devices exchange, keeps a refused recording while the sender does not list it until it holds the recording again or the pairing ends, and sweeps the refusals of pairings that no longer exist; dropping them never fails a pairing.
 ---
 

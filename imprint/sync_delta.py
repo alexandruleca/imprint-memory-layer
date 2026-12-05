@@ -361,7 +361,7 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
         # Kept for the pairing while this device only receives; once it also
         # sends, its deletions reach the other device and nothing is kept.
         # Only the datasets both devices exchange are refreshed, and a key the
-        # other device does not list now keeps its refusal (ADR 0378).
+        # other device does not list now keeps its refusal (ADR 0385).
         refuses = receives and not sends
         if refuses:
             exchanged = [dataset for dataset in sync_deletions.DATASETS

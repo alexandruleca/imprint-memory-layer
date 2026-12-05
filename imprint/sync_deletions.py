@@ -45,7 +45,7 @@ from . import config
 DATASETS = ('memories', 'recordings')
 DEVICE_WIDE = ('recordings',)
 # Datasets whose manifest lists only what is finished: a key it leaves out may
-# still be held, so it does not end a refusal (ADR 0378).
+# still be held, so it does not end a refusal (ADR 0385).
 LISTED_WHEN_FINISHED = ('recordings',)
 # How long a deletion is kept: a device away longer can bring the memory back.
 RETENTION = 180 * 24 * 3600
@@ -180,7 +180,7 @@ def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None 
     Only ``datasets``, those both devices exchange, are refreshed. A
     recording the other device does not list stays refused, since its
     manifest lists finished recordings only, until this device holds it
-    again (``held``, this device's manifest) or the pairing ends (ADR 0378).
+    again (``held``, this device's manifest) or the pairing ends (ADR 0385).
     Rows of pairings that no longer exist are swept."""
     with _db() as conn:
         _sweep(conn)
@@ -207,7 +207,7 @@ def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None 
 def stop_refusing(pair: str) -> None:
     """Drop what was kept for ``pair``: its device is now told of this one's
     deletions, so they reach it as deletions (ADR 0365). What pairings that
-    no longer exist kept goes too (ADR 0378)."""
+    no longer exist kept goes too (ADR 0385)."""
     with _db() as conn:
         _sweep(conn)
         conn.execute('DELETE FROM refusals WHERE pair = ?', (pair,))
