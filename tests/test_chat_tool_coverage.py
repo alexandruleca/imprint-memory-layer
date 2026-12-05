@@ -8,7 +8,9 @@ import re
 import unittest
 from unittest.mock import patch
 
-from imprint import chat, server
+from fastmcp import Client
+
+from imprint import chat, read_api, server
 
 # Tools that change state or this session, or plan with their own model:
 # chat offers its own write tools and recall would nest a model in a model.
@@ -17,11 +19,32 @@ NOT_FOR_CHAT = {"store", "delete", "purge_sources", "kg_edit", "ingest_url", "in
                 "use_workspace", "device_context", "recall", "skill_edit", "tasks", "task_edit", "mend_repair"}
 
 
-class CoverageTests(unittest.TestCase):
-    def test_every_suggested_read_tool_is_offered(self):
-        source = inspect.getsource(server)
-        mcp_tools = set(re.findall(r'@mcp\.tool\([^\n]*\)\s*\ndef (\w+)', source))
-        suggested = {name for name in mcp_tools if re.search(rf'\b{name}\(', source.split('@mcp.tool', 1)[1])}
+class NativeReadImportsTests(unittest.TestCase):
+    def test_native_read_clients_do_not_load_the_mcp_adapter(self):
+        import os
+        import subprocess
+        import sys
+        import tempfile
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        for module in ('imprint.recall', 'imprint.chat', 'imprint.voice_api'):
+            with self.subTest(module=module), tempfile.TemporaryDirectory() as data:
+                code = (f'import {module}\n'
+                        'import sys\n'
+                        'assert "imprint.server" not in sys.modules, "MCP adapter imported"\n'
+                        'assert "fastmcp" not in sys.modules, "FastMCP imported"\n')
+                entered = subprocess.run([sys.executable, '-c', code], cwd=root, text=True, capture_output=True,
+                                         env={**os.environ, 'IMPRINT_DATA_DIR': data}, timeout=30)
+                self.assertEqual(entered.returncode, 0, entered.stderr)
+
+
+class CoverageTests(unittest.IsolatedAsyncioTestCase):
+    async def test_every_suggested_read_tool_is_offered(self):
+        async with Client(server.mcp) as client:
+            mcp_tools = {tool.name for tool in await client.list_tools()}
+        source = inspect.getsource(server) + inspect.getsource(read_api)
+        suggested = {name for name in mcp_tools if re.search(rf'\b{name}\(', source)}
         self.assertIn("get_memory", suggested)
         missing = sorted((suggested - NOT_FOR_CHAT) - set(chat.TOOLS))
         self.assertEqual(missing, [], f"suggested by results but not offered to chat: {missing}")
@@ -37,14 +60,14 @@ class CoverageTests(unittest.TestCase):
 
     def test_get_memory_takes_either_spelling_of_the_id(self):
         calls = []
-        original = server.get_memory
-        server.get_memory = lambda **kw: calls.append(kw) or "ok"
+        original = read_api.get_memory
+        read_api.get_memory = lambda **kw: calls.append(kw) or "ok"
         try:
             self.assertEqual(chat._run_tool("get_memory", {"id": "abc"}, "default", True), "ok")
             self.assertEqual(chat._run_tool("get_memory", chat._typed_args("get_memory", {"memory_id": "def", "max_chars": "200"}), "default", True), "ok")
             self.assertIn("missing required memory_id", chat._run_tool("get_memory", {}, "default", True))
         finally:
-            server.get_memory = original
+            read_api.get_memory = original
         self.assertEqual([c["memory_id"] for c in calls], ["abc", "def"])
         self.assertEqual(calls[1]["max_chars"], 200)
 
@@ -63,8 +86,8 @@ class GuessedFilterTests(unittest.TestCase):
         def search(**kw):
             calls.append(kw)
             return filtered if any(k in kw for k in ("domain", "layer", "lang", "kind", "type")) else unfiltered
-        with patch.object(server, "search", side_effect=search), \
-                patch.object(server, "_validate_ws", return_value=("default", None)):
+        with patch.object(read_api, "search", side_effect=search), \
+                patch.object(read_api, "validate_workspace", return_value=("default", None)):
             return chat._tool_search("qdrant port", workspace="default", **filters), calls
 
     def test_results_the_guessed_filters_left_out_are_shown_after_the_filtered_ones(self):
