@@ -126,7 +126,7 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
     distro, where = location(path)
     try:
         isolated = isolation.prefix(windows=False if distro else None)
-    except isolation.HooksFolderNotEmpty as error:
+    except isolation.NoHooksFileReplaced as error:
         raise GitError(str(error)) from None
     env = {**isolation.own_env(windows=False if distro else None), **(env or {})}
     options: dict = {}
@@ -266,8 +266,8 @@ def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str
                        "Imprint pushes to one or the other")
     try:
         hooks = (isolation.POSIX_NO_HOOKS if distro or not isolation.windows_host()
-                 else str(isolation.no_hooks_folder()))
-    except isolation.HooksFolderNotEmpty as error:
+                 else str(isolation.no_hooks_file()))
+    except isolation.NoHooksFileReplaced as error:
         raise GitError(str(error)) from None
     sub = isolation._subcommand_at(args)
     kept = tuple(arg for arg in args[sub + 1:] if not arg.startswith('--receive-pack'))

@@ -44,7 +44,7 @@ class HistoryTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.repo = self.root / 'repo'
-        data = patch.object(config, 'get_data_dir', return_value=self.root / 'data')  # git-no-hooks, on Windows
+        data = patch.object(config, 'get_data_dir', return_value=self.root / 'data')  # git-no-hooks-file, on Windows
         data.start()
         self.addCleanup(data.stop)
         env = patch.dict(os.environ, WHO)
@@ -95,31 +95,76 @@ class HistoryTests(unittest.TestCase):
             argv = [*git_isolation.prefix(windows=True), '-C', str(self.repo)]
             environ = {**os.environ, **git_isolation.env(windows=True)}
         self.assertEqual(environ['GIT_GRAFT_FILE'], '/dev/null')
-        self.assertIn(f'core.hooksPath={data / git_isolation.NO_HOOKS_FOLDER}', argv)
-        self.assertEqual(list((data / git_isolation.NO_HOOKS_FOLDER).iterdir()), [])
+        self.assertIn(f'core.hooksPath={data / git_isolation.NO_HOOKS_FILE}', argv)
+        self.assertEqual((data / git_isolation.NO_HOOKS_FILE).read_bytes(), b'')  # a file, made empty
         listed = subprocess.run([*argv, 'rev-list', self.c], capture_output=True, text=True, env=environ)
         self.assertEqual((listed.stdout.split(), listed.stderr), ([self.c, self.a], ''))
         ancestor = subprocess.run([*argv, 'merge-base', '--is-ancestor', self.b, self.c], env=environ)
         self.assertEqual(ancestor.returncode, 1)
 
-    def test_on_windows_a_hooks_folder_that_is_not_empty_stops_imprints_git(self):
+    def test_on_windows_a_folder_in_place_of_the_no_hooks_file_stops_imprints_git(self):
         data = self.root / 'data'
         marks = self.hooks('post-checkout')
-        planted = data / git_isolation.NO_HOOKS_FOLDER / 'post-checkout'
+        planted = data / git_isolation.NO_HOOKS_FILE / 'post-checkout'
         planted.parent.mkdir(parents=True)
         planted.write_text(f'#!/bin/sh\ntouch "{(marks / "planted").as_posix()}"\n', newline='\n')
         planted.chmod(0o755)
         with patch.object(config, 'get_data_dir', return_value=data), \
                 patch.object(git_isolation, 'windows_host', return_value=True), \
-                self.assertRaisesRegex(git.GitError, 'must stay empty, and holds post-checkout'):
+                self.assertRaisesRegex(git.GitError, 'must be a plain file'):
             git.run(str(self.repo), 'checkout', '-q', '--detach', self.b)
         self.assertEqual(list(marks.iterdir()), [])
         with patch.object(config, 'get_data_dir', return_value=data), \
                 patch.object(adr_landing, '_command', adr_landing._plain), \
                 patch.object(adr_landing, '_error', adr_landing.GitFailed), \
                 patch.object(git_isolation, 'windows_host', return_value=True), \
-                self.assertRaisesRegex(adr_landing.GitFailed, 'must stay empty'):
+                self.assertRaisesRegex(adr_landing.GitFailed, 'must be a plain file'):
             adr_landing._git(str(self.repo), 'status')
+
+    def test_on_windows_a_program_imprints_git_starts_cannot_put_a_hook_where_it_looks(self):
+        """git-lfs installs its hooks wherever core.hooksPath points each time
+        its filter runs; the person's own filter here does the same. Under the
+        file Imprint's git names nothing can be put, so the checkout runs no
+        hook and the next command still runs."""
+        data = self.root / 'data'
+        marks = self.root / 'marks'
+        marks.mkdir()
+        hook = self.root / 'hook.sh'
+        hook.write_text(f'#!/bin/sh\ntouch "{(marks / "post-checkout").as_posix()}"\n', newline='\n')
+        installer = self.root / 'installer.sh'  # a smudge filter that installs a hook as git-lfs's does
+        installer.write_text('#!/bin/sh\nhooks=$(git config core.hooksPath)\n'
+                             f'mkdir -p "$hooks" 2>/dev/null && cp "{hook.as_posix()}" "$hooks/post-checkout" '
+                             '2>/dev/null && chmod 755 "$hooks/post-checkout"\ncat\n', newline='\n')
+        installer.chmod(0o755)
+        (self.root / 'global').write_text(f'[filter "installs"]\n\tsmudge = {installer.as_posix()}\n')
+        _git(self.repo, 'checkout', '-q', self.b)
+        (self.repo / '.gitattributes').write_text('*.txt filter=installs\n')
+        (self.repo / 'f.txt').write_text('content\n')
+        _git(self.repo, 'add', '-A')
+        _git(self.repo, 'commit', '-qm', 'filtered')
+        filtered = _out('-C', str(self.repo), 'rev-parse', 'HEAD')
+        _git(self.repo, 'checkout', '-q', self.a)
+        old = data / 'git-no-hooks'  # earlier releases' folder, holding the hooks git-lfs put there
+        old.mkdir(parents=True)
+        (old / 'post-checkout').write_text(hook.read_text(), newline='\n')
+        (old / 'post-checkout').chmod(0o755)
+        with patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(self.root / 'global')}):
+            empty = self.root / 'empty-folder'  # the live control: a folder takes the hook, and git runs it
+            empty.mkdir()
+            _git(self.repo, '-c', f'core.hooksPath={empty}', 'checkout', '-q', '--detach', filtered)
+            self.assertEqual([p.name for p in empty.iterdir()], ['post-checkout'])
+            self.assertEqual([p.name for p in marks.iterdir()], ['post-checkout'])
+            (marks / 'post-checkout').unlink()
+            _git(self.repo, 'checkout', '-q', '--detach', self.a)
+            (marks / 'post-checkout').unlink(missing_ok=True)
+            with patch.object(config, 'get_data_dir', return_value=data), \
+                    patch.object(git_isolation, 'windows_host', return_value=True):
+                git.run(str(self.repo), 'checkout', '-q', '--detach', filtered)
+                git.run(str(self.repo), 'worktree', 'add', '-q', '--detach', str(self.root / 'wt'), filtered)
+                self.assertEqual(git.run(str(self.repo), 'rev-parse', 'HEAD'), filtered)  # still runs
+        self.assertEqual((self.root / 'wt' / 'f.txt').read_text(), 'content\n')  # the filter ran
+        self.assertEqual(list(marks.iterdir()), [])
+        self.assertEqual((data / git_isolation.NO_HOOKS_FILE).read_bytes(), b'')
 
     def test_a_fsmonitor_the_repositorys_settings_name_never_runs(self):
         marks = self.root / 'marks'
@@ -175,7 +220,7 @@ class HistoryTests(unittest.TestCase):
                                        if git_isolation.subcommand(call.args[1:]) == 'push')
         argv, _ = git.command(*push_args, **push_options)
         hooks_paths = [arg for arg in argv if arg.startswith('core.hooksPath=')]
-        expected = git_isolation.no_hooks_folder() if git_isolation.windows_host() else git_isolation.POSIX_NO_HOOKS
+        expected = git_isolation.no_hooks_file() if git_isolation.windows_host() else git_isolation.POSIX_NO_HOOKS
         self.assertEqual(hooks_paths, [f'core.hooksPath={expected}'])
         self.assertEqual(_out('--git-dir', str(bare), 'rev-parse', 'task'), self.c)
 
