@@ -1147,7 +1147,7 @@ def ingest_url(url: str, project: str = "urls", force: bool = False, workspace: 
 
 
 # Extension map for format="code:<lang>" → chunker dispatch hint. The
-# chunker reads rel_path's extension to pick the tree-sitter grammar, so
+# chunker reads rel_path's extension to pick the code size target, so
 # we synthesize a fake file name with the matching ext.
 _CODE_FORMAT_EXT = {
     "python": ".py", "typescript": ".ts", "javascript": ".js",
@@ -1208,7 +1208,7 @@ def ingest_content(
         chunk_mode = "code"
         source_type = "code"
     elif fmt == "json":
-        # Pretty-print so semantic chunker sees structural boundaries.
+        # Pretty-print so the span splitter finds line boundaries.
         try:
             import json as _json
             prepared = _json.dumps(_json.loads(content), indent=2, ensure_ascii=False)

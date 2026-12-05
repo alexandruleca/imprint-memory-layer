@@ -32,9 +32,10 @@ The helpers kept three packages in every install: `chonkie`, `model2vec` and `tr
 
 ## Consequences
 
-- Installs are smaller and faster, and importing the chunker no longer imports numpy.
+- New installs are smaller and faster, and importing the chunker no longer imports numpy.
 - Stored data is unchanged: chunk ids and spans come from the span splitter, as before.
-- An existing install keeps the three packages until setup or an update syncs its venv.
+- An existing install keeps the three packages and the ones they brought: setup installs from the lock without removing what it no longer lists, and an update keeps the venv.
+  Nothing imports them any longer; a new venv leaves them out.
   A rollback to an earlier release installs them again from that release's lock.
 - An `IMPRINT_CHUNK_SIZE` left in an environment is ignored.
 - No Imprint path downloads a model through model2vec any longer, so the gap ADR 0033 noted is gone.
