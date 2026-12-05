@@ -1,3 +1,4 @@
+import contextlib
 import io
 import os
 from pathlib import Path
@@ -12,6 +13,18 @@ import unittest.mock
 from unittest.mock import patch
 
 from imprint import qdrant_runner as runner
+
+
+@contextlib.contextmanager
+def spawning():
+    """``runner._spawn`` starting no process: Popen is replaced, so its
+    pid names no daemon whose start ``processes.started`` could record, and
+    outside Linux and Windows reading one runs ``ps`` through that Popen.
+    DaemonLifecycleTests records a real daemon's start."""
+    with patch.object(runner.subprocess, 'Popen') as spawn, \
+            patch.object(runner.processes, 'started', return_value=None):
+        spawn.return_value.pid = 1234
+        yield spawn
 
 
 class QdrantBoundaryTests(unittest.TestCase):
@@ -44,9 +57,7 @@ class QdrantBoundaryTests(unittest.TestCase):
                                            'QDRANT__CLUSTER__ENABLED': 'true',
                                            'QDRANT__SERVICE__ENABLE_CORS': 'true',
                                            'IMPRINT_DISPATCH_RUN': 'run1'}), \
-                    patch.object(runner, 'QDRANT_HOST', host), \
-                    patch.object(runner.subprocess, 'Popen') as spawn:
-                spawn.return_value.pid = 1234
+                    patch.object(runner, 'QDRANT_HOST', host), spawning() as spawn:
                 runner._spawn(Path('qdrant'))
                 options = spawn.call_args.kwargs
                 try:
@@ -85,8 +96,7 @@ class QdrantKeyTests(unittest.TestCase):
         os.environ.pop(runner.KEY_ENV, None)
 
     def spawned_env(self, inherited=None):
-        with patch.dict(os.environ, inherited or {}), patch.object(runner.subprocess, 'Popen') as spawn:
-            spawn.return_value.pid = 1234
+        with patch.dict(os.environ, inherited or {}), spawning() as spawn:
             runner._spawn(Path('qdrant'))
         options = spawn.call_args.kwargs
         options['stdout'].close()
@@ -312,8 +322,7 @@ class RestartingClientTests(unittest.TestCase):
         start.assert_not_called()
         # The next start, by any command, clears it.
         with patch.object(runner, 'DISABLE_SPAWN', False), patch.object(runner, 'QDRANT_HOST', '127.0.0.1'), \
-                patch.object(runner.subprocess, 'Popen') as spawn:
-            spawn.return_value.pid = os.getpid()
+                spawning():
             runner._spawn(Path('qdrant'))
         self.assertFalse((self.data / 'qdrant.stopped').exists())
         with patch.object(runner, 'ensure_running') as start:
@@ -464,8 +473,7 @@ class QdrantLogTests(unittest.TestCase):
             with patch.object(runner, 'DISABLE_SPAWN', True):
                 runner.ensure_running()  # someone else's server: its log is theirs
             trim.assert_called_once()
-            with patch.object(runner.subprocess, 'Popen') as spawn:
-                spawn.return_value.pid = 1234
+            with spawning() as spawn:
                 runner._spawn(Path('qdrant'))
                 spawn.call_args.kwargs['stdout'].close()
             trim.assert_called_with(running=False)
