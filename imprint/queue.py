@@ -625,10 +625,15 @@ def recover_on_startup() -> None:
         rows = conn.execute("SELECT id, pid, command FROM jobs WHERE status='running'").fetchall()
     if any(row["command"] == BACKGROUND for row in rows):
         queue_lock.release(queue_lock.acquire("recover", "", block=False))
+    # A job runs holding the lock. When nothing holds it, a row still marked
+    # running is an orphan even if its PID is alive: after a reboot or a
+    # crash another process may carry that PID.
+    queue_lock.clear_stale()
+    unheld = not queue_lock.held()
     with _db_lock, _connect() as conn:
         for row in rows:
             pid = row["pid"]
-            alive = is_alive(pid)
+            alive = is_alive(pid) and not unheld
             if row["command"] == BACKGROUND:
                 conn.execute(
                     "UPDATE jobs SET status='yielded', error=?, ended_at=? WHERE id=?",
@@ -642,13 +647,14 @@ def recover_on_startup() -> None:
         # A run inserted but never started; the dispatcher inserts its own.
         conn.execute("UPDATE jobs SET status='cancelled', error=?, ended_at=? WHERE status='queued' AND command=?",
                      ("api_restart", now, BACKGROUND))
-    queue_lock.clear_stale()
     collect_browser_files()
 
 
 # ── Dispatcher ─────────────────────────────────────────────────
 
 _dispatcher_wake: asyncio.Event | None = None
+# Pause after a dispatcher pass fails, before the next one.
+DISPATCH_RETRY_SECONDS = 5.0
 _dispatcher_loop: asyncio.AbstractEventLoop | None = None
 
 
@@ -700,21 +706,30 @@ async def dispatcher_loop(after_job=None) -> None:
     terminal_job = False
 
     while True:
-        job = _next_queued()
-        if job is not None:
-            await _run_logged(job, after_job)
-            _background["due"] = 0.0  # it may have stored memories to tag
-            continue
+        try:
+            job = _next_queued()
+            if job is not None:
+                await _run_logged(job, after_job)
+                _background["due"] = 0.0  # it may have stored memories to tag
+                continue
 
-        # A job started in a terminal may have stored memories as well.
-        holder = queue_lock.read_holder()
-        if holder is not None and not holder.get("preemptible"):
-            terminal_job = True
-        elif terminal_job:
-            terminal_job = False
-            _background["due"] = 0.0
+            # A job started in a terminal may have stored memories as well.
+            holder = queue_lock.read_holder()
+            if holder is not None and not holder.get("preemptible"):
+                terminal_job = True
+            elif terminal_job:
+                terminal_job = False
+                _background["due"] = 0.0
 
-        if await _run_background_if_due(after_job):
+            if await _run_background_if_due(after_job):
+                continue
+        except Exception as error:  # noqa: BLE001 - one failed pass must not end the queue
+            # A busy or failing queue database, or a lock file that cannot be
+            # read: the loop ended for good before, and nothing ran again
+            # until the dashboard restarted. Say so and try again shortly.
+            print(f"[imprint] the queue's dispatcher failed a pass ({error!r}); trying again in "
+                  f"{DISPATCH_RETRY_SECONDS:.0f} s", file=sys.stderr, flush=True)
+            await asyncio.sleep(DISPATCH_RETRY_SECONDS)
             continue
 
         _dispatcher_wake.clear()
@@ -747,7 +762,7 @@ def _next_queued() -> dict | None:
     # background tagging run left by an earlier server) does not count: the
     # job's own lock acquisition stops it.
     holder = queue_lock.read_holder()
-    if holder is not None and not holder.get("preemptible"):
+    if holder is not None and not holder.get("preemptible") and not queue_lock.clear_stale():
         return None
 
     with _db_lock, _connect() as conn:
@@ -856,7 +871,7 @@ def _startable_backlog() -> int | None:
         if conn.execute("SELECT 1 FROM jobs WHERE status='running' OR (status='queued' AND command!=?) LIMIT 1",
                         (BACKGROUND,)).fetchone():
             return None
-    if queue_lock.read_holder() is not None:
+    if queue_lock.read_holder() is not None and not queue_lock.clear_stale():
         return None
     pending = _work_total()
     if not pending or _held(pending):

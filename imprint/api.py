@@ -176,8 +176,9 @@ async def _start_queue_dispatcher():
         ui_mode.settle()
     except OSError as error:
         print(f"[imprint] could not record the dashboard mode: {error}", file=sys.stderr)
-    asyncio.create_task(job_queue.dispatcher_loop(_after_job))
-    asyncio.create_task(job_queue.reaper_loop())
+    # Held on app.state: the event loop keeps only weak references to tasks.
+    app.state.queue_dispatcher = asyncio.create_task(job_queue.dispatcher_loop(_after_job))
+    app.state.queue_reaper = asyncio.create_task(job_queue.reaper_loop())
     from .sync_pairs import run
     app.state.sync_worker = asyncio.create_task(run())
     # A live link with each paired device, for its agents on the Agents page (ADR 0251).
