@@ -1,6 +1,6 @@
 """What a Dispatched run leaves where it was: the repository's branches,
 tags and replace refs other than the ones Imprint and its sessions make,
-and the main checkout's HEAD.
+the main checkout's HEAD, and its grafts file.
 
 A client's sandbox may let a session write the repository's refs, which live
 in the git folder its commits need. Imprint records them when the run starts
@@ -31,7 +31,15 @@ def snapshot(path: str) -> dict:
         oid, _, ref = line.partition(' ')
         if ref and not ref.startswith(MANAGED):
             refs[ref] = oid
-    return {'path': path, 'refs': refs, 'head': _head(path)}
+    return {'path': path, 'refs': refs, 'head': _head(path), 'grafts': _grafts(path)}
+
+
+def _grafts(path: str) -> str:
+    """The digest of the repository's grafts file, which changes the history
+    the person's own git shows; '' when it has none. Imprint's git reads none."""
+    common = git.run(path, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+    code, digest, _ = git.result(path, 'hash-object', '--no-filters', '--', f'{common}/info/grafts')
+    return digest if code == 0 else ''
 
 
 def _head(path: str) -> str:
@@ -55,10 +63,16 @@ def changes(before: dict, after: dict) -> list[str]:
             lines.append(f'{ref} was created at {new[ref][:12]}')
         else:
             lines.append(f'{ref} moved from {old[ref][:12]} to {new[ref][:12]}')
+    if 'grafts' in before and before['grafts'] != after.get('grafts'):  # a record of an earlier build has none
+        lines.append(f"the repository's grafts file (info/grafts) was {_grafts_change(before['grafts'], after.get('grafts'))}")
     if before.get('head') != after.get('head'):
         lines.append(f"the main checkout's HEAD changed from {_named(before.get('head'))} "
                      f"to {_named(after.get('head'))}")
     return lines
+
+
+def _grafts_change(before: str, after: str | None) -> str:
+    return 'created' if not before else 'deleted' if not after else 'changed'
 
 
 def _named(head: str | None) -> str:

@@ -120,7 +120,7 @@ test('a move the service refuses stays in the inbox with its reason', async ({ p
 
 test('guideline drafts and contradictions are settled from Home', async ({ page }) => {
   const calls = await home(page, { memories: [
-    memory('g1', 'Prefers window seats on flights.', { tier: 'guideline', state: 'proposed' }),
+    memory('g1', 'Prefers window seats on flights.', { tier: 'guideline', state: 'proposed', updated_at: 1700000000.25 }),
     memory('old', 'Lives in Bucharest.'),
     memory('new', 'Lives in Lisbon.', { conflicts: [{ id: 'old', reason: 'moved', resolution: '' }] }),
   ] });
@@ -129,12 +129,79 @@ test('guideline drafts and contradictions are settled from Home', async ({ page 
   const draft = page.getByRole('listitem').filter({ hasText: 'Imprint noticed something about you' });
   await expect(draft).toContainText('Prefers window seats on flights.');
   await draft.getByRole('button', { name: 'Yes, remember this' }).click();
-  await expect.poll(() => calls[0]).toEqual({ url: '/api/core/g1', body: { state: 'active' } });
+  await expect.poll(() => calls[0]).toEqual({ url: '/api/core/g1', body: { state: 'active', updated_at: 1700000000.25 } });
 
   const conflict = page.getByRole('listitem').filter({ hasText: 'Two things Imprint knows about you disagree' });
   await expect(conflict).toContainText('Newer: “Lives in Lisbon.” Earlier: “Lives in Bucharest.”');
   await conflict.getByRole('button', { name: 'Use the newer' }).click();
   await expect.poll(() => calls.at(-1)).toEqual({ url: '/api/core/new/resolve', body: { keep: 'newer' } });
+});
+
+// ADR 0382: a decision names the version it was made on; one that changed
+// after it was shown is refused, and the inbox shows the new version.
+const CHANGED = 'It changed after it was shown: read it again before you decide';
+
+test('an approval names the version shown, and a draft revised meanwhile comes back with its new text', async ({ page }) => {
+  let held = memory('g1', 'Prefers window seats on flights.', { tier: 'guideline', state: 'proposed', updated_at: 1700000000.25 });
+  const calls = await home(page, { memories: [held] });
+  await page.route('**/api/core', route => route.fulfill({ json: { memories: [held], budget: 3000, used: 0, kinds: ['preference'], max_text: 500 } }));
+  await page.route('**/api/core/g1', async route => {
+    const body = route.request().postDataJSON();
+    calls.push({ url: '/api/core/g1', body });
+    if (body.updated_at !== undefined && body.updated_at !== held.updated_at) {
+      return route.fulfill({ status: 409, json: { error: CHANGED, code: 'changed', memory: held } });
+    }
+    held = { ...held, ...body, updated_at: held.updated_at + 1 };
+    await route.fulfill({ json: held });
+  });
+  await page.goto('/');
+  const draft = page.getByRole('listitem').filter({ hasText: 'Imprint noticed something about you' });
+  await expect(draft).toContainText('Prefers window seats on flights.');
+  // Revised on a paired device while the old text is on screen.
+  held = { ...held, text: 'Prefers aisle seats on long flights.', updated_at: 1700000100.5 };
+  await draft.getByRole('button', { name: 'Yes, remember this' }).click();
+  await expect.poll(() => calls[0]).toEqual({ url: '/api/core/g1', body: { state: 'active', updated_at: 1700000000.25 } });
+  await expect(page.getByText('It changed while you were reading it', { exact: true })).toBeVisible();
+  await expect(draft).toContainText('Prefers aisle seats on long flights.');
+  await expect(draft).toContainText('Changed while you were reading it. This is the new version; nothing was decided yet.');
+  expect(held.state).toBe('proposed');
+
+  await draft.getByRole('button', { name: 'Yes, remember this' }).click();
+  await expect.poll(() => calls.at(-1)).toEqual({ url: '/api/core/g1', body: { state: 'active', updated_at: 1700000100.5 } });
+  await expect.poll(() => held.state).toBe('active');
+  await expect(page.getByText('Remembered')).toBeVisible();
+  await expect(page.getByText('Nothing needs you right now.')).toBeVisible();
+});
+
+test('a move names the version shown, and a proposal revised meanwhile comes back with its new project', async ({ page }) => {
+  let held = { ...proposal('chat/a.jsonl', 'Where should we stay in Lisbon?'), updated_at: 1700000000.5 };
+  const calls = await home(page, { proposals: [held] });
+  await page.route('**/api/organize', route => route.fulfill({ json: { workspace: 'default', proposals: [held], profiles: [], last_run: null } }));
+  await page.route('**/api/organize/decide', async route => {
+    const body = route.request().postDataJSON();
+    calls.push({ url: '/api/organize/decide', body });
+    const [item] = body.items as { origin: string; source: string; updated_at?: number }[];
+    if (item.updated_at !== undefined && item.updated_at !== held.updated_at) {
+      return route.fulfill({ json: { decided: 0, failed: [{ origin: item.origin, source: item.source, error: CHANGED, code: 'changed' }] } });
+    }
+    held = { ...held, status: body.accept ? 'accepted' : 'rejected' };
+    await route.fulfill({ json: { decided: 1, failed: [] } });
+  });
+  await page.goto('/');
+  const row = page.getByRole('listitem').filter({ hasText: 'Where should we stay in Lisbon?' });
+  await expect(row).toContainText('Looks like it belongs to the project “trip-planning”');
+  held = { ...held, target: 'lisbon-trip', updated_at: 1700000060.5 };
+  await row.getByRole('button', { name: 'Move to trip-planning' }).click();
+  await expect.poll(() => calls[0]).toEqual({ url: '/api/organize/decide',
+    body: { workspace: 'default', items: [{ origin: '', source: 'chat/a.jsonl', updated_at: 1700000000.5 }], accept: true } });
+  await expect(row).toContainText('Looks like it belongs to the project “lisbon-trip”');
+  await expect(row).toContainText('Changed while you were reading it.');
+  expect(held.status).toBe('pending');
+
+  await row.getByRole('button', { name: 'Move to lisbon-trip' }).click();
+  await expect.poll(() => calls.at(-1)).toEqual({ url: '/api/organize/decide',
+    body: { workspace: 'default', items: [{ origin: '', source: 'chat/a.jsonl', updated_at: 1700000060.5 }], accept: true } });
+  await expect(page.getByText('Moved to lisbon-trip')).toBeVisible();
 });
 
 test('a job that did not finish can be tried again from Home', async ({ page }) => {

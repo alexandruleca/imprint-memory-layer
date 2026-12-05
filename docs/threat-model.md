@@ -12,6 +12,7 @@ Report a suspected vulnerability privately, as [SECURITY.md](../SECURITY.md) des
 - **Memories and their sources**: memories, facts and the full redacted source snapshots in every workspace.
 - **The person's approvals**: an answer to a Question, a move to Done (which approves landing, [ADR 0295](adr/0295-the-persons-done-means-land-it.md)), an approved guideline, a paired device, a setting.
   Each of these changes what agents and the Dispatcher do next.
+  Approving a guideline or a move Organize proposed applies only to the version the person was shown ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
 - **Instructions that reach agents**: the built-in skills, the person's skills and personas, approved guidelines in every session's handshake, and the `imprint-dispatch` skill that instructs every Dispatched session.
 - **The device**: the Dispatcher starts agent sessions without the person ([ADR 0220](adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)), and its sessions write code that Imprint pushes and may merge.
 - **Credentials found in content**: removed before anything is stored, embedded or sent to a model ([redaction](redaction.md)).
@@ -47,8 +48,9 @@ Each memory's `origin` names the Imprint write path that stored it; callers cann
   The checks for what only the person does run where the change is written ([`tasks/changes.py`](../imprint/tasks/changes.py), [`skills_tool.py`](../imprint/skills_tool.py)), so every path shares them.
 - **Dispatched sessions run in their client's sandbox or per-action check**, never with a bypass flag, in a worktree of their own, with a temp folder of their own.
   When a run ends, Imprint tells the person on its Task about every change to the repository's branches, tags, replace refs and the main checkout's HEAD outside the Task branches ([ADR 0348](adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md)).
-  Imprint's git and every Dispatched session ignore replace refs, so a review reads the objects Deploy merges ([ADR 0349](adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md)).
-  Deploy merges onto the base it has just fetched and pushes with a lease on it ([ADR 0239](adr/0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)).
+  Imprint's git and every Dispatched session ignore replace refs and grafts files, and Imprint's git ignores commit-graph files, so a review reads the history Deploy merges and Deploy's ancestry checks are the remote's ([ADRs 0349](adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [0355](adr/0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md)).
+  Imprint's git runs no hook or fsmonitor program a repository's settings name, and a push only the hooks in the repository's git folder ([ADR 0379](adr/0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md)).
+  Deploy merges onto the base it has just fetched and pushes with a lease on it ([ADR 0239](adr/0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)); a failed fetch starts work only from the tip Imprint itself last fetched ([ADR 0380](adr/0380-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md)).
 - **Sync uses established cryptography only.**
   SPAKE2 turns the share code's PIN into a key, HKDF-SHA256 derives a key per direction, and AES-256-GCM seals every frame ([sync](sync.md#end-to-end-encryption)).
   The relay sees sizes and timing, never content.
@@ -71,6 +73,8 @@ Each memory's `origin` names the Imprint write path that stored it; callers cann
   A device that only receives keeps them for as long as the sending device holds the memory and the pairing lasts, and the sender stops sending it ([ADR 0365](adr/0365-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md)).
 - Board events merge by union, while leases and settings take the newest ([ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md)).
 - Skills take the newest change and keep the replaced one in history.
+- Core memories take the newest change, but a received one keeps the tier this device holds, and a guideline is active only with the person's approval stamp ([ADR 0381](adr/0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md)).
+  A core memory without an origin, or naming `user` without that stamp, and a skill whose origin is missing or unknown, are kept as an agent's, not the person's.
 - Where a rule says *newest*, it compares the devices' clocks.
   A device whose clock is far off orders its changes wrongly against its peers, so keep clocks synchronised.
 

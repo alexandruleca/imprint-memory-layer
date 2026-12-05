@@ -95,6 +95,41 @@ test('proposals are reviewed by target, one at a time or all at once', async ({ 
   await expect(page.getByRole('listitem', { name: 'Desktop/avatar.md' })).toContainText('Kept here');
 });
 
+test('a move names the version shown, and a proposal revised meanwhile waits for a new decision', async ({ page }) => {
+  const changed = 'It changed after it was shown: read it again before you decide';
+  const state = await mockOrganize(page);
+  const versions = new Map(state.proposals.map((p, i) => [p.source, 10 + i]));
+  const held = state.proposals.find(p => p.source === 'note/retries')!;
+  await page.route('**/api/organize', route => route.fulfill({ json: {
+    workspace: 'default', proposals: state.proposals.map(p => ({ ...p, updated_at: versions.get(p.source) })), profiles: [], last_run: null,
+  } }));
+  // Mirrors /api/organize/decide (ADR 0382): an item that names an older version is refused and stays pending.
+  await page.route('**/api/organize/decide', async route => {
+    const body = route.request().postDataJSON();
+    state.decisions.push(body);
+    const items = body.items as { origin: string; source: string; updated_at?: number }[];
+    const stale = items.filter(i => i.updated_at !== undefined && i.updated_at !== versions.get(i.source));
+    for (const i of items) if (!stale.includes(i)) Object.assign(state.proposals.find(p => p.source === i.source)!, { status: body.accept ? 'accepted' : 'rejected' });
+    await route.fulfill({ json: { decided: items.length - stale.length,
+                                  failed: stale.map(i => ({ origin: i.origin, source: i.source, error: changed, code: 'changed' })) } });
+  });
+  await page.goto('/organize/');
+  const row = page.locator('[aria-label="Moves to checkout-service"]').getByRole('listitem', { name: 'note/retries' });
+  await expect(row).toContainText('mentions checkout-service');
+  // Revised by a later pass while it is on screen.
+  Object.assign(held, { evidence: [{ quote: 'retries in checkout-service are capped at three' }] });
+  versions.set('note/retries', 99);
+  await row.getByRole('button', { name: 'Move', exact: true }).click();
+  await expect.poll(() => state.decisions).toEqual([{ workspace: 'default', items: [{ origin: '', source: 'note/retries', updated_at: 11 }], accept: true }]);
+  await expect(row.getByRole('alert')).toContainText(changed);
+  await expect(row).toContainText('retries in checkout-service are capped at three');
+  expect(held.status).toBe('pending');
+
+  await row.getByRole('button', { name: 'Retry' }).click();
+  await expect.poll(() => state.decisions.at(-1)).toEqual({ workspace: 'default', items: [{ origin: '', source: 'note/retries', updated_at: 99 }], accept: true });
+  await expect.poll(() => held.status).toBe('accepted');
+});
+
 test('Organize is queued, without the local helper when asked', async ({ page }) => {
   const state = await mockOrganize(page);
   await page.goto('/organize/');

@@ -296,7 +296,9 @@ class TasksToolTests(unittest.TestCase):
         self.assertNotIn('Warning:', reply)
         self.assertNotIn('commit_missing', saved)
         self.assertNotIn('stacked_on', saved)
-        self.assertEqual(run.call_args.args[0][:3], ['git', '--no-replace-objects', '-C'])
+        argv = run.call_args.args[0]  # Imprint's own git, then the folder
+        self.assertEqual(argv[:2], ['git', '--no-replace-objects'])
+        self.assertIn('-C', argv)
         self.assertGreater(run.call_args.kwargs['timeout'], 0)
         self.assertLessEqual(run.call_args.kwargs['timeout'], 3)
         self.assertEqual(run.call_args.kwargs['env']['GIT_ALLOW_PROTOCOL'], '')
