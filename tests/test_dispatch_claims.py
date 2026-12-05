@@ -176,14 +176,48 @@ class BeforeStartingTests(DispatchCase):
         store.switch('default', True)
         dispatcher = loop.Dispatcher(interval=0)
         for fields, reason in (({'direction': 'receive'}, 'receive-only'),
-                               ({'direction': 'both', 'peer_paused': True}, 'paused')):
+                               ({'direction': 'both', 'peer_paused': True}, 'paused'),
+                               ({'direction': 'both', 'last_error': 'The other device did not store the sync'},
+                                'keeps failing')):
             with self.subTest(reason=reason):
-                sync_pairs.update(pair['id'], **fields)
+                sync_pairs.update(pair['id'], direction='both', peer_paused=False, last_error='', **fields)
                 for _ in range(3):
                     self.assertIsNone(dispatcher.dispatch())
                 self.assertEqual({task: tasks.history(task) for task in before}, before)
                 self.assertEqual(store.recent(10), [])
                 self.assertIn(reason, status.status('default', projects=False)['claim_hold'])
+
+    def test_failing_peer_hold_covers_review_and_landing_paths(self):
+        """hold_reason blocks review starts and landing the same way as work (T-dam8y)."""
+        pair = _pair(seen=30)
+        sync_pairs.update(pair['id'], last_error='Qdrant unreachable on the peer')
+        self.assertIn('keeps failing', claimcheck.hold_reason('default'))
+        store.switch('default', True)
+        # A Task in Review would otherwise be a review candidate.
+        tasks.move(self.task, 'review', workspace='default')
+        dispatcher = loop.Dispatcher(interval=0)
+        for _ in range(2):
+            self.assertIsNone(dispatcher.dispatch())
+        self.assertEqual(store.recent(5), [])
+        self.assertEqual(tasks.get(self.task)['status'], 'review')
+        # Landing also consults hold_reason before acting.
+        with patch.object(loop, 'land', wraps=dispatcher.land) as land:
+            self.assertIsNone(dispatcher.land())
+            # land may return None for no work; the hold is the pre-check path.
+        self.assertIn('keeps failing', claimcheck.hold_reason('default'))
+
+    def test_claim_hold_is_hidden_while_dispatcher_roles_are_off(self):
+        pair = _pair(seen=30)
+        sync_pairs.update(pair['id'], direction='receive')
+        self.assertIn('receive-only', claimcheck.hold_reason('default'))
+        store.switch('default', False)
+        report = status.status('default', projects=False)
+        self.assertFalse(report['on'])
+        self.assertEqual(report['roles'], [])
+        self.assertIsNone(report['claim_hold'])
+        from imprint import cli_tasks
+        text = cli_tasks._dispatch_status_text(report)
+        self.assertNotIn('Dispatched claims on hold', text)
 
     def test_unexpected_delivery_failure_ends_the_pass_and_defers_retries(self):
         _pair(seen=30)

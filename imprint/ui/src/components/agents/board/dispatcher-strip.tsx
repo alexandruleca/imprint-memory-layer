@@ -433,7 +433,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   const setupShown = (data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone);
   const waiting = roles.length > 0 ? data.waiting ?? [] : [];
   const workIdle = roles.includes("work") && data.autonomy === "off";
-  const claimHold = data.claim_hold;
+  const claimHold = roles.length > 0 ? data.claim_hold : null;
   const attention = symptoms.length + paused.length + notes.length + githubNotes.length + failedSetup.length
     + (workIdle ? 1 : 0) + (claimHold ? 1 : 0);
   const first = data.running[0];
