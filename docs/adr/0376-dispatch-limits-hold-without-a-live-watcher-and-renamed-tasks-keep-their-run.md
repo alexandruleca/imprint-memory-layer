@@ -16,9 +16,9 @@ A Task renamed by an id collision on sync kept its old id in `former_ids`, but `
 ## Decision
 
 - **Concurrency under one write lock.** Recording a session run (`work` / `review` / `refine` / `mend` / `shepherd`) counts unfinished session runs inside the same SQLite `BEGIN IMMEDIATE` as the insert and refuses when at `dispatch.concurrency`. Land stays outside that gate.
-- **Deadline on the client.** Each Dispatched run's environment carries `IMPRINT_DISPATCH_DEADLINE`. The holder's MCP server renews no Dispatched claim past it. The dashboard loop also stops unfinished session processes whose started time plus `dispatch.session_minutes` has passed.
-- **Stable Task identity on the run.** Each session run stores the Board Task's `task_uid`. Resolution prefers that uid, then updates `run.task` to the current public id when a sync collision renamed it. `_uid` still finds a Task by current id or `former_ids` for ordinary Board lookups; alone it is not enough when the older colliding Task kept the original public id (ADR 0218).
-- **Deadline without a watcher.** `stop_past_deadline` is callable on its own (the dashboard tick also calls it) and stops overdue alive session processes; renew past `IMPRINT_DISPATCH_DEADLINE` renews no held claim.
+- **Deadline on the client.** Each Dispatched run's environment carries `IMPRINT_DISPATCH_DEADLINE`. The holder's MCP server renews no Dispatched claim past it. On that same renew path, once the deadline has passed, it also `request_stop`s its `IMPRINT_DISPATCH_RUN`, so the session ends with no watcher and no dashboard. The dashboard loop's `stop_past_deadline` remains a backup when the MCP server is gone too.
+- **Stable Task identity on the run.** Each session run stores the Board Task's `task_uid`. Resolution prefers that uid, then updates `run.task` to the current public id when a sync collision renamed it. `_uid` still finds a Task by current id or `former_ids` for ordinary Board lookups; alone it is not enough when the older colliding Task kept the original public id (ADR 0218). Cleanup removes the worktree path recorded on the run, not a path rebuilt from the (possibly renamed) public id.
+- **Deadline without a watcher.** The MCP renew path is the primary stop when the watcher is dead; `stop_past_deadline` stays available for the dashboard tick as a backup.
 
 ## Rejected alternatives
 
@@ -39,6 +39,6 @@ A Task renamed by an id collision on sync kept its old id in `former_ids`, but `
 
 ## Validation
 
-On 2026-12-05, in WSL on Linux x64: `tests/test_dispatch_ytc4j.py` — concurrent `store.add(..., concurrency=1)` yields one ok and one refused; `renew` past `IMPRINT_DISPATCH_DEADLINE` leaves a held claim unrenewed; `stop_past_deadline` stops an overdue alive run without a watcher; a real sync collision keeps the run on its `task_uid` while the older Task keeps the public id.
+On 2026-12-05, in WSL on Linux x64: `tests/test_dispatch_ytc4j.py` — concurrent `store.add(..., concurrency=1)` yields one ok and one refused; `renew` past `IMPRINT_DISPATCH_DEADLINE` leaves a held claim unrenewed; `tasks_tool.renew_now` past the deadline `request_stop`s the run with no dashboard; cleanup of a renamed run calls `remove_recorded` on the path stored at start; a real sync collision keeps the run on its `task_uid` while the older Task keeps the public id.
 
 Not verified: native Windows and macOS; a live Dispatched client with a killed watcher end-to-end.

@@ -98,17 +98,42 @@ class DeadlineRenewTests(LoopCase):
         state = tasks.get(self.task)
         self.assertEqual(state['holder']['session'], agent['session'])
 
-    def test_stop_past_deadline_stops_an_overdue_alive_run_without_a_watcher(self):
-        """Expiry is callable on its own; the dashboard tick is not required."""
+    def test_mcp_renew_past_deadline_stops_the_run_without_a_dashboard(self):
+        """The holder's MCP renew path ends the run; the dashboard tick is not required."""
+        from imprint import tasks_tool
         run = store.add({'id': 'overdue-run', 'workspace': 'default', 'task': self.task,
                          'title': 'late', 'project': 'shop', 'client': 'claude-code', 'role': 'work',
                          'pid': os.getpid(), 'pid_started': 'test', 'started_at': time.time() - 10_000})
-        with patch.object(dispatched, 'alive', return_value=True), \
+        agent = tasks.agent(f'dispatch:overdue-run', client='claude-code')
+        tasks.claim(self.task, actor=agent)
+        with patch.object(tasks_tool, 'session', return_value=agent['session']), \
              patch.object(dispatched, 'request_stop', return_value=run) as stop, \
-             patch.object(guards, 'limit', side_effect=lambda key: 1 if key == 'dispatch.session_minutes' else 0):
-            stopped = dispatched.stop_past_deadline()
-        self.assertEqual(stopped, ['overdue-run'])
+             patch.dict(os.environ, {
+                 'IMPRINT_DISPATCH_DEADLINE': str(time.time() - 1),
+                 'IMPRINT_DISPATCH_RUN': 'overdue-run',
+             }):
+            self.assertEqual(tasks_tool.renew_now(), 0)
         stop.assert_called_once_with('overdue-run', reason='reached its session time limit')
+
+    def test_cleanup_uses_the_recorded_worktree_after_a_task_rename(self):
+        """After run.task is updated to a renamed id, cleanup still removes the old path."""
+        from imprint.dispatch import loop
+        recorded = '/tmp/imprint-ytc4j-old-worktree'
+        run = store.add({'id': 'rename-clean', 'workspace': 'default', 'task': 'T-oldid01',
+                         'title': 'gone', 'project': 'shop', 'client': 'claude-code', 'role': 'work',
+                         'worktree': recorded, 'distro': None,
+                         'started_at': time.time() - 100, 'ended_at': time.time() - 1,
+                         'outcome': 'ok', 'detail': 'done'})
+        store.update('rename-clean', task='T-newid01')  # as _state_for_run would after a rename
+        run = store.get('rename-clean')
+        with patch.object(dispatched, '_state_for_run', return_value={'id': 'T-newid01', 'status': 'done'}), \
+             patch('imprint.dispatch.loop.folders.resolve', return_value={'ok': True, 'path': '/tmp/p', 'project': 'shop'}), \
+             patch('imprint.dispatch.loop.worktrees.remove_recorded', return_value=True) as remove_rec, \
+             patch('imprint.dispatch.loop.worktrees.remove') as remove_by_id:
+            self.assertEqual(loop.cleanup(), 1)
+        remove_rec.assert_called_once_with(recorded, None)
+        remove_by_id.assert_not_called()
+        self.assertTrue(store.get('rename-clean')['cleaned'])
 
 
 if __name__ == '__main__':
