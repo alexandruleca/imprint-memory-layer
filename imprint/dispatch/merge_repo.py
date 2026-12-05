@@ -1,4 +1,4 @@
-"""The repository Deploy and Land merge in (ADR 0389).
+"""The repository Deploy and Land merge in (ADR 0395).
 
 A project's repository is shared with the sessions that work in its
 worktrees, and some clients' sandboxes let a session write its object store.
@@ -104,6 +104,12 @@ def take(folder: dict, vault: str, task: str, wanted: dict[str, str]) -> None:
     if 'target' in wanted:
         git.run(vault, 'update-ref', KEPT, wanted['target'])
         git.run(vault, 'config', 'attr.tree', wanted['target'])
+        # git before 2.43 has no attr.tree: the base's top-level attributes, as
+        # every git reads them, in the merge repository's own attributes file.
+        code, attributes, _ = git.result(vault, 'cat-file', 'blob', f"{wanted['target']}:.gitattributes")
+        info = Path(vault, 'info')
+        info.mkdir(exist_ok=True)
+        (info / 'attributes').write_text(attributes + '\n' if code == 0 and attributes else '')
 
 
 def merge(vault: str, target: str, work: str, message: str) -> tuple[str | None, list[str]]:

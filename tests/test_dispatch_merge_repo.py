@@ -1,6 +1,6 @@
 """Deploy and Land merge in a repository of Imprint's own, whose objects all
 came through index-pack, never in the project's shared object store
-(ADR 0389)."""
+(ADR 0395)."""
 
 import os
 import subprocess
@@ -168,6 +168,28 @@ class MergeRepoTests(unittest.TestCase):
                                                 target)[0], 'pushed')
         self.assertGreater(first, 300)
         self.assertLess(self.objects(vault) - first, 20)
+
+    def test_the_bases_attributes_apply_even_where_git_has_no_attr_tree(self):
+        """git before 2.43 ignores attr.tree; a merge=union file still merges."""
+        sh(self.repo, 'checkout', '-q', 'dev')
+        (self.repo / '.gitattributes').write_text('NOTES.md merge=union\n')
+        (self.repo / 'NOTES.md').write_text('a\n')
+        sh(self.repo, 'add', '-A')
+        sh(self.repo, 'commit', '-qm', 'union notes')
+        sh(self.repo, 'checkout', '-qb', 'task/fghij-notes')
+        (self.repo / 'NOTES.md').write_text('a\ntask\n')
+        sh(self.repo, 'commit', '-qam', 'task notes')
+        work = sh(self.repo, 'rev-parse', 'HEAD')
+        sh(self.repo, 'checkout', '-q', 'dev')
+        (self.repo / 'NOTES.md').write_text('a\nbase\n')
+        sh(self.repo, 'commit', '-qam', 'base notes')
+        target = sh(self.repo, 'rev-parse', 'HEAD')
+        vault = merge_repo.ensure(self.folder)
+        merge_repo.take(self.folder, vault, 'T-fghij', {'target': target, 'work': work})
+        sh(vault, 'config', '--unset', 'attr.tree')  # as such a git would read it
+        merged, conflicts = merge_repo.merge(vault, target, work, 'Merge notes')
+        self.assertEqual(conflicts, [])
+        self.assertEqual(sorted(sh(vault, 'show', f'{merged}:NOTES.md').split()), ['a', 'base', 'task'])
 
     def test_the_project_serves_the_merge_repository_through_the_hardened_upload_pack(self):
         vault = merge_repo.ensure(self.folder)

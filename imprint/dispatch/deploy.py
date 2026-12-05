@@ -775,7 +775,7 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             if not (pr_work or prepared) and commit and not work.startswith(commit):
                 # The reviewed commit is not readable here, and work_commit fell back to its
                 # branch's tip: that answers whether it already landed, never what to land
-                # (ADR 0392).
+                # (ADR 0395).
                 _say_once(task, workspace, NOT_HERE, f'The Dispatcher on this device {NOT_HERE} ({commit[:12]} on '
                           f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it '
                           f'yourself. {_merge_link(folder, remote, into, branch)}')
@@ -855,7 +855,7 @@ def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: s
     repository and push it: ('pushed', how, commit pushed), ('conflict',
     files), or None when the remote refused the push because the base moved
     meanwhile. The merge reads only objects whose content matches their id,
-    never the project's shared object store (``merge_repo``, ADR 0389)."""
+    never the project's shared object store (``merge_repo``, ADR 0395)."""
     path = folder['path']
     vault = merge_repo.ensure(folder)
     merge_repo.take(folder, vault, task, {'target': target, 'work': commit})

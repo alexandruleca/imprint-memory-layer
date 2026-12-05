@@ -1,5 +1,5 @@
 ---
-title: ADR 0391 — Deploy and Land merge in a repository of Imprint's own
+title: ADR 0395 — Deploy and Land merge in a repository of Imprint's own
 description: Deploy and Land make the merge they push in a bare repository of Imprint's own per project, which takes every object through index-pack, so the merge reads only objects whose content matches their id, never the project's shared object store.
 ---
 

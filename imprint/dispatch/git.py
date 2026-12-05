@@ -167,7 +167,7 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         raise GitError(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
                        'of a fetch or push')
     args = isolation.out_of_submodules(args)
-    if upload_pack is not None:  # Imprint's own, for its merge repository's fetch (ADR 0389)
+    if upload_pack is not None:  # Imprint's own, for its merge repository's fetch (ADR 0395)
         at = isolation._subcommand_at(args)
         args = (*args[:at + 1], f'--upload-pack={upload_pack}', *args[at + 1:])
     if isolation.needs_drivers_off(args):
