@@ -10,6 +10,7 @@ from qdrant_client import QdrantClient
 
 from imprint import cli_viz, config, core_memories, imprint_graph as kg, organize, projects, vectorstore as vs
 from imprint import workspace_policy as policy
+from dashboard_client import dashboard_client
 
 
 class Fixture(unittest.TestCase):
@@ -408,7 +409,7 @@ class ReopenTests(Fixture):
     def test_the_dashboard_reopens_through_the_api(self):
         from fastapi.testclient import TestClient
         from imprint.api import app
-        client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        client = dashboard_client(app)
         organize.decide(self.workspace, [{'origin': 'Desktop', 'source': 'Desktop/call.txt'}], accept=False)
         reply = client.post('/api/organize/reopen', json={'workspace': self.workspace,
                                                           'items': [{'origin': 'Desktop', 'source': 'Desktop/call.txt'}]})

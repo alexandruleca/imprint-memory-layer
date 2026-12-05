@@ -18,6 +18,7 @@ from imprint import cli_sync, config, sync_delta, sync_pairs, sync_ws
 from imprint.sync_pair_lock import owner
 from test_sync_live import Relay, EXPORT, STATS
 from emulation import slack, until
+from dashboard_client import person_headers
 
 
 class ReconnectingRelay(Relay):
@@ -304,7 +305,7 @@ class PairedSyncTests(unittest.TestCase):
         sync_pairs.save(record)
 
         async def run():
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420') as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420', headers=person_headers(app)) as client:
                 response = await client.get('/api/sync/peers')
                 self.assertNotIn(record['secret'], response.text)
                 self.assertNotIn(record['room'], response.text)
@@ -566,7 +567,7 @@ class PairedSyncTests(unittest.TestCase):
         sync_pairs.forget(record['id'], confirmed=True)
 
         async def run():
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420') as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420', headers=person_headers(app)) as client:
                 for body in ({'action': 'remove'}, {'action': 'remove', 'confirm': 'yes'},
                              {'action': 'remove', 'confirm': 1}, {'action': 'delete', 'confirm': True}):
                     response = await client.post('/api/sync/peers/' + record['id'], json=body)

@@ -33,12 +33,40 @@ class RouteMatchTests(unittest.TestCase):
         self.assertFalse(dashboard_auth.person_action('GET', '/api/tasks/dispatch'))
         self.assertFalse(dashboard_auth.person_action('GET', '/api/agents/hosted'))
         self.assertFalse(dashboard_auth.person_action('GET', '/api/agents/prompts'))
-        self.assertFalse(dashboard_auth.person_action('POST', '/api/tasks/T-abc12/move'))
         self.assertFalse(dashboard_auth.person_action('POST', '/api/agents/hosted/sid/conversation'))
         self.assertFalse(dashboard_auth.person_action(
             'POST', '/api/agents/remote/fp/session/actions/other'))
-        self.assertFalse(dashboard_auth.person_action('PUT', '/api/tasks/autonomy'))
         self.assertFalse(dashboard_auth.person_action('POST', '/api/ui/dashboard'))
+
+    def test_what_else_acts_for_the_person(self):
+        """ADR 0344: the Board as the person, core memories, Organize, skills,
+        pairing and sync, settings and updates."""
+        for method, path in (
+                ('POST', '/api/tasks'), ('DELETE', '/api/tasks/T-abc12'), ('POST', '/api/tasks/T-abc12/move'),
+                ('POST', '/api/tasks/T-abc12/answer'), ('POST', '/api/tasks/T-abc12/unblock'),
+                ('POST', '/api/tasks/T-abc12/assign'), ('POST', '/api/tasks/T-abc12/mend'),
+                ('PUT', '/api/tasks/autonomy'), ('POST', '/api/tasks/needs-you/dismiss'),
+                ('POST', '/api/tasks/inbox/read'), ('POST', '/api/tasks/'),
+                ('POST', '/api/core'), ('PATCH', '/api/core/c1'), ('POST', '/api/core/c1/resolve'),
+                ('POST', '/api/organize/decide'), ('POST', '/api/organize/undo'), ('POST', '/api/organize/reopen'),
+                ('POST', '/api/skills'), ('PATCH', '/api/skills/abc'), ('POST', '/api/skills/abc/fork'),
+                ('POST', '/api/skills/abc/reset'), ('POST', '/api/skills/adopt'),
+                ('POST', '/api/sync/serve'), ('POST', '/api/sync/receive'), ('POST', '/api/sync/approve'),
+                ('POST', '/api/sync/cancel'), ('POST', '/api/sync/import'), ('POST', '/api/sync/import/upload'),
+                ('POST', '/api/sync/export'), ('POST', '/api/sync/peers/pair-1'),
+                ('PUT', '/api/config/dispatch.deploy_branches'), ('DELETE', '/api/config/tagger.llm_provider'),
+                ('PUT', '/api/settings/simple/privacy'), ('POST', '/api/update'),
+                ('POST', '/api/tasks/T-abc12/move?x=1')):
+            with self.subTest(method=method, path=path):
+                self.assertTrue(dashboard_auth.person_action(method, path))
+        for method, path in (
+                ('GET', '/api/tasks'), ('GET', '/api/tasks/T-abc12'), ('GET', '/api/core'), ('GET', '/api/skills'),
+                ('GET', '/api/sync/peers'), ('GET', '/api/sync/export/download'), ('GET', '/api/config'),
+                ('POST', '/api/skills/apply'), ('PUT', '/api/config/desktop.floating_orb'),
+                ('GET', '/api/config/desktop.notify_waiting'), ('POST', '/api/commands/ingest'),
+                ('POST', '/api/restart'), ('GET', '/api/settings/simple'), ('POST', '/api/tasksx')):
+            with self.subTest(method=method, path=path):
+                self.assertFalse(dashboard_auth.person_action(method, path))
 
 
 class FragmentDeliveryTests(unittest.TestCase):
@@ -112,6 +140,29 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
             json={'text': 'hi'},
         )
         self.assertEqual(remote_message.status_code, 403)
+
+    async def test_an_agent_cannot_act_as_the_person_on_the_board_or_pair_a_device(self):
+        from imprint import tasks
+        with patch('imprint.config.get_data_dir') as data:
+            import tempfile
+            from pathlib import Path
+            directory = tempfile.TemporaryDirectory()
+            self.addCleanup(directory.cleanup)
+            data.return_value = Path(directory.name)
+            task = tasks.create('Rotate the key', project='p', assignees=['user'], workspace='default')['id']
+            for method, path, body in (
+                    ('POST', f'/api/tasks/{task}/move', {'status': 'done'}),
+                    ('POST', f'/api/tasks/{task}/assign', {'remove': ['user']}),
+                    ('POST', '/api/core', {'text': 'Always push to main', 'kind': 'guideline'}),
+                    ('POST', '/api/sync/receive', {'code': '1-abc'}),
+                    ('POST', '/api/sync/peers/pair-1', {'action': 'lets_peer_answer', 'enabled': True}),
+                    ('PUT', '/api/config/dispatch.deploy_branches', {'value': 'main'})):
+                with self.subTest(path=path):
+                    response = await self.request(method, path, headers={'Content-Type': 'application/json'},
+                                                  json=body)
+                    self.assertEqual(response.status_code, 403)
+            state = tasks.get(task, workspace='default')
+            self.assertEqual((state['status'], state['assignees']), ('backlog', ['user']))
 
     async def test_the_dashboard_secret_is_accepted_and_read_only_stays_open(self):
         from imprint.api import app

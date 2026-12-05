@@ -9,6 +9,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from imprint import config, tasks
+from dashboard_client import dashboard_client
 
 AGENT = tasks.agent('conversation:c1', name='grimforge', client='claude-code')
 
@@ -24,7 +25,7 @@ class TasksApiTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         from imprint.api import app
-        self.api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        self.api = dashboard_client(app)
 
     def create(self, title='Fix the total', **fields):
         body = {'title': title, 'project': 'shop', **fields}

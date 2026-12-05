@@ -20,18 +20,32 @@ HEADER = "X-Imprint-Dashboard"
 ENV = "IMPRINT_DASHBOARD_SECRET"
 FRAGMENT = "dashboard"
 
-# Person-acting writes named by T-ew8n2 / ADR 0320. Path is matched after the
+# Person-acting writes named by T-ew8n2 / ADR 0320 and ADR 0344. Path is matched after the
 # query string is stripped; hosted session ids and prompt ids are opaque.
 # Remote ``message`` and ``stop`` mirror hosted send and Dispatcher stop on a
 # paired device (live_link._act), so they take the same gate as the local routes.
+_WRITES = ("POST", "PUT", "PATCH", "DELETE")
 _PERSON_ACTIONS = (
-    ("PUT", re.compile(r"^/api/tasks/dispatch$")),
-    ("POST", re.compile(r"^/api/tasks/dispatch/[^/]+/stop$")),
-    ("POST", re.compile(r"^/api/tasks/[^/]+/(pickup|dispatch)$")),
     ("POST", re.compile(r"^/api/agents/prompts/[^/]+/answer$")),
     ("POST", re.compile(r"^/api/agents/remote/[^/]+/[^/]+/actions/(answer|message|stop)$")),
     ("POST", re.compile(r"^/api/agents/hosted$")),
     ("POST", re.compile(r"^/api/agents/hosted/[^/]+/(messages|cancel|stop|reopen)$")),
+    # ADR 0344 adds what else acts for the person: every Board write, which the
+    # API makes as the person (the Dispatcher's switch and Ready for pickup
+    # among them); the person's core memories, Organize decisions and skills;
+    # pairing and sync; settings, but for the desktop app's own ``desktop.*``
+    # keys it writes from the tray; and updates.
+    (_WRITES, re.compile(r"^/api/tasks(/.*)?$")),
+    ("POST", re.compile(r"^/api/core(/[^/]+/resolve)?$")),
+    ("PATCH", re.compile(r"^/api/core/[^/]+$")),
+    ("POST", re.compile(r"^/api/organize/(decide|undo|reopen)$")),
+    ("POST", re.compile(r"^/api/skills(/adopt|/[^/]+/(fork|reset))?$")),
+    ("PATCH", re.compile(r"^/api/skills/[^/]+$")),
+    ("POST", re.compile(r"^/api/sync/(serve|receive|approve|cancel|import|import/upload|export)$")),
+    ("POST", re.compile(r"^/api/sync/peers/[^/]+$")),
+    (("PUT", "DELETE"), re.compile(r"^/api/config/(?!desktop\.).+$")),
+    ("PUT", re.compile(r"^/api/settings/simple/.+$")),
+    ("POST", re.compile(r"^/api/update$")),
 )
 
 
@@ -66,7 +80,8 @@ def secret_from_fragment(fragment: str) -> str | None:
 
 def person_action(method: str, path: str) -> bool:
     path = path.split("?", 1)[0]
-    return any(method == want and pattern.fullmatch(path) for want, pattern in _PERSON_ACTIONS)
+    return any((method == want if isinstance(want, str) else method in want) and pattern.fullmatch(path)
+               for want, pattern in _PERSON_ACTIONS)
 
 
 def authorized(headers, secret: str) -> bool:

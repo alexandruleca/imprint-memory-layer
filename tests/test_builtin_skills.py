@@ -18,6 +18,7 @@ from emulation import slack
 from imprint import config, registry, registry_files
 
 from tests.test_registry import skill
+from dashboard_client import dashboard_client
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -349,7 +350,7 @@ class BuiltinSkillTests(unittest.TestCase):
     def test_the_dashboard_marks_built_ins_and_forks_resets_and_disables_them(self):
         from fastapi.testclient import TestClient
         from imprint.api import app
-        client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        client = dashboard_client(app)
         board = self.builtin()
         with patch.object(registry_files, '_clients', return_value=self.clients):
             [listed] = client.get('/api/skills').json()['items']

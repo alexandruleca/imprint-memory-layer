@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import config, core_memories, sync_delta, sync_ws
+from dashboard_client import dashboard_client
 
 
 class CoreMemoryTests(unittest.TestCase):
@@ -270,7 +271,7 @@ class ServerTests(unittest.TestCase):
     def test_the_dashboard_returns_a_proposal_to_proposed_but_not_one_the_user_wrote(self):
         from fastapi.testclient import TestClient
         from imprint.api import app
-        client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        client = dashboard_client(app)
         proposal = core_memories.propose_guideline('Prefers small pull requests')
         written = core_memories.add('Commit only when asked')
         recorded = core_memories.record('Asks about pull requests')
