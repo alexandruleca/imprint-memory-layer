@@ -14,7 +14,7 @@ import time
 from contextlib import closing, nullcontext
 from typing import Callable
 
-from .. import processes, tasks
+from .. import git_isolation, processes, tasks
 from ..tasks.actors import SYSTEM
 from ..tasks.store import _events, _state, _uid, _writing
 from ..tasks.view import _view
@@ -191,8 +191,13 @@ def _repoint_handoff(run: dict, *, task: str, evidence: str, workspace: str) -> 
     remote = guards.remote_of(folder, guards.recorded_base(state['id'], workspace) or guards.project_base(folder, workspace))
     if not remote:
         return False, f"{state['id']}'s project has no remote to check the handoff against"
+    names = git.run(path, 'remote').splitlines()
+    if odd := [name for name in names if not git_isolation.remote_name_ok(name)]:
+        # Named like an option, it would reach git as one (ADR 0394); and leaving it out
+        # would leave the handoff's absence from it unproven.
+        return False, f"{state['id']}'s project has a remote whose name git would read as an option: {odd[0]!r}"
     try:
-        remotes = {name: _remote_refs(path, name) for name in git.run(path, 'remote').splitlines()}
+        remotes = {name: _remote_refs(path, name) for name in names}
         with git.local_reads(git.TIMEOUT):
             _verify_remote_absence(path, recorded, remotes)
     except git.GitError as error:

@@ -128,7 +128,7 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
         isolated = isolation.prefix(windows=False if distro else None)
     except isolation.HooksFolderNotEmpty as error:
         raise GitError(str(error)) from None
-    env = {**isolation.env(windows=False if distro else None), **(env or {})}
+    env = {**isolation.own_env(windows=False if distro else None), **(env or {})}
     options: dict = {}
     if sys.platform == 'win32':
         # Output is captured; the windowless desktop service must not open a console (ADR 0026).
@@ -163,13 +163,20 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             raise GitError('Local Git time budget expired')
         # A partial clone may otherwise fetch missing objects during a read.
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
-    args = isolation.submodules_by_commit(args)
+    if (foreign := isolation.foreign_pack_option(args)) is not None:
+        raise GitError(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
+                       'of a fetch or push')
+    args = isolation.out_of_submodules(args)
     if isolation.needs_drivers_off(args):
-        env = {**(env or {}), **_drivers_off(path, args, timeout)}
+        settings, listing = _drivers_off(path, args, timeout)
+        args, route = _push_route(path, isolation.pack_programs(args, listing), timeout)
+        env = {**(env or {}), **settings, **isolation.lazy_fetch_env(listing), **route}
         if deadline is not None:
             timeout = min(timeout, deadline - time.monotonic())
             if timeout <= 0:
                 raise GitError('Local Git time budget expired')
+    else:
+        env = {**(env or {}), **isolation.lazy_fetch_env(None)}
     argv, options = command(path, *args, env=env)
     if stdin is not None:
         options['input'] = stdin.encode('utf-8')
@@ -183,19 +190,21 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             proc.stderr.decode('utf-8', 'replace').strip())
 
 
-def _drivers_off(path: str, args: tuple, timeout: float) -> dict[str, str]:
+def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str], bytes]:
     """git's environment settings that keep the merge drivers, filters and
     diff programs the repository's own settings define from running when git
     runs ``args``, and keep a status it starts out of submodules (ADR 0387).
     GitError when they cannot be read, or cannot be passed to git exactly:
-    then no command that could run one does."""
+    then no command that could run one does. Also returns the settings read."""
     end = time.monotonic() + timeout
+
+    lazy: dict[str, str] = {}
 
     def run_query(*query: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
         left = end - time.monotonic()
         if left <= 0:
             raise GitError(f'git did not answer within {timeout:g} seconds on {path}')
-        argv, options = command(path, *query)
+        argv, options = command(path, *query, env=lazy)
         try:
             return subprocess.run(argv, input=stdin, capture_output=True, timeout=left, check=False, **options)
         except FileNotFoundError:
@@ -212,12 +221,54 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> dict[str, str]:
         err = proc.stderr.decode('utf-8', 'replace').strip()
         raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
     listing = proc.stdout
+    lazy.update(isolation.lazy_fetch_env(listing))  # for the reads below, as for the command
     try:
         submodules = isolation.submodules_by_commit_settings(args, listing, read)
         # Inside a WSL distribution command() numbers them from 0 again.
-        return isolation.drivers_env(listing, args, os.environ, submodules)
+        return isolation.drivers_env(listing, args, os.environ, submodules), listing
     except isolation.UnpassableSetting as error:
         raise GitError(f'{path}: {error}') from None
+
+
+def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str, str]]:
+    """``args`` and environment for a push, by where git will send it (ADR
+    0394): every URL of the remote as git rewrites it (``remote get-url
+    --push --all``). To paths on this machine alone, the target's
+    receive-pack runs with none of its programs (``local_receive_pack``);
+    to none, git may reach no path at all (``NETWORK_PROTOCOLS``), which
+    also covers a push to a URL that is not a configured remote. A remote
+    whose push URLs mix the two is refused."""
+    if isolation.subcommand(args) != 'push':
+        return args, {}
+    at, remote = isolation.first_positional(args)
+    network = {'GIT_ALLOW_PROTOCOL': isolation.NETWORK_PROTOCOLS}
+    if remote is None:
+        return args, network
+    argv, options = command(path, 'remote', 'get-url', '--push', '--all', '--', remote)
+    try:
+        proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
+    except FileNotFoundError:
+        raise GitError(f'{argv[0]} is not installed') from None
+    except subprocess.TimeoutExpired:
+        raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+    urls = [url for url in proc.stdout.decode('utf-8', 'surrogateescape').splitlines() if url] \
+        if proc.returncode == 0 else []
+    distro, _ = location(path)
+    windows = isolation.windows_host() and not distro  # Git for Windows reads a drive letter
+    local = [isolation.is_local_url(url, windows) for url in urls]
+    if not any(local):
+        return args, network
+    if not all(local):
+        raise GitError(f'{path}: the push URLs of {remote} mix paths on this machine and remote servers; '
+                       "Imprint pushes to one or the other")
+    try:
+        hooks = (isolation.POSIX_NO_HOOKS if distro or not isolation.windows_host()
+                 else str(isolation.no_hooks_folder()))
+    except isolation.HooksFolderNotEmpty as error:
+        raise GitError(str(error)) from None
+    sub = isolation._subcommand_at(args)
+    kept = tuple(arg for arg in args[sub + 1:] if not arg.startswith('--receive-pack'))
+    return (*args[:sub + 1], f'--receive-pack={isolation.local_receive_pack(hooks)}', *kept), {}
 
 
 def diagnostic(out: str, err: str, fallback: str) -> str:
@@ -253,7 +304,7 @@ def upstream_remote(path: str, branch: str | None) -> str | None:
         remote = run(path, 'config', '--get', f'branch.{branch}.remote')
     except GitError:
         return None
-    return remote if remote and remote != '.' else None
+    return remote if remote and remote != '.' and isolation.remote_name_ok(remote) else None
 
 
 def _lfs_upload(path: str, remote: str, commit: str) -> None:
@@ -602,7 +653,7 @@ def branches(path: str) -> dict:
 def listed_remote(listing: dict, branch: str | None) -> str | None:
     """``upstream_remote`` for a local branch, read from a ``branches`` listing."""
     remote = listing['heads'].get(branch or '', ('', '', ''))[1]
-    return remote if remote and remote != '.' else None
+    return remote if remote and remote != '.' and isolation.remote_name_ok(remote) else None
 
 
 def upstream_ref(listing: dict, base: str) -> str | None:

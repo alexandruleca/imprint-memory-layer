@@ -3,9 +3,10 @@ title: ADR 0387 — Imprint's git runs no merge driver, filter or diff program a
 description: Before a git command that can check out, merge or diff file content, Imprint reads the merge drivers, clean and smudge filters and diff programs the repository's own settings define and replaces each for that command, a merge driver by git's own merge, and checks out new worktrees itself, so a branch's .gitattributes cannot make Imprint's merges and checkouts run them; the person's global and system settings, and git-lfs's own filter, still apply.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0379](0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md) — what else Imprint's git does not run: merge drivers, filters and diff programs the repository's own settings define
+- Amended by: [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) — transports, signing programs and pack programs a repository's settings name
 - Related: [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) (the git folder outside Codex's sandbox), [ADR 0378](0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md) (history as the remote has it), [worktrees](../dispatcher/worktrees.md), [threat model](../threat-model.md)
 
 ## Context

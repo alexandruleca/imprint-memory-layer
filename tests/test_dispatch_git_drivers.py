@@ -111,7 +111,7 @@ class DriverTests(unittest.TestCase):
                          [('merge.picked.driver', git_isolation.GITS_OWN_MERGE), ('filter.lfs.clean', ''),
                           ('filter.lfs.required', 'false'), ('diff.picked.textconv', '')])
         self.assertFalse(git_isolation.needs_drivers_off(('rev-parse', 'HEAD')))
-        self.assertFalse(git_isolation.needs_drivers_off(('-c', 'core.hooksPath=/x', 'push', 'origin')))
+        self.assertTrue(git_isolation.needs_drivers_off(('-c', 'core.hooksPath=/x', 'push', 'origin')))
         self.assertTrue(git_isolation.needs_drivers_off(('-c', 'a=b', 'merge', 'dev')))
         self.assertTrue(git_isolation.needs_drivers_off(('worktree', 'add', 'x')))
         self.assertFalse(git_isolation.needs_drivers_off(('hash-object', '--no-filters', '--', 'x')))
@@ -349,11 +349,11 @@ class DriverTests(unittest.TestCase):
         git.result(str(self.repo), 'merge', '--abort')
         adr_landing._git(str(self.repo), 'status', '--porcelain')
         self.assertEqual(self.programs_run(), [])
-        self.assertEqual(git_isolation.submodules_by_commit(('-c', 'a=b', 'diff', '--ignore-submodules=all')),
+        self.assertEqual(git_isolation.out_of_submodules(('-c', 'a=b', 'diff', '--ignore-submodules=all')),
                          ('-c', 'a=b', 'diff', '--ignore-submodules=all'))
-        self.assertEqual(git_isolation.submodules_by_commit(('status', '--porcelain')),
+        self.assertEqual(git_isolation.out_of_submodules(('status', '--porcelain')),
                          ('status', '--ignore-submodules=dirty', '--porcelain'))
-        self.assertEqual(git_isolation.submodules_by_commit(('merge', 'dev')), ('merge', 'dev'))
+        self.assertEqual(git_isolation.out_of_submodules(('merge', 'dev')), ('merge', 'dev'))
 
     def test_a_submodules_own_filter_never_runs_even_when_the_repository_recurses(self):
         library = self.root / 'library'

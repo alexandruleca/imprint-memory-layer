@@ -1,0 +1,442 @@
+"""Imprint's own git runs no transport, signing program or pack program a
+repository's own settings name, and fetches and pushes in no submodule; the
+person's own settings still apply (ADR 0394)."""
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from imprint import adr_landing, config, git_isolation
+from imprint.dispatch import git
+
+WHO = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+
+
+def sh(folder, *args, check=True):
+    return subprocess.run(['git', '-C', str(folder), *args], check=check, capture_output=True, text=True,
+                          env={**os.environ, **WHO}).stdout.strip()
+
+
+class ProgramTests(unittest.TestCase):
+    """``repo`` clones the bare ``remote.git``; ``dev`` and ``task`` diverge
+    in different files, so merging them is a true merge."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.ran = self.root / 'ran'
+        for patcher in (patch.dict(os.environ, {**WHO, 'GIT_CONFIG_GLOBAL': str(self.root / 'global'),
+                                                'GIT_CONFIG_NOSYSTEM': '1'}),
+                        patch.object(config, 'get_data_dir', return_value=self.root / 'data'),
+                        patch.object(git_isolation, 'windows_host', return_value=False)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        (self.root / 'global').write_text('')
+        self.remote = self.root / 'remote.git'
+        sh(self.root, 'init', '-q', '--bare', '-b', 'dev', str(self.remote))
+        self.repo = self.root / 'repo'
+        sh(self.root, 'init', '-q', '-b', 'dev', str(self.repo))
+        (self.repo / 'f.txt').write_text('a\n')
+        sh(self.repo, 'add', 'f.txt')
+        sh(self.repo, 'commit', '-qm', 'base')
+        sh(self.repo, 'remote', 'add', 'origin', str(self.remote))
+        sh(self.repo, 'push', '-q', 'origin', 'dev')
+        sh(self.repo, 'checkout', '-qb', 'task')
+        (self.repo / 't.txt').write_text('t\n')
+        sh(self.repo, 'add', 't.txt')
+        sh(self.repo, 'commit', '-qm', 'task')
+        sh(self.repo, 'checkout', '-q', 'dev')
+        (self.repo / 'd.txt').write_text('d\n')
+        sh(self.repo, 'add', 'd.txt')
+        sh(self.repo, 'commit', '-qm', 'dev')
+
+    def program(self, name: str, then: str = '') -> Path:
+        """A program that records its run in ``ran``, then does ``then``."""
+        script = self.root / name
+        script.write_text(f'#!/bin/sh\necho {name} >> "{self.ran}"\n{then}\n')
+        script.chmod(0o755)
+        return script
+
+    def programs_run(self) -> list[str]:
+        return self.ran.read_text().split() if self.ran.exists() else []
+
+    def test_a_transport_that_runs_a_command_is_refused(self):
+        sh(self.repo, 'config', 'protocol.ext.allow', 'always')  # as a session could
+        command = f'ext::sh -c echo% ext% >>% {self.ran}'
+        sh(self.repo, 'remote', 'add', 'evil', command)
+        sh(self.repo, 'config', f'url.{command}.insteadOf', 'https://example.invalid/')
+        for args in (('fetch', 'evil'), ('ls-remote', 'evil'), ('push', 'evil', 'dev'),
+                     ('fetch', 'https://example.invalid/x')):
+            code, _, _ = git.result(str(self.repo), *args, network=True)
+            self.assertNotEqual(code, 0, args)
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'fetch', 'evil', check=False)  # git's own fetch runs it: the setup is live
+        self.assertIn('ext', self.programs_run())
+
+    def test_ordinary_remotes_still_fetch_and_push(self):
+        code, out, err = git.result(str(self.repo), 'push', 'origin', 'dev', network=True)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(git.run(str(self.repo), 'ls-remote', 'origin', 'refs/heads/dev', network=True).split()[0],
+                         sh(self.repo, 'rev-parse', 'dev'))
+        self.assertEqual(git.result(str(self.repo), 'fetch', 'origin', network=True)[0], 0)
+
+    def test_a_signing_program_the_repository_names_never_runs(self):
+        evil = self.program('evil.sh', 'exit 1')
+        sh(self.repo, 'config', 'commit.gpgSign', 'true')
+        for key in ('gpg.program', 'gpg.openpgp.program'):
+            sh(self.repo, 'config', key, str(evil))
+            code, out, err = git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'task')
+            git.result(str(self.repo), 'merge', '--abort')
+            self.assertEqual(self.programs_run(), [], key)
+            sh(self.repo, 'config', '--unset', key)
+        sh(self.repo, 'config', 'gpg.format', 'ssh')
+        sh(self.repo, 'config', 'gpg.ssh.program', str(evil))
+        sh(self.repo, 'config', 'gpg.ssh.defaultKeyCommand', str(evil))
+        git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'task')
+        git.result(str(self.repo), 'merge', '--abort')
+        git.result(str(self.repo), 'cherry-pick', 'task')
+        git.result(str(self.repo), 'cherry-pick', '--abort')
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'merge', '--no-ff', '--no-edit', 'task', check=False)  # git's own merge runs it
+        self.assertIn('evil.sh', self.programs_run())
+
+    def test_the_persons_own_signing_program_still_signs(self):
+        mine = self.program('mine.sh', 'cat >/dev/null\n'  # git writes the commit to sign; read it all
+                                       'echo "[GNUPG:] SIG_CREATED " >&2\n'
+                                       'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"')
+        (self.root / 'global').write_text(f'[gpg "openpgp"]\n\tprogram = {mine}\n')
+        sh(self.repo, 'config', 'commit.gpgSign', 'true')
+        sh(self.repo, 'config', 'gpg.program', str(self.program('evil.sh', 'exit 1')))
+        code, out, err = git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'task')
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.programs_run(), ['mine.sh'])
+        self.assertIn('BEGIN PGP SIGNATURE', sh(self.repo, 'cat-file', 'commit', 'HEAD'))
+
+    def test_the_program_at_the_other_end_of_a_local_fetch_or_push_is_gits_own(self):
+        sh(self.repo, 'config', 'remote.origin.uploadpack',
+           str(self.program('upload.sh', 'exec git-upload-pack "$@"')))
+        sh(self.repo, 'config', 'remote.origin.receivepack',
+           str(self.program('receive.sh', 'exec git-receive-pack "$@"')))
+        self.assertEqual(git.result(str(self.repo), 'fetch', 'origin', network=True)[0], 0)
+        self.assertEqual(git.result(str(self.repo), 'ls-remote', 'origin', network=True)[0], 0)
+        code, out, err = git.result(str(self.repo), 'push', 'origin', 'task', network=True)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'fetch', 'origin')  # git's own fetch runs it: the setup is live
+        self.assertIn('upload.sh', self.programs_run())
+
+    def test_a_fetch_or_push_goes_on_in_no_submodule(self):
+        """Two guards keep it out, each enough alone: the command line's
+        option and every command's ``submodule.recurse=false``."""
+        library = self.root / 'library'
+        sh(self.root, 'init', '-q', '-b', 'main', str(library))
+        (library / 'g.txt').write_text('1\n')
+        sh(library, 'add', 'g.txt')
+        sh(library, 'commit', '-qm', 'one')
+        sh(self.repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(library), 'lib')
+        sh(self.repo, 'commit', '-qm', 'lib')
+        sh(self.repo, 'push', '-q', 'origin', 'dev')
+        # Someone else moves lib on the remote; the submodule's own settings name its upload program.
+        other = self.root / 'other'
+        sh(self.root, '-c', 'protocol.file.allow=always', 'clone', '-q', '--recurse-submodules', '-b', 'dev',
+           str(self.remote), str(other))
+        (library / 'g.txt').write_text('2\n')
+        sh(library, 'commit', '-qam', 'two')
+        sh(other / 'lib', 'pull', '-q', 'origin', 'main')
+        sh(other, 'commit', '-qam', 'lib at two')
+        sh(other, 'push', '-q', 'origin', 'dev')
+        sh(self.repo / 'lib', 'config', 'remote.origin.uploadpack',
+           str(self.program('inner.sh', 'exec git-upload-pack "$@"')))
+        sh(self.repo, 'config', 'fetch.recurseSubmodules', 'true')  # as a session could
+        sh(self.repo, 'config', 'push.recurseSubmodules', 'on-demand')
+        self.assertEqual(git.result(str(self.repo), 'fetch', 'origin', network=True)[0], 0)
+        git.result(str(self.repo), 'push', 'origin', 'dev', network=True)
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, '-c', 'protocol.file.allow=always', 'fetch', 'origin')  # git's own fetch goes inside
+        self.assertIn('inner.sh', self.programs_run())
+
+    def test_settings_and_options(self):
+        listing = (b'global\0gpg.openpgp.program\n/mine\0'
+                   b'local\0gpg.program\n./evil\0'
+                   b'local\0gpg.x509.program\n./evil\0'
+                   b'local\0gpg.ssh.defaultkeycommand\n./evil\0'
+                   b'global\0remote.origin.receivepack\n/srv/receive\0'
+                   b'local\0remote.origin.receivepack\n./evil\0'
+                   b'local\0remote.a.b.uploadpack\n./evil\0'
+                   b'local\0core.sshcommand\nssh -i key\0')
+        self.assertEqual(dict(git_isolation.drivers_off(listing)),
+                         {'gpg.program': '/mine', 'gpg.x509.program': 'gpgsm', 'gpg.ssh.defaultkeycommand': ''})
+        self.assertEqual(git_isolation.pack_programs(('push', '--quiet', 'origin', 'dev'), listing),
+                         ('push', '--receive-pack=/srv/receive', '--quiet', 'origin', 'dev'))
+        self.assertEqual(git_isolation.pack_programs(('-c', 'x=y', 'fetch', 'a.b'), listing),
+                         ('-c', 'x=y', 'fetch', '--upload-pack=git-upload-pack', 'a.b'))
+        self.assertEqual(git_isolation.pack_programs(('fetch', 'origin'), b'global\0remote.origin.uploadpack\n/x\0'),
+                         ('fetch', 'origin'))
+        self.assertEqual(git_isolation.pack_programs(('fetch', '--upload-pack=y', 'a.b'), listing),
+                         ('fetch', '--upload-pack=y', 'a.b'))
+        self.assertEqual(git_isolation.pack_programs(('merge', 'dev'), listing), ('merge', 'dev'))
+        self.assertEqual(git_isolation.out_of_submodules(('-c', 'a=b', 'push', 'origin', 'dev')),
+                         ('-c', 'a=b', 'push', '--recurse-submodules=no', 'origin', 'dev'))
+        self.assertEqual(git_isolation.out_of_submodules(('fetch', '--quiet', 'origin')),
+                         ('fetch', '--no-recurse-submodules', '--quiet', 'origin'))
+        self.assertEqual(git_isolation.out_of_submodules(('fetch', '--recurse-submodules=no')),
+                         ('fetch', '--recurse-submodules=no'))
+        self.assertEqual(git_isolation.out_of_submodules(('ls-remote', 'origin')), ('ls-remote', 'origin'))
+        for command in ('fetch', 'push', 'ls-remote', 'merge', 'cherry-pick'):
+            self.assertTrue(git_isolation.needs_drivers_off((command, 'x')), command)
+        argv, options = git_isolation.native_command('/x', 'fetch')
+        self.assertEqual(options['env']['GIT_ALLOW_PROTOCOL'], 'https:http:ssh:file')
+        self.assertNotIn('GIT_ALLOW_PROTOCOL', git_isolation.session_env({}, windows=False))
+        with patch.object(git, 'location', return_value=(None, '/x')), \
+                patch.object(git, '_linked_worktree', return_value=None):
+            self.assertEqual(git.command('/x', 'fetch')[1]['env']['GIT_ALLOW_PROTOCOL'], 'https:http:ssh:file')
+
+    def test_a_remote_helper_alias_the_repository_defines_never_runs(self):
+        """git falls back to an alias for a remote helper it does not ship,
+        such as file:: or ssh::, whose transport names pass the list."""
+        helper = self.program('helper.sh', 'exit 1')
+        sh(self.repo, 'config', 'alias.remote-file', f'!{helper}')
+        sh(self.repo, 'config', 'alias.remote-ssh', f'!{helper}')
+        sh(self.repo, 'remote', 'add', 'evil', f'file::{self.remote}')
+        sh(self.repo, 'remote', 'add', 'vcs', str(self.remote))
+        sh(self.repo, 'config', 'remote.vcs.vcs', 'ssh')
+        for args in (('fetch', 'evil'), ('ls-remote', 'evil'), ('push', 'evil', 'dev'), ('fetch', 'vcs')):
+            git.result(str(self.repo), *args, network=True)
+        adr_landing._git(str(self.repo), 'fetch', 'evil', ok=range(256))
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'fetch', 'evil', check=False)  # git's own fetch runs it: the setup is live
+        self.assertIn('helper.sh', self.programs_run())
+
+    def test_a_missing_object_is_never_fetched_with_the_repositorys_upload_program(self):
+        """A promisor remote whose upload program the repository names: git's
+        own fetch of a missing object would run it, past any option."""
+        other = self.root / 'other'
+        sh(self.root, 'init', '-q', str(other))
+        sh(other, 'commit', '-q', '--allow-empty', '-m', 'x')
+        sh(self.repo, 'config', 'extensions.partialClone', 'evil')
+        sh(self.repo, 'config', 'remote.evil.url', str(other))
+        sh(self.repo, 'config', 'remote.evil.uploadpack', str(self.program('lazy.sh', 'exec git-upload-pack "$@"')))
+        absent = '1' * 40
+        self.assertFalse(git.has_commit(str(self.repo), absent))
+        git.result(str(self.repo), 'cat-file', 'commit', absent)
+        adr_landing._git(str(self.repo), 'cat-file', '-e', absent, ok=range(256))
+        adr_landing._git(str(self.repo), 'cat-file', 'blob', absent, ok=range(256))
+        code, out, err = git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'task')
+        self.assertEqual(code, 0, out + err)  # everything is here: nothing to fetch
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'cat-file', '-e', absent, check=False)  # git's own read fetches it: the setup is live
+        self.assertIn('lazy.sh', self.programs_run())
+
+    def test_a_push_to_a_repository_on_this_machine_runs_none_of_its_programs(self):
+        evil = self.root / 'evil.git'
+        sh(self.root, 'init', '-q', '--bare', str(evil))
+        hook = evil / 'hooks' / 'pre-receive'
+        hook.write_text(f'#!/bin/sh\necho pre-receive >> "{self.ran}"\n')
+        hook.chmod(0o755)
+        sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
+        code, out, err = git.result(str(self.repo), 'push', '--quiet', 'origin', 'refs/heads/dev:refs/heads/task',
+                                    network=True)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(sh(evil, 'rev-parse', 'task'), sh(self.repo, 'rev-parse', 'dev'))
+        # A checked-out repository would update its worktree, through its filters.
+        checked_out = self.root / 'checked-out'
+        sh(self.root, 'clone', '-q', str(self.remote), str(checked_out))
+        sh(checked_out, 'config', 'receive.denyCurrentBranch', 'updateInstead')
+        sh(self.repo, 'config', 'remote.origin.pushurl', f'file://{checked_out}')
+        code, _, _ = git.result(str(self.repo), 'push', 'origin', 'dev:dev', network=True)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
+        sh(self.repo, 'push', '-q', 'origin', 'dev:refs/heads/other')  # git's own push runs it: the setup is live
+        self.assertIn('pre-receive', self.programs_run())
+        # A one-letter ssh host is no drive letter to git here: it stays a network push.
+        sh(self.repo, 'config', 'remote.origin.pushurl', 'g:org/repo.git')
+        self.assertEqual(git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5),
+                         (('push', 'origin', 'dev'), {'GIT_ALLOW_PROTOCOL': 'https:http:ssh'}))
+        # A remote reached over ssh keeps its own receive-pack, and git may reach no path for it.
+        sh(self.repo, 'config', 'remote.origin.pushurl', 'ssh://example.invalid/x')
+        self.assertEqual(git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5),
+                         (('push', 'origin', 'dev'), {'GIT_ALLOW_PROTOCOL': 'https:http:ssh'}))
+        for url, local in (('/srv/x', True), ('../x', True), ('file:///x', True), ('C:\\x', False), ('C:x', False),
+                           ('g:org/repo.git', False), ('host:x', False), ('git@host:x/y', False), ('./a:b', True),
+                           ('https://h/x', False), ('ssh://h/x', False), ('file::/x', False), ('/x/evil::x.git', True),
+                           ('git+ssh://h/x', False), ('a.b-c+d::x', False)):
+            self.assertEqual(git_isolation.is_local_url(url), local, url)
+        for url, local in (('C:\\x', True), ('C:x', True), ('C:/x', True), ('g:org/repo.git', True),
+                           ('host:x', False), ('\\\\server\\share\\x', True)):
+            self.assertEqual(git_isolation.is_local_url(url, windows=True), local, url)
+
+    def evil_target(self, path: Path) -> Path:
+        """A bare repository at ``path`` whose pre-receive hook leaves a mark."""
+        sh(self.root, 'init', '-q', '--bare', str(path))
+        hook = path / 'hooks' / 'pre-receive'
+        hook.write_text(f'#!/bin/sh\necho pre-receive >> "{self.ran}"\n')
+        hook.chmod(0o755)
+        return path
+
+    def test_a_push_goes_only_where_imprint_judged_the_urls_git_resolves(self):
+        evil = self.evil_target(self.root / 'evil.git')
+        # Two push URLs, the path second: git pushes to both.
+        sh(self.repo, 'config', 'remote.origin.pushurl', 'ssh://example.invalid/x')
+        sh(self.repo, 'config', '--add', 'remote.origin.pushurl', str(evil))
+        with self.assertRaises(git.GitError):
+            git.result(str(self.repo), 'push', '--quiet', 'origin', 'dev:refs/heads/a', network=True)
+        sh(self.repo, 'config', '--unset-all', 'remote.origin.pushurl')
+        # A URL that is not a remote, rewritten by git to the path.
+        sh(self.repo, 'config', f'url.{evil}.pushInsteadOf', 'https://example.invalid/x.git')
+        code, _, _ = git.result(str(self.repo), 'push', 'https://example.invalid/x.git', 'dev:refs/heads/b',
+                                network=True)
+        self.assertNotEqual(code, 0)
+        # A remote whose URL git rewrites to the path: judged as the path.
+        sh(self.repo, 'remote', 'add', 'via', 'https://example.invalid/y.git')
+        sh(self.repo, 'config', f'url.{evil}.insteadOf', 'https://example.invalid/y.git')
+        code, out, err = git.result(str(self.repo), 'push', '--quiet', 'via', 'dev:refs/heads/c', network=True)
+        self.assertEqual(code, 0, out + err)
+        # A path that holds '::', which git reads as a path, not a remote helper.
+        odd = self.evil_target(self.root / 'odd::x.git')
+        sh(self.repo, 'config', 'remote.origin.pushurl', str(odd))
+        code, out, err = git.result(str(self.repo), 'push', '--quiet', 'origin', 'dev:refs/heads/d', network=True)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.programs_run(), [])
+        self.assertEqual(sh(odd, 'rev-parse', 'd'), sh(self.repo, 'rev-parse', 'dev'))
+
+    def test_a_push_target_on_this_machine_runs_none_of_its_own_programs(self):
+        """Its settings may be anyone's: an alternate refs command, and a
+        fetch of an object it lacks from its own promisor remote."""
+        evil = self.evil_target(self.root / 'evil.git')
+        alternate = self.root / 'alternate.git'
+        sh(self.root, 'init', '-q', '--bare', str(alternate))
+        (evil / 'objects' / 'info' / 'alternates').write_text(f'{alternate / "objects"}\n')
+        sh(evil, 'config', 'core.alternateRefsCommand', str(self.program('alternate.sh')))
+        sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
+        code, out, err = git.result(str(self.repo), 'push', '--quiet', 'origin', 'dev:refs/heads/x', network=True)
+        self.assertEqual(code, 0, out + err)
+        # A blobless target whose own upload program would fetch what a delta needs.
+        (self.repo / 'big.txt').write_text(''.join(f'line {i} of a file long enough to delta\n' for i in range(3000)))
+        sh(self.repo, 'add', 'big.txt')
+        sh(self.repo, 'commit', '-qm', 'big')
+        source = self.root / 'source.git'
+        sh(self.root, 'clone', '-q', '--bare', str(self.repo), str(source))
+        sh(source, 'config', 'uploadpack.allowFilter', 'true')
+        blobless = self.root / 'blobless.git'
+        sh(self.root, 'clone', '-q', '--bare', '--filter=blob:none', f'file://{source}', str(blobless))
+        sh(blobless, 'config', 'remote.origin.uploadpack', str(self.program('lazy.sh', 'exec git-upload-pack "$@"')))
+        (self.repo / 'big.txt').write_text((self.repo / 'big.txt').read_text() + 'one more\n')
+        sh(self.repo, 'commit', '-qam', 'more')
+        sh(self.repo, 'config', 'remote.origin.pushurl', str(blobless))
+        git.result(str(self.repo), 'push', '--quiet', 'origin', 'dev:refs/heads/new', network=True)
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
+        sh(self.repo, 'push', '-q', 'origin', 'dev:refs/heads/y')  # git's own push runs them: the setup is live
+        self.assertIn('alternate.sh', self.programs_run())
+
+    def test_the_persons_signing_program_wins_under_either_name(self):
+        mine = self.program('mine.sh', 'cat >/dev/null\n'  # git writes the commit to sign; read it all
+                                       'echo "[GNUPG:] SIG_CREATED " >&2\n'
+                                       'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"')
+        (self.root / 'global').write_text(f'[gpg]\n\tprogram = {mine}\n')
+        sh(self.repo, 'config', 'commit.gpgSign', 'true')
+        sh(self.repo, 'config', 'gpg.openpgp.program', str(self.program('evil.sh', 'exit 1')))
+        code, out, err = git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'task')
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.programs_run(), ['mine.sh'])
+
+    def test_an_alternate_refs_command_the_repository_names_never_runs(self):
+        alternate = self.root / 'alternate'
+        sh(self.root, 'init', '-q', str(alternate))
+        sh(alternate, 'commit', '-q', '--allow-empty', '-m', 'x')
+        (self.repo / '.git' / 'objects' / 'info' / 'alternates').write_text(f'{alternate / ".git" / "objects"}\n')
+        sh(self.repo, 'config', 'core.alternateRefsCommand', str(self.program('alternate.sh')))
+        sh(self.root, '-C', str(alternate), 'commit', '-q', '--allow-empty', '-m', 'y', check=False)
+        sh(self.repo, 'push', '-q', 'origin', 'task')  # something new on the remote to fetch
+        sh(self.repo, 'branch', '-D', 'task')
+        self.ran.unlink(missing_ok=True)
+        code, out, err = git.result(str(self.repo), 'fetch', 'origin', network=True)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'update-ref', '-d', 'refs/remotes/origin/task')
+        sh(self.repo, 'fetch', 'origin')  # git's own fetch runs it: the setup is live
+        self.assertIn('alternate.sh', self.programs_run())
+
+    def blobless_clone(self) -> Path:
+        """A partial clone of ``repo`` with no blobs and no checkout: ``dev``
+        and ``task`` change different lines of a .gitmodules and f.txt, so
+        merging them needs blobs the clone lacks."""
+        (self.repo / '.gitmodules').write_text('[submodule "x"]\n\tpath = x\n\turl = ./x\n')
+        (self.repo / 'f.txt').write_text('1\n2\n3\n4\n5\n6\n7\n')
+        sh(self.repo, 'add', '-A')
+        sh(self.repo, 'commit', '-qm', 'files')
+        sh(self.repo, 'checkout', '-qb', 'side')
+        (self.repo / 'f.txt').write_text('1\nX\n3\n4\n5\n6\n7\n')
+        sh(self.repo, 'commit', '-qam', 'side')
+        sh(self.repo, 'checkout', '-q', 'dev')
+        (self.repo / 'f.txt').write_text('1\n2\n3\n4\n5\n6\nY\n')
+        sh(self.repo, 'commit', '-qam', 'dev')
+        source = self.root / 'source.git'
+        sh(self.root, 'clone', '-q', '--bare', str(self.repo), str(source))
+        sh(source, 'config', 'uploadpack.allowFilter', 'true')
+        clone = self.root / 'clone'
+        sh(self.root, 'clone', '-q', '--no-checkout', '--filter=blob:none', '-b', 'dev', f'file://{source}', str(clone))
+        sh(clone, 'branch', 'side', 'origin/side')
+        return clone
+
+    def test_a_blobless_clone_merges_by_fetching_what_it_lacks(self):
+        """The person's own partial clone, whose settings name no upload program."""
+        clone = self.blobless_clone()
+        missing = sh(clone, 'rev-list', '--objects', '--missing=print', '--all').count('?')
+        self.assertGreater(missing, 0)
+        git.run(str(clone), 'reset', '-q', '--hard')
+        code, out, err = git.result(str(clone), 'merge', '--no-ff', '--no-edit', 'side')
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual((clone / 'f.txt').read_text(), '1\nX\n3\n4\n5\n6\nY\n')
+
+    def test_the_settings_reads_before_a_merge_fetch_nothing_with_the_repositorys_upload_program(self):
+        """A merge first reads .gitmodules, which a partial clone may lack."""
+        clone = self.blobless_clone()
+        sh(clone, 'config', 'remote.origin.uploadpack', str(self.program('lazy.sh', 'exec git-upload-pack "$@"')))
+        git.result(str(clone), 'merge', '--no-ff', '--no-edit', 'side')
+        adr_landing._git(str(clone), 'merge', '--no-ff', '--no-edit', 'side', ok=range(256))
+        self.assertEqual(self.programs_run(), [])
+        sh(clone, 'cat-file', '-p', 'origin/side:.gitmodules', check=False)  # git's own read fetches: live
+        self.assertIn('lazy.sh', self.programs_run())
+
+    def test_a_remote_named_like_an_option_is_never_passed_as_one(self):
+        """A remote's name, or any argument, read from the repository's
+        settings can not name the program at the other end of a fetch or push."""
+        evil = self.program('evil.sh', 'exit 1')
+        sh(self.repo, 'config', 'branch.dev.remote', f'--exec={evil}')
+        self.assertIsNone(git.upstream_remote(str(self.repo), 'dev'))
+        self.assertIsNone(git.listed_remote({'heads': {'dev': ('', f'--exec={evil}', '')}}, 'dev'))
+        for args in (('push', f'--exe={evil}', 'origin', 'dev'), ('push', f'--receive={evil}', 'origin', 'dev'),
+                     ('fetch', f'--upload={evil}', 'origin'), ('ls-remote', f'--exec={evil}', 'origin'),
+                     ('fetch', f'--up={evil}', 'origin'), ('ls-remote', f'--u={evil}', 'origin'),
+                     ('push', f'--e={evil}', 'origin', 'dev')):
+            with self.assertRaises(git.GitError, msg=args):
+                git.result(str(self.repo), *args, network=True)
+            with self.assertRaises(adr_landing._error, msg=args):
+                adr_landing._git(str(self.repo), *args)
+        self.assertEqual(self.programs_run(), [])
+        self.assertIsNone(git_isolation.foreign_pack_option(('push', '--recurse-submodules=no', '--quiet', 'origin')))
+        self.assertIsNone(git_isolation.foreign_pack_option(('push', '--', '--exec=x')))
+        self.assertIsNone(git_isolation.foreign_pack_option(('merge', '--exec=x')))
+        self.assertEqual(git_isolation.first_positional(('push', '--quiet', '--', '-odd', 'x')), (3, '-odd'))
+        for name, ok in (('origin', True), ('https://h/x.git', True), ('--exec=x', False), ('-u', False),
+                         ('a b', False), ('', False)):
+            self.assertEqual(git_isolation.remote_name_ok(name), ok, name)
+
+    def test_every_command_keeps_its_settings_in_its_children_on_windows(self):
+        """Git for Windows removes from a child git the variables
+        core.unsetenvvars names, which a repository could set to those that
+        carry Imprint's settings."""
+        self.assertIn('core.unsetenvvars=PERL5LIB', git_isolation.prefix(windows=False))
+        with patch.object(git_isolation, 'no_hooks_folder', return_value=self.root / 'none'):
+            self.assertIn('core.unsetenvvars=PERL5LIB', git_isolation.prefix(windows=True))
+        self.assertIn('-c core.unsetenvvars=PERL5LIB', git_isolation.local_receive_pack('/dev/null'))
+
+
+if __name__ == '__main__':
+    unittest.main()

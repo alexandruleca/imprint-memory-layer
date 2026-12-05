@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -29,9 +30,16 @@ WINDOWS_NO_GRAFTS = '/dev/null'  # NUL to Git for Windows: an empty grafts file
 NO_HOOKS_FOLDER = 'git-no-hooks'  # in Imprint's data directory, kept empty
 
 # submodule.recurse: no checkout, reset or merge goes on inside a submodule,
-# whose own settings Imprint never reads (ADR 0387).
+# whose own settings Imprint never reads (ADR 0387). The empty aliases: a
+# remote helper for an allowed transport (file::, ssh::, http::, https::)
+# that git does not ship falls back to an alias of its name, which the
+# repository's settings could define (ADR 0394).
+# core.unsetenvvars: Git for Windows removes the variables it names before it
+# starts a child git, and a repository naming GIT_CONFIG_PARAMETERS would take
+# these settings away from merges' and fetches' children; git's own default.
 _ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
-           '-c', 'submodule.recurse=false')
+           '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
+           '-c', 'alias.remote-http=', '-c', 'alias.remote-https=', '-c', 'core.unsetenvvars=PERL5LIB')
 # Reading an empty grafts file still prints git's notice that grafts are deprecated.
 _QUIET_GRAFTS = ('advice.graftFileDeprecated', 'false')
 
@@ -73,6 +81,21 @@ def env(windows: bool | None = None) -> dict[str, str]:
     return {'GIT_GRAFT_FILE': WINDOWS_NO_GRAFTS if windows else POSIX_NO_GRAFTS}
 
 
+# The transports Imprint's own git may use, whatever a repository's settings
+# allow: never ext:: or fd::, which run a command, nor git://, whose proxy
+# command a repository's settings can name (ADR 0394).
+ALLOWED_PROTOCOLS = 'https:http:ssh:file'
+# For a push to no path on this machine: git refuses any URL it resolves to a
+# path by itself, whatever Imprint's reading of the URLs (ADR 0394).
+NETWORK_PROTOCOLS = 'https:http:ssh'
+
+
+def own_env(windows: bool | None = None) -> dict[str, str]:
+    """The environment Imprint's own git commands add: ``env`` and the
+    transports they may use."""
+    return {**env(windows), 'GIT_ALLOW_PROTOCOL': ALLOWED_PROTOCOLS}
+
+
 def session_env(environ: dict[str, str], windows: bool) -> dict[str, str]:
     """What a Dispatched session's environment gains so its git reads the
     history Imprint merges: no replace refs and no grafts file. On Windows the
@@ -93,7 +116,7 @@ def session_env(environ: dict[str, str], windows: bool) -> dict[str, str]:
 def native_command(path: str, *args: str, extra: dict | None = None) -> tuple[list[str], dict]:
     """argv and subprocess options for Imprint's own git in a folder of this
     machine's own file system."""
-    return [*prefix(), '-C', path, *args], {'env': {**os.environ, **env(), **(extra or {})}}
+    return [*prefix(), '-C', path, *args], {'env': {**os.environ, **own_env(), **(extra or {})}}
 
 
 # Programs a repository's settings can name for its content: a merge driver,
@@ -117,12 +140,36 @@ _REPOSITORYS_OWN = ('local', 'worktree')
 GITS_OWN_MERGE = 'git merge-file --marker-size=%L %A %O %B || exit 1'
 # git's -X choices merge-file takes too; git passes none to a merge driver.
 _FAVOR = ('ours', 'theirs')
-# Commands that read refs, objects or settings and never check out, merge or
-# diff file content, so no driver, filter or diff program runs.
+# Commands that read refs, commits or settings and never check out, merge or
+# diff file content, nor reach a remote, so no program the settings name runs.
+# They also never fetch a missing object from a promisor remote, whose
+# upload program the repository's settings could name (ADR 0394).
 _SAFE = frozenset({
-    'cat-file', 'check-ref-format', 'commit-tree', 'config', 'count-objects', 'fetch', 'for-each-ref',
-    'ls-remote', 'merge-base', 'mktree', 'name-rev', 'push', 'remote', 'rev-list', 'rev-parse',
+    'check-ref-format', 'config', 'count-objects', 'for-each-ref',
+    'merge-base', 'name-rev', 'remote', 'rev-list', 'rev-parse',
     'show-ref', 'symbolic-ref', 'update-ref', 'var', 'version'})
+# cat-file asking only whether an object is there, its type or size.
+_PRESENCE = ('-e', '-t', '-s')
+# Programs a repository's settings can name for signing a commit: replaced by
+# the person's own (global or system) value, else git's default (ADR 0394).
+# Aliases share a slot.
+_PERSONS_OWN = (
+    (re.compile(r'^gpg\.(openpgp\.)?program$'), 'gpg.openpgp.program', 'gpg'),
+    (re.compile(r'^gpg\.x509\.program$'), 'gpg.x509.program', 'gpgsm'),
+    (re.compile(r'^gpg\.ssh\.program$'), 'gpg.ssh.program', 'ssh-keygen'),
+    (re.compile(r'^gpg\.ssh\.defaultkeycommand$'), 'gpg.ssh.defaultkeycommand', ''),
+    # Run for an alternate object store's refs in a fetch; ``true`` lists none.
+    (re.compile(r'^core\.alternaterefscommand$'), 'core.alternaterefscommand', 'true'),
+)
+# The program at the other end of a fetch or push, which runs here over a local
+# path: git takes the first remote.<name>.uploadpack or .receivepack it reads,
+# so only the command line's option outranks the repository's (ADR 0394).
+_PACK_PROGRAMS = {
+    'fetch': ('uploadpack', '--upload-pack', 'git-upload-pack'),
+    'pull': ('uploadpack', '--upload-pack', 'git-upload-pack'),
+    'ls-remote': ('uploadpack', '--upload-pack', 'git-upload-pack'),
+    'push': ('receivepack', '--receive-pack', 'git-receive-pack'),
+}
 
 
 def _subcommand_at(args) -> int | None:
@@ -144,29 +191,128 @@ def subcommand(args) -> str | None:
     return None if at is None else list(args)[at]
 
 
-def submodules_by_commit(args) -> tuple:
-    """``args`` with a status or diff judging each submodule by its commit
-    alone (``--ignore-submodules=dirty``): otherwise git runs a status inside
-    every submodule or nested repository of the worktree, which reads that
-    repository's own settings, never Imprint's query (ADR 0387). A
-    ``.gitmodules`` setting cannot undo the command line's choice."""
+# What keeps each command out of submodules, whose own settings Imprint never
+# reads, and the option that would already say so.
+_OUT_OF_SUBMODULES = {
+    'status': ('--ignore-submodules=dirty', '--ignore-submodules'),
+    'diff': ('--ignore-submodules=dirty', '--ignore-submodules'),
+    'fetch': ('--no-recurse-submodules', '--recurse-submodules'),
+    'pull': ('--no-recurse-submodules', '--recurse-submodules'),
+    'push': ('--recurse-submodules=no', '--recurse-submodules'),
+}
+
+
+def out_of_submodules(args) -> tuple:
+    """``args`` keeping git out of every submodule or nested repository of
+    the worktree, whose own settings Imprint never reads: a status or diff
+    judges each by its commit alone (``--ignore-submodules=dirty``; ADR 0387),
+    and a fetch or push goes on in none (ADR 0394). The command line's choice
+    outranks ``.gitmodules`` and the repository's settings."""
     args = tuple(args)
     at = _subcommand_at(args)
-    if at is None or args[at] not in ('status', 'diff') or any(
-            arg.startswith('--ignore-submodules') for arg in args[at + 1:]):
+    if at is None or args[at] not in _OUT_OF_SUBMODULES:
         return args
-    return (*args[:at + 1], '--ignore-submodules=dirty', *args[at + 1:])
+    option, already = _OUT_OF_SUBMODULES[args[at]]
+    if any(arg.startswith(already) or arg == '--no-recurse-submodules' for arg in args[at + 1:]):
+        return args
+    return (*args[:at + 1], option, *args[at + 1:])
 
 
 def needs_drivers_off(args) -> bool:
-    """Whether ``args`` may check out, merge or diff file content, and so run
-    a driver, filter or diff program."""
+    """Whether ``args`` may check out, merge or diff file content, or reach a
+    remote, and so run a program the repository's settings name."""
     command = subcommand(args)
     if command == 'hash-object' and '--no-filters' in args:
         return False
-    if command == 'cat-file' and any(arg in ('--filters', '--textconv') for arg in args):
-        return True
+    if command == 'cat-file':
+        return not any(arg in _PRESENCE for arg in args) or any(arg in ('--filters', '--textconv') for arg in args)
     return command not in _SAFE
+
+
+def lazy_fetch_env(listing: bytes | None) -> dict[str, str]:
+    """``GIT_NO_LAZY_FETCH`` for a command: always for one that reads no
+    settings first (``listing`` None), and whenever the repository's own
+    settings name the program at the other end of a fetch, which git's own
+    fetch of a missing object would run with no option to replace it."""
+    if listing is None or any(scope in _REPOSITORYS_OWN and key.startswith('remote.') and key.endswith('.uploadpack')
+                              for scope, key, _ in _entries(listing)):
+        return {'GIT_NO_LAZY_FETCH': '1'}
+    return {}
+
+
+def is_local_url(url: str, windows: bool = False) -> bool:
+    """Whether git reaches ``url`` as a repository on this machine's file
+    system, as git itself decides: ``file://``, a drive letter when Git for
+    Windows runs it (``windows``; with or without a slash after it), or a
+    path with no ``:`` before its first ``/`` (``host:path`` is ssh, ``g:x``
+    too elsewhere). ``<scheme>::`` names a remote helper and ``<scheme>://``
+    a transport, whatever follows."""
+    if url.startswith('file://'):
+        return True
+    if re.match(r'^[A-Za-z][A-Za-z0-9+.-]*::', url) or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*://', url):
+        return False
+    if windows and re.match(r'^[A-Za-z]:', url):
+        return True
+    colon, slash = url.find(':'), url.find('/')
+    return colon < 0 or 0 <= slash < colon
+
+
+def local_receive_pack(hooks_path: str) -> str:
+    """The receive-pack a push to a repository on this machine runs. That
+    repository's settings may be anyone's, so none of the programs they
+    can name for a receive runs: no hooks, no alternate refs command, no
+    fetch of an object it lacks, no gc after the push, and no update of a
+    branch it has checked out, which would run its filters (ADR 0394)."""
+    return (f'GIT_NO_LAZY_FETCH=1 git -c core.hooksPath={shlex.quote(hooks_path)} '
+            '-c core.alternateRefsCommand=true -c receive.autogc=false -c core.fsmonitor=false '
+            '-c core.unsetenvvars=PERL5LIB -c receive.denyCurrentBranch=refuse receive-pack')
+
+
+def first_positional(args) -> tuple[int, str] | tuple[None, None]:
+    """The first argument after the subcommand that is not an option, and
+    its index: the remote of a fetch or push. After ``--`` every argument is
+    one."""
+    args = tuple(args)
+    at = _subcommand_at(args)
+    if at is None:
+        return None, None
+    for index in range(at + 1, len(args)):
+        if args[index] == '--':
+            return (index + 1, args[index + 1]) if index + 1 < len(args) else (None, None)
+        if not args[index].startswith('-'):
+            return index, args[index]
+    return None, None
+
+
+# The options that name the program at the other end of a fetch or push, which
+# git also takes abbreviated; only Imprint itself sets them (ADR 0394).
+_PACK_OPTIONS = ('upload-pack', 'receive-pack', 'exec')
+_REACHES_REMOTE = frozenset({'fetch', 'pull', 'ls-remote', 'push', 'clone', 'archive'})
+
+
+def foreign_pack_option(args) -> str | None:
+    """The argument of a command that reaches a remote that would name the
+    program at its other end, as an option or an abbreviation of one, as a
+    value read from the repository's settings could (a remote called
+    ``--exec=…``); None when there is none. Arguments after ``--`` are not
+    options."""
+    args = tuple(args)
+    at = _subcommand_at(args)
+    if at is None or args[at] not in _REACHES_REMOTE:
+        return None
+    for arg in args[at + 1:]:
+        if arg == '--':
+            return None
+        name = arg[2:].split('=', 1)[0] if arg.startswith('--') else ''
+        if name and any(option.startswith(name) for option in _PACK_OPTIONS):  # git takes even one letter
+            return arg
+    return None
+
+
+def remote_name_ok(name: str) -> bool:
+    """Whether a remote's name read from the repository's settings can be
+    passed to git as a remote: not an option, and no whitespace."""
+    return bool(name) and not name.startswith('-') and not any(c.isspace() or ord(c) < 32 for c in name)
 
 
 def favor(args) -> str | None:
@@ -194,6 +340,35 @@ def lfs_upload_runs_program(key: str) -> bool:
                 or (key.startswith('lfs.') and key.endswith('.standalonetransferagent')))
 
 
+def _entries(listing: bytes) -> list[tuple[str, str, str]]:
+    """``(scope, key, value)`` of ``DRIVERS_QUERY``'s output."""
+    fields = listing.split(b'\0')
+    return [(scope.decode('utf-8', 'replace'), *entry.decode('utf-8', 'surrogateescape').partition('\n')[::2])
+            for scope, entry in zip(fields[::2], fields[1::2])]
+
+
+def pack_programs(args, listing: bytes) -> tuple:
+    """``args`` with ``--upload-pack`` or ``--receive-pack`` when the
+    repository's own settings name the program at the other end of the
+    fetch or push: the person's own setting for that remote, else git's."""
+    args = tuple(args)
+    at = _subcommand_at(args)
+    if at is None or args[at] not in _PACK_PROGRAMS:
+        return args
+    variable, option, default = _PACK_PROGRAMS[args[at]]
+    rest = args[at + 1:]
+    if any(arg.startswith(option) or arg.startswith('--exec') for arg in rest):
+        return args
+    entries = _entries(listing)
+    if not any(scope in _REPOSITORYS_OWN and key.startswith('remote.') and key.endswith('.' + variable)
+               for scope, key, _ in entries):
+        return args
+    remote = next((arg for arg in rest if not arg.startswith('-')), '')
+    persons = [value for scope, key, value in entries
+               if scope in ('system', 'global') and key == f'remote.{remote}.{variable}']
+    return (*args[:at + 1], f'{option}={persons[0] if persons else default}', *rest)
+
+
 def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str]]:
     """The settings that replace every merge driver, filter and diff program
     the repository's own settings define, from ``DRIVERS_QUERY``'s output
@@ -205,9 +380,7 @@ def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str
     repository's own settings name an extension or custom transfer program
     for git-lfs."""
     merge = GITS_OWN_MERGE.replace('merge-file ', f'merge-file --{favor} ', 1) if favor in _FAVOR else GITS_OWN_MERGE
-    fields = listing.split(b'\0')
-    entries = [(scope.decode('utf-8', 'replace'), *entry.decode('utf-8', 'surrogateescape').partition('\n')[::2])
-               for scope, entry in zip(fields[::2], fields[1::2])]
+    entries = _entries(listing)
     # git-lfs reads the repository's settings too: when they name a program
     # for it, its filter is replaced wherever it is set, and git-lfs does not run.
     lfs_kept = not any(scope in _REPOSITORYS_OWN and _LFS_PROGRAM.match(key) for scope, key, _ in entries)
@@ -227,6 +400,15 @@ def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str
             off[key] = ''
             if key.startswith('filter.'):
                 off[key.rsplit('.', 1)[0] + '.required'] = 'false'
+    persons: dict[str, str] = {}
+    for scope, key, value in entries:
+        for pattern, slot, _ in _PERSONS_OWN:
+            if scope in ('system', 'global') and pattern.match(key):
+                persons[slot or key] = value
+    for scope, key, _ in entries:
+        for pattern, slot, default in _PERSONS_OWN:
+            if scope in _REPOSITORYS_OWN and pattern.match(key):
+                off[key] = persons.get(slot or key, default)
     return list(off.items())
 
 
