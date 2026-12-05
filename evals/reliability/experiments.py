@@ -277,6 +277,9 @@ def exp2_qdrant_killed_under_mcp() -> dict:
                   'store': mcp.call('store', {'content': 'Before the crash: reliability note alpha about Qdrant restarts', 'project': 'rel'}),
                   'search': mcp.call('search', {'query': 'reliability note alpha'})}
         alpha = before['store']['text'].split('[')[1].split(']')[0]
+        # The delete probe gets a note of its own, so alpha's survival measures the outage alone.
+        before['store_delta'] = mcp.call('store', {'content': 'Before the crash: note delta, to be deleted', 'project': 'rel'})
+        delta = before['store_delta']['text'].split('[')[1].split(']')[0]
         pid = box.qdrant_pid()
         os.kill(pid, signal.SIGKILL)
         dead = _wait_dead(pid)
@@ -286,7 +289,7 @@ def exp2_qdrant_killed_under_mcp() -> dict:
                  'status': mcp.call('status', {}, timeout=200),
                  # An id that exists: does the reply say "unreachable" or "not found"?
                  'get_memory_existing_id': mcp.call('get_memory', {'memory_id': alpha}, timeout=200),
-                 'delete_existing_id': mcp.call('delete', {'memory_id': alpha}, timeout=200),
+                 'delete_existing_id': mcp.call('delete', {'memory_id': delta}, timeout=200),
                  'neighbors_existing_id': mcp.call('neighbors', {'id': alpha}, timeout=200),
                  'list_sources': mcp.call('list_sources', {}, timeout=200),
                  'recall': mcp.call('recall', {'question': 'reliability note alpha'}, timeout=200),
@@ -308,31 +311,32 @@ def exp2_qdrant_killed_under_mcp() -> dict:
         result['data_check'] = data
         result['mcp_stderr_tail'] = mcp.stderr_tail(2500)
         result['server_alive_at_end'] = mcp.proc.poll() is None
+        probes = ('search', 'store', 'status', 'get_memory_existing_id', 'delete_existing_id', 'neighbors_existing_id',
+                  'list_sources', 'recall')
+        failed = [k for k in probes if after[k]['is_error']]
         failed_fast = all(after[k]['is_error'] and after[k]['seconds'] < 30 for k in ('search', 'store', 'status'))
         recovered_ok = not recovered['search']['is_error'] and not recovered['store']['is_error']
-        # A reply that reports a reachable store's answer ("not found") for an unreachable store is a silent wrong result.
-        misreported = [k for k in ('get_memory_existing_id', 'delete_existing_id', 'neighbors_existing_id', 'list_sources', 'recall')
-                       if not after[k]['is_error'] and 'onnection' not in after[k]['text']]
+        # A reply that reports a reachable store's answer ("not found") for an existing id is a silent wrong result.
+        misreported = [k for k, wanted in (('get_memory_existing_id', 'alpha'), ('delete_existing_id', 'Deleted'))
+                       if not after[k]['is_error'] and wanted not in after[k]['text']]
         result['misreported_as_answers'] = misreported
+        result['failed_after_kill'] = failed
         if not data['alpha_survived']:
-            verdict = 'FAIL'
+            verdict, reason = 'FAIL', 'a note stored before the kill was lost'
         elif misreported:
-            verdict = 'FAIL'
-        elif not after['qdrant_respawned_by_mcp'] and failed_fast and recovered_ok:
-            verdict = 'DEGRADED'
-        elif after['qdrant_respawned_by_mcp'] and not after['search']['is_error']:
-            verdict = 'OK'
+            verdict, reason = 'FAIL', f'{", ".join(misreported)} answered as if the id did not exist'
+        elif after['qdrant_respawned_by_mcp'] and not failed:
+            verdict, reason = 'OK', 'the server started Qdrant again and every call after the kill succeeded'
+        elif after['qdrant_respawned_by_mcp']:
+            verdict, reason = 'DEGRADED', f'the server started Qdrant again, but {", ".join(failed)} failed first'
+        elif failed_fast and recovered_ok:
+            verdict, reason = 'DEGRADED', 'calls failed until another process started Qdrant'
         else:
-            verdict = 'FAIL'
+            verdict, reason = 'FAIL', 'calls kept failing'
         result['verdict'] = verdict
-        result['verdict_reason'] = (
-            'stored data survives; the live server never respawns Qdrant (its cached client skips ensure_running), so '
-            'search/store/status fail with a bare "[Errno 111] Connection refused" until another process restarts it'
-            + (f'; {", ".join(misreported)} answer as if the store were reachable (e.g. "not found")' if misreported else ''))
-        result['code_refs'] = ['imprint/vectorstore.py:63-77 (_get_client caches _client; ensure_running only on first use)',
-                               'imprint/vectorstore.py:114-120 (_ensure_collection returns early from _collections_ready)',
-                               'imprint/cli_viz.py:292-324 (get_memory: any exception -> {"error": "not found"})',
-                               'imprint/vectorstore.py:1093-1120 + server.py:944-957 (delete: any exception -> "Not found: <id>")']
+        result['verdict_reason'] = reason
+        result['code_refs'] = ['imprint/qdrant_runner.py (Restarting: a refused or dropped call to a stopped daemon '
+                               'starts it and is made again)']
     finally:
         if mcp:
             mcp.close()
