@@ -1775,13 +1775,34 @@ async def api_job_stream(job_id: str):
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
+def _refuse_command_for_person(request: Request, command: str, args: list[str]) -> JSONResponse | None:
+    """403 for a queued command that acts for the person, unless the request
+    carries the dashboard's secret. The same gate as the person's routes
+    (ADRs 0320, 0344): a queued job runs in the dashboard's environment, so
+    settings, pairing and the dialogs' destructive commands must not be
+    reachable around them, by a new job or a past one queued again."""
+    if dashboard_auth.command_acts_for_person(command, args) and \
+            not dashboard_auth.authorized(request.headers, app.state.dashboard_secret):
+        return JSONResponse({"detail": "Only the person's dashboard may do this"}, status_code=403)
+    return None
+
+
 @app.post("/api/jobs/{job_id}/retry")
-def api_job_retry(job_id: str):
+def api_job_retry(job_id: str, request: Request):
     """Queue a finished job again with the same command, arguments and
     workspace. Replies like ``POST /api/commands/{command}`` plus
     ``retry_of``; an identical waiting job absorbs it (ADR 0068). 404 for an
     unknown job, 409 for one still waiting or running, or whose folder is no
-    longer an approved root (``code: root_not_approved``)."""
+    longer an approved root (``code: root_not_approved``); 403 without the
+    dashboard's secret for a command only the person queues."""
+    job = job_queue.get_job(job_id)
+    if job is not None and job["command"] != job_queue.BACKGROUND:
+        try:
+            args = job_queue.build_command_args(job["command"], job["body"])
+        except (TypeError, ValueError) as error:
+            return JSONResponse({"error": str(error)}, status_code=400)
+        if refused := _refuse_command_for_person(request, job["command"], args):
+            return refused
     try:
         submitted = job_queue.resubmit(job_id)
     except LookupError:
@@ -2090,12 +2111,8 @@ async def api_run_command(command: str, request: Request):
         effective = job_queue.build_command_args(command, body if isinstance(body, dict) else {})
     except (TypeError, ValueError) as error:
         return JSONResponse({"error": str(error)}, status_code=400)
-    # The same gate as the person's routes (ADRs 0320, 0344): a queued job runs
-    # in the dashboard's environment, so settings, pairing and the dialogs'
-    # destructive commands must not be reachable around it.
-    if dashboard_auth.command_acts_for_person(command, effective) and \
-            not dashboard_auth.authorized(request.headers, app.state.dashboard_secret):
-        return JSONResponse({"detail": "Only the person's dashboard may do this"}, status_code=403)
+    if refused := _refuse_command_for_person(request, command, effective):
+        return refused
 
     try:
         submitted = job_queue.submit(command, body)

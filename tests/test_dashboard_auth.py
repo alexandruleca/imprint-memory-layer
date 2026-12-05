@@ -210,14 +210,35 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
             submit.assert_not_called()
             # Reading settings, writing an export and the CLI's own queued jobs stay open.
             for command, body in (('config', {}), ('config', {'args': ['get', 'model.name']}),
+                                  ('config', {'args': ['list']}),
                                   ('sync', {'action': 'export'}), ('ingest', {'args': ['/repo', '--force']}),
                                   ('retag', {'args': ['--pending']})):
                 with self.subTest(command=command, body=body):
                     self.assertEqual((await self.request('POST', f'/api/commands/{command}', json=body)).status_code, 200)
-            self.assertEqual(submit.call_count, 5)
+            self.assertEqual(submit.call_count, 6)
             allowed = await self.request('POST', '/api/commands/config', json={'args': ['set', 'ui.mode', 'simple']},
                                          headers={dashboard_auth.HEADER: secret})
             self.assertEqual(allowed.status_code, 200)
+
+    async def test_a_past_job_that_acted_for_the_person_is_queued_again_only_with_the_secret(self):
+        from imprint.api import app
+        secret = app.state.dashboard_secret
+        jobs = {
+            'wipe-1': {'id': 'wipe-1', 'command': 'wipe', 'status': 'done',
+                       'body': {'force': True, 'all': True, '_workspace': 'default'}},
+            'learn-1': {'id': 'learn-1', 'command': 'learn', 'status': 'done', 'body': {'args': []}},
+        }
+        queued = {'job_id': 'j2', 'merged': False, 'retry_of': 'x'}
+        with patch('imprint.queue.get_job', side_effect=jobs.get), \
+                patch('imprint.queue.resubmit', return_value=queued) as resubmit, \
+                patch('imprint.queue.list_queue', return_value={'active': None, 'queued': []}):
+            refused = await self.request('POST', '/api/jobs/wipe-1/retry')
+            self.assertEqual(refused.status_code, 403)
+            resubmit.assert_not_called()
+            self.assertEqual((await self.request('POST', '/api/jobs/learn-1/retry')).status_code, 200)
+            allowed = await self.request('POST', '/api/jobs/wipe-1/retry', headers={dashboard_auth.HEADER: secret})
+            self.assertEqual(allowed.status_code, 200)
+            self.assertEqual([call.args[0] for call in resubmit.call_args_list], ['learn-1', 'wipe-1'])
 
     async def test_the_dashboard_secret_is_accepted_and_read_only_stays_open(self):
         from imprint.api import app

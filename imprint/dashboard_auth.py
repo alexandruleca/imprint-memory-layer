@@ -65,7 +65,7 @@ def command_acts_for_person(command: str, args: list[str]) -> bool:
     if command in _PERSON_COMMANDS:
         return True
     if command == "config":
-        return bool(args) and args[0] != "get"
+        return bool(args) and args[0] not in ("get", "list")
     if command == "sync":
         return not args or args[0] != "export"
     return False
