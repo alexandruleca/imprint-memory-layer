@@ -150,8 +150,8 @@ _SAFE = frozenset({
     'show-ref', 'symbolic-ref', 'update-ref', 'var', 'version'})
 # cat-file asking only whether an object is there, its type or size.
 _PRESENCE = ('-e', '-t', '-s')
-# Programs a repository's settings can name for signing a commit: replaced by
-# the person's own (global or system) value, else git's default (ADR 0394).
+# Programs whose effective choice comes from the person's global or system
+# settings, with Git's built-in fallback when the person sets none.
 # Aliases share a slot.
 _PERSONS_OWN = (
     (re.compile(r'^gpg\.(openpgp\.)?program$'), 'gpg.openpgp.program', 'gpg'),
@@ -160,6 +160,8 @@ _PERSONS_OWN = (
     (re.compile(r'^gpg\.ssh\.defaultkeycommand$'), 'gpg.ssh.defaultkeycommand', ''),
     # Run for an alternate object store's refs in a fetch; ``true`` lists none.
     (re.compile(r'^core\.alternaterefscommand$'), 'core.alternaterefscommand', 'true'),
+    (re.compile(r'^core\.sshcommand$'), 'core.sshcommand', 'ssh'),
+    (re.compile(r'^core\.askpass$'), 'core.askpass', ''),
 )
 # The program at the other end of a fetch or push, which runs here over a local
 # path: git takes the first remote.<name>.uploadpack or .receivepack it reads,
@@ -369,6 +371,20 @@ def pack_programs(args, listing: bytes) -> tuple:
     return (*args[:at + 1], f'{option}={persons[0] if persons else default}', *rest)
 
 
+def _credential_helpers(entries: list[tuple[str, str, str]]) -> list[tuple[str, str]]:
+    """Clear the accumulated helper list and restore the person's entries."""
+    helpers = [
+        (scope, key, value)
+        for scope, key, value in entries
+        if key == 'credential.helper' or (key.startswith('credential.') and key.endswith('.helper'))
+    ]
+    if not any(scope in _REPOSITORYS_OWN for scope, _, _ in helpers):
+        return []
+    # Git applies these in order, even when keys repeat or have URL subsections.
+    return [('credential.helper', ''), *((key, value) for scope, key, value in helpers
+                                        if scope in ('system', 'global'))]
+
+
 def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str]]:
     """The settings that replace every merge driver, filter and diff program
     the repository's own settings define, from ``DRIVERS_QUERY``'s output
@@ -409,7 +425,7 @@ def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str
         for pattern, slot, default in _PERSONS_OWN:
             if scope in _REPOSITORYS_OWN and pattern.match(key):
                 off[key] = persons.get(slot or key, default)
-    return list(off.items())
+    return [*off.items(), *_credential_helpers(entries)]
 
 
 # Commands that may start a status of their own: a merge saves the worktree's

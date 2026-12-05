@@ -84,6 +84,55 @@ class ProgramTests(unittest.TestCase):
                          sh(self.repo, 'rev-parse', 'dev'))
         self.assertEqual(git.result(str(self.repo), 'fetch', 'origin', network=True)[0], 0)
 
+    def _network_overrides(self, path, *args):
+        settings, _ = git._drivers_off(str(path), args, 10)
+        argv, options = git.command(str(path), *git_isolation.DRIVERS_QUERY, env=settings)
+        proc = subprocess.run(argv, capture_output=True, check=True, **options)
+        return [(key, value) for scope, key, value in git_isolation._entries(proc.stdout)
+                if scope == 'command' and key.startswith(('core.sshcommand', 'core.askpass', 'credential.'))]
+
+    def test_network_and_lfs_read_only_persons_program_settings(self):
+        sh(self.repo, 'config', 'extensions.worktreeConfig', 'true')
+        worktree = self.root / 'linked'
+        sh(self.repo, 'worktree', 'add', '--detach', str(worktree), 'dev')
+        gitdir = Path(sh(worktree, 'rev-parse', '--absolute-git-dir')).as_posix()
+        (self.root / 'global').write_text(
+            '[credential]\n\thelper = first\n\thelper = second\n'
+            f'[includeIf "gitdir:{gitdir}"]\n\tpath = deploy-key\n'
+        )
+        (self.root / 'deploy-key').write_text(
+            '[core]\n\tsshCommand = ssh -i person-key\n\taskPass = person-prompt\n'
+            '[credential "https://example.invalid/team"]\n\thelper =\n\thelper = scoped\n'
+        )
+        system = self.root / 'system'
+        system.write_text('[core]\n\tsshCommand = system-ssh\n[credential]\n\thelper = system\n')
+        sh(worktree, 'config', '--local', 'core.sshCommand', 'repository-ssh')
+        sh(worktree, 'config', '--worktree', 'core.askPass', 'worktree-prompt')
+        sh(worktree, 'config', '--local', 'credential.helper', 'repository-helper')
+        sh(worktree, 'config', '--worktree', 'credential.https://example.invalid/team.helper', 'worktree-helper')
+        with patch.dict(os.environ, {'GIT_CONFIG_SYSTEM': str(system), 'GIT_CONFIG_NOSYSTEM': '0'}):
+            for args in (('fetch', 'origin'), ('push', 'origin', 'dev'), ('ls-remote', 'origin'),
+                         ('checkout', 'dev'), ('lfs', 'pull')):
+                with self.subTest(args=args):
+                    self.assertEqual(self._network_overrides(worktree, *args), [
+                        ('core.sshcommand', 'ssh -i person-key'),
+                        ('core.askpass', 'person-prompt'),
+                        ('credential.helper', ''),
+                        ('credential.helper', 'system'),
+                        ('credential.helper', 'first'),
+                        ('credential.helper', 'second'),
+                        ('credential.https://example.invalid/team.helper', ''),
+                        ('credential.https://example.invalid/team.helper', 'scoped'),
+                    ])
+
+    def test_repository_network_program_settings_get_safe_defaults(self):
+        sh(self.repo, 'config', 'core.sshCommand', 'repository-ssh')
+        sh(self.repo, 'config', 'core.askPass', 'repository-prompt')
+        sh(self.repo, 'config', 'credential.https://example.invalid.helper', 'repository-helper')
+        self.assertEqual(self._network_overrides(self.repo, 'fetch', 'origin'), [
+            ('core.sshcommand', 'ssh'), ('core.askpass', ''), ('credential.helper', ''),
+        ])
+
     def test_a_signing_program_the_repository_names_never_runs(self):
         evil = self.program('evil.sh', 'exit 1')
         sh(self.repo, 'config', 'commit.gpgSign', 'true')
