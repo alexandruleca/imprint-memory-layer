@@ -1,0 +1,63 @@
+---
+title: ADR 0383 — Imprint's git runs no merge driver, filter or diff program a repository's own settings define
+description: Before a git command that can check out, merge or diff file content, Imprint reads the merge drivers, clean and smudge filters and diff programs the repository's own settings define and turns each off for that command, so a branch's .gitattributes cannot make Imprint's merges and checkouts run them; the person's global and system settings, and git-lfs's own filter, still apply.
+---
+
+- Status: Accepted
+- Date: 2026-12-05
+- Amends: [ADR 0379](0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md) — what else Imprint's git does not run: merge drivers, filters and diff programs the repository's own settings define
+- Related: [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) (the git folder outside Codex's sandbox), [ADR 0378](0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md) (history as the remote has it), [worktrees](../dispatcher/worktrees.md), [threat model](../threat-model.md)
+
+## Context
+
+Imprint's own git runs outside every client's sandbox: it makes worktrees, takes a base into a Task's branch, merges reviewed work for Deploy and Land, and the landing script merges branches by hand ([ADR 0379](0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md)).
+Besides hooks and the fsmonitor, git runs three kinds of program its settings name when content passes through it:
+- a merge driver (`merge.<name>.driver`) when a file is merged;
+- a clean or smudge filter (`filter.<name>.clean`, `.smudge`, `.process`) when a file is checked in or out;
+- a diff program (`diff.<name>.textconv`, `.command`) when a file is diffed.
+A `.gitattributes` file in the tree being worked on picks which name applies to which file, so a Task's branch decides where they run, and the repository's own settings, in its git folder, decide what they run.
+
+## Decision
+
+Before a git command that can check out, merge or diff file content, Imprint's git reads the merge drivers, filters and diff programs the repository's own settings define (`git config --show-scope`, scopes `local` and `worktree`).
+It then runs the command with each one emptied (`-c merge.<name>.driver=`, `-c filter.<name>.smudge=`, and `filter.<name>.required=false`), so git runs none of them ([`git_isolation.py`](../../imprint/git_isolation.py), `drivers_off`).
+
+- **What stays.** The person's global and system settings stay, and so does a filter whose command is exactly what `git lfs install` writes (`git-lfs clean -- %f`, `git-lfs smudge -- %f`, `git-lfs filter-process`), wherever it is set.
+- **Which commands.** Every command except those that only read refs, objects or settings (`rev-parse`, `for-each-ref`, `cat-file`, `merge-base`, `fetch`, `push`, `config` and the like, and `hash-object --no-filters`).
+- **Where.** The Dispatcher's and Deploy's git (`dispatch/git.py`, `result`) and the landing script (`adr_landing.py`).
+- **When the settings cannot be read**, the command does not run.
+
+## Rejected alternatives
+
+- **Read no `.gitattributes` from the tree being worked on (`--attr-source` of an empty tree).**
+  Git LFS selects its filter through the repository's `.gitattributes`, so every worktree of an LFS repository would hold pointer files instead of content.
+- **Refuse to merge a branch whose `.gitattributes` picks a configured program.**
+  It stops the person's own merges of repositories that use such programs on purpose, and a filter also runs on checkout and status, not only on merge.
+- **Merge with `git merge-tree --write-tree`.**
+  It still applies merge drivers, and checkouts and status would still run filters.
+
+## Consequences
+
+- A merge driver, filter or diff program a session adds to the repository's settings does not run in Imprint's own merges, checkouts, worktrees, status checks or diffs, whatever a branch's `.gitattributes` picks.
+- A repository that relies on a driver or filter set in its own settings gets git's built-in merge and no filter in Imprint's worktrees; set it in the person's global settings to have Imprint use it.
+- Each command that can run one costs one more git call, to read the settings.
+- **Migration:** none.
+- **Rollback:** an earlier release runs them again.
+
+## Invalidation conditions
+
+- If Imprint's merges move to a repository of Imprint's own whose settings no session can write (T-smbje), this check becomes unnecessary there.
+- If git gains a single setting that ignores repository-defined drivers and filters, it replaces this per-name list.
+
+## Validation
+
+On 2026-12-05, in WSL on Linux x64, with git 2.53 and the repository's virtual environment:
+
+- `tests/test_dispatch_git_drivers.py`:
+  - checking out and merging a branch whose `.gitattributes` picks a driver, filter and diff program the repository's settings define runs none of them, and the merge conflicts as git's own merge would;
+  - a worktree of that branch is made without its filter;
+  - the landing script merges without them;
+  - the person's own global filter still runs;
+  - a git-lfs filter and read-only commands are left alone.
+- The three behaviour tests fail with the change removed.
+- The Dispatcher, Deploy, landing, worktree, WSL and refguard tests pass.

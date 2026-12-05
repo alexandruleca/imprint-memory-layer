@@ -171,6 +171,8 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
     if args and args[0] == 'push':
         args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
+    if isolation.needs_drivers_off(args):
+        args = (*_drivers_off(path, timeout), *args)
     argv, options = command(path, *args, env=env)
     if stdin is not None:
         options['input'] = stdin.encode('utf-8')
@@ -182,6 +184,24 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
     return (proc.returncode, proc.stdout.decode('utf-8', 'replace').strip(),
             proc.stderr.decode('utf-8', 'replace').strip())
+
+
+def _drivers_off(path: str, timeout: float) -> tuple[str, ...]:
+    """The ``-c`` settings that keep the merge drivers, filters and diff
+    programs the repository's own settings define from running (ADR 0383).
+    GitError when they cannot be read: then no command that could run one
+    does."""
+    argv, options = command(path, *isolation.DRIVERS_QUERY)
+    try:
+        proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
+    except FileNotFoundError:
+        raise GitError(f'{argv[0]} is not installed') from None
+    except subprocess.TimeoutExpired:
+        raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+    if proc.returncode not in (0, 1):  # 1: nothing matched
+        err = proc.stderr.decode('utf-8', 'replace').strip()
+        raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
+    return isolation.drivers_off(proc.stdout.decode('utf-8', 'replace'))
 
 
 def diagnostic(out: str, err: str, fallback: str) -> str:

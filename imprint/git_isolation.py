@@ -1,6 +1,6 @@
 """How Imprint runs its own git (the Dispatcher's, Deploy's and the landing
-script's): history as the remote has it, and no hook or fsmonitor program
-that the repository's settings name.
+script's): history as the remote has it, and no hook, fsmonitor program,
+merge driver, filter or diff program that the repository's settings name.
 
 A replace ref, a grafts file or a commit-graph file in the repository, which
 a session may write, would otherwise change what Imprint checks out, merges,
@@ -19,6 +19,7 @@ in Imprint's data directory.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -90,3 +91,63 @@ def native_command(path: str, *args: str, extra: dict | None = None) -> tuple[li
     """argv and subprocess options for Imprint's own git in a folder of this
     machine's own file system."""
     return [*prefix(), '-C', path, *args], {'env': {**os.environ, **env(), **(extra or {})}}
+
+
+# Programs a repository's settings can name for its content: a merge driver,
+# a clean/smudge filter, a diff program. A Task branch's .gitattributes picks
+# them, so Imprint's own git empties those the repository's own settings
+# define (ADR 0383); the person's global and system settings stay.
+DRIVER_KEYS = r'^(merge\..+\.driver|filter\..+\.(clean|smudge|process)|diff\..+\.(textconv|command))$'
+_DRIVER = re.compile(DRIVER_KEYS)
+# What git-lfs itself writes, kept wherever it is set.
+_LFS = re.compile(r'^git-lfs (clean|smudge|filter-process)( -- %f)?$')
+# Commands that read refs, objects or settings and never check out, merge or
+# diff file content, so no driver, filter or diff program runs.
+_SAFE = frozenset({
+    'cat-file', 'check-ref-format', 'commit-tree', 'config', 'count-objects', 'fetch', 'for-each-ref',
+    'ls-remote', 'merge-base', 'mktree', 'name-rev', 'push', 'remote', 'rev-list', 'rev-parse',
+    'show-ref', 'symbolic-ref', 'update-ref', 'var', 'version'})
+
+
+def subcommand(args) -> str | None:
+    """The git subcommand in ``args``, past leading options such as ``-c``."""
+    items = iter(args)
+    for arg in items:
+        if arg in ('-c', '-C', '--git-dir', '--work-tree', '--namespace', '--attr-source'):
+            next(items, None)
+        elif not arg.startswith('-'):
+            return arg
+    return None
+
+
+def needs_drivers_off(args) -> bool:
+    """Whether ``args`` may check out, merge or diff file content, and so run
+    a driver, filter or diff program."""
+    command = subcommand(args)
+    if command == 'hash-object' and '--no-filters' in args:
+        return False
+    return command not in _SAFE
+
+
+DRIVERS_QUERY = ('config', '--show-scope', '--get-regexp', DRIVER_KEYS)
+
+
+def drivers_off(listing: str) -> tuple[str, ...]:
+    """``-c`` settings that empty every merge driver, filter and diff program
+    the repository's own settings define, from ``git config --show-scope
+    --get-regexp DRIVER_KEYS``'s output. The person's global and system
+    settings, and Imprint's own (``command`` scope), stay; a filter git-lfs
+    wrote stays wherever it is set."""
+    off: list[str] = []  # flat '-c', 'key=' pairs
+    for line in listing.splitlines():
+        scope, _, entry = line.partition('\t')
+        key, _, value = entry.partition(' ')
+        if scope in ('global', 'system', 'command') or not _DRIVER.match(key):
+            continue
+        if key.startswith('filter.lfs.') and _LFS.match(value.strip()):
+            continue
+        off += ['-c', f'{key}=']
+        if key.startswith('filter.'):
+            off += ['-c', f"{key.rsplit('.', 1)[0]}.required=false"]
+    pairs = dict.fromkeys(zip(off[::2], off[1::2]))  # each once, in order
+    return tuple(part for pair in pairs for part in pair)

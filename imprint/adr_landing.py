@@ -510,6 +510,10 @@ def _merge_entry_amendments(base: str, ours: str, theirs: str, allowed: set[str]
 
 def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
          env: dict | None = None) -> tuple[int, bytes]:
+    if git_isolation.needs_drivers_off(args):
+        # No merge driver, filter or diff program the repository's own settings define (ADR 0383).
+        _, listing = _git(path, *git_isolation.DRIVERS_QUERY, ok=(0, 1))
+        args = (*git_isolation.drivers_off(listing.decode('utf-8', 'replace')), *args)
     try:
         argv, options = _command(path, *args, **({'env': env} if env else {}))
     except git_isolation.HooksFolderNotEmpty as error:
@@ -522,7 +526,7 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
         raise _error(f'git did not answer within {TIMEOUT:g} seconds on {path}') from None
     if proc.returncode not in ok:
         lines = (proc.stderr or proc.stdout).decode('utf-8', 'replace').strip().splitlines()
-        raise _error(lines[-1] if lines else f'git {args[0]} exited with {proc.returncode}')
+        raise _error(lines[-1] if lines else f'git {git_isolation.subcommand(args)} exited with {proc.returncode}')
     return proc.returncode, proc.stdout
 
 
