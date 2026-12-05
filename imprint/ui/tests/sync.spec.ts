@@ -205,7 +205,7 @@ test('serve a chosen workspace send-only, with policy-aware approval and refusal
   await expect(panel.getByText('Anything it pushes is refused.')).toContainText('read workspace “team”');
   expect(bodies[0]).toEqual({ workspace: 'team', direction: 'send', relay: 'sync.example.com' });
 
-  // A second session: the peer is trusted and an old client pushes anyway.
+  // A second session: the peer is paired and an old client pushes anyway.
   await page.reload();
   await served.click();
   await page.getByRole('option', { name: 'team' }).click();
