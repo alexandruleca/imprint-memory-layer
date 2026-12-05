@@ -299,8 +299,8 @@ class OpenTests(PullRequestCase):
         self.assertIn(f"pull request #1 for this Task into origin/main (head {handoff['branch']})", note)
         self.assertEqual(self.notes(deploy.DEFAULT_REFUSED), [])
         [row] = self.waiting_rows()
-        self.assertTrue(row['reason'].startswith('Waiting to land: waiting for your merge. Imprint opened pull '
-                                                 'request #1'), row['reason'])
+        self.assertEqual(row['landing']['reason'], landing.WAITING_MERGE)
+        self.assertIn('Merge it yourself into its base.', row['reason'])
         self.assertEqual(row['links'], [{'label': 'Pull request', 'url': pr['url']}])
 
     def test_a_person_done_task_gets_one_pull_request_on_a_protected_base(self):
@@ -381,6 +381,7 @@ class LifecycleTests(PullRequestCase):
         self.assertIn("Imprint's pull request #1", note)
         [row] = self.waiting_rows()
         self.assertIn(pr_landing.CLOSED, row['reason'])
+        self.assertIn('reopen and merge it on GitHub', row['reason'])
         self.assertEqual(row['landing']['reason'], landing.WAITING_MERGE)
         self.assertEqual(row['links'], [{'label': 'Pull request', 'url': 'https://github.com/alex/shop/pull/1'}])
         self.assertEqual(self.ids(), [])  # held: said once, until the Task changes
