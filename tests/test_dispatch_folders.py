@@ -44,6 +44,19 @@ class FolderCase(unittest.TestCase):
 
 
 class ResolveTests(FolderCase):
+    def test_importing_dispatcher_does_not_load_the_vector_store(self):
+        code = '''
+import sys
+import imprint.dispatch.loop
+
+loaded = {'qdrant_client', 'imprint.vectorstore'} & sys.modules.keys()
+if loaded:
+    raise SystemExit('Unexpected Dispatcher imports: ' + ', '.join(sorted(loaded)))
+'''
+        result = subprocess.run([sys.executable, '-c', code], cwd=Path(__file__).resolve().parents[1],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_a_mapped_project_resolves_to_its_folder_and_checked_out_branch(self):
         repo = _repository(self.root / 'elsewhere' / 'shop', branch='dev')
         workspace_policy.map_project('shop', str(repo))
