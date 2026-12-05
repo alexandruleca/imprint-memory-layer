@@ -788,12 +788,17 @@ test('the Dispatcher strip marks a role switch as a temporary stopgap and shows 
   expect(changes[1]).toEqual({ roles: ['work', 'land'] });
 });
 
-test('the Dispatcher strip shows one workspace claim hold', async ({ page }) => {
+test('the Dispatcher strip shows one workspace claim hold, only while a role is on (ADR 0352)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
-  await mockDispatch(page, { claim_hold: 'Bedrock paused the pairing, so it cannot receive Board changes' });
+  const changes = await mockDispatch(page, { claim_hold: 'Bedrock paused the pairing, so it cannot receive Board changes' });
   await page.goto('/agents/#board');
   const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  // Every role off: a backup device shows no standing amber for the hold (T-dam8y).
+  await expect(strip).toContainText('Off. Switch on a role');
+  await expect(strip.getByRole('button', { name: /need a look/ })).toHaveCount(0);
+  await strip.getByRole('group', { name: 'Roles on this device' }).getByRole('button', { name: 'Work', exact: true }).click();
+  await expect.poll(() => changes.length).toBe(1);
   await strip.getByRole('button', { name: '1 need a look' }).click();
   await expect(strip.getByText('Dispatched claims on hold · Bedrock paused the pairing, so it cannot receive Board changes')).toHaveCount(1);
 });
