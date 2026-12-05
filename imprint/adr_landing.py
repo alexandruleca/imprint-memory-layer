@@ -32,9 +32,14 @@ class GitFailed(RuntimeError):
     """git could not run, or refused."""
 
 
+# As Imprint's own git (dispatch.git.GIT and ENV, kept equal by a test): history as the remote has
+# it, whatever replace refs, a grafts file or a commit-graph file say, and no hook.
+GIT = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.hooksPath=/dev/null')
+ENV = {'GIT_GRAFT_FILE': '/dev/null/no-grafts'}
+
+
 def _plain(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
-    # As Imprint's own git (dispatch.git.GIT): objects as the remote has them, whatever replace refs say.
-    return ['git', '--no-replace-objects', '-C', path, *args], {'env': {**os.environ, **env}} if env else {}
+    return [*GIT, '-C', path, *args], {'env': {**os.environ, **ENV, **(env or {})}}
 
 
 _command, _error = _plain, GitFailed

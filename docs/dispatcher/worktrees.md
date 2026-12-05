@@ -13,7 +13,7 @@ A Task whose Blockers were checked against the base keeps the commit that check 
 
 Before a work or review session continues a Task branch, Imprint fetches the Task's original base from its upstream when configured, or uses the local branch.
 It merges the base into the Task branch with the repository's Git identity, keeping both parents when new base changes come in.
-If fetching fails and a cached upstream ref exists, Imprint uses it and says so in the prompt.
+If fetching fails, Imprint uses the base's tip as its own last fetch brought it, recorded on this device, never the repository's remote-tracking ref, and says so in the prompt; with no fetch of its own to fall back on, the run does not start ([ADR 0357](../adr/0357-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md)).
 If the worktree has uncommitted edits, the worker preserves them before merging the named base.
 A review with a deferred merge goes back to Ready.
 Imprint leaves conflicts in the worktree and tells the session to finish that merge.
@@ -42,8 +42,9 @@ When a run starts, Imprint records the project's branches, tags and replace refs
 When it ends, however it ends, Imprint compares them, and a comment to you on the Task lists each one that moved, appeared or went, and a changed HEAD.
 Imprint itself changes none of them during a run, so each listed change is either yours or the session's: check the ones you did not make before you pull, push or commit in that checkout.
 Nothing is put back for you.
-Imprint's own git commands start `git --no-replace-objects`, and each session gets `GIT_NO_REPLACE_OBJECTS=1`, so a review reads, and Deploy merges, the objects the commit ids name.
-[ADR 0348](../adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md), [ADR 0349](../adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md).
+Imprint's own git commands start `git --no-replace-objects` and read neither a grafts file nor a commit-graph file, and each session gets `GIT_NO_REPLACE_OBJECTS=1` and a `GIT_GRAFT_FILE` that names no file, so a review reads, and Deploy merges, the history the commit ids name; a grafts file a run leaves is listed with the refs.
+Imprint's own git runs no hook the repository's settings name; a push runs the hooks in the repository's git folder.
+[ADR 0348](../adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md), [ADR 0349](../adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [ADR 0355](../adr/0355-imprints-git-reads-each-commits-parents-from-the-commit-itself.md), [ADR 0356](../adr/0356-imprints-git-runs-no-hook-a-repositorys-settings-name.md).
 
 ## Cleanup
 

@@ -889,7 +889,10 @@ def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: s
                 raise git.GitError((err or f'git merge exited with {code}').splitlines()[-1])
             how, pushed = f'merged into {remote}/{base}', git.run(where, 'rev-parse', 'HEAD')
         # Require the exact base we evaluated, even if a competing push left
-        # another ancestor of the proposed merge. Every update is a fast-forward.
+        # another ancestor of the proposed merge. Every update is a fast-forward:
+        # the lease's push is forced, and a remote that does not refuse
+        # non-fast-forward updates takes what it allows, so the ancestry is read
+        # as the remote has it (git.GIT: no grafts, replace refs or commit-graph).
         if not git.is_ancestor(path, target, pushed):
             raise git.GitError('the proposed update does not descend from the fetched base')
         ref = f'refs/heads/{base}'

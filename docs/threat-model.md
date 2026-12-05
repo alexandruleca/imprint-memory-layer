@@ -43,8 +43,9 @@ A memory never gives an agent permission to do anything.
   The checks for what only the person does run where the change is written ([`tasks/changes.py`](../imprint/tasks/changes.py), [`skills_tool.py`](../imprint/skills_tool.py)), so every path shares them.
 - **Dispatched sessions run in their client's sandbox or per-action check**, never with a bypass flag, in a worktree of their own, with a temp folder of their own.
   When a run ends, Imprint tells the person on its Task about every change to the repository's branches, tags, replace refs and the main checkout's HEAD outside the Task branches ([ADR 0348](adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md)).
-  Imprint's git and every Dispatched session ignore replace refs, so a review reads the objects Deploy merges ([ADR 0349](adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md)).
-  Deploy merges onto the base it has just fetched and pushes with a lease on it ([ADR 0239](adr/0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)).
+  Imprint's git and every Dispatched session ignore replace refs and grafts files, and Imprint's git ignores commit-graph files, so a review reads the history Deploy merges and Deploy's ancestry checks are the remote's ([ADRs 0349](adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [0355](adr/0355-imprints-git-reads-each-commits-parents-from-the-commit-itself.md)).
+  Imprint's git runs no hook a repository's settings name, and a push only the repository's own ([ADR 0356](adr/0356-imprints-git-runs-no-hook-a-repositorys-settings-name.md)).
+  Deploy merges onto the base it has just fetched and pushes with a lease on it ([ADR 0239](adr/0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)); a failed fetch starts work only from the tip Imprint itself last fetched ([ADR 0357](adr/0357-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md)).
 - **Sync uses established cryptography only.**
   SPAKE2 turns the share code's PIN into a key, HKDF-SHA256 derives a key per direction, and AES-256-GCM seals every frame ([sync](sync.md#end-to-end-encryption)).
   The relay sees sizes and timing, never content.

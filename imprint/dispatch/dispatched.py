@@ -577,8 +577,10 @@ def _env(workspace: str, run_id: str) -> dict:
     # The session's Imprint server serves the Task's workspace whatever its folder says (ADR 0072's env pin).
     env['IMPRINT_WORKSPACE'] = workspace
     env['IMPRINT_DISPATCH_RUN'] = run_id
-    # The session's git reads the objects Imprint merges and pushes, not what a replace ref says (refguard).
+    # The session's git reads the objects and history Imprint merges and pushes, not what a replace
+    # ref or a grafts file says (refguard).
     env['GIT_NO_REPLACE_OBJECTS'] = '1'
+    env.update(git.ENV)
     return env
 
 

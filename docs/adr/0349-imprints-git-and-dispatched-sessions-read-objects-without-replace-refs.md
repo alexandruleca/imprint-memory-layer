@@ -3,8 +3,10 @@ title: ADR 0349 — Imprint's git and Dispatched sessions read objects without r
 description: Every git command the Dispatcher, Deploy and Land run carries --no-replace-objects, and every Dispatched session gets GIT_NO_REPLACE_OBJECTS=1, so what a review reads and what Imprint merges and pushes are the objects the commit ids name.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
+- Amended by:
+  - [ADR 0355](0355-imprints-git-reads-each-commits-parents-from-the-commit-itself.md) — grafts and commit-graph files are ignored too
 - Related: [ADR 0348](0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md) (refs a run must leave alone), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy), [ADR 0291](0291-work-review-land-are-the-dispatchers-flow.md) (Land), [ADR 0221](0221-dispatched-sessions-review-tasks-in-review-with-another-client.md) (Dispatched reviews)
 
 ## Context

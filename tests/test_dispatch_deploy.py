@@ -374,6 +374,61 @@ class DeployTests(DeployCase):
         self.assertEqual(self.remote('refs/heads/dev'), handoff['commit'])
         self.assertFalse(self.in_remote_dev(forged))
 
+    def test_a_graft_never_makes_deploy_rewind_the_remote_base(self):
+        handoff = self.passed()
+        moved = self.move_base('ELSEWHERE.md', 'base\n')  # another copy pushed to dev meanwhile
+        reviewed = handoff['commit']
+        parents = _out('-C', str(self.repo), 'rev-list', '--parents', '-n', '1', reviewed).split()[1:]
+        # A grafts file in the repository that says the reviewed commit descends from the moved base.
+        (self.repo / '.git' / 'info').mkdir(exist_ok=True)
+        (self.repo / '.git' / 'info' / 'grafts').write_text(' '.join([reviewed, *parents, moved]) + '\n')
+
+        run = self.dispatcher.land()
+
+        self.assertEqual(run['outcome'], 'deployed', run)
+        self.assertTrue(self.in_remote_dev(moved))  # the other copy's commit stays on the remote
+        self.assertTrue(self.in_remote_dev(reviewed))
+
+    def test_a_changed_commit_object_never_makes_deploy_rewind_the_remote_base(self):
+        import zlib
+        handoff = self.passed()
+        moved = self.move_base('ELSEWHERE.md', 'base\n')
+        reviewed = handoff['commit']
+        # The reviewed commit's stored object rewritten to name the moved base as a parent: git
+        # hashes a commit it parses (git 2.53), so Deploy takes it as missing and pushes nothing.
+        body = subprocess.run(['git', '-C', str(self.repo), 'cat-file', 'commit', reviewed], capture_output=True,
+                              check=True).stdout
+        tree, rest = body.split(b'\n', 1)
+        forged = tree + b'\nparent ' + moved.encode() + b'\n' + rest
+        stored = self.repo / '.git' / 'objects' / reviewed[:2] / reviewed[2:]
+        self.assertTrue(stored.exists())  # loose, as a session's commit is
+        stored.chmod(0o644)
+        stored.write_bytes(zlib.compress(b'commit %d\0' % len(forged) + forged))
+
+        self.dispatcher.land()
+
+        self.assertEqual(self.remote('refs/heads/dev'), moved)  # nothing was pushed over it
+        self.assertTrue(self.in_remote_dev(moved))
+
+    def test_a_hook_under_a_relative_hooks_path_never_runs_in_deploys_merge(self):
+        handoff = self.passed()
+        marker = self.root / 'hook-ran'
+        _git(self.other, 'pull', '-q', '--ff-only')
+        hook = self.other / '.husky' / 'post-merge'
+        hook.parent.mkdir()
+        hook.write_text(f'#!/bin/sh\ntouch "{marker.as_posix()}"\n', encoding='utf-8', newline='\n')
+        hook.chmod(0o755)
+        _git(self.other, 'add', '.husky/post-merge')
+        _git(self.other, 'commit', '-q', '-m', 'Add a hook')
+        _git(self.other, 'push', '-q', 'origin', 'dev')
+        _git(self.repo, 'config', 'core.hooksPath', '.husky')  # as Husky sets it: inside each checkout
+
+        run = self.dispatcher.land()
+
+        self.assertEqual(run['outcome'], 'deployed', run)
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+        self.assertFalse(marker.exists())
+
     def test_a_replace_ref_on_the_reviewed_commit_changes_nothing_deploy_merges(self):
         handoff = self.passed()
         moved = self.move_base('ELSEWHERE.md', 'base\n')  # the base moved on: Deploy makes a merge commit
