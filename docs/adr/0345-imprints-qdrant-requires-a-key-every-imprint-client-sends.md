@@ -11,7 +11,7 @@ description: The managed Qdrant daemon starts with an API key kept in data/qdran
 
 Every Imprint process reaches one Qdrant daemon on loopback ([ADR 0063](0063-auto-spawned-local-qdrant-server.md)).
 Loopback keeps other machines out, but not the device's own programs.
-Any program running as any user, and a web page the browser lets reach loopback, could read, change or delete every memory in every workspace, since the daemon required nothing.
+Any program running as any user on the device could read, change or delete every memory in every workspace, since the daemon required nothing.
 Imprint's other local services already check who calls: the dashboard API checks the Origin, and its person-only writes need a per-launch secret ([ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)).
 
 Qdrant has an API key setting (`service.api_key`).
@@ -29,7 +29,7 @@ The audit of 2026-12-05 (T-32wn6) confirmed that the daemon answered collection 
   `IMPRINT_QDRANT_API_KEY` overrides the file.
 - **Every Imprint client sends it.**
   `qdrant_runner.client()` is the one place a client is made: the vector store, `imprint workspace delete`, `imprint wipe`, the runtime smoke and the memory measurement use it, and the snapshot download sends `qdrant_runner.headers()`.
-  It connects over plain HTTP to loopback, as before, and silences the client library's warning about a key over HTTP: the key keeps out other programs and pages, not someone reading loopback traffic, which needs the same access as reading the key file.
+  It connects over plain HTTP to loopback, as before, and silences the client library's warning about a key over HTTP: the key keeps out other programs, not someone reading loopback traffic, which needs the same access as reading the key file.
 - **A key the server refuses stops the client with the way out.**
   `client()` asks the server how it treats the key (`qdrant_runner.access()`), and on a refusal says to run `imprint server stop`, after which the next command starts the daemon with the key.
 - **A daemon an earlier release started keeps running without a key.**
@@ -51,7 +51,7 @@ The audit of 2026-12-05 (T-32wn6) confirmed that the daemon answered collection 
 
 ## Consequences
 
-- Programs on the device without the key file can no longer read or change memories through Qdrant, and neither can a web page that reaches loopback.
+- Programs on the device without the key file can no longer read or change memories through Qdrant.
   A program running as the same user can still read `data/qdrant.key`, as it can read Qdrant's storage folder; the key does not stop it.
 - After an upgrade, the daemon requires the key only once it is restarted; until then `imprint status` shows the warning.
 - A process of an earlier release that connects to a daemon started with the key gets `401` and must be restarted (a client reconnect, or `imprint ui restart`).

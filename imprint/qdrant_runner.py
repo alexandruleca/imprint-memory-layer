@@ -82,6 +82,12 @@ def _started_file() -> Path:
     return config.get_data_dir() / "qdrant.started"
 
 
+def _stopped_file() -> Path:
+    """Present from a stop (`imprint server stop`, wipe, disable) until the
+    next start: a running client then does not start the daemon again."""
+    return config.get_data_dir() / "qdrant.stopped"
+
+
 def _recorded_pid() -> int | None:
     try:
         return int(_pid_file().read_text().strip())
@@ -326,7 +332,9 @@ class Restarting:
     stopped (killed, `imprint server stop`, a crash) left every later call of
     a running MCP server or dashboard failing until something else started
     it. A call whose connection was refused never reached a server, so it is
-    made again, once, after `ensure_running()`."""
+    made again, once, after `ensure_running()`. A daemon stopped on purpose
+    (`imprint server stop`, `imprint wipe`, `imprint disable`) stays down
+    until a command starts it: the call fails instead."""
 
     def __init__(self, client):
         self._client = client
@@ -342,6 +350,9 @@ class Restarting:
             except Exception as error:
                 if not _unreachable(error):
                     raise
+                if _stopped_file().exists() and not is_running():
+                    raise RuntimeError("Qdrant was stopped on purpose; any Imprint command, such as "
+                                       "`imprint server start`, starts it again.") from error
                 ensure_running()
                 return attribute(*args, **kwargs)
         return call
@@ -519,6 +530,7 @@ def _spawn(binary: Path) -> subprocess.Popen:
         proc = subprocess.Popen([str(binary)], **kwargs)
     finally:
         log_fp.close()  # the daemon holds its own copy
+    _stopped_file().unlink(missing_ok=True)
     _pid_file().write_text(str(proc.pid))
     identity = processes.started(proc.pid)
     if identity:
@@ -615,7 +627,10 @@ def _ensure_running_locked() -> tuple[str, int]:
 
 def stop() -> bool:
     """Terminate the daemon this data folder started, when its PID still
-    names it. Returns True if a process was signalled."""
+    names it. Returns True if a process was signalled. Running clients leave
+    it stopped until a command starts it (``Restarting``)."""
+    _stopped_file().parent.mkdir(parents=True, exist_ok=True)
+    _stopped_file().touch()
     pid = _recorded_pid()
     if pid is None or not _is_pid_alive(pid) or not _is_ours(pid):
         # A PID the system gave to another process since is never signalled.

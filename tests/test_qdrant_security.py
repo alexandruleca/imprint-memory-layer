@@ -276,6 +276,14 @@ class DaemonLifecycleTests(unittest.TestCase):
 class RestartingClientTests(unittest.TestCase):
     """A process's client starts a stopped daemon again (audit A7)."""
 
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.data = Path(directory.name)
+        environment = patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+
     def refused(self):
         import httpx
         from qdrant_client.http.exceptions import ResponseHandlingException
@@ -289,6 +297,27 @@ class RestartingClientTests(unittest.TestCase):
         start.assert_called_once_with()
         self.assertEqual(inner.search.call_count, 2)
         inner.search.assert_called_with('memories', limit=3)
+
+    def test_a_daemon_stopped_on_purpose_stays_down_until_a_command_starts_it(self):
+        # imprint wipe removes the storage between its stop and its restart:
+        # a dashboard's or MCP server's client must not start it meanwhile.
+        with patch.object(runner, '_recorded_pid', return_value=None):
+            runner.stop()
+        self.assertTrue((self.data / 'qdrant.stopped').exists())
+        inner = unittest.mock.Mock()
+        inner.get_collections.side_effect = [self.refused(), 'listed']
+        with patch.object(runner, 'ensure_running') as start, patch.object(runner, 'is_running', return_value=False):
+            with self.assertRaisesRegex(RuntimeError, 'stopped on purpose'):
+                runner.Restarting(inner).get_collections()
+        start.assert_not_called()
+        # The next start, by any command, clears it.
+        with patch.object(runner, 'DISABLE_SPAWN', False), patch.object(runner, 'QDRANT_HOST', '127.0.0.1'), \
+                patch.object(runner.subprocess, 'Popen') as spawn:
+            spawn.return_value.pid = os.getpid()
+            runner._spawn(Path('qdrant'))
+        self.assertFalse((self.data / 'qdrant.stopped').exists())
+        with patch.object(runner, 'ensure_running') as start:
+            self.assertEqual(runner.Restarting(inner).get_collections(), 'listed')
 
     def test_other_failures_are_not_retried(self):
         from qdrant_client.http.exceptions import UnexpectedResponse
