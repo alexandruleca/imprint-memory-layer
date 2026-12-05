@@ -226,6 +226,8 @@ class StorageTests(unittest.TestCase):
                         patch('imprint.embeddings.embed_documents_batch', side_effect=lambda texts: [[1., 0., 0.] for _ in texts]),
                         patch('imprint.embeddings.embed_document', return_value=[1., 0., 0.]),
                         patch('imprint.embeddings.embed_query', return_value=[1., 0., 0.]),
+                        # Choosing a batch size loads the model (CPU or GPU).
+                        patch('imprint.embeddings.default_batch_size', return_value=1),
                         patch('imprint.tagger.derive_zero_shot', return_value=[]),
                         patch.object(self.client, 'create_payload_index')]
         for item in self.patches:
