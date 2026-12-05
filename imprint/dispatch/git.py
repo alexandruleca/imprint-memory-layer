@@ -244,12 +244,14 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str]
         err = proc.stderr.decode('utf-8', 'replace').strip()
         raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
     listing = proc.stdout
-    lazy.update(isolation.lazy_fetch_env(listing))  # for the reads below, as for the command
+    lazy.update(isolation.lazy_fetch_env(listing))
     try:
-        submodules = isolation.submodules_by_commit_settings(args, listing, read)
-        # Inside a WSL distribution command() numbers them from 0 again.
         distro, _ = location(path)
         inherited = _wsl_network_programs(distro, end - time.monotonic()) if distro else None
+        # The reads below can themselves fetch an object in a partial clone.
+        lazy.update(isolation.drivers_env(listing, args, os.environ, inherited_network=inherited))
+        submodules = isolation.submodules_by_commit_settings(args, listing, read)
+        # Inside a WSL distribution command() numbers them from 0 again.
         return isolation.drivers_env(listing, args, os.environ, submodules,
                                      inherited_network=inherited), listing
     except isolation.UnpassableSetting as error:
