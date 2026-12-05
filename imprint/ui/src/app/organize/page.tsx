@@ -115,9 +115,16 @@ export default function OrganizePage() {
   const workspace = useRef("");
   const reload = useRef<() => void>(() => {});
 
+  // The version of each proposal the person chose to move, as the page
+  // showed it: the move names it, so the server moves only that version (ADR 0361).
+  const shownAt = useRef(new Map<string, number>());
   const engine = useDecisions<OrganizeKind, OrganizeStatus>({
     send: async (kind, keys, keepalive) => {
-      const items = keys.map(parseKey);
+      const items = keys.map((key) => {
+        const version = kind === "move" ? shownAt.current.get(key) : undefined;
+        if (kind === "move") shownAt.current.delete(key);
+        return { ...parseKey(key), ...(version === undefined ? {} : { updated_at: version }) };
+      });
       const init = keepalive ? { keepalive } : undefined;
       const result = kind === "move" || kind === "keep" ? await decideOrganize(workspace.current, items, kind === "move", init)
         : kind === "back" ? await undoOrganize(workspace.current, items, init)
@@ -226,6 +233,7 @@ export default function OrganizePage() {
     const note = decisionText(kind, items);
     const now = Date.now() / 1000;
     setStamps((prev) => new Map([...prev, ...keys.map((key): [string, number] => [key, now])]));
+    if (kind === "move") items.forEach((p) => { if (p.updated_at !== undefined) shownAt.current.set(proposalKey(p), p.updated_at); });
     engine.decide(kind, items.map(proposalKey), new Map(items.map((p) => [proposalKey(p), p.status])), note);
     toast(note, { id: UNDO_TOAST, duration: 8000, action: { label: "Undo", onClick: () => undo() } });
   }
@@ -250,7 +258,11 @@ export default function OrganizePage() {
     errors: engine.errors, lastSeen, neverRan: !!data && !data.last_run && !data.background?.last_pass && !data.proposals.length,
     size, onSize: (next) => { setSize(next); setTabs((prev) => ({ review: { ...prev.review, page: 0, reveal: false }, moved: { ...prev.moved, page: 0, reveal: false }, decided: { ...prev.decided, page: 0, reveal: false } })); },
     root, act,
-    retry: (key) => { const p = byKey.get(key); if (p) engine.retry(key, p.status); },
+    retry: (key) => {
+      const p = byKey.get(key);
+      if (p && engine.errors.get(key)?.kind === "move" && p.updated_at !== undefined) shownAt.current.set(key, p.updated_at);
+      if (p) engine.retry(key, p.status);
+    },
     read: (p) => setReading({ source: p.source, project: p.status === "auto" || p.status === "accepted" ? p.target : undefined, title: p.title || p.source }),
     openTab: openWith,
     markSeen: () => {

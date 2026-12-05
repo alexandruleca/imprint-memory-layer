@@ -315,14 +315,20 @@ export default function CoreMemoriesPage() {
   // settling the last conflict or proposal does not switch tabs under the cursor.
   const [fallback, setFallback] = useState<Tab | null>(null);
 
+  // The version of each core memory the person chose to make active, as the
+  // page showed it: the write that makes it active names it, so the server
+  // approves or restores only that version (ADR 0361).
+  const shownAt = useRef(new Map<string, number>());
   const engine = useDecisions<Decision, Decision>({
     send: async (to, ids, keepalive) => {
       const failed: { key: string; error: string }[] = [];
       const init = keepalive ? { keepalive } : undefined;
       for (const id of ids) {
+        const version = to === "active" ? shownAt.current.get(id) : undefined;
+        if (to === "active") shownAt.current.delete(id);
         try {
           if (isSettlement(to)) await resolveCoreConflict(id, to, init);
-          else await changeCoreMemory(id, { state: to }, init);
+          else await changeCoreMemory(id, { state: to, ...(version === undefined ? {} : { updated_at: version }) }, init);
         } catch (e) { failed.push({ key: id, error: message(e) }); }
       }
       return failed;
@@ -413,6 +419,7 @@ export default function CoreMemoriesPage() {
       : to === "older" ? `The newer ${items.length === 1 ? "one is" : "ones are"} retired.`
         : replaced ? `It replaces ${short(replaced)} from the next session start.`
           : to === "active" && !items.some(isRecord) ? "Sessions receive it from their next start." : undefined;
+    if (to === "active") items.forEach((m) => shownAt.current.set(m.id, m.updated_at));
     engine.decide(to, items.map((m) => m.id), new Map(items.map((m) => [m.id, isSettlement(to) ? "open" : m.state])), note);
     toast(note, { id: UNDO_TOAST, duration: 8000, action: { label: "Undo", onClick: () => undo() }, description });
   }
@@ -527,6 +534,7 @@ export default function CoreMemoriesPage() {
                     retry={(id) => {
                       const m = byId.get(id);
                       const kind = engine.errors.get(id)?.kind;
+                      if (m && kind === "active") shownAt.current.set(id, m.updated_at);
                       if (m) engine.retry(id, kind && isSettlement(kind) ? "open" : m.state);
                     }}
                     change={(m, values) => void change(m, values)} read={read} onWrite={write} />

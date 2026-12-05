@@ -248,14 +248,27 @@ def propose_guideline(text: str, kind: str = 'preference', scope: str = EVERYWHE
         return _insert(conn, text, kind, scope, 'proposed', [], origin, 'guideline', covers, amends, conflicts)
 
 
-def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, covers=None) -> dict:
+class Changed(Exception):
+    """A change decided on a version of a core memory that is no longer the
+    one held (ADR 0361). ``current`` is the version held now."""
+
+    def __init__(self, current: dict):
+        super().__init__('It changed after it was shown: read it again before you decide')
+        self.current = current
+
+
+def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, covers=None,
+           version: float | None = None) -> dict:
     """Edit, approve (state ``active``), retire or restore a core memory.
     A guideline an agent or Organize proposed can return to ``proposed``,
     which is how the dashboard undoes an approval or a rejection (ADR 0136);
     one the user wrote never was a proposal, and a record never is one.
     Approving a rewrite retires the guideline it amends, and undoing that
     approval restores it (ADR 0143). Each change is stamped after the last,
-    even within one tick of a coarse clock, so paired devices take it."""
+    even within one tick of a coarse clock, so paired devices take it.
+    ``version`` is the ``updated_at`` the change was decided on: given, the
+    change is made only to that version, and ``Changed`` is raised, with
+    nothing written, once the core memory has changed since (ADR 0361)."""
     changes = {}
     if text is not None:
         changes['text'] = _text(text)
@@ -274,6 +287,8 @@ def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, cove
         if row is None:
             raise KeyError(memory_id)
         record = _record(row)
+        if version is not None and float(version) != float(record['updated_at']):
+            raise Changed(record)
         now = max(time.time(), float(record['updated_at']) + 0.001)
         if record['tier'] == 'record' and changes.get('state') not in (None, *RECORD_STATES):
             raise ValueError('A recorded core memory is kept or retired, never proposed')
@@ -285,8 +300,16 @@ def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, cove
             changes['approved_at'] = now
         changes['updated_at'] = now
         changes['device'] = _device()
-        conn.execute(f'UPDATE core SET {", ".join(f"{key}=?" for key in changes)} WHERE id=?',
-                     [*changes.values(), memory_id])
+        # A versioned change is written only while the row is still the one read.
+        where, keys = (('id=? AND updated_at=?', [memory_id, record['updated_at']]) if version is not None
+                       else ('id=?', [memory_id]))
+        written = conn.execute(f'UPDATE core SET {", ".join(f"{key}=?" for key in changes)} WHERE {where}',
+                               [*changes.values(), *keys])
+        if version is not None and not written.rowcount:
+            current = conn.execute('SELECT * FROM core WHERE id=?', (memory_id,)).fetchone()
+            if current is None:
+                raise KeyError(memory_id)
+            raise Changed(_record(current))
         if record['amends'] and changes.get('state') in ('active', 'proposed') and record['state'] != changes['state']:
             # Approving a rewrite retires what it replaces; undoing that
             # approval brings it back.

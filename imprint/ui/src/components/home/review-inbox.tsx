@@ -7,8 +7,8 @@ import { ArrowRight, CircleAlert, CircleCheck, FolderInput, GitCompareArrows, Sp
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  changeCoreMemory, decideOrganize, getCoreMemories, getOrganize, reopenOrganize, resolveCoreConflict, retryJob,
-  type CoreKeep, type CoreMemory, type OrganizeProposal,
+  ApiError, changeCoreMemory, changedSinceShown, decideOrganize, getCoreMemories, getOrganize, reopenOrganize, resolveCoreConflict,
+  retryJob, type CoreKeep, type CoreMemory, type OrganizeProposal,
 } from "@/lib/api";
 import { ago } from "@/lib/queue";
 import type { QueueResponse } from "@/lib/types";
@@ -19,7 +19,9 @@ import { useNow } from "@/components/home/activity";
  * user's yes or no, in one list. A job that did not finish, sources Organize
  * would move to a project, guidelines it drafted and newer statements that
  * contradict older ones. Each decision is the same write the Organize and
- * Core memories pages make, and can be undone from its toast. */
+ * Core memories pages make, and can be undone from its toast. A move or an
+ * approval names the version shown; one that changed meanwhile comes back
+ * with its new text for a new decision (ADR 0361). */
 
 const SHOWN = 3;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -35,6 +37,8 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
   // Decided here and not yet gone from the lists the server sends.
   const [gone, setGone] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  // Refused because they changed after they were shown: their new text waits for a decision.
+  const [revised, setRevised] = useState<string[]>([]);
 
   const proposals = (Array.isArray(organize.data?.proposals) ? organize.data.proposals : [])
     .filter((p) => p.status === "pending" && !gone.includes(proposalKey(p)));
@@ -50,6 +54,7 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
   async function decide(key: string, choice: Choice) {
     setBusy(key);
     setGone((keys) => [...keys, key]);
+    setRevised((keys) => keys.filter((k) => k !== key));
     const back = () => setGone((keys) => keys.filter((k) => k !== key));
     const reload = () => Promise.all([organize.refresh(), core.refresh()]);
     try {
@@ -66,16 +71,23 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
       void reload();
     } catch (error) {
       back();
-      toast.error("That did not work", { description: message(error) });
+      if (changedSinceShown(error)) {
+        setRevised((keys) => [...keys, key]);
+        toast.warning("It changed while you were reading it", { description: "Read the new version and decide again." });
+        void reload();
+      } else {
+        toast.error("That did not work", { description: message(error) });
+      }
     } finally {
       setBusy(null);
     }
   }
 
-  /** A move the server refused (a job is running) is an error, not a decision. */
+  /** A move the server refused (a job is running, or the proposal changed
+   * after it was shown) is an error, not a decision. */
   async function move(p: OrganizeProposal, accept: boolean) {
-    const answer = await decideOrganize(workspace, [{ origin: p.origin, source: p.source }], accept);
-    if (answer.failed?.length) throw new Error(answer.failed[0].error);
+    const answer = await decideOrganize(workspace, [{ origin: p.origin, source: p.source, ...(accept ? { updated_at: p.updated_at } : {}) }], accept);
+    if (answer.failed?.length) throw new ApiError(answer.failed[0].error, answer.failed[0]);
   }
 
   const total = proposals.length + drafts.length + conflicts.length + (failed ? 1 : 0);
@@ -105,7 +117,7 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
                 more={{ href: "/queue/", label: "Details" }} />
             )}
             {proposals.slice(0, SHOWN).map((p) => (
-              <Row key={proposalKey(p)} icon={FolderInput} busy={busy !== null}
+              <Row key={proposalKey(p)} icon={FolderInput} busy={busy !== null} revised={revised.includes(proposalKey(p))}
                 title={p.title || basename(p.source)}
                 detail={`Looks like it belongs to the project “${p.target}”.${p.evidence[0]?.quote ? ` It says: “${p.evidence[0].quote}”` : ""}`}
                 choices={[
@@ -120,12 +132,13 @@ export function ReviewInbox({ queue }: { queue: QueueResponse | null }) {
             {drafts.slice(0, SHOWN).map((m) => {
               const replaces = m.amends ? byId.get(m.amends) : undefined;
               return (
-                <Row key={`draft:${m.id}`} icon={Sparkles} busy={busy !== null}
+                <Row key={`draft:${m.id}`} icon={Sparkles} busy={busy !== null} revised={revised.includes(`draft:${m.id}`)}
                   title={replaces ? "Imprint would reword something it knows about you" : "Imprint noticed something about you"}
                   detail={`“${m.text}”${replaces ? ` It would replace: “${replaces.text}”` : ""}`}
                   choices={[
                     { label: replaces ? "Use the new wording" : "Yes, remember this", primary: true, done: "Remembered",
-                      run: () => changeCoreMemory(m.id, { state: "active" }), undo: () => changeCoreMemory(m.id, { state: "proposed" }) },
+                      run: () => changeCoreMemory(m.id, { state: "active", updated_at: m.updated_at }),
+                      undo: () => changeCoreMemory(m.id, { state: "proposed" }) },
                     { label: replaces ? "Leave as it was" : "No, that is wrong", done: "Left out",
                       run: () => changeCoreMemory(m.id, { state: "retired" }), undo: () => changeCoreMemory(m.id, { state: "proposed" }) },
                   ]}
@@ -160,15 +173,18 @@ function ConflictRow({ memory, byId, busy, onChoose }: {
   );
 }
 
-function Row({ icon: Icon, tone, title, detail, choices, onChoose, busy, more }: {
+function Row({ icon: Icon, tone, title, detail, choices, onChoose, busy, more, revised }: {
   icon: LucideIcon; tone?: "problem"; title: string; detail?: string; choices: Choice[];
   onChoose: (choice: Choice) => void; busy: boolean; more?: { href: string; label: string };
+  /** Changed after it was shown, so the last decision was not made: this is the new version. */
+  revised?: boolean;
 }) {
   return (
     <li className="flex flex-wrap items-start gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
       <Icon className={`mt-0.5 size-4 shrink-0 ${tone === "problem" ? "text-destructive" : "text-muted-foreground"}`} aria-hidden />
       <div className="min-w-0 flex-1 basis-56">
         <p className="text-sm font-medium">{title}</p>
+        {revised && <p className="text-xs font-medium text-warning">Changed while you were reading it. This is the new version; nothing was decided yet.</p>}
         {detail && <p className="line-clamp-3 text-xs text-muted-foreground" title={detail}>{detail}</p>}
       </div>
       <div className="ml-7 flex flex-wrap items-center gap-2 sm:ml-0">

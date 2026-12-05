@@ -9,14 +9,15 @@ const tokens = (text: string) => Math.ceil((text.length + 3) / 4);
 
 // Mirrors imprint/api.py's /api/core (ADR 0143): the user writes active
 // guidelines (with the records they generalise in `covers`); PATCH edits,
-// approves, retires, restores, and returns a proposal to proposed (an undo).
+// approves, retires, restores, and returns a proposal to proposed (an undo);
+// one that names a version older than the one held is refused (ADR 0361).
 // Approving an amendment retires the guideline it amends; returning it to
 // the proposals restores that one. `used` counts active every-project
 // guidelines only. POST /api/core/{id}/resolve settles a record's open
 // conflicts: "newer" retires the older records, "older" this one, "both"
 // nothing; "open" restores what the settlement retired and reopens them.
 async function mockCore(page: Page, memories: Core[], budget = 3000) {
-  const state = { memories, changes: [] as object[], posts: [] as object[], resolves: [] as object[] };
+  const state = { memories, changes: [] as object[], refused: [] as object[], posts: [] as object[], resolves: [] as object[] };
   let clock = 100;
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.route('**/api/workspaces', route => route.fulfill({ json: { active: 'default', workspaces: ['default'] } }));
@@ -42,6 +43,11 @@ async function mockCore(page: Page, memories: Core[], budget = 3000) {
     const memory = state.memories.find(m => m.id === id)!;
     if (change.state === 'proposed' && (memory.tier === 'record' || memory.origin === 'user')) {
       return route.fulfill({ status: 400, json: { detail: 'cannot be proposed' } });
+    }
+    if (change.updated_at !== undefined && change.updated_at !== memory.updated_at) {
+      state.refused.push({ id, ...change });
+      return route.fulfill({ status: 409, json: { error: 'It changed after it was shown: read it again before you decide',
+                                                  code: 'changed', memory } });
     }
     state.changes.push({ id, ...change });
     const amended = memory.amends ? state.memories.find(m => m.id === memory.amends) : undefined;
@@ -167,7 +173,7 @@ test('a rewrite from newer information overwrites the guideline, or is left as i
   await expect(row.getByRole('button', { name: 'Keep both' })).toHaveCount(0);
 
   await row.getByRole('button', { name: 'Overwrite' }).click();
-  await expect.poll(() => state.changes).toEqual([{ id: 'p2', state: 'active' }]);
+  await expect.poll(() => state.changes).toEqual([{ id: 'p2', state: 'active', updated_at: 1 }]);
   await expect(page.getByText('No conflicts.')).toBeVisible();
   expect(state.memories.find(m => m.id === 'g1')!.state).toBe('retired');
   await page.keyboard.press('2');
@@ -231,16 +237,37 @@ test('a proposal is approved with its evidence and token cost, and the approval 
   await expect(page.getByText(/Organize drafts guidelines from your recorded core memories/)).toBeVisible();
   await tab(page, /Proposed/).click();
   await proposed.getByRole('button', { name: 'Approve' }).click();
-  await expect.poll(() => state.changes).toEqual([{ id: 'p1', state: 'active' }]);
+  await expect.poll(() => state.changes).toEqual([{ id: 'p1', state: 'active', updated_at: 1 }]);
   await expect(tab(page, 'Guidelines, 1')).toBeVisible();
   // The tab stays where the decision was made.
   await expect(tab(page, 'Proposed, 0')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByText('No proposals.')).toBeVisible();
   await page.getByRole('button', { name: 'Undo' }).click();
-  await expect.poll(() => state.changes).toEqual([{ id: 'p1', state: 'active' }, { id: 'p1', state: 'proposed' }]);
+  // The undo names no version: it takes back the person's own decision.
+  await expect.poll(() => state.changes).toEqual([{ id: 'p1', state: 'active', updated_at: 1 }, { id: 'p1', state: 'proposed' }]);
   await expect(page.getByRole('listitem', { name: proposal.text })).toBeVisible();
   await expect(tab(page, 'Proposed, 1')).toBeVisible();
   await expect(tab(page, 'Guidelines, 0')).toBeVisible();
+});
+
+test('an approval names the version shown, and a proposal revised meanwhile comes back with its new text', async ({ page }) => {
+  const revised = 'Prefers answers that lead with the result and end with one line of context';
+  const state = await mockCore(page, [{ ...proposal }]);
+  await page.goto('/core/');
+  const row = page.getByRole('list', { name: 'Proposed guidelines' }).getByRole('listitem');
+  await expect(row).toHaveAttribute('aria-label', proposal.text);
+  // Revised on a paired device while the old text is on screen.
+  Object.assign(state.memories[0], { text: revised, updated_at: 50 });
+  await row.getByRole('button', { name: 'Approve' }).click();
+  await expect.poll(() => state.refused).toEqual([{ id: 'p1', state: 'active', updated_at: 1 }]);
+  await expect(row).toHaveAttribute('aria-label', revised);
+  await expect(row.getByRole('alert')).toContainText('It changed after it was shown: read it again before you decide');
+  expect(state.changes).toEqual([]);
+  expect(state.memories[0].state).toBe('proposed');
+
+  await row.getByRole('button', { name: 'Retry' }).click();
+  await expect.poll(() => state.changes).toEqual([{ id: 'p1', state: 'active', updated_at: 50 }]);
+  await expect(tab(page, 'Guidelines, 1')).toBeVisible();
 });
 
 test('an amendment shows what it replaces; approving retires the old one, undo restores it, rejecting leaves it', async ({ page }) => {
@@ -252,7 +279,7 @@ test('an amendment shows what it replaces; approving retires the old one, undo r
   // Approving adds only what the rewrite takes beyond the guideline it replaces.
   await expect(proposed).toContainText(`+${tokens(rewrite) - tokens(guideline.text)} tokens`);
   await proposed.getByRole('button', { name: 'Approve' }).click();
-  await expect.poll(() => state.changes).toEqual([{ id: 'p2', state: 'active' }]);
+  await expect.poll(() => state.changes).toEqual([{ id: 'p2', state: 'active', updated_at: 1 }]);
   await expect(tab(page, 'Guidelines, 1')).toBeVisible();
   await expect(tab(page, 'Retired, 1')).toBeVisible();
   await page.keyboard.press('2');
@@ -386,10 +413,10 @@ test('guidelines and records are retired and restored', async ({ page }) => {
   await page.getByRole('option', { name: 'Recorded', exact: true }).click();
   await expect(rows).toHaveCount(1);
   await page.getByRole('listitem', { name: record.text }).getByRole('button', { name: 'Restore' }).click();
-  await expect.poll(() => state.changes.at(-1)).toEqual({ id: 'r1', state: 'active' });
+  await expect.poll(() => state.changes.at(-1)).toEqual({ id: 'r1', state: 'active', updated_at: 102 });
   await page.getByRole('button', { name: 'Clear filters' }).click();
   await page.getByRole('listitem', { name: guideline.text }).getByRole('button', { name: 'Restore' }).click();
-  await expect.poll(() => state.changes.at(-1)).toEqual({ id: 'g1', state: 'active' });
+  await expect.poll(() => state.changes.at(-1)).toEqual({ id: 'g1', state: 'active', updated_at: 101 });
   await expect(tab(page, 'Guidelines, 1')).toBeVisible();
   await expect(tab(page, 'Recorded, 1')).toBeVisible();
   await expect(page.getByText('Nothing retired.')).toBeVisible();
@@ -440,7 +467,7 @@ test('the keyboard approves and rejects', async ({ page }) => {
   await page.keyboard.press('j');
   await expect(rows.first()).toBeFocused();
   await page.keyboard.press('a');
-  await expect.poll(() => state.changes).toEqual([{ id: 'p1', state: 'active' }]);
+  await expect.poll(() => state.changes).toEqual([{ id: 'p1', state: 'active', updated_at: 1 }]);
   await expect(rows.first()).toHaveAttribute('aria-label', 'Uses pnpm, never npm');
   await expect(rows.first()).toBeFocused();
   await page.keyboard.press('r');

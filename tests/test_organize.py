@@ -82,6 +82,30 @@ class OrganizeTests(Fixture):
         self.assertEqual(organize.decide(workspace, [{'origin': 'Desktop', 'source': 'Desktop/call.txt'}], True)['failed'][0]['error'],
                          'no pending proposal')
 
+    def test_a_move_applies_only_to_the_version_it_was_decided_on(self):
+        """ADR 0361: a proposal revised after the page showed it is not
+        accepted; it stays pending for a new decision."""
+        organize.run(use_model=False)
+        workspace = organize.review()['workspace']
+        shown = self.pending()[('', 'note/retries')]
+        with organize._db() as conn:  # Revised in place, as a later pass or a paired device does.
+            conn.execute("UPDATE proposals SET target='echo-ui', updated_at=? WHERE workspace=? AND origin='' AND source='note/retries'",
+                         (shown['updated_at'] + 1, workspace))
+        item = {'origin': '', 'source': 'note/retries'}
+        from imprint.api import app
+        client = dashboard_client(app)
+        refused = client.post('/api/organize/decide', json={'workspace': workspace, 'accept': True,
+                                                            'items': [{**item, 'updated_at': shown['updated_at']}]})
+        self.assertEqual(refused.json(), {'decided': 0, 'failed': [{**item, 'code': 'changed',
+                                          'error': 'It changed after it was shown: read it again before you decide'}]})
+        self.assertIn(('note/retries', ''), self.placed())
+        self.assertEqual(self.pending()[('', 'note/retries')]['target'], 'echo-ui')
+        self.assertEqual(client.post('/api/organize/decide', json={'workspace': workspace, 'accept': True,
+                                                                   'items': [{**item, 'updated_at': 'x'}]}).status_code, 400)
+        result = organize.decide(workspace, [{**item, 'updated_at': shown['updated_at'] + 1}], accept=True)
+        self.assertEqual(result, {'decided': 1, 'failed': []})
+        self.assertIn(('note/retries', 'echo-ui'), self.placed())
+
     def test_plain_word_projects_need_more_than_their_name_and_folders_are_catch_alls(self):
         vs.store_batch([
             {'content': 'The client renders invoices.', 'project': 'client', 'source': 'src/client.ts'},

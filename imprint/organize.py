@@ -885,19 +885,39 @@ def _pairs(items) -> list[tuple[str, str]]:
     return pairs
 
 
+def _shown(item: dict) -> float | None:
+    """The version of a proposal a decision was made on (ADR 0361): its
+    ``updated_at`` as the page showed it, or None when not given."""
+    version = item.get('updated_at')
+    if version is None:
+        return None
+    if type(version) not in (int, float) or version != version:
+        raise ValueError('updated_at is the version the decision was made on, a number')
+    return float(version)
+
+
 def decide(workspace: str, items: list[dict], accept: bool) -> dict:
     """Accept or reject proposals. Accepting moves the source to its target
-    with a placement rule (ADR 0036); a refused move leaves it pending."""
+    with a placement rule (ADR 0036); a refused move leaves it pending. An
+    item that names the version it was decided on (``updated_at``) is
+    decided only while the proposal is still that version; otherwise it
+    fails with the code ``changed`` and stays pending (ADR 0361)."""
     from .projects import run_move
     ws = _workspace(workspace)
+    pairs = _pairs(items)
+    versions = [_shown(item) for item in items]
     done, failed = 0, []
-    for origin, source in _pairs(items):
+    for (origin, source), shown in zip(pairs, versions):
         item = {'origin': origin, 'source': source}
         with _db() as conn:
             row = conn.execute("SELECT * FROM proposals WHERE workspace=? AND origin=? AND source=? AND status='pending'",
                                (ws, origin, source)).fetchone()
         if row is None:
             failed.append({**item, 'error': 'no pending proposal'})
+            continue
+        if shown is not None and float(row['updated_at'] or 0) != shown:
+            failed.append({**item, 'error': 'It changed after it was shown: read it again before you decide',
+                           'code': 'changed'})
             continue
         if accept:
             # The memories may sit in a catch-all their origin was placed into.
