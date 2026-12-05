@@ -188,6 +188,42 @@ func TestRelayRejectsUnknownRole(t *testing.T) {
 	}
 }
 
+func TestRelayRefusesConnectionsBeyondTheSocketAddressLimit(t *testing.T) {
+	ip := relayAddress("203.0.113.23:1234")
+	if mapped := relayAddress("[::ffff:203.0.113.23]:5678"); mapped != ip {
+		t.Fatalf("IPv4-mapped address got a different connection limit: %s", mapped)
+	}
+	for i := 0; i < relayAddressConnectionLimit; i++ {
+		if !reserveRelayConnection(ip) {
+			t.Fatalf("could not reserve slot %d", i+1)
+		}
+		t.Cleanup(func() { releaseRelayConnection(ip) })
+	}
+	request := httptest.NewRequest(http.MethodGet, "/room?role=consumer", nil)
+	request.RemoteAddr = "203.0.113.23:5678"
+	request.Header.Set("Upgrade", "websocket")
+	request.Header.Set("X-Forwarded-For", "192.0.2.1")
+	response := httptest.NewRecorder()
+	relayHandler(relayPage).ServeHTTP(response, request)
+	if response.Code != http.StatusTooManyRequests {
+		t.Fatalf("got HTTP %d after the connection limit, want %d", response.Code, http.StatusTooManyRequests)
+	}
+}
+
+func TestRelayReadsOnlyWithinTheAvailableHeldBudget(t *testing.T) {
+	const limit = 3
+	reader := strings.NewReader("a message that does not fit")
+	before := reader.Len()
+	data, fits, err := readRelayHeld(reader, limit)
+	if err != nil || fits || data != nil || before-reader.Len() != limit+1 {
+		t.Fatalf("held read consumed %d bytes, returned %q, fits=%t, err=%v", before-reader.Len(), data, fits, err)
+	}
+	data, fits, err = readRelayHeld(strings.NewReader("abc"), limit)
+	if err != nil || !fits || string(data) != "abc" {
+		t.Fatalf("held read at capacity returned %q, fits=%t, err=%v", data, fits, err)
+	}
+}
+
 // TestRelayRefusesATakenRole: a second consumer must not replace the one a
 // session is already talking to.
 func TestRelayRefusesATakenRole(t *testing.T) {

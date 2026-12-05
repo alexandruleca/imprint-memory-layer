@@ -127,6 +127,8 @@ The records in force, by area. An amended record is listed with the records that
 
 ### Sync and device provenance
 
+- [ADR 0378](0378-relay-work-is-bounded-by-connection-and-message-limits.md) **Relay work is bounded by connection and message limits.** The relay caps admitted sockets, waiting data and message I/O time.
+
 - [ADR 0016](0016-sync-direction-and-workspace-sharing.md) **Sync direction and workspace sharing.** Per-machine sync direction policies, per-session workspace selection and copy migration for sharing curated workspaces. Amended by [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (implementation details).
 - [ADR 0017](0017-device-provenance-and-local-project-paths.md) **Device provenance and local project paths.** Portable memory origin, current-device context and approved local project-path mappings.
 - [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) **Single sync implementation and end-to-end encryption.** One Python sync implementation for CLI and dashboard; SPAKE2 + AES-256-GCM end-to-end encryption with no plaintext fallback. Amended by [ADR 0366](0366-every-one-time-sync-waits-for-the-serving-sides-approval.md) (every one-time session asks).
@@ -836,6 +838,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0380](0380-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md) | 2026-12-05 | Accepted | A failed fetch starts work from the tip Imprint last fetched |
 | [0381](0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md) | 2026-12-05 | Accepted | Received core memories keep their tier, and a guideline is active only with its approval |
 | [0382](0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md) | 2026-12-05 | Accepted | A review decision applies only to the version the person was shown |
+| [0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) | 2026-12-05 | Accepted | Relay work is bounded by connection and message limits |
 
 ## How to write and maintain ADRs
 
