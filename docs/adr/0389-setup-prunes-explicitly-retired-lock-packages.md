@@ -1,5 +1,5 @@
 ---
-title: ADR 0384 — Setup prunes explicitly retired lock packages
+title: ADR 0389 — Setup prunes explicitly retired lock packages
 description: Setup uses a release-maintained list and installed metadata to remove retired packages from Imprint's runtime while preserving requirements and extras.
 ---
 

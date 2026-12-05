@@ -8,7 +8,7 @@ description: Imprint drops the Chonkie semantic and AST chunking helpers that no
 - Amends:
   - [ADR 0081](0081-verifiable-redacted-source-snapshots.md) — no legacy Chonkie helpers are kept for direct callers
   - [ADR 0033](0033-stored-secret-settings.md) — no Chonkie model2vec fallback downloads outside the stored token
-- Amended by: [ADR 0384](0384-setup-prunes-explicitly-retired-lock-packages.md) — setup removes unused retired packages on upgrades
+- Amended by: [ADR 0389](0389-setup-prunes-explicitly-retired-lock-packages.md) — setup removes unused retired packages on upgrades
 - Related: [ADR 0082](0082-retain-readable-conversation-evidence.md) (readable conversation evidence), [ADR 0162](0162-long-tool-events-are-one-chunk-embedded-from-a-reduced-view.md) (long tool output), [chunking](../chunking.md)
 
 ## Context
