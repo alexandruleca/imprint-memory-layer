@@ -6,7 +6,7 @@ description: Deploy and Land make the merge they push in a bare repository of Im
 - Status: Accepted
 - Date: 2026-12-05
 - Amends: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) — where Deploy merges: a repository of Imprint's own rather than a throwaway worktree of the project
-- Related: [ADR 0295](0295-the-persons-done-means-land-it.md) (Land), [ADR 0349](0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [ADR 0378](0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md), [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md), [landing](../dispatcher/landing.md), [threat model](../threat-model.md)
+- Related: [ADR 0295](0295-the-persons-done-means-land-it.md) (Land), [ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) (the person's signing programs), [ADR 0349](0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [ADR 0378](0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md), [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md), [landing](../dispatcher/landing.md), [threat model](../threat-model.md)
 
 ## Context
 
@@ -29,6 +29,7 @@ The remote checks the objects it receives, but a merge's new objects are consist
 - **The merge.** A fast-forward when the base has not moved. Otherwise the landing script's merge (`adr_landing.land`), or git's own merge through its plumbing (`merge-tree --write-tree`, `commit-tree`) with the identity the project's repository gives its own commits.
   - The merge reads the base's `.gitattributes` (`attr.tree`), as a merge in a checkout of the base did, so a `merge=union` file still merges.
   - Conflicts are reported by file, as before.
+  - It is signed as a merge in the project's repository was: when the project's settings sign commits (`commit.gpgSign`), with its `user.signingKey` and `gpg.format`, by the person's own signing program, never one the repository names ([ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md); `merge_repo.signing`). `commit-tree` signs only when asked, so the merge asks.
 - **What goes out.** The project's repository fetches the merge back by its id, then pushes it with the same lease on the base as before.
   - Whatever answers that fetch, an object with that id is the merge.
   - The remote checks every object it receives, so an object changed in the shared store between that fetch and the push makes the push fail.

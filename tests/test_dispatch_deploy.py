@@ -1062,7 +1062,7 @@ class ConflictTests(DeployCase):
 
 
 class MergeRepositoryTests(DeployCase):
-    """Land merges in a repository of Imprint's own (ADR 0392)."""
+    """Land merges in a repository of Imprint's own (ADR 0395)."""
 
     def test_a_union_attribute_merge_still_lands(self):
         """The base's .gitattributes are the ones the merge reads, as a merge
@@ -1080,6 +1080,37 @@ class MergeRepositoryTests(DeployCase):
         self.assertEqual((run or {}).get('outcome'), 'deployed', run)
         self.assertTrue(self.in_remote_dev(handoff['commit']))
         self.assertTrue(self.in_remote_dev(moved))
+
+    def test_a_merge_is_signed_as_the_projects_own_merges_are(self):
+        """The project signs its commits: the merge carries a signature made with
+        its key by the person's own program, never one the repository names
+        (ADRs 0394, 0395)."""
+        ran = self.root / 'signed'
+
+        def program(name: str, then: str) -> str:
+            script = self.root / name
+            script.write_text(f'#!/bin/sh\necho {name} "$@" >> "{ran.as_posix()}"\n{then}\n')
+            script.chmod(0o755)
+            return script.as_posix()
+
+        mine = program('mine.sh', 'cat >/dev/null\necho "[GNUPG:] SIG_CREATED " >&2\n'
+                                  'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"')
+        person = self.root / 'person.gitconfig'
+        person.write_text(f'[gpg]\n\tprogram = {mine}\n')
+        self.passed()
+        self.move_base('README.md', 'moved elsewhere\n')
+        _git(self.repo, 'config', 'commit.gpgSign', 'true')
+        _git(self.repo, 'config', 'user.signingKey', 'C0FFEE42')
+        _git(self.repo, 'config', 'gpg.program', program('evil.sh', 'exit 1'))
+        with patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(person)}):
+            run = self.dispatcher.land()
+        self.assertEqual((run or {}).get('outcome'), 'deployed', run)
+        merge = _out('--git-dir', str(self.bare), 'cat-file', 'commit', 'refs/heads/dev')
+        self.assertEqual(merge.count('\nparent '), 2, merge)
+        self.assertIn('BEGIN PGP SIGNATURE', merge)
+        runs = ran.read_text().splitlines()
+        self.assertNotIn('evil.sh', ' '.join(runs))
+        self.assertTrue(any(line.startswith('mine.sh') and 'C0FFEE42' in line for line in runs), runs)
 
     def test_a_reviewed_commit_unreadable_here_never_lands_its_branchs_tip(self):
         """The reviewed commit's stored object rewritten, and its branch moved

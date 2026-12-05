@@ -112,16 +112,42 @@ def take(folder: dict, vault: str, task: str, wanted: dict[str, str]) -> None:
         (info / 'attributes').write_text(attributes + '\n' if code == 0 and attributes else '')
 
 
-def merge(vault: str, target: str, work: str, message: str) -> tuple[str | None, list[str]]:
+def _setting(path: str, key: str, *options: str) -> str:
+    code, out, _ = git.result(path, 'config', *options, '--get', key)
+    return out.strip() if code == 0 else ''
+
+
+def signing(folder: dict, vault: str) -> tuple[str, ...]:
+    """The option that signs a merge made in ``vault`` as git's own merge in
+    the project's repository signed it: by its ``commit.gpgSign``,
+    ``user.signingKey`` and ``gpg.format``, from the person's settings or
+    the repository's own. None of them names a program; the program that
+    signs is the person's own, never one the repository names (ADR 0394).
+    ``commit-tree`` signs only when asked, whatever its settings say."""
+    path = folder['path']
+    form = _setting(path, 'gpg.format')
+    if form:
+        git.run(vault, 'config', 'gpg.format', form)
+    else:
+        git.result(vault, 'config', '--unset-all', 'gpg.format')
+    if _setting(path, 'commit.gpgSign', '--type=bool') != 'true':
+        return ()
+    key = _setting(path, 'user.signingKey')
+    return (f'-S{key}',) if key else ('-S',)
+
+
+def merge(vault: str, target: str, work: str, message: str,
+          sign: tuple[str, ...] = ()) -> tuple[str | None, list[str]]:
     """Merge ``work`` onto ``target`` in ``vault`` as git's own merge does:
-    (the merge commit, []) or (None, the conflicting files)."""
+    (the merge commit, []) or (None, the conflicting files). ``sign`` is
+    :func:`signing`'s option."""
     code, out, err = git.result(vault, 'merge-tree', '--write-tree', '--name-only', '--no-messages', target, work)
     lines = [line for line in out.splitlines() if line.strip()]
     if code == 1:
         return None, lines[1:] or ['(unknown files)']
     if code or not lines:
         raise git.GitError(git.diagnostic(out, err, f'git merge-tree exited with {code}'))
-    commit = git.run(vault, 'commit-tree', lines[0], '-p', target, '-p', work, '-m', message)
+    commit = git.run(vault, 'commit-tree', lines[0], '-p', target, '-p', work, *sign, '-m', message)
     return commit, []
 
 

@@ -867,7 +867,8 @@ def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: s
                 return ('conflict', landed.conflicts)
             how, pushed = f'merged into {remote}/{base}' + _numbered(landed.renumbered), landed.commit
         else:
-            merged, conflicted = merge_repo.merge(vault, target, commit, _message(branch, task))
+            merged, conflicted = merge_repo.merge(vault, target, commit, _message(branch, task),
+                                                  merge_repo.signing(folder, vault))
             if conflicted:
                 return ('conflict', conflicted)
             how, pushed = f'merged into {remote}/{base}', merged
