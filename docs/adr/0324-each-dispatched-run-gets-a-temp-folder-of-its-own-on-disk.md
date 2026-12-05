@@ -3,8 +3,9 @@ title: ADR 0324 — Each Dispatched run gets a temp folder of its own on disk
 description: A Dispatched run's TMPDIR, TMP and TEMP point at ~/.imprint/tmp/<run id>, in the WSL distribution's home for a project there, which every client may write inside its sandbox and which goes when the run ends; Upkeep removes what a crash left.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-02
+- Amended by: [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) — Codex gets the run's temp folder in `writable_roots` alone, no longer beside the repository's git folder
 - Related: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher), [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (clients and their sandboxes), [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (worktrees), [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) (Cursor CLI's own settings), [ADR 0201](0201-upkeep-brings-what-is-stored-up-to-date-in-the-idle-slot.md) (Upkeep), [ADR 0325](0325-the-dispatcher-starts-no-session-while-the-temp-disk-is-nearly-full.md) (the free-space gate), [claims, stopping and limits](../dispatcher/sessions.md#temp-folders-and-free-space)
 
 ## Context
