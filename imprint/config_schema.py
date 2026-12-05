@@ -16,6 +16,7 @@ never echoed back.
 from __future__ import annotations
 
 import json
+import logging
 import ntpath
 import os
 import re
@@ -207,6 +208,28 @@ def missing_days(raw):
     return _bounded_integer(raw, 0, 36500)
 
 
+def port(raw):
+    return _bounded_integer(raw, 1, 65535)
+
+
+def embedding_dimensions(raw):
+    return _bounded_integer(raw, 1, 65536)  # Qdrant's largest vector
+
+
+def chunk_target(raw):
+    return _bounded_integer(raw, 200, 1_000_000)
+
+
+def chunk_limit(raw):
+    # Room for a chunk's context line: below it every chunk was one character
+    # and an ingest never ended (docs/evaluation/reliability.md).
+    return _bounded_integer(raw, 1000, 1_000_000)
+
+
+def chunk_overlap(raw):
+    return _bounded_integer(raw, 0, 1_000_000)
+
+
 def _gpus():
     """The GPUs llama.cpp can offload to; none when the binding cannot load."""
     try:
@@ -348,7 +371,7 @@ SETTINGS: list[Setting] = [
     Setting("model.file",       "IMPRINT_MODEL_FILE",       "auto",           str,   "GGUF file in the model repo (auto = the default model's file)", choices=AUTO, custom=True),
     Setting("model.device",     "IMPRINT_DEVICE",           "auto",           str,   "Compute device: auto / cpu / gpu (any GPU llama.cpp can use: Vulkan on Windows and Linux, Metal on macOS)",
             choices=_embedding_devices),
-    Setting("model.dim",        "IMPRINT_EMBEDDING_DIM",    1024,             int,   "Embedding vector dimension (known model defaults inferred unless overridden)"),
+    Setting("model.dim",        "IMPRINT_EMBEDDING_DIM",    1024,             embedding_dimensions, "Embedding vector dimension, 1 to 65536 (known model defaults inferred unless overridden)"),
     Setting("model.seq_length", "IMPRINT_MAX_SEQ_LENGTH",   2048,             int,   "Token cap per embed call"),
     Setting("model.threads",    "IMPRINT_ONNX_THREADS",     0,                int,   "CPU threads for local models (0 = half the logical CPUs)",
             choices=(Choice(0, "Auto", "Half the logical CPUs"),), custom=True),
@@ -369,16 +392,16 @@ SETTINGS: list[Setting] = [
 
     # ── Qdrant ────────────────────────────────────────────────
     Setting("qdrant.host",      "IMPRINT_QDRANT_HOST",      "127.0.0.1",      str,   "Qdrant host (auto-spawn requires loopback)"),
-    Setting("qdrant.port",      "IMPRINT_QDRANT_PORT",      6333,             int,   "Qdrant HTTP port"),
-    Setting("qdrant.grpc_port", "IMPRINT_QDRANT_GRPC_PORT", 6334,             int,   "Qdrant gRPC port"),
+    Setting("qdrant.port",      "IMPRINT_QDRANT_PORT",      6333,             port,  "Qdrant HTTP port (1 to 65535)"),
+    Setting("qdrant.grpc_port", "IMPRINT_QDRANT_GRPC_PORT", 6334,             port,  "Qdrant gRPC port (1 to 65535)"),
     Setting("qdrant.version",   "IMPRINT_QDRANT_VERSION",   "v1.17.1",        str,   "Pinned Qdrant release for auto-download"),
     Setting("qdrant.no_spawn",  "IMPRINT_QDRANT_NO_SPAWN",  False,            bool,  "Skip auto-spawn (BYO server)"),
 
     # ── Chunker ───────────────────────────────────────────────
-    Setting("chunker.overlap",             "IMPRINT_CHUNK_OVERLAP",        400,   int,   "Sliding overlap chars between chunks"),
-    Setting("chunker.size_code",           "IMPRINT_CHUNK_SIZE_CODE",      4000,  int,   "Soft target chunk size for code"),
-    Setting("chunker.size_prose",          "IMPRINT_CHUNK_SIZE_PROSE",     6000,  int,   "Soft target chunk size for prose"),
-    Setting("chunker.hard_max",            "IMPRINT_CHUNK_HARD_MAX",       8000,  int,   "Absolute max chunk size"),
+    Setting("chunker.overlap",             "IMPRINT_CHUNK_OVERLAP",        400,   chunk_overlap, "Sliding overlap chars between chunks (0 to 1,000,000)"),
+    Setting("chunker.size_code",           "IMPRINT_CHUNK_SIZE_CODE",      4000,  chunk_target,  "Soft target chunk size for code (200 to 1,000,000)"),
+    Setting("chunker.size_prose",          "IMPRINT_CHUNK_SIZE_PROSE",     6000,  chunk_target,  "Soft target chunk size for prose (200 to 1,000,000)"),
+    Setting("chunker.hard_max",            "IMPRINT_CHUNK_HARD_MAX",       8000,  chunk_limit,   "Absolute max chunk size (1,000 to 1,000,000)"),
 
     # ── Tagger ────────────────────────────────────────────────
     Setting("tagger.zero_shot",    "IMPRINT_ZERO_SHOT_TAGS",        True,        bool, "Enable zero-shot topic tagging"),
@@ -662,15 +685,59 @@ def _config_path() -> Path:
     return _cfg.get_data_dir() / "config.json"
 
 
-def read_config() -> dict:
-    """Read config.json. Returns empty dict if missing/corrupt."""
+log = logging.getLogger("imprint.config")
+# Problems this process has reported. Every lookup reads config.json again,
+# so each problem is reported once.
+_reported: set[str] = set()
+
+
+def _report(problem: str) -> None:
+    if problem not in _reported:
+        _reported.add(problem)
+        log.warning(problem)
+
+
+class ConfigFileError(ValueError):
+    """config.json exists but does not hold a JSON object Imprint can read."""
+
+
+def _load_config() -> dict:
     p = _config_path()
-    if not p.exists():
-        return {}
     try:
-        return json.loads(p.read_text())
-    except (json.JSONDecodeError, OSError):
+        text = p.read_text()
+    except FileNotFoundError:
         return {}
+    except OSError as e:
+        raise ConfigFileError(f"cannot read {p}: {e}") from e
+    try:
+        cfg = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ConfigFileError(f"{p} is not valid JSON ({e})") from e
+    if not isinstance(cfg, dict):
+        raise ConfigFileError(f"{p} must hold a JSON object, not {type(cfg).__name__}")
+    return cfg
+
+
+def read_config() -> dict:
+    """config.json's settings; {} when it is missing. One Imprint cannot read
+    is reported once, and every setting then comes from its environment
+    variable or default."""
+    try:
+        return _load_config()
+    except ConfigFileError as e:
+        _report(f"{e}; settings use their environment variables and defaults until it is fixed")
+        return {}
+
+
+def read_config_for_change() -> dict:
+    """config.json's settings for a change, which must not overwrite a file
+    Imprint cannot read: that would drop every other setting in it."""
+    try:
+        return _load_config()
+    except ConfigFileError as e:
+        _report(f"{e}; settings use their environment variables and defaults until it is fixed")
+        raise ConfigFileError(f"{e}. Imprint will not overwrite it: fix it, "
+                              "or run `imprint config reset --all` to start over") from e
 
 
 def write_config(cfg: dict) -> None:
@@ -757,8 +824,32 @@ def _cast_config(val: Any, typ: Callable[[Any], Any]) -> Any:
     if typ is bool:
         if isinstance(val, bool):
             return val
-        return str(val).lower() in ("1", "true", "on", "yes")
+        text = str(val).strip().lower() if isinstance(val, (str, int)) else None
+        if text in ("1", "true", "on", "yes"):
+            return True
+        if text in ("0", "false", "off", "no", ""):
+            return False
+        raise ValueError("expected true or false")
     return typ(val)
+
+
+def _resolved(s: Setting, cfg: dict) -> tuple[Any, str]:
+    """The value of its environment variable, else of config.json, else the
+    default, with where it came from. A value that does not parse is
+    reported, naming where it is, and skipped."""
+    env_val = os.environ.get(s.env)
+    if env_val is not None:
+        try:
+            return _cast(env_val, s.type), "env"
+        except (ValueError, TypeError) as e:
+            _report(f"ignoring {s.env}={display_value(s, env_val)!r}: {e}")
+    cfg_val, found = _get_nested(cfg, s.key)
+    if found:
+        try:
+            return _cast_config(cfg_val, s.type), "config"
+        except (ValueError, TypeError) as e:
+            _report(f"ignoring {s.key} = {display_value(s, cfg_val)!r} in {_config_path()}: {e}")
+    return s.default, "default"
 
 
 def resolve(key: str) -> tuple[Any, str]:
@@ -767,40 +858,13 @@ def resolve(key: str) -> tuple[Any, str]:
     s = SETTINGS_BY_KEY.get(key)
     if s is None:
         raise KeyError(f"unknown setting: {key}")
-
-    # 1. Env var takes priority
-    env_val = os.environ.get(s.env)
-    if env_val is not None:
-        return _cast(env_val, s.type), "env"
-
-    # 2. Config file
-    cfg = read_config()
-    cfg_val, found = _get_nested(cfg, key)
-    if found:
-        return _cast_config(cfg_val, s.type), "config"
-
-    # 3. Default
-    return s.default, "default"
+    return _resolved(s, read_config())
 
 
 def resolve_all() -> list[tuple[str, Any, str, Any, str]]:
     """Resolve all settings. Returns list of (key, value, source, default, desc)."""
     cfg = read_config()
-    results = []
-    for s in SETTINGS:
-        # Check env
-        env_val = os.environ.get(s.env)
-        if env_val is not None:
-            results.append((s.key, _cast(env_val, s.type), "env", s.default, s.desc))
-            continue
-        # Check config
-        cfg_val, found = _get_nested(cfg, s.key)
-        if found:
-            results.append((s.key, _cast_config(cfg_val, s.type), "config", s.default, s.desc))
-            continue
-        # Default
-        results.append((s.key, s.default, "default", s.default, s.desc))
-    return results
+    return [(s.key, *_resolved(s, cfg), s.default, s.desc) for s in SETTINGS]
 
 
 def display_value(setting: Setting, value: Any) -> Any:
@@ -844,7 +908,7 @@ def set_value(key: str, raw: str, *, until_tasks=None, until_commits=None, until
     previous, _source = resolve(key)
     # For JSON, bools stay native; ints/floats stay numeric
     json_val: Any = val
-    cfg = read_config()
+    cfg = read_config_for_change()
     _set_nested(cfg, key, json_val)
     write_config(cfg)
     if condition is not None:
@@ -867,7 +931,7 @@ def reset_value(key: str) -> bool:
     stopgaps.refuse_dispatched(f'resetting {key}')
     if key not in SETTINGS_BY_KEY:
         raise KeyError(f"unknown setting: {key}")
-    cfg = read_config()
+    cfg = read_config_for_change()
     removed = _del_nested(cfg, key)
     if removed:
         write_config(cfg)
@@ -1004,7 +1068,7 @@ def cli_reset(key: str) -> None:
         print(f"unknown setting: {key}", file=sys.stderr)
         _print_did_you_mean(key)
         sys.exit(1)
-    except PermissionError as e:
+    except (ValueError, PermissionError) as e:
         print(str(e), file=sys.stderr)
         sys.exit(1)
     if removed:

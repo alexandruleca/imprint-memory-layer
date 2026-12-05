@@ -283,10 +283,12 @@ class FreeSpaceTests(DispatchCase):
         self.assertTrue(_until(lambda: (dispatcher.watch(), not dispatcher.sessions)[1]))
 
     def test_an_out_of_bounds_setting_reads_as_the_default(self):
+        from imprint import config_schema
+        config_schema._reported.clear()
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_MIN_FREE_PERCENT': '60'}), self.short(), \
-                redirect_stderr(io.StringIO()) as err:
+                self.assertLogs('imprint.config', 'WARNING') as logs:
             self.assertIn('under 10%', guards.held())
-        self.assertIn('dispatch.min_free_percent = 10, its default', err.getvalue())
+        self.assertIn("ignoring IMPRINT_DISPATCH_MIN_FREE_PERCENT='60'", logs.output[0])
 
     def test_zero_never_holds(self):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_MIN_FREE_PERCENT': '0'}), self.short(free=0) as asked:

@@ -6,6 +6,10 @@ All settings can be persisted via `imprint config` instead of setting environmen
 
 **Precedence:** env var > config.json > hardcoded default. Environment variables always win, so you can override config.json for one-off runs.
 
+`imprint config set` refuses a value of the wrong type or outside a setting's range.
+A value Imprint can't use in config.json or an environment variable is skipped with a warning that names the file and key, or the variable, and the next source applies.
+If config.json itself can't be read, every setting uses its environment variable or default, and `imprint config set`, `imprint config reset <key>` and the dashboard leave the file as it is until you fix it or run `imprint config reset --all`.
+
 Project association settings (also in **Settings → Project associations**):
 
 | Key | Default | Meaning |
@@ -93,7 +97,7 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `model.revision` | `auto` | Pinned default export revision; custom repos use main unless pinned |
 | `model.file` | `auto` | GGUF file in the model repo (auto = the default model's file; a custom repo must name its file) |
 | `model.device` | `auto` | Compute device: auto / cpu / gpu. `auto` embeds on a GPU when llama.cpp finds one, else on the CPU; `cpu` forces the CPU; `gpu` asks for the GPU and warns, then uses the CPU, when there is none. Any GPU llama.cpp's build supports: Vulkan on Windows and Linux x64, Metal on macOS. Changing it installs nothing; running processes use it once they restart. Settings marks `gpu` unavailable where llama.cpp finds no GPU ([ADR 0086](adr/0086-embeddings-run-on-llama-cpp-without-cuda.md)) |
-| `model.dim` | `1024` | Embedding vector dimension |
+| `model.dim` | `1024` | Embedding vector dimension (1 to 65536) |
 | `model.seq_length` | `2048` | Token cap per embed call |
 | `model.threads` | `0` | CPU threads for CPU embedding and the privacy filter (0 = half the logical CPUs) |
 | `model.gpu_device` | `auto` | GPU that runs embeddings and the local LLM, each model whole on it: `auto` = the discrete GPU with the most memory (an integrated GPU only when there is no discrete one), else an index into the GPUs Settings lists, integrated ones after the discrete ([ADR 0087](adr/0087-llama-cpp-runs-each-model-on-one-gpu.md), [ADR 0125](adr/0125-integrated-gpus-can-be-chosen-beside-a-discrete-one.md)) |
@@ -104,15 +108,15 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `huggingface.token` | — | Access token for model downloads. Secret: displayed masked. Its env var is the standard `HF_TOKEN`, not an `IMPRINT_*` name |
 | **Qdrant** | | |
 | `qdrant.host` | `127.0.0.1` | Qdrant host; auto-spawn requires a literal loopback IP or `localhost` |
-| `qdrant.port` | `6333` | Qdrant HTTP port |
-| `qdrant.grpc_port` | `6334` | Qdrant gRPC port |
+| `qdrant.port` | `6333` | Qdrant HTTP port (1 to 65535) |
+| `qdrant.grpc_port` | `6334` | Qdrant gRPC port (1 to 65535) |
 | `qdrant.version` | `v1.17.1` | Pinned Qdrant release for auto-download |
 | `qdrant.no_spawn` | `false` | Skip auto-spawn (BYO server) |
 | **Chunker** | | |
-| `chunker.overlap` | `400` | Sliding overlap chars between chunks |
-| `chunker.size_code` | `4000` | Soft target chunk size for code |
-| `chunker.size_prose` | `6000` | Soft target chunk size for prose |
-| `chunker.hard_max` | `8000` | Absolute max chunk size |
+| `chunker.overlap` | `400` | Sliding overlap chars between chunks (0 to 1,000,000) |
+| `chunker.size_code` | `4000` | Soft target chunk size for code (200 to 1,000,000) |
+| `chunker.size_prose` | `6000` | Soft target chunk size for prose (200 to 1,000,000) |
+| `chunker.hard_max` | `8000` | Absolute max chunk size (1,000 to 1,000,000) |
 | **Tagger** | | |
 | `tagger.zero_shot` | `true` | Enable zero-shot topic tagging |
 | `tagger.llm` | `false` | Enable LLM tagging: memories stored by learn/ingest/refresh are classified by the dashboard's background tagging job ([tagging](tagging.md#llm-tagging-runs-in-the-background)) |
