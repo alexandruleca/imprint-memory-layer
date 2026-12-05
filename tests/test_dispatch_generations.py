@@ -241,6 +241,21 @@ class CreatingTests(GenerationCase):
                 tasks_tool.change('move', self.task, status='Review', actor=stranger, workspace='default')
         self.assertEqual(tasks.get(self.task)['holder']['session'], worker['session'])
 
+    def test_non_string_generation_session_in_synced_data_is_ignored(self):
+        """Board sync can carry arbitrary event data; only a nonempty string counts."""
+        import json
+        from imprint.tasks import store as task_store
+        idea = tasks.create('Idea with bad override', project='shop', acceptance=['ok'])['id']
+        agent = tasks.agent('conversation:interactive', client='claude-code')
+        tasks.move(idea, 'ready', actor=agent)
+        with task_store._writing('default') as conn:
+            row = conn.execute("SELECT id, data FROM events WHERE kind='moved' ORDER BY hlc DESC LIMIT 1").fetchone()
+            data = json.loads(row['data'])
+            data['generation_session'] = ['not', 'a', 'string']
+            conn.execute('UPDATE events SET data=? WHERE id=?', (json.dumps(data), row['id']))
+        self.assertEqual(tasks.generation(idea), 0)
+        self.assertFalse(guards.waits_for_person(idea, tasks.generations('default')))
+
     def test_an_interactive_agents_new_task_can_be_ready(self):
         agent = tasks.agent('conversation:interactive', client='claude-code')
         tasks_tool.create(title='Planned', project='shop', status='Ready', acceptance=['ok'], actor=agent,

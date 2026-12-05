@@ -122,8 +122,8 @@ def create(title: str, *, project: str, description: str = '', status: str = 'ba
             'assignees': _assignees(assignees)}
     if kind == 'feature':
         data['kind'] = kind  # A Task's events stay as earlier releases wrote them.
-    if generation_session:
-        data['generation_session'] = str(generation_session)
+    if isinstance(generation_session, str) and generation_session:
+        data['generation_session'] = generation_session
     with _writing(workspace) as conn:
         uid = uuid.uuid4().hex
         if feature:
@@ -215,8 +215,8 @@ def move(task: str, status: str, *, position: float | None = None, actor: dict |
     data = {'status': status}
     if position is not None:
         data['position'] = float(position)
-    if generation_session:
-        data['generation_session'] = str(generation_session)
+    if isinstance(generation_session, str) and generation_session:
+        data['generation_session'] = generation_session
 
     def check(conn, uid, state):
         if actor['kind'] == 'agent':
