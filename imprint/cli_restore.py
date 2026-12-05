@@ -1,4 +1,5 @@
-"""``imprint restore``: write indexed files back from their snapshots (ADR 0197).
+"""``imprint restore``: write indexed files back from their snapshots (ADR 0197),
+or re-embed stored notes from the per-workspace journal (ADR 0396).
 
 Every indexed file keeps one redacted full-text snapshot (ADR 0081), also
 for a while after the file is gone from disk (ADR 0196). This writes those
@@ -9,6 +10,7 @@ snapshots back as files. A preview, the default, says what it would write;
   were, or under ``--to <out>`` at the same paths relative to ``<dir>``.
 - ``--project NAME --to <out>``: every file of the project, indexed on any
   device, under ``<out>`` at its path within the project.
+- ``--notes``: re-embed journaled notes the collection lacks (ADR 0396).
 
 Only files the destination lacks are written. ``--all`` also compares the
 ones that exist: identical ones are unchanged, different ones are replaced
@@ -23,12 +25,14 @@ where it was, never under its own name. Conversations, URLs and inline
 content are not files and are skipped.
 
 Snapshots and their paths can come from paired devices, so a destination
-that would land outside the destination folder is refused. Restore only
-reads snapshots and writes outside the data folder, so it takes no queue lock.
+that would land outside the destination folder is refused. File restore only
+reads snapshots and writes outside the data folder, so it takes no queue
+lock. ``--notes --apply`` takes the ingest lock and writes the collection.
 
 Usage:
     python -m imprint.cli_restore <dir> [--to OUT] [--all] [--overwrite] [--apply] [--workspace NAME]
     python -m imprint.cli_restore --project NAME --to OUT [--all] [--overwrite] [--apply] [--workspace NAME]
+    python -m imprint.cli_restore --notes [--apply] [--workspace NAME]
 """
 from __future__ import annotations
 
@@ -289,28 +293,145 @@ def _workspace(args) -> tuple[str, str]:
     from . import workspace_policy as policy
     if args.workspace:
         return policy.workspace_name(args.workspace), '--workspace'
-    if args.dir:
+    if getattr(args, 'dir', None):
         with contextlib.suppress(OSError, ValueError):
             resolution = policy.resolve(args.dir)
             return resolution['workspace'], policy.describe(resolution)
     return policy.workspace_name(), 'IMPRINT_WORKSPACE' if os.environ.get('IMPRINT_WORKSPACE') else 'the active workspace'
 
 
+def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
+    """Re-embed journaled notes the collection lacks (ADR 0396)."""
+    from qdrant_client import models as qm
+    from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
+
+    from . import config, embeddings, note_journal, queue_lock, vectorstore
+    from .workspace_policy import write_guard
+
+    rows = note_journal.all_payloads(workspace)
+    identity = config.embedding_identity()
+    skipped_identity = [row for row in rows if row['embedding_identity'] != identity]
+    candidates = [row for row in rows if row['embedding_identity'] == identity]
+    result = {
+        'applied': apply, 'journaled': len(rows), 'missing': 0, 'restored': 0,
+        'already_present': 0, 'skipped_identity': len(skipped_identity),
+        'error': '', 'mids': [],
+    }
+    if not candidates and not skipped_identity:
+        return result
+
+    def against_collection():
+        present = {pl.get('_mid') for pl in vectorstore._scroll_all(['_mid'], workspace)}
+        missing = [row for row in candidates if row['mid'] not in present]
+        result['missing'] = len(missing)
+        result['already_present'] = len(candidates) - len(missing)
+        result['mids'] = [row['mid'] for row in missing]
+        return missing, present
+
+    if not apply:
+        try:
+            against_collection()
+        except vectorstore.CollectionUnavailableError as error:
+            result['error'] = str(error)
+            result['missing'] = len(candidates)
+            result['mids'] = [row['mid'] for row in candidates]
+        except (ResponseHandlingException, UnexpectedResponse) as error:
+            result['error'] = f'Could not compare the notes journal with Qdrant: {error}'
+        return result
+
+    fd = queue_lock.acquire('restore-notes', '', block=False)
+    if fd is None:
+        result['error'] = 'An ingestion or maintenance job is running; retry after it finishes'
+        return result
+    try:
+        try:
+            client, coll = vectorstore._ensure_collection(workspace)
+        except vectorstore.CollectionUnavailableError as error:
+            result['error'] = str(error)
+            result['missing'] = len(candidates)
+            result['mids'] = [row['mid'] for row in candidates]
+            return result
+        missing, present = against_collection()
+        if not missing:
+            return result
+        prepared = {}
+        sources = {}
+        superseded = {}
+        clean = vectorstore._redacted([row['payload'] for row in missing], workspace)
+        for row, payload in zip(missing, clean):
+            mid = row['mid']
+            if payload['content'] != row['payload']['content']:
+                replacement = vectorstore.relabeled_id(mid, row['payload'], content=payload['content'])
+                superseded[mid] = replacement
+                mid = replacement
+            if mid not in present:
+                prepared.setdefault(mid, {**payload, '_mid': mid})
+                sources.setdefault(mid, row['mid'])
+        vectors = []
+        if prepared:
+            vectors = embeddings.embed_documents_batch([row['content'] for row in prepared.values()])
+            if len(vectors) != len(prepared):
+                result['error'] = 'Embedding batch returned an incomplete result; nothing was written'
+                return result
+        vectorstore._journal_existing_notes(client, coll, set(superseded.values()) & present, workspace)
+        with write_guard(list(prepared.values()), workspace):
+            # A delete can happen while embeddings are being computed. Check
+            # the journal under the same write guard used for the deletion.
+            removed = set(note_journal.unrecorded(sources.values(), workspace))
+            already = vectorstore._live_existing_ids(client, coll, prepared)
+            points = [
+                qm.PointStruct(id=vectorstore._point_uuid(mid),
+                               vector={config.QDRANT_VECTOR_NAME: vector}, payload=prepared[mid])
+                for mid, vector in zip(prepared, vectors)
+                if sources[mid] not in removed and mid not in already
+            ]
+            vectorstore._upsert_chunked(client, coll, points)
+            note_journal.upsert((point.payload for point in points), workspace)
+            note_journal.forget(list(superseded), workspace)
+        result['restored'] = len(points)
+        return result
+    finally:
+        queue_lock.release(fd)
+
+
+def _report_notes(result: dict) -> str:
+    lines = []
+    if result.get('error') and not result.get('restored'):
+        lines.append(f"  {result['error']}")
+    verb = 'Restored' if result['applied'] else 'Would restore'
+    count = result['restored'] if result['applied'] else result['missing']
+    lines.append(
+        f"  {verb} {count} of {result['journaled']} journaled notes"
+        f" ({result['already_present']} already in the collection"
+        f", {result['skipped_identity']} skipped for a different embedding identity).")
+    if result['applied'] and result['restored']:
+        lines.append(f"  Wrote {result['restored']} notes back into the collection.")
+    if not result['applied'] and result['missing']:
+        lines.append('  Preview: nothing was written. Run again with --apply to write.')
+    return '\n'.join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog='imprint restore',
-        description='Write indexed files back from their source snapshots. Previews unless --apply.')
+        description='Write indexed files back from their source snapshots, or re-embed journaled notes. '
+                    'Previews unless --apply.')
     parser.add_argument('dir', nargs='?', help='Folder whose files this device indexed')
     parser.add_argument('--project', help='Every file of this project, from any device (needs --to)')
     parser.add_argument('--to', help='Write under this folder instead of where the files were')
     parser.add_argument('--all', dest='every', action='store_true',
                         help='Also compare files that exist; with --overwrite, replace those that differ')
     parser.add_argument('--overwrite', action='store_true', help='Replace existing files that differ (with --all)')
-    parser.add_argument('--apply', action='store_true', help='Write the files; otherwise only preview')
+    parser.add_argument('--notes', action='store_true',
+                        help='Re-embed journaled notes the collection lacks (ADR 0396)')
+    parser.add_argument('--apply', action='store_true', help='Write; otherwise only preview')
     parser.add_argument('--workspace', help="Workspace to read (default: the folder's, else the active one)")
     args = parser.parse_args(argv)
-    if bool(args.dir) == bool(args.project):
-        parser.error('give a folder, or --project NAME --to <folder>')
+    if args.notes:
+        if args.dir or args.project or args.to or args.every or args.overwrite:
+            parser.error('--notes cannot be combined with a folder, --project, --to, --all or --overwrite')
+    elif bool(args.dir) == bool(args.project):
+        parser.error('give a folder, or --project NAME --to <folder>, or --notes')
     if args.project and not args.to:
         parser.error('--project needs --to <folder>')
     if args.overwrite and not args.every:
@@ -321,6 +442,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f'  {error}', file=sys.stderr)
         return 1
     print(f'  Workspace: {workspace} ({why})')
+    if args.notes:
+        print(f'  Restoring journaled notes' + ('' if args.apply else ' (preview)'))
+        print()
+        result = restore_notes(workspace, apply=args.apply)
+        print(_report_notes(result))
+        return 1 if result.get('error') and not result.get('restored') else 0
     origin = f'project {args.project}' if args.project else str(Path(realpath(args.dir)))
     print(f'  Restoring {origin} from its snapshots' + ('' if args.apply else ' (preview)'))
     print()

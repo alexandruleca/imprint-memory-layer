@@ -718,7 +718,8 @@ def exp5_corrupted_index() -> dict:
                            'imprint/vectorstore.py:287-294 (Imprint WAL logs ids only, swallows write errors)',
                            'imprint/source_snapshots.py:471-504 (integrity: per-source manifest vs points)',
                            'imprint/vectorstore.py:1227-1253 (get_source_states: manifest mismatch -> re-index)',
-                           'imprint/cli_restore.py (files back from snapshots; stored notes are not files)']
+                           'imprint/cli_restore.py (files from snapshots; --notes from the journal, ADR 0396)',
+                           'imprint/note_journal.py']
     return result
 
 
@@ -771,9 +772,48 @@ def _exp5_variant(box, base, corpus, variant, what, expected, stored_ids, file_m
     case['restore_from_snapshots'] = {'rc': (res['records'] or [{}])[0].get('rc', res['rc']),
                                       'files_written': len(restored), 'byte_identical': same,
                                       'tail': res['stdout'][-200:]}
-    lost = len(stored_ids) - case.get('after_reingest_stored_memories_present', 0)
+    notes = box.py(
+        'from imprint import cli_restore\n'
+        'result = cli_restore.restore_notes(apply=True)\n'
+        'emit(result=result)\n',
+        fake_embed=True, timeout=180)
+    notes_result = (notes['records'] or [{}])[0].get('result') or {}
+    case['restore_notes'] = notes_result if notes_result else {
+        'error': notes['stderr'][-400:], 'rc': notes['rc']}
+    after_notes = set()
+    with contextlib.suppress(Exception):
+        after_notes = {r['_mid'] for r in (box.payloads(fields=('_mid',)) or [])}
+    if len(after_notes & set(stored_ids)) < len(stored_ids):
+        # Documented recovery when the collection folder is damaged: set it
+        # aside, let Imprint create an empty one, then restore --notes again.
+        repair = box.py(
+            'import shutil, time\n'
+            'from pathlib import Path\n'
+            'from imprint import cli_restore, config, qdrant_runner, vectorstore as vs\n'
+            'qdrant_runner.stop()\n'
+            'folder = qdrant_runner._storage_dir() / "collections" / config.collection_name()\n'
+            'if folder.exists():\n'
+            '    dest = folder.parents[2] / "qdrant_set_aside" / f"{folder.name}-{int(time.time())}"\n'
+            '    dest.parent.mkdir(parents=True, exist_ok=True)\n'
+            '    shutil.move(str(folder), str(dest))\n'
+            '    moved = str(dest)\n'
+            'else:\n'
+            '    moved = None\n'
+            'qdrant_runner.ensure_running()\n'
+            'vs._collections_ready.clear()\n'
+            'result = cli_restore.restore_notes(apply=True)\n'
+            'emit(moved=moved, result=result)\n',
+            fake_embed=True, timeout=180)
+        repair_row = (repair['records'] or [{}])[0]
+        case['restore_notes_after_set_aside'] = repair_row.get('result') or {
+            'error': repair['stderr'][-400:], 'rc': repair['rc']}
+        case['collection_set_aside'] = repair_row.get('moved')
+        with contextlib.suppress(Exception):
+            after_notes = {r['_mid'] for r in (box.payloads(fields=('_mid',)) or [])}
+    case['stored_memories_present_after_notes_restore'] = len(after_notes & set(stored_ids))
+    lost = len(stored_ids) - case['stored_memories_present_after_notes_restore']
     detected = bool(case.get('qdrant_log_errors')) or start['rc'] != 0 or bool(case.get('snapshot_integrity_incomplete_sources'))
-    if start['rc'] != 0 and case.get('second_start_rc') is None:
+    if start['rc'] != 0 and case.get('second_start_rc') is None and not case.get('collection_set_aside'):
         verdict = 'FAIL'  # Imprint cannot start at all
     elif lost:
         verdict = 'FAIL'

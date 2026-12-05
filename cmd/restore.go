@@ -12,17 +12,21 @@ import (
 
 const restoreUsage = `Usage: imprint restore <dir> [--to <out>] [--all] [--overwrite] [--apply] [--workspace NAME]
        imprint restore --project NAME --to <out> [--all] [--overwrite] [--apply] [--workspace NAME]
+       imprint restore --notes [--apply] [--workspace NAME]
 
-Writes indexed files back from their source snapshots. Previews unless --apply.
+Writes indexed files back from their source snapshots, or re-embeds journaled notes.
+Previews unless --apply.
   <dir>            files this device indexed under <dir>, back where they were (or under --to)
   --project NAME   every file of a project, from any device, under --to
+  --notes          re-embed journaled notes the collection lacks (ADR 0396)
   --all            also compare files that exist; --overwrite replaces those that differ
 Documents restore only their extracted text, as <name>.extracted.txt.
 `
 
-// Restore writes indexed files back from their source snapshots (ADR 0197).
-// It only reads snapshots and writes outside the data folder, so it takes no
-// queue lock: a refresh running meanwhile replaces a snapshot atomically.
+// Restore writes indexed files back from their source snapshots (ADR 0197),
+// or re-embeds journaled notes (ADR 0396). File restore only reads snapshots
+// and writes outside the data folder, so it takes no queue lock. Notes restore
+// takes the ingest lock when --apply is set.
 func Restore(args []string) {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		os.Stderr.WriteString(restoreUsage)
