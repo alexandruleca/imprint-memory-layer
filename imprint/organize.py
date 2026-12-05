@@ -757,7 +757,12 @@ def propose_guidelines(llm, *, should_stop=None) -> dict:
         conflict = ([{'id': target_id, 'reason': _statement(answer.get('reason'))}]
                     if answer.get('contradicts') is True and target['state'] == 'active' else [])
         if base is not None:
-            core_memories.update(base['id'], text=text, covers=covers)
+            try:
+                # Only the proposal this pass read: one the person approved
+                # meanwhile keeps the text they approved (ADR 0361).
+                core_memories.update(base['id'], text=text, covers=covers, version=base['updated_at'])
+            except core_memories.Changed:
+                continue
             if conflict:
                 core_memories.flag_conflict(base['id'], target_id, conflict[0]['reason'])
             made += 1
@@ -934,8 +939,12 @@ def decide(workspace: str, items: list[dict], accept: bool) -> dict:
                 failed.append({**item, 'error': str(error)})
                 continue
         with _db() as conn:
-            conn.execute('UPDATE proposals SET status=?, decided_at=?, updated_at=? WHERE workspace=? AND origin=? AND source=?',
+            # What is recorded is the version decided on, read above: a
+            # revision a paired device sent meanwhile does not take its place.
+            conn.execute('UPDATE proposals SET status=?, decided_at=?, updated_at=?, target=?, method=?, evidence=?, '
+                         'preview=?, chunks=?, strength=? WHERE workspace=? AND origin=? AND source=?',
                          ('accepted' if accept else 'rejected', time.time(), _stamp(conn, ws, origin, source),
+                          row['target'], row['method'], row['evidence'], row['preview'], row['chunks'], row['strength'],
                           ws, origin, source))
         done += 1
     return {'decided': done, 'failed': failed}

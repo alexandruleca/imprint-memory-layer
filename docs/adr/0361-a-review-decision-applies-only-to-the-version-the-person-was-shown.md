@@ -31,6 +31,8 @@ The audit of 2026-12-05 (T-32wn6) found this by reading the code at 088a054b.
 - **The dashboard sends the version with every approval, restore and move**, and shows what changed for a new decision:
   - Home's review inbox puts the row back with its new text or project, marked as changed while the person was reading it, and says so in a toast.
   - The Core memories and Organize pages put the row back with the reason, read the list again, and **Retry** decides on the version now shown.
+- **Organize revises only the version it read.** A guideline pass that drafts a revision of a waiting proposal writes it with that proposal's version, so a proposal the person approves during the pass keeps the text they approved, and the revision is dropped.
+- **What is recorded is what was decided.** Once a move is done, `decide` records the version it decided on, with its project and evidence, so a revision a paired device sends while the source is moving does not replace the record of what was done.
 - Other writes name no version: rejecting, retiring and editing, and an undo, which takes back the person's own decision.
   A client that sends no version gets the earlier behaviour; the version is optional in the API.
 
@@ -39,7 +41,7 @@ The audit of 2026-12-05 (T-32wn6) found this by reading the code at 088a054b.
 - **A hash of the text instead of `updated_at`.**
   It would leave changes beside the text unguarded: a revision also changes the records a guideline covers, and a placement's project is not text.
   `updated_at` is already the version sync compares, and every change stamps it after the last ([`core_memories.py`](../../imprint/core_memories.py), `update`; `organize._stamp`).
-  The cost is that any change, also one the page made itself and has not read back yet, makes a decision come back once more; the page reads the list again after every write it sends.
+  The cost is that any change, also one the page made itself and has not read back yet, makes a decision come back once more; the page reads the list again once the writes it queued have been sent.
 - **Require the version on every approval.**
   The undo of a retirement makes a guideline active again, and the page's queue of writes sends it without going through a decision ([`write-queue.ts`](../../imprint/ui/src/lib/write-queue.ts)); it would need the version of its own last write.
   That undo restores what the person had approved and was shown, so it is left unversioned.
@@ -64,6 +66,7 @@ On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment:
 - `tests/test_core_memories.py`:
   - `test_an_approval_applies_only_to_the_version_it_was_decided_on`: approving with the version shown before a revision answers 409 with `code: "changed"` and the revised text, the proposal stays proposed without `approved_at` and reaches no session; the revised version is then approved; a version that is not a number is 400, an unknown id 404.
   - `test_a_versioned_change_is_not_written_over_a_change_made_after_it_was_read`: a revision written between `update`'s read and its write raises `Changed` and leaves the proposal unapproved.
+- `tests/test_organize.py`, `test_a_revision_that_arrives_during_the_move_does_not_replace_the_decision`: a revision imported while the source moves leaves the record accepted with the project it moved to and the evidence decided on; and `test_a_proposal_approved_during_a_pass_keeps_the_text_that_was_approved`: an approval made while the local model drafts a revision keeps the approved text, which alone reaches sessions. Each fails with its guard removed.
 - `tests/test_organize.py`, `test_a_move_applies_only_to_the_version_it_was_decided_on`: through the API, a move named with the version before a revision fails with `code: "changed"`, moves nothing and stays pending; a version that is not a number is 400; the revised version moves to its new project.
 - Playwright (Chromium, `imprint/ui/tests`):
   - `home-simple.spec.ts`: the inbox sends the version shown with an approval and a move; refused, the row comes back with the new text or project marked as changed, and the next decision sends the new version;
