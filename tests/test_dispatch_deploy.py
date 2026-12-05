@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+from types import SimpleNamespace
 import time
 from unittest.mock import Mock, patch
 
@@ -75,12 +76,15 @@ class DeployCase(LoopCase):
 
     def decline_pushes_to_dev(self):
         """The remote refuses pushes to dev for a reason deploy cannot retry, and stays readable:
-        its dev is locked. Imprint's push to a repository on this machine runs none of its hooks
-        (ADR 0394), so a hook cannot refuse it. Unlinking the lock lets pushes through again."""
-        lock = self.bare / 'refs' / 'heads' / 'dev.lock'
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        lock.write_text('')
-        return lock
+        dev is checked out in one of its worktrees, and no push updates a checked-out branch
+        (``receive.denyCurrentBranch``, which Imprint's receive-pack sets too, ADR 0394). Imprint's
+        push to a repository on this machine runs none of its hooks, so a hook cannot refuse it,
+        and a lock on the ref reads as a race deploy retries. Pushes to other branches go through.
+        Unlinking it removes the worktree and lets pushes to dev through again."""
+        bare, checkout = self.bare, self.root / 'remote-dev'
+        _git(self.root, '--git-dir', str(bare), 'worktree', 'add', '-q', str(checkout), 'dev')
+        return SimpleNamespace(
+            unlink=lambda: _git(self.root, '--git-dir', str(bare), 'worktree', 'remove', '--force', str(checkout)))
 
     def in_remote_dev(self, commit: str) -> bool:
         return subprocess.run(['git', '--git-dir', str(self.bare), 'merge-base', '--is-ancestor', commit,

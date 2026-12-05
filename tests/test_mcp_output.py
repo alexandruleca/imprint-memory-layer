@@ -3,7 +3,7 @@ import re
 import unittest
 from unittest.mock import patch
 
-from imprint import server
+from imprint import read_api, server
 from imprint.mcp_output import compact_search, excerpt, expand_hint
 
 
@@ -104,7 +104,7 @@ class RelevanceGateTests(unittest.TestCase):
                      'similarity': 0.0, 'project': 'app', 'source': 'notes.md'}
         rows = retrieval.fuse(query, [], [unrelated])
         self.assertGreater(rows[0]['lexical_score'], 0)
-        text = compact_search(rows, query, 'team', 0, 5, 4000, server.RELEVANCE_THRESHOLD, server.RELEVANCE_LEXICAL_MIN)
+        text = compact_search(rows, query, 'team', 0, 5, 4000, *read_api.relevance_cut_off())
         self.assertNotIn('id:0000000000000001', text)
         self.assertIn('No relevant matches', text)
 
@@ -131,7 +131,11 @@ class RelevanceGateTests(unittest.TestCase):
     def test_only_the_shipped_embedding_gets_the_measured_cut_off(self):
         from imprint import config
         self.assertTrue(config.shipped_embedding())
-        self.assertEqual((server.RELEVANCE_THRESHOLD, server.RELEVANCE_LEXICAL_MIN), (.475, 2.0))
+        # Computed now: the module's constants hold whatever model was configured when it was
+        # first imported, which in a test run can be one a fixture patched in.
+        self.assertEqual(read_api.relevance_cut_off(), (.475, 2.0))
+        with patch.object(config, 'EMBEDDING_DIM', 3):
+            self.assertEqual(read_api.relevance_cut_off(), (.2, 0.0))
         for key, value in [('MODEL_NAME', 'someone/other-embedding'), ('MODEL_FILE', 'other.gguf'), ('EMBEDDING_DIM', 512),
                            ('POOLING', 'mean'), ('QUERY_INSTRUCTION', 'another task')]:
             with patch.object(config, key, value):
