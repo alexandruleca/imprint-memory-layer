@@ -108,3 +108,20 @@ Results that are not yet reproduced or that came out inconclusive say so.
 - **A stopped lock holder (0b807980, E4).** exp9 case D, at 0b807980 with only documentation uncommitted, ran in `/tmp` (`evals.reliability.run exp9 --out`). A process suspended with SIGSTOP while it held `qdrant-start.lock` made the next start fail after 3.0 s, naming that process and how to resume it. Before the fix it failed after 181 s with no reason. Once the holder ended, the next start succeeded. Cases A to C stayed OK.
 - **Qdrant's download offline (0b31c2ad, E7).** exp3, at 0b31c2ad with only documentation uncommitted, again with no Qdrant binary behind a proxy that never answers. The first call failed after 32 s instead of 122 s. The next two calls and an MCP search failed after about 2 s, instead of 122 s each, naming the failed download, when Imprint tries again, and how to install the binary by hand. Cases A, C and D were unchanged (0.3 to 3.3 s).
 - **Doctor and the corrupted index (2e4a7d08).** exp5 again, recording what `imprint doctor`'s collection check says after each damage. The first version read one point per collection and missed the truncated payload file: that one point read, while every read reaching the damaged segment failed with Qdrant's "Gridstore IO error". The check now reads every point's `_mid`, 1,000 at a time within 30 s. It names the truncated payload (500) and the collection Qdrant skipped. It reports nothing after a deleted WAL, a deleted segment, zeroed vectors or a deleted storage folder: nothing records what should be there. With the ID tracker overwritten, Qdrant does not start. The deleted WAL lost all 10 notes in this run (18 of 28 points left) and none in the run before it at 65e2661b: what it loses depends on what Qdrant had flushed, as in the first passes.
+- **Retrieval benchmark with the GGUF embedder (93782e56, T-yaqx2).** I rebuilt the frozen corpus `fdea98ae` (297 passages) with `Qwen3-Embedding-0.6B-Q8_0.gguf` on llama.cpp (CPU, 8 threads) and ran `benchmark/runtime.py retrieval --runs 5`. Bundle: `benchmark/published/retrieval-20261205T145304Z/`.
+  - **Protocol fix first.** The benchmark would have repeated scale-v2's mistake: `dda2e954`'s query cache made four of five repeats per mode time a lookup. Each timed search now clears it, and the embedding is timed apart (0be97fde).
+  - **Latency.** Semantic p50/p95/p99 was 236/317/367 ms and hybrid 319/452/537 ms. About 193 ms of each median is the embedding; ranking is 40 ms (semantic) and 121 ms (hybrid).
+  - **Quality.** Semantic R@5 0.774, MRR@10 0.843, nDCG@10 0.742; hybrid 0.786, 0.843, 0.751. Paired per query against the 2026-10-23 ONNX run, every 95% interval includes zero (semantic nDCG@10 -0.040, -0.101 to 0.025).
+  - **Hybrid's 121 ms on 297 passages**, profiled with cached query vectors, per search:
+    - the lexical channel: about 7 Qdrant scrolls and 7 exact counts, 57 ms;
+    - the vector query: 256 candidates with payloads, 24 ms;
+    - fusion: 20 ms;
+    - path context: 8 ms;
+    - the point-count check: 4 ms.
+
+    Semantic mode also fetches 256 candidates with payloads to show 10.
+  - **Host.** It was shared during the run: load 7.3 to 8.4 on 24 CPUs.
+- **Search by stage at 100,000 (93782e56, `evals/memory/reports/20261205T145800Z-stages`).** This rerun used the final confirmation's configuration, with the harness timing Qdrant, fusion and formatting apart (af4beb11). Quality equalled confirm-2's at every size.
+  - **Hybrid at 100,000.** The total was 281/427/544 ms (p50/p95/p99). Ranking takes 114 ms at the median: Qdrant 85 ms (p99 305), fusion 27 ms (p99 54), formatting 0.6 ms.
+  - **Growth with size.** Fusion was 1 ms with no distractors and 22 to 27 ms from 10,000 up, once the lexical channel fills its 256 candidates.
+  - **Host.** Load was 2.3 at the start and 10 at the end.

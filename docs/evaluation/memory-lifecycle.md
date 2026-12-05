@@ -137,9 +137,34 @@ Latency comes from the final run: warm, serial, at the final corpus state, with 
 | 100,000 | hybrid | 147 | 99 | 131 | 295 | 246 | 360 | 456 |
 
 Embedding the query is most of a search: 150 to 200 ms at the median, where hybrid ranking takes 41 ms with no distractors and 99 ms at 100,000, and semantic ranking 12 and 26 ms.
-Hybrid ranking took no longer at 100,000 than at 10,000; each channel reads at most 256 candidates.
+Hybrid ranking grew little past 10,000: 119 and 99 ms in this run, 103 and 114 ms in the stages run below. Each channel reads at most 256 candidates.
 Between the two confirmation runs the embedding median moved by up to 50 ms (139 to 152 ms in the first), so these are one machine's numbers, not objectives.
 The `scale-v2` run's latency timed no embedding: the harness had served each query from the cache. That was fixed before the confirmation runs.
+
+**Search by stage.** A rerun of the same configuration at 93782e56 ([report](https://github.com/alexandruleca/imprint-memory-layer/tree/dev/evals/memory/reports/20261205T145800Z-stages)) timed the ranking's stages apart, in milliseconds:
+
+- **Store** is Qdrant's vector query, the lexical channel's scrolls and counts, and building rows.
+- **Fusion** is lexical scoring and rank fusion (`retrieval.fuse`).
+- **Format** is rendering the page.
+
+Its quality matched the final run's at every size.
+
+| Distractors | Mode | Store p50 | Store p95 | Store p99 | Fusion p50 | Fusion p95 | Fusion p99 | Format p50 | Format p99 | Total p50 | Total p95 | Total p99 |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | semantic | 12.5 | 14.5 | 17.5 | 0 | 0 | 0 | 0.2 | 0.6 | 195 | 288 | 357 |
+| 0 | hybrid | 43.6 | 75.4 | 88.3 | 1.0 | 1.5 | 2.0 | 0.2 | 0.7 | 222 | 308 | 396 |
+| 1,000 | semantic | 26.3 | 31.0 | 39.3 | 0 | 0 | 0 | 0.2 | 1.5 | 214 | 297 | 380 |
+| 1,000 | hybrid | 71.9 | 140.4 | 295.6 | 14.5 | 28.4 | 33.6 | 0.2 | 1.2 | 260 | 413 | 524 |
+| 10,000 | semantic | 26.0 | 31.6 | 199.9 | 0 | 0 | 0 | 0.3 | 1.3 | 180 | 306 | 370 |
+| 10,000 | hybrid | 78.9 | 135.2 | 248.5 | 22.4 | 34.4 | 42.4 | 0.3 | 1.4 | 252 | 399 | 470 |
+| 100,000 | semantic | 29.4 | 36.0 | 184.8 | 0 | 0 | 0 | 0.6 | 3.6 | 210 | 292 | 388 |
+| 100,000 | hybrid | 85.2 | 158.3 | 304.6 | 27.4 | 37.8 | 53.6 | 0.6 | 3.6 | 281 | 427 | 544 |
+
+What the stages show:
+
+- **Qdrant dominates hybrid ranking.** At 100,000 it is 85 ms of hybrid's 114 ms median; fusion is 27 ms and formatting under 1 ms.
+- **Fusion grows from 1 ms to 27 ms** as the lexical channel fills to its 256 candidates. It stays bounded because both channels are capped at 256.
+- **On the 297-passage benchmark corpus** a profile split hybrid's Qdrant time ([benchmarks](../benchmarks.md)): about 7 scrolls and 7 exact counts for the lexical channel, then one vector query that returns 256 candidates with their payloads.
 
 ## Limits
 
