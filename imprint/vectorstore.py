@@ -1408,8 +1408,10 @@ def get_url_sources(workspace: str | None = None) -> dict[str, dict]:
             workspace=workspace,
         ):
             key = (pl.get("project", "") or "", pl.get("source", "") or "")
+            if pl.get("source_type") != "url":
+                continue  # a memory stored under the page's address is not one of its chunks
             seen.setdefault(key, set()).add(pl.get("_mid"))
-            if pl.get("source_type") != "url" or not recorded_here(pl):
+            if not recorded_here(pl):
                 continue
             url = pl.get("source_url") or pl.get("source")
             if not url:

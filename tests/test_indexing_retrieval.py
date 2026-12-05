@@ -535,6 +535,27 @@ class StorageTests(unittest.TestCase):
         self.assertTrue(source_snapshots.integrity(source_snapshots.get(url, 'web'))['complete'])
         self.assertIn('omega', source_snapshots.get(url, 'web')['text'])
 
+    def test_a_note_stored_under_a_urls_source_neither_refetches_the_page_nor_goes(self):
+        # Only the URL's own chunks are compared with its snapshot: a memory
+        # stored with the page's address as its source made an unchanged page
+        # look half replaced, and the refetch's pruning deleted the memory.
+        from imprint import cli_ingest_url, extractors
+        url, text = 'https://example.test/noted', 'A page about kappa.\n\n' * 40
+
+        def ingest():
+            doc = extractors.ExtractedDoc(text=text, metadata={'etag': 'v1'})
+            with patch.object(cli_ingest_url.url_ext, 'fetch', return_value=[doc]) as fetch, \
+                 patch.object(cli_ingest_url.url_ext, 'head_check', return_value={'etag': 'v1'}):
+                return cli_ingest_url.ingest_one(url, 'web', vs.get_url_sources())[1], fetch.called
+
+        self.assertEqual(ingest(), ('stored', True))
+        vs.store_batch([{'content': 'My note on this page.', 'project': 'web', 'source': url,
+                         'source_type': 'content', 'chunk_index': 0}])
+
+        self.assertEqual(vs.get_url_sources()[url]['etag'], 'v1')
+        self.assertEqual(ingest(), ('skipped-unchanged', False))
+        self.assertIn('My note on this page.', self.contents('web'))
+
     def test_replacement_prunes_old_chunks_without_cross_project_deletion(self):
         vs.store_batch(self.records(['old chunk', 'removed chunk']))
         vs.store_batch(self.records(['other project content'], project='other'))
