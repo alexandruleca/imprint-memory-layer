@@ -18,7 +18,7 @@ Results that are not yet reproduced or that came out inconclusive say so.
 - [x] Agent pilot: five tasks, three arms, five repetitions (`evals/agents`, [agent pilot](agent-pilot.md))
 - [x] Search folds repeated text, measured on overlapping chunks of real files ([ADR 0362](../adr/0362-a-search-page-shows-each-stretch-of-text-once.md))
 - [x] Folding measured on learned conversations (E10): under ADR 0362's condition, reopened as T-3yxfh
-- [x] Per-source limit measured beside folding; folding removed and no limit added ([ADR 0391](../adr/0391-search-pages-give-every-result-its-own-block-again.md), T-3yxfh)
+- [x] Per-source limit measured beside folding; folding removed and no limit added ([ADR 0392](../adr/0392-search-pages-give-every-result-its-own-block-again.md), T-3yxfh)
 - [x] Reliability fault injection (`evals/reliability`, [reliability](reliability.md)), with fixes for three data-loss faults
 - [x] CI: the harnesses' unit tests in PR CI, the lifecycle eval weekly against `evals/memory/gates.json`
 - [x] Scorecard, findings register, roadmap ([scorecard](scorecard.md))
@@ -157,7 +157,7 @@ Results that are not yet reproduced or that came out inconclusive say so.
   - **Answers.** The answer was on 71.0% of default pages either way. On one page the answer's block folded under its identical twin, so the answer had a block of its own on 70.5%.
   - **Same-source blocks.** A default page showed 3.12 blocks, 0.69 of them a second block of a transcript already shown, with mostly different text. A per-source limit would put other results in their place; it is not measured yet.
   Report: `evals/memory/reports/20261205T174610Z-fold-chat/`.
-- **Per-source limit and the folding decision (T-3yxfh, [ADR 0391](../adr/0391-search-pages-give-every-result-its-own-block-again.md)).** Both folding probes rendered every page under six rules from one ranking fetched 30 deep: folding on or off, crossed with no limit, one or two blocks per source. Under a limit, a source's further results go on its `also:` line and give their places to results further down.
+- **Per-source limit and the folding decision (T-3yxfh, [ADR 0392](../adr/0392-search-pages-give-every-result-its-own-block-again.md)).** Both folding probes rendered every page under six rules from one ranking fetched 30 deep: folding on or off, crossed with no limit, one or two blocks per source. Under a limit, a source's further results go on its `also:` line and give their places to results further down.
   Two metrics were new: the share of each question's evidence sessions on the page, and whether the answer's words appear in a shown excerpt. The second counts only the 59 questions whose answer an evidence session holds verbatim.
   The decision rule was recorded on the Task before the runs: a limit needed a significant gain in evidence sessions (sign test p < 0.05) without losing the answer text on more than one question; folding stayed only above 10% of pages changed or 5% of tokens saved.
   At 091df2e1 both probes replayed from their caches with no misses. On default conversation pages:

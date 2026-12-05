@@ -40,7 +40,7 @@ python -m evals.memory.gate RUN_DIR             # relevance-gate calibration
 ```
 
 Runs are written to `runs/` and not committed. The reports, configurations and rule selections of runs that documents cite are kept in `reports/<run>/`.
-The folding probes (`folding.py`, `folding_conversations.py`) were removed with folding (ADR 0391); their runs are in `reports/` and they run from commit 14a7107a.
+The folding probes (`folding.py`, `folding_conversations.py`) were removed with folding (ADR 0392); their runs are in `reports/` and they run from commit 14a7107a.
 
 `config.json` in each run records the commit, whether `imprint/` was modified, the dataset's sha256, the corpus revision, the model and hardware.
 A cached run reports `cache_misses`; anything above the number of texts added since the cache was built means the embedding input changed and the cache is stale.

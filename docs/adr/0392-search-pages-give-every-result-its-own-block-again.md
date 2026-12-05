@@ -1,5 +1,5 @@
 ---
-title: ADR 0391 — Search pages give every result its own block again
+title: ADR 0392 — Search pages give every result its own block again
 description: Folding (ADR 0362) is removed because it changed 4% of default pages on learned conversations and 6% on documentation; no per-source limit replaces it, since a limit of one block hid the answer's words on 4 of 59 questions.
 ---
 
