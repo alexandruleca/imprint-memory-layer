@@ -275,7 +275,12 @@ def cleanup() -> int:
             continue
         try:
             folder = folders.resolve(run['project'], run['workspace'])
-            if folder['ok']:
+            # Prefer the path recorded at start: after a sync id collision the
+            # public Task id may change while the worktree stays under the old
+            # folder name (ADR 0376 / T-ytc4j).
+            if run.get('worktree'):
+                worktrees.remove_recorded(run['worktree'], run['distro'])
+            elif folder['ok']:
                 worktrees.remove(folder, run['task'])
             store.mark_cleaned(run['workspace'], run['task'])
             removed += 1
