@@ -12,7 +12,7 @@ description: Before every work or review run, Imprint merges the Task's freshly 
 - Amended by:
   - [ADR 0286](0286-squash-merged-cherry-picked-and-pr-merged-work-counts-as-landed.md) — its Blocker rule: a Done Blocker's work counts once `landed` is true (ancestry, recorded landing, or evidence plus no-op content), including in the project's main base when the recorded base is a Task branch
   - [ADR 0380](0380-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md) — a failed fetch falls back to the tip Imprint last fetched
-  - [ADR 0385](0385-the-person-can-repoint-a-ported-task-to-the-project-base.md) — a verified explicit base correction takes precedence over the original checkpoint
+  - [ADR 0390](0390-the-person-can-repoint-a-ported-task-to-the-project-base.md) — a verified explicit base correction takes precedence over the original checkpoint
 - Related: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy merges a reviewed Task into its base)
 
 ## Context
