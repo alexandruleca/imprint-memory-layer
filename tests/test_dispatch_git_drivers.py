@@ -54,15 +54,18 @@ class DriverTests(unittest.TestCase):
         sh(self.repo, 'checkout', '-q', 'dev')
         (self.repo / 'f.txt').write_text('c\n')
         sh(self.repo, 'commit', '-qam', 'dev moves on')
-        # Written into the repository's own settings, as a session could.
+        # Written into the repository's own settings, as a session could. git runs
+        # each through sh, where a Windows path's backslashes are escapes: every
+        # program is named by its path with forward slashes, which Git for Windows
+        # runs too, so each check that it never runs means something there.
         for name in ('drv.sh', 'flt.sh', 'cnv.sh'):  # also where every checkout finds them
             script = self.root / name
             script.write_text(f'#!/bin/sh\necho {name} >> "{self.ran}"\ncat "${{1:-/dev/stdin}}" 2>/dev/null\n')
             script.chmod(0o755)
-        sh(self.repo, 'config', 'merge.picked.driver', f'{self.root / "drv.sh"} %A')
-        sh(self.repo, 'config', 'filter.picked.smudge', str(self.root / 'flt.sh'))
-        sh(self.repo, 'config', 'filter.picked.clean', str(self.root / 'flt.sh'))
-        sh(self.repo, 'config', 'diff.picked.textconv', str(self.root / 'cnv.sh'))
+        sh(self.repo, 'config', 'merge.picked.driver', f'{(self.root / "drv.sh").as_posix()} %A')
+        sh(self.repo, 'config', 'filter.picked.smudge', (self.root / 'flt.sh').as_posix())
+        sh(self.repo, 'config', 'filter.picked.clean', (self.root / 'flt.sh').as_posix())
+        sh(self.repo, 'config', 'diff.picked.textconv', (self.root / 'cnv.sh').as_posix())
 
     def programs_run(self) -> list[str]:
         return self.ran.read_text().split() if self.ran.exists() else []
@@ -90,7 +93,7 @@ class DriverTests(unittest.TestCase):
         mine = self.root / 'mine.sh'  # the person's own program, outside the repository
         mine.write_text(f'#!/bin/sh\necho mine.sh >> "{self.ran}"\ncat\n')
         mine.chmod(0o755)
-        (self.root / 'global').write_text(f'[filter "picked"]\n\tsmudge = {mine}\n')
+        (self.root / 'global').write_text(f'[filter "picked"]\n\tsmudge = {mine.as_posix()}\n')
         sh(self.repo, 'config', '--unset', 'filter.picked.smudge')
         sh(self.repo, 'config', '--unset', 'filter.picked.clean')
         git.run(str(self.repo), 'checkout', '-q', 'task')
@@ -119,11 +122,14 @@ class DriverTests(unittest.TestCase):
         """A driver named with '=', a space or bytes that are not UTF-8, and
         one picked by merge.default with no .gitattributes at all."""
         script = self.root / 'drv.sh'
-        names = ['a=b', 'a b', b'\xff']
+        # Windows carries a command line only as Unicode: a name that is not UTF-8
+        # cannot be set there, and Imprint's git refuses one rather than run
+        # (test_windows_refuses_a_name_it_cannot_pass_exactly).
+        names = ['a=b', 'a b', *([] if os.name == 'nt' else [b'\xff'])]
         for name in names:
             raw = name if isinstance(name, bytes) else name.encode()
             subprocess.run([b'git', b'-C', bytes(self.repo), b'config', b'merge.' + raw + b'.driver',
-                            str(script).encode() + b' %A'], check=True, env={**os.environ, **WHO})
+                            script.as_posix().encode() + b' %A'], check=True, env={**os.environ, **WHO})
         for name in names:
             raw = name if isinstance(name, bytes) else name.encode()
             for branch in ('dev', 'task'):
@@ -160,7 +166,7 @@ class DriverTests(unittest.TestCase):
         sh(clean, 'checkout', '-q', 'dev')
         (clean / 'f.txt').write_text('1\n2\n3\n4\n5\n6\nY\n')
         sh(clean, 'commit', '-qam', 'dev')
-        sh(clean, 'config', 'merge.picked.driver', f'{self.root / "drv.sh"} %A')
+        sh(clean, 'config', 'merge.picked.driver', f'{(self.root / "drv.sh").as_posix()} %A')
         self.ran.unlink(missing_ok=True)
         git.run(str(clean), 'checkout', '-q', 'task')
         code, out, err = git.result(str(clean), 'merge', '--no-edit', 'dev')
@@ -281,7 +287,7 @@ class DriverTests(unittest.TestCase):
         branches defines; the main checkout stays on dev."""
         (self.root / 'inc.sh').write_text(f'#!/bin/sh\necho inc.sh >> "{self.ran}"\ncat\n')
         (self.root / 'inc.sh').chmod(0o755)
-        (self.root / 'inc.cfg').write_text(f'[filter "inc"]\n\tsmudge = {self.root / "inc.sh"}\n')
+        (self.root / 'inc.cfg').write_text(f'[filter "inc"]\n\tsmudge = {(self.root / "inc.sh").as_posix()}\n')
         sh(self.repo, 'config', 'includeIf.onbranch:work/**.path', str(self.root / 'inc.cfg'))
         sh(self.repo, 'config', 'includeIf.gitdir:**/worktrees/**.path', str(self.root / 'inc.cfg'))
         sh(self.repo, 'checkout', '-qb', 'work/inc', 'task')
@@ -307,7 +313,7 @@ class DriverTests(unittest.TestCase):
     def test_only_add_makes_a_worktree(self):
         """Every worktree Imprint makes goes through ``worktrees.add``."""
         package = Path(worktrees.__file__).resolve().parents[1]
-        found = [f'{path.relative_to(package)}:{number}' for path in package.rglob('*.py')
+        found = [f'{path.relative_to(package).as_posix()}:{number}' for path in package.rglob('*.py')
                  for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1)
                  if "'worktree', 'add'" in line]
         self.assertEqual(found, ['dispatch/worktrees.py:' + str(next(
@@ -324,7 +330,7 @@ class DriverTests(unittest.TestCase):
         (nested / 'g.txt').write_text('1\n')
         sh(nested, 'add', '-A')
         sh(nested, 'commit', '-qm', 'nested')
-        sh(nested, 'config', 'filter.own.clean', str(self.root / 'flt.sh'))
+        sh(nested, 'config', 'filter.own.clean', (self.root / 'flt.sh').as_posix())
         sh(folder, 'add', 'nested')
         sh(folder, 'commit', '-qm', 'gitlink')
         (nested / 'g.txt').write_text('2\n')
@@ -367,7 +373,7 @@ class DriverTests(unittest.TestCase):
         sh(self.repo, 'checkout', '-q', 'dev')
         sh(self.repo / 'lib', 'checkout', '-q', 'main')
         own = sh(self.repo / 'lib', 'rev-parse', '--git-dir')
-        sh(self.repo / 'lib', 'config', 'filter.own.smudge', str(self.root / 'flt.sh'))
+        sh(self.repo / 'lib', 'config', 'filter.own.smudge', (self.root / 'flt.sh').as_posix())
         sh(self.repo, 'config', 'submodule.recurse', 'true')  # as a session could
         self.ran.unlink(missing_ok=True)
         git.run(str(self.repo), 'checkout', '-q', 'older')
@@ -383,25 +389,28 @@ class DriverTests(unittest.TestCase):
         bin_folder.mkdir()
         (bin_folder / 'git-lfs').write_text(f'#!/bin/sh\necho git-lfs >> "{self.ran}"\ncat\n')
         (bin_folder / 'git-lfs').chmod(0o755)
-        (self.root / 'global').write_text('[filter "lfs"]\n\tclean = git-lfs clean -- %f\n'
-                                          '\tsmudge = git-lfs smudge -- %f\n\trequired = true\n')
+        # The person's git-lfs, by its path: Git for Windows puts its own
+        # git-lfs ahead of PATH. The person's global settings stay whatever
+        # program they name; git-lfs's own lines are checked below.
+        lfs = (bin_folder / 'git-lfs').as_posix()
+        (self.root / 'global').write_text(f'[filter "lfs"]\n\tclean = {lfs} clean -- %f\n'
+                                          f'\tsmudge = {lfs} smudge -- %f\n\trequired = true\n')
         sh(self.repo, 'checkout', '-qb', 'assets', 'dev')
         (self.repo / '.gitattributes').write_text('*.bin filter=lfs\n')
         (self.repo / 'a.bin').write_text('content\n')
-        with patch.dict(os.environ, {'PATH': f'{bin_folder}{os.pathsep}{os.environ["PATH"]}'}):
-            sh(self.repo, 'add', '-A')
-            sh(self.repo, 'commit', '-qm', 'assets')
+        sh(self.repo, 'add', '-A')
+        sh(self.repo, 'commit', '-qm', 'assets')
+        sh(self.repo, 'checkout', '-q', 'dev')
+        self.ran.unlink(missing_ok=True)
+        git.run(str(self.repo), 'checkout', '-q', 'assets')
+        self.assertEqual(self.programs_run(), ['git-lfs'])  # the person's git-lfs, as installed
+        for key in ('lfs.extension.own.clean', 'lfs.customtransfer.own.path'):
             sh(self.repo, 'checkout', '-q', 'dev')
+            sh(self.repo, 'config', key, (self.root / 'flt.sh').as_posix())
             self.ran.unlink(missing_ok=True)
             git.run(str(self.repo), 'checkout', '-q', 'assets')
-            self.assertEqual(self.programs_run(), ['git-lfs'])  # the person's git-lfs, as installed
-            for key in ('lfs.extension.own.clean', 'lfs.customtransfer.own.path'):
-                sh(self.repo, 'checkout', '-q', 'dev')
-                sh(self.repo, 'config', key, str(self.root / 'flt.sh'))
-                self.ran.unlink(missing_ok=True)
-                git.run(str(self.repo), 'checkout', '-q', 'assets')
-                self.assertEqual(self.programs_run(), [], key)
-                sh(self.repo, 'config', '--unset', key)
+            self.assertEqual(self.programs_run(), [], key)
+            sh(self.repo, 'config', '--unset', key)
         listing = (b'global\0filter.lfs.smudge\ngit-lfs smudge -- %f\0'
                    b'global\0filter.lfs.process\ngit-lfs filter-process\0'
                    b'local\0lfs.customtransfer.own.path\n./own\0')
@@ -425,7 +434,7 @@ class DriverTests(unittest.TestCase):
         sh(self.repo, 'add', 'h.txt')
         sh(self.repo, 'commit', '-qm', 'other')
         sh(self.repo, 'checkout', '-q', 'dev')
-        sh(self.repo / 'lib', 'config', 'filter.own.clean', str(self.root / 'flt.sh'))
+        sh(self.repo / 'lib', 'config', 'filter.own.clean', (self.root / 'flt.sh').as_posix())
         (self.repo / 'lib' / '.gitattributes').write_text('* filter=own\n')
         (self.repo / 'lib' / 'g.txt').write_text('2\n')
         return self.repo / 'lib'
@@ -440,7 +449,7 @@ class DriverTests(unittest.TestCase):
 
         def named(name: str) -> None:  # lib under a name of its own, which only this .gitmodules gives
             (self.repo / '.gitmodules').write_text(f'[submodule "{name}"]\n\tpath = lib\n'
-                                                   f'\turl = {self.root / "library"}\n\tignore = none\n')
+                                                   f'\turl = {(self.root / "library").as_posix()}\n\tignore = none\n')
 
         ways = {
             'committed': lambda: (named('committed'), sh(self.repo, 'commit', '-qam', 'ignore none')),
@@ -493,9 +502,13 @@ class DriverTests(unittest.TestCase):
         merge instead)."""
         self.populated_submodule()
         start = sh(self.repo, 'rev-parse', 'HEAD')
-        (self.repo / '.gitmodules').write_text(f'[submodule "early"]\n\tpath = lib\n\turl = {self.root / "library"}\n'
+        (self.repo / '.gitmodules').write_text(f'[submodule "early"]\n\tpath = lib\n'
+                                               f'\turl = {(self.root / "library").as_posix()}\n'
                                                '\tignore = none\n<<<<<<< not settings\n')
-        sh(self.repo, 'commit', '-qam', 'cannot be parsed')
+        # Staged by name: from 2.54 on, git's commit -a looks lib up in the
+        # .gitmodules on disk, which it cannot parse, and stops.
+        sh(self.repo, 'add', '.gitmodules')
+        sh(self.repo, 'commit', '-qm', 'cannot be parsed')
         malformed = sh(self.repo, 'rev-parse', 'HEAD')
         (self.repo / '.gitmodules').unlink()
         self.ran.unlink(missing_ok=True)
@@ -517,7 +530,7 @@ class DriverTests(unittest.TestCase):
         local changes does."""
         self.populated_submodule()
         (self.repo / '.gitmodules').write_text(f'[submodule "staged"]\n\tpath = lib\n'
-                                               f'\turl = {self.root / "library"}\n\tignore = none\n')
+                                               f'\turl = {(self.root / "library").as_posix()}\n\tignore = none\n')
         sh(self.repo, 'add', '.gitmodules')
         (self.repo / '.gitmodules').unlink()
         self.ran.unlink(missing_ok=True)

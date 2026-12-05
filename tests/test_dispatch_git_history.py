@@ -127,7 +127,9 @@ class HistoryTests(unittest.TestCase):
         monitor = self.repo / 'monitor.sh'
         monitor.write_text(f'#!/bin/sh\ntouch "{(marks / "ran").as_posix()}"\nexit 1\n', newline='\n')
         monitor.chmod(0o755)
-        _git(self.repo, 'config', 'core.fsmonitor', str(monitor))
+        # By its path with forward slashes: git runs it through sh, where a Windows
+        # path's backslashes are escapes and plain git would never run it either.
+        _git(self.repo, 'config', 'core.fsmonitor', monitor.as_posix())
         subprocess.run(['git', '-C', str(self.repo), 'status', '--short'], capture_output=True)
         self.assertTrue((marks / 'ran').exists())  # plain git runs it
         (marks / 'ran').unlink()

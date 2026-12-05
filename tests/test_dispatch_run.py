@@ -682,8 +682,8 @@ class RefGuardTests(DispatchCase):
         made = ''.join(f'create refs/tags/release-candidate-build-{n:04d}-of-the-nightly-train {head}\n'
                        for n in range(400))
 
-        def session():
-            subprocess.run(['git', '-C', str(self.repo), 'update-ref', '--stdin'], input=made, text=True,
+        def session():  # bytes: text mode would write CRLF on Windows, which update-ref refuses
+            subprocess.run(['git', '-C', str(self.repo), 'update-ref', '--stdin'], input=made.encode(),
                            check=True, capture_output=True)
 
         with patch.dict(os.environ, {'FAKE_MODE': 'crash'}), self.during_end(session):
