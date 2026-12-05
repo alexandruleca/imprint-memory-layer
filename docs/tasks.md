@@ -165,9 +165,8 @@ A device symptom is mended only on the affected device and reads its first avail
 `dispatch.mend.daily_limit` defaults to 6 and includes failed starts.
 Mendings share `dispatch.concurrency` and `dispatch.daily_limit`, and their outcomes leave the Dispatcher's failure streak unchanged.
 
-For GitHub bases that Land does not already check, Mend reads the 50 newest completed runs triggered by pushes to the base branch.
-It uses the latest success or failure for each workflow independently.
-A cancelled or skipped run leaves the last known result for that workflow in place, and a success clears only that workflow's failure.
+For GitHub bases that Land does not already check, Mend checks completed push runs for the current remote head and reports one `ci_failed` symptom per failing commit.
+The entry lists the failed, timed-out, startup-failure and action-required workflows; Land supplies the verdict for bases it already checks.
 
 The prompt carries the symptom and its facts.
 The session leaves a diagnosis comment on the Task and ends its final message with a `MEND: diagnosis — …` line.
