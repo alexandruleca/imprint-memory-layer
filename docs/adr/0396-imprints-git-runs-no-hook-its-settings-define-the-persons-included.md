@@ -32,6 +32,7 @@ On the command line or in git's environment settings, either outranks the reposi
   Before a command that is not a read, the Dispatcher's git helper and the ADR landing script already read the settings ([ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md)); from that same read, every name with a `hook.<name>.*` setting in any scope gets `hook.<name>.enabled=false` ([`hooks_off`](../../imprint/git_isolation.py)).
   That is git 2.54's only switch, and it also reaches events newer than Imprint's list.
   Commands that write a ref run the reference-transaction hook, so `update-ref`, and `symbolic-ref` and `remote` in the forms that write, now read the settings first like every other such command.
+  Both switches reach every git a command starts in the same repository, git-lfs's own included, since git hands its command-line and environment settings to them.
 - **The person's own hooks do not run either.**
   Names the person's global and system settings define are switched off like the repository's, so a name both define needs no judgement.
 - **A repository on this machine Imprint pushes to runs none of its hooks.**
@@ -79,6 +80,8 @@ On 2026-12-05, natively on Windows with Git for Windows 2.56.0.windows.4 and the
   Its `ConfigHookTests` show each hook running under plain git first, then none running through Imprint's checkout, reset, add, commit, commit-tree and update-ref, cherry-pick, merge (the helper's and the landing script's), fetch, push and worktree add: a hook of the repository's local settings, of a worktree's own settings, of the person's global settings and of a name both define, and a hook of a pushed-to bare repository on this machine.
   All four fail on dev 2e4851f8, where each hook ran.
   With the switches by event taken off Imprint's command lines, the three tests of the repository's, a worktree's and the person's hooks still pass: the switch by name alone, as git 2.54 has it, holds.
+
+With the same git and git-lfs 3.8.1, git's trace of its settings showed every git that `git lfs` started seeing both switches, the one from the command line and the one from git's environment settings.
 
 In WSL on Linux x64, with the repository's virtual environment and git 2.53, the switch tests (names from the settings read, events on every command line and on the receive-pack, ref writes reading the settings, the refusal with git 2.54) pass, and `ConfigHookTests` skip: git 2.53 runs no hook that settings define.
 
