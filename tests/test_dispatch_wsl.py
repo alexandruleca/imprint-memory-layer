@@ -278,7 +278,8 @@ class WslStartTests(DispatchCase):
              patch.object(worktrees.git, 'run', return_value='') as git_run, \
              patch.object(worktrees, 'prepare', return_value=worktree), \
              patch.object(clients, 'allowed', return_value=['claude-code']), \
-             patch.object(clients, 'detected', return_value=[{'client': 'claude-code', 'available': True}]), \
+             patch.object(clients, 'detected', return_value=[
+                 {'client': 'claude-code', 'available': True, 'binary': '/home/me/bin/claude'}]), \
              patch.object(clients, 'binary', return_value='/home/me/bin/claude'), \
              patch.object(wsl, 'linux_path', return_value='/mnt/c/data/dispatch/r.last'), \
              patch.object(wsl, 'home', return_value='/home/me'), \
@@ -342,8 +343,10 @@ class WslStartTests(DispatchCase):
         with patch.object(folders, 'resolve', return_value=FOLDER), \
              patch.object(worktrees.git, 'run', return_value='') as git_run, \
              patch.object(worktrees, 'prepare', return_value=worktree), \
-             patch.object(clients, 'detected', return_value=[{'client': 'cursor', 'available': True}]), \
+             patch.object(clients, 'detected', return_value=[
+                 {'client': 'cursor', 'available': True, 'binary': '/home/me/.local/bin/agent'}]), \
              patch.object(clients, 'binary', return_value='/home/me/.local/bin/agent'), \
+             patch.object(runners.CURSOR.__class__, 'problem', return_value=None), \
              patch.object(wsl, 'linux_path', return_value='/mnt/c/data/dispatch/r.last'), \
              patch.object(wsl, 'home', return_value='/home/me'), \
              patch.object(wsl, 'read', side_effect=lambda d, p: json.dumps(person)

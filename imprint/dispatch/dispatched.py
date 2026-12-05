@@ -1056,7 +1056,16 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                           f"{(found or {}).get('reason') or 'no runner checked it'}")
     binary = clients.binary(runner, distro)  # before claiming: a missing client claims nothing
     if not binary:
+        clients.forget(distro)
         raise LookupError(f'{runner.label} was not found{where}: put {runner.names_text} on PATH or set {runner.setting}')
+    if binary != found.get('binary'):
+        clients.forget(distro)
+        found = clients.detect(runner, distro)
+        if not found['available']:
+            raise LookupError(f"{runner.label} is not available{where}: {found['reason']}")
+        binary = found['binary']
+    if problem := clients.launch_problem(runner, binary, distro):
+        raise LookupError(f'{runner.label} is not available{where}: {problem}')
     base = target = refresh_error = None
     if role not in READ_ONLY_ROLES:
         if state.get('blocked') or state.get('open_blockers'):
@@ -1313,8 +1322,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         # The refs the session must leave alone, as they stand when it starts: compared when it ends.
         store.update(run_id, guard=json.dumps(refguard.snapshot(folder['path'])))
         with open(log, 'wb') as output:
-            proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
-                                    stdout=output, stderr=subprocess.STDOUT, env=env, **_group())
+            try:
+                proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
+                                        stdout=output, stderr=subprocess.STDOUT, env=env, **_group())
+            except OSError:
+                clients.forget(distro)
+                raise
         identity = processes.started(proc.pid)
         if not skip_claim:
             tasks.renew(session_of(run_id), pid=proc.pid)
@@ -1794,7 +1807,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     One whose claim another device won is ``lost`` (ADR 0224), including
     when the session exited before the periodic check saw it (ADR 0296),
     any other end ``failed`` (ADR 0220)."""
-    from . import claimcheck
+    from . import claimcheck, clients
     run = store.get(run_id)
     if run['ended_at'] is not None:
         return run  # Already recorded, by whoever saw it end first.
@@ -1805,6 +1818,8 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     stop_reason = run.get('stop_reason')
     if stop_reason:
         reason, stopped = stop_reason, True
+    if exit_code not in (0, None) and not (stopped or lost or reason):
+        clients.forget(run.get('distro'))
     state = _state_or_none(task, workspace)
     # An ordinary review's own Done/Ready move is recognised before a claim-loss,
     # claim-ended stop, or session time-limit failure (ADR 0304): another claim,
@@ -1976,7 +1991,6 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
             text += f' This does not count toward handing the Task to you: {uncounted}.'
             runner = runners.RUNNERS.get(run['client'])
             if runner and runner.signed_out(tail):
-                from . import clients
                 clients.forget(run.get('distro'))  # checked again before its next run, so it waits until signed in
                 text += f' The Dispatcher starts it again once `{runner.login}` has signed it in.'
         if tail:
