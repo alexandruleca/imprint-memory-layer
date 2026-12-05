@@ -609,6 +609,12 @@ def _schedule_sigkill(pgid: int | None, pid: int | None, delay: float = 3.0) -> 
 
 # ── Startup recovery ───────────────────────────────────────────
 
+# Queue commands whose process holds the queue lock while it runs (the Go
+# CLI's acquireOrEnqueue, or queue_lock.acquire in Python).
+LOCKED_COMMANDS = frozenset({"ingest", "refresh", "ingest-url", "refresh-urls", "learn", "retag", "scrub",
+                             "upkeep", "organize", "associate-projects", BACKGROUND})
+
+
 def recover_on_startup() -> None:
     """Mark orphaned ``running`` rows as failed and clear stale lock files.
 
@@ -625,15 +631,17 @@ def recover_on_startup() -> None:
         rows = conn.execute("SELECT id, pid, command FROM jobs WHERE status='running'").fetchall()
     if any(row["command"] == BACKGROUND for row in rows):
         queue_lock.release(queue_lock.acquire("recover", "", block=False))
-    # A job runs holding the lock. When nothing holds it, a row still marked
-    # running is an orphan even if its PID is alive: after a reboot or a
-    # crash another process may carry that PID.
+    # A job of a command that runs holding the lock is an orphan when nothing
+    # holds it, even if its PID is alive: after a reboot or a crash another
+    # process may carry that PID. Other commands (settings, export, the
+    # dialogs' wipe, migrate and workspace) never take it, so for them only
+    # the PID tells.
     queue_lock.clear_stale()
     unheld = not queue_lock.held()
     with _db_lock, _connect() as conn:
         for row in rows:
             pid = row["pid"]
-            alive = is_alive(pid) and not unheld
+            alive = is_alive(pid) and not (unheld and row["command"] in LOCKED_COMMANDS)
             if row["command"] == BACKGROUND:
                 conn.execute(
                     "UPDATE jobs SET status='yielded', error=?, ended_at=? WHERE id=?",

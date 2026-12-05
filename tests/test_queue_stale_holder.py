@@ -68,6 +68,15 @@ class StaleHolderTests(QueueCase):
         self.assertTrue(queue_lock.held())
         self.assertFalse(queue_lock.clear_stale())
 
+    def test_a_live_job_of_a_command_that_never_takes_the_lock_keeps_running(self):
+        # migrate, wipe, workspace, settings and export run without the lock:
+        # a dashboard restart must not fail them and start the next job beside them.
+        live = self.running('migrate', self.unrelated.pid)
+        self.waiting()
+        queue.recover_on_startup()
+        self.assertEqual(queue.get_job(live)['status'], 'running')
+        self.assertIsNone(queue._next_queued())
+
     def test_stale_metadata_found_while_the_server_runs_is_cleared(self):
         waiting = self.waiting()
         self.left_behind(self.unrelated.pid)
