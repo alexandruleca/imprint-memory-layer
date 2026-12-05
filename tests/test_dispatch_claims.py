@@ -175,12 +175,16 @@ class BeforeStartingTests(DispatchCase):
         before = {task: tasks.history(task) for task in (self.task, other)}
         store.switch('default', True)
         dispatcher = loop.Dispatcher(interval=0)
-        for fields, reason in (({'direction': 'receive'}, 'receive-only'),
-                               ({'direction': 'both', 'peer_paused': True}, 'paused'),
-                               ({'direction': 'both', 'last_error': 'The other device did not store the sync'},
-                                'keeps failing')):
+        cases = (
+            {'direction': 'receive', 'peer_paused': False, 'last_error': ''},
+            {'direction': 'both', 'peer_paused': True, 'last_error': ''},
+            {'direction': 'both', 'peer_paused': False,
+             'last_error': 'The other device did not store the sync'},
+        )
+        reasons = ('receive-only', 'paused', 'keeps failing')
+        for fields, reason in zip(cases, reasons):
             with self.subTest(reason=reason):
-                sync_pairs.update(pair['id'], direction='both', peer_paused=False, last_error='', **fields)
+                sync_pairs.update(pair['id'], **fields)
                 for _ in range(3):
                     self.assertIsNone(dispatcher.dispatch())
                 self.assertEqual({task: tasks.history(task) for task in before}, before)
@@ -188,22 +192,25 @@ class BeforeStartingTests(DispatchCase):
                 self.assertIn(reason, status.status('default', projects=False)['claim_hold'])
 
     def test_failing_peer_hold_covers_review_and_landing_paths(self):
-        """hold_reason blocks review starts and landing the same way as work (T-dam8y)."""
+        """hold_reason blocks review starts and Land the same way as work (T-dam8y)."""
+        from imprint.dispatch import deploy
         pair = _pair(seen=30)
         sync_pairs.update(pair['id'], last_error='Qdrant unreachable on the peer')
         self.assertIn('keeps failing', claimcheck.hold_reason('default'))
         store.switch('default', True)
-        # A Task in Review would otherwise be a review candidate.
+        store.set_role('default', 'land', True)
         tasks.move(self.task, 'review', workspace='default')
         dispatcher = loop.Dispatcher(interval=0)
         for _ in range(2):
             self.assertIsNone(dispatcher.dispatch())
         self.assertEqual(store.recent(5), [])
         self.assertEqual(tasks.get(self.task)['status'], 'review')
-        # Landing also consults hold_reason before acting.
-        with patch.object(loop, 'land', wraps=dispatcher.land) as land:
+        # A Done Task that would otherwise be a Land candidate stays untouched.
+        done = tasks.create('Ready to land', project='shop', status='ready', acceptance=['ok'])['id']
+        tasks.move(done, 'done', workspace='default')
+        with patch.object(deploy, 'deploy') as deploy_run:
             self.assertIsNone(dispatcher.land())
-            # land may return None for no work; the hold is the pre-check path.
+            deploy_run.assert_not_called()
         self.assertIn('keeps failing', claimcheck.hold_reason('default'))
 
     def test_claim_hold_is_hidden_while_dispatcher_roles_are_off(self):

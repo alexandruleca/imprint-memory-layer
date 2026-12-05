@@ -626,6 +626,8 @@ class Dispatcher:
         for workspace in workspaces:
             base_ci.refresh(workspace)
         for workspace in workspaces:
+            if claimcheck.hold_reason(workspace):
+                continue  # same pre-claim hold as Work/Review (ADR 0352 / T-dam8y)
             pr_only = store.pr_only(workspace)
             for state in deploy.candidates(workspace, pull_requests=True, probe=True):
                 if self._stopping.is_set():
