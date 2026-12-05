@@ -966,8 +966,10 @@ def delete(memory_id: str, workspace: str = "") -> str:
     try:
         deleted = vs.delete(memory_id, workspace=ws)
     except Exception as error:
-        raise RuntimeError(f"Could not delete {memory_id}: {error}. Its deletion is recorded; "
-                           "call delete again once the store answers.") from error
+        # The failure may come before or after the deletion was recorded for
+        # paired devices; deleting again is safe either way.
+        raise RuntimeError(f"Could not delete {memory_id}: {error}. "
+                           "Call delete again once the store answers.") from error
     return f"Deleted {memory_id}" if deleted else f"Not found: {memory_id}"
 
 
