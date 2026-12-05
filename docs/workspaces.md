@@ -83,14 +83,23 @@ already imported into the previous workspace. See [ADR 0100](adr/0100-explicit-w
 
 ### Conversations from Dispatcher worktrees
 
-Imprint uses the project directory in a recorded `~/.imprint/worktrees/<project>/<task>` working path, including a subdirectory or a temporary review or landing worktree. This also works after the worktree has been removed. The usual workspace ownership checks still apply.
+A conversation recorded under `~/.imprint/worktrees/<project>/<task>` uses the Dispatcher project's name, including in review and landing worktrees or after the worktree has been removed.
+Imprint maps the folder name back to a known Board project or an approved local project mapping.
+It uses the folder name when neither source identifies the project and leaves ambiguous names unassigned.
+The Stop hook uses the same working-directory rule when it extracts memories from a session.
 
-For a conversation already filed under a repository manifest's name, find its `conversation/<id>` source key on the old project's **Sources** tab. Verify the working directory in the original client transcript before moving that source. For example, after confirming the transcript was recorded under `~/.imprint/worktrees/imprint-memory-layer/`, preview the move and apply it once the preview lists the intended source.
+To fix previously indexed worktree conversations in the active workspace, preview the project moves and apply them once the listed sources look right.
 
 ```bash
-imprint move imprint imprint-memory-layer --source 'conversation/<id>'
-imprint move imprint imprint-memory-layer --source 'conversation/<id>' --apply
+imprint learn --repair-worktrees
+imprint learn --repair-worktrees --apply
 ```
+
+The preview checks available transcripts in the configured coding-client stores and shows the source keys and their current and destination projects.
+It can find conversations stored with an empty project.
+It leaves ordinary checkouts and conflicting source keys alone.
+A conversation needs an available transcript with a recorded working directory to be repaired.
+Apply uses the [source-specific placement rules](adr/0134-placement-rules-and-organize-proposals-sync.md) and can be run again after an interrupted move.
 
 ## Move memories between projects
 

@@ -783,12 +783,25 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
     raise ValueError(f'Unknown action {action!r}')
 
 
+def _dispatch_board_actor(actor: dict) -> dict:
+    """Board writes that set Generation act as the run's ``dispatch:<id>``
+    session when this server was started for a Dispatched run (ADR 0259).
+    Claim takeover keeps the client's own session."""
+    run_id = os.environ.get('IMPRINT_DISPATCH_RUN')
+    if not run_id:
+        return actor
+    from .dispatch.dispatched import session_of
+    return {**actor, 'session': session_of(run_id)}
+
+
 def _follow_up(actor: dict, workspace: str) -> int:
-    """The Generation of a Task this agent creates now (ADR 0259): 0 for a
-    session that is not Dispatched, else one past the Task it works. A
-    session the Dispatcher started that the Board does not know by its claim
-    yet counts as working on a follow-up."""
-    generation = tasks.follow_up_generation(actor.get('session'), workspace or None)
+    """The Generation of a Task this agent creates or readies now (ADR 0259):
+    0 for a session that is not Dispatched, else one past the Task it works.
+    A server started for a Dispatched run uses that run's Board session even
+    before the client takes the claim over; an unknown run counts as working
+    on a follow-up."""
+    board = _dispatch_board_actor(actor)
+    generation = tasks.follow_up_generation(board.get('session'), workspace or None)
     if not generation and os.environ.get('IMPRINT_DISPATCH_RUN'):
         return tasks.LAST_GENERATION
     return generation
@@ -798,6 +811,7 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
            acceptance=None, tags=None, assignees=None, feature: str = '', blockers=None, kind: str = '',
            actor: dict, workspace: str = '') -> str:
     note = ''
+    board = _dispatch_board_actor(actor)
     if status and tasks.status_ref(status) == 'ready' and _follow_up(actor, workspace) >= tasks.LAST_GENERATION:
         # A follow-up's own follow-ups wait for the person: dispatched work cannot feed itself without end.
         status, note = 'backlog', ("This session works on a follow-up of the person's work, so the Tasks it creates "
@@ -805,7 +819,7 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
     made = tasks.create(title, project=project, description=description or '',
                         status=tasks.status_ref(status) if status else 'backlog', priority=priority or 'P2',
                         acceptance=acceptance or (), tags=tags or (), assignees=assignees or (),
-                        feature=feature or None, blockers=blockers or (), kind=kind or 'task', actor=actor,
+                        feature=feature or None, blockers=blockers or (), kind=kind or 'task', actor=board,
                         workspace=workspace or None)
     made['generation'] = tasks.generation(made['id'], workspace=workspace or None)
     _note_filed(made['id'], workspace)
@@ -877,6 +891,9 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
     elif action == 'move':
         if not status:
             raise ValueError('Name the status to move to')
+        # Creates and Ready moves under a Dispatched run use the run's Board
+        # session so Generation follows that run without a claim takeover (ADR 0259).
+        where = {**where, 'actor': _dispatch_board_actor(actor)}
         state = tasks.move(task, tasks.status_ref(status), position=position, **where)
     elif action == 'cancel':
         state = tasks.move(task, 'cancelled', **where)

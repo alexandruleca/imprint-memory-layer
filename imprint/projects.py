@@ -40,11 +40,50 @@ SKIP_DIRS = {
 # /Users/<user>, Windows <drive>:\Users\<user>.
 _HOME_FOLDER = re.compile(r"-home-|-Users-|[A-Za-z]--Users-")
 _DISPATCH_WORKTREE = re.compile(
-    r"^(?:[A-Za-z]:)?/(?:.*/)?\.imprint/worktrees/(?P<project>[A-Za-z0-9_][A-Za-z0-9._-]*)/[^/]+(?:/|$)"
+    r"^(?:[A-Za-z]:)?/(?:.*/)?\.imprint/worktrees/(?P<project>[A-Za-z0-9_][A-Za-z0-9._-]*)/(?P<task>[^/]+)(?:/|$)"
 )
+
+
+def worktree_folder_name(project: str) -> str:
+    """The project directory name used in the Dispatcher worktree path."""
+    return re.sub(r'[^A-Za-z0-9._-]+', '-', project).strip('-.') or 'project'
+
+
+def worktree_project(cwd: str, workspace: str | None = None) -> str | None:
+    """Project of a recorded Dispatcher worktree, including removed worktrees.
+
+    Return None for ordinary paths and an empty name for ambiguous matches.
+    A task id can resolve two known projects that share one folder name.
+    """
+    worktree = _DISPATCH_WORKTREE.match(posixpath.normpath(cwd.replace('\\', '/')))
+    if not worktree:
+        return None
+    from . import tasks, workspace_policy as policy
+    slug = worktree['project']
+    task_id = worktree['task'].partition('.')[0]
+    if re.fullmatch(r'T-[A-Za-z0-9]+', task_id):
+        try:
+            project = tasks.get(task_id, workspace=workspace)['project']
+        except LookupError:
+            pass
+        else:
+            if worktree_folder_name(project) == slug:
+                return project
+    known = {state['project'] for state in tasks.listing(workspace=workspace, archived=True)}
+    with policy._db() as conn:
+        known.update(name for name, in conn.execute('SELECT project FROM project_roots WHERE workspace=?',
+                                                   (policy.workspace_name(workspace),)))
+    candidates = {name for name in known if worktree_folder_name(name) == slug}
+    if len(candidates) > 1:
+        return ''
+    return next(iter(candidates), slug)
+
 
 def derive_project(cwd: str) -> str:
     """Derive the project name from a recorded working directory.
+
+    Dispatcher worktree paths use the canonical project when known, even
+    after the worktree has been removed.
 
     The name is read from Claude Code's folder name for that directory (every
     character other than a letter or digit becomes "-"), as learning always
@@ -56,11 +95,8 @@ def derive_project(cwd: str) -> str:
     sessions. A home on macOS (/Users/user/code/imprint) or Windows
     (C:\\Users\\user\\code\\imprint) names projects as a Linux home does.
     """
-    # Work, Review and Land all put their worktrees under the project's
-    # directory. The transcript can arrive after the worktree was removed.
-    worktree = _DISPATCH_WORKTREE.match(posixpath.normpath(cwd.replace('\\', '/')))
-    if worktree:
-        return worktree['project']
+    if (worktree := worktree_project(cwd)) is not None:
+        return worktree
     folder = re.sub(r"[^A-Za-z0-9]", "-", cwd)
     if not _HOME_FOLDER.match(folder) or "code-" not in folder:
         # Keep established names stable. For other layouts use approved project

@@ -197,6 +197,23 @@ class CreatingTests(GenerationCase):
         self.assertEqual(tasks.listing(text='Unclaimed')[0]['status'], 'backlog')
         self.assertIn('start in Backlog', reply)
 
+    def test_a_follow_up_run_that_never_took_its_claim_over_readies_at_generation_2(self):
+        """A Dispatched run's MCP server inherits IMPRINT_DISPATCH_RUN; Ready
+        moves count as that run even before the client takes the claim over."""
+        first = dispatched_on(self.task)
+        follow_up = ready('Follow-up', first)
+        tasks.move(self.task, 'review', actor=first)
+        run_id = uuid.uuid4().hex[:12]
+        tasks.claim(follow_up, actor=tasks.agent(f'dispatch:{run_id}', client='claude-code'))
+        idea = tasks.create('Idea without takeover', project='shop', acceptance=['ok'])['id']
+        stranger = tasks.agent('conversation:never-took-over', client='claude-code')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': run_id}):
+            tasks_tool.change('move', idea, status='Ready', actor=stranger, workspace='default')
+        self.assertEqual(tasks.get(idea)['status'], 'ready')
+        self.assertEqual(tasks.generation(idea), 2)
+        self.assertTrue(guards.waits_for_person(idea, tasks.generations('default')))
+        self.assertNotIn(idea, self.candidates())
+
     def test_an_interactive_agents_new_task_can_be_ready(self):
         agent = tasks.agent('conversation:interactive', client='claude-code')
         tasks_tool.create(title='Planned', project='shop', status='Ready', acceptance=['ok'], actor=agent,

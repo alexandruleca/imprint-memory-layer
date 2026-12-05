@@ -136,6 +136,9 @@ Before a Dispatched client starts, each enabled peer seen in the last ten minute
 
 ## Dispatched sessions
 
+A Dispatched session's follow-ups are Generation 1 and may be dispatched; follow-ups of those are Generation 2 and wait for you ([ADR 0259](adr/0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md)).
+Creates and Ready moves from that run's MCP server count as the run even when the client has not taken the claim over yet, so the Generation cap cannot be skipped by skipping the takeover.
+
 - [Roles](dispatcher/roles.md)
 - [Projects, folders and clones](dispatcher/projects.md)
 - [Clients and sandboxes](dispatcher/clients.md)
