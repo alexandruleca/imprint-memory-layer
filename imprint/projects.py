@@ -58,18 +58,19 @@ def worktree_project(cwd: str, workspace: str | None = None) -> str | None:
     worktree = _DISPATCH_WORKTREE.match(posixpath.normpath(cwd.replace('\\', '/')))
     if not worktree:
         return None
-    from . import tasks, workspace_policy as policy
+    from . import workspace_policy as policy
+    from .tasks.view import project_of, project_names
     slug = worktree['project']
     task_id = worktree['task'].partition('.')[0]
     if re.fullmatch(r'T-[A-Za-z0-9]+', task_id):
         try:
-            project = tasks.get(task_id, workspace=workspace)['project']
+            project = project_of(task_id, workspace)
         except LookupError:
             pass
         else:
             if worktree_folder_name(project) == slug:
                 return project
-    known = {state['project'] for state in tasks.listing(workspace=workspace, archived=True)}
+    known = project_names(workspace)
     with policy._db() as conn:
         known.update(name for name, in conn.execute('SELECT project FROM project_roots WHERE workspace=?',
                                                    (policy.workspace_name(workspace),)))

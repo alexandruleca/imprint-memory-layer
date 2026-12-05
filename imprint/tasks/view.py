@@ -7,7 +7,7 @@ import time
 
 from . import actors
 from .state import _short
-from .store import PRIORITIES, STATUSES, _events, _reading, _states, _uid, _workspace
+from .store import PRIORITIES, STATUSES, _events, _reading, _state, _states, _uid, _workspace
 from .validation import _priority, project_filter, status_ref
 
 
@@ -194,6 +194,22 @@ def get(task: str, workspace: str | None = None) -> dict:
         uid = _uid(conn, task)
         view = _view(conn)
     return view.public(view.by_uid[uid])
+
+
+def project_of(task: str, workspace: str | None = None) -> str:
+    """A Task's project without computing claims or linked Task state."""
+    with _reading(workspace) as conn:
+        if conn is not None:
+            conn.execute('BEGIN')  # Resolve the current id and projection in the same snapshot.
+        return _state(conn, _uid(conn, task))['project']
+
+
+def project_names(workspace: str | None = None) -> set[str]:
+    """Projects from all Board Tasks, including archived ones."""
+    with _reading(workspace) as conn:
+        if conn is None:
+            return set()
+        return {name for name, in conn.execute("SELECT DISTINCT json_extract(state, '$.project') FROM tasks")}
 
 
 def get_uid(uid: str, workspace: str | None = None) -> dict:
