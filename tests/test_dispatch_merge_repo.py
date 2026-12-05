@@ -1,6 +1,6 @@
 """Deploy and Land merge in a repository of Imprint's own, whose objects all
 came through index-pack, never in the project's shared object store
-(ADR 0389)."""
+(ADR 0392)."""
 
 import os
 import subprocess

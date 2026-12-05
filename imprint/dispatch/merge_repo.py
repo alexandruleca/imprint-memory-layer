@@ -1,4 +1,4 @@
-"""The repository Deploy and Land merge in (ADR 0389).
+"""The repository Deploy and Land merge in (ADR 0392).
 
 A project's repository is shared with the sessions that work in its
 worktrees, and some clients' sandboxes let a session write its object store.

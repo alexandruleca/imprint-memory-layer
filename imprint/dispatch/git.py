@@ -173,7 +173,7 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
     if args and args[0] == 'push':
         args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
     args = isolation.submodules_by_commit(args)
-    if upload_pack is not None:  # Imprint's own, for its merge repository's fetch (ADR 0389)
+    if upload_pack is not None:  # Imprint's own, for its merge repository's fetch (ADR 0392)
         at = isolation._subcommand_at(args)
         args = (*args[:at + 1], f'--upload-pack={upload_pack}', *args[at + 1:])
     if isolation.needs_drivers_off(args):

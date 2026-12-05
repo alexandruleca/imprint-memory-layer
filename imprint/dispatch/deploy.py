@@ -847,7 +847,7 @@ def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: s
     repository and push it: ('pushed', how, commit pushed), ('conflict',
     files), or None when the remote refused the push because the base moved
     meanwhile. The merge reads only objects whose content matches their id,
-    never the project's shared object store (``merge_repo``, ADR 0389)."""
+    never the project's shared object store (``merge_repo``, ADR 0392)."""
     path = folder['path']
     vault = merge_repo.ensure(folder)
     merge_repo.take(folder, vault, task, {'target': target, 'work': commit})

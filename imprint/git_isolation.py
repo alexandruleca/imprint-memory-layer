@@ -339,7 +339,7 @@ def config_env(settings: list[tuple[str, str]], environ: dict | None = None) -> 
 
 def local_upload_pack() -> str:
     """The upload-pack the project's repository runs when Imprint's merge
-    repository fetches from it by object id (ADR 0389). The repository's
+    repository fetches from it by object id (ADR 0392). The repository's
     settings may be anyone's, so none of the programs they could name for a
     fetch runs: no lazy fetch of an object it lacks, no alternate refs
     command, and its variables reach the programs it starts."""
