@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import config, core_memories, imprint_graph, source_snapshots, sync_delta, sync_ws, vectorstore
+from imprint import cli_sync, config, core_memories, imprint_graph, source_snapshots, sync_delta, sync_ws, vectorstore
 
 
 def stream_ok(lines):
@@ -132,6 +132,7 @@ class ManifestTests(unittest.TestCase):
         fact = {'subject': 'api', 'predicate': 'uses', 'object': 'redis', 'valid_from': 1.0}
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(config, 'get_data_dir', return_value=Path(directory)), \
+             patch.dict(imprint_graph._conns, clear=True), \
              patch.object(vectorstore, '_scroll_all', return_value=[]), \
              patch.object(source_snapshots, 'list_metadata', return_value=[]):
             try:
@@ -143,11 +144,14 @@ class ManifestTests(unittest.TestCase):
                 [ended] = imprint_graph.query(active_only=False, workspace='default')
                 keys = sync_delta.wanted(sync_delta.manifest('default'), sync_delta.manifest('peer'))
                 self.assertEqual(keys['facts'], [sync_delta._fact_key(fact)])
-                chunks = sync_delta.export_chunks('default', keys)
-                for stream in chunks:
-                    buffer = Path(directory) / 'sync.jsonl'
-                    buffer.write_text('\n'.join(stream), encoding='utf-8')
-                    sync_ws.process_import_buffer(str(buffer), 'peer')
+                [stream] = sync_delta.export_chunks('default', keys)
+                buffer = Path(directory) / 'sync.jsonl'
+                buffer.write_text('\n'.join(stream), encoding='utf-8')
+                stats = sync_ws.process_import_buffer(str(buffer), 'peer')
+                self.assertEqual(stats['facts'], {'inserted': 0, 'updated': 1, 'skipped': 0})
+                self.assertIn('0 new facts, 1 updated', cli_sync._stats(stats))
+                repeated = sync_ws.process_import_buffer(str(buffer), 'peer')
+                self.assertEqual(repeated['facts'], {'inserted': 0, 'updated': 0, 'skipped': 1})
                 self.assertEqual(imprint_graph.query(workspace='peer'), [])
                 self.assertFalse(imprint_graph.import_fact(fact, 'peer'))
                 self.assertFalse(imprint_graph.import_fact({**fact, 'ended': ended['ended'] - 1}, 'peer'))

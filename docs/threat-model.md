@@ -64,6 +64,7 @@ A memory never gives an agent permission to do anything.
 **Sync.** It is a merge that converges once each device has received the other's changes; it does not keep one global order.
 - Memories are deduplicated by their logical ID.
 - Tags and classifications follow the most recent retag.
+- Knowledge graph facts keep the latest end, and an open copy cannot reopen an ended fact ([ADR 0350](adr/0350-fact-ends-sync-between-capable-peers.md)).
 - Deletions win over older copies and are kept for 180 days ([ADR 0176](adr/0176-deletions-reach-paired-devices-that-hold-the-memory.md)).
 - Board events merge by union, while leases and settings take the newest ([ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md)).
 - Skills take the newest change and keep the replaced one in history.

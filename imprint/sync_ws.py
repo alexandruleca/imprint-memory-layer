@@ -668,9 +668,9 @@ def process_import_buffer(
     device-wide datasets (guidelines, skills, the Board, ...) travel only
     between paired devices that offered them in their handshake.
 
-    Returns stats dict: {memories: {inserted, updated, skipped}, facts: {inserted, skipped}}.
-    ``updated`` counts memories this workspace had whose newer classification
-    replaced the local one (ADR 0051).
+    Returns inserted, updated and skipped counts for both memories and facts.
+    Updating a memory applies a newer classification (ADR 0051). Updating a
+    fact applies a later end or keeps a more redacted version.
     ``on_progress`` is called after each stored batch; an exception it raises
     stops the import there. Every memory must carry its vector (every
     release that streams memories sends them); none is embedded here.
@@ -685,7 +685,7 @@ def process_import_buffer(
     datasets = ONE_SHOT_DATASETS if datasets is None else datasets
     stats = {
         "memories": {"inserted": 0, "updated": 0, "skipped": 0},
-        "facts": {"inserted": 0, "skipped": 0},
+        "facts": {"inserted": 0, "updated": 0, "skipped": 0},
     }
     totals: dict[str, int] = {"memories": 0, "facts": 0}
 
@@ -743,15 +743,8 @@ def process_import_buffer(
             stats["facts"]["skipped"] += len(records)
             progress("facts")
             return
-        ins = 0
-        sk = 0
-        for r in records:
-            if kg.import_fact(r, workspace):
-                ins += 1
-            else:
-                sk += 1
-        stats["facts"]["inserted"] += ins
-        stats["facts"]["skipped"] += sk
+        for record in records:
+            stats["facts"][kg.merge_fact(record, workspace)] += 1
         progress("facts")
 
     from .source_snapshots import Importer
