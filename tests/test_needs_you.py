@@ -462,16 +462,18 @@ class WorkspaceRequestTests(NeedsYouCase):
     def test_a_request_is_a_row_the_person_approves_there(self):
         from imprint import workspace_policy as policy
         repo, asked = self.ask()
+        # The policy keeps a folder by its real path: macOS's temp folder is under the /var symlink.
+        folder = str(repo.resolve())
         self.assertTrue(asked['pending'])
         [row] = self.rows('workspace')
         self.assertEqual((row['id'], row['task'], row['workspace']), (f"workspace:{asked['request']}", None, 'default'))
         self.assertIn('claude-code asks to approve this folder as a root of workspace', row['reason'])
-        self.assertEqual((row['approval']['workspace'], row['approval']['folder']), ('beta', str(repo)))
+        self.assertEqual((row['approval']['workspace'], row['approval']['folder']), ('beta', folder))
         self.assertEqual(self.api.get('/api/agents/waiting').json()['needs_you'], 1)  # the orb counts it
         approved = self.api.post(f"/api/workspace/requests/{asked['request']}/approve", json={})
         self.assertEqual(approved.status_code, 200, approved.text)
         self.assertEqual((approved.json()['workspace'], approved.json()['root_added']), ('beta', True))
-        self.assertEqual(policy.roots('beta'), [str(repo)])
+        self.assertEqual(policy.roots('beta'), [folder])
         self.assertTrue((repo / '.imprint' / 'workspace.json').is_file())
         self.assertEqual(self.rows('workspace'), [])
         self.assertEqual(self.api.post(f"/api/workspace/requests/{asked['request']}/approve", json={}).status_code, 404)

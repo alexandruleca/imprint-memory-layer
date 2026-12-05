@@ -489,7 +489,8 @@ class RepointBaseTests(DeployCase):
         self.assertEqual(cli_tasks.main(['dispatch', 'repoint-base', self.task, self.tip]), 0)
         self.assertEqual(guards.branch_origin(self.task, 'default'), ('dev', self.base))
         self.assertEqual(tasks.handoff(self.task)['commit'], self.tip)
-        self.assertEqual(deploy._target(tasks.get(self.task), 'default'), (str(self.repo), 'dev', 'origin'))
+        # The project is mapped by its real path: macOS's temp folder is under the /var symlink.
+        self.assertEqual(deploy._target(tasks.get(self.task), 'default'), (str(self.repo.resolve()), 'dev', 'origin'))
         config.register_workspace('peer')
         tasks.sync_import([{'type': 'event', **event} for event in tasks.history(self.task)], workspace='peer')
         self.assertEqual(guards.branch_origin(self.task, 'peer'), ('dev', self.base))
