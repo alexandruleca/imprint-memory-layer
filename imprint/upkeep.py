@@ -32,6 +32,12 @@ Steps, each finite, resumable and safe to repeat:
   longer under way, which the run's end did not remove (a crash, a file
   still in use), here and in each running WSL distribution runs started
   in. It belongs to the device and never reads the vector store.
+- ``orphan-heads``: source snapshot heads no chunk backs that an
+  interrupted move or purge left behind: a head of a source a purge
+  excluded, and a head beside one of the same source under another
+  project that chunks back, unless marked missing from disk (ADR 0196).
+  Due when the sources held under several projects or the purge
+  exclusions changed since its last pass.
 
 A device-local ledger, ``data/upkeep.json``, keeps each workspace's finished
 step versions, a step's resume point and the files a step could not handle
@@ -44,6 +50,7 @@ what it would change.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -541,6 +548,100 @@ def _run_temp_run(workspace: str, entry: dict, run: Pass) -> bool:
     return True
 
 
+# ── orphan-heads ──────────────────────────────────────────────────────
+
+ORPHANS = 'orphan-heads'
+
+
+def _orphan_state(workspace: str) -> tuple[list[dict], list[dict]]:
+    """The heads of sources held under more than one project, and the
+    workspace's purge exclusions: the snapshot and policy databases alone."""
+    from . import source_snapshots
+    from .workspace_policy import exclusion_rules
+    return source_snapshots.shared_heads(workspace), exclusion_rules(workspace)
+
+
+def _orphan_signature(shared: list[dict], rules: list[dict]) -> str:
+    """'' when no source is held twice and nothing is excluded; otherwise a
+    digest that changes whenever either does."""
+    if not shared and not rules:
+        return ''
+    return hashlib.sha256(json.dumps([shared, rules], sort_keys=True).encode('utf-8')).hexdigest()
+
+
+def _orphans_due(workspace: str, entry: dict) -> bool:
+    return _orphan_signature(*_orphan_state(workspace)) != (entry.get('checked') or '')
+
+
+def _orphans_run(workspace: str, entry: dict, run: Pass) -> bool:
+    """Remove the snapshot heads no chunk backs that an interrupted move or
+    purge left: a head of a source a purge excluded, and a head beside one
+    of the same source under another project that chunks do back, unless
+    it is marked missing from disk (ADR 0196). Nothing else: a head without
+    chunks on its own may be a paired device's copy of a file gone from its
+    disk, which arrives without the mark and keeps it restorable here."""
+    from . import source_snapshots as ss, vectorstore as vs
+    from .workspace_policy import record_excluded
+    shared, rules = _orphan_state(workspace)
+    excluded = [head for head in ss.list_files(workspace)
+                if record_excluded({**head['provenance'], 'source': head['source']}, rules)] if rules else []
+    groups: dict[str, list[dict]] = {}
+    for head in shared:
+        groups.setdefault(head['source'], []).append(head)
+    removed: set[tuple[str, str]] = set()
+    total, done = len(excluded) + len(groups), 0
+
+    def remove(head: dict, why: str, *, purged: bool) -> None:
+        where = f"{head['source']} in {head['project'] or '(no project)'}"
+        if run.dry_run:
+            print(f'  would remove the snapshot of {where}: {why}', flush=True)
+        elif ss.discard(head, workspace, forget_associations=purged):
+            removed.add((head['project'], head['source']))
+            print(f'  removed the snapshot of {where}: {why}', flush=True)
+
+    for head in excluded:
+        if run.halt():
+            return False
+        started = time.monotonic()
+        held = vs.source_chunk_count(head['project'], head['source'], workspace)
+        if held:
+            print(f"  {head['source']} in {head['project'] or '(no project)'} is excluded but still has "
+                  f'{held:,} chunks; purging it again removes them', flush=True)
+        else:
+            remove(head, 'its source was purged', purged=True)
+        done += 1
+        run.progress(done, total, 'sources', workspace)
+        run.save()
+        run.rest(time.monotonic() - started)
+    for source, heads in groups.items():
+        if run.halt():
+            return False
+        started = time.monotonic()
+        held = {head['project']: vs.source_chunk_count(head['project'], source, workspace) for head in heads}
+        if any(held.values()):
+            for head in heads:
+                if not held[head['project']] and head[ss.MISSING] is None \
+                        and (head['project'], source) not in removed:
+                    remove(head, 'its chunks are in ' + ', '.join(sorted(
+                        project or '(no project)' for project, count in held.items() if count)), purged=False)
+        done += 1
+        run.progress(done, total, 'sources', workspace)
+        run.save()
+        run.rest(time.monotonic() - started)
+    if run.dry_run:
+        return True
+    # What this pass checked, as the due check will read it: a head that
+    # arrived meanwhile changes the signature and is checked next time.
+    left = []
+    for heads in groups.values():
+        kept = [head for head in heads if (head['project'], head['source']) not in removed]
+        if len(kept) > 1:
+            left += kept
+    entry['checked'] = _orphan_signature(left, rules)
+    run.save()
+    return True
+
+
 STEPS: tuple[Step, ...] = (
     Step('timestamps', 'memories from paired devices dated to when they were first stored',
          _timestamps_due, _timestamps_run),
@@ -551,6 +652,7 @@ STEPS: tuple[Step, ...] = (
          _board_due, _board_run, vectors=False),
     Step('run-temp', 'temp folders of Dispatched runs that ended', _run_temp_due, _run_temp_run,
          device=True, vectors=False),
+    Step(ORPHANS, 'snapshots an interrupted move or purge left without chunks', _orphans_due, _orphans_run),
 )
 _BY_NAME = {step.name: step for step in STEPS}
 
@@ -574,6 +676,8 @@ def _settle(name: str, workspace: str, entry: dict) -> None:
     """A workspace without a collection has nothing to bring up to date."""
     if name == 'timestamps':
         entry.update(version=TIMESTAMPS_VERSION, cursor=None, fixed=0, done_at=time.time())
+    elif name == ORPHANS:
+        entry.update(checked=_orphan_signature(*_orphan_state(workspace)))
     else:
         entry.update(checked=_data_signature(workspace), waiting=[])
 

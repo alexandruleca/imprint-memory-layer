@@ -1,5 +1,6 @@
 """Synced memories keep the time they were first stored (ADR 0200), and
 upkeep brings what is stored up to date in the idle slot (ADR 0201)."""
+import base64
 import contextlib
 import io
 import json
@@ -7,6 +8,7 @@ import os
 import tempfile
 import time
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -505,6 +507,165 @@ class BoardProjectStepTests(Store):
                 self.assertEqual(upkeep.due(fresh=True), [('default', 'board-projects')])
             self.folder_task(os.path.join(plain, 'elsewhere'), task)
             self.assertEqual(upkeep.due(fresh=True), [('default', 'board-projects')])
+
+
+class OrphanHeadStepTests(Store):
+    """Snapshot heads an interrupted move or purge leaves without chunks
+    are removed, and a purged source's head never leaves for a peer."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(kg._close_all)
+        self.folder = Path(self.temp.name) / 'app'
+        self.folder.mkdir()
+        (self.folder / 'main.py').write_text('def main():\n    return "the moved file"\n' * 12, encoding='utf-8')
+        (self.folder / 'notes.md').write_text('Design notes nobody should read again.\n\n' * 12, encoding='utf-8')
+        self.index('ingest')
+        self.code, self.notes = 'app/main.py', 'app/notes.md'
+
+    def index(self, command):
+        """Ingest or refresh the folder; returns how many sources it indexed."""
+        from imprint import cli_index
+        with patch('sys.argv', [command, str(self.folder), f'{self.folder}:app']), \
+                patch.object(vs, 'replace_source', wraps=vs.replace_source) as replaced, \
+                contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            cli_index.main(command=command)
+        return replaced.call_count
+
+    def projects_of(self, source):
+        return [head['project'] for head in ss.list_files() if head['source'] == source]
+
+    def chunks(self, source):
+        return DataFileStepTests.chunks(self, source)
+
+    def exported(self):
+        """The sources whose snapshots an export sends."""
+        blobs = {}
+        for frame in ss.export_parts('default'):
+            blobs.setdefault(frame['transfer'], []).append(base64.b64decode(frame['data']))
+        return {json.loads(zlib.decompress(b''.join(parts)))['metadata']['source'] for parts in blobs.values()}
+
+    def interrupted(self, function, *args, **kwargs):
+        """``function`` stopped where it would remove a snapshot head."""
+        with patch.object(ss, 'remove', side_effect=RuntimeError('interrupted')), \
+                self.assertRaisesRegex(RuntimeError, 'interrupted'):
+            function(*args, **kwargs)
+
+    def move(self):
+        """A move of main.py stopped after it published the moved head."""
+        from imprint import projects
+        self.interrupted(projects.move, 'app', 'moved', [self.code], apply=True)
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+
+    def purge(self, target, **options):
+        """A purge stopped after it deleted the chunks."""
+        from imprint import purge
+        self.interrupted(purge.purge, target, apply=True, **options)
+
+    def test_after_an_interrupted_move_one_pass_leaves_one_head_and_refresh_does_not_index_again(self):
+        self.move()
+        with self.assertRaisesRegex(ValueError, 'multiple projects'):
+            ss.get(self.code)
+        self.assertIn(('default', 'orphan-heads'), upkeep.due(fresh=True))
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'removed the snapshot of {self.code} in app: its chunks are in moved', out)
+        self.assertEqual(self.projects_of(self.code), ['moved'])
+        self.assertEqual(ss.get(self.code)['metadata']['project'], 'moved')
+        self.assertTrue(ss.integrity(ss.get(self.code))['complete'])
+        self.assertEqual(self.index('refresh'), 0)
+        self.assertEqual(upkeep.due(fresh=True), [])
+
+    def test_a_refresh_after_an_interrupted_move_indexes_the_source_once_not_every_time(self):
+        self.move()
+        self.assertEqual(self.index('refresh'), 1)
+        self.assertEqual(self.projects_of(self.code), ['moved'])
+        self.assertEqual(self.index('refresh'), 0)
+
+    def test_after_an_interrupted_purge_one_pass_removes_the_head_and_sync_never_sends_it(self):
+        from imprint import sync_delta
+        self.purge(self.notes, kind='source')
+        self.assertEqual(self.chunks(self.notes), [])
+        self.assertIsNotNone(ss.get(self.notes, 'app'))  # readable here until upkeep runs
+        key = sync_delta._source_key({'project': 'app', 'source': self.notes})
+        offered = sync_delta.manifest('default')['sources']
+        self.assertNotIn(key, offered)
+        self.assertIn(sync_delta._source_key({'project': 'app', 'source': self.code}), offered)
+        self.assertEqual(list(sync_delta.export_chunks('default', {'sources': [key]})), [])
+        self.assertEqual(self.exported(), {self.code})
+        self.assertIn(('default', 'orphan-heads'), upkeep.due(fresh=True))
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'removed the snapshot of {self.notes} in app: its source was purged', out)
+        self.assertIsNone(ss.get(self.notes, 'app'))
+        self.assertIsNotNone(ss.get(self.code, 'app'))
+        self.assertEqual(upkeep.due(fresh=True), [])
+
+    def test_a_folder_purge_interrupted_leaves_heads_one_pass_removes(self):
+        self.purge(str(self.folder), kind='path')
+        self.assertEqual(len(ss.list_files()), 2)
+        self.assertEqual(self.exported(), set())
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(ss.list_files(), [])
+
+    def test_a_purged_source_that_still_has_chunks_keeps_its_head_but_is_never_sent(self):
+        from imprint import workspace_policy as policy
+        policy.exclude(self.notes, 'source', False, 'default')  # a purge stopped before deleting chunks
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'{self.notes} in app is excluded but still has', out)
+        self.assertIsNotNone(ss.get(self.notes, 'app'))
+        self.assertTrue(self.chunks(self.notes))
+        self.assertEqual(self.exported(), {self.code})
+        self.assertEqual(upkeep.due(fresh=True), [])
+
+    def test_a_head_marked_missing_or_without_a_live_head_beside_it_stays(self):
+        # Beside a live head, one marked missing from disk keeps its snapshot (ADR 0196).
+        self.move()
+        ss.mark_missing(self.code, 'app')
+        # A paired device's copy of a file gone from its disk arrives unmarked
+        # and without chunks; here no head of that source has chunks either.
+        ss.publish(ss.rehome(ss.get(self.notes, 'app'), 'peer'))
+        vs.delete_by_source(self.notes, project='app', keep_snapshot=True)
+        ss.unmark_missing(self.notes, 'app')
+        self.assertEqual(self.chunks(self.notes), [])
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertNotIn('removed', out)
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+        self.assertEqual(self.projects_of(self.notes), ['app', 'peer'])
+        self.assertEqual(upkeep.due(fresh=True), [])
+
+    def test_a_chunk_stored_without_a_project_backs_the_empty_project_s_head(self):
+        client, coll = vs._ensure_collection()
+        ids = [point.id for point in self.chunks(self.notes)]
+        client.delete_payload(coll, ['project'], points=ids)
+        self.assertEqual(vs.source_chunk_count('', self.notes), len(ids))
+        self.assertEqual(vs.source_chunk_count('app', self.notes), 0)
+
+    def test_a_head_published_since_the_check_stays(self):
+        self.move()
+        (stale,) = [head for head in ss.heads_of(self.code) if head['project'] == 'app']
+        self.assertFalse(ss.discard({**stale, 'version': 'another'}, forget_associations=False))
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+        self.assertTrue(ss.discard(stale, forget_associations=False))
+        self.assertEqual(self.projects_of(self.code), ['moved'])
+
+    def test_a_dry_run_names_the_heads_and_changes_nothing(self):
+        self.move()
+        code, out = self.run_upkeep(dry_run=True)
+        self.assertEqual(code, 0, out)
+        self.assertIn(f'would remove the snapshot of {self.code} in app', out)
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+        self.assertIn(('default', 'orphan-heads'), upkeep.due(fresh=True))
+
+    def test_checking_what_is_due_never_reaches_the_store(self):
+        self.move()
+        self.purge(self.notes, kind='source')
+        with patch.object(vs, '_get_client', side_effect=AssertionError('store reached')), \
+                patch.object(vs, '_ensure_collection', side_effect=AssertionError('store reached')):
+            self.assertEqual(upkeep.due(fresh=True), [('default', 'orphan-heads')])
 
 
 class CommandTests(unittest.TestCase):
