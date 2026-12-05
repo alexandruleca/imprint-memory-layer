@@ -202,6 +202,12 @@ class HistoryTests(unittest.TestCase):
         self.assertFalse((bare / 'refs' / 'heads' / 'task').exists())
 
         local_object.write_bytes(payload)
+        _git(self.repo, 'config', 'lfs.standalonetransferagent', 'test-adapter')
+        with self.assertRaisesRegex(git.GitError, 'custom transfers or extensions'):
+            git.push_branch(str(self.repo), 'origin', 'task')
+        self.assertFalse((bare / 'refs' / 'heads' / 'task').exists())
+        _git(self.repo, 'config', '--unset', 'lfs.standalonetransferagent')
+
         linked = self.root / 'linked'
         git.run(str(self.repo), 'worktree', 'add', '--detach', str(linked), 'task')
         git.push_branch(str(linked), 'origin', 'task')

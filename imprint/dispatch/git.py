@@ -258,12 +258,12 @@ def upstream_remote(path: str, branch: str | None) -> str | None:
 
 def _lfs_upload(path: str, remote: str, commit: str) -> None:
     """Upload LFS objects for a configured LFS checkout before publishing its ref."""
-    code, out, err = result(path, 'config', '--name-only', '--get-regexp', r'^(filter\.lfs\.|lfs\.)')
+    code, out, err = result(path, 'config', '--null', '--name-only', '--get-regexp', r'^(filter\.lfs\.|lfs\.)')
     if code == 1:  # no matching configuration
         return
     if code:
         raise GitError(diagnostic(out, err, f'git config exited with {code}'))
-    names = out.lower().splitlines()
+    names = out.lower().split('\0')
     if not any(name.startswith('filter.lfs.') for name in names):
         return
     if any(isolation.lfs_upload_runs_program(name) for name in names):
