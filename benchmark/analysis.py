@@ -149,6 +149,18 @@ def retrieval_comparison(rows, seed=1729, samples=2000):
     return output
 
 
+def stage_percentiles(rows):
+    """The query embedding's and the ranking's shares of each search, for
+    runs that timed the embedding apart (published bundles before
+    2026-12-05 did not)."""
+    if not rows or any('embedMs' not in r for r in rows):
+        return {}
+    embed = [r['embedMs'] for r in rows]
+    rank = [r['durationMs'] - r['embedMs'] for r in rows]
+    return {f'{name}P{q}Ms': percentile(values, q / 100)
+            for name, values in (('embed', embed), ('rank', rank)) for q in (50, 95, 99)}
+
+
 def retrieval_summary(rows):
     """Recalculate retrieval aggregates from published per-search evidence."""
     groups = {}
@@ -159,6 +171,7 @@ def retrieval_summary(rows):
                         'p50Ms': percentile([r['durationMs'] for r in subset], .5),
                         'p95Ms': percentile([r['durationMs'] for r in subset], .95),
                         'p99Ms': percentile([r['durationMs'] for r in subset], .99),
+                        **stage_percentiles(subset),
                         'boundaryPasses': sum(r['boundaryPass'] for r in subset if r['boundaryCase']),
                         'boundaryChecks': sum(r['boundaryCase'] for r in subset),
                         'workspaceIsolationPasses': sum(r['boundaryPass'] for r in subset),

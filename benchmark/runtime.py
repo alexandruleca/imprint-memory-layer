@@ -12,7 +12,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from benchmark.analysis import percentile, retrieval_metrics, retrieval_comparison
+from benchmark.analysis import retrieval_metrics, retrieval_summary
 from benchmark.corpus import passages, digest
 
 
@@ -63,46 +63,49 @@ def evaluate(state, dataset, repeats, seed):
     rng = random.Random(seed)
     tasks = [(q, mode, repeat) for q in dataset for mode in ('semantic', 'hybrid') for repeat in range(repeats)]
     rng.shuffle(tasks)
+    # Embeddings keep a repeated query's vector (dda2e954), so without this
+    # every repeat after the first would time a dictionary lookup. Each timed
+    # search starts without it, as a new question does, and the embedding's
+    # share is timed apart.
+    embed = embeddings.embed_query
+    embedded = []
+
+    def timed_embed(text):
+        began = time.perf_counter()
+        try:
+            return embed(text)
+        finally:
+            embedded.append((time.perf_counter() - began) * 1000)
+
     rows = []
-    for q, mode, repeat in tasks:
-        start = time.perf_counter()
-        hits = vs.search(q['query'], limit=10, mode=mode, workspace=q.get('workspace', 'benchmark'),
-                         project=q.get('project', ''), source=q.get('source', ''))
-        duration = (time.perf_counter() - start) * 1000
-        sources = [h['source'] for h in hits]
-        scores = {str(k): retrieval_metrics(sources, q.get('relevance', {}), k) for k in (1, 5, 10)}
-        boundary = (not hits if q.get('expect_empty') else all(h['project'] != 'unrelated' for h in hits))
-        boundary = boundary and all(not q.get('project') or h['project']==q['project'] for h in hits)
-        boundary = boundary and all(not q.get('source') or h['source']==q['source'] for h in hits)
-        rows.append({'id': q['id'], 'family': q['family'], 'mode': mode, 'repeat': repeat,
-                     'durationMs': duration, 'sources': sources, 'scores': scores,
-                     'projects': [h['project'] for h in hits],
-                     'negative': not q.get('relevance'),
-                     'boundaryCase': not q.get('relevance') or bool(q.get('project') or q.get('source')),
-                     'boundaryPass': boundary})
-    groups = {}
-    for mode in ('semantic', 'hybrid'):
-        subset = [r for r in rows if r['mode'] == mode]
-        # Each query gets one vote, regardless of timing repetitions.
-        first = [r for r in subset if r['repeat'] == 0 and not r['negative']]
-        groups[mode] = {'queries': len(first), 'timedSearches': len(subset),
-                        'p50Ms': percentile([r['durationMs'] for r in subset], .5),
-                        'p95Ms': percentile([r['durationMs'] for r in subset], .95),
-                        'p99Ms': percentile([r['durationMs'] for r in subset], .99),
-                        'boundaryPasses': sum(r['boundaryPass'] for r in subset if r['boundaryCase']),
-                        'boundaryChecks': sum(r['boundaryCase'] for r in subset),
-                        'workspaceIsolationPasses': sum(r['boundaryPass'] for r in subset),
-                        'at': {str(k): {metric: statistics.mean(r['scores'][str(k)][metric] for r in first)
-                                       for metric in ('recall', 'reciprocal_rank', 'ndcg', 'hit')}
-                               for k in (1, 5, 10)}}
+    embeddings.embed_query = timed_embed
+    try:
+        for q, mode, repeat in tasks:
+            embeddings._query_cache.clear()
+            embedded.clear()
+            start = time.perf_counter()
+            hits = vs.search(q['query'], limit=10, mode=mode, workspace=q.get('workspace', 'benchmark'),
+                             project=q.get('project', ''), source=q.get('source', ''))
+            duration = (time.perf_counter() - start) * 1000
+            sources = [h['source'] for h in hits]
+            scores = {str(k): retrieval_metrics(sources, q.get('relevance', {}), k) for k in (1, 5, 10)}
+            boundary = (not hits if q.get('expect_empty') else all(h['project'] != 'unrelated' for h in hits))
+            boundary = boundary and all(not q.get('project') or h['project']==q['project'] for h in hits)
+            boundary = boundary and all(not q.get('source') or h['source']==q['source'] for h in hits)
+            rows.append({'id': q['id'], 'family': q['family'], 'mode': mode, 'repeat': repeat,
+                         'durationMs': duration, 'embedMs': sum(embedded), 'sources': sources, 'scores': scores,
+                         'projects': [h['project'] for h in hits],
+                         'negative': not q.get('relevance'),
+                         'boundaryCase': not q.get('relevance') or bool(q.get('project') or q.get('source')),
+                         'boundaryPass': boundary})
+    finally:
+        embeddings.embed_query = embed
     return {'schemaVersion': 2, 'seed': seed, 'repetitions': repeats,
-            'coldModelLoadAndFirstQueryMs': cold, 'groups': groups, 'queries': rows,
-            'comparison': retrieval_comparison(rows),
-            'rankingRepeatDisagreements': sum(len({tuple(r['sources']) for r in rows if r['id']==q['id'] and r['mode']==mode})>1 for q in dataset for mode in ('semantic','hybrid')),
+            'coldModelLoadAndFirstQueryMs': cold, **retrieval_summary(rows), 'queries': rows,
             'metricUnit': 'Distinct gold sources in the first k returned chunks; duplicate source gains are zero.',
             'limitations': ['Fixed public task suite, not unseen customer workloads.',
                             'Source relevance does not establish generated-answer correctness.',
-                            'Warm timings exclude model download and run serially on this host.'],
+                            'Warm timings exclude model download and run serially on this host; each search embeds its query anew.'],
             'peakRssMiB': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 if sys.platform != 'darwin' else 1024**2)}
 
 
