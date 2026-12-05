@@ -9,6 +9,7 @@ description: Automatic sync swaps vector-free manifests and sends only missing o
 - Amended by:
   - [ADR 0120](0120-a-device-storing-a-chunk-says-so.md) — a device storing a chunk sends storing frames, so a slow store is progress
   - [ADR 0176](0176-deletions-reach-paired-devices-that-hold-the-memory.md) — after the manifests, the devices swap deletions, which change what each then sends
+  - [ADR 0350](0350-fact-ends-sync-between-capable-peers.md) — fact end times become manifest versions between peers that can apply them
 - Related: [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (the encrypted session and stream format, unchanged), [ADR 0051](0051-synced-tags-follow-the-latest-retag.md) (which classification wins), [ADR 0081](0081-verifiable-redacted-source-snapshots.md) (snapshot transfer frames), [sync](../sync.md#automatic-sync-between-paired-devices)
 
 ## Context

@@ -173,6 +173,38 @@ class PairedSyncTests(unittest.TestCase):
                     self.side.reset(token)
             self.scenario(scenario)
 
+    def test_an_older_peer_does_not_keep_receiving_an_end_it_cannot_apply(self):
+        extras_offered = sync_delta.extras_offered
+
+        def capabilities():
+            offered = extras_offered()
+            if self.side.get() == 'b':
+                offered.pop('fact_ends', None)
+            return offered
+
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint)
+            key = '["api", "uses", "redis", 1]'
+            self.manifests['a']['facts'][key] = 2.0
+            self.manifests['b']['facts'][key] = 0.0
+            with patch.object(sync_delta, 'extras_offered', side_effect=capabilities):
+                await self.repeat()
+                self.assertFalse([keys['facts'] for _, keys in self.sent if 'facts' in keys])
+                self.sent.clear()
+                await self.repeat()
+                self.assertEqual(self.sent, [])
+                self.manifests['a']['memories']['c' * 16] = 0.0
+                await self.repeat()
+                self.assertTrue(self.sent)
+                self.assertFalse([keys['facts'] for _, keys in self.sent if 'facts' in keys])
+            # Upgrading changes the digest even though the peer's records
+            # are identical, so the end can move on the very next exchange.
+            self.sent.clear()
+            await self.repeat()
+            self.assertEqual([(side, keys['facts']) for side, keys in self.sent if 'facts' in keys], [('a', [key])])
+
+        self.scenario(scenario)
+
     def test_receive_only_and_declined_push_cannot_widen_on_reconnect(self):
         for direction, decision in (('receive', 'accept'), ('both', 'reject')):
             async def scenario(endpoint, relay):
