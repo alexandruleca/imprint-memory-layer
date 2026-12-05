@@ -869,7 +869,7 @@ test('Needs a look links an open Land pull request', async ({ page }) => {
   });
   await page.goto('/agents/#board');
   const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
-  await strip.getByRole('button', { name: '1 need a look' }).click();
+  await strip.getByRole('button', { name: '1 not landed' }).click();
   const group = strip.getByRole('list', { name: 'Dispatcher symptoms' });
   await expect(group).toContainText('Not landed: waiting for your merge');
   await expect(group.getByRole('link', { name: 'Pull request' })).toHaveAttribute('href', url);
