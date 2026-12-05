@@ -350,7 +350,7 @@ class PairedSyncTests(unittest.TestCase):
         self.assertEqual([p['state'] for p in sync_pairs.pairs()], ['forget_pending'] * 2)
 
     def test_the_approval_route_takes_an_earlier_dashboards_trust_answer_as_accept(self):
-        """ADR 0360: a dashboard page loaded before the upgrade still sends "trust"."""
+        """ADR 0366: a dashboard page loaded before the upgrade still sends "trust"."""
         from imprint.api import app
 
         async def run():

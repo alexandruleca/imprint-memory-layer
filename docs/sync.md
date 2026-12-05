@@ -336,7 +336,7 @@ The serving side prints the share code with the relay address in front when it i
 
 The share code authenticates the session. On top of it, the serving machine decides which devices may sync, and the joining machine sees the serving device before it sends anything ([confirmation](#direction-who-sends)):
 
-- **Device fingerprint** — stable 8-char hex ID persisted at `data/device_id.txt`, one per machine. It arrives inside the sealed HELLO. A fingerprint is an identifier, not a secret: it names the device on the prompt and proves nothing, so the serving machine asks about every one-time session, whatever fingerprint it names ([ADR 0360](adr/0360-every-one-time-sync-waits-for-the-serving-sides-approval.md)). Devices that sync again without asking are [paired](#automatic-sync-between-paired-devices): their pairing was approved on both sides and carries its own secret.
+- **Device fingerprint** — stable 8-char hex ID persisted at `data/device_id.txt`, one per machine. It arrives inside the sealed HELLO. A fingerprint is an identifier, not a secret: it names the device on the prompt and proves nothing, so the serving machine asks about every one-time session, whatever fingerprint it names ([ADR 0366](adr/0366-every-one-time-sync-waits-for-the-serving-sides-approval.md)). Devices that sync again without asking are [paired](#automatic-sync-between-paired-devices): their pairing was approved on both sides and carries its own secret.
 
 Prompt options on the serving side:
 - `y` / `yes` — accept this session

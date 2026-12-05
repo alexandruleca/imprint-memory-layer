@@ -1,5 +1,5 @@
 ---
-title: ADR 0360 — Every one-time sync waits for the serving side's approval
+title: ADR 0366 — Every one-time sync waits for the serving side's approval
 description: The serving side accepts a one-time sync session only when the person answers yes, whatever device fingerprint the session names; the "trust" answer accepts that session alone and no longer remembers the fingerprint, and paired devices keep syncing without a question.
 ---
 

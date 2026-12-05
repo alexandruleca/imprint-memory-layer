@@ -290,7 +290,7 @@ def _session_id() -> str:
 def load_trusted_devices() -> dict[str, dict]:
     """Read ``data/trusted_devices.json``, the fingerprints earlier releases
     accepted one-shot syncs from without asking. Nothing accepts a sync by it
-    any more (ADR 0360); removing a pairing still drops its device from it.
+    any more (ADR 0366); removing a pairing still drops its device from it.
 
     Format (kept from the Go CLI that first wrote it): JSON array of objects
     with ``Fingerprint`` / ``Hostname`` / ``Added`` (unix seconds). Returned
@@ -1077,7 +1077,7 @@ async def serve_session(
 
             # A pairing was approved when it was made (ADR 0020). A one-shot
             # session is always the person's decision: a device's fingerprint
-            # names it but proves nothing (ADR 0360).
+            # names it but proves nothing (ADR 0366).
             if pairing:
                 yield {"type": "auto_accepted", **peer_info}
             else:

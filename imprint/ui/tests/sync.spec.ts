@@ -203,7 +203,7 @@ test('serve a chosen workspace send-only, with policy-aware approval and refusal
   await expect(panel.getByText('Send only — peers can pull, pushes are refused')).toBeVisible();
   await expect(panel.getByText('Anything it pushes is refused.')).toContainText('read workspace “team”');
   expect(bodies[0]).toEqual({ workspace: 'team', direction: 'send', relay: 'sync.example.com' });
-  // Every one-time session is the person's answer: accept or reject, never trust (ADR 0360).
+  // Every one-time session is the person's answer: accept or reject, never trust (ADR 0366).
   await expect(panel.getByRole('button', { name: /Trust/ })).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Reject' })).toBeVisible();
   const approvals: unknown[] = [];

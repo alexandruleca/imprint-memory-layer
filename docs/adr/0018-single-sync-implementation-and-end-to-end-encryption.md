@@ -7,7 +7,7 @@ description: Live sync runs in one Python implementation for CLI and dashboard, 
 - Date: 2026-10-23
 - Amends: [ADR 0016](0016-sync-direction-and-workspace-sharing.md) — replaces its two implementations and removes its compatibility rules for older clients; its direction policies and workspace selection stand
 - Amended by:
-  - [ADR 0360](0360-every-one-time-sync-waits-for-the-serving-sides-approval.md) — a trusted fingerprint no longer accepts a one-time session without asking
+  - [ADR 0366](0366-every-one-time-sync-waits-for-the-serving-sides-approval.md) — a trusted fingerprint no longer accepts a one-time session without asking
 - Related: [ADR 0010](0010-qwen-defaults-and-explicit-reindex.md) (embedding identity), [ADR 0017](0017-device-provenance-and-local-project-paths.md) (device provenance)
 - Restructured: 2026-10-25
 

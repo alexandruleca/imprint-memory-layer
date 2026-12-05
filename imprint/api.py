@@ -2491,7 +2491,7 @@ async def api_sync_approve(request: Request):
     decision = (body.get("decision") or "").lower()
     if not session_id:
         return JSONResponse({"error": "session_id required"}, status_code=400)
-    # "trust", from dashboards of earlier releases, accepts this session only (ADR 0360).
+    # "trust", from dashboards of earlier releases, accepts this session only (ADR 0366).
     if decision not in ("accept", "trust", "reject"):
         return JSONResponse(
             {"error": "decision must be 'accept' or 'reject'"},

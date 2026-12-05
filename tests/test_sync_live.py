@@ -265,7 +265,7 @@ class LiveSyncTests(unittest.TestCase):
         self.assertEqual(consumer[-1]['message'], 'Handshake rejected: rejected by provider')
 
     def test_a_one_shot_session_waits_for_approval_whatever_fingerprint_it_names(self):
-        # ADR 0360: a fingerprint earlier releases trusted names the device but proves nothing.
+        # ADR 0366: a fingerprint earlier releases trusted names the device but proves nothing.
         trusted = config.get_data_dir() / 'trusted_devices.json'
         trusted.parent.mkdir(parents=True, exist_ok=True)
         trusted.write_text(json.dumps([{'Fingerprint': self.identity['fingerprint'], 'Hostname': 'h', 'Added': 1}]))
