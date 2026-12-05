@@ -18,6 +18,8 @@ Land can advance an existing head when the result builds on it.
 Its title starts with the Task id.
 Its body names the Task, quotes the review that passed it, and lists its commits and, from a stacked branch, what it leaves out.
 It shows under Needs you's **Waiting to land** as waiting for your merge, with its link.
+A closed, unmerged pull request shows how to reopen it or ask Land to try again, with its link when it matches the project's repository.
+A device with a checkout can verify the link against its Git remote.
 A paired device without the checkout can show that link when Land's latest note describes an open pull request and the link matches the project's repository recorded on the Board.
 A trusted landed answer takes precedence.
 The Dispatcher's **Needs a look** groups open pull requests and shows the link on each Task's chip.
