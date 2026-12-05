@@ -36,7 +36,7 @@ A repository's settings can name other programs that git runs:
   - **No path among them.** The push runs with `GIT_ALLOW_PROTOCOL=https:http:ssh`, so git refuses any path it resolves by itself. The same holds for a push to a URL that is not a configured remote.
   - **Paths only.** The target repository's settings may be anyone's, so its receive-pack runs with none of the programs they can name (`local_receive_pack`): no hooks, no alternate refs command, no lazy fetch, no gc after the push, and no update of a branch it has checked out, which would run its filters.
   - **Paths and servers mixed.** The push is refused.
-- **Options only Imprint gives.** A fetch, `ls-remote` or push given `--upload-pack`, `--receive-pack` or `--exec`, in full or abbreviated as git allows, by any caller is refused before Imprint adds its own (`foreign_pack_option`). A remote's name read from the repository's settings that starts with `-` or holds whitespace counts as no remote (`remote_name_ok`), so it can never reach git as an option.
+- **Options only Imprint gives.** A fetch, `ls-remote` or push given `--upload-pack`, `--receive-pack` or `--exec`, in full or abbreviated as git allows (down to one letter), by any caller is refused before Imprint adds its own (`foreign_pack_option`). A remote's name read from the repository's settings that starts with `-` or holds whitespace counts as no remote (`remote_name_ok`), so it can never reach git as an option; Mend's handoff repair, which asks every remote, refuses a project that has one.
 - **Settings children keep.** Every command, and a local push target's receive-pack, runs with `core.unsetenvvars` at git's default, so a repository cannot have Git for Windows remove the variables that carry Imprint's settings from the child processes of its merges, fetches and receives.
 - **Alternate object stores.** A `core.alternateRefsCommand` the repository's own settings name is replaced by the person's own, or by `true`, which lists no refs.
 - **Submodules.** A fetch runs with `--no-recurse-submodules` and a push with `--recurse-submodules=no` (`out_of_submodules`), besides every command's `submodule.recurse=false` ([ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md)).
@@ -86,7 +86,8 @@ On 2026-12-05, in WSL on Linux x64, with git 2.53 and the repository's virtual e
   - a push reaches no path through a second push URL, a URL that is not a remote rewritten by `pushInsteadOf`, or a path holding `::`, and a remote rewritten to a path by `insteadOf` is pushed as a path;
   - a push target on this machine runs neither its alternate refs command nor its own lazy fetch;
   - a person's blobless clone still merges, fetching what it lacks, and the settings reads before a merge fetch nothing with the repository's upload program;
-  - a remote named like an option is no remote, and every abbreviation of the pack-program options is refused, in either caller;
+  - a remote named like an option is no remote, every abbreviation of the pack-program options down to one letter is refused, in either caller, and Mend's handoff repair refuses a project with such a remote without asking it;
+  - a one-letter ssh host stays a network push off Windows;
   - every command and a local target's receive-pack keep `core.unsetenvvars` at git's default;
   - the person's signing program wins over the repository's under either name;
   - a `core.alternateRefsCommand` the repository names runs in no fetch;

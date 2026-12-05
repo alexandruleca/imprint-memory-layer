@@ -304,7 +304,7 @@ def foreign_pack_option(args) -> str | None:
         if arg == '--':
             return None
         name = arg[2:].split('=', 1)[0] if arg.startswith('--') else ''
-        if len(name) >= 2 and any(option.startswith(name) for option in _PACK_OPTIONS):
+        if name and any(option.startswith(name) for option in _PACK_OPTIONS):  # git takes even one letter
             return arg
     return None
 

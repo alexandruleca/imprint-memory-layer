@@ -327,6 +327,17 @@ class RepointHandoffTests(RepairCase):
         self.assertIn('already on a reachable remote (backup)', result['reason'])
         self.assertEqual(tasks.handoff(self.task)['commit'], recorded)
 
+    def test_a_remote_named_like_an_option_is_refused_and_never_asked(self):
+        """git would read the name as an option to ls-remote (ADR 0388)."""
+        branch, _, recorded = self.unpushed_checkpoint()
+        mark = self.root / 'ran'
+        _git(self.repo, 'config', f'remote.--u=touch {mark}; false.url', 'x')
+        result = self.ask('repoint_handoff', task=self.task)
+        self.assertFalse(result['performed'])
+        self.assertIn('git would read as an option', result['reason'])
+        self.assertFalse(mark.exists())
+        self.assertEqual(tasks.handoff(self.task)['commit'], recorded)
+
     def test_missing_remote_tip_is_unknown(self):
         _, _, recorded = self.unpushed_checkpoint()
         listed = repairs._remote_refs

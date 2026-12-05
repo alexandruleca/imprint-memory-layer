@@ -252,6 +252,10 @@ class ProgramTests(unittest.TestCase):
         sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
         sh(self.repo, 'push', '-q', 'origin', 'dev:refs/heads/other')  # git's own push runs it: the setup is live
         self.assertIn('pre-receive', self.programs_run())
+        # A one-letter ssh host is no drive letter to git here: it stays a network push.
+        sh(self.repo, 'config', 'remote.origin.pushurl', 'g:org/repo.git')
+        self.assertEqual(git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5),
+                         (('push', 'origin', 'dev'), {'GIT_ALLOW_PROTOCOL': 'https:http:ssh'}))
         # A remote reached over ssh keeps its own receive-pack, and git may reach no path for it.
         sh(self.repo, 'config', 'remote.origin.pushurl', 'ssh://example.invalid/x')
         self.assertEqual(git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5),
@@ -407,7 +411,8 @@ class ProgramTests(unittest.TestCase):
         self.assertIsNone(git.listed_remote({'heads': {'dev': ('', f'--exec={evil}', '')}}, 'dev'))
         for args in (('push', f'--exe={evil}', 'origin', 'dev'), ('push', f'--receive={evil}', 'origin', 'dev'),
                      ('fetch', f'--upload={evil}', 'origin'), ('ls-remote', f'--exec={evil}', 'origin'),
-                     ('fetch', f'--up={evil}', 'origin')):
+                     ('fetch', f'--up={evil}', 'origin'), ('ls-remote', f'--u={evil}', 'origin'),
+                     ('push', f'--e={evil}', 'origin', 'dev')):
             with self.assertRaises(git.GitError, msg=args):
                 git.result(str(self.repo), *args, network=True)
             with self.assertRaises(adr_landing._error, msg=args):
