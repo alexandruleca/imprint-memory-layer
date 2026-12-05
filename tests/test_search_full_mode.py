@@ -40,5 +40,33 @@ class FullModeTests(unittest.TestCase):
         self.assertGreaterEqual(results.count('] id:'), 1)
 
 
+class FullModePagesTests(unittest.TestCase):
+    def page(self, rows, offset=0, limit=3):
+        with patch.object(server, '_validate_ws', return_value=('default', None)), \
+                patch.object(server, 'search_rows', return_value=rows), \
+                patch.object(server, '_woken_workspaces', {'default'}):
+            return server.search('reconnect backoff', detail='full', offset=offset, limit=limit)
+
+    def row(self, n, similarity=.7, **fields):
+        return {'id': f'm{n}', 'content': f'Result {n}: reconnect with backoff.', 'similarity': similarity,
+                'project': 'p', 'source': f's{n}.md', 'type': 'decision', 'match_type': 'hybrid', **fields}
+
+    def test_a_later_page_is_numbered_from_its_offset(self):
+        text = self.page([self.row(n) for n in (4, 5, 6)], offset=3)
+        self.assertIn('[4] id:m4', text)
+        self.assertIn('[6] id:m6', text)
+        self.assertNotIn('[1] id:', text)
+
+    def test_a_full_page_offers_the_next_even_when_the_threshold_took_rows_out(self):
+        rows = [self.row(1), self.row(2, similarity=.01, lexical_score=0), self.row(3)]
+        self.assertIn('offset=3', self.page(rows))
+        self.assertNotIn('offset=', self.page([self.row(1), self.row(2)]))
+
+    def test_an_exact_term_hit_is_not_shown_with_a_zero_similarity(self):
+        text = self.page([self.row(1, similarity=0.0, match_type='lexical', lexical_score=.8)])
+        self.assertIn('exact-term match', text)
+        self.assertNotIn('semantic similarity: 0.000', text)
+
+
 if __name__ == '__main__':
     unittest.main()

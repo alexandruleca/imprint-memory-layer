@@ -817,7 +817,10 @@ def search(
         meta_str = " | ".join(meta) if meta else ""
 
         rid = r.get("id") or ""
-        header = f"[{i}] id:{rid}  {meta_str}  (semantic similarity: {r['similarity']:.3f})"
+        score = ("(exact-term match, not scored by meaning)" if r.get("match_type") == "lexical"
+                 else f"(semantic similarity: {r['similarity']:.3f})")
+        # Numbered across pages, as compact output is: page 2 starts at offset + 1.
+        header = f"[{offset + i}] id:{rid}  {meta_str}  {score}"
         lines.append(header)
         if r.get("type") == "pattern":
             lines.append(f"  [cross-project pattern from {r.get('project', '?')}]")
@@ -840,9 +843,10 @@ def search(
             lines.append(f"  · {preview}")
         lines.append("")
 
-    # Hint about more results when we hit the limit
+    # Hint about more results when the page was full, before the threshold
+    # took rows out of it: those rows are passed over, not the ones after them.
     next_offset = offset + limit
-    if len(relevant) == limit:
+    if len(results) >= limit:
         lines.append(
             f"({len(relevant)} results shown. More may exist — call again with offset={next_offset}.)"
         )
