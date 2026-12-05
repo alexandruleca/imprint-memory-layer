@@ -239,7 +239,7 @@ def _received(workspace: str) -> bool:
 
 
 # Every write that adds memories: store, store_batch, store_batch_precomputed, replace_source.
-_STORE_MARKERS = (b'"op": "store', b'"op": "replace_source"')
+_STORE_MARKERS = (b'"op": "store', b'"op": "replace_source"', b'"op": "migrate"', b'"op": "import_snapshot"')
 
 
 def _timestamps_due(workspace: str, entry: dict) -> bool:
@@ -658,10 +658,11 @@ def _orphans_run(workspace: str, entry: dict, run: Pass) -> bool:
 
 
 def _origins_due(workspace: str, entry: dict) -> bool:
-    """Memories stored before ADR 0372 lack ``origin``. A store whose write
-    log records no write holds none, so a fresh store has nothing due; a
-    store written since may run once, find nothing and settle."""
-    return int(entry.get('version') or 0) < ORIGINS_VERSION and _logged(workspace, _STORE_MARKERS)
+    """Schedule a one-time scan for a workspace with evidence of a write."""
+    from . import source_snapshots
+
+    return int(entry.get('version') or 0) < ORIGINS_VERSION and (
+        _logged(workspace, _STORE_MARKERS) or source_snapshots.has_heads(workspace))
 
 
 def _origins_run(workspace: str, entry: dict, run: Pass) -> bool:

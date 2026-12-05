@@ -28,6 +28,7 @@ Consumers need a stable, non-spoofable marker of the write path to weigh evidenc
 - **Upkeep backfills.**
   The `origins` step stamps memories that lack a known `origin`, deriving from their existing fields.
   It is due only where the workspace's write log records a memory write, which it judges without reaching Qdrant, as [ADR 0201](0201-upkeep-brings-what-is-stored-up-to-date-in-the-idle-slot.md) requires.
+  The due check also recognizes successful migrations and snapshot imports in the target workspace's write log, or a head in its local source-snapshot database.
   A fresh store has nothing due. A store written to since this release may run the step once, find nothing and settle. A workspace without a collection settles without one being created.
   Its writes go in requests of at most `_WRITE` points and step aside between them, as the timestamps step's do.
 
@@ -53,6 +54,7 @@ Consumers need a stable, non-spoofable marker of the write path to weigh evidenc
 
 On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment:
 - `tests/test_memory_origin.py`: MCP-shaped `store` with type `decision` and a `conversation/<id>` source stamps `agent-store` and shows it in `memory_meta`; a learned conversation source_type stamps `learned`; a caller cannot set `origin` on `store`; sync import without origin becomes `sync-legacy`.
+- `tests/test_upkeep.py::OriginStepTests`: legacy points are stamped after migration and snapshot import. The due check uses the write log or a snapshot head, with Qdrant access forbidden by the test.
 - `tests/test_mcp_output.py` and `tests/test_adr_records.py`.
 
 Not verified: native Windows and macOS; a full upkeep pass against a large live store.
