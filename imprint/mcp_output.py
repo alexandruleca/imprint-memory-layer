@@ -195,7 +195,10 @@ def compact_search(results, query, workspace, offset, limit, max_chars, threshol
         shown.add(result, text, start)
         used += len(block)
         advanced = index + 1
-    if not blocks and not more:
+    if not blocks:
+        # Nothing on this page passed the relevance rule. Results further down
+        # rank lower, by less similarity and no lexical rank, so no next page is
+        # offered (ADR 0352).
         return header + 'No relevant matches. Read the relevant files directly if needed.'
     footer = f'More results may exist: offset={offset + advanced}; use filters or get_memory for selected evidence.' if more else ''
     return header + ''.join(block[:-1] + also_line(folded) + '\n\n' if folded else block

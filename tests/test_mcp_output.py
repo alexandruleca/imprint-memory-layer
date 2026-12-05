@@ -132,6 +132,15 @@ class RelevanceGateTests(unittest.TestCase):
         self.assertNotIn('id:0000000000000001', text)
         self.assertIn('No relevant matches', text)
 
+    def test_a_full_page_the_rule_empties_says_nothing_matched_and_offers_no_next(self):
+        # Five weak results fill the page's limit; before, it printed only
+        # "More results may exist: offset=5" and the agent paged through more of them.
+        rows = [{'id': f'{i:016x}', 'content': 'Lunch notes.', 'similarity': .3 - .01 * i, 'lexical_score': .4}
+                for i in range(5)]
+        text = compact_search(rows, 'what is the capital of australia', 'team', 0, 5, 4000, .475, 2.0)
+        self.assertIn('No relevant matches', text)
+        self.assertNotIn('offset=', text)
+
     def test_full_search_applies_the_same_rule(self):
         with patch.object(server, '_validate_ws', return_value=('team', None)), \
              patch.object(server, 'search_rows', return_value=[dict(r, project='app', source=f"{r['id']}.md", source_hash='')
