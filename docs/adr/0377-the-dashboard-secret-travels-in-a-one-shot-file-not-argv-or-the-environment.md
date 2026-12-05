@@ -5,8 +5,8 @@ description: Launchers hand the person-acting secret to the dashboard and the de
 
 - Status: Accepted
 - Date: 2026-12-05
-- Amends: [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) — launcher hand-off channel
-- Related: [ADR 0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md), [docker.md](../docker.md)
+- Amends: [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) — launcher hand-off channel; [ADR 0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md) — same hand-off for every person-acting route that secret guards
+- Related: [docker.md](../docker.md)
 
 ## Context
 
@@ -38,6 +38,6 @@ Containers that intentionally pin a secret across restarts may still set `IMPRIN
 
 ## Validation
 
-On 2026-12-05, in WSL on Linux x64: `tests/test_dashboard_auth.py` — one-shot file is preferred, deleted after read, and agent launchers drop both variables; Go `ui open` passes `--imprint-dashboard-secret-file=` and never the secret value; Electron service and main tests use the file path.
+On 2026-12-05, in WSL on Linux x64: `tests/test_dashboard_auth.py` — one-shot file is preferred, deleted after read, and agent launchers drop both variables; a spawned Linux process after `consume_launch_secret` has the secret absent from `/proc/self/environ` and `/proc/self/cmdline`; Go `ui open` passes `--imprint-dashboard-secret-file=` and never the secret value; Electron service and main tests use the file path.
 
-Not verified here: native Windows and macOS process enumeration of the equivalent of `/proc/<pid>/cmdline` and environ after start (same hand-off code paths).
+Native Windows and macOS use the same file hand-off; their process-list equivalents of `/proc` are not exercised in this suite (mocked unit paths cover the readers).
