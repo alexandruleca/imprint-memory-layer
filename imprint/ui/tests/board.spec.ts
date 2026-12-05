@@ -868,21 +868,29 @@ test('the Dispatcher strip names a taskless device mending by its symptom title,
   await expect(recent.getByRole('button', { name: /^T-/ })).toHaveCount(0);
 });
 
-test('Needs a look links an open Land pull request', async ({ page }) => {
+test('Needs a look groups open Land pull requests before unknown landing answers', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
-  const url = 'https://github.com/example/shop/pull/42';
+  const urls = [42, 43].map(n => `https://github.com/example/shop/pull/${n}`);
   await mockDispatch(page, {
-    symptoms: [{ kind: 'not_landed', id: 'symptom:not_landed:T-dddd4', task: 'T-dddd4', title: 'Reviewed change',
-      facts: 'Done but not landed for 2+ hours.', workspace: 'default', cause: 'waiting for your merge',
-      links: [{ label: 'Pull request', url }] }],
+    symptoms: [
+      ...['T-aaaa1', 'T-bbbb2', 'T-cccc3'].map(task => ({ kind: 'not_landed', id: `symptom:${task}`,
+        task, title: task, workspace: 'default', cause: 'unknown here' })),
+      ...urls.map((url, i) => ({ kind: 'not_landed', id: `symptom:pr${i}`, task: `T-pr${i}xx`, title: 'Reviewed change',
+        workspace: 'default', cause: 'waiting for your merge', action: 'Merge it yourself into its base.',
+        links: [{ label: 'Pull request', url }] })),
+    ],
   });
   await page.goto('/agents/#board');
   const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
-  await strip.getByRole('button', { name: '1 not landed' }).click();
-  const group = strip.getByRole('list', { name: 'Dispatcher symptoms' });
-  await expect(group).toContainText('Not landed: waiting for your merge');
-  await expect(group.getByRole('link', { name: 'Pull request' })).toHaveAttribute('href', url);
+  await strip.getByRole('button', { name: '5 need a look' }).click();
+  const groups = strip.getByRole('list', { name: 'Dispatcher symptoms' }).locator(':scope > li');
+  await expect(groups).toHaveCount(2);
+  await expect(groups.first()).toContainText('Not landed: waiting for your merge');
+  await expect(groups.last()).toContainText('Unknown here');
+  for (const [i, url] of urls.entries()) {
+    await expect(groups.first().getByRole('link', { name: 'Pull request' }).nth(i)).toHaveAttribute('href', url);
+  }
 });
 
 test('the Dispatcher strip fits a phone folded and open', async ({ page }) => {

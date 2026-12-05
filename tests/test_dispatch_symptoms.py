@@ -264,13 +264,25 @@ class NotLandedTests(BoardCase):
         self._mark_done()
         old = landing._answer(landed=False, reason=landing.UNKNOWN, unknown=True, since=time.time() - 3 * 3600)
         with patch.object(landing, 'refresh', return_value={self.task: old}):
+            self.assertEqual([s for s in symptoms.compute('default', show_unknown_landing=True)
+                              if s['kind'] == symptoms.NOT_LANDED], [])
+
+    def test_unknown_landing_with_a_checkout_is_visible_only_in_the_strip(self):
+        self._mark_done()
+        answer = landing._answer(landed=False, reason=landing.UNKNOWN, unknown=True,
+                                 since=time.time() - 3 * 3600, action=landing.STALE_COPY.format(base='origin/dev'))
+        with patch.object(landing, 'refresh', return_value={self.task: {**answer, 'has_checkout': True}}):
+            shown = [s for s in symptoms.compute('default', show_unknown_landing=True)
+                     if s['kind'] == symptoms.NOT_LANDED]
+            self.assertEqual((shown[0]['cause'], shown[0]['action']), ('unknown here', None))
             self.assertEqual([s for s in symptoms.compute('default') if s['kind'] == symptoms.NOT_LANDED], [])
 
     def test_done_not_landed_past_the_threshold_is_a_symptom(self):
         self._mark_done()
         since = time.time() - 3 * 3600
         links = [{'label': 'Pull request', 'url': 'https://github.com/example/shop/pull/42'}]
-        answer = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since, links=links)
+        answer = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since, links=links,
+                                 action=f"{landing.ACTIONS[landing.WAITING_MERGE]} Pull request: {links[0]['url']}")
         with patch.object(landing, 'refresh', return_value={self.task: answer}):
             found = [s for s in symptoms.compute('default') if s['kind'] == symptoms.NOT_LANDED]
         self.assertEqual(len(found), 1)

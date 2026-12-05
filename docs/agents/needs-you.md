@@ -13,6 +13,7 @@ An **unknown here** answer also leaves the Work pause count unchanged.
 A Blocker row takes a landing answer only when both compared with the same ref: a base that tracks a differently named upstream is asked of git ([ADR 0303](../adr/0303-a-read-asks-git-one-question-about-a-done-tasks-work-and-the-blocker-check-shares-only-answers-about-its-own-ref.md)).
 A Done Task with no commit of its own has nothing to land.
 A device shows **unknown here** rather than a reason when its copy of the repository lacks the Task's commits or it last fetched the base over a day ago; it fetches a project's base in the background when its copy is over an hour old, and shows another device's answer only when it is landed or came from a copy fetched within a day ([ADR 0306](../adr/0306-landing-judges-a-tasks-own-changes-and-only-a-fresh-copy-says-what-waits.md)).
+A device without a checkout can show **waiting for your merge** with the link from Land's latest open pull request note when the link matches the repository recorded on the Board ([ADR 0365](../adr/0365-land-pull-request-notes-travel-to-devices-without-the-checkout.md)).
 Both Home and the Needs-you tab offer **Retry** after a failed request or a 30-second timeout.
 
 - Reason buttons (**All**, **Answers**, **Comments**, **Assigned**, **To review**, **Your move**, **Stale**, **To merge**, **Symptoms**, **Mend digests**, **Dispatcher**, each with its count) filter it; filtered to one reason, each entry holds only that reason.

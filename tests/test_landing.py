@@ -142,12 +142,14 @@ class LandingReasons(unittest.TestCase):
     def test_a_device_without_a_folder_uses_the_open_land_pull_request_note(self):
         state = self.state(commit='deadbeef' * 5)
         url = 'https://github.com/example/shop/pull/42'
-        note = {'text': f'Imprint opened pull request #42. It waits for you to merge it on GitHub: {url}',
+        note = {'text': 'Imprint opened pull request #42 for this Task into origin/main (head task/abc12-work). '
+                        f'It waits for you to merge it on GitHub: {url}',
                 'at': time.time(), 'by': {'kind': 'system'}}
         state['comments'] = [note]
         with patch.object(folders, 'resolve', return_value={'ok': False}), \
              patch.object(tasks, 'handoff', return_value=state['last_checkpoint']), \
-             patch.object(landing, '_read_setting', return_value=None) as peer:
+             patch.object(landing, '_read_setting', return_value=None) as peer, \
+             patch.object(tasks, 'project_source', return_value={'remote': 'git@github.com:Example/Shop.git'}) as source:
             answer = landing._compute_one(state, 'default', memo={})
             self.assertEqual(answer['reason'], landing.WAITING_MERGE)
             self.assertEqual(answer['links'], [{'label': 'Pull request', 'url': url}])
@@ -159,11 +161,26 @@ class LandingReasons(unittest.TestCase):
                 cached = landing.refresh('default')[state['id']]
             self.assertEqual((cached['reason'], cached['links']), (answer['reason'], answer['links']))
 
+            local = self.compute(state)
+            self.assertEqual(local['links'], answer['links'])
+            self.assertNotIn(state['id'], landing.settled({state['id']: local}))
+
+            source.return_value = None
+            self.assertTrue(landing._compute_one(state, 'default', memo={})['unknown'])
+            source.return_value = {'remote': 'https://github.com/example/shop'}
+            for change in (url.replace('/shop/', '/other/'), url.replace('/42', '/43')):
+                state['comments'] = [{**note, 'text': note['text'].replace(url, change)}]
+                self.assertTrue(landing._compute_one(state, 'default', memo={})['unknown'])
+            state['comments'] = [note]
+
             peer.return_value = landing._answer(landed=True)
             self.assertTrue(landing._compute_one(state, 'default', memo={})['landed'])
 
             peer.return_value = None
-            state['comments'].append({'text': 'Deployed into main.', 'by': {'kind': 'system'}})
+            for text in ('Deployed into main.', "Imprint's pull request #42 for this Task into origin/main was closed without merging."):
+                state['comments'] = [note, {'text': text, 'by': {'kind': 'system'}}]
+                self.assertTrue(landing._compute_one(state, 'default', memo={})['unknown'])
+            state['comments'] = [{**note, 'text': 'Session summary: ' + note['text']}]
             self.assertTrue(landing._compute_one(state, 'default', memo={})['unknown'])
             state['comments'] = [{**note, 'by': {'kind': 'agent'}}]
             self.assertTrue(landing._compute_one(state, 'default', memo={})['unknown'])
@@ -541,6 +558,19 @@ class LandingRefreshCost(NeedsYouCase):
             self.settled()
         self.assertEqual(threads, ['landing-default'])  # computed in the background only
         self.assertTrue(landing.refresh('default')[task]['landed'])
+
+    def test_cached_only_after_restart_shows_the_local_answer_without_using_it_for_blockers(self):
+        task = self.done('Waiting', 'b' * 40)
+        state = tasks.get(task)
+        waiting = landing._answer(landed=False, reason=landing.CONFLICTS, since=time.time() - 50)
+        landing._write_setting(task, {**waiting, 'into_project': True, 'as_guard': True}, 'default',
+                               inputs=landing._inputs(state))
+        landing.reset()
+        with landing.cached_only(), patch.object(landing, '_refresh_later'):
+            served = landing.refresh('default')
+        self.assertEqual(served[task]['reason'], landing.CONFLICTS)
+        self.assertTrue(landing.waits(served[task]))
+        self.assertEqual(landing.settled(served), {})
 
     def test_a_read_that_runs_out_of_time_leaves_the_rest_to_the_background(self):
         first, second = self.done('One', 'c' * 40), self.done('Two', 'd' * 40)
