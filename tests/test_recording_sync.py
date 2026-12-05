@@ -157,7 +157,7 @@ class RecordingSyncTests(unittest.TestCase):
         self.assertEqual(self.on('a', recording_sync.import_records, records), {'completed': 0, 'skipped': 3})
 
     def test_a_recording_a_receive_only_device_refuses_stays_out_past_the_retention(self):
-        # ADR 0354: kept for the pairing while the sender holds the recording.
+        # ADR 0365: kept for the pairing while the sender holds the recording.
         from types import SimpleNamespace
         rid = self.on('a', self.recorded)
         records = self.send()[1]

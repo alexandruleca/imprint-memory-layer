@@ -71,7 +71,7 @@ def save(record):
 
 
 def _forget_refusals(pair_ids):
-    """What a removed pairing kept refusing goes with it (ADR 0354)."""
+    """What a removed pairing kept refusing goes with it (ADR 0365)."""
     from . import sync_deletions
     sync_deletions.forget_pairs(pair_ids)
 

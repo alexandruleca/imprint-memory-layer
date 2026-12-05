@@ -153,7 +153,7 @@ def wanted(local: dict, remote: dict) -> dict[str, list[str]]:
 
 def withhold(keys: dict[str, list[str]], withheld: dict) -> dict[str, list[str]]:
     """The keys to send without what the other device refused
-    (``sync_deletions.withheld``, ADR 0354): a memory, and its wait for
+    (``sync_deletions.withheld``, ADR 0365): a memory, and its wait for
     tagging; a recording, and its audio."""
     memories, recordings = withheld.get('memories') or set(), withheld.get('recordings') or set()
     if not memories and not recordings:
@@ -342,7 +342,7 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
         # What it receives and does not ask the other device to delete, it
         # names as refused: all its deletions when it only receives, else
         # those it keeps only as refusals. The other device keeps its copies
-        # and stops offering them (ADR 0354). A deletion kept only as a
+        # and stops offering them (ADR 0365). A deletion kept only as a
         # refusal never goes in ``data``: a device that applied it would
         # record it already expired, and take the memory back from another.
         refused: dict[str, dict[str, float]] = {}

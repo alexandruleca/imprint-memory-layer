@@ -38,7 +38,7 @@ class WantedTests(unittest.TestCase):
                                                             'registry': [], 'recordings': [], 'tasks': []})
 
     def test_what_the_other_device_refused_is_left_out_with_its_tagging_note_and_audio(self):
-        # ADR 0354.
+        # ADR 0365.
         rid, other = 'r' * 32, 's' * 32
         keys = {'memories': ['m1', 'm2'], 'backlog': ['m1', 'm2'], 'facts': ['f1'],
                 'recordings': [rid, rid + '#audio', rid + '#part', other, other + '#audio']}

@@ -140,7 +140,7 @@ class ClockSkewTests(unittest.TestCase):
 
 
 class OneWayTests(unittest.TestCase):
-    """ADR 0354: a device that receives from another and never sends to it
+    """ADR 0365: a device that receives from another and never sends to it
     keeps refusing what it deleted while that device holds it, and that
     device stops offering it without deleting its own copy."""
 

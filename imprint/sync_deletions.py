@@ -18,7 +18,7 @@ it carries too, so a deletion made on a device whose clock lags still covers
 them.
 
 A device that receives from another and never sends to it cannot ask it to
-delete anything. It names its deletions to it as refused instead (ADR 0354):
+delete anything. It names its deletions to it as refused instead (ADR 0365):
 the other device keeps its copies and stops offering those the refusal
 covers, and this device keeps each refused deletion, without expiry, for as
 long as that device still holds the key and the pairing lasts. A deletion
@@ -76,7 +76,7 @@ def _db():
                      'key TEXT NOT NULL, deleted_at REAL NOT NULL, recorded_at REAL NOT NULL, '
                      'PRIMARY KEY (workspace, dataset, key))')
         # The deletions kept for each pairing whose device sends to this one
-        # and is never told of them, while it holds the key (ADR 0354);
+        # and is never told of them, while it holds the key (ADR 0365);
         # ``recorded_at`` is the copy deleted, where known. A table of its own,
         # which an older release ignores.
         conn.execute('CREATE TABLE IF NOT EXISTS refusals (workspace TEXT NOT NULL, dataset TEXT NOT NULL, '
@@ -166,7 +166,7 @@ def deleted_copies(workspace: str | None, dataset: str = 'memories', *, refusals
 
 def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None = None) -> None:
     """Keep what this device refuses from the device of ``pair``, which
-    sends to it and is never told of its deletions (ADR 0354): the deletions
+    sends to it and is never told of its deletions (ADR 0365): the deletions
     ``doomed`` named of that device's manifest, with ``copies`` (when each
     copy deleted was recorded). They are kept without expiry and replace
     what was kept for ``pair``, so each lasts until a sync of that pairing
@@ -287,7 +287,7 @@ def apply(workspace: str, requested: dict, local: dict, copies: dict | None = No
 
 
 def withheld(workspace: str, refused: dict, local: dict, copies: dict | None = None) -> dict[str, set[str]]:
-    """What not to send a device that refused it (ADR 0354): of the keys it
+    """What not to send a device that refused it (ADR 0365): of the keys it
     named, by their deletions' times and ``copies``, those held here whose
     copy the refusal covers. A copy recorded later is still sent. Nothing is
     deleted or recorded here: on a one-way pairing the receiving device's

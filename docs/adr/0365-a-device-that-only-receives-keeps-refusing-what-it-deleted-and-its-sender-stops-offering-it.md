@@ -1,5 +1,5 @@
 ---
-title: ADR 0354 — A device that only receives keeps refusing what it deleted, and its sender stops offering it
+title: ADR 0365 — A device that only receives keeps refusing what it deleted, and its sender stops offering it
 description: On a one-way pairing the receiving device names its deletions to the sender as refused; the sender keeps its copies and stops offering those the refusal covers, and the receiving device keeps each refused deletion, without expiry, while the sender still holds the memory and the pairing lasts, never asking another device to delete it.
 ---
 

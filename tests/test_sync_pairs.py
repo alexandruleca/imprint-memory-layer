@@ -791,7 +791,7 @@ class PairedSyncTests(unittest.TestCase):
         return patch.object(sync_delta, '_receive', side_effect=expect)
 
     def test_a_receive_only_device_keeps_its_deletion_and_the_sender_stops_offering_it(self):
-        # T-094b2, ADR 0354: b only receives, so its deletions never reach a.
+        # T-094b2, ADR 0365: b only receives, so its deletions never reach a.
         from types import SimpleNamespace
         from imprint import sync_deletions, vectorstore as vs
         now = time.time()
@@ -834,7 +834,7 @@ class PairedSyncTests(unittest.TestCase):
         self.scenario(scenario)
 
     def test_a_device_that_sends_keeps_nothing_refused_for_the_pairing(self):
-        # ADR 0354: once it sends, its deletions reach the other device.
+        # ADR 0365: once it sends, its deletions reach the other device.
         from imprint import sync_deletions
         async def scenario(endpoint, relay):
             await self.initial(endpoint)
