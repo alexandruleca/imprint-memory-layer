@@ -94,6 +94,9 @@ def reset_workspace(name: str) -> None:
     with contextlib.suppress(Exception):
         config.remove_workspace(name)
     config.register_workspace(name)
+    # The next write must create the collection again, not trust that it exists.
+    with vectorstore._cache_lock:
+        vectorstore._collections_ready.discard(collection)
     vectorstore._id_caches.clear()
 
 

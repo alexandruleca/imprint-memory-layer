@@ -242,6 +242,30 @@ class FusionFloorTests(unittest.TestCase):
         self.assertFalse(result['adopt'])
 
 
+class HarnessResetTests(unittest.TestCase):
+    def test_resetting_a_workspace_forgets_that_its_collection_was_ready(self):
+        # A run over several sizes resets each workspace between sizes; a
+        # collection still marked ready was then scrolled after its deletion.
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import Mock
+        from evals.memory import harness
+        from imprint import config, vectorstore as vs
+        collection = config.collection_name('mle-work')
+        client = Mock()
+        client.collection_exists.return_value = True
+        vs._collections_ready.add(collection)
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(vs, '_get_client', return_value=client), \
+                patch.object(config, 'graph_db_path', return_value=Path(root) / 'graph.sqlite3'), \
+                patch.object(config, 'wal_path', return_value=Path(root) / 'wal.jsonl'), \
+                patch.object(config, 'remove_workspace'), patch.object(config, 'register_workspace'), \
+                patch('imprint.workspace_policy.remove_workspace'):
+            harness.reset_workspace('mle-work')
+        client.delete_collection.assert_called_once_with(collection)
+        self.assertNotIn(collection, vs._collections_ready)
+
+
 class FoldingProbeTests(unittest.TestCase):
     """evals/memory/folding.py: its queries and its count of one page both ways."""
 
