@@ -1674,7 +1674,9 @@ def skill_edit(
     """Create or change one of the user's skills or personas when the user
     asks. Imprint writes it into every connected client's folders and syncs
     it to the user's paired devices; the replaced version stays in this
-    device's history. Removing one is the user's, in Imprint.
+    device's history. Removing one is the user's, in Imprint, and so is
+    forking imprint-dispatch or changing its fork. Refused inside a
+    Dispatched session.
 
     Args:
         action: "create" or "edit"

@@ -110,9 +110,15 @@ def read_only(run: dict) -> bool:
 
 
 def instructions() -> str:
-    """The text of ``imprint-dispatch``: the person's fork when there is one, else the built-in."""
+    """The text of ``imprint-dispatch``: the person's fork while it is active,
+    else the built-in. A disabled fork no longer speaks for the person (ADR
+    0342); a disabled built-in only leaves the clients' folders, and the
+    Dispatcher still needs its instructions."""
     from .. import registry
-    text = registry.find(SKILL, 'skill')['files']['SKILL.md']
+    held = registry.find(SKILL, 'skill')
+    if held['origin'] != registry.BUILTIN and held['state'] != 'active':
+        held = registry.get(registry.builtin_id('skill', SKILL))
+    text = held['files']['SKILL.md']
     if text.startswith('---'):
         end = text.find('\n---', 3)
         if end != -1:
