@@ -39,9 +39,13 @@ COLUMNS = ('id', 'workspace', 'task', 'title', 'project', 'client', 'role', 'ses
 # and ``watcher_started`` identify the processes behind ``pid`` and ``watcher`` (processes.started),
 # so a pid the system gave to another process later is never taken for them. ``refs``: where a failed
 # deploy's branch and base stood, or the landing session's plan and validated result, as JSON.
-# ``guard``: the repository's refs as the run started, which it must leave alone (refguard), as JSON.
+# ``guard``: the repository's refs as the run started, which it must leave alone (refguard), as JSON,
+# until its end compares them; lists of runs leave it out (``_LISTED``).
 _ADDED = {'watcher': 'INTEGER', 'stop_reason': 'TEXT', 'distro': 'TEXT', 'cleaned': 'REAL', 'pid_started': 'TEXT',
           'watcher_started': 'TEXT', 'refs': 'TEXT', 'handback': 'INTEGER', 'guard': 'TEXT'}
+# The columns a list of runs reads: every one but ``guard``, which only the run's own end needs
+# and which may hold thousands of refs.
+_LISTED = ', '.join(column for column in COLUMNS if column != 'guard')
 
 
 def _db_path() -> Path:
@@ -131,6 +135,10 @@ def _prepare(conn: sqlite3.Connection) -> None:
         with _write_locked(conn):
             for column in _missing_columns(conn):
                 conn.execute(f'ALTER TABLE runs ADD COLUMN {column} {_ADDED[column]}')
+    if conn.execute('SELECT 1 FROM runs WHERE guard IS NOT NULL AND ended_at IS NOT NULL LIMIT 1').fetchone():
+        # Runs that ended under a release that kept their recorded refs: those were compared already.
+        with _write_locked(conn):
+            conn.execute('UPDATE runs SET guard = NULL WHERE guard IS NOT NULL AND ended_at IS NOT NULL')
     conn.execute('CREATE TABLE IF NOT EXISTS switches (workspace TEXT PRIMARY KEY, enabled INTEGER NOT NULL,'
                  ' changed_at REAL NOT NULL)')
     conn.execute('CREATE TABLE IF NOT EXISTS refine_switches (workspace TEXT PRIMARY KEY, enabled INTEGER NOT NULL,'
@@ -500,7 +508,7 @@ def get(run_id: str) -> dict | None:
 def runs_of(task: str) -> list[dict]:
     """Every run this device started on ``task``, newest first."""
     with closing(_connect()) as conn:
-        return [dict(row) for row in conn.execute('SELECT * FROM runs WHERE task = ? ORDER BY started_at DESC', (task,))]
+        return [dict(row) for row in conn.execute(f'SELECT {_LISTED} FROM runs WHERE task = ? ORDER BY started_at DESC', (task,))]
 
 
 def remote_stops(session: str) -> list[dict]:
@@ -518,7 +526,7 @@ def remote_stops(session: str) -> list[dict]:
 def unfinished() -> list[dict]:
     """Runs that have not recorded how they ended, oldest first."""
     with closing(_connect()) as conn:
-        return [dict(row) for row in conn.execute('SELECT * FROM runs WHERE ended_at IS NULL ORDER BY started_at')]
+        return [dict(row) for row in conn.execute(f'SELECT {_LISTED} FROM runs WHERE ended_at IS NULL ORDER BY started_at')]
 
 
 def uncleaned(known_workspaces: set[str]) -> list[dict]:
@@ -526,7 +534,7 @@ def uncleaned(known_workspaces: set[str]) -> list[dict]:
     the latest run determines cleanup for the Task's shared worktree. Landing
     sessions each have an independent worktree."""
     with closing(_connect()) as conn:
-        rows = conn.execute('SELECT * FROM runs WHERE ended_at IS NOT NULL AND cleaned IS NULL AND worktree IS NOT NULL '
+        rows = conn.execute(f'SELECT {_LISTED} FROM runs WHERE ended_at IS NOT NULL AND cleaned IS NULL AND worktree IS NOT NULL '
                             'ORDER BY started_at DESC').fetchall()
     seen, found = set(), []
     for row in rows:
@@ -553,7 +561,7 @@ def distributions() -> list[str]:
 
 def recent(limit: int = 20) -> list[dict]:
     with closing(_connect()) as conn:
-        return [dict(row) for row in conn.execute('SELECT * FROM runs ORDER BY started_at DESC LIMIT ?', (limit,))]
+        return [dict(row) for row in conn.execute(f'SELECT {_LISTED} FROM runs ORDER BY started_at DESC LIMIT ?', (limit,))]
 
 
 def remember_pass_over(workspace: str, task: str, role: str, reason: str, since: float, *,

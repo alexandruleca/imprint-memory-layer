@@ -89,9 +89,24 @@ class RefGuardTests(unittest.TestCase):
     def test_the_note_lists_each_change_and_where_to_look(self):
         text = refguard.notice(['refs/heads/dev moved from a to b'], '/code/shop')
 
-        self.assertIn('\n- refs/heads/dev moved from a to b\n', text)
+        self.assertIn('\n~~~\nrefs/heads/dev moved from a to b\n~~~\n', text)
         self.assertIn('Imprint did not make these changes', text)
-        self.assertIn('/code/shop', text)
+        self.assertIn('\n~~~\n/code/shop\n~~~', text)
+
+    def test_the_note_addresses_no_one_and_fits_one_comment_however_many_refs_moved(self):
+        from imprint.tasks.comments import _mentions
+        from imprint.tasks.validation import TEXT_CHARS
+        moved = ['refs/heads/' + 'b' * 5000 + ' was created at 0123456789ab']
+        moved += [f'refs/tags/x-@{"a" * 70}{n} was created at 0123456789ab' for n in range(400)]
+        text = refguard.notice(moved, '/code/@shop')
+
+        self.assertEqual(_mentions(text), [])
+        self.assertLess(len(text), TEXT_CHARS)
+        self.assertIn('\n~~~\nrefs/heads/' + 'b' * (refguard.LINE_CHARS - 12) + '…\n', text)
+        self.assertIn(moved[1], text)
+        self.assertIn(moved[refguard.LISTED - 1], text)
+        self.assertNotIn(moved[refguard.LISTED], text)
+        self.assertIn(f'\nand {len(moved) - refguard.LISTED} more\n', text)
 
 
 if __name__ == '__main__':

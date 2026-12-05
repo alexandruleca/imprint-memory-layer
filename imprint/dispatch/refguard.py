@@ -76,10 +76,22 @@ def check(recorded: str | None) -> list[str]:
     return changes(before, snapshot(before['path']))
 
 
+# The most changes one note lists, and the most characters of each: the rest is counted, so
+# any number of refs fits in one comment.
+LISTED = 50
+LINE_CHARS = 300
+
+
 def notice(moved: list[str], path: str) -> str:
-    """The person's note: what moved, and that Imprint did not move it."""
-    listed = ''.join(f'\n- {line}' for line in moved)
+    """The person's note: what moved, and that Imprint did not move it.
+    Ref names and the path are shown in code blocks, so nothing in them
+    addresses anyone or formats the note. Tildes fence them: git refuses
+    ``~`` in a ref name, and no line here is tildes alone."""
+    shown = [line if len(line) <= LINE_CHARS else line[:LINE_CHARS - 1] + '…' for line in moved[:LISTED]]
+    if len(moved) > LISTED:
+        shown.append(f'and {len(moved) - LISTED} more')
+    listed = '\n'.join(shown)
     return ('While this Dispatched run was under way, the repository changed outside the branches Imprint '
-            f'and its sessions work on:{listed}\n'
-            'Imprint did not make these changes. If you did not make them either, check them in '
-            f'{path} before you pull, push or commit there.')
+            f'and its sessions work on:\n\n~~~\n{listed}\n~~~\n\n'
+            'Imprint did not make these changes. If you did not make them either, check them before you '
+            f'pull, push or commit in the repository at:\n\n~~~\n{path}\n~~~')
