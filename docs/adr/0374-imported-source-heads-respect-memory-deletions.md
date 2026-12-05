@@ -16,8 +16,12 @@ Publishing that head would make the deleted text readable again through `read_so
 
 ## Decision
 
-When `source_snapshots.publish(..., imported=True)` runs, if any manifest chunk id is among this workspace's held memory deletions ([ADR 0176](0176-deletions-reach-paired-devices-that-hold-the-memory.md)), the import is refused and the local head is left unchanged.
-A newer version of the source whose chunks have new ids still publishes.
+When `source_snapshots.publish(..., imported=True)` runs, the import is refused and the local head is left unchanged when:
+
+- any manifest chunk id is among this workspace's held memory deletions, including retained refusals ([ADR 0176](0176-deletions-reach-paired-devices-that-hold-the-memory.md), [ADR 0365](0365-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md)); or
+- this workspace removed that `(project, source)` head (a deleted memory invalidates the archive) and the imported head's `updated_at` is at or before the removal's, so a differently redacted copy of the same archive cannot return.
+
+A newer version of the source (re-ingested after the removal, with a later `updated_at`) still publishes and clears the removal.
 
 ## Rejected alternatives
 
@@ -35,6 +39,6 @@ A newer version of the source whose chunks have new ids still publishes.
 
 ## Validation
 
-On 2026-12-05, in WSL on Linux x64: `tests/test_sync_delta.py`'s `SnapshotDeletionTests` — an imported head whose manifest id was deleted here is refused; a head with a new chunk id publishes.
+On 2026-12-05, in WSL on Linux x64: `tests/test_sync_delta.py`'s `SnapshotDeletionTests` — an imported head whose manifest id was deleted here is refused; a differently redacted copy of the same source at or before the removal is refused; a newer re-ingest publishes.
 
 Not verified: native Windows and macOS; mixed-release peer sync end-to-end.
