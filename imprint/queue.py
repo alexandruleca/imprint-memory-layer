@@ -659,10 +659,17 @@ _dispatcher_loop: asyncio.AbstractEventLoop | None = None
 
 
 def _notify_dispatcher() -> None:
+    """Wake the dispatcher for a job just stored. Without a running loop
+    (the server stopped, or none started here) there is nothing to wake:
+    the job stays queued and the next dispatcher's first pass takes it."""
     loop = _dispatcher_loop
     ev = _dispatcher_wake
-    if loop is not None and ev is not None:
+    if loop is None or ev is None or loop.is_closed():
+        return
+    try:
         loop.call_soon_threadsafe(ev.set)
+    except RuntimeError:  # the loop closed after the check
+        pass
 
 
 async def reaper_loop(interval: float = 5.0) -> None:

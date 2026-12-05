@@ -84,6 +84,14 @@ class StaleHolderTests(QueueCase):
 
 
 class DispatcherResilienceTests(QueueCase):
+    def test_a_job_submitted_after_the_dispatchers_loop_closed_stays_queued(self):
+        loop = asyncio.new_event_loop()
+        loop.close()
+        with patch.object(queue, '_dispatcher_loop', loop), \
+                patch.object(queue, '_dispatcher_wake', asyncio.Event()):
+            job = queue.submit('refresh', {'path': '/z'})['job_id']
+        self.assertEqual(queue.get_job(job)['status'], 'queued')
+
     def test_a_failed_pass_is_retried_and_the_loop_goes_on(self):
         calls = []
 
