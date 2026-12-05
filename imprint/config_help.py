@@ -368,7 +368,7 @@ HELP: dict[str, dict[str, str]] = {
     },
     # ── Recall ───────────────────────────────────────────────────────────
     "mcp.tools": {
-        "help": "Which tools a new MCP session of a coding client lists. \"full\" (the default) lists every Imprint tool. \"core\" lists ten: search, recall, get_memory, read_source, store, tasks, task_edit, device_context, skills and skill_edit, with shorter schemas, so every request carries fewer tokens; the other tools are refused there. Dispatched sessions always get the full list. Clients read it when they connect, so reconnect after changing it.",
+        "help": "Which tools every new Imprint MCP session on this device lists, desktop apps included. \"full\" (the default) lists every Imprint tool. \"core\" lists ten: search, recall, get_memory, read_source, store, tasks, task_edit, device_context, skills and skill_edit, with shorter schemas, so every request carries fewer tokens; the other tools are refused there. Dispatched sessions always get the full list. Clients read it when they connect, so reconnect after changing it.",
         "example": "core: when your agents mostly search and store and you want each request to carry fewer tool schema tokens.",
     },
     "recall.llm": {
