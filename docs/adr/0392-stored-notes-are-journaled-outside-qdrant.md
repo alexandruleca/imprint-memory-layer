@@ -1,5 +1,5 @@
 ---
-title: ADR 0391 — Stored notes are journaled outside Qdrant
+title: ADR 0392 — Stored notes are journaled outside Qdrant
 description: Every note written straight to the collection is also kept in a per-workspace SQLite journal beside the Board; deletes, scrubs and moves keep it in step; imprint restore --notes re-embeds what Qdrant lacks.
 ---
 

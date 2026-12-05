@@ -718,7 +718,7 @@ def exp5_corrupted_index() -> dict:
                            'imprint/vectorstore.py:287-294 (Imprint WAL logs ids only, swallows write errors)',
                            'imprint/source_snapshots.py:471-504 (integrity: per-source manifest vs points)',
                            'imprint/vectorstore.py:1227-1253 (get_source_states: manifest mismatch -> re-index)',
-                           'imprint/cli_restore.py (files from snapshots; --notes from the journal, ADR 0391)',
+                           'imprint/cli_restore.py (files from snapshots; --notes from the journal, ADR 0392)',
                            'imprint/note_journal.py']
     return result
 

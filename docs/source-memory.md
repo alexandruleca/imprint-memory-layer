@@ -64,7 +64,7 @@ Restore reads snapshots and writes outside the data folder, so it runs beside a 
 Stored notes (no `source_format` snapshot) are also kept in a per-workspace SQLite journal beside the Board.
 `imprint restore --notes` re-embeds what the collection lacks; `--apply` takes the ingest lock.
 When a collection folder is damaged so Qdrant cannot serve it, move it under `data/qdrant_set_aside`, then run `--notes` again.
-See [ADR 0391](adr/0391-stored-notes-are-journaled-outside-qdrant.md).
+See [ADR 0392](adr/0392-stored-notes-are-journaled-outside-qdrant.md).
 
 ## Evidence and limits
 

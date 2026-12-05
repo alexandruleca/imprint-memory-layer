@@ -162,7 +162,7 @@ imprint move <project> <target> [--source KEY]... [--apply]  # move memories bet
 imprint scrub [--workspace NAME] [--apply]  # count stored secrets; --apply redacts + re-embeds (ADR 0060)
 imprint restore <dir> [--to <out>] [--all] [--overwrite] [--apply]  # write this device's indexed files back from snapshots (ADR 0197)
 imprint restore --project NAME --to <out> [--apply]  # every file of a project, from any device
-imprint restore --notes [--apply]  # re-embed journaled notes the collection lacks (ADR 0391)
+imprint restore --notes [--apply]  # re-embed journaled notes the collection lacks (ADR 0392)
 imprint upkeep [--dry-run] # bring stored memories up to date now, as the idle queue does (ADR 0201)
 imprint config [set|get|reset] ...
 imprint server <cmd>       # Qdrant daemon: start | stop | status | log

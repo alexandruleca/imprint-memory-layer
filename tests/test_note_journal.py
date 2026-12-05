@@ -1,4 +1,4 @@
-"""Stored notes are journaled outside Qdrant (ADR 0391)."""
+"""Stored notes are journaled outside Qdrant (ADR 0392)."""
 from __future__ import annotations
 
 import unittest

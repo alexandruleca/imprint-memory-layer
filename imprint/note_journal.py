@@ -1,4 +1,4 @@
-"""Per-workspace journal of stored notes outside Qdrant (ADR 0391).
+"""Per-workspace journal of stored notes outside Qdrant (ADR 0392).
 
 Notes written straight to the collection (no ``source_format`` snapshot) are
 also kept here as their payload JSON. Deletes, scrubs and moves keep the
