@@ -1,5 +1,4 @@
 """Device provenance is portable evidence; local path authority is not."""
-import math
 import os
 import json
 import platform
@@ -89,11 +88,6 @@ def prepare(record, *, imported=False):
     origin = record.get('recorded_device')
     record['recorded_device'] = _identity(origin) if origin is not None or imported else current()
     record['recorded_at'] = record.get('recorded_at') or record.get('timestamp') or (None if imported else time.time())
-    if imported and type(record['recorded_at']) in (int, float):
-        # Another device's clock: held to the latest time a peer may send (ADR 0375).
-        from .peer_clock import bounded
-        recorded = record['recorded_at']
-        record['recorded_at'] = bounded(recorded) if math.isfinite(recorded) and recorded > 0 else None
     if record.get('source_path'):
         source = record.get('source_device')
         record['source_device'] = _identity(source) if source is not None or imported else current()

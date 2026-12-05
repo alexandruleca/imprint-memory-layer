@@ -4,6 +4,7 @@ the projection of each Task's state."""
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 import time
@@ -149,6 +150,16 @@ def _writing(workspace: str | None):
 
 
 _AHEAD_MS = int(peer_clock.AHEAD * 1000)
+_HLC = re.compile(r'^(\d{13})\.(\d{4})$')
+
+
+def _latest_hlc(conn: sqlite3.Connection, query: str, params: tuple) -> tuple[int, int] | None:
+    """The first timestamp in the form peers read (13.4 digits) of ``query``'s rows."""
+    for row in conn.execute(query, params):
+        found = _HLC.match(str(row['hlc']))
+        if found:
+            return int(found.group(1)), int(found.group(2))
+    return None
 
 
 def _tick(conn: sqlite3.Connection) -> str:
@@ -160,14 +171,16 @@ def _tick(conn: sqlite3.Connection) -> str:
     wall, counter = (row['wall'], row['counter']) if row else (0, -1)
     if wall > now + _AHEAD_MS:
         # Past the latest time a peer may send (ADR 0375). A clock this device
-        # set back keeps its order; one an import moved past anything this
-        # device wrote, before imports were bounded, goes back to this
-        # device's own last timestamp, so peers take what it writes next.
+        # set back keeps its order: its own events reach that far. One an import
+        # moved there before imports were bounded goes back to the latest
+        # timestamp within the bound, so peers take what it writes next and it
+        # still sorts after every event held here within the bound.
         from .actors import _device
-        own = conn.execute('SELECT max(hlc) AS hlc FROM events WHERE device = ?', (_device(),)).fetchone()['hlc']
-        own_wall, own_counter = (int(own[:13]), int(own[14:])) if own else (0, -1)
-        if own_wall < wall:
-            wall, counter = own_wall, own_counter
+        own = _latest_hlc(conn, 'SELECT hlc FROM events WHERE device = ? ORDER BY hlc DESC LIMIT 50', (_device(),))
+        if own is None or own < (wall, counter):
+            bound = f'{now + _AHEAD_MS:013d}.9999'
+            within = _latest_hlc(conn, 'SELECT hlc FROM events WHERE hlc <= ? ORDER BY hlc DESC LIMIT 50', (bound,))
+            wall, counter = within or (0, -1)
     if now > wall:
         wall, counter = now, 0
     else:

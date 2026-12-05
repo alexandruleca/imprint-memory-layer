@@ -13,7 +13,7 @@ description: A device records the memories it deleted on purpose and, after pair
   - [ADR 0353](0353-a-deletion-also-covers-the-copy-it-deleted-by-its-origins-time.md) — a deletion also covers the copy it deleted, by the time its origin recorded it, so a device whose clock lags keeps its deletions
   - [ADR 0365](0365-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md) — on a one-way pairing the receiving device's deletions outlast the 180 days while the sender holds the memory, and the sender stops offering it
   - [ADR 0374](0374-imported-source-heads-respect-memory-deletions.md) — an imported source snapshot whose manifest names a deleted memory id is refused
-  - [ADR 0375](0375-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md) — the deletion and copy times kept from another device are held to a day past this device's clock
+  - [ADR 0375](0375-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md) — a deletion's time from another device is held to a day past this device's clock, and a copy counts as recorded at most a day after it was first stored here
 - Related: [ADR 0060](0060-redact-secrets-before-memories-are-stored.md) (no hash of a removed secret), [ADR 0015](0015-workspace-roots-and-source-purge.md) (purge), [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (logical IDs), [ADR 0134](0134-placement-rules-and-organize-proposals-sync.md) (moves), [sync](../sync.md)
 
 ## Context

@@ -36,8 +36,8 @@ def import_events(events: list[dict], workspace: str | None = None) -> int:
     """Keep every event not yet held, recompute the Tasks they touch, and
     move this store's clock past theirs. Returns how many were new. The
     clock never moves past the latest time a peer may send (ADR 0375): an
-    event stamped later is kept, but this device's next timestamps do not
-    follow it, and its ``recorded_at`` is held to that bound."""
+    event stamped later is kept as sent, but this device's next timestamps
+    do not follow it."""
     stored, touched = 0, set()
     latest = peer_clock.latest()
     with _writing(workspace) as conn:
@@ -53,7 +53,7 @@ def import_events(events: list[dict], workspace: str | None = None) -> int:
                 continue
             if not math.isfinite(recorded):
                 continue
-            event = {**event, 'data': _redacted_data(event['data']), 'recorded_at': min(recorded, latest)}
+            event = {**event, 'data': _redacted_data(event['data']), 'recorded_at': recorded}
             cursor = conn.execute(
                 'INSERT OR IGNORE INTO events (id, task, kind, data, hlc, device, actor, session, agent, client, recorded_at) '
                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -244,13 +244,10 @@ def sync_import(records: list[dict], workspace: str | None = None) -> dict[str, 
                     # Progress made after the renewal's own stamp is no progress (ADR 0375).
                     if active is not None:
                         active = min(active, stamped if stamped is not None else renewed) if math.isfinite(active) else None
-                    # The version is held to the latest time a peer may send (ADR 0375), so a
-                    # version from a clock far ahead cannot hold back the renewals after it;
-                    # one held from before that bound gives way to the next renewal.
-                    latest = peer_clock.latest()
-                    renewed = min(renewed, latest)
+                    # The version stays as sent, so both devices' manifests agree and it is
+                    # not sent again; a remote lease is live from when it arrived (ADR 0360).
                     held = conn.execute('SELECT renewed_at FROM leases WHERE claim = ?', (claim,)).fetchone()
-                    if held is not None and latest >= held['renewed_at'] >= renewed:
+                    if held is not None and held['renewed_at'] >= renewed:
                         stats['skipped'] += 1
                         continue
                     conn.execute(

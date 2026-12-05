@@ -3,12 +3,12 @@ be (ADR 0375).
 
 A paired device stamps what it sends with its own clock: when it deleted a
 memory, when it recorded one, when a Board event happened, when a claim was
-renewed. A clock a little ahead is normal. Every such time is held to at most
-``AHEAD`` past this device's clock when it arrives: a time used for
-comparison or as a version is lowered to that bound, and the Board's clock
-never moves past it. So a deletion still expires after its retention, a later
-deletion still reaches every copy, a claim's progress still ages, and the
-Board's clock keeps the digits its peers read.
+renewed. A clock a little ahead is normal. Where such a time meets this
+device's clock it counts as at most ``AHEAD`` ahead: a deletion's own time is
+lowered to that bound as it arrives, a copy counts as recorded at most that
+long after it was first stored here, and the Board's clock never moves past
+it. Times compared only with each other stay as sent, so the same copy or
+lease carries the same time on every device.
 """
 
 from __future__ import annotations

@@ -3,9 +3,10 @@ title: ADR 0360 — Remote claim leases are judged by when this device received 
 description: A claim lease written on another device is live here for tasks.lease_minutes after its latest renewal arrived, by this device's clock; the holder's progress is moved onto this clock by the gap between the renewal's own stamp and its arrival, and every renewal raises the lease's sync version, even on a clock set back.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) — its "Stalling and Stale": which clock measures a lease, and the progress, of a claim held on another device
+- Amended by: [ADR 0375](0375-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md) — a remote lease's progress is held to its renewal's own stamp
 - Related: [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (events keep the writer's `recorded_at`), [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) (claims across devices), [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) (a Stale takeover stops the previous Dispatched run)
 
 ## Context

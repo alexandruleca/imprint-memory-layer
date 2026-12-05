@@ -95,13 +95,12 @@ _bounded: set[str] = set()
 
 
 def _bound_kept(conn) -> None:
-    """Hold the times kept before ADR 0375 to the latest a peer may send, once
-    a process: a deletion kept from a time far ahead then expires as any other."""
+    """Hold the deletion times kept before ADR 0375 to the latest a peer may
+    send, once a process: a deletion kept from a time far ahead then expires
+    as any other. The copies' times stay as their origins recorded them."""
     latest = peer_clock.latest()
-    for table, columns in (('deletions', ('deleted_at',)), ('deleted_copies', ('deleted_at', 'recorded_at')),
-                           ('refusals', ('deleted_at', 'recorded_at'))):
-        for column in columns:
-            conn.execute(f'UPDATE {table} SET {column} = ? WHERE {column} > ?', (latest, latest))
+    for table in ('deletions', 'deleted_copies', 'refusals'):
+        conn.execute(f'UPDATE {table} SET deleted_at = ? WHERE deleted_at > ?', (latest, latest))
 
 
 def _workspace(workspace: str | None, dataset: str = 'memories') -> str:
@@ -115,24 +114,31 @@ def stamp(value) -> float | None:
     return None
 
 
-def copy_time(payload: dict, *, received: bool = False) -> float:
+def copy_time(payload: dict) -> float:
     """When a copy was recorded at its origin: its ``recorded_at``, else its
-    ``timestamp``, else 0, never later than a peer's time may be
-    (``peer_clock``, ADR 0375). A copy stored here is also held to that bound
-    past its ``timestamp``, when it was first stored here; a copy just
-    ``received`` carries the sender's ``timestamp``, so only now's bound holds."""
-    recorded, first = stamp(payload.get('recorded_at')), stamp(payload.get('timestamp'))
+    ``timestamp``, else 0."""
+    return stamp(payload.get('recorded_at')) or stamp(payload.get('timestamp')) or 0.0
+
+
+def copy_latest(payload: dict, *, received: bool = False) -> float:
+    """The latest a copy counts as recorded against a deletion's own time
+    (ADR 0375): a day past when it was first stored here (its ``timestamp``),
+    and never past the latest time a peer may send. A copy just ``received``
+    carries the sender's ``timestamp``, so only now's bound holds."""
     latest = peer_clock.latest()
+    first = stamp(payload.get('timestamp'))
     if first is not None and not received:
         latest = min(latest, first + peer_clock.AHEAD)
-    return min(recorded or first or 0.0, latest)
+    return latest
 
 
-def covers(deleted_at: float, deleted_copy: float | None, recorded: float) -> bool:
+def covers(deleted_at: float, deleted_copy: float | None, recorded: float, latest: float = math.inf) -> bool:
     """Whether a deletion covers a copy recorded at ``recorded`` by its
-    origin's clock: before the deletion's own time (ADR 0176), or at or
-    before the copy it deleted, when the deletion says which (ADR 0353)."""
-    return recorded < deleted_at or (deleted_copy is not None and recorded <= deleted_copy)
+    origin's clock: before the deletion's own time (ADR 0176), with the copy
+    counted at ``latest`` at the most (ADR 0375), or at or before the copy it
+    deleted, when the deletion says which (ADR 0353): both are its origin's
+    times, so that match holds whatever that clock said."""
+    return min(recorded, latest) < deleted_at or (deleted_copy is not None and recorded <= deleted_copy)
 
 
 def record(workspace: str | None, keys, dataset: str = 'memories', at: float | None = None,
@@ -202,7 +208,7 @@ def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None 
             conn.execute('DELETE FROM refusals WHERE workspace = ? AND dataset = ? AND pair = ?', (space, dataset, pair))
             kept = {key: _peer_time(when) for key, when in ((refused or {}).get(dataset) or {}).items()}
             conn.executemany('INSERT INTO refusals VALUES (?, ?, ?, ?, ?, ?)',
-                             [(space, dataset, pair, key, when, _peer_time(said.get(key)))
+                             [(space, dataset, pair, key, when, stamp(said.get(key)))
                               for key, when in kept.items() if when is not None])
 
 
@@ -246,12 +252,13 @@ def blocked(workspace: str, records: list[dict]) -> set[str]:
         return set()
     copies = deleted_copies(workspace, refusals=True)
     return {record['id'] for record in records if record.get('id') in deleted
-            and covers(deleted[record['id']], copies.get(record['id']), copy_time(record, received=True))}
+            and covers(deleted[record['id']], copies.get(record['id']), copy_time(record),
+                       copy_latest(record, received=True))}
 
 
 def _peer_time(value) -> float | None:
-    """A time another device sent, held to the latest a peer's time may be
-    (ADR 0375); None when it is no time."""
+    """A deletion's time another device sent, held to the latest a peer's
+    time may be (ADR 0375); None when it is no time."""
     when = stamp(value)
     return None if when is None else peer_clock.bounded(when)
 
@@ -259,12 +266,13 @@ def _peer_time(value) -> float | None:
 def _named(requested: dict, local: dict, copies: dict | None) -> tuple[dict, dict]:
     """Of the deletions another device named, by dataset, those of keys held
     here with a valid time; and the times it sent of the copies they deleted.
-    Every time is held to the latest a peer's time may be (ADR 0375)."""
+    A deletion's time is held to the latest a peer's time may be (ADR 0375);
+    a copy's time stays as its origin recorded it."""
     asked = {dataset: {key: when for key, value in (requested.get(dataset) or {}).items()
                        if key in local.get(dataset, {}) and (when := _peer_time(value)) is not None}
              for dataset in DATASETS}
-    said = {dataset: {key: when for key, value in ((copies or {}).get(dataset) or {}).items()
-                      if key in asked[dataset] and (when := _peer_time(value)) is not None} for dataset in DATASETS}
+    said = {dataset: {key: stamp(value) for key, value in ((copies or {}).get(dataset) or {}).items()
+                      if key in asked[dataset] and stamp(value) is not None} for dataset in DATASETS}
     return asked, said
 
 
@@ -278,7 +286,8 @@ def _covered(workspace: str, asked: dict, said: dict) -> dict[str, dict[str, flo
                                         with_vectors=False)
         for pl in payloads:
             mid = pl.get('_mid')
-            if mid in asked['memories'] and covers(asked['memories'][mid], said['memories'].get(mid), copy_time(pl)):
+            if mid in asked['memories'] and covers(asked['memories'][mid], said['memories'].get(mid), copy_time(pl),
+                                                   copy_latest(pl)):
                 found['memories'][mid] = copy_time(pl)
     if asked['recordings']:
         from . import recordings
