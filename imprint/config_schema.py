@@ -833,23 +833,59 @@ def _cast_config(val: Any, typ: Callable[[Any], Any]) -> Any:
     return typ(val)
 
 
+def _from_env(s: Setting, raw: str) -> tuple[Any, str | None]:
+    """The variable's value, or None and why it does not parse."""
+    try:
+        return _cast(raw, s.type), None
+    except (ValueError, TypeError) as e:
+        return None, f"ignoring {s.env}={display_value(s, raw)!r}: {e}"
+
+
+def _from_config(s: Setting, raw: Any) -> tuple[Any, str | None]:
+    """The config.json value, or None and why it does not parse."""
+    try:
+        return _cast_config(raw, s.type), None
+    except (ValueError, TypeError) as e:
+        return None, f"ignoring {s.key} = {display_value(s, raw)!r} in {_config_path()}: {e}"
+
+
 def _resolved(s: Setting, cfg: dict) -> tuple[Any, str]:
     """The value of its environment variable, else of config.json, else the
     default, with where it came from. A value that does not parse is
     reported, naming where it is, and skipped."""
     env_val = os.environ.get(s.env)
     if env_val is not None:
-        try:
-            return _cast(env_val, s.type), "env"
-        except (ValueError, TypeError) as e:
-            _report(f"ignoring {s.env}={display_value(s, env_val)!r}: {e}")
+        value, problem = _from_env(s, env_val)
+        if problem is None:
+            return value, "env"
+        _report(problem)
     cfg_val, found = _get_nested(cfg, s.key)
     if found:
-        try:
-            return _cast_config(cfg_val, s.type), "config"
-        except (ValueError, TypeError) as e:
-            _report(f"ignoring {s.key} = {display_value(s, cfg_val)!r} in {_config_path()}: {e}")
+        value, problem = _from_config(s, cfg_val)
+        if problem is None:
+            return value, "config"
+        _report(problem)
     return s.default, "default"
+
+
+def problems() -> list[str]:
+    """What lookups skip, in the words they report it with: config.json when
+    it cannot be read, and every environment variable or config.json value
+    that does not parse, even one a valid variable hides."""
+    found = []
+    try:
+        cfg = _load_config()
+    except ConfigFileError as e:
+        found.append(str(e))
+        cfg = {}
+    for s in SETTINGS:
+        env_val = os.environ.get(s.env)
+        if env_val is not None:
+            found.append(_from_env(s, env_val)[1])
+        cfg_val, present = _get_nested(cfg, s.key)
+        if present:
+            found.append(_from_config(s, cfg_val)[1])
+    return [problem for problem in found if problem]
 
 
 def resolve(key: str) -> tuple[Any, str]:

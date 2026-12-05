@@ -1,5 +1,6 @@
 import concurrent.futures
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -60,6 +61,27 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).iterdir()), [])
             spawn.assert_not_called()
             self.assertIn('not-running', [item['status'] for item in result['checks']])
+
+    def test_doctor_names_unusable_settings_and_low_free_space(self):
+        from imprint import doctor
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory}):
+            (Path(directory) / 'config.json').write_text('{"chunker": {"hard_max": 0}}')
+            name, ok, detail, action = doctor._config_check()
+            self.assertEqual(name, 'config')
+            self.assertFalse(ok)
+            self.assertIn('chunker.hard_max', detail)
+            self.assertIn('imprint config reset', action)
+            (Path(directory) / 'config.json').write_text('{}')
+            self.assertTrue(doctor._config_check()[1])
+            usage = shutil.disk_usage(directory)
+            with patch('shutil.disk_usage', return_value=usage._replace(free=doctor.LOW_FREE_BYTES - 1)):
+                name, ok, detail, _ = doctor._free_space_check()
+            self.assertEqual(name, 'disk')
+            self.assertFalse(ok)
+            self.assertIn(directory, detail)
+            with patch('shutil.disk_usage', return_value=usage._replace(free=doctor.LOW_FREE_BYTES)):
+                self.assertTrue(doctor._free_space_check()[1])
 
     def test_concurrent_qdrant_start_spawns_once(self):
         ready = threading.Event()

@@ -94,6 +94,17 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertEqual(config_schema.set_value("qdrant.port", "17333"), 17333)
         self.assertEqual(config_schema.read_config(), {"model": {"dim": 768}, "qdrant": {"port": 17333}})
 
+    def test_problems_lists_what_lookups_skip_without_reporting_it(self):
+        self.write(json.dumps({"chunker": {"hard_max": 0}, "model": {"dim": 768}}))
+        with patch.dict(os.environ, {"IMPRINT_QDRANT_PORT": "70000"}):
+            found = config_schema.problems()
+        self.assertEqual(len(found), 2, found)
+        self.assertIn(f"ignoring chunker.hard_max = 0 in {self.path}", found[1])
+        self.assertIn("ignoring IMPRINT_QDRANT_PORT='70000'", found[0])
+        self.assertEqual(config_schema._reported, set())
+        self.write("{")
+        self.assertIn("is not valid JSON", config_schema.problems()[0])
+
     def test_booleans_in_config_json_keep_their_accepted_spellings(self):
         self.write(json.dumps({"tagger": {"zero_shot": "off", "llm": 1}, "ui": {"tutorials": "no"}}))
         self.assertEqual(config_schema.resolve("tagger.zero_shot"), (False, "config"))

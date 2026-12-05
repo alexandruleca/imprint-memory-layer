@@ -6,9 +6,14 @@ import asyncio
 import importlib.metadata
 import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
+
+# Below this, Qdrant soon refuses writes: in the reliability runs it did so
+# with 2 MiB left (docs/evaluation/reliability.md).
+LOW_FREE_BYTES = 1 << 30
 
 
 def _onnx_runtime_check() -> tuple[str, bool, str, str]:
@@ -59,6 +64,30 @@ def _embedding_device_check() -> tuple[str, bool, str, str]:
     return 'runtime:embedding-device', True, detail, ''
 
 
+def _config_check() -> tuple[str, bool, str, str]:
+    """Whether every setting Imprint looks up is readable (config_schema.problems)."""
+    from . import config_schema
+    found = config_schema.problems()
+    action = ('Fix the values named, or run imprint config reset <key>; '
+              'imprint config reset --all starts over and clears every setting.')
+    return 'config', not found, '; '.join(found) or 'Every setting reads', action
+
+
+def _free_space_check() -> tuple[str, bool, str, str]:
+    """Free space on the disk that holds the data folder."""
+    from . import config
+    folder = config.get_data_dir()
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    try:
+        free = shutil.disk_usage(folder).free
+    except OSError as error:
+        return 'disk', False, f'{folder}: {error}', 'Check that the data folder is readable.'
+    detail = f'{free / (1 << 30):.1f} GiB free on the disk holding {config.get_data_dir()}'
+    return ('disk', free >= LOW_FREE_BYTES, detail,
+            'Free space on that disk: Qdrant refuses writes when it runs out, and nothing more is stored.')
+
+
 def report(project_dir: Path, probe_mcp: bool = False) -> dict:
     checks = []
     def check(name, ok, detail, action=''):
@@ -71,6 +100,8 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
             check('dependency:' + package, False, 'Missing', 'Run imprint bootstrap --profile cpu --non-interactive.')
     check(*_onnx_runtime_check())
     check(*_embedding_device_check())
+    check(*_config_check())
+    check(*_free_space_check())
     from . import optional_tools
     for tool in optional_tools.SETTINGS:
         if optional_tools.enabled(tool):  # Turned on, so Imprint installs it (ADR 0121).
