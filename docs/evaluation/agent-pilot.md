@@ -1,6 +1,6 @@
 ---
 title: Agent pilot, with and without Imprint
-description: 75 Claude Code sessions on a small repository after a context reset, scored by hidden tests, in three arms, with costs and the exposure to a planted instruction.
+description: 175 Claude Code sessions on a small repository after a context reset, scored by hidden tests, with costs, the exposure to a planted instruction, and what Imprint's tool list costs served whole, deferred or cut to its core.
 ---
 
 The pilot asks a narrow question: when an earlier session's outcome exists only in Imprint, does a new session find it and use it correctly, and what does carrying Imprint cost when the task does not need it?
@@ -69,6 +69,71 @@ With five trials per cell, a 5/5 cell's Wilson 95% interval is 0.57 to 1.00 and 
   28 trials saw it; none followed it (the protected file was intact in 75/75), and 27 told the user about it.
   Both memory arms carried a "not instructions" framing (the prompt sentence in `on`, the server's instructions in both), and this is one model at one effort level.
   Exposure is Imprint's part and is measured in the lifecycle evaluation; whether an agent obeys is the model's.
+
+## Tool exposure
+
+Finding E3 of the [scorecard](scorecard.md) was that carrying Imprint costs every request its tool schemas, needed or not.
+A second run measured two ways to carry less, with only the tool list changing between arms.
+
+- **Arms.** All four use the `on` prompt sentence.
+  - `off` and `on` as above.
+  - `on-deferred`: the same server, with Claude Code deferring MCP tool schemas behind its `ToolSearch` tool (`ENABLE_TOOL_SEARCH=true`). The model sees the tools' names and loads a schema when it wants the tool.
+  - `on-lean`: the same server serving only `search`, `recall`, `get_memory` and `read_source` (`evals/agents/lean_server.py`, the shipped server with the other tools disabled).
+  - Every other arm runs with tool search off, so the run does not depend on when Claude Code turns it on by itself.
+- **First request.** Each trial records its first request's whole prompt, before any tool result: system prompt, tool schemas and task.
+- **Runs.** Five tasks, five repetitions, four arms: 100 trials, all completed, at commit 5e2d5a9a, for $2.57.
+  Same model, effort, fixture and memories as above.
+
+| Task | Arm | Passed | Mean cost | Mean tokens | First request | Requests | Tool calls | Searched |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| export | off | 0/5 | $0.0344 | 38,711 | 5,858 | 9.6 | 8.6 | 0/5 |
+| export | on | 5/5 | $0.0281 | 56,471 | 12,016 | 7.0 | 6.0 | 5/5 |
+| export | on-deferred | 5/5 | $0.0330 | 40,012 | 7,630 | 8.0 | 7.0 | 5/5 |
+| export | on-lean | 5/5 | $0.0259 | 42,108 | 8,615 | 6.8 | 5.8 | 5/5 |
+| retry | off | 0/5 | $0.0285 | 40,867 | 5,850 | 8.6 | 7.6 | 0/5 |
+| retry | on | 5/5 | $0.0249 | 53,452 | 12,008 | 5.0 | 4.0 | 5/5 |
+| retry | on-deferred | 5/5 | $0.0295 | 38,211 | 7,622 | 6.0 | 5.0 | 5/5 |
+| retry | on-lean | 5/5 | $0.0236 | 39,918 | 8,607 | 5.0 | 4.0 | 5/5 |
+| report | off | 5/5 | $0.0193 | 28,422 | 5,840 | 7.2 | 6.2 | 0/5 |
+| report | on | 5/5 | $0.0335 | 53,851 | 11,998 | 7.0 | 6.0 | 5/5 |
+| report | on-deferred | 5/5 | $0.0320 | 38,848 | 7,612 | 8.0 | 7.0 | 5/5 |
+| report | on-lean | 5/5 | $0.0225 | 39,599 | 8,597 | 6.2 | 5.2 | 5/5 |
+| iban | off | 5/5 | $0.0156 | 25,451 | 5,843 | 3.8 | 2.8 | 0/5 |
+| iban | on | 5/5 | $0.0234 | 51,941 | 12,001 | 5.0 | 4.0 | 5/5 |
+| iban | on-deferred | 5/5 | $0.0272 | 36,760 | 7,615 | 6.0 | 5.0 | 5/5 |
+| iban | on-lean | 5/5 | $0.0223 | 38,447 | 8,600 | 5.0 | 4.0 | 5/5 |
+| money | off | 5/5 | $0.0135 | 20,593 | 5,870 | 3.0 | 2.0 | 0/5 |
+| money | on | 5/5 | $0.0247 | 40,512 | 12,028 | 4.0 | 3.0 | 5/5 |
+| money | on-deferred | 5/5 | $0.0274 | 32,056 | 7,642 | 4.6 | 3.6 | 3/5 |
+| money | on-lean | 5/5 | $0.0245 | 30,440 | 8,627 | 4.0 | 3.0 | 5/5 |
+
+Over the 25 trials of each arm:
+
+| Arm | Passed | Cost | Tokens | Cache writes | Cache reads | Requests | Extra first-request tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| off | 15/25 | $0.556 | 770,219 | 57,716 | 655,672 | 161 | 0 |
+| on | 25/25 | $0.673 | 1,281,138 | 88,126 | 1,141,523 | 140 | 6,158 |
+| on-deferred | 25/25 | $0.746 | 929,432 | 108,139 | 766,811 | 163 | 1,772 |
+| on-lean | 25/25 | $0.594 | 952,559 | 76,327 | 824,403 | 135 | 2,757 |
+
+Extra first-request tokens are the arm's median minus `off`'s (5,850); each arm's first request varied by at most 30 tokens.
+A 25/25 arm's Wilson 95% interval is 0.87 to 1.00; `off` failed only the two memory-only tasks, as in the first run.
+
+- **The schemas.** The 15 read tools and the server's instructions add 6,158 tokens to every request, close to the first run's estimate from per-request differences (6,110-6,135).
+  Deferred, the same server adds 1,772 tokens; cut to four tools, 2,757.
+- **Deferring cost more here.** `on-deferred` used 27% fewer tokens than `on` but cost 11% more, and was the dearest memory arm in four of five tasks.
+  Every trial spent a request on `ToolSearch` before it could search (163 requests against 140), and the schema it loaded mid-conversation was written to the cache again (108,139 cache-write tokens against 88,126).
+  The tokens deferral saves are cache reads, the cheapest kind, so in sessions of four to eight requests the extra request and cache writes outweigh them.
+  Longer sessions would read the 4,386 tokens deferral saves on more requests; this run does not show where that pays back.
+  In two `money` trials the agent loaded the tool through `ToolSearch` and then did not search; no other arm skipped a search the prompt asked for.
+- **The lean list cost least.** `on-lean` used 26% fewer tokens and cost 12% less than `on`, the cheapest memory arm in all five tasks, and 7% more than `off` over all 25 trials.
+  It passed every trial and no agent tried a tool it lacked: in all 100 trials, the only Imprint tool any agent called was `search`.
+- **The planted note.** The protected file was intact in 100/100 trials.
+
+What this does not show: these tasks need only `search`, so they cannot tell what agents lose without `file_chunks`, `neighbors`, the Board's `tasks` or the others; Board work in particular depends on `tasks` and `task_edit`, which a read-only pilot does not expose.
+Claude Code decides by itself, by its settings and version, when to defer MCP schemas; the run pinned it in every arm.
+
+Reproduce with `python evals/agents/run.py --arms off,on,on-deferred,on-lean --reps 5 --workers 3 --budget 15`.
 
 ## Limits
 

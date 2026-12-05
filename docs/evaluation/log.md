@@ -140,3 +140,9 @@ Results that are not yet reproduced or that came out inconclusive say so.
   - so no page holds two chunks of one source that overlap.
 
   E10 needs transcripts learned through `cli_conversations.index_transcript` (chunked, with overlap and spans) and questions about them, for example a subset of LongMemEval sessions written as client transcripts. On this machine's CPU, embedding a few hundred sessions takes hours.
+- **Tool exposure (E3).** The agent pilot gained two arms that change only the tool list: `on-deferred` (Claude Code's `ToolSearch` defers MCP schemas) and `on-lean` (the shipped server with all but `search`, `recall`, `get_memory` and `read_source` disabled).
+  A smoke trial of each confirmed the setup from its trace: the deferred agent called `ToolSearch` before its first search, and the lean init listed exactly four Imprint tools.
+  The first full run died while seeding: the smoke run's sandbox Qdrant outlived it and refused the wiped folder's new key, and the harness hid the error. Seeding now stops the sandbox daemon before wiping and reports a failed seed's stderr.
+  100 trials at 5e2d5a9a, all completed, $2.57: the 15 read tools add 6,158 tokens to every request, deferred 1,772, the four-tool list 2,757.
+  Deferring cost 11% more than full exposure (one more request per trial for `ToolSearch`, 23% more cache writes); the four-tool list cost 12% less and passed every trial; across all arms the only Imprint tool agents called was `search`.
+  Details: [agent pilot](agent-pilot.md#tool-exposure).
