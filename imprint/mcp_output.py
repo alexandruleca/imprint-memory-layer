@@ -4,6 +4,8 @@ import math
 import re
 from datetime import datetime, timezone
 
+from .retrieval import relevant
+
 # Path statuses whose original path helps no one here: another device's file
 # this device cannot map, or one outside the roots the session may read.
 # get_memory still shows the path.
@@ -140,15 +142,16 @@ def _also_cost(folded: list) -> int:
     return len(also_line(folded)) + 1 if folded else 0
 
 
-def compact_search(results, query, workspace, offset, limit, max_chars, threshold):
-    """Emit whole result blocks and a continuation that never skips hidden hits."""
+def compact_search(results, query, workspace, offset, limit, max_chars, threshold, lexical_min=0.0):
+    """Emit whole result blocks and a continuation that never skips hidden hits.
+    A result below ``threshold`` and ``lexical_min`` is skipped (retrieval.relevant)."""
     header = f'Workspace: {workspace}. Search evidence; verify live sources before edits.\n'
     blocks = []   # [block, the results folded into it]
     shown = Shown()
     used, advanced = len(header), 0
     more = len(results) >= limit
     for index, result in enumerate(results):
-        if result['similarity'] < threshold and not result.get('lexical_score', 0):
+        if not relevant(result, threshold, lexical_min):
             advanced = index + 1
             continue
         rid = result.get('id', '')

@@ -30,6 +30,7 @@ from pydantic import ConfigDict, ValidationError, create_model
 from . import server
 from .config_schema import resolve
 from .mcp_output import Shown, also_line, compact_search, excerpt, expand_hint, fact_line, memory_meta
+from .retrieval import relevant
 
 MAX_STEPS = 8
 MIN_WIDTH = 300       # every shown excerpt, as compact search gives each result after the first
@@ -135,7 +136,7 @@ class Item:
 def _items(tool: str, args: dict, rows, question: str) -> list[Item]:
     if tool == "search":
         return [Item(row["id"], "memory", row, args["query"]) for row in rows
-                if row["similarity"] >= server.RELEVANCE_THRESHOLD or row.get("lexical_score", 0)]
+                if relevant(row, server.RELEVANCE_THRESHOLD, server.RELEVANCE_LEXICAL_MIN)]
     if tool == "get_memory":
         return [] if "error" in rows else [Item(rows["id"], "memory", rows, question)]
     if tool in ("neighbors", "file_chunks"):
@@ -437,7 +438,7 @@ def _search(question: str, workspace: str, max_chars: int, notes: list[str]) -> 
     limit = ARGUMENTS["search"].model_fields["limit"].default
     rows = server.search_rows(question, workspace=workspace)
     return prefix + compact_search(rows, question, workspace, 0, limit, max_chars - len(prefix),
-                                   server.RELEVANCE_THRESHOLD)
+                                   server.RELEVANCE_THRESHOLD, server.RELEVANCE_LEXICAL_MIN)
 
 
 def _condensed(head: list[str], answer: str, answered: str, items: list[Item], cited: list[int],

@@ -99,6 +99,60 @@ class FoldedEvidenceTests(unittest.TestCase):
                 self.assertIn('also: [2] id:m1 source-1.py, [3] id:m2 source-2.py, [4] id:m3 source-3.py', text)
 
 
+class RelevanceGateTests(unittest.TestCase):
+    """Which ranked results reach the agent (ADR 0352)."""
+
+    rows = [{'id': 'similar', 'content': 'Retry the reconnect with backoff.', 'similarity': .62, 'lexical_score': 0},
+            {'id': 'weak', 'content': 'A note on the reconnect screen.', 'similarity': .45, 'lexical_score': 1.2},
+            {'id': 'exact', 'content': 'RECONNECT_MAX_TRIES is 5.', 'similarity': .31, 'lexical_score': 3.4}]
+
+    def test_a_result_passes_on_similarity_or_on_a_strong_lexical_match(self):
+        from imprint.retrieval import relevant
+        self.assertEqual([r['id'] for r in self.rows if relevant(r, .475, 2.0)], ['similar', 'exact'])
+        self.assertEqual([r['id'] for r in self.rows if relevant(r, .2, 0.0)], ['similar', 'weak', 'exact'])
+        self.assertFalse(relevant({'similarity': .1, 'lexical_score': 0}, .2, 0.0))  # 0 keeps overlap, not nothing
+
+    def test_compact_search_skips_what_the_rule_drops_and_pages_past_it(self):
+        text = compact_search(self.rows, 'reconnect', 'team', 0, 3, 4000, .475, 2.0)
+        self.assertIn('id:similar ', text)
+        self.assertIn('id:exact ', text)
+        self.assertNotIn('id:weak ', text)
+        self.assertIn('id:weak ', compact_search(self.rows, 'reconnect', 'team', 0, 3, 4000, .2))
+
+    def test_an_unrelated_memory_sharing_one_word_is_not_shown_as_evidence(self):
+        # Audit T-32wn6 (A2, T-k89kq): cosine 0 and only "release" in common with a
+        # nine-term question was printed as result [1].
+        from imprint import retrieval
+        query = 'how should cache invalidation work for the release notes endpoint'
+        unrelated = {'id': '0000000000000001', 'content': 'We deployed the release on Tuesday after lunch.',
+                     'similarity': 0.0, 'project': 'app', 'source': 'notes.md'}
+        rows = retrieval.fuse(query, [], [unrelated])
+        self.assertGreater(rows[0]['lexical_score'], 0)
+        text = compact_search(rows, query, 'team', 0, 5, 4000, server.RELEVANCE_THRESHOLD, server.RELEVANCE_LEXICAL_MIN)
+        self.assertNotIn('id:0000000000000001', text)
+        self.assertIn('No relevant matches', text)
+
+    def test_full_search_applies_the_same_rule(self):
+        with patch.object(server, '_validate_ws', return_value=('team', None)), \
+             patch.object(server, 'search_rows', return_value=[dict(r, project='app', source=f"{r['id']}.md", source_hash='')
+                                                               for r in self.rows]), \
+             patch.object(server, 'RELEVANCE_THRESHOLD', .475), patch.object(server, 'RELEVANCE_LEXICAL_MIN', 2.0), \
+             patch.object(server, 'wake_up', return_value=''), patch.object(server, '_woken_workspaces', {'team'}):
+            text = server.search('reconnect', detail='full')
+        self.assertIn('similar', text)
+        self.assertNotIn('id:weak', text)
+        self.assertNotIn('reconnect screen', text)
+
+    def test_only_the_shipped_embedding_gets_the_measured_cut_off(self):
+        from imprint import config
+        self.assertTrue(config.shipped_embedding())
+        self.assertEqual((server.RELEVANCE_THRESHOLD, server.RELEVANCE_LEXICAL_MIN), (.475, 2.0))
+        for key, value in [('MODEL_NAME', 'someone/other-embedding'), ('MODEL_FILE', 'other.gguf'), ('EMBEDDING_DIM', 512),
+                           ('POOLING', 'mean'), ('QUERY_INSTRUCTION', 'another task')]:
+            with patch.object(config, key, value):
+                self.assertFalse(config.shipped_embedding(), key)
+
+
 class CompactEvidenceTests(unittest.TestCase):
     def test_expansion_hint_names_the_actual_mcp_argument(self):
         self.assertIn('get_memory(memory_id="b93a69214464b791")',

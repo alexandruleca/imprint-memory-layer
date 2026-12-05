@@ -286,7 +286,7 @@ class LocalModelTests(RecallTestCase):
         self.assertTrue(text.startswith(note))
         self.assertEqual(text[len(note):], recall.compact_search(
             server.search_rows('reconnect retry', workspace='team'), 'reconnect retry', 'team', 0, 5,
-            4000 - len(note), server.RELEVANCE_THRESHOLD))
+            4000 - len(note), server.RELEVANCE_THRESHOLD, server.RELEVANCE_LEXICAL_MIN))
 
     def test_invalid_plans_fall_back_to_the_search(self):
         for reply in ('not json', '{"steps": [{"tool": "delete", "args": {"memory_id": "m1"}}]}',

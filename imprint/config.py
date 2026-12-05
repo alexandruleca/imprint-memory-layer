@@ -53,6 +53,14 @@ if QUERY_INSTRUCTION == "auto":
     QUERY_INSTRUCTION = _profiles.QUERY_INSTRUCTION if MODEL_FAMILY == "qwen3" else ""
 
 
+def shipped_embedding() -> bool:
+    """Whether search embeds with the shipped model as shipped: the vectors
+    Imprint's similarity cut-off was measured on (ADR 0352)."""
+    return (MODEL_NAME == _profiles.EMBEDDING_REPO and MODEL_FILE == _profiles.EMBEDDING_FILE
+            and EMBEDDING_DIM == _profiles.EMBEDDING_DIM and POOLING in ("auto", "last")
+            and QUERY_INSTRUCTION == _profiles.QUERY_INSTRUCTION)
+
+
 def embedding_identity() -> str:
     """Fingerprint vector semantics, including templates and truncation policy."""
     profile = {"encoder": 2, "repo": MODEL_NAME, "revision": MODEL_REVISION,

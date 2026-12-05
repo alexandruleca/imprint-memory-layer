@@ -89,7 +89,8 @@ def page(rows: list[dict], query: dict, name: str, workspace: str, tokens) -> di
     from imprint import server
     from imprint.mcp_output import compact_search
     limit, max_chars, _ = VIEWS[name]
-    text = compact_search(rows[:limit], query['text'], workspace, 0, limit, max_chars, server.RELEVANCE_THRESHOLD)
+    text = compact_search(rows[:limit], query['text'], workspace, 0, limit, max_chars, server.RELEVANCE_THRESHOLD,
+                          server.RELEVANCE_LEXICAL_MIN)
     source = {row['id']: row.get('source', '') for row in rows}
     blocks = [source.get(mid, '') for mid in VISIBLE_ID.findall(text)]
     folded = [source.get(mid, '') for mid in FOLDED_ID.findall(text)]
