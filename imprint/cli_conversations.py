@@ -224,7 +224,10 @@ def worktree_evidence(stores: list[tuple[str, str]]) -> dict[str, list[str | Non
                 transcript = str(path)
                 source = _unreadable_source(client, path)
                 try:
-                    source = _transcript_source(transcript)
+                    recorded_source = _transcript_source(transcript)
+                    if source != recorded_source == f"conversation/{path.stem[:8]}":
+                        targets[source].append("")  # Filename identity survives missing or truncated metadata.
+                    source = recorded_source
                     project = worktree_project(_recorded_cwd(transcript))
                 except (OSError, ValueError):
                     project = ""  # Keep a readable copy elsewhere from overriding an uncertain source.
