@@ -141,8 +141,9 @@ def _push(path: str, remote: str, commit: str, branch: str, *, replace_spent: bo
         if not replace_spent:
             raise git.GitError(f'{remote}/{branch} went another way than the reviewed {commit[:12]}')
         git.run(path, 'push', '--quiet', remote, '--delete', branch, timeout=git.NETWORK_TIMEOUT, network=True)
-    git.run(path, 'push', '--quiet', remote, f'{commit}:refs/heads/{branch}', timeout=git.NETWORK_TIMEOUT,
-            network=True)
+    code, out, err = git.push_ref(path, remote, commit, f'refs/heads/{branch}')
+    if code:
+        raise git.GitError(git.diagnostic(out, err, f'git push exited with {code}'))
 
 
 def _review(history: list[dict]) -> tuple[dict | None, dict | None]:

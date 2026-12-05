@@ -896,8 +896,7 @@ def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: s
         if not git.is_ancestor(path, target, pushed):
             raise git.GitError('the proposed update does not descend from the fetched base')
         ref = f'refs/heads/{base}'
-        code, _, err = git.result(path, 'push', '--quiet', f'--force-with-lease={ref}:{target}',
-                                  remote, f'{pushed}:{ref}', timeout=git.NETWORK_TIMEOUT, network=True)
+        code, _, err = git.push_ref(path, remote, pushed, ref, expected=target)
         if code:
             if any(word in err for word in _REJECTED):
                 return None

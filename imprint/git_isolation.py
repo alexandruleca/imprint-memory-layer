@@ -188,6 +188,12 @@ def favor(args) -> str | None:
     return None
 
 
+def lfs_upload_runs_program(key: str) -> bool:
+    """Whether an LFS setting can select executable code during upload."""
+    return bool(_LFS_PROGRAM.match(key) or re.search(r'lfs\.customtransfer\.[^.]+\.path', key)
+                or (key.startswith('lfs.') and key.endswith('.standalonetransferagent')))
+
+
 def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str]]:
     """The settings that replace every merge driver, filter and diff program
     the repository's own settings define, from ``DRIVERS_QUERY``'s output
