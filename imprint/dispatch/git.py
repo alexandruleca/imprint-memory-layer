@@ -98,6 +98,11 @@ def _linked_worktree(path: str, where: str, distro: str | None) -> tuple[str, st
     gitdir_file = _readable(admin, distro) / 'gitdir'
     # Linked worktrees keep a gitdir record; submodules and separate git dirs do not.
     if not gitdir_file.is_file():
+        # Agent worktrees must be linked worktrees; never fall through to git -C
+        # for a .git file that is not one (ADR 0371).
+        from .folders import _agent_worktree
+        if _agent_worktree(where):
+            raise GitError(f'the worktree link of {path} does not name this folder')
         return None
     try:
         recorded = gitdir_file.read_text(encoding='utf-8', errors='replace').strip()
