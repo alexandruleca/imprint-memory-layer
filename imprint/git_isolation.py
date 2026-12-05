@@ -151,7 +151,7 @@ _SAFE = frozenset({
 # cat-file asking only whether an object is there, its type or size.
 _PRESENCE = ('-e', '-t', '-s')
 # Programs whose effective choice comes from the person's global or system
-# settings, with Git's built-in fallback when the person sets none.
+# settings, with safe defaults when the person sets none.
 # Aliases share a slot.
 _PERSONS_OWN = (
     (re.compile(r'^gpg\.(openpgp\.)?program$'), 'gpg.openpgp.program', 'gpg'),

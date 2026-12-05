@@ -218,7 +218,8 @@ class ProgramTests(unittest.TestCase):
                    b'local\0remote.a.b.uploadpack\n./evil\0'
                    b'local\0core.sshcommand\nssh -i key\0')
         self.assertEqual(dict(git_isolation.drivers_off(listing)),
-                         {'gpg.program': '/mine', 'gpg.x509.program': 'gpgsm', 'gpg.ssh.defaultkeycommand': ''})
+                         {'gpg.program': '/mine', 'gpg.x509.program': 'gpgsm', 'gpg.ssh.defaultkeycommand': '',
+                          'core.sshcommand': 'ssh'})
         self.assertEqual(git_isolation.pack_programs(('push', '--quiet', 'origin', 'dev'), listing),
                          ('push', '--receive-pack=/srv/receive', '--quiet', 'origin', 'dev'))
         self.assertEqual(git_isolation.pack_programs(('-c', 'x=y', 'fetch', 'a.b'), listing),
