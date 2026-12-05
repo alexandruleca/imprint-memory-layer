@@ -429,6 +429,40 @@ class StorageTests(unittest.TestCase):
                 vs.replace_source(self.records(['new content']), 'project/app.py', 'project')
         self.assertEqual(self.contents(), ['old complete content'])
 
+    def test_concurrent_replacements_of_one_source_leave_one_complete_version(self):
+        # Two writers that both store before either prunes each deleted the
+        # other's chunks: the source ended empty or a writer failed on its
+        # own deleted points (docs/evaluation/reliability.md).
+        import threading
+        both_stored = threading.Barrier(2)
+        store = vs._store_redacted
+
+        def store_then_wait(*args, **kwargs):
+            stored = store(*args, **kwargs)
+            try:
+                both_stored.wait(timeout=1)
+            except threading.BrokenBarrierError:
+                pass
+            return stored
+
+        versions = {name: [f'{name} chunk {i}' for i in range(3)] for name in ('first', 'second')}
+        errors = []
+
+        def replace(name):
+            try:
+                vs.replace_source(self.records(versions[name]), 'project/app.py', 'project')
+            except Exception as error:
+                errors.append(error)
+
+        with patch.object(vs, '_store_redacted', side_effect=store_then_wait):
+            writers = [threading.Thread(target=replace, args=(name,)) for name in versions]
+            for writer in writers:
+                writer.start()
+            for writer in writers:
+                writer.join()
+        self.assertEqual(errors, [])
+        self.assertIn(self.contents(), [sorted(chunks) for chunks in versions.values()])
+
     def test_replacement_prunes_old_chunks_without_cross_project_deletion(self):
         vs.store_batch(self.records(['old chunk', 'removed chunk']))
         vs.store_batch(self.records(['other project content'], project='other'))

@@ -305,15 +305,15 @@ def creating_collections():
 
 
 @contextlib.contextmanager
-def _exclusive(name: str, purpose: str):
+def _exclusive(name: str, purpose: str, timeout: float = 180):
     """Hold an exclusive lock on data/<name>. Each holder opens its own
     descriptor, so the lock also excludes threads of one process."""
     from .queue_lock import _lock, _unlock
-    directory = config.get_data_dir()
-    directory.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(directory / name, os.O_RDWR | os.O_CREAT, 0o600)
+    path = config.get_data_dir() / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     acquired = False
-    deadline = time.monotonic() + 180
+    deadline = time.monotonic() + timeout
     try:
         while not acquired:
             acquired = _lock(descriptor, False)
