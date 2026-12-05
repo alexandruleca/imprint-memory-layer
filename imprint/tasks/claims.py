@@ -23,10 +23,12 @@ def _hash(token: str) -> str:
 
 def _lease(conn: sqlite3.Connection, claim: str, now: float, pid: int | None, device: str,
            active_at: float | None) -> None:
-    conn.execute('INSERT INTO leases (claim, renewed_at, active_at, pid, device) VALUES (?, ?, ?, ?, ?) '
+    conn.execute('INSERT INTO leases (claim, renewed_at, active_at, pid, device, received_at) '
+                 'VALUES (?, ?, ?, ?, ?, ?) '
                  'ON CONFLICT (claim) DO UPDATE SET renewed_at = MAX(renewed_at, excluded.renewed_at), '
                  'active_at = MAX(COALESCE(active_at, 0), COALESCE(excluded.active_at, 0)), '
-                 'pid = excluded.pid, device = excluded.device', (claim, now, active_at, pid, device))
+                 'pid = excluded.pid, device = excluded.device, '
+                 'received_at = excluded.received_at', (claim, now, active_at, pid, device, now))
 
 
 def claim(task: str, *, actor: dict, token: str | None = None, pid: int | None = None,

@@ -122,8 +122,7 @@ class _View:
                            _minutes('tasks.stale_minutes'))
         lease_limit, stalling_limit, stale_limit = self.limits
         lease = self.leases.get(holder['claim']) or {}
-        renewed = max(holder['since'], lease.get('renewed_at') or 0)
-        active = max(holder['progress_at'], lease.get('active_at') or 0)
+        renewed, active = self._freshness(holder, lease)
         if lease.get('device') == self.device and lease.get('pid'):
             from ..processes import is_alive
             if not is_alive(lease['pid']):
@@ -133,6 +132,21 @@ class _View:
         if self.now - active > stale_limit:
             return 'idle', False
         return None, self.now - active > stalling_limit
+
+    def _freshness(self, holder: dict, lease: dict) -> tuple[float, float]:
+        """When the claim was last known live here, and when it last made
+        progress: a remote lease by when this device received it (ADR 0350),
+        a local one by the holder's and lease's own clocks."""
+        received = float(lease.get('received_at') or 0)
+        remote = bool(lease.get('device')) and lease.get('device') != self.device
+        if remote and received > 0:
+            return received, received
+        if holder.get('device') != self.device and not lease:
+            # Claim event arrived without its lease yet: do not trust the
+            # remote recorded_at as a lease clock.
+            return self.now, self.now
+        return (max(holder['since'], lease.get('renewed_at') or 0),
+                max(holder['progress_at'], lease.get('active_at') or 0))
 
     def id(self, uid: str | None) -> str | None:
         state = self.by_uid.get(uid) if uid else None

@@ -141,6 +141,47 @@ class TasksSyncTests(unittest.TestCase):
                 conn.close()
                 self.assertTrue(all('private' not in data for (data,) in rows))
 
+    def test_a_peer_lease_is_judged_by_when_this_device_received_it(self):
+        """A peer whose clock is 20 minutes behind still looks live here when
+        its renewal just arrived; once no renewal arrives for the lease, it
+        turns Stale on this device's clock, and a peer clock ahead cannot
+        keep a dead claim fresh (ADR 0350)."""
+        t0 = 1_800_000_000.0
+        made = tasks.create('Clock skew', project='shop', acceptance=['Live'], status='ready',
+                            workspace='default')['id']
+        self.send('default', 'peer')
+        with patch.object(tasks.actors, '_device', return_value='device-b'), \
+                patch.object(time, 'time', return_value=t0):
+            tasks.claim(made, actor=QUILL, workspace='peer')
+        receive = t0 + 20 * 60
+        with patch.object(tasks.actors, '_device', return_value='device-a'), \
+                patch.object(time, 'time', return_value=receive):
+            self.send('peer', 'default')
+            state = tasks.get(made, workspace='default')
+            self.assertFalse(state['stale'])
+            self.assertIsNotNone(state['holder'])
+            self.assertEqual(
+                [t['id'] for t in tasks.takeable(projects={'shop'}, workspace='default', check_base=False)],
+                [])
+        with patch.object(tasks.actors, '_device', return_value='device-a'), \
+                patch.object(time, 'time', return_value=receive + 16 * 60):
+            self.assertTrue(tasks.get(made, workspace='default')['stale'])
+            self.assertEqual(
+                [t['id'] for t in tasks.takeable(projects={'shop'}, workspace='default', check_base=False)],
+                [made])
+        [claimed] = [e for e in tasks.history(made, workspace='default') if e['kind'] == 'claimed']
+        # A peer clock hours ahead must not keep the claim fresh past lease_minutes
+        # after this device received the renewal.
+        with patch.object(tasks.actors, '_device', return_value='device-a'), \
+                patch.object(time, 'time', return_value=receive + 1):
+            tasks.sync_import([{'type': 'lease', 'claim': claimed['id'], 'renewed_at': receive + 10 * 3600,
+                                'active_at': receive + 10 * 3600, 'device': 'device-b'}],
+                              workspace='default')
+            self.assertFalse(tasks.get(made, workspace='default')['stale'])
+        with patch.object(tasks.actors, '_device', return_value='device-a'), \
+                patch.object(time, 'time', return_value=receive + 1 + 16 * 60):
+            self.assertTrue(tasks.get(made, workspace='default')['stale'])
+
     def test_lease_renewals_the_autonomy_setting_and_the_users_read_marks_travel(self):
         made = tasks.create('Lease', project='shop', acceptance=['x'], status='ready', workspace='default')['id']
         tasks.claim(made, actor=QUILL, workspace='default')
