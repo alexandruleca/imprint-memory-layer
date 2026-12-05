@@ -516,8 +516,8 @@ SETTINGS: list[Setting] = [
     Setting("summarizer.min_messages",  "IMPRINT_SUMMARIZER_MIN_MSGS",      5,                  int,  "Skip sessions with fewer messages"),
     Setting("summarizer.max_input_tokens","IMPRINT_SUMMARIZER_MAX_IN",      5000,               int,  "Estimated transcript token budget before summarizing (local also checks actual context)"),
 
-    Setting("mcp.tools", "IMPRINT_MCP_TOOLS", "core", mcp_tool_profile,
-            "Coding-client MCP tool profile for new sessions",
+    Setting("mcp.tools", "IMPRINT_MCP_TOOLS", "full", mcp_tool_profile,
+            "MCP tool profile for new sessions: full (default) or core",
             choices=(Choice("core", "Core tools"), Choice("full", "Full tool list"))),
 
     # ── Recall (MCP tool: batched reads, optional local model) ─

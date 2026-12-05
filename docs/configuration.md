@@ -187,7 +187,7 @@ Every Imprint process reads the token when it downloads, so a token saved in the
 | `summarizer.min_messages` | `5` | Skip sessions with fewer messages |
 | `summarizer.max_input_tokens` | `5000` | Truncate transcript before summarizing |
 | **Coding-client MCP tools** | | |
-| `mcp.tools` | `core` | Core or full tool profile for a new MCP process. Env `IMPRINT_MCP_TOOLS`. Reconnect after changing it. [MCP tools](mcp.md) |
+| `mcp.tools` | `full` | Full or core tool profile for a new MCP process; `core` lists ten tools with shorter schemas. Env `IMPRINT_MCP_TOOLS`. Reconnect after changing it. [MCP tools](mcp.md) |
 | **Recall (MCP tool)** | | |
 | `recall.llm` | `false` | Let the local model plan recall reads and answer from the evidence |
 | `recall.llm_timeout_sec` | `30` | Seconds one recall waits for the local model (planning and answering together) |

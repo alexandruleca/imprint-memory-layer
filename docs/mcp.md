@@ -1,12 +1,11 @@
 ---
 title: MCP Tools & Automatic Updates
-description: The core and full MCP tool profiles Imprint exposes to coding agents — search, batched recall, graph navigation, source cleanup, inline content ingestion, per-project workspaces, the user's skills and personas, the Board of Tasks, and more.
+description: The full and core MCP tool profiles Imprint exposes to coding agents — search, batched recall, graph navigation, source cleanup, inline content ingestion, per-project workspaces, the user's skills and personas, the Board of Tasks, and more.
 ---
 ## MCP Tools
 
-New coding-client MCP sessions expose **ten core tools** by default. They are `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills` and `skill_edit`.
-Run `imprint config set mcp.tools full` on this device and reconnect the client to expose all 24 tools documented on this page. `IMPRINT_MCP_TOOLS=full` also selects the full profile for a new process. Dispatched sessions retain the full tools required by their prompts.
-The profile changes tool visibility. Each tool's existing checks still apply. [ADR 0391](adr/0391-coding-client-mcp-sessions-default-to-core-tools.md)
+MCP sessions expose all 24 tools documented on this page by default. Run `imprint config set mcp.tools core` on this device and reconnect the client to expose **ten core tools** with shorter schemas instead: `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills` and `skill_edit`. `IMPRINT_MCP_TOOLS=core` also selects the core profile for a new process. Dispatched sessions keep the full tools their prompts need.
+The profile changes tool visibility; each tool's existing checks still apply. Desktop apps start the same server, so a core profile reaches them too. [ADR 0391](adr/0391-coding-client-mcp-sessions-can-use-a-core-tool-profile.md)
 
 Compact search is the default: it returns focused evidence without automatically attaching broad session context. Request `detail="full"` to include workspace context on the first such search in a session.
 

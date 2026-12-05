@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -23,15 +25,17 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
             (cwd / '.imprint').mkdir(parents=True)
             (cwd / '.imprint' / 'workspace.json').write_text(json.dumps({'workspace': 'team'}))
             data = str(Path(data) / 'data')
-            for profile in ('core', 'full', 'dispatched'):
+            # The default is full (ADR 0391); core is the person's choice, and
+            # a Dispatched session stays full even when core is chosen.
+            for profile in ('default', 'core', 'dispatched'):
                 with self.subTest(profile=profile):
                     env = {'IMPRINT_DATA_DIR': data, 'IMPRINT_MCP_TOOLS': '', 'IMPRINT_WORKSPACE': '',
                            'IMPRINT_DISPATCH_RUN': 'test-run' if profile == 'dispatched' else ''}
                     with patch.dict('os.environ', env):
-                        if profile == 'full':
-                            config_schema.set_value('mcp.tools', 'full')
-                        elif profile == 'dispatched':
-                            with patch.dict('os.environ', {'IMPRINT_DISPATCH_RUN': ''}):
+                        with patch.dict('os.environ', {'IMPRINT_DISPATCH_RUN': ''}):
+                            if profile == 'default':
+                                config_schema.reset_value('mcp.tools')
+                            else:
                                 config_schema.set_value('mcp.tools', 'core')
                     transport = StdioTransport(sys.executable, ['-m', 'imprint'],
                                                env={**env, 'PYTHONPATH': str(Path(__file__).resolve().parents[1])},
@@ -50,7 +54,9 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
     def test_tool_profile_rejects_an_unknown_setting(self):
         from imprint import config_schema
 
-        with self.assertRaisesRegex(ValueError, 'core, full'):
+        with tempfile.TemporaryDirectory() as data, \
+                patch.dict(os.environ, {'IMPRINT_DATA_DIR': data, 'IMPRINT_DISPATCH_RUN': ''}), \
+                self.assertRaisesRegex(ValueError, 'core, full'):
             config_schema.set_value('mcp.tools', 'unknown')
 
 

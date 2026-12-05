@@ -367,6 +367,10 @@ HELP: dict[str, dict[str, str]] = {
         "example": "20000 with summarizer.provider \"openai\": to summarize whole long sessions with a large-context remote model.",
     },
     # ── Recall ───────────────────────────────────────────────────────────
+    "mcp.tools": {
+        "help": "Which tools a new MCP session of a coding client lists. \"full\" (the default) lists every Imprint tool. \"core\" lists ten: search, recall, get_memory, read_source, store, tasks, task_edit, device_context, skills and skill_edit, with shorter schemas, so every request carries fewer tokens; the other tools are refused there. Dispatched sessions always get the full list. Clients read it when they connect, so reconnect after changing it.",
+        "example": "core: when your agents mostly search and store and you want each request to carry fewer tool schema tokens.",
+    },
     "recall.llm": {
         "help": "Lets the recall tool, which agents use to gather several memory lookups in one call, ask a model on this computer to plan extra lookups and write a short answer with numbered citations. It only works when tagger.llm_provider is \"local\", or ollama/vllm at a localhost address, and never uses a remote provider, so questions and evidence stay on the machine. Recall does not download the model; if it is missing, slow or fails, recall returns the plain results with a note. Off by default.",
         "example": "true: when the tagger already runs a local model and you want recall to return cited answers, not only raw results.",
