@@ -1,11 +1,11 @@
 ---
-title: ADR 0373 — Imprint's git runs no hook or fsmonitor program a repository's settings name
+title: ADR 0379 — Imprint's git runs no hook or fsmonitor program a repository's settings name
 description: Imprint's own git commands run with hooks and the fsmonitor off, so a hooks path or fsmonitor program inside a checkout runs nothing in Deploy's or the worktrees' merges; a push runs the hooks in the repository's own git folder, where Git LFS installs its pre-push hook.
 ---
 
 - Status: Accepted
 - Date: 2026-12-05
-- Related: [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) (the git folder outside Codex's sandbox), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Imprint pushes Task branches), [ADR 0372](0372-imprints-git-reads-each-commits-parents-from-the-commit-itself.md) (history as the remote has it)
+- Related: [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) (the git folder outside Codex's sandbox), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Imprint pushes Task branches), [ADR 0378](0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md) (history as the remote has it)
 
 ## Context
 

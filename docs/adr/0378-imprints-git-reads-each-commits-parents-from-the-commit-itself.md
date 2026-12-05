@@ -1,5 +1,5 @@
 ---
-title: ADR 0372 — Imprint's git reads each commit's parents from the commit itself
+title: ADR 0378 — Imprint's git reads each commit's parents from the commit itself
 description: Every git command of the Dispatcher, Deploy and Land reads no grafts file and no commit-graph file, as it reads no replace refs, so the ancestry Deploy checks before its lease's push is the one the remote has; Dispatched sessions read no grafts file either, and a grafts file a run leaves is named to the person.
 ---
 
@@ -8,7 +8,7 @@ description: Every git command of the Dispatcher, Deploy and Land reads no graft
 - Amends:
   - [ADR 0349](0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md) — grafts and commit-graph files join replace refs among what Imprint's git ignores
   - [ADR 0348](0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md) — the repository's grafts file is recorded and compared with its refs
-- Related: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy), [ADR 0373](0373-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md) (hooks), [ADR 0374](0374-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md) (a failed fetch)
+- Related: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy), [ADR 0379](0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md) (hooks), [ADR 0380](0380-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md) (a failed fetch)
 
 ## Context
 

@@ -6,7 +6,7 @@ description: Imprint records the repository's branches, tags, replace refs and m
 - Status: Amended
 - Date: 2026-12-05
 - Amended by:
-  - [ADR 0372](0372-imprints-git-reads-each-commits-parents-from-the-commit-itself.md) — the grafts file is recorded and compared
+  - [ADR 0378](0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md) — the grafts file is recorded and compared
 - Related: [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (clients' sandboxes), [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (worktrees, never push or merge), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy), [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md) (Cursor CLI's sandbox), [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) (Codex and the git folder), [ADR 0349](0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md) (replace refs)
 
 ## Context
