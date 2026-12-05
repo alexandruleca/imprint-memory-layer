@@ -11,6 +11,7 @@ from mcp.types import TextContent
 
 from . import config
 from . import imprint_graph as kg
+from . import retrieval
 from . import vectorstore as vs
 from .embeddings import ModelNotDownloaded
 from .mcp_output import fact_line, missing_label, missing_note, recorded_date
@@ -380,8 +381,12 @@ class _StaleNotice(Middleware):
 
 mcp.add_middleware(_StaleNotice())
 
-# Similarity threshold (0-1 scale, higher = better). Below this = noise.
-RELEVANCE_THRESHOLD = 0.2
+# A ranked result reaches the agent when its similarity is at least
+# RELEVANCE_THRESHOLD or its lexical score at least RELEVANCE_LEXICAL_MIN
+# (ADR 0364). Measured on the shipped embedding model: another model's
+# similarities lie on another scale, so it keeps the earlier rule, 0.2 or any
+# lexical overlap.
+RELEVANCE_THRESHOLD, RELEVANCE_LEXICAL_MIN = (0.475, 2.0) if config.shipped_embedding() else (0.2, 0.0)
 
 # Token budget splits (~1100 tokens total)
 L1_MAX_ENTRIES = 15
@@ -745,7 +750,8 @@ def search(
 
     if detail == 'compact':
         from .mcp_output import compact_search
-        return compact_search(results, query, ws, offset, limit, max_chars, RELEVANCE_THRESHOLD, notes=notes)
+        return compact_search(results, query, ws, offset, limit, max_chars, RELEVANCE_THRESHOLD,
+                              RELEVANCE_LEXICAL_MIN, notes=notes)
 
     # ── Auto-wake: prepend session context on first search call ──
     # It takes at most half of the budget, so the results always have room.
@@ -764,7 +770,7 @@ def search(
         return prefix + "No results. Try reading the relevant files directly."
 
     # Filter by similarity threshold
-    relevant = [r for r in results if r["similarity"] >= RELEVANCE_THRESHOLD or r.get("lexical_score", 0) > 0]
+    relevant = [r for r in results if retrieval.relevant(r, RELEVANCE_THRESHOLD, RELEVANCE_LEXICAL_MIN)]
     if not relevant:
         return prefix + "No relevant matches found. Try reading the relevant files directly."
 

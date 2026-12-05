@@ -63,7 +63,8 @@ class FullModePagesTests(unittest.TestCase):
         self.assertNotIn('offset=', self.page([self.row(1), self.row(2)]))
 
     def test_an_exact_term_hit_is_not_shown_with_a_zero_similarity(self):
-        text = self.page([self.row(1, similarity=0.0, match_type='lexical', lexical_score=.8)])
+        # A lexical-only hit scores above retrieval.LEXICAL_RANK_MIN, which the relevance gate keeps.
+        text = self.page([self.row(1, similarity=0.0, match_type='lexical', lexical_score=3.2)])
         self.assertIn('exact-term match', text)
         self.assertNotIn('semantic similarity: 0.000', text)
 
