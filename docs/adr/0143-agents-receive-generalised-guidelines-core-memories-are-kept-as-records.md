@@ -6,7 +6,9 @@ description: Specific core memories are recorded without approval and never sent
 - Status: Amended
 - Date: 2026-11-06
 - Amends: [ADR 0129](0129-core-memories-are-user-approved-and-start-every-session.md) — sessions receive guidelines, not every approved core memory; agents' and Organize's statements are recorded without approval; the budget is 3,000 estimated tokens instead of 2,000 characters
-- Amended by: [ADR 0144](0144-newer-core-memories-that-contradict-older-ones-wait-for-the-user.md) — groups and rewrites are also checked for contradictions the user settles, statements reach the model oldest first, and a pass makes up to 160 model calls
+- Amended by:
+  - [ADR 0144](0144-newer-core-memories-that-contradict-older-ones-wait-for-the-user.md) — groups and rewrites are also checked for contradictions the user settles, statements reach the model oldest first, and a pass makes up to 160 model calls
+  - [ADR 0381](0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md) — a received version keeps the tier this device holds, and a received guideline is active only with its approval stamp
 - Related: [ADR 0099](0099-sources-can-belong-to-several-projects.md), [ADR 0130](0130-reorganization-is-proposed-by-a-background-job-and-reviewed.md), [ADR 0132](0132-organize-runs-in-the-idle-slot-after-background-tagging.md), [ADR 0136](0136-review-pages-use-paged-tabs-and-decisions-reopen.md), [ADR 0138](0138-memories-that-wait-for-llm-tagging-travel-to-a-paired-device-that-tags.md), [dashboard](../dashboard.md), [sync](../sync.md)
 
 ## Context

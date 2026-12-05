@@ -178,6 +178,7 @@ Statements about you, in two layers ([ADR 0129](adr/0129-core-memories-are-user-
 **Guidelines** generalise them: Organize drafts them from groups of alike records and you approve them, or you write one.
 Every agent session receives the active guidelines, through the MCP server's handshake instructions, the dashboard's chat and Echo.
 Both layers sync to paired devices.
+A guideline that arrives active without your approval stamp waits under **Proposed** instead ([ADR 0381](adr/0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md)).
 
 - The strip under the title shows how many of a session's 3,000 estimated tokens the guidelines for every project take, and says when some no longer fit.
   Records never count.
