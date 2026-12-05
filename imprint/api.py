@@ -2480,9 +2480,9 @@ async def api_desktop_learn_scan(request: Request):
 async def api_sync_approve(request: Request):
     """Resolve a pending sync decision.
 
-    Serving: an ``approval_required`` event on ``/api/sync/serve`` (an
-    unknown device passed the key exchange) takes ``accept`` (one-time),
-    ``trust`` (accept + remember the fingerprint) or ``reject``. Joining: a
+    Serving: an ``approval_required`` event on ``/api/sync/serve`` (a
+    device that is not paired passed the key exchange) takes ``accept`` or
+    ``reject``; ``trust`` from earlier dashboards accepts too. Joining: a
     ``confirm_push`` event on ``/api/sync/receive`` takes ``accept`` (send
     this workspace to the named device) or ``reject`` (skip the push).
     """
@@ -2491,9 +2491,10 @@ async def api_sync_approve(request: Request):
     decision = (body.get("decision") or "").lower()
     if not session_id:
         return JSONResponse({"error": "session_id required"}, status_code=400)
+    # "trust", from dashboards of earlier releases, accepts this session only (ADR 0366).
     if decision not in ("accept", "trust", "reject"):
         return JSONResponse(
-            {"error": "decision must be 'accept', 'trust', or 'reject'"},
+            {"error": "decision must be 'accept' or 'reject'"},
             status_code=400,
         )
 

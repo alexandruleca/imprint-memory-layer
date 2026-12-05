@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from qdrant_client import QdrantClient, models
@@ -136,6 +137,126 @@ class ClockSkewTests(unittest.TestCase):
         # And kept no longer than the deletion.
         self.on('a', sync_deletions.record, 'w', {'old': 100.0}, copies={'old': 90.0})
         self.assertNotIn('old', self.on('a', sync_deletions.deleted_copies, 'w'))
+
+
+class OneWayTests(unittest.TestCase):
+    """ADR 0365: a device that receives from another and never sends to it
+    keeps refusing what it deleted while that device holds it, and that
+    device stops offering it without deleting its own copy."""
+
+    M = 'm' * 32
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        patcher = patch.object(config, 'get_data_dir', return_value=Path(directory.name))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.now = time.time()
+        self.old = [{'id': self.M, 'recorded_at': self.now - 3600}]
+
+    def later(self, days):
+        return patch.object(sync_deletions, 'time', SimpleNamespace(time=lambda: self.now + days * 86400))
+
+    def refused_from(self, pair, remote, workspace='w'):
+        """What this device refuses of the manifest of ``pair``'s device, kept as a sync keeps it."""
+        named = sync_deletions.doomed(workspace, {'memories': {}}, {'memories': remote}, refusals=True)
+        copies = sync_deletions.copies_of(workspace, named, refusals=True)
+        sync_deletions.refuse(workspace, pair, named, copies)
+        return named['memories'], copies.get('memories', {})
+
+    def test_a_refused_deletion_outlasts_its_retention_while_the_sender_holds_the_memory(self):
+        sync_deletions.record('w', [self.M], at=self.now, copies={self.M: self.now - 3600})
+        self.assertEqual(self.refused_from('b', {self.M: 0.0}), ({self.M: self.now}, {self.M: self.now - 3600}))
+        with self.later(181):
+            sync_deletions.record('w', ['other'])  # which drops expired deletions
+            self.assertEqual(sync_deletions.blocked('w', self.old), {self.M})
+            # Named to the sender again at the next sync, with the copy it deleted.
+            self.assertEqual(self.refused_from('b', {self.M: 0.0}), ({self.M: self.now}, {self.M: self.now - 3600}))
+            # A copy stored again later at its origin is welcome.
+            self.assertEqual(sync_deletions.blocked('w', [{'id': self.M, 'recorded_at': self.now + 60}]), set())
+            self.assertEqual(sync_deletions.blocked('v', self.old), set())  # another workspace
+            # Once the sender no longer holds it, nothing keeps it.
+            self.assertEqual(self.refused_from('b', {}), ({}, {}))
+            self.assertEqual(sync_deletions.blocked('w', self.old), set())
+
+    def test_a_kept_refusal_is_never_asked_of_another_device_as_a_deletion(self):
+        # A device that applied it would record it already expired, keep
+        # nothing and take the memory back from another sender (T-094b2 review).
+        sync_deletions.record('w', [self.M], at=self.now, copies={self.M: self.now - 3600})
+        self.refused_from('b', {self.M: 0.0})
+        theirs = {'memories': {self.M: 0.0}}
+        self.assertEqual(sync_deletions.doomed('w', {}, theirs)['memories'], {self.M: self.now})  # within 180 days
+        with self.later(181):
+            self.assertEqual(sync_deletions.doomed('w', {}, theirs)['memories'], {})
+            self.assertEqual(sync_deletions.copies_of('w', {'memories': {self.M: self.now}}), {'memories': {}})
+            self.assertEqual(sync_deletions.held('w'), {})
+            # Still refused here, and named as refused.
+            self.assertEqual(sync_deletions.blocked('w', self.old), {self.M})
+            self.assertEqual(sync_deletions.doomed('w', {}, theirs, refusals=True)['memories'], {self.M: self.now})
+
+    def test_removing_a_pairing_drops_what_was_kept_for_it(self):
+        rid = 'r' * 32
+        sync_deletions.record('w', [self.M], at=self.now)
+        sync_deletions.record(None, [rid], dataset='recordings', at=self.now)
+        named = sync_deletions.doomed('w', {}, {'memories': {self.M: 0.0}, 'recordings': {rid: 1.0}}, refusals=True)
+        for pair in ('b', 'c', 'd'):
+            sync_deletions.refuse('w', pair, named)
+        sync_deletions.forget_pairs(['b', 'c'])
+        with self.later(181):
+            self.assertEqual(sync_deletions.held('w', refusals=True), {self.M: self.now})
+            sync_deletions.forget_pairs(['d'])
+            self.assertEqual(sync_deletions.held('w', refusals=True), {})
+            self.assertEqual(sync_deletions.held(None, 'recordings', refusals=True), {})
+            self.assertEqual(sync_deletions.blocked('w', self.old), set())
+        sync_deletions.forget_pairs([])
+
+    def test_each_pairing_keeps_what_its_device_still_holds(self):
+        sync_deletions.record('w', [self.M], at=self.now)
+        self.refused_from('b', {self.M: 0.0})
+        self.refused_from('c', {self.M: 0.0})
+        with self.later(181):
+            self.refused_from('b', {})
+            self.assertEqual(sync_deletions.blocked('w', self.old), {self.M})
+            self.refused_from('c', {})
+            self.assertEqual(sync_deletions.blocked('w', self.old), set())
+
+    def test_a_deletion_no_sender_still_offers_expires_as_before(self):
+        sync_deletions.record('w', [self.M], at=self.now)
+        self.refused_from('b', {'other': 0.0})
+        with self.later(181):
+            self.assertEqual(sync_deletions.blocked('w', self.old), set())
+
+    def test_refused_recordings_are_kept_for_every_workspace(self):
+        rid = 'r' * 32
+        sync_deletions.record(None, [rid], dataset='recordings', at=self.now, copies={rid: self.now - 60})
+        named = sync_deletions.doomed('w', {}, {'recordings': {rid: 1.0, rid + '#audio': 9.0}}, refusals=True)
+        self.assertEqual(named['recordings'], {rid: self.now})
+        sync_deletions.refuse('w', 'b-w', named, sync_deletions.copies_of('w', named, refusals=True))
+        # The same device paired in another workspace, both ways: nothing kept there.
+        sync_deletions.refuse('v', 'b-v', {})
+        with self.later(181):
+            self.assertEqual(sync_deletions.held(None, 'recordings', refusals=True), {rid: self.now})
+            self.assertEqual(sync_deletions.deleted_copies('v', 'recordings', refusals=True), {rid: self.now - 60})
+            self.assertEqual(sync_deletions.held(None, 'recordings'), {})
+
+    def test_the_sender_withholds_only_the_copies_a_refusal_covers_and_deletes_nothing(self):
+        from imprint import recordings
+        old, newer, rid = 'o' * 32, 'n' * 32, 'r' * 32
+        refused = {'memories': {old: self.now, newer: self.now, 'unknown': self.now}, 'recordings': {rid: self.now}}
+        local = {'memories': {old: 0.0, newer: 0.0}, 'recordings': {rid: 1.0}}
+        copies = {'memories': {old: self.now - 30, newer: 'soon'}}
+        payloads = [{'_mid': old, 'recorded_at': self.now - 30}, {'_mid': newer, 'recorded_at': self.now + 30}]
+        with patch.object(vs, 'retrieve_payloads', return_value=payloads), \
+                patch.object(vs, 'delete_memories') as delete, \
+                patch.object(recordings, 'get', return_value={'started_at': self.now - 10}):
+            self.assertEqual(sync_deletions.withheld('w', refused, local, copies),
+                             {'memories': {old}, 'recordings': {rid}})
+            # The copy recorded after the deletion is offered.
+            self.assertEqual(sync_deletions.withheld('w', {'memories': {newer: self.now}}, local, {}), {})
+        delete.assert_not_called()
+        self.assertEqual(sync_deletions.held('w'), {})
+        self.assertEqual(sync_deletions.held(None, 'recordings'), {})
 
 
 class StoreCase(unittest.TestCase):

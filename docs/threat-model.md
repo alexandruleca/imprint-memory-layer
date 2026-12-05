@@ -50,7 +50,7 @@ A memory never gives an agent permission to do anything.
 - **Sync uses established cryptography only.**
   SPAKE2 turns the share code's PIN into a key, HKDF-SHA256 derives a key per direction, and AES-256-GCM seals every frame ([sync](sync.md#end-to-end-encryption)).
   The relay sees sizes and timing, never content.
-  The serving device approves each new device.
+  The serving device approves every one-time session, whatever device it names; paired devices sync without asking ([ADR 0366](adr/0366-every-one-time-sync-waits-for-the-serving-sides-approval.md)).
 - **Redaction runs on every write** and before every model call, and a write fails rather than store less redaction ([ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md)).
 
 ## What storage, sync and the Board guarantee
@@ -66,6 +66,7 @@ A memory never gives an agent permission to do anything.
 - Tags and classifications follow the most recent retag.
 - Knowledge graph facts keep the latest end, and an open copy cannot reopen an ended fact ([ADR 0350](adr/0350-fact-ends-sync-between-capable-peers.md)).
 - Deletions win over older copies and are kept for 180 days ([ADR 0176](adr/0176-deletions-reach-paired-devices-that-hold-the-memory.md)).
+  A device that only receives keeps them for as long as the sending device holds the memory and the pairing lasts, and the sender stops sending it ([ADR 0365](adr/0365-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md)).
 - Board events merge by union, while leases and settings take the newest ([ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md)).
 - Skills take the newest change and keep the replaced one in history.
 - Where a rule says *newest*, it compares the devices' clocks.

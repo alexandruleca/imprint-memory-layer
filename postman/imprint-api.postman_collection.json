@@ -588,7 +588,7 @@
           }
         },
         {
-          "name": "Approve sync session (provider-side [y/n/t])",
+          "name": "Approve sync session (provider-side [y/n])",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -601,7 +601,7 @@
               "host": ["{{base_url}}"],
               "path": ["api", "sync", "approve"]
             },
-            "description": "Resolve a pending provider-side approval after /api/sync/serve emits `approval_required`. `decision` must be one of `accept` (one-time), `trust` (accept + persist fingerprint), or `reject`. 404 if no approval is pending (already decided, cancelled, or auto-accepted because the peer fingerprint is already trusted)."
+            "description": "Resolve a pending provider-side approval after /api/sync/serve emits `approval_required`. `decision` must be `accept` (this session) or `reject`; `trust`, sent by earlier dashboards, accepts this session too. 404 if no approval is pending (already decided or cancelled)."
           }
         },
         {

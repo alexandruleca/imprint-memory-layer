@@ -37,7 +37,6 @@ import secrets
 import socket
 import tempfile
 import threading
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import AsyncGenerator, Callable
@@ -289,7 +288,9 @@ def _session_id() -> str:
 # ── Trusted-device registry ───────────────────────────────────────
 
 def load_trusted_devices() -> dict[str, dict]:
-    """Read ``data/trusted_devices.json``.
+    """Read ``data/trusted_devices.json``, the fingerprints earlier releases
+    accepted one-shot syncs from without asking. Nothing accepts a sync by it
+    any more (ADR 0366); removing a pairing still drops its device from it.
 
     Format (kept from the Go CLI that first wrote it): JSON array of objects
     with ``Fingerprint`` / ``Hostname`` / ``Added`` (unix seconds). Returned
@@ -311,32 +312,12 @@ def load_trusted_devices() -> dict[str, dict]:
     return out
 
 
-def save_trusted_device(hello: dict) -> bool:
-    """Append or refresh a device in the trust list. Returns False when the
-    device has no fingerprint to remember."""
-    fp = hello.get("fingerprint")
-    if not fp:
-        return False
-    data_dir = config.get_data_dir()
-    data_dir.mkdir(parents=True, exist_ok=True)
-    existing = load_trusted_devices()
-    existing[fp] = {
-        "Fingerprint": fp,
-        "Hostname": hello.get("hostname", ""),
-        "Added": int(time.time()),
-    }
-    (data_dir / "trusted_devices.json").write_text(
-        json.dumps(list(existing.values()), indent=2)
-    )
-    return True
-
-
 def submit_approval(session_id: str, decision: str) -> bool:
     """Resolve a pending approval. Returns True if a future was waiting.
 
-    ``decision`` is one of ``"accept"`` (one-time), ``"trust"`` (accept +
-    persist fingerprint), or ``"reject"``. Unknown values are coerced to
-    ``"reject"`` on the receiving end.
+    ``decision`` is ``"accept"`` (this session) or ``"reject"``; ``"trust"``,
+    from earlier releases, accepts this session too. Unknown values are
+    coerced to ``"reject"`` on the receiving end.
     """
     fut = _approvals.get(session_id)
     if fut is None or fut.done():
@@ -1087,11 +1068,10 @@ async def serve_session(
                     return
                 pairing.update(exchange)
 
-            # Fingerprint trust check. Auto-accept previously-trusted devices.
-            fp = peer_info["fingerprint"]
-            trusted = load_trusted_devices()
-
-            if pairing or fp in trusted:
+            # A pairing was approved when it was made (ADR 0020). A one-shot
+            # session is always the person's decision: a device's fingerprint
+            # names it but proves nothing (ADR 0366).
+            if pairing:
                 yield {"type": "auto_accepted", **peer_info}
             else:
                 # Ask the front-end (TTY via CLI, UI via /api/sync/approve)
@@ -1104,16 +1084,11 @@ async def serve_session(
                 except asyncio.CancelledError:
                     await channel.send({"status": 408, "body": "cancelled"})
                     raise
+                # "trust", which earlier dashboards and CLIs send, accepts this session only.
                 if decision not in ("accept", "trust"):
                     await channel.send({"status": 403, "body": "rejected by provider"})
                     yield {"type": "error", "message": "Rejected by provider"}
                     return
-                if decision == "trust":
-                    try:
-                        if save_trusted_device(peer_info):
-                            yield {"type": "trusted", **peer_info}
-                    except Exception as exc:
-                        yield {"type": "warning", "message": f"Could not persist trust: {exc}"}
 
             # A paired sync that sends only differences ends when it is
             # reconciled; the other device leaving earlier is a failure.
@@ -1171,7 +1146,8 @@ async def serve_session(
                                                             provider_sends=pull, consumer_sends=push,
                                                             cancel=cancel, result=result,
                                                             storing=pairing.get("_storing", False),
-                                                            extras=pairing.get("_extras", frozenset())):
+                                                            extras=pairing.get("_extras", frozenset()),
+                                                            pair=pairing["id"]):
                         yield event
                     unfinished = False
                     board_delivered = pull and 'tasks' in pairing.get('_extras', ())
@@ -1377,7 +1353,8 @@ async def receive_session(
                                                         provider_sends=plan.pull, consumer_sends=plan.push,
                                                         cancel=cancel, result=result,
                                                         storing=pairing.get("_storing", False),
-                                                        extras=pairing.get("_extras", frozenset())):
+                                                        extras=pairing.get("_extras", frozenset()),
+                                                        pair=pairing["id"]):
                     yield event
                 board_delivered = plan.push and 'tasks' in pairing.get('_extras', ())
                 if plan.pull:
