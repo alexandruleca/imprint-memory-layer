@@ -1225,13 +1225,32 @@ def retrieve_payloads(memory_ids: Iterable[str], fields: list[str], workspace: s
             yield rec
 
 
+def _snapshot_heads(workspace: str | None) -> tuple[list[dict], dict[tuple[str, str], str]]:
+    """Every published source snapshot, and its version by (project, source)."""
+    from . import source_snapshots
+    metadata = source_snapshots.list_metadata(workspace)
+    return metadata, {(row['project'], row['source']): row['version'] for row in metadata}
+
+
+def _behind_head(payload: dict, heads: dict[tuple[str, str], str]) -> bool:
+    """Whether a chunk belongs to another version than its source's published
+    snapshot: a replacement stopped before it published or pruned."""
+    return bool(payload.get('source_format')) and \
+        heads.get((payload.get('project', ''), payload.get('source', ''))) != payload.get('source_version')
+
+
+def _unlike_manifest(metadata: list[dict], seen: dict[tuple[str, str], set]) -> set[tuple[str, str]]:
+    """The (project, source) pairs whose snapshot names other chunks than the
+    index holds for them."""
+    return {(meta['project'], meta['source']) for meta in metadata
+            if seen.get((meta['project'], meta['source']), set()) != {row['id'] for row in meta['manifest']}}
+
+
 def get_source_states(workspace: str | None = None) -> dict[str, dict]:
     """Fail visibly if provenance cannot be read; never infer an empty index."""
     states = {}
     fields = ["_mid", "source", "project", "source_hash", "source_size", "source_path", "source_mtime", "source_type", "doc_metadata", "source_device", "source_path_local", "source_relative_path", 'source_version', 'source_format', 'source_profile']
-    from . import source_snapshots
-    metadata = source_snapshots.list_metadata(workspace)
-    heads = {(row['project'], row['source']): row['version'] for row in metadata}
+    metadata, heads = _snapshot_heads(workspace)
     seen = {}
     for payload in _scroll_all(fields, workspace=workspace):
         key = (payload.get('project', ''), payload.get('source', ''))
@@ -1245,12 +1264,12 @@ def get_source_states(workspace: str | None = None) -> dict[str, dict]:
             if (previous and payload.get('source_type') == 'audio'
                     and previous.get('doc_metadata', {}).get('audio_profile') != payload.get('doc_metadata', {}).get('audio_profile')):
                 payload = {**payload, 'source_hash': ''}
-            if payload.get('source_format') and heads.get((payload.get('project', ''), source)) != payload.get('source_version'):
+            if _behind_head(payload, heads):
                 payload = {**payload, 'source_hash': ''}
             states[source] = payload
-    for meta in metadata:
-        if meta['source'] in states and seen.get((meta['project'], meta['source']), set()) != {r['id'] for r in meta['manifest']}:
-            states[meta['source']]['source_hash'] = ''
+    for _, source in _unlike_manifest(metadata, seen):
+        if source in states:
+            states[source]['source_hash'] = ''
     return states
 
 
@@ -1271,9 +1290,7 @@ def get_source_mtimes(workspace: str | None = None, learner_version: int | None 
     memories, 0 when one has none or, given ``learner_version``, when another
     learner version wrote it."""
     out: dict[str, float] = {}
-    from . import source_snapshots
-    metadata = source_snapshots.list_metadata(workspace)
-    heads = {(row['project'], row['source']): row['version'] for row in metadata}
+    metadata, heads = _snapshot_heads(workspace)
     seen = {}
     try:
         for pl in _scroll_all(["_mid", "source", "project", "source_mtime", "learner_version", 'source_version', 'source_format', 'source_profile'], workspace=workspace):
@@ -1284,15 +1301,14 @@ def get_source_mtimes(workspace: str | None = None, learner_version: int | None 
                 m = 0.0
             if source_profile is not None and pl.get('source_profile') != source_profile:
                 m = 0.0
-            if pl.get('source_format') and heads.get((pl.get('project', ''), s)) != pl.get('source_version'):
+            if _behind_head(pl, heads):
                 m = 0.0
             if s:
                 out[s] = min(out.get(s, float("inf")), m or 0.0)
     except Exception:
         pass
-    for meta in metadata:
-        if seen.get((meta['project'], meta['source']), set()) != {r['id'] for r in meta['manifest']}:
-            out[meta['source']] = 0.0
+    for _, source in _unlike_manifest(metadata, seen):
+        out[source] = 0.0
     return out
 
 
@@ -1301,29 +1317,47 @@ def get_url_sources(workspace: str | None = None) -> dict[str, dict]:
 
     Only includes records with source_type == "url" that this device
     recorded: an imported record (from sync) is evidence, not authority to
-    fetch on this machine. Deduplicates on source_url (picks first hit per
-    URL — all chunks of one URL share the same etag/last_modified).
+    fetch on this machine. Deduplicates on source_url (first project per URL).
+
+    A URL whose chunks disagree on etag, last_modified or version, or do not
+    match its published snapshot, was left half replaced: its etag and
+    last_modified are blank, so the next refresh fetches it again and the
+    replacement prunes what is left of the old version.
     """
     from .device import recorded_here
-    out: dict[str, dict] = {}
+    found: dict[tuple[str, str], dict] = {}
+    unfinished = set()
+    seen = {}
     try:
+        metadata, heads = _snapshot_heads(workspace)
         for pl in _scroll_all(
-            ["source", "source_url", "source_type", "etag", "last_modified", "project", "recorded_device"],
+            ["_mid", "source", "source_url", "source_type", "etag", "last_modified", "project", "recorded_device",
+             "source_version", "source_format"],
             workspace=workspace,
         ):
-            if pl.get("source_type") != "url" or not recorded_here(pl):
+            key = (pl.get("project", "") or "", pl.get("source", "") or "")
+            if pl.get("source_type") != "url":
+                continue  # a memory stored under the page's address is not one of its chunks
+            seen.setdefault(key, set()).add(pl.get("_mid"))
+            if not recorded_here(pl):
                 continue
             url = pl.get("source_url") or pl.get("source")
-            if not url or url in out:
+            if not url:
                 continue
-            out[url] = {
-                "etag": pl.get("etag", "") or "",
-                "last_modified": pl.get("last_modified", "") or "",
-                "source": pl.get("source", "") or url,
-                "project": pl.get("project", "") or "",
-            }
+            version = (pl.get("etag", "") or "", pl.get("last_modified", "") or "", pl.get("source_version"))
+            first = found.setdefault(key, {"url": url, "version": version})
+            if first["version"] != version or _behind_head(pl, heads):
+                unfinished.add(key)
+        unfinished |= _unlike_manifest(metadata, seen) & found.keys()
     except Exception:
         pass
+    out: dict[str, dict] = {}
+    for key, first in found.items():
+        if first["url"] in out:
+            continue
+        etag, last_modified, _ = ("", "", None) if key in unfinished else first["version"]
+        out[first["url"]] = {"etag": etag, "last_modified": last_modified,
+                             "source": key[1] or first["url"], "project": key[0]}
     return out
 
 
