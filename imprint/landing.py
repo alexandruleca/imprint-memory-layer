@@ -1,8 +1,8 @@
 """Whether a Done Task's work has landed, and why not (ADR 0288).
 
 A computed, per-device cache: never Board events. Each device refreshes the
-projects it has a folder for at most every few minutes; a project only
-another device has shows that device's last synced answer, or "unknown here".
+projects it has a folder for at most every few minutes. Without a checkout,
+it can show a synced answer or Land's verified open pull-request note.
 Needs you lists every not-landed Done Task under Waiting to land; entries
 older than a day escalate onto the orb and tray count.
 """
@@ -21,7 +21,7 @@ from functools import lru_cache
 
 from . import config, tasks
 from .wsl_paths import linux_to_windows
-from .dispatch import deploy, folders, guards, git, pr_landing, store
+from .dispatch import deploy, folders, guards, git, pr_landing, prs, store
 from .tasks import actors
 from .tasks.store import _reading, _writing
 
@@ -77,6 +77,8 @@ _fetch_tried: dict[tuple[str, str, str], float] = {}  # (folder, remote, base) -
 
 SETTING = 'landing:'
 _LINK = re.compile(r'https?://[^\s)>\]]+')
+_GITHUB_PULL_LINK = re.compile(r'https://github\.com/(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(?P<pr>[0-9]+)')
+_OPEN_PR_NOTE = re.compile(r'Imprint (?:opened|updated) pull request #([0-9]+) for this Task into ')
 # workspace -> {'at': when computed, 'by_id': {task_id: answer}, 'deploy_on': bool,
 #               'inputs': {task_id: what its answer was computed from}}
 _cache: dict[str, dict] = {}
@@ -167,6 +169,11 @@ def _read_setting(task_id: str, workspace: str) -> dict | None:
         return None
     if not isinstance(value, dict):
         return None
+    return _setting_answer({**value, 'computed_at': float(row['updated_at'])})
+
+
+def _setting_answer(value: dict) -> dict:
+    # Synced settings serve display only here. Their guard fields are local Git evidence.
     return {**_answer(
         landed=bool(value.get('landed')),
         reason=value.get('reason'),
@@ -174,7 +181,7 @@ def _read_setting(task_id: str, workspace: str) -> dict | None:
         links=value.get('links') or [],
         since=value.get('since'),
         device=value.get('device'),
-        computed_at=float(row['updated_at']),
+        computed_at=value['computed_at'],
         unknown=bool(value.get('unknown')),
     ), 'inputs': value.get('inputs'), 'fetched': value.get('fetched')}
 
@@ -252,8 +259,18 @@ def _links_from_text(text: str) -> list[dict]:
     return found
 
 
+def pull_request_links(answer: dict, *, repo: str | None = None) -> list[dict]:
+    """The GitHub pull request links in a landing answer, including a synced one."""
+    links = answer.get('links')
+    if not isinstance(links, list):
+        return []
+    return [{'label': 'Pull request', 'url': link['url']} for link in links
+            if isinstance(link, dict) and isinstance(link.get('url'), str)
+            and (match := _GITHUB_PULL_LINK.fullmatch(link['url']))
+            and (repo is None or match['repo'].lower() == repo.lower())]
+
+
 def _merge_links(folder: dict, remote: str | None, base: str, branch: str | None) -> list[dict]:
-    from .dispatch import prs
     url = ''
     if remote:
         code, out, _ = git.result(folder['path'], 'remote', 'get-url', remote)
@@ -269,33 +286,71 @@ def _refusal_note(state: dict) -> dict | None:
     """The latest Deploy / Shepherd refusal note on a Done Task, or Deploy's
     note about the Task's pull request (ADR 0290), if any, with no later
     Deployed note (ADR 0270 / 0274)."""
-    refusals = (deploy.DEFAULT_REFUSED, deploy.PR_ONLY_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE, deploy.TASK_BASE,
-                deploy.BASE_GONE, deploy.FAILED, *pr_landing.MARKERS)
+    refusals = (deploy.DEFAULT_REFUSED, deploy.PR_ONLY_REFUSED, deploy.NO_REMOTE, deploy.NOT_HERE,
+                deploy.TASK_BASE, deploy.BASE_GONE, deploy.FAILED)
+    prefixes = ("Imprint's pull request #", f'The approved pull request {pr_landing.CONFLICTS}',
+                pr_landing.UNNAMED, *(f'The Dispatcher on this device {marker}' for marker in refusals))
     note = None
     for comment in state.get('comments') or []:
         if (comment.get('by') or {}).get('kind') != 'system':
             continue
         text = comment.get('text') or ''
-        if any(marker in text for marker in refusals):
+        if _OPEN_PR_NOTE.match(text) or text.startswith(prefixes):
             note = comment
         elif text.startswith('Deployed '):
             note = None
     return note
 
 
-def _pull_request_answer(note: dict, since: float) -> dict:
-    """A Done Task waiting on the pull request Deploy opened for it, closed
-    unmerged, or that Deploy could not open for its stacked commits (ADR
-    0290). The note says it all, with the pull request's link."""
+def _pull_request_answer(note: dict, state: dict, workspace: str) -> dict:
+    """Land's answer for a closed pull request, conflict or unnamed stacked work (ADR 0290)."""
     text = note['text']
     if pr_landing.CONFLICTS in text:
         reason = CONFLICTS
     elif pr_landing.UNNAMED in text:
         reason = STACKED
-    else:  # it waits for the person's merge on GitHub, or was closed without merging
-        reason = WAITING_MERGE
-    return _answer(landed=False, reason=reason, since=note.get('at') or since, action=text,
-                   links=_links_from_text(text))
+    else:
+        reason = WAITING_MERGE  # Land's pull request was closed without merging
+        action, _, url = text.rpartition(' ')
+        if _GITHUB_PULL_LINK.fullmatch(url):
+            links = _project_pr_link(url, state, workspace)
+            return _answer(landed=False, reason=reason, since=note.get('at') or _since(state),
+                           action=action, links=links)
+    return _answer(landed=False, reason=reason, since=note.get('at') or _since(state), action=text)
+
+
+def _open_pr_answer(note: dict, state: dict, workspace: str) -> dict | None:
+    """Use Land's open-note format and the project's recorded repository."""
+    text = note['text']
+    opened = _OPEN_PR_NOTE.match(text)
+    if not opened:
+        return None
+    _, marker, url = text.rpartition(f' {pr_landing.WAITS}: ')
+    link = _GITHUB_PULL_LINK.fullmatch(url) if marker else None
+    if not link or link['pr'] != opened[1]:
+        return None
+    links = _project_pr_link(url, state, workspace)
+    if not links:
+        return None
+    return {**_answer(landed=False, reason=WAITING_MERGE, since=note.get('at') or _since(state),
+                      links=links), 'from_pr_note': True}
+
+
+def _project_pr_link(url: str, state: dict, workspace: str) -> list[dict]:
+    project = tasks.project_source(state.get('project') or '', workspace=workspace)
+    repo = prs.github_repo(project['remote']) if project else None
+    return pull_request_links({'links': [{'url': url}]}, repo=repo or '')
+
+
+def _portable_answer(state: dict, peer: dict | None, workspace: str) -> dict | None:
+    """Use a trusted landing result or Land's latest open PR note without git."""
+    trusted = peer if _trusted(peer, state) else None
+    if trusted and trusted['landed']:
+        return {**trusted, 'label': shown(trusted)}
+    note = _refusal_note(state)
+    if note and (opened := _open_pr_answer(note, state, workspace)):
+        return opened
+    return {**trusted, 'label': shown(trusted)} if trusted else None
 
 
 def _deploy_may_push(folder: dict, base: str, workspace: str) -> bool:
@@ -386,7 +441,8 @@ def _compute_one(state: dict, workspace: str, *, memo: dict) -> dict:
     where: dict = {}
     answer = _landing_of(state, workspace, memo, where)
     return {**answer, 'into_project': bool(where.get('into_project')), 'target': where.get('target'),
-            'as_guard': bool(where.get('as_guard')), 'fetched': where.get('fetched'), 'tip': where.get('tip')}
+            'as_guard': bool(where.get('as_guard')) and not answer.get('from_pr_note'),
+            'fetched': where.get('fetched'), 'tip': where.get('tip'), 'has_checkout': bool(where.get('has_checkout'))}
 
 
 @lru_cache(maxsize=5000)
@@ -507,11 +563,10 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     folder = guards._once(memo, ('folder', project, workspace),  # noqa: SLF001
                           lambda: folders.resolve(project, workspace))
     if not folder.get('ok'):
-        peer = _read_setting(state['id'], workspace)
-        if _trusted(peer, state):
-            return {**peer, 'label': shown(peer)}
-        return _answer(landed=False, reason=UNKNOWN, since=since, unknown=True)
+        return (_portable_answer(state, _read_setting(state['id'], workspace), workspace)
+                or _answer(landed=False, reason=UNKNOWN, since=since, unknown=True))
 
+    where['has_checkout'] = True
     path = folder['path']
     try:
         listing = guards._listing(memo, path)  # noqa: SLF001
@@ -570,9 +625,13 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         return _answer(landed=True, since=since)
 
     note = _refusal_note(state)
-    if note and any(marker in note['text'] for marker in pr_landing.MARKERS):
+    if note and _OPEN_PR_NOTE.match(note['text']):
+        if opened := _open_pr_answer(note, state, workspace):
+            return opened
+        note = None
+    if note and any(marker in note['text'] for marker in pr_landing.LASTING):
         # Its pull request's own branch settles what the checks below ask of the Task branch (ADR 0290).
-        return _pull_request_answer(note, since)
+        return _pull_request_answer(note, state, workspace)
 
     if not work:
         missing_device = handoff.get('commit_missing_device')
@@ -654,13 +713,14 @@ def _rows(workspace: str) -> tuple[dict[str, dict], dict[str, dict]]:
     with _reading(workspace) as conn:
         if conn is None:
             return mine, others
-        rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (f'{SETTING}%',)).fetchall()
+        rows = conn.execute("SELECT key, value, updated_at FROM settings WHERE key LIKE ?", (f'{SETTING}%',)).fetchall()
     for row in rows:
         try:
             value = json.loads(row['value'])
         except (TypeError, ValueError):
             continue
         if isinstance(value, dict):
+            value['computed_at'] = float(row['updated_at'])
             (mine if value.get('device') == here else others)[row['key'][len(SETTING):]] = value
     return mine, others
 
@@ -673,7 +733,8 @@ def _may_write(kept: dict | None, peer: dict | None, answer: dict, inputs: str) 
     device's answer about the same work stands when it found the work
     landed, or when its copy of the base was fetched later than this one's,
     so two devices never take turns rewriting one answer."""
-    if answer.get('unknown'):
+    # A note travels with the Task already and is not an observation of the base.
+    if answer.get('unknown') or answer.get('from_pr_note'):
         return False
     if peer is None or peer.get('unknown') or peer.get('inputs') != inputs:
         return True
@@ -841,8 +902,13 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
                 continue
         answer = _compute_within(state, active, shared, deadline)
         if answer is None:  # no time left in this read
-            by_id[task_id] = known or (_read_setting(task_id, active) if task_id in stored else None) or _answer(
-                landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
+            stored_row = kept or peers.get(task_id)
+            portable = None
+            if not known or known.get('unknown'):
+                portable = _portable_answer(state, _setting_answer(stored_row) if stored_row else None, active)
+            if kept and not (portable or known):
+                portable = _setting_answer(kept)
+            by_id[task_id] = portable or known or _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
             inputs[task_id] = before.get(task_id) if known else None
             later.append(task_id)
             continue
@@ -971,9 +1037,8 @@ def of(state: dict, workspace: str | None = None, *, refresh_cache: bool = False
     if found is not None:
         return _served(found)
     # Done after the last refresh, or a peer-only answer.
-    peer = _read_setting(state['id'], active)
-    if _trusted(peer, state):
-        return _served(peer)
+    if portable := _portable_answer(state, _read_setting(state['id'], active), active):
+        return _served(portable)
     return _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
 
 
@@ -989,8 +1054,8 @@ def attach(states: list[dict], workspace: str | None = None) -> list[dict]:
     for state in states:
         if state.get('status') == 'done' and state.get('kind') != 'feature':
             answer = by_id.get(state['id'])
-            if answer is None and _trusted(peer := _read_setting(state['id'], active), state):
-                answer = peer
+            if answer is None:
+                answer = _portable_answer(state, _read_setting(state['id'], active), active)
             if answer:
                 answer = _served(answer)
                 state['landing'] = {

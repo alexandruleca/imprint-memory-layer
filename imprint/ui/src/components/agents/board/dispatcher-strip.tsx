@@ -96,6 +96,10 @@ type Symptom = NonNullable<DispatchStatus["symptoms"]>[number];
  * its branch is not pushed; a symptom without a cause is a group of its own. */
 type SymptomGroup = { key: string; kind: string; cause: string | null; action: string | null; items: Symptom[] };
 
+function isUnknownLanding(item: { kind: string; cause?: string | null }): boolean {
+  return item.kind === "not_landed" && item.cause === "unknown here";
+}
+
 function groupSymptoms(symptoms: Symptom[]): SymptomGroup[] {
   const groups = new Map<string, SymptomGroup>();
   for (const s of symptoms) {
@@ -104,8 +108,9 @@ function groupSymptoms(symptoms: Symptom[]): SymptomGroup[] {
     group.items.push(s);
     groups.set(key, group);
   }
-  // The largest first; a sort is stable, so single symptoms keep the API's order.
-  return [...groups.values()].sort((a, b) => b.items.length - a.items.length);
+  // Inconclusive landing answers go last, even when they outnumber actionable symptoms.
+  return [...groups.values()].sort((a, b) => Number(isUnknownLanding(a)) - Number(isUnknownLanding(b))
+    || b.items.length - a.items.length);
 }
 
 /** Groups' Task ids as chips that open the Task, the first few, then "+N more". */
@@ -115,11 +120,15 @@ function TaskChips({ items, onOpen, limit = 8 }: { items: Symptom[]; onOpen: (ta
   return (
     <ul className="flex flex-wrap items-center gap-1" aria-label="Tasks">
       {shown.map((s) => s.task && (
-        <li key={s.id}>
+        <li key={s.id} className="flex items-center gap-1">
           <button type="button" title={s.title} onClick={() => onOpen(s.task!)}
             className="rounded-md border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-foreground/30 hover:bg-muted">
             {s.task}
           </button>
+          {s.links?.map((link) => (
+            <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer"
+              className="px-1 text-[11px] underline underline-offset-2">{link.label}</a>
+          ))}
         </li>
       ))}
       {items.length > limit && (
@@ -416,7 +425,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   const ended = data.recent.filter((run) => run.ended_at !== null);
   const symptoms = data.symptoms ?? [];
   const groups = groupSymptoms(symptoms);
-  const notLanded = symptoms.filter((s) => s.kind === "not_landed").length;
+  const notLanded = symptoms.filter((s) => s.kind === "not_landed" && !isUnknownLanding(s)).length;
   const paused = roles.includes("work") ? data.paused ?? [] : [];
   const notes = data.role_client_notes ?? [];
   const githubNotes = data.github?.notes ?? [];
@@ -671,7 +680,7 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
                           <div className="grid min-w-0 gap-1">
                             <div>
                               <span className="font-medium text-foreground">
-                                {g.kind === "not_landed" ? `Not landed: ${g.cause}` : capital(g.cause)}
+                                {g.kind === "not_landed" && !isUnknownLanding(g) ? `Not landed: ${g.cause}` : capital(g.cause)}
                               </span>
                               {g.action && <span className="text-muted-foreground"> · {g.action}</span>}
                             </div>
