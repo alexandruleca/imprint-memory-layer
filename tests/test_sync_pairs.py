@@ -956,7 +956,7 @@ class PairedSyncTests(unittest.TestCase):
             self.on('b', sync_deletions.refuse, 'from-b', 'another-pairing', {'memories': {'o' * 16: 1.0}})
             self.assertEqual(kept_on_b(), {kept, 'o' * 16})
             # Pairing the same device again replaces its record, and drops what was kept for it.
-            self.on('b', sync_pairs.save, {**self.record('b'), 'id': 'again'})
+            self.on('b', sync_pairs.save, {**mine, 'id': 'again'})  # mine: a's pairing, read before the other existed
             self.assertEqual(kept_on_b(), {'o' * 16})
             self.on('b', sync_deletions.refuse, 'from-b', 'again', {'memories': {kept: 1.0}})
             self.on('b', sync_pairs.remove, 'again', confirmed=True)
