@@ -97,7 +97,8 @@ imprint learn --repair-worktrees --apply
 
 The preview checks available transcripts in the configured coding-client stores and shows the source keys and their current and destination projects.
 It can find conversations stored with an empty project.
-It leaves ordinary checkouts and conflicting source keys alone.
+It leaves ordinary checkouts, unreadable transcripts and conflicting source keys alone.
+Preview and apply run in the foreground. If another operation holds the queue lock, the command reports the holder and exits.
 A conversation needs an available transcript with a recorded working directory to be repaired.
 Apply uses the [source-specific placement rules](adr/0134-placement-rules-and-organize-proposals-sync.md) and can be run again after an interrupted move.
 

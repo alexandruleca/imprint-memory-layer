@@ -255,6 +255,9 @@ class WorktreeConversationRepairTests(ProjectStoreTests):
             (transcripts / f'{name}.jsonl').write_text(json.dumps({'type': 'user', 'cwd': str(cwd)}))
             vs.store_batch(self.records([name], project=old, source=f'conversation/{name}'))
 
+        (transcripts / 'abcd0127.jsonl').write_bytes(bytes([255]))
+        vs.store_batch(self.records(['abcd0127'], project='manifest-name', source='conversation/abcd0127'))
+
         other_store = base / 'other-claude'
         other_transcripts = other_store / 'projects' / 'sessions'
         other_transcripts.mkdir(parents=True)
@@ -274,6 +277,7 @@ class WorktreeConversationRepairTests(ProjectStoreTests):
             ('My Notes', 'conversation/abcd0124', 'abcd0124'),
             ('manifest-name', 'conversation/abcd0125', 'abcd0125'),
             ('manifest-name', 'conversation/abcd0126', 'abcd0126'),
+            ('manifest-name', 'conversation/abcd0127', 'abcd0127'),
         ])
         self.assertEqual(learner.repair_worktrees(evidence), [])
 

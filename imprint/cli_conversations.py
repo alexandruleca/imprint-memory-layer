@@ -206,7 +206,13 @@ def worktree_evidence(stores: list[tuple[str, str]]) -> dict[str, list[str | Non
             continue
         for path in store_transcripts(client, root):
             transcript = str(path)
-            targets[_transcript_source(transcript)].append(worktree_project(_recorded_cwd(transcript)))
+            source = f"conversation/{path.stem[:8]}"
+            try:
+                source = _transcript_source(transcript)
+                project = worktree_project(_recorded_cwd(transcript))
+            except (OSError, ValueError):
+                project = ""  # Keep a readable copy elsewhere from overriding an uncertain source.
+            targets[source].append(project)
     return dict(targets)
 
 
@@ -385,7 +391,7 @@ def learn(stores: list[tuple[str, str]]) -> int:
         for path in paths:
             try:
                 mtime = path.stat().st_mtime
-                source, _ = identify(str(path))
+                source = _transcript_source(str(path))
             except (OSError, ValueError):
                 continue
             if source not in found or found[source][1] < mtime:

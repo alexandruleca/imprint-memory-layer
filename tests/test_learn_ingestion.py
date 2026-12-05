@@ -56,6 +56,29 @@ class ConversationIngestionTests(unittest.TestCase):
                 self.assertTrue(all(r['source_mtime'] == 0 for r in records))
                 self.assertEqual(events[0], 'progress')
 
+    def test_unchanged_worktree_transcripts_skip_project_resolution(self):
+        import json
+        from pathlib import Path
+        from imprint import tasks
+
+        with tempfile.TemporaryDirectory() as data, patch.dict('os.environ', {'IMPRINT_DATA_DIR': data}):
+            root = Path(data)
+            for i in range(60):
+                task = tasks.create(f'Task {i}', project='My Notes')['id']
+            paths, watermarks = [], {}
+            for i in range(30):
+                path = root / f'{i:08}.jsonl'
+                cwd = root / '.imprint' / 'worktrees' / 'My-Notes' / task
+                path.write_text(json.dumps({'type': 'user', 'cwd': str(cwd)}))
+                paths.append(path)
+                watermarks[f'conversation/{path.stem}'] = path.stat().st_mtime
+            with patch.object(learner, 'store_transcripts', return_value=paths), \
+                    patch.object(vs, 'get_source_mtimes', return_value=watermarks), \
+                    patch('imprint.tag_backlog.report'), \
+                    patch.object(learner, 'derive_project', side_effect=AssertionError('resolved unchanged project')), \
+                    patch('imprint.tasks.view._view', side_effect=AssertionError('built Board view')):
+                self.assertEqual(learner.learn([('cursor', data)]), 0)
+
     def test_partial_source_watermarks_force_retry_regardless_of_scroll_order(self):
         for times in ([123, 0], [0, 123]):
             with patch.object(vs, '_scroll_all', return_value=[{'source': 'conversation/test', 'source_mtime': t} for t in times]):
@@ -76,7 +99,7 @@ class ConversationIngestionTests(unittest.TestCase):
             with self.subTest(error=type(error).__name__), tempfile.TemporaryDirectory() as data, \
                     patch.dict('os.environ', {'IMPRINT_DATA_DIR': data}), \
                     patch.object(learner, 'store_transcripts', return_value=[Path(__file__)]), \
-                    patch.object(learner, 'identify', return_value=('conversation/test', 'app')), \
+                    patch.object(learner, '_transcript_source', return_value='conversation/test'), \
                     patch.object(learner, 'owned', return_value=True), \
                     patch.object(vs, 'get_source_mtimes', return_value={}), \
                     patch.object(learner, 'index_transcript', side_effect=error), \

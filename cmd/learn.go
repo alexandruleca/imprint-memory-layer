@@ -9,6 +9,7 @@ import (
 
 	"github.com/hunter/imprint/internal/output"
 	"github.com/hunter/imprint/internal/platform"
+	"github.com/hunter/imprint/internal/queuelock"
 	"github.com/hunter/imprint/internal/runner"
 )
 
@@ -44,7 +45,16 @@ func Learn(args []string) {
 	} else if slices.Contains(args, "--apply") {
 		output.Fail("--apply requires --repair-worktrees")
 	}
-	lock := acquireOrEnqueue(dataDir, "learn", queueArgs(args, false, []string{"--path"}, []string{"--interval"}))
+	var lock *queuelock.Handle
+	if repair {
+		var err error
+		lock, err = queuelock.TryAcquire(dataDir, "learn")
+		if err != nil {
+			output.Fail(err.Error())
+		}
+	} else {
+		lock = acquireOrEnqueue(dataDir, "learn", queueArgs(args, false, []string{"--path"}, []string{"--interval"}))
+	}
 	defer lock.Release()
 
 	// Learn reads the clients' own stores, so it needs no approved root. Each
