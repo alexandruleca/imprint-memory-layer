@@ -455,7 +455,7 @@ HELP: dict[str, dict[str, str]] = {
         "example": "12: to count only conflicts from the last half day.",
     },
     "dispatch.mend.ci_failed": {
-        "help": "Show failing base CI as a symptom when gh is available. Mend checks each workflow's latest success or failure triggered by a push, or uses Land's verdict when available. The result is cached for a few minutes. On by default.",
+        "help": "Show failing base CI as a symptom when gh is available. Mend combines failing, timed-out, startup-failure and action-required push workflows on the current remote base commit into one symptom. It uses Land's verdict when available. The result is cached for a few minutes. On by default.",
         "example": "false: when this device has no GitHub access or you do not want CI red as a symptom.",
     },
     "dispatch.mend.stopgap_due": {
