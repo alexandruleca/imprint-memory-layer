@@ -99,8 +99,8 @@ It is offered only for a Task no running agent holds that is neither a Feature n
 Paired devices exchange what changed about once a minute, so two agents on two devices can claim the same Task in that time: the earlier claim holds, and the other agent is told on its next Imprint reply.
 A claim's lease renewals travel too, so a holder on another device stays live while its session runs.
 When two offline devices give out the same id, the older Task keeps it and the other gets a new one, the same on every device; it lists its former id ([ADR 0218](adr/0218-imprint-renames-a-task-whose-id-another-device-gave-out.md)).
-When concurrent Blocker links from paired devices form a cycle, **Needs you** shows one **Blocker cycle** entry with the Tasks in dependency order.
-Remove any link in the cycle to clear the entry and let the Tasks proceed in the remaining order.
+When concurrent Blocker links from paired devices form cycles, **Needs you** shows a **Blocker cycle** entry for each group of mutually blocked Tasks.
+Break the circular links to clear the entry and let the Tasks proceed in the remaining order. Dismissing an entry syncs across paired devices. Adding or removing links outside its cycle leaves the dismissal in place.
 
 Another agent takes over a Stale Task by claiming it, starting from its **handoff** (`tasks(action="handoff")` or `imprint tasks handoff T-…`): the latest checkpoint's progress note and next step, the branch and commit of the newest checkpoint that recorded either, the files touched, and the previous holder's conversation, which `read_source` opens once Imprint has learned it.
 A later checkpoint that names neither branch nor commit (a read-only Dispatched start) stays in the checkpoint history and still supplies the latest text, without hiding the earlier Git location the next worker continues from ([ADR 0223](adr/0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md)).
