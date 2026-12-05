@@ -463,6 +463,56 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertIn(self.contents(), [sorted(chunks) for chunks in versions.values()])
 
+    def test_refresh_fetches_again_a_url_an_interrupted_replacement_left_half_new(self):
+        # A replacement interrupted after storing the new chunks and before
+        # pruning the old ones leaves both. The refresh read the etag of
+        # whichever chunk came first, so when the new one did, every HEAD
+        # check matched and the old text stayed searchable (T-q2fcw).
+        from imprint import cli_ingest_url, extractors, source_snapshots
+        delete = self.client.delete
+
+        def killed_before_pruning(*args, **kwargs):
+            if isinstance(kwargs.get('points_selector'), models.FilterSelector):
+                raise RuntimeError('killed before pruning')
+            return delete(*args, **kwargs)
+
+        def ingest(url, text, etag, interrupted=False):
+            doc = extractors.ExtractedDoc(text=text, metadata={'etag': etag})
+            with patch.object(cli_ingest_url.url_ext, 'fetch', return_value=[doc]) as fetch, \
+                 patch.object(cli_ingest_url.url_ext, 'head_check', return_value={'etag': etag}), \
+                 patch.object(self.client, 'delete', side_effect=killed_before_pruning if interrupted else delete):
+                return cli_ingest_url.ingest_one(url, 'web', vs.get_url_sources())[1], fetch.called
+
+        scroll = vs._scroll_all
+        old, new = 'Old page about alpha.\n\n' * 40, 'New page about omega.\n\n' * 40
+        for first in ('v1', 'v2'):
+            with self.subTest(first_chunk=first):
+                url = f'https://example.test/{first}'
+                ingest(url, old, 'v1')
+                with self.assertRaisesRegex(RuntimeError, 'killed'):
+                    ingest(url, new, 'v2', interrupted=True)
+                with patch.object(vs, '_scroll_all', side_effect=lambda *a, **k: sorted(
+                        scroll(*a, **k), key=lambda row: row.get('etag') != first)):
+                    self.assertEqual(ingest(url, new, 'v2'), ('stored', True))
+                rows = [row for row in scroll(['source', 'content'], workspace=None) if row['source'] == url]
+                self.assertTrue(rows)
+                self.assertFalse([row for row in rows if 'alpha' in row['content']])
+                report = source_snapshots.integrity(source_snapshots.get(url, 'web'))
+                self.assertTrue(report['complete'], report)
+                self.assertEqual(report.get('extra_chunks'), 0, report)
+                self.assertEqual(ingest(url, new, 'v2'), ('skipped-unchanged', False))
+        # Stopped after pruning, before publishing: the chunks agree, but not
+        # with the snapshot, which still holds the old page.
+        url = 'https://example.test/unpublished'
+        ingest(url, old, 'v1')
+        with patch.object(source_snapshots, 'publish', side_effect=RuntimeError('killed before publishing')), \
+             self.assertRaisesRegex(RuntimeError, 'killed'):
+            ingest(url, new, 'v2')
+        self.assertEqual(vs.get_url_sources()[url]['etag'], '')
+        self.assertEqual(ingest(url, new, 'v2'), ('stored', True))
+        self.assertTrue(source_snapshots.integrity(source_snapshots.get(url, 'web'))['complete'])
+        self.assertIn('omega', source_snapshots.get(url, 'web')['text'])
+
     def test_replacement_prunes_old_chunks_without_cross_project_deletion(self):
         vs.store_batch(self.records(['old chunk', 'removed chunk']))
         vs.store_batch(self.records(['other project content'], project='other'))
