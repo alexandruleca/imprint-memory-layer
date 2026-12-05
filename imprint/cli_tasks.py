@@ -478,7 +478,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
             states = tasks.frontier(args.feature, workspace=workspace)
             _print(states, as_json, tasks_tool.frontier_text(feature, states))
             return
-        from .cli_conversations import derive_project
+        from .projects import derive_project
         project = args.project or derive_project(os.getcwd())
         found = tasks.next_task(project=project, client=args.client, device=args.device, workspace=workspace)
         _print(found, as_json, tasks_tool.next_text(found, project, tasks.autonomy(workspace)))
@@ -500,7 +500,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
         _print({'autonomy': value}, as_json, f'Agents take unasked here: {value}')
         return
     if command == 'create':
-        from .cli_conversations import derive_project
+        from .projects import derive_project
         project = args.project or derive_project(os.getcwd())
         if not project:
             raise ValueError('No project found for this directory: pass --project')

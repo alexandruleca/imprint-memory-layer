@@ -8,6 +8,7 @@ at different paths on different machines gets the same project name.
 
 import json
 import os
+import posixpath
 import re
 from pathlib import Path
 
@@ -33,6 +34,66 @@ SKIP_DIRS = {
     ".next", ".nuxt", "vendor", "coverage", ".cache", ".turbo",
     ".idea", ".vscode", ".gitlab", "target", ".cargo",
 }
+
+
+# A user's home as it begins a folder name: Linux /home/<user>, macOS
+# /Users/<user>, Windows <drive>:\Users\<user>.
+_HOME_FOLDER = re.compile(r"-home-|-Users-|[A-Za-z]--Users-")
+_DISPATCH_WORKTREE = re.compile(
+    r"^(?:[A-Za-z]:)?/(?:.*/)?\.imprint/worktrees/(?P<project>[A-Za-z0-9_][A-Za-z0-9._-]*)/[^/]+(?:/|$)"
+)
+
+def derive_project(cwd: str) -> str:
+    """Derive the project name from a recorded working directory.
+
+    The name is read from Claude Code's folder name for that directory (every
+    character other than a letter or digit becomes "-"), as learning always
+    has: -home-user-code-node-my-web-app gives my-web-app and
+    -home-user-code-imprint gives imprint. Using the recorded cwd instead of
+    the path a transcript was found at gives a conversation one name however
+    its store is reached (natively or through \\\\wsl.localhost), and gives
+    Codex, Cursor, Copilot and Cline sessions the same names as Claude Code
+    sessions. A home on macOS (/Users/user/code/imprint) or Windows
+    (C:\\Users\\user\\code\\imprint) names projects as a Linux home does.
+    """
+    # Work, Review and Land all put their worktrees under the project's
+    # directory. The transcript can arrive after the worktree was removed.
+    worktree = _DISPATCH_WORKTREE.match(posixpath.normpath(cwd.replace('\\', '/')))
+    if worktree:
+        return worktree['project']
+    folder = re.sub(r"[^A-Za-z0-9]", "-", cwd)
+    if not _HOME_FOLDER.match(folder) or "code-" not in folder:
+        # Keep established names stable. For other layouts use approved project
+        # mappings first, then the nearest actual project manifest, not a home
+        # directory or an arbitrary host cwd.
+        if not cwd:
+            return ''
+        from . import workspace_policy as policy
+        from .wsl_paths import native_path
+        path = Path(native_path(cwd))
+        if not path.is_absolute() or not path.is_dir():
+            return ''
+        path = path.resolve()
+        with policy._db() as conn:
+            mappings = list(conn.execute('SELECT project, path FROM project_roots WHERE workspace=?', (policy.workspace_name(),)))
+        for name, root in sorted(mappings, key=lambda row: -len(row[1])):
+            if path == Path(root) or Path(root) in path.parents:
+                return name
+        for parent in [path, *list(path.parents)[:8]]:
+            if parent == Path.home() or parent == Path(parent.anchor):
+                break
+            for manifest in MANIFESTS:
+                if (parent / manifest).is_file():
+                    return _extract_name(parent / manifest, manifest, parent)
+        return ''
+    remainder = folder[folder.index("code-") + 5:]
+    # Skip known group prefixes (org dirs, language dirs, etc.) up to the
+    # first segment that starts the project name.
+    skip = {"node", "python", "php", "personal", "workspaces"}
+    segments = remainder.split("-")
+    while segments and segments[0] in skip:
+        segments.pop(0)
+    return "-".join(segments) or remainder
 
 
 def find_projects(root_dir: str, max_depth: int = 4) -> list[dict]:

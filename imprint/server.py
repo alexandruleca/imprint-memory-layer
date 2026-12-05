@@ -115,7 +115,7 @@ def _board_project() -> str | None:
     it (ADR 0211), never that folder's path. A WSL client's folder is taken
     as the client sees it, as its hooks do, not as the bridge's
     \\\\wsl.localhost path."""
-    from .cli_conversations import derive_project
+    from .projects import derive_project
     from .wsl_paths import client_path
     return derive_project(client_path(_session.get('directory') or '')) or None
 

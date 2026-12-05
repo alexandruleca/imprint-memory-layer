@@ -52,7 +52,7 @@ def _project(directory: str | None) -> str:
         return ''
     if directory not in _projects:
         try:
-            from .cli_conversations import derive_project
+            from .projects import derive_project
             _, folder = _home(directory)
             _projects[directory] = derive_project(folder or directory) or ''
         except Exception:  # noqa: BLE001 - a folder Live cannot name shows without a project

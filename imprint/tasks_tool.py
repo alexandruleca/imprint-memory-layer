@@ -182,7 +182,7 @@ def project(given: str = '', session_project: str | None = None) -> str:
         return given.strip()
     if session_project:
         return session_project
-    from .cli_conversations import derive_project
+    from .projects import derive_project
     found = derive_project(os.getcwd())
     if not found:
         raise ValueError('No project found for this directory: name the project')
@@ -397,7 +397,7 @@ def session_start(cwd: str, workspace: str, conversation: str | None, project_na
     if not board_exists(workspace):
         return ''
     if not project_name:
-        from .cli_conversations import derive_project
+        from .projects import derive_project
         project_name = derive_project(cwd) if cwd else ''
     if not project_name:
         return ''
