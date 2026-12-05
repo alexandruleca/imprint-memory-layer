@@ -18,13 +18,13 @@ Writes indexed files back from their source snapshots, or re-embeds journaled no
 Previews unless --apply.
   <dir>            files this device indexed under <dir>, back where they were (or under --to)
   --project NAME   every file of a project, from any device, under --to
-  --notes          re-embed journaled notes the collection lacks (ADR 0392)
+  --notes          re-embed journaled notes the collection lacks (ADR 0396)
   --all            also compare files that exist; --overwrite replaces those that differ
 Documents restore only their extracted text, as <name>.extracted.txt.
 `
 
 // Restore writes indexed files back from their source snapshots (ADR 0197),
-// or re-embeds journaled notes (ADR 0392). File restore only reads snapshots
+// or re-embeds journaled notes (ADR 0396). File restore only reads snapshots
 // and writes outside the data folder, so it takes no queue lock. Notes restore
 // takes the ingest lock when --apply is set.
 func Restore(args []string) {

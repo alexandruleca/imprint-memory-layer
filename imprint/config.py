@@ -214,7 +214,7 @@ def tasks_db_path(workspace: str | None = None) -> Path:
 
 
 def notes_db_path(workspace: str | None = None) -> Path:
-    """The workspace's journal of stored notes outside Qdrant (ADR 0392)."""
+    """The workspace's journal of stored notes outside Qdrant (ADR 0396)."""
     ws = workspace or get_active_workspace()
     if ws == "default":
         return get_data_dir() / "notes.sqlite3"

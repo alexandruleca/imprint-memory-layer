@@ -65,7 +65,7 @@ New stored notes (no `source_format` snapshot) also go into a per-workspace SQLi
 Notes that predate the journal still need a backfill (T-dsbs1).
 `imprint restore --notes` re-embeds what the collection lacks; `--apply` takes the ingest lock.
 When a collection folder is damaged so Qdrant cannot serve it, move it under `data/qdrant_set_aside`, then run `--notes` again.
-See [ADR 0392](adr/0392-stored-notes-are-journaled-outside-qdrant.md).
+See [ADR 0396](adr/0396-stored-notes-are-journaled-outside-qdrant.md).
 
 ## Evidence and limits
 
