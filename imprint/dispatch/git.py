@@ -10,13 +10,15 @@ from __future__ import annotations
 
 import logging
 import os
+import posixpath
 import subprocess
 import sys
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
 
-from ..wsl_paths import windows_to_linux
+from ..wsl_paths import linux_to_windows, windows_to_linux
 
 TIMEOUT = 30
 
@@ -61,23 +63,77 @@ def local_reads(seconds: float):
 GIT = ('git', '--no-replace-objects')
 
 
+def _same_folder(a: str, b: str, distro: str | None) -> bool:
+    """Whether two paths git named are one folder (WSL as written; else real paths)."""
+    if distro:
+        return posixpath.normpath(a) == posixpath.normpath(b)
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def _readable(path: str, distro: str | None) -> Path:
+    """``path`` as this runtime opens it: a Windows path for a WSL folder."""
+    if distro:
+        return Path(linux_to_windows(path, distro))
+    return Path(path)
+
+
+def _linked_worktree(path: str, where: str, distro: str | None) -> tuple[str, str] | None:
+    """``(git-dir, work-tree)`` for a linked worktree after its link is checked
+    to name this folder; None for a main checkout. GitError when the link
+    does not name this folder (ADR 0371)."""
+    link = Path(path) / '.git'
+    try:
+        if not link.is_file():
+            return None
+        text = link.read_text(encoding='utf-8', errors='replace').strip()
+    except OSError as error:
+        raise GitError(f'cannot read the worktree link of {path}: {error}') from None
+    if not text.lower().startswith('gitdir:'):
+        raise GitError(f'{path} has a .git file that is not a worktree link')
+    raw = text.split(':', 1)[1].strip()
+    if not raw:
+        raise GitError(f'{path} has an empty worktree link')
+    paths = posixpath if distro else os.path
+    admin = raw if paths.isabs(raw) else paths.normpath(paths.join(where, raw))
+    try:
+        recorded = (_readable(admin, distro) / 'gitdir').read_text(
+            encoding='utf-8', errors='replace').strip()
+    except OSError:
+        raise GitError(f'the worktree link of {path} does not name this folder') from None
+    if not recorded:
+        raise GitError(f'the worktree link of {path} does not name this folder')
+    named = recorded if paths.isabs(recorded) else paths.normpath(paths.join(admin, recorded))
+    # git's private gitdir file names the worktree's .git link (or, rarely, the folder).
+    if not (_same_folder(named, paths.join(where, '.git'), distro) or _same_folder(named, where, distro)):
+        raise GitError(f'the worktree link of {path} does not name this folder')
+    return admin, where
+
+
 def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
-    """The argv and subprocess options that run ``git -C <folder> <args>``
-    where the folder lives, with ``env`` added to git's environment."""
+    """The argv and subprocess options that run git where the folder lives,
+    with ``env`` added to git's environment. A linked worktree uses an
+    explicit ``--git-dir`` and ``--work-tree`` after the link is checked
+    (ADR 0371); a main checkout keeps ``git -C <folder>``."""
     distro, where = location(path)
     options: dict = {}
     if sys.platform == 'win32':
         # Output is captured; the windowless desktop service must not open a console (ADR 0026).
         options['creationflags'] = subprocess.CREATE_NO_WINDOW
+    if any(arg == '--git-dir' or arg.startswith('--git-dir=') for arg in args):
+        git_args = [*GIT, '-C', where, *args]
+    elif (bound := _linked_worktree(path, where, distro)):
+        git_dir, work_tree = bound
+        git_args = [*GIT, f'--git-dir={git_dir}', f'--work-tree={work_tree}', *args]
+    else:
+        git_args = [*GIT, '-C', where, *args]
     if distro:
         # wsl.exe's own errors in UTF-8 rather than UTF-16; variables reach git inside through env.
         options['env'] = {**os.environ, 'WSL_UTF8': '1'}
         added = [f'{key}={value}' for key, value in (env or {}).items()]
-        return ['wsl.exe', '-d', distro, '--exec', *(['env', *added] if added else []), *GIT, '-C', where, *args], \
-            options
+        return ['wsl.exe', '-d', distro, '--exec', *(['env', *added] if added else []), *git_args], options
     if env:
         options['env'] = {**os.environ, **env}
-    return [*GIT, '-C', where, *args], options
+    return git_args, options
 
 
 def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
