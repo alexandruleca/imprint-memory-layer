@@ -719,8 +719,39 @@ def replace_source(records: list[dict], source: str, project: str,
         _id_caches.pop(coll, None)
     if source_snapshot is not None:
         source_snapshots.publish(source_snapshot, workspace)
+        _drop_stale_heads(client, coll, source, project, workspace)
     _wal_log("replace_source", workspace=workspace, source=source, project=project, count=len(ids))
     return inserted, skipped
+
+
+def _held(client, coll, project: str, source: str) -> int:
+    """How many chunks of ``source`` the collection holds under ``project``;
+    a chunk stored without a project counts as the empty project."""
+    in_project = (qm.FieldCondition(key="project", match=qm.MatchValue(value=project)) if project else
+                  qm.Filter(should=[qm.FieldCondition(key="project", match=qm.MatchValue(value="")),
+                                    qm.IsEmptyCondition(is_empty=qm.PayloadField(key="project"))]))
+    return int(client.count(collection_name=coll, count_filter=qm.Filter(must=[
+        qm.FieldCondition(key="source", match=qm.MatchValue(value=source)), in_project]), exact=True).count)
+
+
+def source_chunk_count(project: str, source: str, workspace: str | None = None) -> int:
+    """How many chunks back the snapshot head of ``source`` in ``project``."""
+    client, coll = _ensure_collection(workspace)
+    return _held(client, coll, project, source)
+
+
+def _drop_stale_heads(client, coll, source: str, project: str, workspace: str) -> None:
+    """Now that ``project`` holds ``source``, remove its heads under other
+    projects that no chunk backs. A move interrupted after it published the
+    rehomed head leaves one (``projects._apply_rules``), and it would have
+    every refresh index the source again. A head whose file is gone from
+    disk keeps its snapshot on purpose (ADR 0196) and stays."""
+    from . import source_snapshots
+    for head in source_snapshots.heads_of(source, workspace):
+        if head["project"] == project or head[source_snapshots.MISSING] is not None:
+            continue
+        if not _held(client, coll, head["project"], source):
+            source_snapshots.discard(head, workspace, forget_associations=False)
 
 
 FILTER_MARK = "privacy_filter"  # The Privacy Filter a sender ran over a synced record (ADR 0122).

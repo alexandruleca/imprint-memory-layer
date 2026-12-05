@@ -23,6 +23,24 @@ class WorkspacePolicyTests(unittest.TestCase):
         self.a.mkdir()
         self.b.mkdir()
 
+    def test_the_read_only_rules_are_read_whatever_the_data_folders_name(self):
+        from imprint import upkeep
+        for name in ('a#b c', 'p%41q'):
+            data = self.root / name / 'data'
+            with patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(data)}):
+                policy.exclude('app/notes.md', 'source', False, 'default')
+                self.assertEqual(policy.exclusion_rules('default'),
+                                 [{'kind': 'source', 'path': 'app/notes.md', 'recursive': False}])
+                self.assertEqual(sorted(p.name for p in (self.root / name).iterdir()), ['data'])
+            self.assertFalse(upkeep._paired(data / 'sync-pairs.sqlite3'))
+            pairs = data / 'sync-pairs.sqlite3'
+            import sqlite3
+            with sqlite3.connect(pairs) as conn:
+                conn.execute('CREATE TABLE pairs (id TEXT)')
+                conn.execute("INSERT INTO pairs VALUES ('peer')")
+            conn.close()
+            self.assertTrue(upkeep._paired(pairs))
+
     def test_first_ingest_binds_then_outside_paths_fail(self):
         policy.ensure_ingest_paths([str(self.a)], 'alpha')
         policy.ensure_ingest_paths([str(self.a / 'file.py')], 'alpha')

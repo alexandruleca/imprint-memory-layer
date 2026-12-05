@@ -120,7 +120,10 @@ def manifest(workspace: str) -> dict[str, dict[str, float]]:
             for row in conn.execute('SELECT subject, predicate, object, valid_from, ended FROM facts'):
                 key = _fact_key(row)
                 facts[key] = max(facts.get(key, 0.0), row['ended'] or 0.0)
-    sources = {_source_key(meta): float(meta['updated_at']) for meta in source_snapshots.list_metadata(workspace)}
+    # A source a purge excluded is not offered, even while an interrupted
+    # purge left its snapshot here (ADR 0015).
+    sources = {_source_key(meta): float(meta['updated_at'])
+               for meta in source_snapshots.shareable(source_snapshots.list_metadata(workspace), workspace)}
     # Core memories, skills and personas belong to no workspace: every
     # paired workspace carries them.
     from . import core_memories, organize, placement_sync, recording_sync, registry, tasks
@@ -251,7 +254,10 @@ def export_chunks(workspace: str, keys: dict[str, list[str]], stop: threading.Ev
     wanted_sources = set(keys.get('sources', []))
     for meta in source_snapshots.list_metadata(workspace):
         if _source_key(meta) in wanted_sources:
-            yield _stream(snapshot=list(source_snapshots.export_parts(workspace, [meta])))
+            # Nothing, when a purge excluded the source after the manifests were swapped.
+            parts = list(source_snapshots.export_parts(workspace, [meta]))
+            if parts:
+                yield _stream(snapshot=parts)
 
     if keys.get('core'):
         from . import core_memories
