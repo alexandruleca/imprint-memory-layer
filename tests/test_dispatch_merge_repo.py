@@ -1,0 +1,144 @@
+"""Deploy and Land merge in a repository of Imprint's own, whose objects all
+came through index-pack, never in the project's shared object store
+(ADR 0389)."""
+
+import os
+import subprocess
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+from unittest.mock import patch
+
+from imprint import config, git_isolation
+from imprint.dispatch import deploy, git, merge_repo
+
+WHO = {'GIT_AUTHOR_NAME': 'Person', 'GIT_AUTHOR_EMAIL': 'person@example.invalid',
+       'GIT_COMMITTER_NAME': 'Person', 'GIT_COMMITTER_EMAIL': 'person@example.invalid'}
+POISON = 'NOT WHAT THE REVIEW SAW'
+
+
+def sh(folder, *args, check=True):
+    return subprocess.run(['git', '-C', str(folder), *args], check=check, capture_output=True, text=True,
+                          env={**os.environ, **WHO}).stdout.strip()
+
+
+class MergeRepoTests(unittest.TestCase):
+    """``repo`` pushes to the bare ``remote.git``. ``task`` changes line 2 of
+    f.txt and ``dev`` line 7, so landing ``task`` needs a content merge."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.home = self.root / 'home'
+        self.home.mkdir()
+        for patcher in (patch.dict(os.environ, {**WHO, 'HOME': str(self.home), 'USERPROFILE': str(self.home),
+                                                'GIT_CONFIG_GLOBAL': str(self.root / 'global'),
+                                                'GIT_CONFIG_NOSYSTEM': '1'}),
+                        patch.object(config, 'get_data_dir', return_value=self.root / 'data'),
+                        patch.object(git_isolation, 'windows_host', return_value=False)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        (self.root / 'global').write_text('')
+        self.remote = self.root / 'remote.git'
+        sh(self.root, 'init', '-q', '--bare', '-b', 'dev', str(self.remote))
+        self.repo = self.root / 'repo'
+        sh(self.root, 'init', '-q', '-b', 'dev', str(self.repo))
+        (self.repo / 'f.txt').write_text('1\n2\n3\n4\n5\n6\n7\n')
+        sh(self.repo, 'add', 'f.txt')
+        sh(self.repo, 'commit', '-qm', 'base')
+        sh(self.repo, 'remote', 'add', 'origin', str(self.remote))
+        sh(self.repo, 'checkout', '-qb', 'task/abcde-work')
+        (self.repo / 'f.txt').write_text('1\nreviewed\n3\n4\n5\n6\n7\n')
+        sh(self.repo, 'commit', '-qam', 'task')
+        self.work = sh(self.repo, 'rev-parse', 'HEAD')
+        sh(self.repo, 'push', '-q', 'origin', 'task/abcde-work')  # as a Task reaching Review is
+        sh(self.repo, 'checkout', '-q', 'dev')
+        (self.repo / 'f.txt').write_text('1\n2\n3\n4\n5\n6\nbase moved\n')
+        sh(self.repo, 'commit', '-qam', 'dev moves on')
+        sh(self.repo, 'push', '-q', 'origin', 'dev')
+        sh(self.repo, 'fetch', '-q', 'origin')
+        self.target = sh(self.repo, 'rev-parse', 'refs/remotes/origin/dev')
+        self.folder = {'path': str(self.repo), 'git_dir': str(self.repo / '.git'), 'project': 'shop'}
+
+    def poison(self, blob: str) -> None:
+        """Rewrite the stored object ``blob`` in place, keeping its id, as a
+        session that can write the object store could."""
+        stored = self.repo / '.git' / 'objects' / blob[:2] / blob[2:]
+        content = f'1\n{POISON}\n3\n4\n5\n6\n7\n'.encode()
+        stored.chmod(0o644)
+        stored.write_bytes(zlib.compress(b'blob %d\0' % len(content) + content))
+
+    def remote_file(self) -> str:
+        return sh(self.remote, 'show', 'dev:f.txt')
+
+    def test_a_merge_lands_the_reviewed_content_with_the_persons_identity(self):
+        outcome = deploy._merge_and_push(self.folder, 'T-abcde', 'task/abcde-work', self.work, 'origin', 'dev',
+                                         self.target)
+        self.assertEqual(outcome[0], 'pushed', outcome)
+        self.assertEqual(self.remote_file(), '1\nreviewed\n3\n4\n5\n6\nbase moved')
+        merged = outcome[2]
+        self.assertEqual(sh(self.remote, 'log', '-1', '--format=%P', merged).split(), [self.target, self.work])
+        self.assertEqual(sh(self.remote, 'log', '-1', '--format=%an <%ae>', merged), 'Person <person@example.invalid>')
+        vault = Path(merge_repo.location(self.folder))
+        self.assertEqual(vault, self.home / '.imprint' / 'merge' / 'shop.git')
+        self.assertFalse((vault / 'objects' / 'info' / 'alternates').exists())
+        self.assertEqual(sh(vault, 'for-each-ref', 'refs/imprint/'), '')  # the landing's refs are gone
+
+    def test_a_reviewed_blob_rewritten_in_the_shared_store_never_reaches_the_remote(self):
+        blob = sh(self.repo, 'rev-parse', f'{self.work}:f.txt')
+        self.poison(blob)
+        self.assertIn(POISON, sh(self.repo, 'cat-file', '-p', blob))  # git's own read: the setup is live
+        # The merge repository takes objects only through index-pack, which names
+        # the rewritten content by its own id: the reviewed one is missing.
+        with self.assertRaises(git.GitError):
+            deploy._merge_and_push(self.folder, 'T-abcde', 'task/abcde-work', self.work, 'origin', 'dev',
+                                   self.target)
+        self.assertNotIn(POISON, self.remote_file())
+        self.assertEqual(sh(self.remote, 'rev-parse', 'dev'), self.target)
+
+    def test_the_merge_in_the_shared_store_would_have_pushed_it(self):
+        """What the old way did: a merge made in the shared store reads the
+        rewritten blob and writes a new one from it."""
+        blob = sh(self.repo, 'rev-parse', f'{self.work}:f.txt')
+        self.poison(blob)
+        sh(self.repo, 'merge', '-q', '--no-ff', '--no-edit', self.work)
+        self.assertIn(POISON, sh(self.repo, 'show', 'HEAD:f.txt'))
+
+    def test_a_conflict_is_reported_with_its_files(self):
+        sh(self.repo, 'checkout', '-q', 'dev')
+        (self.repo / 'f.txt').write_text('1\nother\n3\n4\n5\n6\nbase moved\n')
+        sh(self.repo, 'commit', '-qam', 'dev changes line 2 too')
+        sh(self.repo, 'push', '-q', 'origin', 'dev')
+        sh(self.repo, 'fetch', '-q', 'origin')
+        target = sh(self.repo, 'rev-parse', 'refs/remotes/origin/dev')
+        outcome = deploy._merge_and_push(self.folder, 'T-abcde', 'task/abcde-work', self.work, 'origin', 'dev', target)
+        self.assertEqual(outcome, ('conflict', ['f.txt']))
+        self.assertEqual(sh(self.remote, 'rev-parse', 'dev'), target)
+
+    def test_something_else_in_its_place_stops_it(self):
+        vault = Path(merge_repo.location(self.folder))
+        vault.mkdir(parents=True)
+        (vault / 'notes.txt').write_text('mine\n')
+        with self.assertRaises(git.GitError):
+            merge_repo.ensure(self.folder)
+        self.assertEqual((vault / 'notes.txt').read_text(), 'mine\n')
+
+    def test_no_run_may_write_the_merge_repository(self):
+        """A run writes its worktree and its temp folder; the merge repository
+        is in neither, nor in the project."""
+        from imprint.dispatch import run_temp, worktrees
+        vault = Path(merge_repo.location(self.folder))
+        for writable in (Path(worktrees.location(self.folder, 'T-abcde')).parent, Path(run_temp.root()), self.repo):
+            self.assertFalse(vault.is_relative_to(writable), writable)
+
+    def test_the_project_repository_serves_its_objects_running_none_of_its_programs(self):
+        self.assertTrue(git_isolation.local_upload_pack().startswith('GIT_NO_LAZY_FETCH=1 git '))
+        for setting in ('core.alternateRefsCommand=true', 'core.unsetenvvars=PERL5LIB',
+                        'uploadpack.allowAnySHA1InWant=true'):
+            self.assertIn(f'-c {setting}', git_isolation.local_upload_pack())
+
+
+if __name__ == '__main__':
+    unittest.main()
