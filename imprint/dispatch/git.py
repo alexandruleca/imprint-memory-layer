@@ -150,7 +150,7 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
 
 
 def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
-           stdin: str | None = None) -> tuple[int, str, str]:
+           stdin: str | None = None, upload_pack: str | None = None) -> tuple[int, str, str]:
     """git's exit code, standard output and standard error, both stripped,
     for a caller that tells failures apart; GitError only when git is
     missing or slow. ``network``: a fetch or push, which never prompts for
@@ -167,6 +167,9 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         raise GitError(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
                        'of a fetch or push')
     args = isolation.out_of_submodules(args)
+    if upload_pack is not None:  # Imprint's own, for its merge repository's fetch (ADR 0395)
+        at = isolation._subcommand_at(args)
+        args = (*args[:at + 1], f'--upload-pack={upload_pack}', *args[at + 1:])
     if isolation.needs_drivers_off(args):
         settings, listing = _drivers_off(path, args, timeout)
         args, route = _push_route(path, isolation.pack_programs(args, listing), timeout)
@@ -277,10 +280,13 @@ def diagnostic(out: str, err: str, fallback: str) -> str:
                 next((line for line in out.splitlines() if line.startswith('CONFLICT')), lines[0]))
 
 
-def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> str:
+def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
+        upload_pack: str | None = None) -> str:
     """git's standard output, stripped; GitError when git is missing, slow or
-    fails. ``network``: a fetch or push, which never prompts for credentials."""
-    code, out, err = result(path, *args, timeout=timeout, network=network)
+    fails. ``network``: a fetch or push, which never prompts for credentials.
+    ``upload_pack``: the program a fetch from a repository on this machine
+    runs there, given by Imprint itself."""
+    code, out, err = result(path, *args, timeout=timeout, network=network, upload_pack=upload_pack)
     if code:
         raise GitError(diagnostic(out, err, f'git exited with {code}'))
     return out
@@ -307,6 +313,22 @@ def upstream_remote(path: str, branch: str | None) -> str | None:
     return remote if remote and remote != '.' and isolation.remote_name_ok(remote) else None
 
 
+def _settings(path: str) -> bytes:
+    """Every setting git reads in the folder's repository, with its scope
+    (``DRIVERS_QUERY``'s output); GitError when they cannot be read."""
+    argv, options = command(path, *isolation.DRIVERS_QUERY, env=isolation.lazy_fetch_env(None))
+    try:
+        proc = subprocess.run(argv, capture_output=True, timeout=TIMEOUT, check=False, **options)
+    except FileNotFoundError:
+        raise GitError(f'{argv[0]} is not installed') from None
+    except subprocess.TimeoutExpired:
+        raise GitError(f'git did not answer within {TIMEOUT:g} seconds on {path}') from None
+    if proc.returncode not in (0, 1):  # 1: nothing matched
+        err = proc.stderr.decode('utf-8', 'replace').strip()
+        raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
+    return proc.stdout
+
+
 def _lfs_upload(path: str, remote: str, commit: str) -> None:
     """Upload LFS objects for a configured LFS checkout before publishing its ref."""
     code, out, err = result(path, 'config', '--null', '--name-only', '--get-regexp', r'^(filter\.lfs\.|lfs\.)')
@@ -319,6 +341,14 @@ def _lfs_upload(path: str, remote: str, commit: str) -> None:
         return
     if any(isolation.lfs_upload_runs_program(name) for name in names):
         raise GitError('Imprint cannot upload Git LFS objects with custom transfers or extensions configured')
+    # git-lfs asks the remote for its branches with a git of its own, which
+    # takes the program at the other end from the repository's settings, so
+    # none may be named there (ADR 0394). The route is decided first, so a
+    # push Imprint refuses sends no objects either.
+    if isolation.lazy_fetch_env(_settings(path)):
+        raise GitError('Imprint cannot upload Git LFS objects while the repository\'s own settings '
+                       'name the program at the other end of a fetch')
+    _push_route(path, ('push', '--', remote), TIMEOUT)
     run(path, '-c', 'alias.lfs=', '-c', 'lfs.basictransfersonly=true',
         '-c', 'lfs.allowincompletepush=false', 'lfs', 'push', '--', remote, commit,
         timeout=NETWORK_TIMEOUT, network=True)

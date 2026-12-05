@@ -9,7 +9,7 @@ from fastmcp import Client
 
 
 class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
-    async def test_stdio_lists_core_by_default_and_preserves_full_and_dispatched_sessions(self):
+    async def test_stdio_lists_full_by_default_core_by_setting_and_full_when_dispatched(self):
         import sys
         from pathlib import Path
         from tempfile import TemporaryDirectory

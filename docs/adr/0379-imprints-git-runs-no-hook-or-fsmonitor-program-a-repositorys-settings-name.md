@@ -8,7 +8,7 @@ description: Imprint's own git commands run with hooks and the fsmonitor off, so
 - Amended by:
   - [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md) — merge drivers, filters and diff programs the repository's own settings define do not run either
   - [ADR 0391](0391-imprint-pushes-with-hooks-off-and-uploads-lfs-itself.md) — pushes disable repository hooks and upload LFS directly
-  - [ADR 0395](0395-on-windows-imprints-git-looks-for-hooks-under-an-empty-file.md) — on Windows, hooks are looked for under an empty file, not in an empty folder
+  - [ADR 0396](0396-on-windows-imprints-git-looks-for-hooks-under-an-empty-file.md) — on Windows, hooks are looked for under an empty file, not in an empty folder
 - Related: [ADR 0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) (the git folder outside Codex's sandbox), [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md) (Imprint pushes Task branches), [ADR 0378](0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md) (history as the remote has it)
 
 ## Context

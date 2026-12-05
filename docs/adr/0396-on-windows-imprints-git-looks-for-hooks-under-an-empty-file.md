@@ -1,5 +1,5 @@
 ---
-title: ADR 0395 — On Windows, Imprint's git looks for hooks under an empty file
+title: ADR 0396 — On Windows, Imprint's git looks for hooks under an empty file
 description: On Windows, Imprint's git points core.hooksPath at an empty file in Imprint's data directory instead of an empty folder, so no program a command starts, git-lfs's filter included, can put a hook where Imprint's git looks.
 ---
 
