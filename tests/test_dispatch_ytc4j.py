@@ -119,13 +119,12 @@ class DeadlineRenewTests(LoopCase):
         """After run.task is updated to a renamed id, cleanup still removes the old path."""
         from imprint.dispatch import loop
         recorded = '/tmp/imprint-ytc4j-old-worktree'
-        run = store.add({'id': 'rename-clean', 'workspace': 'default', 'task': 'T-oldid01',
-                         'title': 'gone', 'project': 'shop', 'client': 'claude-code', 'role': 'work',
-                         'worktree': recorded, 'distro': None,
-                         'started_at': time.time() - 100, 'ended_at': time.time() - 1,
-                         'outcome': 'ok', 'detail': 'done'})
+        store.add({'id': 'rename-clean', 'workspace': 'default', 'task': 'T-oldid01',
+                   'title': 'gone', 'project': 'shop', 'client': 'claude-code', 'role': 'work',
+                   'worktree': recorded, 'distro': None,
+                   'started_at': time.time() - 100, 'ended_at': time.time() - 1,
+                   'outcome': 'ok', 'detail': 'done'})
         store.update('rename-clean', task='T-newid01')  # as _state_for_run would after a rename
-        run = store.get('rename-clean')
         with patch.object(dispatched, '_state_for_run', return_value={'id': 'T-newid01', 'status': 'done'}), \
              patch('imprint.dispatch.loop.folders.resolve', return_value={'ok': True, 'path': '/tmp/p', 'project': 'shop'}), \
              patch('imprint.dispatch.loop.worktrees.remove_recorded', return_value=True) as remove_rec, \
@@ -134,6 +133,22 @@ class DeadlineRenewTests(LoopCase):
         remove_rec.assert_called_once_with(recorded, None)
         remove_by_id.assert_not_called()
         self.assertTrue(store.get('rename-clean')['cleaned'])
+
+    def test_cleanup_retries_when_recorded_worktree_removal_fails(self):
+        """A busy worktree (remove_recorded False, path still there) is not marked cleaned."""
+        from imprint.dispatch import loop
+        recorded = '/tmp/imprint-ytc4j-busy-worktree'
+        store.add({'id': 'busy-clean', 'workspace': 'default', 'task': self.task,
+                   'title': 'busy', 'project': 'shop', 'client': 'claude-code', 'role': 'work',
+                   'worktree': recorded, 'distro': None,
+                   'started_at': time.time() - 100, 'ended_at': time.time() - 1,
+                   'outcome': 'ok', 'detail': 'done'})
+        with patch.object(dispatched, '_state_for_run', return_value={'id': self.task, 'status': 'done'}), \
+             patch('imprint.dispatch.loop.folders.resolve', return_value={'ok': True, 'path': '/tmp/p', 'project': 'shop'}), \
+             patch('imprint.dispatch.loop.worktrees.remove_recorded', return_value=False), \
+             patch('imprint.dispatch.loop.os.path.exists', return_value=True):
+            self.assertEqual(loop.cleanup(), 0)
+        self.assertIsNone(store.get('busy-clean')['cleaned'])
 
 
 if __name__ == '__main__':
