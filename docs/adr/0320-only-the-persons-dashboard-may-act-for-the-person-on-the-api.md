@@ -9,6 +9,7 @@ description: Person-acting dashboard writes require a per-launch secret that onl
 - Amended by:
   - [ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) — credential lifetime across a reload of an already-authorised page
   - [ADR 0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md) — the list of routes that require the secret: the Board, core memories, Organize, skills, sync, settings and updates
+  - [ADR 0377](0377-the-dashboard-secret-travels-in-a-one-shot-file-not-argv-or-the-environment.md) — launcher hand-off is a one-shot 0600 file; the secret itself never sits in argv or the process environment
 - Related: [ADR 0024](0024-enforce-local-service-boundaries.md) (loopback peer/Host/Origin), [ADR 0249](0249-the-person-answers-claude-codes-permission-prompts-and-questions-from-the-dashboard.md), [ADR 0278](0278-imprint-hosts-cursor-sessions-over-acp-that-only-the-person-starts.md), [ADR 0260](0260-dispatched-codex-sessions-may-reach-loopback-addresses.md), [ADR 0247](0247-the-dispatcher-starts-cursor-cli-with-its-own-settings-in-its-sandbox.md)
 
 ## Context
@@ -38,10 +39,10 @@ An earlier delivery of the secret over `POST /api/ui/dashboard` gated by local O
 
 ## Decision
 
-**Per-launch secret.** Each dashboard server process takes the launcher secret out of `IMPRINT_DASHBOARD_SECRET` at startup, or mints one when unset, and keeps it in `app.state.dashboard_secret`.
-Hosted and Dispatched launchers also exclude the variable when building a child environment.
+**Per-launch secret.** Each dashboard server process takes the launcher secret from a one-shot `0600` file named by `IMPRINT_DASHBOARD_SECRET_FILE` (preferred; [ADR 0377](0377-the-dashboard-secret-travels-in-a-one-shot-file-not-argv-or-the-environment.md)), or from `IMPRINT_DASHBOARD_SECRET` when a container pins one, or mints one when unset, and keeps it in `app.state.dashboard_secret`.
+Hosted and Dispatched launchers exclude both variables when building a child environment.
 
-**Who receives it.** The desktop app and `imprint ui open` supply the secret to the server when they spawn it and to the page in the URL fragment (`#dashboard=…`), which browsers omit from HTTP requests.
+**Who receives it.** The desktop app and `imprint ui open` supply the secret to the server when they spawn it (file path only on argv/env) and to the page in the URL fragment (`#dashboard=…`), which browsers omit from HTTP requests.
 The desktop app supplies the same credential when it opens or navigates its standalone Agents window.
 The React app reads the fragment once into memory, strips it from the location, and sends `X-Imprint-Dashboard` on its API calls.
 `GET /api/ui` reports mode and tutorials, and `POST /api/ui/dashboard` is absent.
@@ -78,7 +79,7 @@ A missing or wrong secret is `403` with "Only the person's dashboard may do this
 
 ## Invalidation conditions
 
-- If an agent that can read the launcher's environment or command line is observed acting for the person in the wild, replace env/argv delivery with a channel only the person's desktop process can open (OS peer credentials or equivalent).
+- If an agent that can read the data directory during the brief window before the child deletes the one-shot file is observed acting for the person in the wild, replace the file with a channel only the person's desktop process can open (OS peer credentials or equivalent); argv/env delivery of the secret value is already replaced by [ADR 0377](0377-the-dashboard-secret-travels-in-a-one-shot-file-not-argv-or-the-environment.md).
 - If person-acting writes beyond this list must be gated the same way, amend this record with the added routes rather than inventing a second secret.
 - If remote dashboard access becomes supported, this secret is not remote authentication; replace the loopback boundary with a real auth design ([ADR 0024](0024-enforce-local-service-boundaries.md)).
 

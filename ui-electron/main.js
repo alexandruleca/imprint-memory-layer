@@ -27,7 +27,22 @@ function arg(name) {
 const UI_URL = arg('--imprint-url') ?? 'http://127.0.0.1:8420';
 const UI_ORIGIN = dashboardURL(UI_URL).origin;
 const NAMED_RUNTIME = { projectDir: arg('--project-dir'), dataDir: arg('--data-dir'), python: arg('--python') };
-const NAMED_SECRET = arg('--imprint-dashboard-secret');
+function takeNamedSecret() {
+  // Prefer a one-shot file (ADR 0320 / T-qr0ww); legacy argv value is refused so
+  // the secret never sits on the process command line.
+  const file = arg('--imprint-dashboard-secret-file');
+  if (file) {
+    try {
+      const secret = fs.readFileSync(file, 'utf8').trim();
+      try { fs.unlinkSync(file); } catch { /* already consumed */ }
+      return secret || null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+const NAMED_SECRET = takeNamedSecret();
 const PORT = new URL(UI_URL).port || '80';
 const PROFILE_DIR = arg('--user-data-dir');
 if (PROFILE_DIR) app.setPath('userData', path.resolve(PROFILE_DIR));

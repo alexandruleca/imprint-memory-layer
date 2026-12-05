@@ -24,6 +24,8 @@ class DesktopService {
   start(onFailure) {
     fs.mkdirSync(this.dataDir, { recursive: true });
     const log = fs.openSync(this.logPath, 'a', 0o600);
+    const secretFile = path.join(this.dataDir, `dashboard-secret.${process.pid}.${Date.now()}`);
+    fs.writeFileSync(secretFile, this.secret, { mode: 0o600 });
     try {
       fs.writeSync(log, `\n--- Imprint desktop start @ ${new Date().toISOString()} ---\n`);
       this.proc = this.spawnProcess(
@@ -35,7 +37,8 @@ class DesktopService {
             ...process.env,
             PYTHONPATH: this.projectDir,
             IMPRINT_DATA_DIR: this.dataDir,
-            IMPRINT_DASHBOARD_SECRET: this.secret,
+            // Path only: the secret never sits in the child's environment (ADR 0320 / T-qr0ww).
+            IMPRINT_DASHBOARD_SECRET_FILE: secretFile,
           },
           windowsHide: true,
           detached: false,

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -83,14 +84,33 @@ class FragmentDeliveryTests(unittest.TestCase):
             self.assertEqual(dashboard_auth.consume_launch_secret(), 'from-launcher')
             self.assertNotIn(dashboard_auth.ENV, os.environ)
 
+    def test_consume_launch_secret_reads_and_deletes_a_one_shot_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = dashboard_auth.write_secret_file(directory, 'from-file')
+            with patch.dict(os.environ, {dashboard_auth.FILE_ENV: str(path)}):
+                self.assertEqual(dashboard_auth.consume_launch_secret(), 'from-file')
+                self.assertNotIn(dashboard_auth.FILE_ENV, os.environ)
+            self.assertFalse(path.exists())
+
+    def test_a_one_shot_file_beats_a_legacy_environment_secret(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = dashboard_auth.write_secret_file(directory, 'from-file')
+            with patch.dict(os.environ, {dashboard_auth.FILE_ENV: str(path),
+                                         dashboard_auth.ENV: 'from-env'}):
+                self.assertEqual(dashboard_auth.consume_launch_secret(), 'from-file')
+                self.assertNotIn(dashboard_auth.ENV, os.environ)
+
     def test_agent_launchers_exclude_an_ambient_dashboard_secret(self):
         from imprint.dispatch import dispatched
         from imprint.hosted import sessions
 
-        with patch.dict(os.environ, {dashboard_auth.ENV: 'from-launcher'}):
+        with patch.dict(os.environ, {dashboard_auth.ENV: 'from-launcher',
+                                     dashboard_auth.FILE_ENV: '/tmp/secret'}):
             for launcher in (dispatched, sessions):
                 with self.subTest(launcher=launcher.__name__):
-                    self.assertNotIn(dashboard_auth.ENV, launcher._env('default', 'run1'))
+                    env = launcher._env('default', 'run1')
+                    self.assertNotIn(dashboard_auth.ENV, env)
+                    self.assertNotIn(dashboard_auth.FILE_ENV, env)
 
 
 class ContainerAddressTests(unittest.TestCase):
