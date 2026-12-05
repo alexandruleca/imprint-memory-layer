@@ -1,5 +1,5 @@
 ---
-title: ADR 0348 — Dispatch waits for outbound Board delivery
+title: ADR 0352 — Dispatch waits for outbound Board delivery
 description: A paired exchange confirms a Dispatched claim when outbound Board reconciliation completes after the claim was recorded.
 ---
 
