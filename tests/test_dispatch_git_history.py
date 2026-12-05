@@ -170,7 +170,7 @@ class HistoryTests(unittest.TestCase):
             git.push_branch(str(self.repo), 'origin', 'task')
 
         push_args, push_options = next((call.args, call.kwargs) for call in command.call_args_list
-                                       if call.args[1] == 'push')
+                                       if git_isolation.subcommand(call.args[1:]) == 'push')
         argv, _ = git.command(*push_args, **push_options)
         hooks_paths = [arg for arg in argv if arg.startswith('core.hooksPath=')]
         expected = git_isolation.no_hooks_folder() if git_isolation.windows_host() else git_isolation.POSIX_NO_HOOKS
@@ -202,7 +202,9 @@ class HistoryTests(unittest.TestCase):
         self.assertFalse((bare / 'refs' / 'heads' / 'task').exists())
 
         local_object.write_bytes(payload)
-        git.push_branch(str(self.repo), 'origin', 'task')
+        linked = self.root / 'linked'
+        git.run(str(self.repo), 'worktree', 'add', '--detach', str(linked), 'task')
+        git.push_branch(str(linked), 'origin', 'task')
         self.assertEqual((bare / object_path).read_bytes(), payload)
         self.assertEqual(_out('--git-dir', str(bare), 'rev-parse', 'task'),
                          _out('-C', str(self.repo), 'rev-parse', 'task'))
