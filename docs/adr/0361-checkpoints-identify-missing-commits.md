@@ -1,5 +1,5 @@
 ---
-title: ADR 0350 — Checkpoints identify missing commits
+title: ADR 0361 — Checkpoints identify missing commits
 description: A checkpoint keeps a missing commit as recorded with a local observation, and expands a commit abbreviation when Git resolves it.
 ---
 

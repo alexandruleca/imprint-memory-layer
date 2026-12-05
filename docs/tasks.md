@@ -84,7 +84,7 @@ The check uses locally available refs and a short Git time budget, with Git runn
 Missing folders, Git errors and timeouts leave the checkpoint saved without a warning.
 The checkpoint stores `pushed` (boolean) and `stacked_on` (Task IDs) when those checks can answer.
 It records `commit_missing` only when Git confirms that the named commit is missing.
-Landing can show the missing checkpoint commit on the device that checked it if it still cannot locate the work. [ADR 0287](adr/0287-agent-checkpoints-record-local-git-observations.md) and [ADR 0350](adr/0350-checkpoints-identify-missing-commits.md).
+Landing can show the missing checkpoint commit on the device that checked it if it still cannot locate the work. [ADR 0287](adr/0287-agent-checkpoints-record-local-git-observations.md) and [ADR 0361](adr/0361-checkpoints-identify-missing-commits.md).
 
 When a holder finishes, it moves the Task to **Review** with a checkpoint saying how it verified the work.
 You, or a different agent session that reviewed it, move it to **Done**; the session that did the work cannot, and neither can the session that moved it to Review, even when another session held the claim (a Dispatched worker that never took the Dispatcher's claim over).
