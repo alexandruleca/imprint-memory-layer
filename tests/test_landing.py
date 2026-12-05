@@ -139,6 +139,21 @@ class LandingReasons(unittest.TestCase):
         self.assertEqual(answer['reason'], landing.UNKNOWN)
         self.assertTrue(answer['unknown'])
 
+    def test_a_missing_checkpoint_is_identified_on_the_device_that_checked_it(self):
+        commit = 'deadbeef' * 5
+        state = self.state(commit=commit)
+        handoff = {**state['last_checkpoint'], 'commit_missing_device': 'this-device'}
+        with patch.object(folders, 'resolve', return_value=self.folder()), \
+             patch.object(tasks, 'handoff', return_value=handoff), \
+             patch.object(landing.actors, '_device', return_value='this-device') as device:
+            answer = landing._compute_one(state, 'default', memo={})
+            self.assertEqual(answer['reason'], 'missing_checkpoint_commit')
+            self.assertIn(commit[:12], answer['action'])
+            self.assertTrue(landing.waits(answer))
+
+            device.return_value = 'elsewhere'
+            self.assertTrue(landing._compute_one(state, 'default', memo={})['unknown'])
+
     def test_shown_label(self):
         self.assertEqual(landing.shown({'landed': True}), 'landed')
         self.assertEqual(landing.shown({'landed': False, 'reason': landing.NOT_PUSHED}),

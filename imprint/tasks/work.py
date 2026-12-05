@@ -367,6 +367,7 @@ def handoff(task: str, workspace: str | None = None) -> dict:
     for checkpoint in reversed(checkpoints):
         files.extend(f for f in checkpoint.get('files', []) if f not in files)
     previous = shown['holder'] or shown.get('previous_holder')
+    missing = {'commit_missing_device': located['by'].get('device')} if located and located.get('commit_missing') else {}
     return {'task': shown, 'previous_holder': previous, 'last_checkpoint': last, 'checkpoints': checkpoints[-10:],
             'branch': (located or {}).get('branch'), 'commit': (located or {}).get('commit'), 'files': files[:100],
-            'conversation': _conversation(previous)}
+            'conversation': _conversation(previous), **missing}

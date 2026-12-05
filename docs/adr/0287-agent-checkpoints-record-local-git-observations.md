@@ -3,8 +3,9 @@ title: ADR 0287 — Agent checkpoints record local Git observations
 description: An agent checkpoint records bounded local Git observations and warns its holder about unpublished or stacked work.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-30
+- Amended by: [ADR 0350](0350-checkpoints-identify-missing-commits.md) — local commit resolution, warnings and evidence for Landing
 - Related: [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md), [ADR 0238](0238-task-branches-travel-through-the-base-branchs-remote.md), [ADR 0268](0268-new-task-branches-start-from-the-projects-main-branch-never-a-tasks-own.md)
 
 ## Context

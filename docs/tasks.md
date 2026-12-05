@@ -75,15 +75,16 @@ A claimed Task is:
 The settings `tasks.lease_minutes`, `tasks.stalling_minutes` and `tasks.stale_minutes` change these times ([configuration](configuration.md)).
 
 When an agent names a branch and commit in `task_edit(action="checkpoint")`, Imprint checks Git in the project's folder on this device.
+An abbreviation that Git resolves is saved as the full hash. If Git positively reports the commit missing, the reply asks the holder to checkpoint the output of `git rev-parse HEAD` and keeps the supplied hash as evidence.
 The checkpoint reply warns **not pushed** when the commit is missing from this device's remote-tracking refs for that branch, and **stacked on T-…** when it finds shared work with another Task branch that the base does not contain.
 The session can push an interactive branch or arrange for the other Task's work to land first.
 Dispatched sessions still get stacking warnings; Imprint publishes their branches at Review, so they skip the push check.
 
 The check uses locally available refs and a short Git time budget, with Git running inside the distribution for WSL folders.
 Missing folders, Git errors and timeouts leave the checkpoint saved without a warning.
-The checkpoint stores the observations as `pushed` (boolean) and `stacked_on` (Task IDs).
-An absent field means the check was skipped or its result was unavailable.
-[ADR 0287](adr/0287-agent-checkpoints-record-local-git-observations.md).
+The checkpoint stores `pushed` (boolean) and `stacked_on` (Task IDs) when those checks can answer.
+It records `commit_missing` only when Git confirms that the named commit is missing.
+Landing can show the missing checkpoint commit on the device that checked it if it still cannot locate the work. [ADR 0287](adr/0287-agent-checkpoints-record-local-git-observations.md) and [ADR 0350](adr/0350-checkpoints-identify-missing-commits.md).
 
 When a holder finishes, it moves the Task to **Review** with a checkpoint saying how it verified the work.
 You, or a different agent session that reviewed it, move it to **Done**; the session that did the work cannot, and neither can the session that moved it to Review, even when another session held the claim (a Dispatched worker that never took the Dispatcher's claim over).

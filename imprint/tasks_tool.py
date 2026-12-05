@@ -856,6 +856,9 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
             return 'Recorded landing checkpoint.\n' + detail(state)
         checkpoint = state['last_checkpoint']
         warnings = []
+        if checkpoint.get('commit_missing'):
+            warnings.append(f"Warning: checkpoint commit {checkpoint['commit']} is missing from this device's project "
+                            'repository. Checkpoint the output of `git rev-parse HEAD`.')
         if checkpoint.get('pushed') is False:
             warnings.append(f"Warning: not pushed. Push {checkpoint['branch']} so others and Land can see it.")
         if stacked_on := checkpoint.get('stacked_on'):
