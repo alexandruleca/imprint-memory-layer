@@ -83,20 +83,21 @@ Each case wrote `config.json` by hand, then imported the package, listed setting
 
 Ten notes were stored with `store` and twelve files ingested (18 chunks). Qdrant was stopped cleanly, a copy of the data folder was damaged in one way per case, and Qdrant was started on it.
 
-| Damage | Points readable | Stored notes lost | Re-ingest |
-| --- | ---: | ---: | --- |
-| WAL deleted | 28 of 28, then 18 of 28 | 0, then 10 | Nothing to restore: the files' chunks survived |
-| One segment deleted | 24 of 28, then 28 of 28 | 0 | Restores the files' chunks |
-| Vectors zeroed | 28 of 28 | 0 | Skips unchanged files, so search keeps ranking on zero vectors |
-| Payload file truncated | 0: reads fail with a 500 | 10 | Stops on the same 500 |
-| ID tracker overwritten | Qdrant does not start | 10 | Cannot run |
-| Collection `config.json` deleted | 0 | 10 | Before: Imprint created an empty collection over the folder. After: Imprint refuses, names the folder and `qdrant.log`, and leaves it alone |
-| Storage folder deleted | 0 | 10 | Restores the files' chunks |
+| Damage | Points readable | Stored notes lost | Re-ingest | `imprint doctor` (2e4a7d08) |
+| --- | ---: | ---: | --- | --- |
+| WAL deleted | 28 of 28, then 18 of 28 | 0, then 10 | Nothing to restore: the files' chunks survived | Reports nothing: no record says what is missing |
+| One segment deleted | 24 of 28, then 28 of 28 | 0 | Restores the files' chunks | Reports nothing |
+| Vectors zeroed | 28 of 28 | 0 | Skips unchanged files, so search keeps ranking on zero vectors | Reports nothing |
+| Payload file truncated | 0: reads fail with a 500 | 10 | Stops on the same 500 | Names the collection and the 500 |
+| ID tracker overwritten | Qdrant does not start | 10 | Cannot run | Qdrant not running |
+| Collection `config.json` deleted | 0 | 10 | Before: Imprint created an empty collection over the folder. After: Imprint refuses, names the folder and `qdrant.log`, and leaves it alone | Names the folder Qdrant skipped |
+| Storage folder deleted | 0 | 10 | Restores the files' chunks | Reports nothing: no collection to check |
 
 Where two figures are given, the two passes differed: what a deleted WAL or segment loses depends on what Qdrant had flushed by then.
 With the collection's `config.json` put back after the fix, Qdrant loaded all 10 notes again.
 `imprint restore` wrote all twelve files back byte for byte in every case, because source snapshots live outside Qdrant.
 Notes stored with `store` live only in Qdrant; a paired device's copy is their only other copy.
+Before 2e4a7d08, `imprint doctor` reported only that Qdrant was ready. It now compares the collection folders with what Qdrant lists, and reads every point's payload: it names the two damages that leave something wrong to see. The others need a record of what should be there, which a copy of the notes outside Qdrant would give (E1, T-fsmp5).
 
 ## Disk full
 
