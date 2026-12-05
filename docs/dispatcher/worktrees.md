@@ -54,7 +54,7 @@ Its fetches and pushes use only https, http, ssh and local paths, sign with your
 Its SSH command, askpass program and credential helpers come from your
 system and global Git settings, including during Git LFS transfers.
 For a per-repository deploy key, put its SSH command in a global
-`includeIf "gitdir:…"` include ([ADR 0397](../adr/0397-imprints-git-uses-the-persons-network-credential-programs.md)).
+`includeIf "gitdir:…"` include ([ADR 0398](../adr/0398-imprints-git-uses-the-persons-network-credential-programs.md)).
 In a linked worktree, Imprint binds `--git-dir` and `--work-tree` to that worktree's own git directory after checking the link names this folder, so merges and pushes stay in the project's repository.
 [ADR 0348](../adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md), [ADR 0349](../adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [ADR 0378](../adr/0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md), [ADR 0379](../adr/0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md), [ADR 0371](../adr/0371-imprints-git-in-a-linked-worktree-uses-that-worktrees-own-git-dir.md).
 

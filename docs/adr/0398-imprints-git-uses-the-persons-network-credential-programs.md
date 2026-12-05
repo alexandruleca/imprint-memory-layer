@@ -1,5 +1,5 @@
 ---
-title: ADR 0397 — Imprint's git uses the person's network credential programs
+title: ADR 0398 — Imprint's git uses the person's network credential programs
 description: Imprint uses SSH and credential programs from system and global Git settings, including the person's conditional includes.
 ---
 
