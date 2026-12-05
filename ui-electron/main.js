@@ -343,6 +343,16 @@ function loadInWindow(contents, url) {
   window.loadURL(url).catch(() => {});
 }
 
+/** Dashboard, Agents and Echo: the windows that already receive #dashboard=
+ * on open and may ask the main process for it again after a reload (ADR 0368).
+ * A missing frame fails closed: every frame shares the preload (ADR 0368). */
+function trustedPersonActingSender(event) {
+  return [win, agentsWin, companionWin].some(window => window?.webContents === event.sender)
+    && event.senderFrame != null
+    && event.senderFrame === event.sender.mainFrame
+    && sameOrigin(event.sender.getURL(), UI_ORIGIN);
+}
+
 /** Re-supply the person-acting fragment after the page strips it (ADR 0330).
  * Same-origin navigations keep it; F5 / Ctrl+R / Cmd+R reload with it. */
 function keepPersonActingSecret(contents, { onCloseKey } = {}) {
@@ -1358,6 +1368,11 @@ ipcMain.on('agents-open', (event, task) => {
   const fromAgents = agentsWin?.webContents === event.sender && sameOrigin(event.sender.getURL(), UI_ORIGIN);
   if (!trustedDashboardSender(event) && !fromAgents) return;
   openAgents(typeof task === 'string' ? task : null);
+});
+// Person-acting secret for a reload that left the fragment off the address
+// (location.reload, force reload): sync, trusted windows only (ADR 0368).
+ipcMain.on('dashboard-person-acting-secret', event => {
+  event.returnValue = trustedPersonActingSender(event) && service?.secret ? service.secret : null;
 });
 ipcMain.handle('startup-state', event => appWindow(event) ? startupState() : null);
 // What the dashboard shows while its server is down, which it cannot ask.

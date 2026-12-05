@@ -30,6 +30,25 @@ class StripTests(DispatchApiCase):
         self.assertEqual([s['id'] for s in shown['next']], [self.task])
         self.assertEqual((shown['running'], shown['recent'], shown['devices']), ([], [], []))
 
+    def test_dispatch_status_always_bounds_client_checks(self):
+        """Dispatch status routes pass the 2 s budget, including refresh (ADR 0369)."""
+        from imprint.dispatch import status as dispatch_status
+        seen = []
+
+        def capture(workspace, **kwargs):
+            seen.append(kwargs)
+            return {'workspace': workspace, 'on': False, 'roles': [], 'clients': [], 'next': [],
+                    'running': [], 'recent': [], 'devices': [], 'held': False, 'refine': False,
+                    'limits': {'today': 0, 'daily': 20}}
+
+        with patch.object(dispatch_status, 'status', side_effect=capture):
+            self.api.get('/api/tasks/dispatch')
+            self.api.post('/api/tasks/dispatch/refresh')
+        self.assertEqual([call.get('client_check_seconds') for call in seen],
+                         [dispatch_status.CLI_CLIENT_CHECK_SECONDS,
+                          dispatch_status.CLI_CLIENT_CHECK_SECONDS])
+        self.assertEqual([call.get('refresh') for call in seen], [False, True])
+
     def test_the_strip_shows_this_workspaces_runs_and_every_exclusion_the_person_set(self):
         from imprint import config
         config.register_workspace('other')

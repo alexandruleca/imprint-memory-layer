@@ -6,7 +6,9 @@ description: Needs you, the Board's comment chip, the toasts and the Task drawer
 - Status: Amended
 - Date: 2026-11-30
 - Amends: [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) — what waits (nothing of an ended Task; every unread comment, not the newest twenty) and when a dismissed row returns (when its reason starts again, not when its Task changes); dismissals reach paired devices
-- Amended by: [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — what waits: a Done Task waiting for the person to merge it is a reason of its own, as its invalidation condition foresaw
+- Amended by:
+  - [ADR 0270](0270-a-shepherd-role-merges-reviewed-work-never-into-main-and-flags-the-rest.md) — what waits: a Done Task waiting for the person to merge it is a reason of its own, as its invalidation condition foresaw
+  - [ADR 0370](0370-assignment-time-lives-on-the-task-projection.md) — assigned-row version from projected `user_assigned_at`
 - Related: [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) (one entry per Task, the Needs-you tab), [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (comments and the agents' inbox, which keeps its twenty), [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (the Board merges between devices; the user's read marks add up), [ADR 0266](0266-ready-for-pickup-hands-a-task-back-to-agents-and-the-dispatchers-counts-start-again.md) (Ready for pickup)
 
 ## Context

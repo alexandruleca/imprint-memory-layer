@@ -86,6 +86,16 @@ function ensureDashboardSecret() {
   const moved = early.__imprintDashboard;
   delete early.__imprintDashboard;
   dashboardSecret = moved !== undefined ? moved || null : takeSecretFromLocation();
+  // Desktop reload that left the fragment off the address: the launcher still
+  // holds the secret and seeds it over IPC (ADR 0368). Browser tabs have no API.
+  if (!dashboardSecret) {
+    try {
+      const seeded = window.electronAPI?.personActingSecret?.();
+      if (typeof seeded === "string" && seeded) dashboardSecret = seeded;
+    } catch {
+      // Preload absent or IPC refused: stay read-only.
+    }
+  }
 }
 
 /** The launch secret's header, for a request made outside ``fetchAPI``. */

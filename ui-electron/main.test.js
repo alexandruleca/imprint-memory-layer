@@ -1275,6 +1275,44 @@ test('a desktop reload re-adds the person-acting secret after the page stripped 
   assert.equal(agents.url, `${ORIGIN}/agents/?window=agents#dashboard=${secret}`);
 });
 
+test('a trusted window gets the person-acting secret over IPC when the fragment is gone (ADR 0368)', async () => {
+  const secret = 'from-launcher';
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`] });
+  await settle();
+  const dashboard = h.windows[1];
+  dashboard.url = `${ORIGIN}/agents/`;
+  const main = {};
+  dashboard.webContents.mainFrame = main;
+  const asked = { sender: dashboard.webContents, senderFrame: main, returnValue: undefined };
+  h.ipcMain.emit('dashboard-person-acting-secret', asked);
+  assert.equal(asked.returnValue, secret);
+
+  const noFrame = { sender: dashboard.webContents, senderFrame: null, returnValue: 'leak' };
+  h.ipcMain.emit('dashboard-person-acting-secret', noFrame);
+  assert.equal(noFrame.returnValue, null, 'a missing frame must not receive the secret');
+
+  h.calls.menu.find(item => item.label === 'Open Agents').click();
+  await settle();
+  const agents = h.windows.at(-1);
+  agents.url = `${ORIGIN}/agents/?window=agents`;
+  const agentsMain = {};
+  agents.webContents.mainFrame = agentsMain;
+  const fromAgents = { sender: agents.webContents, senderFrame: agentsMain, returnValue: undefined };
+  h.ipcMain.emit('dashboard-person-acting-secret', fromAgents);
+  assert.equal(fromAgents.returnValue, secret);
+
+  dashboard.emit('minimize');
+  await settle();
+  const launcher = h.windows.find(w => (w.url || '').includes('/launcher/'));
+  assert.ok(launcher);
+  launcher.url = `${ORIGIN}/launcher/`;
+  const orbMain = {};
+  launcher.webContents.mainFrame = orbMain;
+  const fromOrb = { sender: launcher.webContents, senderFrame: orbMain, returnValue: 'leak' };
+  h.ipcMain.emit('dashboard-person-acting-secret', fromOrb);
+  assert.equal(fromOrb.returnValue, null, 'the orb must not receive the secret');
+});
+
 test('closing the Agents window keeps the app, the dashboard and the orb; it minimizes and maximizes itself', async () => {
   const h = harness({ alreadyUp: true }); await settle();
   const dashboard = h.windows[1];
