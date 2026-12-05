@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { base } from './ui-fixtures';
 
 // An agent's use_workspace for a folder this device has not approved waits in Needs you,
-// where the person approves or declines it (ADR 0378).
+// where the person approves or declines it (ADR 0386).
 
 const now = Date.now() / 1000;
 const request = { id: 'abcd000011112222', workspace: 'beta', folder: '/home/alex/code/app', file: '/home/alex/code/app/.imprint/workspace.json',

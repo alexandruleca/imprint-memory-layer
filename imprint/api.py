@@ -660,7 +660,7 @@ async def api_workspace_root_change(request: Request):
 
 @app.post('/api/workspace/requests/{request_id}/{decision}')
 async def api_workspace_request_answer(request_id: str, decision: str, request: Request):
-    """The person's answer to an agent's use_workspace request (ADR 0378),
+    """The person's answer to an agent's use_workspace request (ADR 0386),
     from Needs you: ``approve`` runs what ``imprint workspace use`` runs for
     its folder (``allow_overlap`` confirms the sharing the list showed),
     ``decline`` forgets it. 404 once it is gone."""
@@ -2197,7 +2197,7 @@ async def api_run_command(command: str, request: Request):
         return refused
 
     try:
-        # The person's dashboard may give a workspace its first root, as a terminal does (ADR 0378).
+        # The person's dashboard may give a workspace its first root, as a terminal does (ADR 0386).
         submitted = job_queue.submit(command, body, first_root=_from_person(request))
     except job_queue.RootNotApproved as error:
         # The dashboard asks to approve the root, then submits the job again.

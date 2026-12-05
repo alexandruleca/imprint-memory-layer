@@ -22,7 +22,7 @@ Both Home and the Needs-you tab offer **Retry** after a failed request or a 30-s
   **Ready for pickup** hands an entry's task back to agents, as on Home.
 - **Dismiss all N** is one call too, also when the list holds comments from other workspaces.
   It says **Dismissed N entries** only when that call worked; otherwise it shows the error and the entries stay.
-- A **Workspace to approve** entry is an agent's `use_workspace` for a project folder this device has not approved for that workspace ([ADR 0378](../adr/0378-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)).
+- A **Workspace to approve** entry is an agent's `use_workspace` for a project folder this device has not approved for that workspace ([ADR 0386](../adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)).
   It names the folder, the workspace and the client that asked; **Approve** does what `imprint workspace use` does in the folder, **Approve and share** when other workspaces' roots cover it.
   **Decline**, or **×**, forgets the request and changes nothing; running `imprint workspace use` in the folder clears it too.
   Requests are this device's own and are listed whatever workspace is on show.

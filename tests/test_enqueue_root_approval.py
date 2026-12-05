@@ -99,7 +99,7 @@ class EnqueueRootApprovalTests(unittest.TestCase):
         self.assertIn('job_id', response.json())
 
     def test_a_workspace_takes_its_first_root_only_from_the_person(self):
-        """ADR 0378: a job the person did not confirm gives no workspace without
+        """ADR 0386: a job the person did not confirm gives no workspace without
         roots its first root, whether it names the folder or passes argv."""
         from imprint.api import app
         from dashboard_client import person_headers

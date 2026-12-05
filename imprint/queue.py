@@ -204,7 +204,7 @@ class RootNotApproved(ValueError):
 class FirstRootNotConfirmed(ValueError):
     """An ingest or refresh, named only by its arguments, into a workspace
     without approved roots, which the person did not confirm: it would give
-    the workspace its first root (ADR 0378)."""
+    the workspace its first root (ADR 0386)."""
 
     def __init__(self, workspace: str):
         super().__init__(f'Workspace {workspace!r} has no approved folder yet, and only the person gives it its first: '
@@ -231,7 +231,7 @@ def submit(command: str, body: dict | None, workspace: str | None = None, *, fir
     runs in the workspace of the job it repeats). ``first_root``: the person
     confirmed this job (the dashboard's secret), so an ingest or refresh may
     give a workspace without approved roots its first root, as a command in
-    a terminal does; without it that root needs approval first (ADR 0378).
+    a terminal does; without it that root needs approval first (ADR 0386).
     """
     _init_db()
     # Capture the workspace now, rather than when this job eventually runs.

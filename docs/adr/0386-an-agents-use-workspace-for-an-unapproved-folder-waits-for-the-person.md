@@ -1,5 +1,5 @@
 ---
-title: ADR 0378 — An agent's use_workspace for an unapproved folder waits for the person
+title: ADR 0386 — An agent's use_workspace for an unapproved folder waits for the person
 description: The use_workspace MCP tool approves no new root and writes no project file itself; it records a device-local request that the person approves or declines on Needs you, or settles by running imprint workspace use in the folder, while a folder already approved for that workspace still switches at once; the dashboard API's root changes and a queued job's first root of a workspace need the person's dashboard too.
 ---
 

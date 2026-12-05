@@ -210,7 +210,7 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
   const question = entry.rows.find((row) => row.question);
   // A day's Mend digest is read in the entry; its title opens the Mend log where there is one (ADR 0315).
   const digest = entry.rows.find((row) => row.digest)?.digest;
-  // An agent's request to approve a project folder for a workspace is answered in the entry (ADR 0378).
+  // An agent's request to approve a project folder for a workspace is answered in the entry (ADR 0386).
   const approval = entry.rows.find((row) => row.approval)?.approval;
   const { simple } = useUiMode();
   const openEntry = () => (digest && !simple ? openMendLog() : onOpen(entry.task));

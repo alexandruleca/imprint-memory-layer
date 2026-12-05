@@ -43,7 +43,7 @@ def validate_workspace(workspace: str) -> tuple[str | None, str | None]:
     if err:
         return None, f"Invalid workspace name: {err}"
     if workspace not in config.get_known_workspaces():
-        # Other workspaces' names stay out of the error (ADR 0378): the person lists them.
+        # Other workspaces' names stay out of the error (ADR 0386): the person lists them.
         return None, (f"Unknown workspace '{workspace}'. Ask the user which workspace to use; "
                       f"`imprint workspace` lists this device's workspaces, and use_workspace creates "
                       f"a new one once the user chooses it.")

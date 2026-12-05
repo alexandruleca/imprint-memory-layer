@@ -3,7 +3,7 @@
 Also which workspace a directory belongs to (ADR 0072): a project's
 ``.imprint/workspace.json`` proposes one, and this device's approved roots
 decide whether it is honoured. A new root an agent asks for through
-``use_workspace`` waits as a request until the person approves it (ADR 0378).
+``use_workspace`` waits as a request until the person approves it (ADR 0386).
 
 Stdlib only: the session-start and Stop hooks resolve a session's workspace
 through it.
@@ -35,7 +35,7 @@ def _db():
         conn.execute('CREATE TABLE IF NOT EXISTS roots (workspace TEXT, path TEXT, PRIMARY KEY(workspace, path))')
         conn.execute('CREATE TABLE IF NOT EXISTS exclusions (workspace TEXT, kind TEXT, path TEXT, recursive INTEGER, PRIMARY KEY(workspace, kind, path))')
         conn.execute('CREATE TABLE IF NOT EXISTS project_roots (workspace TEXT, project TEXT, path TEXT, PRIMARY KEY(workspace, project))')
-        # Agents' use_workspace requests waiting for the person (ADR 0378). Device-local, never synced.
+        # Agents' use_workspace requests waiting for the person (ADR 0386). Device-local, never synced.
         conn.execute('CREATE TABLE IF NOT EXISTS use_requests (path TEXT, workspace TEXT, session TEXT, '
                      'client TEXT, asked_at REAL, PRIMARY KEY(path, workspace))')
         # Placement rules for moved memories (imprint.projects, ADR 0036)
@@ -135,7 +135,7 @@ def unapproved_root(path, workspace=None, *, bind_first=True):
     whose roots it overlaps: adding it then needs their sharing confirmed
     (ADR 0015). Without ``bind_first`` that first root needs approval too:
     a job the person did not confirm gives no workspace its first root
-    (ADR 0378).
+    (ADR 0386).
     """
     ws, path = workspace_name(workspace), canonical(path)
     root = ingest_root(path)
@@ -418,7 +418,7 @@ def use_workspace(name, directory, *, allow_overlap=False):
     """Assign the project at ``directory`` to workspace ``name`` on this device.
 
     The person's choice: the CLI's ``imprint workspace use``, and Approve on
-    an agent's request in the dashboard (ADR 0378). Creates the workspace if
+    an agent's request in the dashboard (ADR 0386). Creates the workspace if
     it is new (like the CLI and dashboard), approves ``directory`` as one of
     its roots unless a root of it already contains the directory, writes
     ``directory/.imprint/workspace.json`` and settles an agent's request for
@@ -446,7 +446,7 @@ def _assign(conn, name, directory, claims, overlaps):
             'file': client_path(str(file)), 'root_added': approved, 'overlaps': overlaps, 'pending': False}
 
 
-# ── An agent's use_workspace: the person approves a new root (ADR 0378) ──
+# ── An agent's use_workspace: the person approves a new root (ADR 0386) ──
 
 def request_workspace(name, directory, *, allow_overlap=False, session=None, client=None):
     """What the ``use_workspace`` MCP tool does for an agent in a project.

@@ -219,7 +219,7 @@ The file goes in the project folder: the nearest folder, from the current direct
 Agents ask through the `use_workspace` MCP tool. When a session starts in a project no workspace is assigned to, or whose file names a workspace this device has not approved, the session-start hook (Claude Code, Codex, GitHub Copilot) and the first Imprint tool result tell the agent to ask you once: pick an existing workspace, confirm the proposed one or name a new one. The agent then calls `use_workspace` with your answer.
 
 When a root of that workspace already contains the project folder, this device approved it before, so `use_workspace` writes the file and switches the running session without a restart.
-Otherwise approving the folder is yours, not the agent's ([ADR 0378](adr/0378-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)).
+Otherwise approving the folder is yours, not the agent's ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)).
 The tool creates the workspace if it is new, adds no root and writes no file, and puts a request on the dashboard's **Needs you** list (Home, the Board and the Agents page's Needs-you tab), then tells the agent so.
 **Approve** there does what `imprint workspace use` does in the folder; it reads **Approve and share** when other workspaces' roots cover the folder, and approving confirms that sharing.
 **Decline**, or dismissing the entry, forgets the request and changes nothing.
@@ -274,7 +274,7 @@ Live sync works on one workspace, end-to-end encrypted, and never switches the a
 
 ## Approved roots and sharing
 
-The first ingest binds a directory (a single file binds its parent): in a terminal, or from the dashboard. A queued or scheduled job the person did not start there gives no workspace its first root ([ADR 0378](adr/0378-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)). Later ingest/refresh targets must stay inside approved roots. Additional roots require explicit approval:
+The first ingest binds a directory (a single file binds its parent): in a terminal, or from the dashboard. A queued or scheduled job the person did not start there gives no workspace its first root ([ADR 0386](adr/0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)). Later ingest/refresh targets must stay inside approved roots. Additional roots require explicit approval:
 
 ```bash
 imprint workspace roots

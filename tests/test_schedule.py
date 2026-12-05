@@ -295,7 +295,7 @@ class ApiTests(Case):
         self.assertEqual(ok.json()["payload"], {"command": "refresh-urls"})
 
     def test_a_scheduled_ingest_gives_no_workspace_its_first_root(self):
-        # ADR 0378: only the person gives a workspace without roots its first folder.
+        # ADR 0386: only the person gives a workspace without roots its first folder.
         from imprint import workspace_policy
         folder = self.data.parent / "project"
         folder.mkdir()

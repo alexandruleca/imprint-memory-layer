@@ -59,7 +59,7 @@ class RouteMatchTests(unittest.TestCase):
                 ('PUT', '/api/config/dispatch.deploy_branches'), ('DELETE', '/api/config/tagger.llm_provider'),
                 ('PUT', '/api/settings/simple/privacy'), ('POST', '/api/update'),
                 ('POST', '/api/tasks/T-abc12/move?x=1'), ('POST', '/api/agents/conv-1/messages'),
-                # ADR 0378: the person's answer to an agent's request to approve a project folder.
+                # ADR 0386: the person's answer to an agent's request to approve a project folder.
                 ('POST', '/api/workspace/requests/0123abcd/approve'),
                 ('POST', '/api/workspace/requests/0123abcd/decline'), ('POST', '/api/workspace/roots')):
             with self.subTest(method=method, path=path):
@@ -230,7 +230,7 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(remote_message.status_code, 403)
 
     async def test_an_agent_cannot_approve_its_own_workspace_request(self):
-        # ADR 0378: only the person's dashboard approves a folder an agent asked for.
+        # ADR 0386: only the person's dashboard approves a folder an agent asked for.
         import tempfile
         from pathlib import Path
         from imprint import workspace_policy as policy

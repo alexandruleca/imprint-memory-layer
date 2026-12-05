@@ -1641,10 +1641,10 @@ export type NeedsYouRow = {
   escalated?: boolean;
   /** A day's Mend digest (ADR 0315): its first entries, how many more, and the Tasks Mend filed. */
   digest?: MendDigest;
-  /** An agent's request to approve a project folder for a workspace, approved or declined here (ADR 0378). */
+  /** An agent's request to approve a project folder for a workspace, approved or declined here (ADR 0386). */
   approval?: WorkspaceRequest;
 };
-/** An agent's use_workspace for a folder this device has not approved for that workspace (ADR 0378). */
+/** An agent's use_workspace for a folder this device has not approved for that workspace (ADR 0386). */
 export type WorkspaceRequest = {
   id: string; workspace: string; folder: string; file: string;
   session: string | null; client: string | null; asked_at: number;
@@ -1680,12 +1680,12 @@ export function dismissNeedsYouRows(rows: Pick<NeedsYouRow, "id" | "workspace">[
   });
 }
 
-/** Approve an agent's workspace request: what `imprint workspace use` does in its folder (ADR 0378). */
+/** Approve an agent's workspace request: what `imprint workspace use` does in its folder (ADR 0386). */
 export function approveWorkspaceRequest(id: string, allowOverlap: boolean) {
   return fetchAPI<{ workspace: string; project: string; file: string; root_added: boolean; overlaps: string[] }>(
     `/api/workspace/requests/${encodeURIComponent(id)}/approve`, { method: "POST", body: JSON.stringify({ allow_overlap: allowOverlap }) });
 }
-/** Decline an agent's workspace request: it is forgotten and nothing changes (ADR 0378). */
+/** Decline an agent's workspace request: it is forgotten and nothing changes (ADR 0386). */
 export function declineWorkspaceRequest(id: string) {
   return fetchAPI<{ workspace: string; folder: string; declined: boolean }>(
     `/api/workspace/requests/${encodeURIComponent(id)}/decline`, { method: "POST", body: "{}" });

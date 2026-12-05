@@ -11,7 +11,7 @@ waiting for the person's answer on the Agents page, and Questions agents
 asked on Tasks, answered right in the list, with those
 Imprint answered by their recommendation, which the person may still
 change (ADR 0256), and agents' requests to approve a project folder for
-a workspace, approved or declined right in the list (ADR 0378).
+a workspace, approved or declined right in the list (ADR 0386).
 
 A row stays until its reason ends or the person dismisses it, and nothing
 of a Cancelled Task waits (ADR 0265). A Done Task waits only while its work
@@ -409,7 +409,7 @@ WORKSPACE_REQUEST = 'workspace:'
 
 def _workspace_requests(workspace: str) -> list[dict]:
     """Agents' requests to approve a project folder for a workspace on this
-    device (ADR 0378), each answered in the list: Approve, or Decline, which
+    device (ADR 0386), each answered in the list: Approve, or Decline, which
     dismissing it does too. Device-wide, so they show whatever workspace is
     on show."""
     from . import workspace_policy
@@ -505,7 +505,7 @@ def dismiss_many(row_ids: list[str], workspace: str | None = None) -> int:
 
 
 def _decline(request: str) -> bool:
-    """Dismissing an agent's workspace request declines it (ADR 0378). True when it was waiting."""
+    """Dismissing an agent's workspace request declines it (ADR 0386). True when it was waiting."""
     from . import workspace_policy
     try:
         workspace_policy.decline_request(request)

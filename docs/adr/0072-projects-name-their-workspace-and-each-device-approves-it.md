@@ -11,7 +11,7 @@ description: A project's .imprint/workspace.json proposes its workspace and this
   - [ADR 0034](0034-learn-from-client-stores-by-conversation-ownership.md) — a project file this device approved assigns its project's conversations to the one workspace it names, and the Stop hook learns in the session's workspace
 - Amended by:
   - [ADR 0100](0100-explicit-workspace-inbox-for-unassigned-conversations.md) — an explicit optional inbox for directory-free conversations
-  - [ADR 0378](0378-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md) — `use_workspace` in a project no longer approves a new root or writes the project file on the agent's call
+  - [ADR 0386](0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md) — `use_workspace` in a project no longer approves a new root or writes the project file on the agent's call
 - Related: [ADR 0016](0016-sync-direction-and-workspace-sharing.md), [ADR 0026](0026-windows-installer-wsl-client-bridge.md), [ADR 0045](0045-setting-choices-and-gpu-auto-select.md), [ADR 0053](0053-connect-clients-without-touching-the-runtime.md), [workspaces](../workspaces.md)
 
 ## Context

@@ -450,7 +450,7 @@ class QuestionTests(NeedsYouCase):
 
 class WorkspaceRequestTests(NeedsYouCase):
     """An agent's use_workspace for a folder this device has not approved
-    waits for the person in the list (ADR 0378)."""
+    waits for the person in the list (ADR 0386)."""
 
     def ask(self, name='beta'):
         from imprint import workspace_policy as policy

@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 
 /**
  * Approve or decline an agent's request to use a workspace for a project
- * folder this device has not approved for it (ADR 0378). Approve does what
+ * folder this device has not approved for it (ADR 0386). Approve does what
  * `imprint workspace use` does in that folder: it approves the folder as a
  * root of the workspace and writes .imprint/workspace.json there; when other
  * workspaces' roots cover the folder, approving also confirms the sharing
