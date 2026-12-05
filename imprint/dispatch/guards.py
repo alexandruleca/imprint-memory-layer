@@ -301,7 +301,7 @@ _BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
 
 _REPOINTED_BASE = re.compile(r'^Repointed the Task base to (\S+) at ([0-9a-f]{40,64})\.$')
 
-def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
+def branch_base(task: str, workspace: str | None) -> tuple[str, str, str | None] | None:
     """The explicit base correction, or the first Dispatcher branch origin (ADR 0223)."""
     try:
         history = tasks.history(task, workspace=workspace)
@@ -309,14 +309,22 @@ def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
         return None
     for event in reversed(history):
         if event['kind'] == 'checkpoint' and event.get('actor') == 'system':
-            if corrected := _REPOINTED_BASE.fullmatch(event['data'].get('text') or ''):
-                return corrected.group(1), corrected.group(2)
+            text = event['data'].get('text')
+            tip = event['data'].get('commit')
+            corrected = _REPOINTED_BASE.fullmatch(text) if isinstance(text, str) else None
+            if corrected and isinstance(tip, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', tip):
+                return corrected.group(1), corrected.group(2), tip
     for event in history:
         if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
             made = _BASE_BRANCH.search(event['data'].get('text') or '')
             if made:
-                return made.group(1), made.group(2)
+                return made.group(1), made.group(2), None
     return None
+
+
+def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
+    base = branch_base(task, workspace)
+    return (base[0], base[1]) if base else None
 
 
 def recorded_base(task: str, workspace: str | None) -> str | None:

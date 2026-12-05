@@ -201,7 +201,7 @@ def _fresh_base(folder: dict, base: str, target: str | None = None,
 def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
             base: str | None = None, target: str | None = None,
             refresh_error: str | None = None, prior_branch: str | None = None,
-            prior_tip: str | None = None) -> dict:
+            prior_tip: str | None = None, required_tip: str | None = None) -> dict:
     """Make or reuse the Task's worktree. A continued branch takes in its
     original base before the session starts. ``start`` is the last recorded
     work, and ``target`` may pin a base already fetched for Blocker checks.
@@ -219,6 +219,12 @@ def prepare(folder: dict, task_id: str, title: str, *, start: str | None = None,
     branch = existing if existing is not None else _task_branch(folder, task_id)
     if existing is not None and not existing.startswith(branch_prefix(task_id)):
         raise git.GitError(f'{path} is not on the branch of {task_id}')
+    if required_tip:
+        local_ref = f'refs/heads/{branch}' if branch else None
+        for source in filter(None, (local_ref, prior_tip, start)):
+            if not git.is_ancestor(folder['path'], required_tip, source):
+                raise git.GitError(f'{source} does not contain the verified ported tip {required_tip[:12]}. '
+                                   'Preserve the old work and align the Task branch with the published tip before retrying.')
     fresh = not branch and start is None
     where = wsl_native(folder, path)
     base_source = base_reason = None

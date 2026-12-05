@@ -499,6 +499,26 @@ class RepointBaseTests(DeployCase):
             self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
         self.assertEqual(prepare.call_args.kwargs['base'], 'dev')
 
+    def test_review_preserves_a_divergent_local_branch_and_the_verified_remote_tip(self):
+        guards.repoint_base(self.task, self.tip, 'default')
+        tasks.move(self.task, 'review', actor=tasks.USER)
+        old = _out('-C', str(self.repo), 'rev-parse', 'dev')
+        _git(self.repo, 'branch', '-f', self.branch, old)
+        with self.assertRaisesRegex(dispatched.StartFailed, 'does not contain the verified ported tip'):
+            dispatched.start(self.task, role='review')
+        self.assertEqual(_out('-C', str(self.repo), 'rev-parse', self.branch), old)
+        self.assertEqual(self.remote(f'refs/heads/{self.branch}'), self.tip)
+
+    def test_cli_reports_a_deleted_remote_task_branch_without_a_traceback(self):
+        _git(self.repo, 'push', '-q', 'origin', '--delete', self.branch)
+        from contextlib import redirect_stderr
+        from io import StringIO
+
+        with redirect_stderr(StringIO()) as errors:
+            self.assertEqual(cli_tasks.main(['dispatch', 'repoint-base', self.task, self.tip]), 1)
+        self.assertIn('imprint tasks:', errors.getvalue())
+        self.assertNotIn('Traceback', errors.getvalue())
+
     def test_repoint_refuses_a_moved_tip_or_a_branch_behind_the_base(self):
         with self.assertRaisesRegex(ValueError, 'published tip'):
             guards.repoint_base(self.task, 'b' * 40, 'default')

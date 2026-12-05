@@ -331,7 +331,11 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     if action == 'repoint-base':
         if os.environ.get('IMPRINT_DISPATCH_RUN'):
             raise PermissionError('Only the person can re-point a Task base')
-        state = guards.repoint_base(args.task, args.tip, name)
+        from .dispatch import git
+        try:
+            state = guards.repoint_base(args.task, args.tip, name)
+        except git.GitError as error:
+            raise ValueError(str(error)) from error
         _print(state, as_json, state['last_checkpoint']['text'])
         return
     if action == 'release-workflow':
