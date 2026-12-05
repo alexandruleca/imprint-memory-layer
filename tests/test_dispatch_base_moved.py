@@ -150,10 +150,14 @@ class BaseMovedBroke(BaseMovedCase):
     def test_a_failure_the_base_shows_too_is_not_put_down_to_the_move(self):
         self.shape()
         pr_ci.check('default')
-        runs = [('shop', REPO, 'dev', {'conclusion': 'failure', 'databaseId': 7})]
+        base = git(self.work, 'rev-parse', 'dev')  # a failed push run on the base's head, as _ci_answer keeps it
+        runs = [('shop', REPO, 'dev', {'conclusion': 'failure', 'databaseId': 7, 'workflowDatabaseId': 11,
+                                       'headSha': base})]
         with patch.object(symptoms, '_ci_runs', return_value=runs):
             rows = symptoms.compute('default', ci=symptoms.CACHED)
         self.assertEqual([r['kind'] for r in rows if r.get('pr') == 99], [symptoms.PR_CI_FAILED])
+        [base_red] = [r for r in rows if r['kind'] == symptoms.CI_FAILED]
+        self.assertIn(f'CI failed on dev at {base[:12]}', base_red['facts'])
 
     def test_a_failure_other_prs_show_too_stays_the_bases(self):
         self.shape()
