@@ -48,8 +48,8 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
 
 ## Validation
 
-On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment:
+On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment, at `cd3ecf0c`:
 
-- `tests/test_note_journal.py`: store journals a note; `replace_source` journals none; delete and scrub drop or replace the mid; restore `--notes --apply` brings deleted notes back; a mismatched embedding identity is skipped; wipe's database list includes the notes file.
-- `evals/reliability` exp5 after this change: each of the seven corruptions that can open or recreate the collection restores every stored note via `--notes`; `collection_config_deleted` still refuses until the folder is set aside.
+- `tests/test_note_journal.py`: store journals a note; a `source_format` chunk is not journaled; delete and scrub drop or replace the mid; restore `--notes --apply` brings deleted notes back; a mismatched embedding identity is skipped; wipe's database list includes the notes file.
+- `python -m evals.reliability.run exp5` (191 s): overall **DEGRADED** (damage detected), `stored_memories_lost_for_good` **0** in all seven corruptions, and `stored_memories_present_after_notes_restore` **10** of 10 in each. `payload_truncated`, `id_tracker_garbage` and `collection_config_deleted` needed the documented set-aside of the collection folder before `--notes` could fill an empty one; the others restored without it.
 - Not verified: native Windows and macOS; a full upkeep pass against a large live store.
