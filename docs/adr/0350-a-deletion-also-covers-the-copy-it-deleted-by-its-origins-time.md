@@ -55,7 +55,7 @@ The rule applies to memories and to recordings (`sync_deletions.covers`).
 - A deletion made on a device whose clock lags now deletes the copies that came from the deleted one and keeps them out, on every device the deletion reaches.
 - A copy stored again later on the device that recorded it stays, as ADR 0176 intended.
 - This rule deletes and refuses only copies the old rule kept, never fewer.
-  It can delete a copy stored again on another device whose clock is behind the origin's, if that copy's time is not after the one deleted.
+  It can delete a copy stored again on a device whose clock is behind the origin's, the deleting device included, if that copy's time is not after the one deleted.
   That copy is not imported where the deletion is held, until the person stores it again or the deletion expires.
 - A copy indexed independently within the clock lag before the deletion still comes back, as it did before this change.
 - An older release compares by the deletion's time, as before, and a pair with one keeps applying deletions both ways.
@@ -79,7 +79,7 @@ On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment:
   - a deletion without a copy time compares by its own time;
   - odd and expired times are ignored.
   The first test fails when `covers` compares only the deletion's time.
-- `LocalDeletionTests`: the person's deletions and a new version of a source record each copy's time. `ApplyTests`: a deletion applied here travels on with the deleted copy's time.
+- `LocalDeletionTests`: the person's deletions, a purge and a new version of a source record each copy's time. `ApplyTests`: a deletion applied here travels on with the deleted copy's time.
 - `tests/test_recording_sync.py`: a recording deleted on a device whose clock lags is deleted on the other device and refused on import.
 - `tests/test_sync_pairs.py`, two devices through a relay: the copy's time travels beside the deletion; a deletion without one goes without, and the other device applies it by time.
 

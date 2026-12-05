@@ -211,6 +211,20 @@ class LocalDeletionTests(StoreCase):
         with self.assertRaises(ValueError):
             vs._propagate(None, [], 'some')
 
+    def test_a_purge_records_each_copys_time_so_a_lagging_clock_keeps_it(self):
+        from imprint import purge
+        now = time.time()
+        mine, theirs = self.store(['purged first part', 'purged second part'], source='project/purged.py')
+        self.from_elsewhere([theirs])
+        client, coll = vs._ensure_collection()
+        client.set_payload(coll, {'recorded_at': now - 60}, points=[vs._point_uuid(theirs)])
+        with patch.object(sync_deletions.time, 'time', return_value=now - 300):  # This device's clock lags.
+            purge.purge('project/purged.py', kind='source', apply=True)
+        self.assertEqual(self.recorded(), {mine, theirs})
+        self.assertEqual(sync_deletions.deleted_copies(self.workspace)[theirs], now - 60)
+        # The other device's copy, recorded after this device's clock, is still refused.
+        self.assertEqual(sync_deletions.blocked(self.workspace, [{'id': theirs, 'recorded_at': now - 60}]), {theirs})
+
     def test_a_new_version_of_a_source_records_only_the_replaced_chunks_this_device_recorded(self):
         old = self.store(['version one first', 'version one second'], source='project/app.py')
         self.from_elsewhere(old[1:])
