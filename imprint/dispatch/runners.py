@@ -75,7 +75,8 @@ class Runner:
 
     def argv(self, binary: str, context: dict) -> list[str]:
         """The command line; ``context`` holds ``session_id``, ``cwd``,
-        ``git_dir`` (the repository's git folder, which commits write to),
+        ``git_dir`` (the repository's git folder, which commits write to and
+        no runner's sandbox may write, ADR 0347),
         ``last_message`` (a file for the client's final message),
         ``client_dir`` (a folder of this run's own, as the client sees it) and
         ``tmp_dir`` (the run's temp folder, its ``TMPDIR``, ADR 0324)."""
@@ -256,11 +257,13 @@ class Codex(Runner):
         # The prompt goes in on stdin. --approve-for-me runs commands in the
         # workspace-write sandbox and has approval requests reviewed for it
         # (Codex refuses --sandbox beside it). The sandbox writes in the
-        # worktree only, plus the repository's git folder its commits go to;
-        # where ``offers`` found it safe, its commands may use loopback (ADR 0260).
-        # Its sandbox writes in $TMPDIR, the run's own temp folder, unless the
-        # person's settings exclude it: named here too (ADR 0324).
-        roots = [context['git_dir'], *([context['tmp_dir']] if context.get('tmp_dir') else [])]
+        # worktree only; where ``offers`` found it safe, its commands may use
+        # loopback (ADR 0260). Its sandbox writes in $TMPDIR, the run's own
+        # temp folder, unless the person's settings exclude it: named here too
+        # (ADR 0324). Never the repository's git folder: it holds the settings
+        # and hooks git runs outside the sandbox, and commits already go
+        # through the reviewed escalation (ADR 0347).
+        roots = [context['tmp_dir']] if context.get('tmp_dir') else []
         writable = f"sandbox_workspace_write.writable_roots=[{', '.join(toml_string(root) for root in roots)}]"
         loopback = list(CODEX_LOOPBACK) if context.get('loopback') else []
         return [binary, 'exec', '--approve-for-me', '-C', context['cwd'], '-c', writable, *loopback, '--json',

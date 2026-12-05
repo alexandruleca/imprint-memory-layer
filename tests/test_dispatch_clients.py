@@ -197,9 +197,8 @@ class CodexRunTests(ClientsCase):
         self.assertIn('escalated permissions', seen['prompt'])  # how to commit from its sandbox
         key, roots = seen['argv'][seen['argv'].index('-c') + 1].split('=', 1)
         self.assertEqual(key, 'sandbox_workspace_write.writable_roots')
-        # Its git folder, and its run's own temp folder (ADR 0324).
-        self.assertEqual(tomllib.loads(f'roots = {roots}')['roots'],
-                         [str((self.repo / '.git').resolve()), str(self.home / '.imprint' / 'tmp' / run['id'])])
+        # Its run's own temp folder (ADR 0324), never the repository's git folder (ADR 0347).
+        self.assertEqual(tomllib.loads(f'roots = {roots}')['roots'], [str(self.home / '.imprint' / 'tmp' / run['id'])])
         claims = [e for e in tasks.history(self.task) if e['kind'] == 'claimed']
         self.assertTrue(claims[-1]['session'].startswith('process:'))
         self.assertIn(claims[-1]['session'], tasks.dispatched_sessions())
