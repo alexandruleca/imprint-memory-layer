@@ -70,6 +70,19 @@ class LinkedWorktreeGitTests(unittest.TestCase):
         self.assertEqual(git.run(str(self.worktree), 'rev-parse', '--show-toplevel'),
                          str(self.worktree.resolve()))
 
+    def test_an_agent_worktree_without_a_gitdir_record_is_refused(self):
+        """Under .imprint/worktrees (or .claude/worktrees), a .git file that is
+        not a linked worktree is refused; the submodule-style -C fallback does not apply."""
+        nest = tempfile.TemporaryDirectory()
+        self.addCleanup(nest.cleanup)
+        wt = Path(nest.name) / '.imprint' / 'worktrees' / 'proj' / 'T-abcde'
+        wt.mkdir(parents=True)
+        (wt / '.git').write_text(f'gitdir: {self.other / ".git"}\n', encoding='utf-8')
+
+        with self.assertRaises(git.GitError) as raised:
+            git.command(str(wt), 'rev-parse', 'HEAD')
+        self.assertIn('does not name this folder', str(raised.exception))
+
 
 if __name__ == '__main__':
     unittest.main()

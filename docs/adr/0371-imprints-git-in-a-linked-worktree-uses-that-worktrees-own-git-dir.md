@@ -23,7 +23,7 @@ Imprint must use the worktree that belongs to that folder, not another repositor
   When the link is empty, not a worktree link, or names a git directory whose record is not this folder, `command` raises `GitError` and no git process starts.
 - **Main checkouts and other `.git` files unchanged.**
   A folder whose `.git` is a directory keeps `git -C <folder>`.
-  A `.git` file whose target has no worktree `gitdir` record (a submodule or a separately managed git directory) also keeps `git -C <folder>`.
+  A `.git` file whose target has no worktree `gitdir` record (a submodule or a separately managed git directory) also keeps `git -C <folder>`, **except** under an agent worktree root (`.imprint/worktrees` or `.claude/worktrees`): those folders must be linked worktrees, so a `.git` file without a matching `gitdir` record is refused.
   Callers that already pass `--git-dir` keep that form.
 
 ## Rejected alternatives
@@ -48,7 +48,7 @@ Imprint must use the worktree that belongs to that folder, not another repositor
 ## Validation
 
 On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment and git 2.53:
-- `tests/test_dispatch_git_worktree.py`: a linked worktree's argv uses `--git-dir` and `--work-tree`; a main checkout keeps `-C`; a link that names another linked worktree's git directory raises `GitError`; a `.git` file without a worktree `gitdir` record (submodule-style) keeps `-C`.
+- `tests/test_dispatch_git_worktree.py`: a linked worktree's argv uses `--git-dir` and `--work-tree`; a main checkout keeps `-C`; a link that names another linked worktree's git directory raises `GitError`; a `.git` file without a worktree `gitdir` record (submodule-style) keeps `-C` outside agent worktrees and is refused under `.imprint/worktrees`.
 - `tests/test_dispatch_folders.py`'s argv checks for non-existent paths still use `-C`.
 - `tests/test_dispatch_deploy.py` (48 tests) and `tests/test_dispatch_run.py` (45 tests) with this change; `tests/test_dispatch_refguard.py`.
 
