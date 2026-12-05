@@ -94,10 +94,15 @@ def _check_blockers(conn: sqlite3.Connection, uid: str, blockers: list[str]) -> 
 
 def create(title: str, *, project: str, description: str = '', status: str = 'backlog', priority: str = 'P2',
            acceptance=(), tags=(), assignees=(), feature: str | None = None, blockers=(), kind: str = 'task',
-           actor: dict | None = None, workspace: str | None = None) -> dict:
+           actor: dict | None = None, workspace: str | None = None,
+           generation_session: str | None = None) -> dict:
     """Put a new Task on the workspace's Board. A Feature (``kind='feature'``)
     groups Tasks and its status follows theirs, so it starts in Backlog
-    whatever its criteria (ADR 0242)."""
+    whatever its criteria (ADR 0242).
+
+    ``generation_session`` attributes Generation to a Dispatched run without
+    rewriting the caller's event session (ADR 0375).
+    """
     actor = _actor(actor)
     title = _text(title, 'title', TITLE_CHARS, required=True)
     project = _project_name(project)
@@ -117,6 +122,8 @@ def create(title: str, *, project: str, description: str = '', status: str = 'ba
             'assignees': _assignees(assignees)}
     if kind == 'feature':
         data['kind'] = kind  # A Task's events stay as earlier releases wrote them.
+    if generation_session:
+        data['generation_session'] = str(generation_session)
     with _writing(workspace) as conn:
         uid = uuid.uuid4().hex
         if feature:
@@ -197,13 +204,19 @@ def append(task: str, text: str, *, actor: dict | None = None, workspace: str | 
 
 
 def move(task: str, status: str, *, position: float | None = None, actor: dict | None = None,
-         workspace: str | None = None) -> dict:
-    """Move a Task to another status, and optionally to a position in it."""
+         workspace: str | None = None, generation_session: str | None = None) -> dict:
+    """Move a Task to another status, and optionally to a position in it.
+
+    ``generation_session`` attributes Generation to a Dispatched run without
+    rewriting the caller's event session used for holder checks (ADR 0375).
+    """
     status = status_ref(status)
     actor = _actor(actor)
     data = {'status': status}
     if position is not None:
         data['position'] = float(position)
+    if generation_session:
+        data['generation_session'] = str(generation_session)
 
     def check(conn, uid, state):
         if actor['kind'] == 'agent':

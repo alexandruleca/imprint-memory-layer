@@ -7,7 +7,7 @@ description: A Ready Task a Dispatched session creates while working a Task of t
 - Date: 2026-11-29
 - Amends: [ADR 0227](0227-dispatched-work-never-feeds-the-dispatcher-until-the-person-moves-it.md) — its guard: only work fed by a session that works on a follow-up (Generation 2) waits for the person, and a Dispatched session may create a Ready Task while it works on the person's
 - Amended by:
-  - [ADR 0375](0375-a-dispatched-runs-board-writes-use-its-dispatch-session.md) — creates and Ready moves under IMPRINT_DISPATCH_RUN act as dispatch:<run>
+  - [ADR 0375](0375-a-dispatched-runs-board-writes-use-its-dispatch-session.md) — creates and Ready moves under IMPRINT_DISPATCH_RUN attribute Generation to dispatch:<run> without rewriting the caller
 - Related: [ADR 0258](0258-the-person-lets-the-dispatcher-work-a-feature.md) (a Feature the person switches on), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the daily limit), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) (Needs you)
 
 ## Context

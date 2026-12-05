@@ -199,7 +199,8 @@ class CreatingTests(GenerationCase):
 
     def test_a_follow_up_run_that_never_took_its_claim_over_readies_at_generation_2(self):
         """A Dispatched run's MCP server inherits IMPRINT_DISPATCH_RUN; Ready
-        moves count as that run even before the client takes the claim over."""
+        moves count as that run even before the client takes the claim over,
+        while the event keeps the caller's session for authorization."""
         first = dispatched_on(self.task)
         follow_up = ready('Follow-up', first)
         tasks.move(self.task, 'review', actor=first)
@@ -213,6 +214,9 @@ class CreatingTests(GenerationCase):
         self.assertEqual(tasks.generation(idea), 2)
         self.assertTrue(guards.waits_for_person(idea, tasks.generations('default')))
         self.assertNotIn(idea, self.candidates())
+        moved = next(e for e in tasks.history(idea) if e['kind'] == 'moved')
+        self.assertEqual(moved['session'], stranger['session'])
+        self.assertEqual(moved['data'].get('generation_session'), f'dispatch:{run_id}')
 
     def test_after_claim_takeover_the_client_can_still_move_to_review(self):
         """IMPRINT_DISPATCH_RUN must not rewrite the holder after takeover."""
@@ -222,6 +226,20 @@ class CreatingTests(GenerationCase):
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': dispatch_session.removeprefix('dispatch:')}):
             tasks_tool.change('move', self.task, status='Review', actor=worker, workspace='default')
         self.assertEqual(tasks.get(self.task)['status'], 'review')
+        moved = next(e for e in tasks.history(self.task) if e['kind'] == 'moved' and e['data'].get('status') == 'review')
+        self.assertEqual(moved['session'], worker['session'])
+        self.assertNotIn('generation_session', moved['data'])
+
+    def test_imprint_dispatch_run_does_not_borrow_the_runs_claim_for_moves(self):
+        """Before takeover, IMPRINT_DISPATCH_RUN must not authorize moves as the run."""
+        worker = dispatched_on(self.task)
+        dispatch_session = next(e['session'] for e in tasks.history(self.task) if e['kind'] == 'claimed'
+                                and (e['session'] or '').startswith('dispatch:'))
+        stranger = tasks.agent('conversation:not-the-holder', client='claude-code')
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': dispatch_session.removeprefix('dispatch:')}):
+            with self.assertRaisesRegex(PermissionError, 'held by another session'):
+                tasks_tool.change('move', self.task, status='Review', actor=stranger, workspace='default')
+        self.assertEqual(tasks.get(self.task)['holder']['session'], worker['session'])
 
     def test_an_interactive_agents_new_task_can_be_ready(self):
         agent = tasks.agent('conversation:interactive', client='claude-code')
