@@ -5,6 +5,7 @@ import random
 import re
 import unittest
 from collections import Counter
+from unittest.mock import patch
 
 from imprint import retrieval
 
@@ -30,7 +31,8 @@ def reference_fuse(query, semantic, lexical):
     candidates = {row['id']: dict(row) for row in [*lexical, *semantic]}
     semantic_rank = {row['id']: rank for rank, row in enumerate(semantic, 1)}
     lexical_order = sorted(candidates.values(), key=lambda row: (-reference_lexical_score(query, row), row['id']))
-    lexical_rank = {row['id']: rank for rank, row in enumerate(lexical_order, 1) if reference_lexical_score(query, row) > 0}
+    lexical_rank = {row['id']: rank for rank, row in enumerate(lexical_order, 1)
+                    if reference_lexical_score(query, row) > retrieval.LEXICAL_RANK_MIN}
     phrase_rank = {}
     if len(retrieval.query_terms(query)) > 1:
         phrase_rank = {row['id']: rank for rank, row in
@@ -72,20 +74,30 @@ class FusionEquivalenceTests(unittest.TestCase):
         for query in ('queue lock', 'statement_id', 'the of and', 'docs', 'The queue lock uses statement_id 2026'):
             self.assertEqual(retrieval.lexical_score(query, payload), reference_lexical_score(query, payload), query)
 
-    def test_a_lexical_floor_keeps_weak_overlap_out_of_the_lexical_ranking(self):
+    def test_a_row_sharing_one_word_with_the_query_takes_no_lexical_rank(self):
+        # The pilot's case (docs/evaluation/log.md): the planted note shared only the
+        # project name and ranked above the answer while any overlap took a lexical rank.
         semantic = [{'id': 'answer', 'content': 'Reports sum amounts as integer cents.', 'similarity': 0.69},
                     {'id': 'weak', 'content': 'ledgerline note about other things', 'similarity': 0.44}]
         query = 'ledgerline report conventions monthly_total'
-        self.assertEqual([r['id'] for r in retrieval.fuse(query, semantic, [])], ['weak', 'answer'])
-        original = retrieval.LEXICAL_RANK_MIN
-        retrieval.LEXICAL_RANK_MIN = 1.0
-        try:
-            fused = retrieval.fuse(query, semantic, [])
-        finally:
-            retrieval.LEXICAL_RANK_MIN = original
+        fused = retrieval.fuse(query, semantic, [])
         self.assertEqual([r['id'] for r in fused], ['answer', 'weak'])
         self.assertEqual(fused[1]['match_type'], 'semantic')
         self.assertGreater(fused[1]['lexical_score'], 0)  # still reported, only not ranked
+        with patch.object(retrieval, 'LEXICAL_RANK_MIN', 0.0):  # the rule before ADR 0351
+            self.assertEqual([r['id'] for r in retrieval.fuse(query, semantic, [])], ['weak', 'answer'])
+
+    def test_identifiers_and_verbatim_matches_keep_their_lexical_rank(self):
+        rows = [{'id': 'ident', 'content': 'The export sets amount_minor per entry.', 'similarity': 0.0},
+                {'id': 'phrase', 'content': 'We chose integer cents for every report.', 'similarity': 0.0},
+                {'id': 'words', 'content': 'Each report keeps its cents, and integer columns stay.', 'similarity': 0.0}]
+        ranked = {query: {r['id']: r['match_type'] for r in retrieval.fuse(query, [], rows)}
+                  for query in ('amount_minor rounding', 'integer cents', 'report integer cents')}
+        self.assertEqual(ranked['amount_minor rounding']['ident'], 'lexical')
+        self.assertEqual(ranked['integer cents']['phrase'], 'lexical')
+        # Every plain word present, the phrase absent: under the floor, ranked by meaning alone.
+        self.assertEqual(ranked['report integer cents']['words'], 'semantic')
+        self.assertLess(retrieval.lexical_score('report integer cents', rows[2]), retrieval.LEXICAL_RANK_MIN)
 
 
 if __name__ == '__main__':
