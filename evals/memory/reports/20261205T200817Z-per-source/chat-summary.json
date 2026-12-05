@@ -1,0 +1,1622 @@
+{
+  "default/unfolded": {
+    "blocks": 3.12,
+    "folded": 0.0,
+    "sources_shown": 2.435,
+    "sources_on_page": 2.435,
+    "repeated_blocks": 0.685,
+    "covered": 5.0,
+    "gold_shown": 0.71,
+    "gold_on_page": 0.71,
+    "repeated_text": 0.0162,
+    "tokens": 789.605,
+    "pages": 200
+  },
+  "default/folded": {
+    "blocks": 3.075,
+    "folded": 0.045,
+    "sources_shown": 2.405,
+    "sources_on_page": 2.435,
+    "repeated_blocks": 0.67,
+    "covered": 5.0,
+    "gold_shown": 0.705,
+    "gold_on_page": 0.71,
+    "repeated_text": 0.01,
+    "tokens": 781.68,
+    "pages": 200
+  },
+  "default/changed_pages": 8,
+  "default/gold_lost": 0,
+  "limit10/unfolded": {
+    "blocks": 3.125,
+    "folded": 0.0,
+    "sources_shown": 2.44,
+    "sources_on_page": 2.44,
+    "repeated_blocks": 0.685,
+    "covered": 8.4,
+    "gold_shown": 0.71,
+    "gold_on_page": 0.71,
+    "repeated_text": 0.0162,
+    "tokens": 791.19,
+    "pages": 200
+  },
+  "limit10/folded": {
+    "blocks": 3.105,
+    "folded": 0.06,
+    "sources_shown": 2.43,
+    "sources_on_page": 2.465,
+    "repeated_blocks": 0.675,
+    "covered": 8.46,
+    "gold_shown": 0.705,
+    "gold_on_page": 0.71,
+    "repeated_text": 0.0101,
+    "tokens": 788.785,
+    "pages": 200
+  },
+  "limit10/changed_pages": 8,
+  "limit10/gold_lost": 0,
+  "wide/unfolded": {
+    "blocks": 4.335,
+    "folded": 0.0,
+    "sources_shown": 3.2,
+    "sources_on_page": 3.2,
+    "repeated_blocks": 1.135,
+    "covered": 10.0,
+    "gold_shown": 0.73,
+    "gold_on_page": 0.73,
+    "repeated_text": 0.022,
+    "tokens": 1039.405,
+    "pages": 200
+  },
+  "wide/folded": {
+    "blocks": 4.23,
+    "folded": 0.105,
+    "sources_shown": 3.14,
+    "sources_on_page": 3.2,
+    "repeated_blocks": 1.09,
+    "covered": 10.0,
+    "gold_shown": 0.725,
+    "gold_on_page": 0.73,
+    "repeated_text": 0.0126,
+    "tokens": 1021.015,
+    "pages": 200
+  },
+  "wide/changed_pages": 14,
+  "wide/gold_lost": 0,
+  "dataset_sha256": "08d8dad4be43ee2049a22ff5674eb86725d0ce5ff434cde2627e5e8e7e117894",
+  "questions": 200,
+  "seed": 362,
+  "transcripts": 382,
+  "chunks": 1202,
+  "changed_share": {
+    "default": {
+      "pages": 200,
+      "changed": 8,
+      "share": 0.04,
+      "wilson95": [
+        0.0204,
+        0.0769
+      ]
+    },
+    "limit10": {
+      "pages": 200,
+      "changed": 8,
+      "share": 0.04,
+      "wilson95": [
+        0.0204,
+        0.0769
+      ]
+    },
+    "wide": {
+      "pages": 200,
+      "changed": 14,
+      "share": 0.07,
+      "wilson95": [
+        0.0422,
+        0.1141
+      ]
+    }
+  },
+  "fold_kinds": {
+    "default": {
+      "folds": 9,
+      "same_transcript": 2,
+      "pages_with_same_transcript_folds": 2,
+      "other_transcript": 7,
+      "other_pairs": [
+        {
+          "sessions": [
+            "answer_4bfcc250_1",
+            "answer_4bfcc251_1"
+          ],
+          "folds": 4,
+          "common_shingles": 1.0
+        },
+        {
+          "sessions": [
+            "answer_d8a1af6b_3",
+            "answer_d8a1af6c_3"
+          ],
+          "folds": 1,
+          "common_shingles": 0.9975
+        },
+        {
+          "sessions": [
+            "answer_d8a1af6b_5",
+            "answer_d8a1af6c_5"
+          ],
+          "folds": 2,
+          "common_shingles": 1.0
+        }
+      ]
+    },
+    "limit10": {
+      "folds": 12,
+      "same_transcript": 2,
+      "pages_with_same_transcript_folds": 2,
+      "other_transcript": 10,
+      "other_pairs": [
+        {
+          "sessions": [
+            "answer_4bfcc250_1",
+            "answer_4bfcc251_1"
+          ],
+          "folds": 4,
+          "common_shingles": 1.0
+        },
+        {
+          "sessions": [
+            "answer_d8a1af6b_3",
+            "answer_d8a1af6c_3"
+          ],
+          "folds": 4,
+          "common_shingles": 0.9975
+        },
+        {
+          "sessions": [
+            "answer_d8a1af6b_5",
+            "answer_d8a1af6c_5"
+          ],
+          "folds": 2,
+          "common_shingles": 1.0
+        }
+      ]
+    },
+    "wide": {
+      "folds": 21,
+      "same_transcript": 5,
+      "pages_with_same_transcript_folds": 5,
+      "other_transcript": 16,
+      "other_pairs": [
+        {
+          "sessions": [
+            "answer_4bfcc250_1",
+            "answer_4bfcc251_1"
+          ],
+          "folds": 5,
+          "common_shingles": 1.0
+        },
+        {
+          "sessions": [
+            "answer_d8a1af6b_2",
+            "answer_d8a1af6c_2"
+          ],
+          "folds": 1,
+          "common_shingles": 1.0
+        },
+        {
+          "sessions": [
+            "answer_d8a1af6b_3",
+            "answer_d8a1af6c_3"
+          ],
+          "folds": 4,
+          "common_shingles": 0.9975
+        },
+        {
+          "sessions": [
+            "answer_d8a1af6b_4",
+            "answer_d8a1af6c_4"
+          ],
+          "folds": 2,
+          "common_shingles": 0.8496
+        },
+        {
+          "sessions": [
+            "answer_d8a1af6b_5",
+            "answer_d8a1af6c_5"
+          ],
+          "folds": 4,
+          "common_shingles": 1.0
+        }
+      ]
+    }
+  },
+  "page_rules": {
+    "default/off": {
+      "blocks": 3.12,
+      "folded": 0.0,
+      "sources_shown": 2.435,
+      "sources_on_page": 2.435,
+      "gold_shown": 0.71,
+      "gold_on_page": 0.71,
+      "evidence_shown": 0.5799,
+      "evidence_on_page": 0.5799,
+      "answer_text_shown": 0.5254,
+      "covered": 5.0,
+      "tokens": 789.605,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 8,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "default/fold": {
+      "blocks": 3.075,
+      "folded": 0.045,
+      "sources_shown": 2.405,
+      "sources_on_page": 2.435,
+      "gold_shown": 0.705,
+      "gold_on_page": 0.71,
+      "evidence_shown": 0.5789,
+      "evidence_on_page": 0.5799,
+      "answer_text_shown": 0.5254,
+      "covered": 5.0,
+      "tokens": 781.68,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 0,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "default/cap1": {
+      "blocks": 2.65,
+      "folded": 0.855,
+      "sources_shown": 2.65,
+      "sources_on_page": 2.685,
+      "gold_shown": 0.71,
+      "gold_on_page": 0.715,
+      "evidence_shown": 0.5889,
+      "evidence_on_page": 0.5899,
+      "answer_text_shown": 0.4576,
+      "covered": 7.065,
+      "tokens": 718.86,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 95,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 3,
+          "losses": 0,
+          "p": 0.25
+        },
+        "evidence_shown": {
+          "gains": 3,
+          "losses": 0,
+          "p": 0.25
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 4,
+          "p": 0.125
+        },
+        "gold_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "default/cap2": {
+      "blocks": 2.995,
+      "folded": 0.17,
+      "sources_shown": 2.435,
+      "sources_on_page": 2.465,
+      "gold_shown": 0.705,
+      "gold_on_page": 0.71,
+      "evidence_shown": 0.5789,
+      "evidence_on_page": 0.5799,
+      "answer_text_shown": 0.5254,
+      "covered": 6.38,
+      "tokens": 769.035,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 23,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "default/cap1-nofold": {
+      "blocks": 2.69,
+      "folded": 0.835,
+      "sources_shown": 2.69,
+      "sources_on_page": 2.69,
+      "gold_shown": 0.715,
+      "gold_on_page": 0.715,
+      "evidence_shown": 0.5899,
+      "evidence_on_page": 0.5899,
+      "answer_text_shown": 0.4576,
+      "covered": 7.085,
+      "tokens": 726.645,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 100,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 3,
+          "losses": 0,
+          "p": 0.25
+        },
+        "evidence_shown": {
+          "gains": 4,
+          "losses": 0,
+          "p": 0.125
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 4,
+          "p": 0.125
+        },
+        "gold_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "default/cap2-nofold": {
+      "blocks": 3.035,
+      "folded": 0.13,
+      "sources_shown": 2.465,
+      "sources_on_page": 2.465,
+      "gold_shown": 0.71,
+      "gold_on_page": 0.71,
+      "evidence_shown": 0.5799,
+      "evidence_on_page": 0.5799,
+      "answer_text_shown": 0.5254,
+      "covered": 6.38,
+      "tokens": 776.135,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 30,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/off": {
+      "blocks": 3.125,
+      "folded": 0.0,
+      "sources_shown": 2.44,
+      "sources_on_page": 2.44,
+      "gold_shown": 0.71,
+      "gold_on_page": 0.71,
+      "evidence_shown": 0.5799,
+      "evidence_on_page": 0.5799,
+      "answer_text_shown": 0.5254,
+      "covered": 8.4,
+      "tokens": 791.19,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 8,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/fold": {
+      "blocks": 3.105,
+      "folded": 0.06,
+      "sources_shown": 2.43,
+      "sources_on_page": 2.465,
+      "gold_shown": 0.705,
+      "gold_on_page": 0.71,
+      "evidence_shown": 0.5789,
+      "evidence_on_page": 0.5799,
+      "answer_text_shown": 0.5254,
+      "covered": 8.46,
+      "tokens": 788.785,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 0,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/cap1": {
+      "blocks": 2.68,
+      "folded": 1.01,
+      "sources_shown": 2.68,
+      "sources_on_page": 2.72,
+      "gold_shown": 0.71,
+      "gold_on_page": 0.715,
+      "evidence_shown": 0.5889,
+      "evidence_on_page": 0.5899,
+      "answer_text_shown": 0.4576,
+      "covered": 12.295,
+      "tokens": 730.18,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 97,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 3,
+          "losses": 0,
+          "p": 0.25
+        },
+        "evidence_shown": {
+          "gains": 3,
+          "losses": 0,
+          "p": 0.25
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 4,
+          "p": 0.125
+        },
+        "gold_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/cap2": {
+      "blocks": 3.025,
+      "folded": 0.22,
+      "sources_shown": 2.46,
+      "sources_on_page": 2.495,
+      "gold_shown": 0.705,
+      "gold_on_page": 0.71,
+      "evidence_shown": 0.5789,
+      "evidence_on_page": 0.5799,
+      "answer_text_shown": 0.5254,
+      "covered": 11.175,
+      "tokens": 777.155,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 28,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/cap1-nofold": {
+      "blocks": 2.695,
+      "folded": 0.96,
+      "sources_shown": 2.695,
+      "sources_on_page": 2.695,
+      "gold_shown": 0.715,
+      "gold_on_page": 0.715,
+      "evidence_shown": 0.5899,
+      "evidence_on_page": 0.5899,
+      "answer_text_shown": 0.4576,
+      "covered": 12.26,
+      "tokens": 732.065,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 101,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 3,
+          "losses": 0,
+          "p": 0.25
+        },
+        "evidence_shown": {
+          "gains": 4,
+          "losses": 0,
+          "p": 0.125
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 4,
+          "p": 0.125
+        },
+        "gold_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/cap2-nofold": {
+      "blocks": 3.04,
+      "folded": 0.165,
+      "sources_shown": 2.47,
+      "sources_on_page": 2.47,
+      "gold_shown": 0.71,
+      "gold_on_page": 0.71,
+      "evidence_shown": 0.5799,
+      "evidence_on_page": 0.5799,
+      "answer_text_shown": 0.5254,
+      "covered": 11.115,
+      "tokens": 778.735,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 35,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/off": {
+      "blocks": 4.335,
+      "folded": 0.0,
+      "sources_shown": 3.2,
+      "sources_on_page": 3.2,
+      "gold_shown": 0.73,
+      "gold_on_page": 0.73,
+      "evidence_shown": 0.6111,
+      "evidence_on_page": 0.6111,
+      "answer_text_shown": 0.5254,
+      "covered": 10.0,
+      "tokens": 1039.405,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 14,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 2,
+          "losses": 0,
+          "p": 0.5
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/fold": {
+      "blocks": 4.23,
+      "folded": 0.105,
+      "sources_shown": 3.14,
+      "sources_on_page": 3.2,
+      "gold_shown": 0.725,
+      "gold_on_page": 0.73,
+      "evidence_shown": 0.6091,
+      "evidence_on_page": 0.6111,
+      "answer_text_shown": 0.5254,
+      "covered": 10.0,
+      "tokens": 1021.015,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 0,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/cap1": {
+      "blocks": 3.42,
+      "folded": 1.395,
+      "sources_shown": 3.42,
+      "sources_on_page": 3.495,
+      "gold_shown": 0.725,
+      "gold_on_page": 0.73,
+      "evidence_shown": 0.6124,
+      "evidence_on_page": 0.6144,
+      "answer_text_shown": 0.4576,
+      "covered": 13.81,
+      "tokens": 894.67,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 109,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 2,
+          "losses": 0,
+          "p": 0.5
+        },
+        "evidence_shown": {
+          "gains": 2,
+          "losses": 0,
+          "p": 0.5
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 4,
+          "p": 0.125
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/cap2": {
+      "blocks": 4.085,
+      "folded": 0.365,
+      "sources_shown": 3.22,
+      "sources_on_page": 3.29,
+      "gold_shown": 0.725,
+      "gold_on_page": 0.73,
+      "evidence_shown": 0.6124,
+      "evidence_on_page": 0.6144,
+      "answer_text_shown": 0.5254,
+      "covered": 12.765,
+      "tokens": 999.38,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 36,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 2,
+          "losses": 0,
+          "p": 0.5
+        },
+        "evidence_shown": {
+          "gains": 2,
+          "losses": 0,
+          "p": 0.5
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/cap1-nofold": {
+      "blocks": 3.495,
+      "folded": 1.32,
+      "sources_shown": 3.495,
+      "sources_on_page": 3.495,
+      "gold_shown": 0.73,
+      "gold_on_page": 0.73,
+      "evidence_shown": 0.6144,
+      "evidence_on_page": 0.6144,
+      "answer_text_shown": 0.4576,
+      "covered": 13.82,
+      "tokens": 907.975,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 112,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 2,
+          "losses": 0,
+          "p": 0.5
+        },
+        "evidence_shown": {
+          "gains": 4,
+          "losses": 0,
+          "p": 0.125
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 4,
+          "p": 0.125
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/cap2-nofold": {
+      "blocks": 4.185,
+      "folded": 0.275,
+      "sources_shown": 3.3,
+      "sources_on_page": 3.3,
+      "gold_shown": 0.73,
+      "gold_on_page": 0.73,
+      "evidence_shown": 0.6144,
+      "evidence_on_page": 0.6144,
+      "answer_text_shown": 0.5254,
+      "covered": 12.775,
+      "tokens": 1017.11,
+      "pages": 200,
+      "answer_text_pages": 59,
+      "changed": 46,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 2,
+          "losses": 0,
+          "p": 0.5
+        },
+        "evidence_shown": {
+          "gains": 4,
+          "losses": 0,
+          "p": 0.125
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    }
+  },
+  "page_rules_multi_session": {
+    "default/off": {
+      "blocks": 3.3276,
+      "folded": 0.0,
+      "sources_shown": 2.6724,
+      "sources_on_page": 2.6724,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5491,
+      "evidence_on_page": 0.5491,
+      "answer_text_shown": 0.3333,
+      "covered": 5.0,
+      "tokens": 838.1552,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 0,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "default/fold": {
+      "blocks": 3.3276,
+      "folded": 0.0,
+      "sources_shown": 2.6724,
+      "sources_on_page": 2.6724,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5491,
+      "evidence_on_page": 0.5491,
+      "answer_text_shown": 0.3333,
+      "covered": 5.0,
+      "tokens": 838.1552,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 0,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "default/cap1": {
+      "blocks": 2.931,
+      "folded": 0.7586,
+      "sources_shown": 2.931,
+      "sources_on_page": 2.9483,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5578,
+      "evidence_on_page": 0.5578,
+      "answer_text_shown": 0.0,
+      "covered": 6.9483,
+      "tokens": 779.1379,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 28,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 1,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "default/cap2": {
+      "blocks": 3.2586,
+      "folded": 0.1034,
+      "sources_shown": 2.7069,
+      "sources_on_page": 2.7069,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5491,
+      "evidence_on_page": 0.5491,
+      "answer_text_shown": 0.3333,
+      "covered": 6.3103,
+      "tokens": 827.431,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 6,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "default/cap1-nofold": {
+      "blocks": 2.9483,
+      "folded": 0.7414,
+      "sources_shown": 2.9483,
+      "sources_on_page": 2.9483,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5578,
+      "evidence_on_page": 0.5578,
+      "answer_text_shown": 0.0,
+      "covered": 6.9483,
+      "tokens": 782.1897,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 28,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 1,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "default/cap2-nofold": {
+      "blocks": 3.2586,
+      "folded": 0.1034,
+      "sources_shown": 2.7069,
+      "sources_on_page": 2.7069,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5491,
+      "evidence_on_page": 0.5491,
+      "answer_text_shown": 0.3333,
+      "covered": 6.3103,
+      "tokens": 827.431,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 6,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/off": {
+      "blocks": 3.3448,
+      "folded": 0.0,
+      "sources_shown": 2.6897,
+      "sources_on_page": 2.6897,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5491,
+      "evidence_on_page": 0.5491,
+      "answer_text_shown": 0.3333,
+      "covered": 8.5345,
+      "tokens": 842.2931,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 0,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/fold": {
+      "blocks": 3.3448,
+      "folded": 0.0,
+      "sources_shown": 2.6897,
+      "sources_on_page": 2.6897,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5491,
+      "evidence_on_page": 0.5491,
+      "answer_text_shown": 0.3333,
+      "covered": 8.5345,
+      "tokens": 842.2931,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 0,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/cap1": {
+      "blocks": 2.9655,
+      "folded": 0.9138,
+      "sources_shown": 2.9655,
+      "sources_on_page": 2.9828,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5578,
+      "evidence_on_page": 0.5578,
+      "answer_text_shown": 0.0,
+      "covered": 12.1207,
+      "tokens": 791.6552,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 28,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 1,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/cap2": {
+      "blocks": 3.2759,
+      "folded": 0.1552,
+      "sources_shown": 2.7241,
+      "sources_on_page": 2.7241,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5491,
+      "evidence_on_page": 0.5491,
+      "answer_text_shown": 0.3333,
+      "covered": 11.1034,
+      "tokens": 833.069,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 8,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/cap1-nofold": {
+      "blocks": 2.9655,
+      "folded": 0.8793,
+      "sources_shown": 2.9655,
+      "sources_on_page": 2.9655,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5578,
+      "evidence_on_page": 0.5578,
+      "answer_text_shown": 0.0,
+      "covered": 12.0862,
+      "tokens": 790.5517,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 28,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 1,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "limit10/cap2-nofold": {
+      "blocks": 3.2759,
+      "folded": 0.1552,
+      "sources_shown": 2.7241,
+      "sources_on_page": 2.7241,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5491,
+      "evidence_on_page": 0.5491,
+      "answer_text_shown": 0.3333,
+      "covered": 11.1034,
+      "tokens": 833.069,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 8,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/off": {
+      "blocks": 4.5345,
+      "folded": 0.0,
+      "sources_shown": 3.5,
+      "sources_on_page": 3.5,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5799,
+      "evidence_on_page": 0.5799,
+      "answer_text_shown": 0.3333,
+      "covered": 10.0,
+      "tokens": 1085.4655,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 1,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/fold": {
+      "blocks": 4.5,
+      "folded": 0.0345,
+      "sources_shown": 3.4828,
+      "sources_on_page": 3.5,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5799,
+      "evidence_on_page": 0.5799,
+      "answer_text_shown": 0.3333,
+      "covered": 10.0,
+      "tokens": 1079.2759,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 0,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/cap1": {
+      "blocks": 3.7241,
+      "folded": 1.2069,
+      "sources_shown": 3.7241,
+      "sources_on_page": 3.7414,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5885,
+      "evidence_on_page": 0.5885,
+      "answer_text_shown": 0.0,
+      "covered": 13.5862,
+      "tokens": 956.1724,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 31,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 1,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/cap2": {
+      "blocks": 4.3448,
+      "folded": 0.2586,
+      "sources_shown": 3.5172,
+      "sources_on_page": 3.5517,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5885,
+      "evidence_on_page": 0.5885,
+      "answer_text_shown": 0.3333,
+      "covered": 12.6207,
+      "tokens": 1054.8793,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 9,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/cap1-nofold": {
+      "blocks": 3.7414,
+      "folded": 1.1897,
+      "sources_shown": 3.7414,
+      "sources_on_page": 3.7414,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5885,
+      "evidence_on_page": 0.5885,
+      "answer_text_shown": 0.0,
+      "covered": 13.6034,
+      "tokens": 959.1379,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 31,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 1,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    },
+    "wide/cap2-nofold": {
+      "blocks": 4.3966,
+      "folded": 0.2069,
+      "sources_shown": 3.5517,
+      "sources_on_page": 3.5517,
+      "gold_shown": 0.7414,
+      "gold_on_page": 0.7414,
+      "evidence_shown": 0.5885,
+      "evidence_on_page": 0.5885,
+      "answer_text_shown": 0.3333,
+      "covered": 12.6207,
+      "tokens": 1064.0862,
+      "pages": 58,
+      "answer_text_pages": 3,
+      "changed": 10,
+      "against_shipped": {
+        "evidence_on_page": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "evidence_shown": {
+          "gains": 1,
+          "losses": 0,
+          "p": 1.0
+        },
+        "answer_text_shown": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        },
+        "gold_on_page": {
+          "gains": 0,
+          "losses": 0,
+          "p": 1.0
+        }
+      }
+    }
+  },
+  "answer_text_questions": 59,
+  "embeddings": {
+    "texts": 1379,
+    "seconds": 5274.4,
+    "model": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+    "file": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+    "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
+    "dim": 1024,
+    "seq_length": 2048,
+    "on_gpu": false,
+    "llama_cpp": "0.3.36",
+    "batch": 32,
+    "chars": 5847798,
+    "platform": "linux"
+  },
+  "cache_misses": 0
+}

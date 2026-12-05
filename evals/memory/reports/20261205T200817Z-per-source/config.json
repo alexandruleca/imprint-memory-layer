@@ -1,0 +1,18 @@
+{
+  "started_at": "2026-12-05T19:47:21+00:00",
+  "commit": "091df2e1",
+  "task": "T-3yxfh",
+  "probes": {
+    "chat": "python -m evals.memory.folding_conversations --run-dir RUN --questions 200 --dataset DATASET --cache ~/.cache/imprint-eval/memeval/cache-fold-chat",
+    "docs": "python -m evals.memory.folding --run-dir RUN --cache ~/.cache/imprint-eval/memeval/cache-fold-docs"
+  },
+  "dataset": "~/code/imprint-memory-layer/evals/longmemeval/datasets/longmemeval_s.json",
+  "dataset_sha256": "08d8dad4be43ee2049a22ff5674eb86725d0ce5ff434cde2627e5e8e7e117894",
+  "questions": 200,
+  "seed": 362,
+  "docs_revision": "088a054b",
+  "rows_per_query": 30,
+  "rules": {"off": "no folding, no limit", "fold": "folding (ADR 0362), no limit: what shipped", "cap1": "folding, one block per source", "cap2": "folding, two blocks per source", "cap1-nofold": "one block per source", "cap2-nofold": "two blocks per source"},
+  "decision_rule_recorded": "T-3yxfh checkpoint 2026-12-05 21:44 local, before the runs",
+  "embeddings": "conversations: CPU cache of 2026-12-05 (E10); docs: the Windows GPU cache of ADR 0362; both replayed with 0 misses"
+}

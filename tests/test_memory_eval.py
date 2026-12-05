@@ -405,6 +405,49 @@ class ConversationFoldingProbeTests(unittest.TestCase):
         self.assertEqual(kinds['wide']['folds'], 0)
 
 
+class PageRuleProbeTests(unittest.TestCase):
+    """evals/memory/folding.py's page rules (T-3yxfh): answer text, gains and losses, the sign test."""
+
+    def test_the_answer_text_is_kept_only_when_an_evidence_session_holds_it_verbatim(self):
+        from evals.memory import folding_conversations as probe
+        question = {'answer_session_ids': ['s1'], 'haystack_session_ids': ['s0', 's1'],
+                    'haystack_sessions': [[{'role': 'user', 'content': 'I flew Delta once.'}],
+                                          [{'role': 'user', 'content': 'My  flight with American\nAirlines was late.'}]]}
+        self.assertEqual(probe.answer_text({**question, 'answer': 'American Airlines'}), 'american airlines')
+        self.assertIsNone(probe.answer_text({**question, 'answer': 'Delta'}), 'only evidence sessions count')
+        self.assertIsNone(probe.answer_text({**question, 'answer': '3'}), 'too short to mean anything')
+
+    def test_the_sign_test_is_two_sided_and_one_when_nothing_differs(self):
+        from evals.memory.folding import sign_test
+        self.assertEqual(sign_test(0, 0), 1.0)
+        self.assertEqual(sign_test(5, 5), 1.0)
+        self.assertEqual(sign_test(10, 0), round(2 / 1024, 4))
+        self.assertLess(sign_test(20, 4), .01)
+
+    def test_each_rule_counts_the_questions_it_gains_and_loses_against_the_shipped_one(self):
+        from evals.memory import folding
+        def row(query, variant, evidence, text, visible):
+            return {'query': query, 'kind': 'multi-session', 'view': 'default', 'variant': variant,
+                    'visible': visible, 'also': [], 'blocks': len(visible), 'evidence_on_page': evidence,
+                    'evidence_shown': evidence, 'answer_text_shown': text, 'gold_on_page': evidence > 0}
+        results = []
+        for variant in folding.VARIANTS:
+            gained = variant == 'cap1'
+            results += [row('q1', variant, 1.0 if gained else .5, None, ['a', 'b'] if gained else ['a']),
+                        row('q2', variant, .5, False if gained else True, ['c']),
+                        row('q3', variant, 1.0, True, ['d'])]
+        for name in ('limit10', 'wide'):
+            results += [{**r, 'view': name} for r in results if r['view'] == 'default']
+        s = folding.variant_summary(results)
+        cap1 = s['default/cap1']
+        self.assertEqual(cap1['against_shipped']['evidence_on_page'], {'gains': 1, 'losses': 0, 'p': 1.0})
+        self.assertEqual(cap1['against_shipped']['answer_text_shown'], {'gains': 0, 'losses': 1, 'p': 1.0})
+        self.assertEqual(cap1['changed'], 1)
+        self.assertEqual(cap1['answer_text_pages'], 2)
+        self.assertEqual(cap1['answer_text_shown'], .5)
+        self.assertEqual(s['default/fold']['changed'], 0)
+
+
 class FoldingProbeTests(unittest.TestCase):
     """evals/memory/folding.py: its queries and its count of one page both ways."""
 

@@ -99,6 +99,57 @@ class FoldedEvidenceTests(unittest.TestCase):
                 self.assertIn('also: [2] id:m1 source-1.py, [3] id:m2 source-2.py, [4] id:m3 source-3.py', text)
 
 
+class PerSourceLimitTests(unittest.TestCase):
+    """compact_search(per_source=N): a source's results past its N blocks go on
+    its also: line and leave their places to other sources (T-3yxfh)."""
+
+    def row(self, rid, content, source, similarity=.8):
+        return {'id': rid, 'content': content, 'similarity': similarity, 'project': 'p', 'source': source,
+                'type': 'finding', 'recorded_device': {'id': 'd1', 'name': 'laptop'}, 'path_context': {}}
+
+    def rows(self):
+        # Three chunks of one conversation, each with its own text, rank first.
+        chat = [self.row(f'a{n}', f'Session part {n}: the reconnect loop was changed to {topic}. ' * 3,
+                         'conversation/aaaa')
+                for n, topic in enumerate(('back off with jitter', 'close on cancel', 'log each retry'))]
+        notes = [self.row(f'n{n}', f'Note {n} on reconnect handling in module {n}. ' * 3, f'notes/{n}.md')
+                 for n in range(5)]
+        return chat + notes
+
+    def test_a_source_past_its_limit_goes_on_its_also_line_and_the_page_reads_on(self):
+        text = compact_search(self.rows(), 'reconnect', 'team', 0, 3, 4000, .2, per_source=1)
+        self.assertIn('[1] id:a0', text)
+        self.assertIn('also: [2] id:a1 conversation/aaaa, [3] id:a2 conversation/aaaa', text)
+        self.assertIn('[4] id:n0', text)
+        self.assertIn('[5] id:n1', text)
+        self.assertNotIn('id:n2', text)
+        self.assertIn('offset=5', text)
+
+    def test_without_a_limit_each_chunk_keeps_its_block(self):
+        text = compact_search(self.rows()[:3], 'reconnect', 'team', 0, 3, 4000, .2)
+        for rid in ('a0', 'a1', 'a2'):
+            self.assertRegex(text, rf'(?m)^\[\d\] id:{rid} ')
+        self.assertNotIn('also:', text)
+
+    def test_a_limit_of_two_keeps_two_blocks_of_a_source(self):
+        text = compact_search(self.rows(), 'reconnect', 'team', 0, 3, 4000, .2, per_source=2)
+        self.assertRegex(text, r'(?m)^\[1\] id:a0 ')
+        self.assertRegex(text, r'(?m)^\[2\] id:a1 ')
+        self.assertIn('also: [3] id:a2 conversation/aaaa', text)
+        self.assertRegex(text, r'(?m)^\[4\] id:n0 ')
+        self.assertIn('offset=4', text)
+
+    def test_paging_with_a_limit_skips_nothing(self):
+        rows = self.rows()
+        order = [row['id'] for row in rows]
+        for budget in (1200, 2000, 4000, 12000):
+            text = compact_search(rows, 'reconnect', 'team', 0, 3, budget, .2, per_source=1)
+            self.assertLessEqual(len(text), budget)
+            mentioned = [rid for rid in order if f'id:{rid} ' in text]
+            self.assertEqual(mentioned, order[:len(mentioned)], text)
+            self.assertIn(f'offset={len(mentioned)}', text)
+
+
 class RelevanceGateTests(unittest.TestCase):
     """Which ranked results reach the agent (ADR 0364)."""
 
