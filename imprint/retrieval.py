@@ -7,6 +7,9 @@ from collections import Counter
 
 STOP_WORDS = set('a an and are as at be by can do does for from how i in is it of on or should that the this to use was we what when where which with you'.split())
 CANDIDATE_LIMIT = 256
+# A candidate takes a place in the lexical ranking only above this score.
+# 0 ranks any overlap, even one query term among several (docs/evaluation/memory-lifecycle.md).
+LEXICAL_RANK_MIN = 0.0
 
 
 def query_terms(query: str) -> list[str]:
@@ -54,7 +57,7 @@ def fuse(query: str, semantic: list[dict], lexical: list[dict]) -> list[dict]:
     features = {mid: _lexical(query, terms, row) for mid, row in candidates.items()}
     semantic_rank = {row['id']: rank for rank, row in enumerate(semantic, 1)}
     lexical_order = sorted(candidates.values(), key=lambda row: (-features[row['id']][0], row['id']))
-    lexical_rank = {row['id']: rank for rank, row in enumerate(lexical_order, 1) if features[row['id']][0] > 0}
+    lexical_rank = {row['id']: rank for rank, row in enumerate(lexical_order, 1) if features[row['id']][0] > LEXICAL_RANK_MIN}
     # A query of several terms found verbatim (a title, a quoted phrase) ranks
     # in a list of its own, so rows that are merely in both other lists do not
     # bury it (ADR 0172). A single term is the lexical list already.

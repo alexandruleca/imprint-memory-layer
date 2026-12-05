@@ -72,6 +72,21 @@ class FusionEquivalenceTests(unittest.TestCase):
         for query in ('queue lock', 'statement_id', 'the of and', 'docs', 'The queue lock uses statement_id 2026'):
             self.assertEqual(retrieval.lexical_score(query, payload), reference_lexical_score(query, payload), query)
 
+    def test_a_lexical_floor_keeps_weak_overlap_out_of_the_lexical_ranking(self):
+        semantic = [{'id': 'answer', 'content': 'Reports sum amounts as integer cents.', 'similarity': 0.69},
+                    {'id': 'weak', 'content': 'ledgerline note about other things', 'similarity': 0.44}]
+        query = 'ledgerline report conventions monthly_total'
+        self.assertEqual([r['id'] for r in retrieval.fuse(query, semantic, [])], ['weak', 'answer'])
+        original = retrieval.LEXICAL_RANK_MIN
+        retrieval.LEXICAL_RANK_MIN = 1.0
+        try:
+            fused = retrieval.fuse(query, semantic, [])
+        finally:
+            retrieval.LEXICAL_RANK_MIN = original
+        self.assertEqual([r['id'] for r in fused], ['answer', 'weak'])
+        self.assertEqual(fused[1]['match_type'], 'semantic')
+        self.assertGreater(fused[1]['lexical_score'], 0)  # still reported, only not ranked
+
 
 if __name__ == '__main__':
     unittest.main()

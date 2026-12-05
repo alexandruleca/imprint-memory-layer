@@ -62,7 +62,7 @@ def build(run_dir: Path) -> dict:
             report['by_view'][f'{size}/{name}'] = summarize(group)
     for size in sorted({r['size'] for r in rows}):
         base = [r for r in rows if r['size'] == size and r['view'] == 'default']
-        for mode in ('semantic', 'lexical', 'hybrid'):
+        for mode in sorted({r['mode'] for r in base}):
             fam = defaultdict(list)
             for r in base:
                 if r['mode'] == mode:
@@ -81,6 +81,12 @@ def build(run_dir: Path) -> dict:
             for key in ('ndcg@10', 'answer_visible')} | {
             f'{key}: hybrid - lexical': paired(sized, key, ('lexical', 'default'), ('hybrid', 'default'))
             for key in ('ndcg@10', 'answer_visible')}
+        for mode in sorted({r['mode'] for r in sized if r['mode'].startswith('hybrid-')}):
+            for split in ('dev', 'test'):
+                part = [r for r in sized if r['split'] == split]
+                for key in ('ndcg@10', 'answer_visible'):
+                    report['paired'][str(size)][f'{key}: {mode} - hybrid ({split})'] = paired(
+                        part, key, ('hybrid', 'default'), (mode, 'default'))
     return report
 
 
@@ -162,3 +168,20 @@ def write(run_dir: Path) -> None:
     report = build(run_dir)
     Path(run_dir, 'report.json').write_text(json.dumps(report, indent=2))
     Path(run_dir, 'report.md').write_text(markdown(report))
+
+
+def check(report: dict, gates: dict) -> list[str]:
+    """The gates a run's report fails, one line each; empty when it passes.
+    A gate names a report table, a cell and a metric with a min or a max."""
+    failures = []
+    for gate in gates['checks']:
+        cell = report.get(gate['table'], {}).get(gate['cell'])
+        value = None if cell is None else cell.get(gate['metric'])
+        label = f"{gate['table']}[{gate['cell']}].{gate['metric']}"
+        if value is None:
+            failures.append(f'{label}: missing from the report')
+        elif 'min' in gate and value < gate['min']:
+            failures.append(f"{label} = {value:.3f}, below {gate['min']}")
+        elif 'max' in gate and value > gate['max']:
+            failures.append(f"{label} = {value:.3f}, above {gate['max']}")
+    return failures

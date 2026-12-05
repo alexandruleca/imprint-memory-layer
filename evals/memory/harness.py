@@ -2,6 +2,7 @@
 
     python -m evals.memory.harness run --sizes 0,1000 --chat-dataset PATH [--dataset FILE] [--cache DIR... | --collect FILE]
     python -m evals.memory.harness report RUN_DIR
+    python -m evals.memory.harness check RUN_DIR [GATES]
 
 Each corpus size starts from empty workspaces in the harness's own data dir and
 Qdrant. Sessions replay in order: a slice of distractors is ingested, then the
@@ -30,6 +31,9 @@ sys.path.insert(0, str(REPO))
 DEFAULT_DATA_DIR = Path.home() / '.cache' / 'imprint-eval' / 'memeval' / 'data'
 DEFAULT_PORT = 17533
 MODES = ('semantic', 'lexical', 'hybrid')
+# Experimental hybrid variants, by --fusion-floors: 'hybrid-l<x>' ranks a lexical hit only above score x
+# (retrieval.LEXICAL_RANK_MIN). They render the default view only.
+FLOOR_PREFIX = 'hybrid-l'
 # Output views over one ranking: (limit, max_chars, similarity gate or None).
 VIEWS = {
     'default': (5, 4000, None),  # the MCP search tool's defaults
@@ -109,8 +113,15 @@ def lexical_only():
 
 
 def rows_for(query: dict, mode: str, limit: int = 10) -> list[dict]:
-    from imprint import server
+    from imprint import retrieval, server
     args = dict(project=query.get('project', ''), limit=limit, workspace=query['workspace'])
+    if mode.startswith(FLOOR_PREFIX):
+        original = retrieval.LEXICAL_RANK_MIN
+        retrieval.LEXICAL_RANK_MIN = float(mode[len(FLOOR_PREFIX):])
+        try:
+            return server.search_rows(query['text'], mode='hybrid', **args)
+        finally:
+            retrieval.LEXICAL_RANK_MIN = original
     if mode == 'lexical':
         with lexical_only():
             return server.search_rows(query['text'], mode='hybrid', **args)
@@ -145,7 +156,8 @@ def qdrant_stats(port: int, data_dir: Path, collections: list[str]) -> dict:
     return stats
 
 
-def replay(data: dict, size: int, pools: tuple, tokens: Tokens, out, live_query, latency_repeats: int) -> dict:
+def replay(data: dict, size: int, pools: tuple, tokens: Tokens, out, live_query, latency_repeats: int,
+           floors: tuple = ()) -> dict:
     from imprint import server, vectorstore as vs
     from evals.memory import corpus, metrics
     sessions = data['sessions']
@@ -177,14 +189,17 @@ def replay(data: dict, size: int, pools: tuple, tokens: Tokens, out, live_query,
                 raise RuntimeError(f"store {memory['key']} failed: {reply}")
             id_to_key[found.group(1)] = memory['key']
         for query in (q for q in data['queries'] if q['session'] == session):
-            for mode in MODES:
+            for mode in (*MODES, *(f'{FLOOR_PREFIX}{floor:g}' for floor in floors)):
                 started = time.perf_counter()
                 rows = rows_for(query, mode)
-                stats['search_s'].append(time.perf_counter() - started)
+                if mode in MODES:
+                    stats['search_s'].append(time.perf_counter() - started)
                 ranking = [id_to_key.get(row['id']) for row in rows]
                 for name in VIEWS:
                     if VIEWS[name][2] is not None and mode == 'lexical':
                         continue  # lexical rows carry no similarity to gate on
+                    if mode not in MODES and name != 'default':
+                        continue
                     text = view(rows, query, name)
                     visible = [id_to_key.get(mid) for mid in VISIBLE_ID.findall(text)]
                     row = metrics.score(query, ranking, visible, tokens(text), 'No relevant matches' in text, dup_root)
@@ -242,7 +257,7 @@ def provenance(args) -> dict:
             'corpus_revision': corpus.PINNED_REVISION, 'engineering_share': corpus.ENGINEERING_SHARE,
             'chat_dataset': str(args.chat_dataset) if args.chat_dataset else None,
             'sizes': args.sizes, 'modes': MODES, 'views': VIEWS, 'cache': [str(c) for c in args.cache or []],
-            'collect': bool(args.collect), 'latency_repeats': args.latency_repeats,
+            'collect': bool(args.collect), 'latency_repeats': args.latency_repeats, 'fusion_floors': args.fusion_floors,
             'model': {'name': config.MODEL_NAME, 'file': config.MODEL_FILE, 'dim': config.EMBEDDING_DIM,
                       'seq_length': config.MAX_SEQ_LENGTH, 'threads': config.CPU_THREADS},
             'python': sys.version.split()[0], 'llama_cpp': llama_cpp.__version__,
@@ -282,7 +297,8 @@ def run(args) -> Path:
             for size in args.sizes:
                 log(f'size {size}: replaying {data["sessions"]} sessions')
                 started = time.perf_counter()
-                stats = replay(data, size, pools, tokens, out, live, 0 if args.collect else args.latency_repeats)
+                stats = replay(data, size, pools, tokens, out, live, 0 if args.collect else args.latency_repeats,
+                               tuple(args.fusion_floors))
                 stats['wall_s'] = time.perf_counter() - started
                 stats.update(qdrant_stats(args.qdrant_port, args.data_dir, [f'memories_{ws}' for ws in data['workspaces']]))
                 stats['cache_misses'] = cache.misses if cache else None
@@ -310,6 +326,8 @@ def main(argv=None) -> None:
     r.add_argument('--cache', type=Path, nargs='+', help='embedding cache directories (vectors.py), searched together')
     r.add_argument('--collect', type=Path, help='record the texts to embed into this JSON file; stand-in vectors')
     r.add_argument('--latency-repeats', type=int, default=3)
+    r.add_argument('--fusion-floors', type=lambda s: [float(x) for x in s.split(',') if x], default=[],
+                   help='also rank hybrid with lexical hits counted only above each score (experimental modes)')
     r.add_argument('--run-dir')
     r.add_argument('--label', default='')
     r.add_argument('--data-dir', type=Path, default=DEFAULT_DATA_DIR)
@@ -317,7 +335,18 @@ def main(argv=None) -> None:
     r.add_argument('--keep-qdrant', action='store_true')
     rep = sub.add_parser('report')
     rep.add_argument('run_dir', type=Path)
+    chk = sub.add_parser('check', help="fail when a run's report misses a quality gate")
+    chk.add_argument('run_dir', type=Path)
+    chk.add_argument('gates', type=Path, nargs='?', default=Path(__file__).parent / 'gates.json')
     args = parser.parse_args(argv)
+    if args.command == 'check':
+        from evals.memory import report
+        failures = report.check(json.loads((args.run_dir / 'report.json').read_text()),
+                                json.loads(args.gates.read_text()))
+        for line in failures:
+            print(f'FAIL {line}')
+        print('quality gates: ' + ('failed' if failures else 'passed'))
+        raise SystemExit(1 if failures else 0)
     if args.command == 'run' and args.dataset is None:
         from evals.memory import dataset
         args.dataset = dataset.DEFAULT_PATH

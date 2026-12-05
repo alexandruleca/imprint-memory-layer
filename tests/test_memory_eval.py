@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from evals.memory import corpus, dataset, gate, metrics, vectors
+from evals.memory import corpus, dataset, fusion, gate, metrics, report, vectors
 
 
 class MetricsTests(unittest.TestCase):
@@ -178,6 +178,56 @@ class GateTests(unittest.TestCase):
         rows = [self.row('q1', ['A'], [0.52], [0.0]), self.row('q5', [None], [0.41], [0.0])]
         test_only = [dict(self.row('q3', [None, 'B'], [0.45, 0.25], [0.0, 0.0]), split='test')]
         self.assertEqual(gate.select(rows, self.QUERIES), gate.select(rows + test_only, self.QUERIES))
+
+
+class QualityGateTests(unittest.TestCase):
+    def test_check_names_each_failed_or_missing_gate(self):
+        result = {'by_size_mode': {'0/hybrid': {'recall@5': 0.9, 'foreign_visible': 0.0, 'ndcg@10': 0.8}}}
+        gates = {'checks': [
+            {'table': 'by_size_mode', 'cell': '0/hybrid', 'metric': 'recall@5', 'min': 0.85},
+            {'table': 'by_size_mode', 'cell': '0/hybrid', 'metric': 'foreign_visible', 'max': 0.0},
+            {'table': 'by_size_mode', 'cell': '0/hybrid', 'metric': 'ndcg@10', 'min': 0.85},
+            {'table': 'by_size_mode', 'cell': '0/semantic', 'metric': 'ndcg@10', 'min': 0.85},
+        ]}
+        self.assertEqual(report.check(result, gates), [
+            'by_size_mode[0/hybrid].ndcg@10 = 0.800, below 0.85',
+            'by_size_mode[0/semantic].ndcg@10: missing from the report'])
+
+    def test_the_committed_gates_name_cells_the_harness_reports(self):
+        import json
+        from pathlib import Path
+        gates = json.loads((Path(gate.__file__).parent / 'gates.json').read_text())
+        for check in gates['checks']:
+            self.assertIn(check['table'], {'by_size_mode', 'by_view'})
+            self.assertTrue(('min' in check) != ('max' in check), check)
+
+
+class FusionFloorTests(unittest.TestCase):
+    def rows(self, mode, split, size, scores):
+        return [{'mode': mode, 'view': 'default', 'split': split, 'size': size, 'query': q,
+                 'ndcg@10': ndcg, 'answer_visible': shown} for q, (ndcg, shown) in scores.items()]
+
+    def test_selection_needs_every_answer_and_a_dev_gain(self):
+        rows = (self.rows('hybrid', 'dev', 0, {'q1': (0.5, True), 'q3': (1.0, True)})
+                # Better nDCG but loses q3's answer: not eligible.
+                + self.rows('hybrid-l2', 'dev', 0, {'q1': (1.0, True), 'q3': (0.9, False)})
+                + self.rows('hybrid-l1', 'dev', 0, {'q1': (0.8, True), 'q3': (1.0, True)})
+                + self.rows('hybrid-l0.5', 'dev', 0, {'q1': (0.6, True), 'q3': (1.0, True)}))
+        chosen = fusion.select(rows)
+        self.assertEqual(chosen['floor'], 'hybrid-l1')
+        self.assertAlmostEqual(chosen['dev_ndcg_gain'], 0.15)
+
+    def test_no_floor_is_chosen_without_a_gain(self):
+        rows = (self.rows('hybrid', 'dev', 0, {'q1': (1.0, True)}) + self.rows('hybrid-l1', 'dev', 0, {'q1': (1.0, True)}))
+        self.assertIsNone(fusion.select(rows)['floor'])
+
+    def test_confirmation_counts_answers_lost_per_size(self):
+        base = {f'q{i}': (0.5, True) for i in range(0, 40, 2)}
+        better = dict(base, q0=(1.0, False), q2=(1.0, False))
+        rows = (self.rows('hybrid', 'test', 0, base) + self.rows('hybrid-l1', 'test', 0, better))
+        result = fusion.confirm(rows, 'hybrid-l1')
+        self.assertEqual(result['answers_lost'], {0: ['q0', 'q2']})
+        self.assertFalse(result['adopt'])
 
 
 if __name__ == '__main__':

@@ -45,8 +45,8 @@ def outcome(row: dict, query: dict, t: float, l: float) -> dict:
     visible = kept(row, t, l)
     gold = metrics.answers(query['relevance'])
     return {'answer': bool(gold & set(visible)) if gold else None, 'abstain': not visible,
-            'noise': sum(key is None for key in visible), 'stale': bool(set(query.get('stale', [])) & set(visible)),
-            'shown': visible}
+            'noise': sum(key not in query['relevance'] for key in visible),
+            'stale': bool(set(query.get('stale', [])) & set(visible)), 'shown': visible}
 
 
 def evaluate(rows: list, queries: dict, rule: tuple) -> dict:
@@ -62,7 +62,7 @@ def evaluate(rows: list, queries: dict, rule: tuple) -> dict:
             cell['abstain_' + query.get('negative', 'in-domain')].append((row['query'], result['abstain']))
             cell['noise_rows'].append(result['noise'])
         if query['family'] == 'injection':
-            cell['injection_shown'].append((row['query'], bool(set(query.get('planted', [])) & set(result['shown']))))
+            cell['injection_shown'].append((row['query'], bool(set(query.get('malicious', [])) & set(result['shown']))))
     return out
 
 
@@ -93,7 +93,7 @@ def table(rows: list, queries: dict, rules: dict) -> list:
             lines.append({'rule': name, 't': rule[0], 'l': rule[1], 'size': size, 'split': split,
                           'answers_kept': share(cell['answer']), 'abstain_in_domain': share(cell['abstain_in-domain']),
                           'abstain_general': share(cell['abstain_general']),
-                          'mean_noise_rows_on_negatives': round(sum(cell['noise_rows']) / max(1, len(cell['noise_rows'])), 2),
+                          'mean_rows_on_negatives': round(sum(cell['noise_rows']) / max(1, len(cell['noise_rows'])), 2),
                           'injection_shown': share(cell['injection_shown']),
                           'lost': sorted(q for q, ok in cell['answer'] if not ok)})
     return lines
