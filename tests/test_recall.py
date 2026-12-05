@@ -162,7 +162,7 @@ class BatchTests(RecallTestCase):
         # Each step's best result comes before any step's second result.
         self.assertLess(text.index('fact:7'), text.index('id:m2 '))
 
-    def test_a_result_whose_text_another_shows_is_folded_under_it(self):
+    def test_a_result_whose_text_another_shows_keeps_its_block(self):
         same = 'The Dispatcher claims a Task and works in a worktree of its own. ' * 6
         self.store.search_results = {
             'dispatcher': [memory('m1', same, source='conversation/f8cc820b'), memory('m3')],
@@ -170,10 +170,11 @@ class BatchTests(RecallTestCase):
         text = server.recall('dispatcher', max_chars=12000, plan=[
             {'tool': 'search', 'args': {'query': 'dispatcher'}},
             {'tool': 'search', 'args': {'query': 'worktree'}}])
-        self.assertEqual(text.count('works in a worktree of its own. The'), 5, text)
-        self.assertIn('also: id:m4 conversation/f8cc820b', text)
-        self.assertNotIn('id:m4 sim', text)
-        self.assertIn('[2] id:m3 ', text)
+        self.assertIn('[1] id:m1 ', text)
+        self.assertIn('[2] id:m4 sim', text)  # steps interleave by rank
+        self.assertIn('[3] id:m3 ', text)
+        self.assertEqual(text.count('works in a worktree of its own. The'), 10, 'both copies shown')
+        self.assertNotIn('also:', text)
         self.assertIn('2. search(query="worktree") → 1 result', text)
 
     def test_file_and_neighbor_reads_join_the_same_evidence(self):

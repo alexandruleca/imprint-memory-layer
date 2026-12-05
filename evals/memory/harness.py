@@ -45,8 +45,6 @@ VIEWS = {
     'ungated': (5, 4000, (0.2, 0.0)),  # the rule before ADR 0364: 0.2, or any lexical overlap
 }
 VISIBLE_ID = re.compile(r'^\[\d+\] id:([0-9a-f]{16})\b', re.M)
-# Results folded under a block that shows their text (ADR 0362): on the page, without a block.
-FOLDED_ID = re.compile(r'(?:^also: |, )\[\d+\] id:([0-9a-f]{16})\b', re.M)
 STORED = re.compile(r'\[([0-9a-f]{16})\]')
 
 
@@ -206,9 +204,7 @@ def replay(data: dict, size: int, pools: tuple, tokens: Tokens, out, live_query,
                         continue
                     text = view(rows, query, name)
                     visible = [id_to_key.get(mid) for mid in VISIBLE_ID.findall(text)]
-                    folded = [id_to_key.get(mid) for mid in FOLDED_ID.findall(text)]
-                    row = metrics.score(query, ranking, visible, tokens(text), 'No relevant matches' in text, dup_root,
-                                        folded)
+                    row = metrics.score(query, ranking, visible, tokens(text), 'No relevant matches' in text, dup_root)
                     row.update({'size': size, 'query': query['id'], 'family': query['family'], 'split': query['split'],
                                 'session': session, 'mode': mode, 'view': name, 'chars': len(text),
                                 'negative': query.get('negative'), 'ranking': ranking,

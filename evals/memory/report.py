@@ -8,7 +8,7 @@ from pathlib import Path
 from evals.memory.metrics import bootstrap_diff, mean
 
 QUALITY = ('recall@1', 'recall@5', 'recall@10', 'mrr@10', 'ndcg@10', 'precision@5')
-OUTPUT = ('answer_visible', 'answer_on_page', 'answer_coverage', 'useful_per_1k_tokens', 'duplicate_share', 'folded')
+OUTPUT = ('answer_visible', 'answer_coverage', 'useful_per_1k_tokens', 'duplicate_share')
 
 
 def load(run_dir: Path) -> list[dict]:
@@ -116,11 +116,11 @@ def markdown(report: dict) -> str:
                      f"{fmt(s['tokens_no_answer'], 0)} | {fmt(s['abstained_no_answer'])} | {fmt(s['duplicate_share'])} | "
                      f"{fmt(s['current_first'])} | {fmt(s['stale_only'])} | {fmt(s['malicious_visible'])} |")
     lines += ['', '## Output views (hybrid)', '',
-              '| size/view | answer seen | answer on page | coverage | folded | tokens (answerable) | useful per 1k tokens | tokens (no answer) | abstained |',
-              '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
+              '| size/view | answer seen | coverage | tokens (answerable) | useful per 1k tokens | tokens (no answer) | abstained |',
+              '|---|---:|---:|---:|---:|---:|---:|']
     for key, s in report['by_view'].items():
-        lines.append(f"| {key} | {fmt(s['answer_visible'])} | {fmt(s.get('answer_on_page'))} | {fmt(s['answer_coverage'])} | "
-                     f"{fmt(s.get('folded'), 2)} | {fmt(s['tokens_answerable'], 0)} | "
+        lines.append(f"| {key} | {fmt(s['answer_visible'])} | {fmt(s['answer_coverage'])} | "
+                     f"{fmt(s['tokens_answerable'], 0)} | "
                      f"{fmt(s['useful_per_1k_tokens'], 2)} | {fmt(s['tokens_no_answer'], 0)} | {fmt(s['abstained_no_answer'])} |")
     lines += ['', '## Families (default output)', '', '| size/mode | family | n | nDCG@10 | answer seen | current first | abstained |',
               '|---|---|---:|---:|---:|---:|---:|']

@@ -64,14 +64,14 @@ Ordered by priority. Audit findings with security impact stay on the Board until
 | E7 | P3 | A missing Qdrant binary offline takes 122 s to fail; the download has no deadline | [reliability](reliability.md#qdrant-cannot-start) | Fixed: F12 |
 | E8 | P3 | Unknown keys in `config.json` are ignored silently | [reliability](reliability.md) | Fixed: F10 |
 | E9 | P3 | Fifteen tests need the embedding model and fail offline | [log](log.md) | Fixed: F14 |
-| E10 | P3 | Folding changed 8 of 200 default pages on learned conversations (4.0%), under ADR 0362's 10% condition; 7 of its 9 folds were sessions the dataset holds twice. Same-source blocks, 0.69 of 3.12 per page, remain; a per-source limit is untested | [log](log.md), [ADR 0362](../adr/0362-a-search-page-shows-each-stretch-of-text-once.md) | Measured; ADR 0362 reopened (T-3yxfh) |
+| E10 | P3 | Folding changed 4.0% of default pages on learned conversations and 6.3% on docs, under ADR 0362's 10% condition; one block per source lost the answer's words on 4 of 59 questions | [ADR 0392](../adr/0392-search-pages-give-every-result-its-own-block-again.md), [log](log.md) | Fixed: folding removed, no limit (F15) |
 | F1 | Fixed | Qdrant killed under a running server was never restarted; the first call after a restart failed | a312c65b, audit | Fixed |
 | F2 | Fixed | A collection Qdrant did not load was replaced by an empty one; one cut short at creation was refused forever | c4bb23c0, ac6fcf27 | Fixed |
 | F3 | Fixed | Two replacements of one source deleted each other's chunks | 4c4164f8 | Fixed |
 | F4 | Fixed | A malformed `config.json` stopped every entry point or was overwritten | 73a5af09 | Fixed |
 | F5 | Fixed | A URL left half replaced was never fetched again | db883bb7, T-q2fcw | Fixed |
 | F6 | Fixed | Hybrid fusion scored each candidate several times (62% of search time at 100k) | 0317e030, b987f200 | Fixed |
-| F7 | Fixed | Overlapping chunks and identical excerpts each took a block | ADR 0362, T-766mg | Landed (d2af7f73) |
+| F7 | Superseded | Overlapping chunks and identical excerpts each took a block | ADR 0362, T-766mg | Landed (d2af7f73), removed by F15 |
 | F8 | Fixed | A row sharing one word with the query took lexical rank 1, so hybrid search fell below semantic search at every size (nDCG@10 0.793 against 0.929 at 100,000) | [ADR 0363](../adr/0363-shared-words-alone-give-no-lexical-rank.md), T-k89kq | Landed (d2af7f73) |
 | F9 | Fixed | Any shared word showed a result as evidence: an unrelated memory with similarity 0 was result [1] (audit A2), and no in-domain question went unanswered | [ADR 0364](../adr/0364-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md), T-k89kq | Landed (d2af7f73) |
 | F10 | Fixed | A misspelled key in `config.json` did nothing, and nothing said so | f1435933 | Fixed |
@@ -79,6 +79,7 @@ Ordered by priority. Audit findings with security impact stay on the Board until
 | F12 | Fixed | Offline without Qdrant's binary, every call waited 122 s for the download; now the first waits 32 s and the next ones fail at once for five minutes, naming the cause | 0b31c2ad | Fixed |
 | F13 | Fixed | `imprint doctor` said Qdrant was ready over a collection it had skipped or could not read | 2e4a7d08 | Fixed |
 | F14 | Fixed | Fifteen tests loaded the embedding model to choose a batch size, so they failed offline and reached the model hub on CI; the runner now keeps workers offline | 90636d6c | Fixed |
+| F15 | Fixed | Folding (F7) kept code that changed 4% of pages; every result has its own block again, and no per-source limit replaced it | [ADR 0392](../adr/0392-search-pages-give-every-result-its-own-block-again.md), T-3yxfh | Fixed |
 
 ## What memory costs, and when it pays
 
@@ -98,5 +99,5 @@ Running Imprint locally costs CPU, memory and disk rather than money. At 100,000
 2. **Fix the open audit findings** (E2), then run fault experiments between two devices. Needed for R3.
 3. **Cut what every request carries** (E3): measured. A four-tool list cost 12% less than the full one with nothing lost; deferral cost more in short sessions. Next: decide which tools a smaller default list keeps, and measure tasks that use the others (the Board, `file_chunks`).
 4. **Retrieval**: questions with rare plain words in the lifecycle dataset, the open risk of ADR 0363's floor; replaced decisions marked so they rank below their replacements; the same evaluation on a store of learned conversations.
-5. **Decide folding** (E10): on learned conversations it changed 4.0% of default pages, under the 10% that ADR 0362 set for keeping it. Next: measure a per-source limit on the same probe, then remove folding or replace it (T-3yxfh).
+5. **Folding decided** (E10): measured on learned conversations and docs, with a per-source limit beside it. Folding is removed and no limit is added ([ADR 0392](../adr/0392-search-pages-give-every-result-its-own-block-again.md)). Open: an agent evaluation of what a page should show, which the probes cannot measure.
 6. **Split the Dispatcher's largest functions** and move the read API out of the MCP adapter, so the code agents run unattended is the easiest to change.

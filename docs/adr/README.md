@@ -42,7 +42,7 @@ The records in force, by area. An amended record is listed with the records that
 ### Storage and retrieval
 
 - [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md) **Source lifecycle and hybrid retrieval.** Content provenance, safe source replacement and bounded hybrid ranking. Amended by [ADR 0110](0110-the-scan-follows-no-links.md) (the scan follows no links), [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) (lexical candidates and verbatim matches), [ADR 0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) (lexical-only hybrid search without a query vector) and [ADR 0363](0363-shared-words-alone-give-no-lexical-rank.md) (lexical rank floor 2).
-- [ADR 0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) **Budgeted MCP evidence and selective expansion.** Compact bounded MCP evidence, selective expansion and separately pinned runtime/corpus benchmark provenance. Amended by [ADR 0362](0362-a-search-page-shows-each-stretch-of-text-once.md) (fold overlapping excerpts).
+- [ADR 0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) **Budgeted MCP evidence and selective expansion.** Compact bounded MCP evidence, selective expansion and separately pinned runtime/corpus benchmark provenance. Amended by [ADR 0362](0362-a-search-page-shows-each-stretch-of-text-once.md) (fold overlapping excerpts; superseded by ADR 0392, every result its own block again).
 - [ADR 0022](0022-http-client-lifetime-during-model-work.md) **Retain HTTP clients during model work.** Keep HTTP Qdrant clients alive through cold model work; retire the embedded-lock idle timer.
 - [ADR 0036](0036-move-memories-between-projects.md) **Move memories between projects.** Projects place memories their writers named; workspace rules applied at every write keep moves through refresh, learning and sync, without changing source keys. Amended by [ADR 0134](0134-placement-rules-and-organize-proposals-sync.md) (rules travel to paired devices).
 - [ADR 0058](0058-recall-batched-reads-with-optional-local-planning.md) **Recall: batched reads with optional local planning.** One additive read-only `recall` tool runs several read steps concurrently under one budget; without a plan it is `search`; an opt-in local model may add steps and answer with checked citations.
@@ -60,7 +60,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) **Hybrid search ranks the lexical channel alone when the query cannot be embedded.** When `embed_query` fails, hybrid search returns exact-term matches with a one-line, redacted "Semantic channel unavailable" note; semantic search still fails.
 - [ADR 0363](0363-shared-words-alone-give-no-lexical-rank.md) **Shared words alone give no lexical rank.** Hybrid search ranks a candidate lexically only above lexical score 2, which an identifier term or the whole query found verbatim reaches and plain shared words do not.
 - [ADR 0364](0364-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md) **A search result is shown only when it is similar enough or an exact match.** Search, full mode and recall show a ranked result when its similarity is at least 0.475 or its lexical score at least 2 on the shipped embedding model; otherwise the page says no relevant matches.
-- [ADR 0362](0362-a-search-page-shows-each-stretch-of-text-once.md) **A search page shows each stretch of text once.** A search or recall result whose excerpt is mostly on the page already becomes an `also:` entry under the block that shows it, and still counts toward the continuation.
+- [ADR 0392](0392-search-pages-give-every-result-its-own-block-again.md) **Search pages give every result its own block again.** Compact search and recall show each relevant result in a block of its own, with no folding and no per-source limit: folding changed 4% of default pages on learned conversations and 6% on docs, and one block per source hid the answer's words on 4 of 59 questions.
 
 ### Workspaces, ingestion and learning
 
@@ -825,7 +825,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0359](0359-no-page-of-another-origin-may-frame-the-dashboard.md) | 2026-12-05 | Accepted | No page of another origin may frame the dashboard |
 | [0360](0360-remote-claim-leases-are-judged-by-when-this-device-received-them.md) | 2026-12-05 | Amended by [ADR 0384](0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md) | Remote claim leases are judged by when this device received them |
 | [0361](0361-checkpoints-identify-missing-commits.md) | 2026-12-05 | Accepted | Checkpoints identify missing commits |
-| [0362](0362-a-search-page-shows-each-stretch-of-text-once.md) | 2026-12-05 | Accepted | A search page shows each stretch of text once |
+| [0362](0362-a-search-page-shows-each-stretch-of-text-once.md) | 2026-12-05 | Superseded by [ADR 0392](0392-search-pages-give-every-result-its-own-block-again.md) | A search page shows each stretch of text once |
 | [0363](0363-shared-words-alone-give-no-lexical-rank.md) | 2026-12-05 | Accepted | Shared words alone give no lexical rank |
 | [0364](0364-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md) | 2026-12-05 | Accepted | A search result is shown only when it is similar enough or an exact match |
 | [0365](0365-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md) | 2026-12-05 | Amended by [ADR 0385](0385-a-refused-recording-lasts-while-its-pairing-does-and-a-removed-pairings-refusals-are-swept.md) | A device that only receives keeps refusing what it deleted, and its sender stops offering it |
@@ -855,6 +855,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0389](0389-setup-prunes-explicitly-retired-lock-packages.md) | 2026-12-05 | Accepted | Setup prunes explicitly retired lock packages |
 | [0390](0390-the-person-can-repoint-a-ported-task-to-the-project-base.md) | 2026-12-05 | Accepted | The person can re-point a ported Task to the project base |
 | [0391](0391-imprint-pushes-with-hooks-off-and-uploads-lfs-itself.md) | 2026-12-05 | Accepted | Imprint pushes with hooks off and uploads LFS itself |
+| [0392](0392-search-pages-give-every-result-its-own-block-again.md) | 2026-12-05 | Accepted | Search pages give every result its own block again |
 
 ## How to write and maintain ADRs
 

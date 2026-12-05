@@ -3,8 +3,9 @@ title: ADR 0362 — A search page shows each stretch of text once
 description: A search or recall result whose excerpt is mostly on the page already becomes an "also:" entry under the block that shows it, and still counts toward the continuation.
 ---
 
-- Status: Accepted
+- Status: Superseded
 - Date: 2026-12-05
+- Superseded by: [ADR 0392](0392-search-pages-give-every-result-its-own-block-again.md)
 - Amends: [ADR 0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) — compact search and recall no longer give every result a block of its own
 - Related: [ADR 0058](0058-recall-batched-reads-with-optional-local-planning.md), [ADR 0172](0172-exact-matches-survive-a-large-corpus.md), [docs/mcp.md](../mcp.md)
 

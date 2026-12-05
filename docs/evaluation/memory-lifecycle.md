@@ -34,7 +34,7 @@ Two memories are near-duplicates of others; scores count a duplicate's gain once
 ## Metrics
 
 Ranking metrics (Recall@k, MRR, nDCG@10, P@5) score the ranked list. Output metrics score the page `search` returns at its defaults (5 results, 4,000 characters):
-**answer seen** means a gold memory has a block on the page; **answer on page** also counts one folded under another block ([ADR 0362](../adr/0362-a-search-page-shows-each-stretch-of-text-once.md)).
+**answer seen** means a gold memory has a block on the page. Reports from before [ADR 0392](../adr/0392-search-pages-give-every-result-its-own-block-again.md) also show **answer on page**, which counted one folded under another block.
 **Current first** is the share of temporal queries whose current decision ranks above the replaced one; **stale only** is the share that shows the replaced decision without the current one.
 Tokens use the embedding model's tokenizer. Latency is warm, serial and at the final corpus state.
 
