@@ -53,7 +53,7 @@ func Enable(args []string) {
 	if platform.FileExists(venvPython) {
 		out, _ := runner.RunCaptureEnv(venvPython,
 			[]string{"PYTHONPATH=" + projectDir, "IMPRINT_DATA_DIR=" + dataDir},
-			"-c", `from imprint import qdrant_runner as q; h,p=q.ensure_running(); print(f'qdrant ready at {h}:{p}')`)
+			"-c", `from imprint import qdrant_runner as q; h,p=q.ensure_running(download_now=True); print(f'qdrant ready at {h}:{p}')`)
 		output.Info(out)
 	}
 

@@ -25,6 +25,7 @@ except its health probes; `client()` connects with it (ADR 0345).
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
 import logging
 import tempfile
@@ -62,6 +63,11 @@ _READY_TIMEOUT_S = float(os.environ.get("IMPRINT_QDRANT_READY_TIMEOUT_S", "30"))
 # The whole binary download, not each read: a server that sends a byte a
 # minute would otherwise hold the start lock, and every Imprint process, forever.
 _DOWNLOAD_TIMEOUT_S = 900.0
+# Connecting, and each read. Offline behind a proxy that never answers, the
+# earlier 120 s made every call wait two minutes (docs/evaluation/reliability.md).
+_DOWNLOAD_CONNECT_TIMEOUT_S = 30.0
+# After a failed download, calls fail at once for this long, saying why.
+_DOWNLOAD_RETRY_S = 300.0
 # Overrides data/qdrant.key, for a server shared with another data folder.
 KEY_ENV = "IMPRINT_QDRANT_API_KEY"
 
@@ -441,12 +447,13 @@ def _platform_asset() -> str:
     raise RuntimeError(f"Unsupported platform for auto-download: {sysname}/{machine}")
 
 
-def _find_or_download_binary() -> Path:
+def _find_or_download_binary(download_now: bool = False) -> Path:
     """Locate qdrant binary. Search order:
     1. IMPRINT_QDRANT_BIN env var (explicit path)
     2. data/qdrant-bin/qdrant (previously downloaded)
     3. `qdrant` on PATH (system install)
-    4. Download pinned version from GitHub releases.
+    4. Download pinned version from GitHub releases, unless a download failed
+       in the last _DOWNLOAD_RETRY_S and ``download_now`` is False.
     """
     env_path = os.environ.get("IMPRINT_QDRANT_BIN")
     if env_path and Path(env_path).is_file():
@@ -460,10 +467,47 @@ def _find_or_download_binary() -> Path:
     if onpath:
         return Path(onpath)
 
+    failure = None if download_now else _recent_download_failure()
+    if failure is not None:
+        again = time.strftime("%H:%M:%S", time.localtime(failure["at"] + _DOWNLOAD_RETRY_S))
+        raise RuntimeError(
+            f"Qdrant is not installed in {_bin_dir()}, and downloading it failed "
+            f"{time.time() - failure['at']:.0f} s ago: {failure['error']}. Imprint tries again from {again}, "
+            f"and `imprint server start` at once. To install it by hand, put the binary at {_binary_path()} or set IMPRINT_QDRANT_BIN to its path.")
     return _download_binary()
 
 
+def _download_failure_file() -> Path:
+    return config.get_data_dir() / "qdrant-download-failed.json"
+
+
+def _recent_download_failure() -> dict | None:
+    """The last failed download, while calls should not try again."""
+    try:
+        failure = json.loads(_download_failure_file().read_text(encoding="utf-8"))
+        at, error = float(failure["at"]), str(failure["error"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return {"at": at, "error": error} if 0 <= time.time() - at < _DOWNLOAD_RETRY_S else None
+
+
 def _download_binary() -> Path:
+    """Download the pinned Qdrant. A failure is remembered for
+    _DOWNLOAD_RETRY_S, so the calls after it fail at once with its cause
+    instead of each waiting on the network again."""
+    try:
+        target = _fetch_binary()
+    except (OSError, http.client.HTTPException) as error:
+        with contextlib.suppress(OSError):
+            _download_failure_file().write_text(json.dumps({"at": time.time(), "error": str(error)}),
+                                                encoding="utf-8")
+        raise RuntimeError(f"Could not download Qdrant {QDRANT_VERSION}: {error}") from error
+    with contextlib.suppress(OSError):
+        _download_failure_file().unlink()
+    return target
+
+
+def _fetch_binary() -> Path:
     asset = _platform_asset()
     url = f"https://github.com/qdrant/qdrant/releases/download/{QDRANT_VERSION}/{asset}"
     bin_dir = _bin_dir()
@@ -476,7 +520,8 @@ def _download_binary() -> Path:
         archive_path = staging / asset
         log.info("Downloading Qdrant %s from %s", QDRANT_VERSION, url)
         print(f"  Downloading Qdrant {QDRANT_VERSION} ({asset}) ...", file=sys.stderr)
-        with urllib.request.urlopen(url, timeout=120) as resp, archive_path.open("wb") as stream:
+        with urllib.request.urlopen(url, timeout=_DOWNLOAD_CONNECT_TIMEOUT_S) as resp, \
+                archive_path.open("wb") as stream:
             _copy_before(resp, stream, time.monotonic() + _DOWNLOAD_TIMEOUT_S)
         verify_archive(archive_path, checksum)
         if asset.endswith(".tar.gz"):
@@ -582,8 +627,10 @@ def _is_pid_alive(pid: int) -> bool:
 
 
 # ── Public API ────────────────────────────────────────────────
-def ensure_running() -> tuple[str, int]:
-    """Serialize first startup across CLI, API and MCP processes."""
+def ensure_running(download_now: bool = False) -> tuple[str, int]:
+    """Serialize first startup across CLI, API and MCP processes.
+    ``download_now``, for a start the person asked for, downloads a missing
+    binary even shortly after a failed download."""
     if not DISABLE_SPAWN:
         _validate_managed_host()
     if is_running():
@@ -591,7 +638,7 @@ def ensure_running() -> tuple[str, int]:
             _trim_log(running=True)
         return QDRANT_HOST, QDRANT_PORT
     with _exclusive("qdrant-start.lock", "start Qdrant"):
-        return _ensure_running_locked()
+        return _ensure_running_locked(download_now)
 
 
 def creating_collections():
@@ -678,7 +725,7 @@ def _holder(path: Path) -> int | None:
     return pid if isinstance(pid, int) and pid != os.getpid() else None
 
 
-def _ensure_running_locked() -> tuple[str, int]:
+def _ensure_running_locked(download_now: bool = False) -> tuple[str, int]:
     """Make sure a Qdrant server is reachable on the configured host:port.
     Spawns one (downloading the binary if needed) when nothing answers.
     Returns (host, port) suitable for QdrantClient(host=..., port=...).
@@ -700,7 +747,7 @@ def _ensure_running_locked() -> tuple[str, int]:
     if old_pid is None or not _is_pid_alive(old_pid):
         _forget_daemon()
 
-    binary = _find_or_download_binary()
+    binary = _find_or_download_binary(download_now)
     process = _spawn(binary)
 
     if not _wait_until_ready(process=process):
