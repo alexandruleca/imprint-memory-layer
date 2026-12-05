@@ -52,6 +52,92 @@ class DeletionRecordTests(unittest.TestCase):
         self.assertEqual(sync_deletions.blocked('home', records), set())
 
 
+class ClockSkewTests(unittest.TestCase):
+    """ADR 0350: a deletion also covers the copy it deleted, by the time its
+    origin recorded it, so the deleting device's clock does not decide."""
+
+    M = 'm' * 32
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.dirs = {side: Path(directory.name) / side for side in 'ab'}
+        self.now = time.time()
+
+    def on(self, side, fn, *args, **kwargs):
+        with patch.object(config, 'get_data_dir', return_value=self.dirs[side]):
+            return fn(*args, **kwargs)
+
+    def deleted_on_a(self, recorded_at, clock):
+        """The person deletes on a the copy of M recorded at ``recorded_at``
+        while a's clock reads ``clock``: what a asks b, with the copies."""
+        with patch.object(sync_deletions.time, 'time', return_value=clock):
+            self.on('a', vs._propagate, 'w', [{'_mid': self.M, 'recorded_at': recorded_at}], 'all')
+        asked = self.on('a', sync_deletions.doomed, 'w', {'memories': {}}, {'memories': {self.M: 0.0}})
+        return asked, self.on('a', sync_deletions.copies_of, 'w', asked)
+
+    def applied_on_b(self, held_at, asked, copies):
+        """b holds M recorded at ``held_at`` and applies a's request: what it deletes."""
+        deleted = []
+        held = {'_mid': self.M, 'recorded_at': held_at}
+        with patch.object(vs, 'retrieve_payloads', return_value=[held]), \
+                patch.object(vs, 'delete_memories', side_effect=lambda ids, ws: deleted.extend(ids)):
+            gone = self.on('b', sync_deletions.apply, 'w', asked, {'memories': {self.M: 0.0}}, copies)
+        self.assertEqual(gone.get('memories', []), deleted)
+        return deleted
+
+    def test_a_deletion_on_a_device_whose_clock_lags_deletes_the_copy_and_keeps_it_out(self):
+        # M was stored on b a minute ago and synced to a; a's clock runs 5 minutes behind.
+        asked, copies = self.deleted_on_a(self.now - 60, clock=self.now - 300)
+        self.assertEqual(asked['memories'], {self.M: self.now - 300})
+        self.assertEqual(copies, {'memories': {self.M: self.now - 60}})
+        self.assertEqual(self.applied_on_b(self.now - 60, asked, copies), [self.M])
+        # b passes the deletion on with the copy it deleted.
+        self.assertEqual(self.on('b', sync_deletions.deleted_copies, 'w'), {self.M: self.now - 60})
+        # Sent again by a device that still holds it, a refuses it.
+        self.assertEqual(self.on('a', sync_deletions.blocked, 'w', [{'id': self.M, 'recorded_at': self.now - 60}]),
+                         {self.M})
+        self.assertEqual(self.on('b', sync_deletions.blocked, 'w', [{'id': self.M, 'recorded_at': self.now - 60}]),
+                         {self.M})
+
+    def test_a_copy_stored_again_after_the_deletion_stays_and_syncs(self):
+        asked, copies = self.deleted_on_a(self.now - 60, clock=self.now - 300)
+        # b stored M again ten seconds after the deletion, by its own clock.
+        self.assertEqual(self.applied_on_b(self.now + 10, asked, copies), [])
+        self.assertEqual(self.on('a', sync_deletions.blocked, 'w', [{'id': self.M, 'recorded_at': self.now + 10}]),
+                         set())
+
+    def test_a_copy_recorded_on_its_own_before_the_deletion_still_goes_by_the_deletions_time(self):
+        # The same file indexed on both devices: b's copy was recorded after
+        # a's, before the deletion. Clocks agree, so the deletion's time covers it.
+        asked, copies = self.deleted_on_a(self.now - 3600, clock=self.now)
+        self.assertEqual(self.applied_on_b(self.now - 600, asked, copies), [self.M])
+        self.assertEqual(self.on('a', sync_deletions.blocked, 'w', [{'id': self.M, 'recorded_at': self.now - 600}]),
+                         {self.M})
+
+    def test_a_deletion_without_the_copys_time_compares_its_own_time_as_before(self):
+        # An older release records and sends only the time of the deletion.
+        self.on('a', sync_deletions.record, 'w', [self.M], at=self.now - 300)
+        asked = self.on('a', sync_deletions.doomed, 'w', {'memories': {}}, {'memories': {self.M: 0.0}})
+        self.assertFalse(any(self.on('a', sync_deletions.copies_of, 'w', asked).values()))
+        self.assertEqual(self.applied_on_b(self.now - 60, asked, None), [])
+        self.assertEqual(self.applied_on_b(self.now - 400, asked, None), [self.M])
+        # What b deleted travels on with the time its own copy was recorded.
+        self.assertEqual(self.on('b', sync_deletions.deleted_copies, 'w'), {self.M: self.now - 400})
+
+    def test_the_later_copy_is_kept_and_odd_times_are_ignored(self):
+        for value in (None, 0, -5, float('nan'), float('inf'), True, '123', self.now - 50):
+            self.on('a', sync_deletions.record, 'w', [self.M], copies={self.M: value})
+        self.on('a', sync_deletions.record, 'w', [self.M], copies={self.M: self.now - 500})
+        self.assertEqual(self.on('a', sync_deletions.deleted_copies, 'w'), {self.M: self.now - 50})
+        # A copy's time sent by the other device is checked the same way.
+        asked = {'memories': {self.M: self.now - 300}}
+        self.assertEqual(self.applied_on_b(self.now - 60, asked, {'memories': {self.M: 'soon'}}), [])
+        # And kept no longer than the deletion.
+        self.on('a', sync_deletions.record, 'w', {'old': 100.0}, copies={'old': 90.0})
+        self.assertNotIn('old', self.on('a', sync_deletions.deleted_copies, 'w'))
+
+
 class StoreCase(unittest.TestCase):
     """A real (in-memory) Qdrant collection, as the storage tests use."""
 
@@ -100,9 +186,15 @@ class LocalDeletionTests(StoreCase):
     def test_the_users_deletion_of_any_memory_is_recorded(self):
         first, second = self.store(['alpha chunk', 'beta chunk'])
         self.from_elsewhere([second])
+        client, coll = vs._ensure_collection()
+        client.set_payload(coll, {'recorded_at': 1234.5}, points=[vs._point_uuid(second)])
         self.assertTrue(vs.delete(first))
         self.assertTrue(vs.delete(second))
         self.assertEqual(self.recorded(), {first, second})
+        # Each with the time its origin recorded it (ADR 0350).
+        copies = sync_deletions.deleted_copies(self.workspace)
+        self.assertEqual(copies[second], 1234.5)
+        self.assertGreater(copies[first], time.time() - 60)
 
     def test_a_source_deletion_records_all_own_or_none_as_asked(self):
         mine, theirs = self.store(['first part', 'second part'], source='recording/r1')
@@ -122,9 +214,12 @@ class LocalDeletionTests(StoreCase):
     def test_a_new_version_of_a_source_records_only_the_replaced_chunks_this_device_recorded(self):
         old = self.store(['version one first', 'version one second'], source='project/app.py')
         self.from_elsewhere(old[1:])
+        client, coll = vs._ensure_collection()
+        client.set_payload(coll, {'recorded_at': 4321.0}, points=[vs._point_uuid(old[0])])
         vs.replace_source([{'content': 'version two', 'project': 'project', 'source': 'project/app.py',
                             'source_type': 'file', 'chunk_index': 0}], 'project/app.py', 'project')
         self.assertEqual(self.recorded(), {old[0]})
+        self.assertEqual(sync_deletions.deleted_copies(self.workspace), {old[0]: 4321.0})
 
 
 class ApplyTests(StoreCase):
@@ -138,8 +233,10 @@ class ApplyTests(StoreCase):
         gone = sync_deletions.apply(self.workspace, {'memories': {old: now, newer: now, 'unknown': now}}, local)
         self.assertEqual(gone, {'memories': [old]})
         self.assertEqual(self.ids(), [newer])
-        # Recorded with the other device's time, so it reaches devices beyond.
+        # Recorded with the other device's time, so it reaches devices beyond,
+        # and with the time this copy was recorded (ADR 0350).
         self.assertEqual(sync_deletions.held(self.workspace), {old: now})
+        self.assertEqual(sync_deletions.deleted_copies(self.workspace), {old: now - 3600})
 
     def test_a_request_to_delete_more_than_half_a_workspace_is_refused_whole(self):
         local = {'memories': {f'm{i}': 0.0 for i in range(500)}}

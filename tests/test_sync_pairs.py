@@ -648,19 +648,21 @@ class PairedSyncTests(unittest.TestCase):
             self.export.assert_not_called()  # no whole-workspace export
         self.scenario(scenario)
 
-    def deleted_on(self, side, workspace, keys):
+    def deleted_on(self, side, workspace, keys, copies=None):
         from imprint import sync_deletions
         token = self.side.set(side)
         try:
-            sync_deletions.record(workspace, {key: time.time() for key in keys})
+            sync_deletions.record(workspace, {key: time.time() for key in keys}, copies=copies)
         finally:
             self.side.reset(token)
 
-    def applying(self, applied):
+    def applying(self, applied, copies=None):
         from imprint import sync_deletions
 
-        def apply(workspace, requested, local):
+        def apply(workspace, requested, local, sent=None):
             applied.append((self.side.get(), workspace, set(requested['memories'])))
+            if copies is not None:
+                copies.append(sent)
             return {'memories': sorted(requested['memories'])}
         return patch.object(sync_deletions, 'apply', side_effect=apply)
 
@@ -680,6 +682,28 @@ class PairedSyncTests(unittest.TestCase):
             self.assertEqual(dict(self.sent)['b'], {'memories': ['b' * 16]})
             self.assertEqual(self.record('b')['last_result']['deleted'], {'memories': 1})
             self.assertNotIn('deleted', self.record('a')['last_result'])
+        self.scenario(scenario)
+
+    def test_a_deletion_travels_with_when_its_copy_was_recorded_and_without_it_from_an_older_release(self):
+        # ADR 0350: the copy's time goes beside the deletion; a deletion
+        # recorded without one (as an older release records them) goes without.
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint)
+            self.manifests['b']['memories']['c' * 16] = 0.0
+            self.manifests['b']['memories']['d' * 16] = 0.0
+            self.deleted_on('a', 'from-a', ['c' * 16], copies={'c' * 16: 1234.5})
+            self.deleted_on('a', 'from-a', ['d' * 16])
+            applied, copies = [], []
+            with self.applying(applied, copies):
+                await self.repeat()
+            self.assertEqual(applied, [('b', 'from-b', {'c' * 16, 'd' * 16})])
+            self.assertEqual([sent['memories'] for sent in copies], [{'c' * 16: 1234.5}])
+            self.manifests['b']['memories']['e' * 16] = 0.0
+            self.deleted_on('a', 'from-a', ['e' * 16])
+            from imprint import sync_deletions
+            with self.applying(applied, copies), patch.object(sync_deletions, 'copies_of', return_value={}):
+                await self.repeat()
+            self.assertEqual(copies[-1], {})  # no copies frame: compared by time, as before
         self.scenario(scenario)
 
     def test_a_device_that_may_not_send_cannot_make_the_other_delete(self):
