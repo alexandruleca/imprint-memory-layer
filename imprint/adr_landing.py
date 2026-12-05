@@ -535,7 +535,7 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
         env = {**(env or {}), **git_isolation.lazy_fetch_env(None)}
     try:
         argv, options = _command(path, *args, **({'env': env} if env else {}))
-    except git_isolation.HooksFolderNotEmpty as error:
+    except git_isolation.NoHooksFileReplaced as error:
         raise _error(str(error)) from None
     try:
         proc = subprocess.run(argv, input=data, capture_output=True, timeout=TIMEOUT, check=False, **options)

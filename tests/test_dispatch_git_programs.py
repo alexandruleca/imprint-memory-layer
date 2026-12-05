@@ -433,7 +433,7 @@ class ProgramTests(unittest.TestCase):
         core.unsetenvvars names, which a repository could set to those that
         carry Imprint's settings."""
         self.assertIn('core.unsetenvvars=PERL5LIB', git_isolation.prefix(windows=False))
-        with patch.object(git_isolation, 'no_hooks_folder', return_value=self.root / 'none'):
+        with patch.object(git_isolation, 'no_hooks_file', return_value=self.root / 'none'):
             self.assertIn('core.unsetenvvars=PERL5LIB', git_isolation.prefix(windows=True))
         self.assertIn('-c core.unsetenvvars=PERL5LIB', git_isolation.local_receive_pack('/dev/null'))
 

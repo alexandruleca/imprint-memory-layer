@@ -12,8 +12,10 @@ Where nothing can be made: on Linux, macOS and inside WSL, ``/dev/null`` is a
 device, so git finds no file or folder under it. Git for Windows maps only the
 exact string ``/dev/null`` to NUL; a path under it is a folder on the current
 drive that any local user may create. There, git reads its grafts from
-``/dev/null`` itself, which is empty, and looks for hooks in an empty folder
-in Imprint's data directory.
+``/dev/null`` itself, which is empty, and looks for hooks under an empty file
+in Imprint's data directory, under which nothing can be made either: not by
+git-lfs, which installs its hooks where ``core.hooksPath`` points whenever its
+filter runs, nor by any other program a command starts (ADR 0395).
 """
 
 from __future__ import annotations
@@ -21,13 +23,16 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import stat
 import sys
 from pathlib import Path
 
 POSIX_NO_GRAFTS = '/dev/null/no-grafts'  # under a device: no such file, and git says nothing
 POSIX_NO_HOOKS = '/dev/null'  # git finds no hook under a device
 WINDOWS_NO_GRAFTS = '/dev/null'  # NUL to Git for Windows: an empty grafts file
-NO_HOOKS_FOLDER = 'git-no-hooks'  # in Imprint's data directory, kept empty
+# In Imprint's data directory: a file, so no hook can be put under it. Earlier
+# releases used an empty folder named git-no-hooks, which is no longer read.
+NO_HOOKS_FILE = 'git-no-hooks-file'
 
 # submodule.recurse: no checkout, reset or merge goes on inside a submodule,
 # whose own settings Imprint never reads (ADR 0387). The empty aliases: a
@@ -44,26 +49,31 @@ _ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 
 _QUIET_GRAFTS = ('advice.graftFileDeprecated', 'false')
 
 
-class HooksFolderNotEmpty(OSError):
-    """The folder Imprint points git's hooks at on Windows holds something:
-    Imprint runs no git there until the person looks at what it holds."""
+class NoHooksFileReplaced(OSError):
+    """What Imprint points git's hooks at on Windows is no longer a file:
+    Imprint runs no git there until the person looks at what took its place."""
 
 
 def windows_host() -> bool:
     return sys.platform == 'win32'
 
 
-def no_hooks_folder() -> Path:
-    """The empty folder git looks for hooks in on Windows, made when missing;
-    HooksFolderNotEmpty when anything was put in it."""
+def no_hooks_file() -> Path:
+    """The file git looks for hooks under on Windows, made empty when missing;
+    NoHooksFileReplaced when something else (a folder, a link) took its place."""
     from . import config
-    folder = config.get_data_dir() / NO_HOOKS_FOLDER
-    folder.mkdir(parents=True, exist_ok=True)
-    found = sorted(entry.name for entry in folder.iterdir())
-    if found:
-        raise HooksFolderNotEmpty(f'{folder} must stay empty, and holds {", ".join(found[:5])}: '
-                                  "Imprint runs no git until it is empty again")
-    return folder
+    path = config.get_data_dir() / NO_HOOKS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(path, 'x'):
+            pass
+    except OSError:  # FileExistsError; on Windows, PermissionError when a folder is there
+        if not os.path.lexists(path):
+            raise
+    if not stat.S_ISREG(os.lstat(path).st_mode):
+        raise NoHooksFileReplaced(f'{path} must be a plain file, which git can find no hook under, and is not: '
+                                  'Imprint runs no git until it is removed or a plain file again')
+    return path
 
 
 def prefix(windows: bool | None = None) -> tuple[str, ...]:
@@ -71,7 +81,7 @@ def prefix(windows: bool | None = None) -> tuple[str, ...]:
     by Git for Windows (default: this process's platform); False for git
     inside a WSL distribution."""
     if windows_host() if windows is None else windows:
-        return (*_ALWAYS, '-c', '='.join(_QUIET_GRAFTS), '-c', f'core.hooksPath={no_hooks_folder()}')
+        return (*_ALWAYS, '-c', '='.join(_QUIET_GRAFTS), '-c', f'core.hooksPath={no_hooks_file()}')
     return (*_ALWAYS, '-c', f'core.hooksPath={POSIX_NO_HOOKS}')
 
 
