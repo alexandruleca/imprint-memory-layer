@@ -157,11 +157,14 @@ async def invalidate_summaries_after_writes(request: Request, call_next):
 
 def _scheduled_prompt(entry: dict) -> dict:
     """A scheduled question (ADR 0158): a new chat in the active workspace
-    whose reply runs like any other (ADR 0145); the alert links to it."""
+    whose reply runs like any other (ADR 0145); the alert links to it.
+    A question read-only voice scheduled stays read-only when it runs."""
     question = entry["payload"]["question"]
     workspace = config.get_active_workspace()
+    read_only = entry.get("created_by") == "voice"
     sid = chat_store.create_session(title=entry["title"][:80] or "Scheduled question")
-    chat_replies.start(sid, lambda cancel: _chat_events(sid, [], question, workspace, None, cancel),
+    chat_replies.start(sid, lambda cancel: _chat_events(sid, [], question, workspace, None, cancel,
+                                                        read_only=read_only),
                        prepare=lambda: chat_store.append_message(sid, role="user", content=question),
                        waiting=_WAITING)
     return {"chat": sid}
@@ -1245,7 +1248,7 @@ async def _watch(reply: chat_replies.Reply):
 
 
 def _chat_events(sid: str, prior: list[dict], user_msg: str, workspace: str, summary: dict | None = None,
-                 cancel: threading.Event | None = None, ask=None):
+                 cancel: threading.Event | None = None, ask=None, read_only: bool = False):
     """Stream one reply as SSE and record it in the session, with the
     running summary it updates (ADR 0141). A question the reply asks and its
     answer are recorded as its ask_user tool exchange (ADR 0159)."""
@@ -1256,6 +1259,9 @@ def _chat_events(sid: str, prior: list[dict], user_msg: str, workspace: str, sum
     options = {"cancel_event": cancel} if cancel is not None else {}
     if ask is not None:
         options["ask"] = ask
+    if read_only:
+        # Written in a chat, not spoken, but with voice's tools.
+        options.update(read_only=True, spoken=False)
     try:
         for ev in chat_mod.stream_reply(prior, user_msg, workspace=workspace, summary=summary, **options):
             etype = ev.get("type")
