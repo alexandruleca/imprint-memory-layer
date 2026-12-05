@@ -44,6 +44,9 @@ from . import config, peer_clock
 # workspace: their deletions are kept once and every paired workspace carries them.
 DATASETS = ('memories', 'recordings')
 DEVICE_WIDE = ('recordings',)
+# Datasets whose manifest lists only what is finished: a key it leaves out may
+# still be held, so it does not end a refusal (ADR 0385).
+LISTED_WHEN_FINISHED = ('recordings',)
 # How long a deletion is kept: a device away longer can bring the memory back.
 RETENTION = 180 * 24 * 3600
 # One sync never deletes more than this share of a workspace's memories, nor
@@ -193,23 +196,67 @@ def deleted_copies(workspace: str | None, dataset: str = 'memories', *, refusals
         return _kept(conn, 'deleted_copies', 'recorded_at', _workspace(workspace, dataset), dataset, refusals)
 
 
-def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None = None) -> None:
+def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None = None, *,
+           datasets=DATASETS, held: dict | None = None) -> None:
     """Keep what this device refuses from the device of ``pair``, which
     sends to it and is never told of its deletions (ADR 0365): the deletions
     ``doomed`` named of that device's manifest, with ``copies`` (when each
     copy deleted was recorded). They are kept without expiry and replace
     what was kept for ``pair``, so each lasts until a sync of that pairing
     no longer names it (the other device no longer holds the key, or this
-    one holds it again) or the pairing is removed (``forget_pairs``)."""
+    one holds it again) or the pairing is removed (``forget_pairs``).
+
+    Only ``datasets``, those both devices exchange, are refreshed. A
+    recording the other device does not list stays refused, since its
+    manifest lists finished recordings only, until this device holds it
+    again (``held``, this device's manifest) or the pairing ends (ADR 0385).
+    Rows of pairings that no longer exist are swept."""
     with _db() as conn:
-        for dataset in DATASETS:
+        _sweep(conn)
+        for dataset in datasets:
+            if dataset not in DATASETS:
+                continue
             space = _workspace(workspace, dataset)
             said = (copies or {}).get(dataset) or {}
-            conn.execute('DELETE FROM refusals WHERE workspace = ? AND dataset = ? AND pair = ?', (space, dataset, pair))
-            kept = {key: _peer_time(when) for key, when in ((refused or {}).get(dataset) or {}).items()}
-            conn.executemany('INSERT INTO refusals VALUES (?, ?, ?, ?, ?, ?)',
+            # A deletion's own time is held to the latest a peer may send (ADR 0384).
+            named = {key: when for key, value in ((refused or {}).get(dataset) or {}).items()
+                     if (when := _peer_time(value)) is not None}
+            if dataset in LISTED_WHEN_FINISHED:
+                again = [key for key in ((held or {}).get(dataset) or {}) if isinstance(key, str)]
+                conn.executemany('DELETE FROM refusals WHERE workspace = ? AND dataset = ? AND pair = ? AND key = ?',
+                                 [(space, dataset, pair, key) for key in again])
+            else:
+                conn.execute('DELETE FROM refusals WHERE workspace = ? AND dataset = ? AND pair = ?',
+                             (space, dataset, pair))
+            conn.executemany('INSERT INTO refusals VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace, dataset, pair, key) '
+                             'DO UPDATE SET deleted_at = max(deleted_at, excluded.deleted_at), '
+                             'recorded_at = max(coalesce(recorded_at, 0), coalesce(excluded.recorded_at, 0))',
                              [(space, dataset, pair, key, when, stamp(said.get(key)))
-                              for key, when in kept.items() if when is not None])
+                              for key, when in named.items()])
+
+
+def stop_refusing(pair: str) -> None:
+    """Drop what was kept for ``pair``: its device is now told of this one's
+    deletions, so they reach it as deletions (ADR 0365). What pairings that
+    no longer exist kept goes too (ADR 0385)."""
+    with _db() as conn:
+        _sweep(conn)
+        conn.execute('DELETE FROM refusals WHERE pair = ?', (pair,))
+
+
+def _sweep(conn) -> None:
+    """Drop what is kept for pairings that no longer exist: a sync that was
+    under way while its pairing was removed, or a removal whose clean-up did
+    not finish, leaves nothing behind for long."""
+    from . import sync_pairs
+    try:
+        known = {record['id'] for record in sync_pairs.pairs()}
+    except (OSError, sqlite3.Error, ValueError):
+        return  # without the list of pairings, nothing is swept this time
+    rows = conn.execute('SELECT DISTINCT pair FROM refusals').fetchall()
+    gone = [(pair,) for (pair,) in rows if pair not in known]
+    if gone:
+        conn.executemany('DELETE FROM refusals WHERE pair = ?', gone)
 
 
 def forget_pairs(pairs) -> None:

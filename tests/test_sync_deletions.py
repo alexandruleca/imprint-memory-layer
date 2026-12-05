@@ -154,6 +154,12 @@ class OneWayTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.now = time.time()
         self.old = [{'id': self.M, 'recorded_at': self.now - 3600}]
+        # The pairings these refusals belong to; refuse() sweeps the rows of any other.
+        from imprint import sync_pairs
+        self.paired = {'b', 'c', 'd', 'b-w', 'b-v'}
+        listed = patch.object(sync_pairs, 'pairs', side_effect=lambda **_: [{'id': pid} for pid in self.paired])
+        listed.start()
+        self.addCleanup(listed.stop)
 
     def later(self, days):
         return patch.object(sync_deletions, 'time', SimpleNamespace(time=lambda: self.now + days * 86400))
@@ -239,6 +245,45 @@ class OneWayTests(unittest.TestCase):
             self.assertEqual(sync_deletions.held(None, 'recordings', refusals=True), {rid: self.now})
             self.assertEqual(sync_deletions.deleted_copies('v', 'recordings', refusals=True), {rid: self.now - 60})
             self.assertEqual(sync_deletions.held(None, 'recordings'), {})
+
+    def test_a_refused_recording_stays_refused_while_the_sender_does_not_list_it(self):
+        """ADR 0385: the recordings manifest lists finished recordings only,
+        and none while recordings do not sync, so a recording missing from it
+        may still be held there; its refusal lasts until this device holds
+        it again or the pairing ends."""
+        rid = 'r' * 32
+        sync_deletions.record(None, [rid], dataset='recordings', at=self.now, copies={rid: self.now - 60})
+        listed = {'recordings': {rid: 1.0}}
+        named = sync_deletions.doomed('w', {}, listed, refusals=True)
+        sync_deletions.refuse('w', 'b', named, sync_deletions.copies_of('w', named, refusals=True))
+        # Transcribing there, so not listed; then recordings stop syncing between the two.
+        sync_deletions.refuse('w', 'b', sync_deletions.doomed('w', {}, {'recordings': {}}, refusals=True))
+        sync_deletions.refuse('w', 'b', {}, datasets=('memories',))
+        with self.later(181):
+            sync_deletions.record('w', ['other'])  # which drops expired deletions
+            self.assertEqual(sync_deletions.held(None, 'recordings', refusals=True), {rid: self.now})
+            # Listed again, it is still refused and named as refused.
+            self.assertEqual(sync_deletions.doomed('w', {}, listed, refusals=True)['recordings'], {rid: self.now})
+            # Held here again, it is refused no longer.
+            sync_deletions.refuse('w', 'b', {}, held={'recordings': {rid: 1.0}})
+            self.assertEqual(sync_deletions.held(None, 'recordings', refusals=True), {})
+
+    def test_what_a_removed_pairing_kept_is_swept_by_a_two_way_sync_too(self):
+        sync_deletions.record('w', [self.M], at=self.now)
+        self.refused_from('gone', {self.M: 0.0})
+        self.paired.discard('gone')
+        with self.later(181):
+            sync_deletions.stop_refusing('b')  # every sync of a pairing that also sends
+            self.assertEqual(sync_deletions.blocked('w', self.old), set())
+
+    def test_what_a_removed_pairing_kept_is_swept_by_the_next_refusal(self):
+        sync_deletions.record('w', [self.M], at=self.now)
+        self.refused_from('gone', {self.M: 0.0})
+        self.paired.discard('gone')  # removed while its sync was still under way
+        with self.later(181):
+            self.assertEqual(sync_deletions.blocked('w', self.old), {self.M})
+            self.refused_from('b', {})
+            self.assertEqual(sync_deletions.blocked('w', self.old), set())
 
     def test_the_sender_withholds_only_the_copies_a_refusal_covers_and_deletes_nothing(self):
         from imprint import recordings
