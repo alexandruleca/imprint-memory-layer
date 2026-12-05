@@ -50,39 +50,74 @@ class TasksSyncTests(unittest.TestCase):
     def board(self, workspace):
         return {t['id']: t for t in tasks.listing(archived=True, workspace=workspace)}
 
+    def cycle_notices(self, workspace):
+        return [row for row in needs_you.rows(workspace, live={'agents': []})['rows']
+                if row['kind'] == 'blocker_cycle']
+
     def test_concurrent_blocker_links_show_one_cycle_until_it_is_broken(self):
         first = tasks.create('First', project='shop', status='ready', acceptance=['Done'])['id']
         second = tasks.create('Second', project='shop', status='ready', acceptance=['Done'])['id']
 
-        def notices(workspace):
-            return [row for row in needs_you.rows(workspace, live={'agents': []})['rows']
-                    if row['kind'] == 'blocker_cycle']
-
         self.both()
         tasks.link(first, add_blockers=[second], workspace='default')
         tasks.link(second, add_blockers=[first], workspace='peer')
-        self.assertEqual(notices('default'), [])
-        self.assertEqual(notices('peer'), [])
+        self.assertEqual(self.cycle_notices('default'), [])
+        self.assertEqual(self.cycle_notices('peer'), [])
         self.both()
-        [notice] = notices('default')
+        [notice] = self.cycle_notices('default')
         self.assertIn(first, notice['reason'])
         self.assertIn(second, notice['reason'])
         self.both()
         for workspace in ('default', 'peer'):
-            [current] = notices(workspace)
+            [current] = self.cycle_notices(workspace)
             self.assertEqual(current['id'], notice['id'])
             self.assertEqual(tasks.takeable(workspace=workspace), [])
 
         tasks.link(first, remove_blockers=[second], workspace='default')
         self.both()
         for workspace in ('default', 'peer'):
-            self.assertEqual(notices(workspace), [])
+            self.assertEqual(self.cycle_notices(workspace), [])
             self.assertEqual([task['id'] for task in tasks.takeable(workspace=workspace)], [first])
         tasks.move(first, 'review', workspace='default')
         tasks.move(first, 'done', workspace='default')
         self.both()
         for workspace in ('default', 'peer'):
             self.assertEqual([task['id'] for task in tasks.takeable(workspace=workspace)], [second])
+
+    def test_an_unrelated_lower_id_link_does_not_restore_a_dismissed_cycle(self):
+        outside, first, second = sorted(tasks.create(title, project='shop')['id']
+                                        for title in ('First', 'Second', 'Outside'))
+        self.both()
+        tasks.link(first, add_blockers=[second], workspace='default')
+        tasks.link(second, add_blockers=[first], workspace='peer')
+        self.both()
+        [notice] = self.cycle_notices('default')
+        with patch.object(needs_you, '_answers', return_value=[]):
+            self.assertTrue(needs_you.dismiss(notice['id'], 'default'))
+        tasks.link(second, add_blockers=[outside], workspace='peer')
+        self.both()
+        for workspace in ('default', 'peer'):
+            [row] = [row for row in needs_you._task_rows(workspace) if row['kind'] == 'blocker_cycle']
+            self.assertEqual(row['id'], notice['id'])
+            self.assertEqual(self.cycle_notices(workspace), [])
+
+    def test_two_separate_cycles_can_be_dismissed_independently(self):
+        first, second, third, fourth = [tasks.create(title, project='shop')['id']
+                                        for title in ('First', 'Second', 'Third', 'Fourth')]
+        self.both()
+        tasks.link(first, add_blockers=[second], workspace='default')
+        tasks.link(second, add_blockers=[first], workspace='peer')
+        tasks.link(third, add_blockers=[fourth], workspace='default')
+        tasks.link(fourth, add_blockers=[third], workspace='peer')
+        self.both()
+        self.assertEqual({row['task'] for row in self.cycle_notices('default')},
+                         {min(first, second), min(third, fourth)})
+        one, other = self.cycle_notices('default')
+        with patch.object(needs_you, '_answers', return_value=[]):
+            self.assertTrue(needs_you.dismiss(one['id'], 'default'))
+        self.both()
+        for workspace in ('default', 'peer'):
+            self.assertEqual([row['id'] for row in self.cycle_notices(workspace)], [other['id']])
 
     def test_two_devices_that_both_worked_on_the_board_end_with_the_same_one(self):
         here = tasks.create('Fix the total', project='shop', acceptance=['Tax included'], status='ready', workspace='default')['id']

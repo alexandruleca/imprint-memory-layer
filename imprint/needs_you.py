@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import re
 import sys
-from graphlib import CycleError, TopologicalSorter
+from collections.abc import Iterator
 from hashlib import sha256
 
 from . import config, tasks
@@ -146,9 +146,7 @@ def _task_rows(workspace: str) -> list[dict]:
     landing_questions = [s for s in states if s['status'] == 'done'
                          and (tasks.pending_question(s) or tasks.assumption(s) or {}).get('landing')]
     found = _question_rows(open_states + landing_questions, workspace)
-    cycle = _blocker_cycle_row(open_states, workspace)
-    if cycle:
-        found.append(cycle)
+    found.extend(_blocker_cycle_rows(open_states, workspace))
     for state in open_states:
         if 'user' in state['assignees']:
             since = _assigned_at(state, workspace)
@@ -221,24 +219,53 @@ def _task_rows(workspace: str) -> list[dict]:
     return found
 
 
-def _blocker_cycle_row(open_states: list[dict], workspace: str) -> dict | None:
-    """Show a cycle created by merging concurrent links, with one stable row on every device."""
+def _cyclic_components(blockers: dict[str, set[str]]) -> Iterator[set[str]]:
+    """Find mutually reachable Tasks with iterative Kosaraju traversal."""
+    dependents: dict[str, set[str]] = {task: set() for task in blockers}
+    for task, prerequisites in blockers.items():
+        for prerequisite in prerequisites:
+            dependents[prerequisite].add(task)
+
+    finished, seen = [], set()
+    for task in blockers:
+        visit = [(task, False)]
+        while visit:
+            current, expanded = visit.pop()
+            if expanded:
+                finished.append(current)
+            elif current not in seen:
+                seen.add(current)
+                visit.append((current, True))
+                visit.extend((blocker, False) for blocker in blockers[current] - seen)
+
+    remaining = set(blockers)
+    for task in reversed(finished):
+        if task not in remaining:
+            continue
+        component, pending = {task}, [task]
+        remaining.remove(task)
+        while pending:
+            connected = dependents[pending.pop()] & remaining
+            component.update(connected)
+            remaining.difference_update(connected)
+            pending.extend(connected)
+        if len(component) > 1 or task in blockers[task]:
+            yield component
+
+
+def _blocker_cycle_rows(open_states: list[dict], workspace: str) -> Iterator[dict]:
+    """Show a stable row for each group of Tasks with circular Blocker links."""
     states = {state['id']: state for state in open_states}
-    graph = {task: sorted(blocker for blocker in states[task]['blockers'] if blocker in states)
-             for task in sorted(states)}
-    try:
-        TopologicalSorter(graph).prepare()
-    except CycleError as error:
-        # The sorter's path follows predecessor-to-successor edges. Reverse
-        # it so the person can read each link as "waits on".
-        cycle = list(reversed(error.args[1]))
-        path = ' → '.join(cycle)
-        key = sha256(path.encode()).hexdigest()[:16]
-        task = cycle[0]
-        return _row('blocker_cycle', f'blocker-cycle:{key}', task, states[task]['title'],
-                    f'These Tasks wait on one another ({path}). Remove one Blocker link to resume work.',
-                    None, workspace, states[task]['project'])
-    return None
+    blockers = {task: set(state['blockers']) & states.keys() for task, state in states.items()}
+    for members in sorted(map(sorted, _cyclic_components(blockers))):
+        component = set(members)
+        links = '\n'.join(f'{task} {blocker}' for task in members for blocker in sorted(blockers[task] & component))
+        key = sha256(links.encode()).hexdigest()[:16]
+        task = members[0]
+        # Synced dismissal keys use a letters-only prefix before the first colon.
+        yield _row('blocker_cycle', f'blockercycle:{key}', task, states[task]['title'],
+                   f"Circular Blocker links involve {', '.join(members)}. Break the circular links to resume work.",
+                   None, workspace, states[task]['project'])
 
 
 def _blocker_candidates(workspace: str, open_states: list[dict],
