@@ -49,6 +49,7 @@ def prepare(state):
             'dimensions': config.EMBEDDING_DIM, 'sequenceLength': config.MAX_SEQ_LENGTH,
             # What llama.cpp runs with: model.threads, or half the logical CPUs when it is 0.
             'threads': config.CPU_THREADS, 'device': config.DEVICE,
+            'ranOn': 'gpu' if embeddings.on_gpu() else 'cpu',
             'passageWindowChars': 1800, 'passageOverlapChars': 180,
             'tagging': 'disabled; retrieval benchmark uses declared source/project metadata',
             'dependencies': {name: importlib.metadata.version(name) for name in ('llama_cpp_python', 'qdrant-client', 'mcp')},
@@ -56,7 +57,7 @@ def prepare(state):
 
 
 def evaluate(state, dataset, repeats, seed):
-    from imprint import embeddings, vectorstore as vs
+    from imprint import config, embeddings, vectorstore as vs
     started = time.perf_counter()
     embeddings.embed_query('benchmark warmup')
     cold = (time.perf_counter() - started) * 1000
@@ -101,6 +102,8 @@ def evaluate(state, dataset, repeats, seed):
     finally:
         embeddings.embed_query = embed
     return {'schemaVersion': 2, 'seed': seed, 'repetitions': repeats,
+            'embedding': {'modelFile': config.MODEL_FILE, 'threads': config.CPU_THREADS,
+                          'ranOn': 'gpu' if embeddings.on_gpu() else 'cpu'},
             'coldModelLoadAndFirstQueryMs': cold, **retrieval_summary(rows), 'queries': rows,
             'metricUnit': 'Distinct gold sources in the first k returned chunks; duplicate source gains are zero.',
             'limitations': ['Fixed public task suite, not unseen customer workloads.',
