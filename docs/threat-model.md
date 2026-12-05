@@ -36,7 +36,7 @@ A memory never gives an agent permission to do anything.
 
 - **Local services answer only this device.**
   The dashboard API and Qdrant bind to loopback ([ADR 0024](adr/0024-enforce-local-service-boundaries.md)).
-  The dashboard checks the Host and Origin of every request.
+  The dashboard checks the Host of every request, and accepts a browser request only from its own origin, not from pages on other ports of this machine ([ADR 0355](adr/0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)).
   Writes made as the person need the per-launch secret ([ADRs 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md), [0344](adr/0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md)).
   Qdrant needs the key in `data/qdrant.key` on every request except its health probes ([ADR 0345](adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md)).
 - **Agents reach Imprint through its MCP tools**, which write as the session.
