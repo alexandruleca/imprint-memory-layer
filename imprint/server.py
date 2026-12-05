@@ -746,9 +746,15 @@ def search(
         return compact_search(results, query, ws, offset, limit, max_chars, RELEVANCE_THRESHOLD)
 
     # ── Auto-wake: prepend session context on first search call ──
+    # It takes at most half of the budget, so the results always have room.
     prefix = ""
     if ws not in _woken_workspaces:
-        prefix = wake_up(workspace=ws) + "\n\n---\n\n"
+        context = wake_up(workspace=ws)
+        room = max_chars // 2
+        if len(context) > room:
+            cut = '\n… [session context cut to leave room for the results]'
+            context = context[:room - len(cut)] + cut
+        prefix = context + "\n\n---\n\n"
         _woken_workspaces.add(ws)
 
     if not results:
