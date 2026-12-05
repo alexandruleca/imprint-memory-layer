@@ -23,15 +23,20 @@ When `source_snapshots.publish(..., imported=True)` runs, the import is refused 
 
 A newer version of the source (re-ingested after the removal, with a later `updated_at`) still publishes and clears the removal.
 
+The removed-source marker is written in the same SQLite `BEGIN IMMEDIATE` transaction as the head delete, and an import reads that marker in the same write transaction as its head insert, so a concurrent remove cannot slip between the check and the publish.
+
 ## Rejected alternatives
 
 - **Tombstone snapshot heads as their own sync dataset.**
   Memory deletions already name the chunk ids in the manifest; checking them at import is enough without a second dataset.
+- **Read `removed` on a separate connection before the publish write.**
+  A concurrent remove can land between the check and the insert; serializing both under one IMMEDIATE lock closes that gap.
 
 ## Consequences
 
 - Deleted text stays unread through `read_source` after a peer sync.
 - A legitimate re-ingest on the peer after the deletion still arrives.
+- Concurrent import and local remove of the same source cannot restore a head that the remove already invalidated.
 
 ## Invalidation conditions
 

@@ -21,26 +21,33 @@ MISSING = 'missing_since'
 
 
 @contextmanager
-def _db():
+def _db(*, immediate: bool = False):
     directory = config.get_data_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'source-snapshots.sqlite3'
-    conn = sqlite3.connect(path, timeout=30)
+    # isolation_level=None: we own BEGIN/COMMIT so publish and remove can share
+    # one IMMEDIATE write lock for the removed-marker check (ADR 0374).
+    conn = sqlite3.connect(path, timeout=30, isolation_level=None)
     os.chmod(path, 0o600)
     conn.row_factory = sqlite3.Row
     try:
-        conn.execute('''CREATE TABLE IF NOT EXISTS heads (
-            workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
-            version TEXT NOT NULL, updated_at REAL NOT NULL, metadata TEXT NOT NULL,
-            body BLOB NOT NULL, PRIMARY KEY(workspace, project, source))''')
-        # Heads removed because their memories were deleted here: an import of
-        # the same source at or before that update time is refused, including a
-        # differently redacted copy; a newer re-ingest still publishes (ADR 0374).
-        conn.execute('''CREATE TABLE IF NOT EXISTS removed (
-            workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
-            updated_at REAL NOT NULL, PRIMARY KEY(workspace, project, source))''')
-        yield conn
-        conn.commit()
+        conn.execute('BEGIN IMMEDIATE' if immediate else 'BEGIN')
+        try:
+            conn.execute('''CREATE TABLE IF NOT EXISTS heads (
+                workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+                version TEXT NOT NULL, updated_at REAL NOT NULL, metadata TEXT NOT NULL,
+                body BLOB NOT NULL, PRIMARY KEY(workspace, project, source))''')
+            # Heads removed because their memories were deleted here: an import of
+            # the same source at or before that update time is refused, including a
+            # differently redacted copy; a newer re-ingest still publishes (ADR 0374).
+            conn.execute('''CREATE TABLE IF NOT EXISTS removed (
+                workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+                updated_at REAL NOT NULL, PRIMARY KEY(workspace, project, source))''')
+            yield conn
+            conn.execute('COMMIT')
+        except BaseException:
+            conn.execute('ROLLBACK')
+            raise
     finally:
         conn.close()
 
@@ -124,23 +131,22 @@ def publish(snapshot: dict, workspace=None, *, imported=False):
                 clean = prepare(doc, clean_rows, meta['source'], meta['project'])
                 clean['metadata'].update(updated_at=meta['updated_at'], provenance=meta['provenance'])
                 meta, text = clean['metadata'], clean['text']
-        # A head removed here for a deleted memory must not return through sync
-        # (ADR 0176 / 0374): matching chunk ids (including retained refusals),
-        # or the same source at or before the removal's update time (a
-        # differently redacted copy). A newer re-ingest still publishes.
+        # Matching chunk ids (including retained refusals) refuse before the
+        # write lock; the removed-source check runs in the same transaction as
+        # the insert below so it cannot race a concurrent remove (ADR 0374).
         from . import sync_deletions
         tombstoned = sync_deletions.held(ws, refusals=True)
         if any(isinstance(row, dict) and row.get('id') in tombstoned for row in meta.get('manifest') or []):
             return False
-        with _db() as conn:
+    from .workspace_policy import write_guard
+    guard_record = {'source': meta['source'], 'project': meta['project'], **meta.get('provenance', {})}
+    with write_guard([guard_record], ws), _db(immediate=True) as conn:
+        if imported:
             gone = conn.execute(
                 'SELECT updated_at FROM removed WHERE workspace=? AND project=? AND source=?',
                 (ws, meta['project'], meta['source'])).fetchone()
             if gone is not None and meta['updated_at'] <= gone['updated_at']:
                 return False
-    from .workspace_policy import write_guard
-    guard_record = {'source': meta['source'], 'project': meta['project'], **meta.get('provenance', {})}
-    with write_guard([guard_record], ws), _db() as conn:
         previous = conn.execute('SELECT updated_at FROM heads WHERE workspace=? AND project=? AND source=?',
                                 (ws, meta['project'], meta['source'])).fetchone()
         if imported and previous and previous['updated_at'] > meta['updated_at']:
@@ -408,12 +414,13 @@ def remove(source: str | None = None, project: str | None = None, workspace=None
     for key, value in (('source', source), ('project', project)):
         if value is not None:
             clauses.append(key + '=?'); args.append(value)
-    with _db() as conn:
+    with _db(immediate=True) as conn:
         rows = conn.execute(
             'SELECT metadata, updated_at, project, source FROM heads WHERE ' + ' AND '.join(clauses), args).fetchall()
         metadata = [json.loads(row['metadata']) for row in rows]
         conn.execute('DELETE FROM heads WHERE ' + ' AND '.join(clauses), args)
         # Remember each removed head so an import cannot restore it (ADR 0374).
+        # Same IMMEDIATE transaction as the DELETE so the marker matches the row removed.
         conn.executemany(
             'INSERT INTO removed(workspace, project, source, updated_at) VALUES (?, ?, ?, ?) '
             'ON CONFLICT(workspace, project, source) DO UPDATE SET '
