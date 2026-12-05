@@ -13,6 +13,7 @@ import re
 import sys
 import threading
 import time
+from urllib.parse import quote
 
 from .. import config, landing, tasks
 from ..device import current
@@ -368,6 +369,14 @@ def _check_soon(workspace: str) -> None:
     threading.Thread(target=check, name=f'mend-ci-{workspace}', daemon=True).start()
 
 
+def _ci_head(repo: str, base: str) -> str:
+    branch = quote(base, safe='')
+    head = prs._gh('api', f'repos/{repo}/branches/{branch}', '--jq', '.commit.sha', optional=True).strip()
+    if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', head):
+        raise ValueError('GitHub did not return a branch commit')
+    return head
+
+
 def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
     if not prs.available():
         _ci_found[workspace] = (time.monotonic(), [])
@@ -398,18 +407,23 @@ def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
             url = git.run(project['path'], 'remote', 'get-url', remote)
         except git.GitError:
             continue
-        repo = prs.github_repo(url)
-        if not repo or (repo.lower(), base) in land or (repo, base) in seen:
+        repo = (prs.github_repo(url) or '').lower()
+        key = repo, base
+        if not repo or key in land or key in seen:
             continue
-        seen.add((repo, base))
+        seen.add(key)
         try:
-            head = base_ci._remote_head(project['path'], remote, base)
-        except git.GitError as error:
+            head = _ci_head(repo, base)
+        except github.Deferred:
+            held = _ci_cache.get(key)
+            runs = held[2] if held else {}
+        except (prs.GitHubError, ValueError) as error:
             print(f'[imprint] mend could not read the remote head of {repo}@{base}: {error}',
                   file=sys.stderr, flush=True)
             continue
-        if head:
-            found.extend((project.get('project'), repo, base, run) for run in _ci_answer(repo, base, head).values())
+        else:
+            runs = _ci_answer(repo, base, head)
+        found.extend((project.get('project'), repo, base, run) for run in runs.values())
     _ci_found[workspace] = (time.monotonic(), found)
     return found
 
