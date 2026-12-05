@@ -139,6 +139,23 @@ class RecordingSyncTests(unittest.TestCase):
         # Sent again by a device that still held it, it is not stored.
         self.assertEqual(self.on('b', recording_sync.import_records, records), {'completed': 0, 'skipped': 3})
 
+    def test_a_recording_deleted_on_a_device_whose_clock_lags_still_goes_and_stays_out(self):
+        # ADR 0353: compared by when the recording started, not by the deleting device's clock.
+        rid = self.on('a', self.recorded)
+        records = self.send()[1]
+        self.on('b', recording_sync.import_records, records)
+        started = self.on('a', recordings.get, rid)['started_at']
+        with patch.object(sync_deletions.time, 'time', return_value=started - 3600):
+            self.on('a', recordings.delete, rid)
+        self.assertEqual(self.on('a', sync_deletions.deleted_copies, None, 'recordings'), {rid: started})
+        asked = self.on('a', sync_deletions.doomed, 'default', {'recordings': self.on('a', recording_sync.manifest)},
+                        {'recordings': self.on('b', recording_sync.manifest)})
+        copies = self.on('a', sync_deletions.copies_of, 'default', asked)
+        gone = self.on('b', sync_deletions.apply, 'default', asked, {'recordings': self.on('b', recording_sync.manifest)},
+                       copies)
+        self.assertEqual(gone.get('recordings'), [rid])
+        self.assertEqual(self.on('a', recording_sync.import_records, records), {'completed': 0, 'skipped': 3})
+
     def test_pieces_travel_as_sync_streams_counted_in_bytes_and_are_stored_on_arrival(self):
         import json
         from imprint import sync_delta, sync_ws

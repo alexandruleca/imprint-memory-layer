@@ -317,19 +317,27 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
         from . import sync_deletions
         sends, receives = (provider_sends, consumer_sends) if provider else (consumer_sends, provider_sends)
         mine = await asyncio.to_thread(sync_deletions.doomed, workspace, local, remote) if sends else {}
+        # Beside them, when each deleted copy was recorded (ADR 0353). An older
+        # release reads only ``data``, and sends no ``copies``: its deletions
+        # are compared by their time, as before.
+        copies = await asyncio.to_thread(sync_deletions.copies_of, workspace, mine) if mine else {}
         message = {'kind': 'deletions', 'data': encode(mine)}
+        if any(copies.values()):
+            message['copies'] = encode(copies)
         if provider:
             await channel.send(message)
-            theirs = decode((await channel.recv(timeout=WAIT)).get('data'))
+            frame = await channel.recv(timeout=WAIT)
         else:
-            theirs = decode((await channel.recv(timeout=WAIT)).get('data'))
+            frame = await channel.recv(timeout=WAIT)
             await channel.send(message)
+        theirs = decode(frame.get('data'))
+        their_copies = decode(frame['copies']) if frame.get('copies') is not None else {}
         # The other device deletes those, or sends them back when its copy is newer.
         remote = {dataset: {key: version for key, version in remote.get(dataset, {}).items()
                             if key not in mine.get(dataset, {})} for dataset in DATASETS}
         if receives and any(theirs.get(dataset) for dataset in sync_deletions.DATASETS):
             try:
-                gone = await asyncio.to_thread(sync_deletions.apply, workspace, theirs, local)
+                gone = await asyncio.to_thread(sync_deletions.apply, workspace, theirs, local, their_copies)
             except sync_deletions.MassDeletion as refused:
                 result['deletions_refused'] = refused.asked
                 yield {'type': 'deletions_refused', 'asked': refused.asked, 'message': str(refused)}

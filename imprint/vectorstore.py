@@ -713,7 +713,7 @@ def replace_source(records: list[dict], source: str, project: str,
     )
     # The chunks this device recorded that the new version replaces go on
     # paired devices too; another device's chunks of its own version stay (ADR 0176).
-    _propagate(workspace, _scroll_matching(client, coll, obsolete, ['_mid', 'recorded_device']), 'own')
+    _propagate(workspace, _scroll_matching(client, coll, obsolete, _PROPAGATE_FIELDS), 'own')
     client.delete(collection_name=coll, points_selector=qm.FilterSelector(filter=obsolete), wait=True)
     with _cache_lock:
         _id_caches.pop(coll, None)
@@ -1075,18 +1075,25 @@ def _recorded_here(payload: dict) -> bool:
     return isinstance(origin, dict) and bool(here) and origin.get('id') == here
 
 
+# What _propagate reads of each memory deleted: which, who recorded it and
+# when its origin did (ADR 0353).
+_PROPAGATE_FIELDS = ['_mid', 'recorded_device', 'recorded_at', 'timestamp']
+
+
 def _propagate(workspace: str | None, payloads: list[dict], scope: str | None) -> None:
     """Record deletions for paired devices (ADR 0176), before they happen, so
     a failure records one too many rather than one too few: every memory
     (``'all'``, the user's own deletions) or those this device recorded
-    (``'own'``, chunks a newer version of their source replaced)."""
+    (``'own'``, chunks a newer version of their source replaced), each with
+    the time its origin recorded it (ADR 0353)."""
     if not scope:
         return
     if scope not in ('all', 'own'):
         raise ValueError("propagate must be 'all', 'own' or None")
     from . import sync_deletions
-    sync_deletions.record(workspace, [pl['_mid'] for pl in payloads if pl.get('_mid')
-                                      and (scope == 'all' or _recorded_here(pl))])
+    chosen = [pl for pl in payloads if pl.get('_mid') and (scope == 'all' or _recorded_here(pl))]
+    sync_deletions.record(workspace, [pl['_mid'] for pl in chosen],
+                          copies={pl['_mid']: sync_deletions.copy_time(pl) for pl in chosen})
 
 
 def delete(memory_id: str, workspace: str | None = None) -> bool:
@@ -1096,7 +1103,7 @@ def delete(memory_id: str, workspace: str | None = None) -> bool:
     recorded first, and a retry finishes it."""
     client, coll = _ensure_collection(workspace)
     held = client.retrieve(collection_name=coll, ids=[_point_uuid(memory_id)],
-                           with_payload=['source', 'project', '_mid'], with_vectors=False)
+                           with_payload=['source', 'project', *_PROPAGATE_FIELDS], with_vectors=False)
     if not held:
         return False
     _propagate(workspace, [point.payload or {} for point in held], 'all')
@@ -1161,7 +1168,7 @@ def delete_by_source(source: str, workspace: str | None = None, project: str | N
     if project is not None:
         conditions.append(qm.FieldCondition(key="project", match=qm.MatchValue(value=project)))
     if propagate:
-        _propagate(workspace, _scroll_matching(client, coll, qm.Filter(must=conditions), ['_mid', 'recorded_device']),
+        _propagate(workspace, _scroll_matching(client, coll, qm.Filter(must=conditions), _PROPAGATE_FIELDS),
                    propagate)
     _wal_log("delete_by_source", workspace=workspace, source=source)
     client.delete(

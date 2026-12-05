@@ -209,6 +209,13 @@ named, so no device learns the ID of a memory it did not have. The other device
 deletes its copy when it is older than the deletion and passes the deletion on
 to its own pairings, and no device imports a memory older than a deletion it
 holds, so one that was away cannot bring it back. Deletions are kept 180 days.
+A copy is older when it was recorded before the deletion, or at or before the
+copy the deletion deleted, by the time that copy's origin recorded it, which
+the deletion carries ([ADR 0353](adr/0353-a-deletion-also-covers-the-copy-it-deleted-by-its-origins-time.md)).
+So a device whose clock lags keeps its deletions. A memory stored again after
+a deletion stays when the device that stores it again records it no earlier
+than the deletion and later than the copy deleted. A device on an older release
+compares by the deletion's time alone.
 
 | Deleted here by | Deleted on paired devices |
 | --- | --- |
