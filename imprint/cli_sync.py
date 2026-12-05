@@ -68,18 +68,27 @@ def export_snapshot(
         # Copy Qdrant snapshot into bundle
         task.update(1, phase="copying_snapshot")
         qdrant_dst = bundle / "qdrant.snapshot"
-        if snap_source.exists():
-            shutil.copy2(snap_source, qdrant_dst)
-        else:
-            # Some Qdrant versions put snapshots at a different path —
-            # try downloading via HTTP API as fallback.
-            _download_snapshot_http(coll, snap_name, qdrant_dst)
+        try:
+            if snap_source.exists():
+                shutil.copy2(snap_source, qdrant_dst)
+            else:
+                # Some Qdrant versions put snapshots at a different path —
+                # try downloading via HTTP API as fallback.
+                _download_snapshot_http(coll, snap_name, qdrant_dst)
+        finally:
+            # The bundle holds the copy. Left in Qdrant's snapshot folder, each
+            # export kept another full copy of the collection, out of reach of
+            # scrub, purge and delete.
+            try:
+                client.delete_snapshot(collection_name=coll, snapshot_name=snap_name, wait=True)
+            except Exception as error:
+                print(f"  Warning: could not remove Qdrant's snapshot {snap_name}: {error}", file=sys.stderr)
 
         # Copy SQLite graph DB
         task.update(2, phase="knowledge_graph")
-        graph_src = config.graph_db_path(workspace)
-        if graph_src.exists():
-            shutil.copy2(graph_src, bundle / "imprint_graph.sqlite3")
+        if config.graph_db_path(workspace).exists():
+            from . import imprint_graph
+            imprint_graph.backup(bundle / "imprint_graph.sqlite3", workspace)
 
         task.update(3, phase="source_snapshots")
         from . import source_snapshots
@@ -136,6 +145,10 @@ def import_snapshot(
     from .workspace_policy import exclusions
     if exclusions(workspace):
         raise ValueError('Snapshot restore would bypass purge exclusions. Import into a fresh workspace or explicitly restore its exclusions first.')
+    graph_file = bundle / "imprint_graph.sqlite3"
+    if graph_file.exists():
+        from . import imprint_graph
+        imprint_graph.check_backup(graph_file)  # before anything is replaced
     client, coll = vectorstore._ensure_collection(workspace)
 
     # Restore Qdrant snapshot
@@ -155,10 +168,9 @@ def import_snapshot(
 
         # Restore SQLite graph DB
         task.update(1, phase="knowledge_graph")
-        graph_file = bundle / "imprint_graph.sqlite3"
         if graph_file.exists():
-            dst = config.graph_db_path(workspace)
-            shutil.copy2(graph_file, dst)
+            from . import imprint_graph
+            imprint_graph.restore(graph_file, workspace)
 
         task.update(2, phase="source_snapshots")
         from . import source_snapshots

@@ -12,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -2113,10 +2114,34 @@ async def api_sync_export(request: Request):
     workspace = body.get("workspace")
     output_dir = Path(body["output"]) if body.get("output") else None
     try:
-        bundle = export_snapshot(output_dir=output_dir, workspace=workspace)
+        # A snapshot of the collection takes long: off the event loop, which
+        # serves every other request and runs the queue.
+        bundle = await asyncio.to_thread(export_snapshot, output_dir=output_dir, workspace=workspace)
         return {"ok": True, "path": str(bundle)}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+class _QueueBusy(Exception):
+    """The queue lock is held by another job."""
+
+
+def _import_bundle(bundle: Path, workspace: str | None = None) -> None:
+    """Restore a bundle holding the queue lock, as ``imprint sync import``
+    does (ADR 0060): no ingest, learn or tagging run writes into the
+    collection while it is replaced and scrubbed. A job holding the lock
+    makes it refuse rather than wait; background tagging is stopped, as any
+    other lock taker stops it."""
+    from . import queue_lock
+    from .cli_sync import import_snapshot
+    fd = queue_lock.acquire("sync-import", "", block=False)
+    if fd is None:
+        holder = queue_lock.read_holder() or {}
+        raise _QueueBusy(f"{holder.get('command') or 'Another job'} is running; import the bundle when it ends")
+    try:
+        import_snapshot(bundle_path=bundle, workspace=workspace)
+    finally:
+        queue_lock.release(fd)
 
 
 @app.post("/api/sync/import")
@@ -2125,34 +2150,49 @@ async def api_sync_import(request: Request):
     bundle_path = body.get("path")
     if not bundle_path:
         return JSONResponse({"error": "path required"}, status_code=400)
-    from .cli_sync import import_snapshot
     workspace = body.get("workspace")
     try:
-        import_snapshot(bundle_path=Path(bundle_path), workspace=workspace)
+        await asyncio.to_thread(_import_bundle, Path(bundle_path), workspace)
         return {"ok": True}
+    except _QueueBusy as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
 # ── Sync: file download / upload ──────────────────────────────
 
+def _zipped_export() -> tuple[str, str]:
+    """A bundle of the active workspace as a zip file of its own, and its
+    download name. The bundle is made in a temporary folder and removed once
+    zipped, so no copy of the memories stays in the data folder, beyond the
+    reach of scrub, purge and delete."""
+    from .cli_sync import export_snapshot
+    workdir = Path(tempfile.mkdtemp(prefix="imprint-export-"))
+    try:
+        bundle = export_snapshot(output_dir=workdir)
+        handle, zip_path = tempfile.mkstemp(suffix=".zip")
+        try:
+            with os.fdopen(handle, "wb") as raw, zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as zf:
+                for f in bundle.rglob("*"):
+                    if f.is_file():
+                        zf.write(f, f.relative_to(bundle.parent))
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(zip_path)
+            raise
+        return zip_path, bundle.name + ".zip"
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
 @app.get("/api/sync/export/download")
 async def api_sync_export_download():
     """Create snapshot bundle, zip it, and stream as browser download."""
-    from .cli_sync import export_snapshot
-
     try:
-        bundle = export_snapshot()
+        zip_path, filename = await asyncio.to_thread(_zipped_export)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
-
-    zip_path = tempfile.mktemp(suffix=".zip")
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for f in bundle.rglob("*"):
-            if f.is_file():
-                zf.write(f, f.relative_to(bundle.parent))
-
-    filename = bundle.name + ".zip"
 
     def _iter_zip():
         try:
@@ -2175,17 +2215,17 @@ async def api_sync_export_download():
 @app.post("/api/sync/import/upload")
 async def api_sync_import_upload(file: UploadFile = File(...)):
     """Accept a zip upload, extract, and restore the snapshot bundle."""
-    tmp_zip = tempfile.mktemp(suffix=".zip")
+    workdir = Path(tempfile.mkdtemp(prefix="imprint-import-"))
     try:
+        tmp_zip = workdir / "upload.zip"
         with open(tmp_zip, "wb") as f:
             while chunk := await file.read(1024 * 1024):
                 f.write(chunk)
 
-        extract_dir = tempfile.mkdtemp()
+        extract_dir = workdir / "bundle"
         with zipfile.ZipFile(tmp_zip) as zf:
             zf.extractall(extract_dir)
-        os.unlink(tmp_zip)
-        tmp_zip = ""
+        tmp_zip.unlink()
 
         # Find the bundle dir (contains manifest.json)
         bundle = None
@@ -2194,21 +2234,16 @@ async def api_sync_import_upload(file: UploadFile = File(...)):
                 bundle = Path(root)
                 break
         if bundle is None:
-            shutil.rmtree(extract_dir, ignore_errors=True)
             return JSONResponse({"error": "No manifest.json found in archive"}, status_code=400)
 
-        from .cli_sync import import_snapshot
-        import_snapshot(bundle_path=bundle)
-        shutil.rmtree(extract_dir, ignore_errors=True)
+        await asyncio.to_thread(_import_bundle, bundle)
         return {"ok": True}
-
+    except _QueueBusy as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
     except Exception as e:
-        if tmp_zip:
-            try:
-                os.unlink(tmp_zip)
-            except OSError:
-                pass
         return JSONResponse({"error": str(e)}, status_code=500)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 # ── Sync: live relay sessions (SSE) ──────────────────────────

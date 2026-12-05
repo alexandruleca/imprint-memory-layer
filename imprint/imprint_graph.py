@@ -76,6 +76,61 @@ def _close_all() -> None:
 atexit.register(_close_all)
 
 
+def backup(destination, workspace: str | None = None) -> None:
+    """Write a consistent copy of the workspace's graph database to
+    ``destination``: SQLite's online backup through this process's
+    connection, so commits still in the ``-wal`` file are included. A copy
+    of the main file alone would miss them, schema included."""
+    with _connection(workspace) as conn:
+        target = sqlite3.connect(str(destination))
+        try:
+            conn.backup(target)
+        finally:
+            target.close()
+
+
+def _open_backup(source) -> sqlite3.Connection:
+    """A read-only connection to the graph database at ``source``, after it
+    passed SQLite's integrity check and was found to hold the facts table."""
+    from pathlib import Path
+    incoming = sqlite3.connect(Path(source).resolve().as_uri() + "?mode=ro", uri=True)
+    try:
+        if incoming.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError(f"The graph database in {source} fails SQLite's integrity check")
+        if not incoming.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='facts'").fetchone():
+            raise ValueError(f"{source} holds no facts table")
+    except BaseException:
+        incoming.close()
+        raise
+    return incoming
+
+
+def check_backup(source) -> None:
+    """Raise unless ``source`` is a graph database ``restore`` would take."""
+    _open_backup(source).close()
+
+
+def restore(source, workspace: str | None = None) -> None:
+    """Replace the workspace's graph database with the database at ``source``.
+
+    The copy goes through the live connection with SQLite's backup, so
+    connections other threads and processes hold see the restored database,
+    and nothing writes the file under them. Copying the file over a database
+    in WAL mode instead lost the import or left the database malformed once
+    the old ``-wal`` file was checkpointed into it. A source that is not a
+    sound graph database is refused before anything changes."""
+    incoming = _open_backup(source)
+    try:
+        with _connection(workspace) as conn:
+            incoming.backup(conn)
+            # The restored schema may predate a column this release adds.
+            from .private_store import add_column
+            add_column(conn, 'facts', 'recorded_device', "TEXT NOT NULL DEFAULT '{}'")
+            conn.commit()
+    finally:
+        incoming.close()
+
+
 def add(
     subject: str,
     predicate: str,
