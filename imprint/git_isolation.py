@@ -29,7 +29,7 @@ WINDOWS_NO_GRAFTS = '/dev/null'  # NUL to Git for Windows: an empty grafts file
 NO_HOOKS_FOLDER = 'git-no-hooks'  # in Imprint's data directory, kept empty
 
 # submodule.recurse: no checkout, reset or merge goes on inside a submodule,
-# whose own settings Imprint never reads (ADR 0383).
+# whose own settings Imprint never reads (ADR 0387).
 _ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
            '-c', 'submodule.recurse=false')
 # Reading an empty grafts file still prints git's notice that grafts are deprecated.
@@ -99,7 +99,7 @@ def native_command(path: str, *args: str, extra: dict | None = None) -> tuple[li
 # Programs a repository's settings can name for its content: a merge driver,
 # a clean/smudge filter, a diff program. A Task branch's .gitattributes picks
 # them, so Imprint's own git replaces those the repository's own settings
-# define (ADR 0383); the person's global and system settings stay.
+# define (ADR 0387); the person's global and system settings stay.
 DRIVER_KEYS = r'^(merge\..+\.driver|filter\..+\.(clean|smudge|process)|diff\..+\.(textconv|command))$'
 # Every setting, filtered here: git's own --get-regexp skips names that are
 # not valid text in its locale.
@@ -148,7 +148,7 @@ def submodules_by_commit(args) -> tuple:
     """``args`` with a status or diff judging each submodule by its commit
     alone (``--ignore-submodules=dirty``): otherwise git runs a status inside
     every submodule or nested repository of the worktree, which reads that
-    repository's own settings, never Imprint's query (ADR 0383). A
+    repository's own settings, never Imprint's query (ADR 0387). A
     ``.gitmodules`` setting cannot undo the command line's choice."""
     args = tuple(args)
     at = _subcommand_at(args)
@@ -252,7 +252,7 @@ def submodules_by_commit_settings(args, listing: bytes, read) -> list[tuple[str,
     names and those of .gitmodules in the worktree, the index and HEAD. The
     command's own settings outrank .gitmodules and the repository's, so no
     status starts inside a submodule, whose settings Imprint never reads
-    (ADR 0383). A .gitmodules git cannot parse gives the names before the
+    (ADR 0387). A .gitmodules git cannot parse gives the names before the
     line it stops at, as git's own lookup does. ``read(*args, stdin=None) ->
     (code, stdout)`` runs Imprint's git where the command will run.
 

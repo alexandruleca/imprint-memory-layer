@@ -316,7 +316,7 @@ def add(folder: dict, path: str, commit: str, *options: str) -> None:
     checkout there would read the repository's settings as the new worktree
     sees them (a conditional include for its branch or git folder) after
     Imprint read them in ``folder``, and run a filter only those define
-    (ADR 0383). A worktree whose checkout fails is removed again; a branch
+    (ADR 0387). A worktree whose checkout fails is removed again; a branch
     ``-b`` made stays, as git leaves it."""
     git.run(folder['path'], 'worktree', 'add', '--no-checkout', *options, path, commit)
     try:

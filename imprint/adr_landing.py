@@ -513,7 +513,7 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
          env: dict | None = None) -> tuple[int, bytes]:
     args = git_isolation.submodules_by_commit(args)
     if git_isolation.needs_drivers_off(args):
-        # No merge driver, filter or diff program the repository's own settings define (ADR 0383).
+        # No merge driver, filter or diff program the repository's own settings define (ADR 0387).
         _, listing = _git(path, *git_isolation.DRIVERS_QUERY, ok=(0, 1))
 
         def read(*query: str, stdin: bytes | None = None) -> tuple[int, bytes]:

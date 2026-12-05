@@ -1,5 +1,5 @@
 ---
-title: ADR 0383 — Imprint's git runs no merge driver, filter or diff program a repository's own settings define
+title: ADR 0387 — Imprint's git runs no merge driver, filter or diff program a repository's own settings define
 description: Before a git command that can check out, merge or diff file content, Imprint reads the merge drivers, clean and smudge filters and diff programs the repository's own settings define and replaces each for that command, a merge driver by git's own merge, and checks out new worktrees itself, so a branch's .gitattributes cannot make Imprint's merges and checkouts run them; the person's global and system settings, and git-lfs's own filter, still apply.
 ---
 

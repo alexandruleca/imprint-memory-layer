@@ -1,6 +1,6 @@
 """Imprint's own git runs no merge driver, filter or diff program that a
 repository's own settings define, whatever a branch's .gitattributes picks;
-the person's global settings still apply (ADR 0383)."""
+the person's global settings still apply (ADR 0387)."""
 
 import os
 import subprocess

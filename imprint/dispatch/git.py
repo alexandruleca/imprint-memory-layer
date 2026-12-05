@@ -195,7 +195,7 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
 def _drivers_off(path: str, args: tuple, timeout: float) -> dict[str, str]:
     """git's environment settings that keep the merge drivers, filters and
     diff programs the repository's own settings define from running when git
-    runs ``args``, and keep a status it starts out of submodules (ADR 0383).
+    runs ``args``, and keep a status it starts out of submodules (ADR 0387).
     GitError when they cannot be read, or cannot be passed to git exactly:
     then no command that could run one does."""
     end = time.monotonic() + timeout
