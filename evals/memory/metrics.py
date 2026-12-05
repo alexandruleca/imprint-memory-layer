@@ -73,17 +73,20 @@ def duplicate_share(visible: list, dup_root: dict) -> float:
 
 
 def score(query: dict, ranking: list, visible: list, response_tokens: int, abstained: bool,
-          dup_root: dict) -> dict:
+          dup_root: dict, folded: list = ()) -> dict:
+    """``visible``: results with a block of their own; ``folded``: results the
+    page names under a block that shows their text."""
     relevance = query['relevance']
     gold = answers(relevance)
     row = {'abstained': abstained, 'response_tokens': response_tokens, 'visible': len(visible),
-           'duplicate_share': duplicate_share(visible, dup_root)}
+           'folded': len(folded), 'duplicate_share': duplicate_share(visible, dup_root)}
     if gold:
         useful = len(set(relevance) & set(visible))
         row.update({f'recall@{k}': recall_at(ranking, relevance, k) for k in (1, 3, 5, 10)})
         row.update({'precision@5': precision_at(ranking, relevance, 5), 'mrr@10': reciprocal_rank(ranking, relevance),
                     'ndcg@10': ndcg_at(ranking, relevance), 'answer_visible': bool(gold & set(visible)),
                     'answer_coverage': len(gold & set(visible)) / len(gold),
+                    'answer_on_page': bool(gold & (set(visible) | set(folded))),
                     'useful_per_1k_tokens': 1000 * useful / response_tokens if response_tokens else 0.0})
     timing = temporal(ranking, visible, relevance, query.get('stale', []))
     if timing:

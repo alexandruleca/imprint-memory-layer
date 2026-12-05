@@ -50,6 +50,18 @@ class MetricsTests(unittest.TestCase):
         self.assertFalse(row['foreign_visible'])
         self.assertNotIn('ndcg@10', row)
 
+    def test_a_folded_answer_is_on_the_page_without_being_visible(self):
+        from evals.memory import harness
+        text = ('Workspace: w. Search evidence\n[1] id:00000000000000aa sim:0.700 | project:p\nshared text\n'
+                'also: [2] id:00000000000000bb notes.md, [3] id:00000000000000cc a.md\n\n'
+                '[4] id:00000000000000dd sim:0.500 | project:p\nother\n')
+        self.assertEqual(harness.VISIBLE_ID.findall(text), ['00000000000000aa', '00000000000000dd'])
+        self.assertEqual(harness.FOLDED_ID.findall(text), ['00000000000000bb', '00000000000000cc'])
+        row = metrics.score({'relevance': {'B': 2}}, ['A', 'B'], ['A', 'D'], 50, False, {}, ['B', 'C'])
+        self.assertFalse(row['answer_visible'])
+        self.assertTrue(row['answer_on_page'])
+        self.assertEqual(row['folded'], 2)
+
     def test_percentile_is_nearest_rank(self):
         self.assertEqual(metrics.percentile([5, 1, 3, 2, 4], 0.5), 3)
         self.assertEqual(metrics.percentile(list(range(1, 101)), 0.99), 99)
@@ -228,6 +240,49 @@ class FusionFloorTests(unittest.TestCase):
         result = fusion.confirm(rows, 'hybrid-l1')
         self.assertEqual(result['answers_lost'], {0: ['q0', 'q2']})
         self.assertFalse(result['adopt'])
+
+
+class FoldingProbeTests(unittest.TestCase):
+    """evals/memory/folding.py: its queries and its count of one page both ways."""
+
+    def test_each_adr_asks_its_title_without_the_number_and_its_description(self):
+        import tempfile
+        from pathlib import Path
+        from evals.memory import folding
+        with tempfile.TemporaryDirectory() as root:
+            adr = Path(root) / 'docs' / 'adr'
+            adr.mkdir(parents=True)
+            (adr / '0021-budgeted-evidence.md').write_text(
+                '---\ntitle: ADR 0021 — Budgeted MCP evidence\ndescription: Compact excerpts: measured.\n---\n\nBody')
+            (adr / 'README.md').write_text('# Index')
+            asked = folding.queries(Path(root))
+        self.assertEqual([(q['kind'], q['text'], q['gold']) for q in asked],
+                         [('title', 'Budgeted MCP evidence', 'adr/0021-budgeted-evidence.md'),
+                          ('description', 'Compact excerpts: measured.', 'adr/0021-budgeted-evidence.md')])
+
+    def test_a_page_counts_its_overlapping_chunks_with_and_without_folding(self):
+        from evals.memory import folding
+        text = ''.join(f'line {i} keeps the socket open. ' for i in range(60)) + \
+            'The reconnect loop backs off with jitter; cancellation closes the socket. ' + \
+            ''.join(f'line {i} logs the retry count. ' for i in range(60, 120))
+        middle = text.index('The reconnect loop')
+        rows = [{'id': f'00000000000000c{n}', 'content': text[start:start + 1600], 'similarity': .8, 'project': 'p',
+                 'source': 'docs/adr/0001-reconnect.md', 'source_start': start, 'source_end': start + 1600,
+                 'recorded_device': {}, 'path_context': {}}
+                for n, start in enumerate((max(0, middle - 1500), middle - 500))]
+        rows.append({'id': '00000000000000d1', 'content': 'Never retry on auth errors.', 'similarity': .6,
+                     'project': 'p', 'source': 'docs/auth.md', 'recorded_device': {}, 'path_context': {}})
+        query = {'text': 'reconnect backoff cancellation', 'gold': 'adr/0001-reconnect.md'}
+        with folding.unfolded():
+            before = folding.page(rows, query, 'limit10', 'w', len)
+        after = folding.page(rows, query, 'limit10', 'w', len)
+        self.assertEqual((before['blocks'], before['folded'], before['repeated_blocks'], before['sources_on_page']),
+                         (3, 0, 1, 2))
+        self.assertEqual((after['blocks'], after['folded'], after['repeated_blocks'], after['sources_on_page']),
+                         (2, 1, 0, 2))
+        self.assertTrue(after['gold_shown'] and after['gold_on_page'])
+        self.assertEqual(before['covered'], after['covered'])
+        self.assertLess(after['tokens'], before['tokens'])
 
 
 if __name__ == '__main__':
