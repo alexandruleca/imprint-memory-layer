@@ -125,8 +125,8 @@ A project whose branch tracks no remote has all its work only here, so its quiet
 
 ### What a claim guarantees
 
-While a claim is live, only its holder, you or Imprint can move the Task, including cancelling it.
-An agent session recorded as having lost its claim must hold the Task again before it can move it ([ADR 0351](adr/0351-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md)).
+While a claim is live, only its holder, you or Imprint can move the Task, including cancelling it; a refusal names that holder.
+Once no claim is live, a session that lost the Task earlier may move it like any other agent — for example reopen Done work or act on a person-assigned Task — because claiming again is not available then ([ADR 0351](adr/0351-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md)).
 This check uses the claims known to the device accepting the change.
 
 A claim is a lease, not a lock, and the Board runs work at least once, not exactly once.
