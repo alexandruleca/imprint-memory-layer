@@ -31,7 +31,7 @@ class CalledOffTests(LoopCase):
             change()
             # Many polls later the claim arrives: without a check the client would start then.
             if not done.wait(1.0):
-                sync_pairs.update(pair['id'], last_exchange_began=time.time())
+                sync_pairs.update(pair['id'], last_board_exchange_began=time.time())
         worker = threading.Thread(target=meanwhile, daemon=True)
         worker.start()
         try:

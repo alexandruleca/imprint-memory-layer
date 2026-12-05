@@ -140,13 +140,16 @@ class PairedSyncTests(unittest.TestCase):
             await self.repeat()
             self.assertEqual([(s, w) for s, w, _ in self.imports], [('b', 'from-b'), ('a', 'from-a')])
             self.assertIsNotNone(sync_pairs.pairs()[0]['last_sync'])
-            # When the completed exchange began: a claim made before it has reached the other device (ADR 0224).
+            # Only completed outbound Board reconciliation confirms delivery (ADR 0224).
             self.assertGreaterEqual(sync_pairs.pairs()[0]['last_exchange_began'], began)
+            delivered = sync_pairs.pairs()[0]['last_board_exchange_began']
+            self.assertGreaterEqual(delivered, began)
             self.imports.clear()
             began = time.time()
             await self.repeat()  # unchanged signatures: control only
             self.assertEqual(self.imports, [])
             self.assertGreaterEqual(sync_pairs.pairs()[0]['last_exchange_began'], began)
+            self.assertEqual(sync_pairs.pairs()[0]['last_board_exchange_began'], delivered)
             # A failed import/checkpoint on just one endpoint must make BOTH
             # endpoints retry, rather than one closing an apparently idle room.
             sync_pairs.update(pair['id'], local_digest=None)
@@ -213,6 +216,12 @@ class PairedSyncTests(unittest.TestCase):
                 self.imports.clear()
                 await self.repeat()
                 self.assertEqual([(s, w) for s, w, _ in self.imports], [('b', 'from-b')])
+                self.assertIsNotNone(sync_pairs.pairs()[0].get('last_board_exchange_began'))
+                token = self.side.set('b')
+                try:
+                    self.assertIsNone(sync_pairs.pairs()[0].get('last_board_exchange_began'))
+                finally:
+                    self.side.reset(token)
             self.scenario(scenario)
 
     def test_pause_on_either_endpoint_stops_data_and_can_resume(self):
@@ -225,11 +234,14 @@ class PairedSyncTests(unittest.TestCase):
             self.imports.clear()
             await self.repeat()
             self.assertEqual(self.imports, [])
+            self.assertIsNone(sync_pairs.pairs()[0].get('last_board_exchange_began'))
+            self.assertTrue(sync_pairs.pairs()[0]['peer_paused'])
             token = self.side.set('b')
             sync_pairs.set_enabled(pair_id, True)
             self.side.reset(token)
             await self.repeat()
             self.assertEqual(len(self.imports), 2)
+            self.assertFalse(sync_pairs.pairs()[0]['peer_paused'])
         self.scenario(scenario)
 
     def test_forget_requires_confirmation_and_deletes_both_capabilities_after_ack(self):

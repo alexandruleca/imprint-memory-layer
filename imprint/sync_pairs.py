@@ -235,8 +235,9 @@ async def exchange(channel, pair, peer, *, provider):
             raise ValueError('Forget acknowledgement missing')
         remove_peer(peer['fingerprint'])
         return False
-    update(pair['id'], last_seen=time.time(), last_error='')
-    if not active or remote.get('enabled') is not True or remote.get('state') != 'active':
+    peer_paused = remote.get('enabled') is not True or remote.get('state') != 'active'
+    update(pair['id'], last_seen=time.time(), last_error='', peer_paused=peer_paused)
+    if not active or peer_paused:
         return False
     # Revocation/pause must not depend on opening an index, compatible model
     # settings, or even the workspace still existing. Only inspect data once
@@ -388,7 +389,7 @@ def _asked_now(record, now=None) -> bool:
 
 async def _attempt(pair):
     from . import sync_ws
-    began = time.time()  # A claim made before now has reached the other device once this attempt completes (ADR 0224).
+    began = time.time()  # A claim recorded after this may miss the exchange's snapshot (ADR 0224).
     identity = sync_ws.get_device_identity()
     policy = sync_ws.SyncPolicy.parse(pair['direction'])
     relay = sync_ws.parse_relay(pair['relay'])
@@ -419,11 +420,13 @@ async def _attempt(pair):
                         # Values captured BEFORE the transfer avoid hiding concurrent
                         # writes. Imports may cause one extra deduplicating next pass.
                         now = time.time()
+                        delivered = {'last_board_exchange_began': began} if event.get('board_delivered') else {}
                         update(pair['id'], last_sync=now, last_checked=now, last_error='', last_exchange_began=began,
                                last_result={'received': activity.received, 'sent': activity.sent,
                                             **({'deleted': activity.deleted} if activity.deleted else {}),
                                             **({'deletions_refused': activity.refused} if activity.refused else {})},
-                               local_digest=pair.get('_local_digest'), remote_digest=pair.get('_remote_digest'))
+                               local_digest=pair.get('_local_digest'), remote_digest=pair.get('_remote_digest'),
+                               **delivered)
     except TimeoutError:
         # The authenticated exchange records last_seen. Before it, only the
         # opening side's wait for the other device to join has no bound of its own.
