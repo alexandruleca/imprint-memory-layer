@@ -69,6 +69,57 @@ class AskingTests(QuestionsTestCase):
         self.assertEqual(tasks.takeable(workspace='default', check_base=False), [])
 
 
+class PersonOnlyTests(QuestionsTestCase):
+    """What waits for the person stays theirs to clear (ADR 0343)."""
+    OTHER = tasks.agent('session-o', name='other', client='codex')
+
+    def test_an_agent_cannot_clear_a_question_that_waits_for_the_person(self):
+        for category in ('security', 'data-loss', 'spending', 'access'):
+            with self.subTest(category):
+                task = self.ready()
+                asked = self.ask(task, category=category)['questions'][0]
+                for agent in (WORKER, self.OTHER):
+                    for change in (lambda: tasks.unblock(task, actor=agent, workspace='default'),
+                                   lambda: tasks.block(task, 'Not needed after all', actor=agent,
+                                                       workspace='default'),
+                                   lambda: self.ask(task, category='decision')):
+                        with self.assertRaisesRegex(PermissionError, f"person's answer to a {category} Question"):
+                            change()
+                state = tasks.get(task, workspace='default')
+                self.assertEqual(state['blocked']['question'], asked['id'])
+                self.assertEqual(tasks.pending_question(state)['id'], asked['id'])
+                tasks.release(task, actor=WORKER, workspace='default')
+                self.assertNotIn(task, [t['id'] for t in tasks.takeable(workspace='default', check_base=False)])
+                tasks.unblock(task, workspace='default')  # the person
+                self.assertIsNone(tasks.get(task, workspace='default')['blocked'])
+
+    def test_an_agent_still_settles_a_decision_and_lifts_a_plain_block(self):
+        task = self.ready()
+        self.ask(task)
+        self.assertIsNone(tasks.unblock(task, actor=WORKER, workspace='default')['blocked'])
+        tasks.block(task, 'Waiting for CI', actor=WORKER, workspace='default')
+        self.assertIsNone(tasks.unblock(task, actor=WORKER, workspace='default')['blocked'])
+
+    def test_an_answered_question_no_longer_holds_the_mark(self):
+        task = self.ready()
+        self.ask(task, category='security')
+        tasks.answer(task, option=1, workspace='default')
+        tasks.block(task, 'Waiting for CI', actor=WORKER, workspace='default')
+        self.assertIsNone(tasks.unblock(task, actor=WORKER, workspace='default')['blocked'])
+
+    def test_only_the_person_takes_user_off_a_task(self):
+        task = tasks.create('Rotate the deploy key', project='p', status='ready', assignees=['user'],
+                            acceptance=['The old key is revoked'], workspace='default')['id']
+        with self.assertRaisesRegex(PermissionError, 'Only the person takes user off a Task'):
+            tasks.assign(task, remove=['user'], actor=WORKER, workspace='default')
+        with self.assertRaisesRegex(PermissionError, 'Only the person'):
+            tasks.assign(task, add=['codex'], remove=['user'], actor=WORKER, workspace='default')
+        self.assertEqual(tasks.get(task, workspace='default')['assignees'], ['user'])
+        self.assertEqual(tasks.assign(task, add=['codex'], actor=WORKER, workspace='default')['assignees'],
+                         ['user', 'codex'])
+        self.assertEqual(tasks.assign(task, remove=['user'], workspace='default')['assignees'], ['codex'])
+
+
 class AnsweringTests(QuestionsTestCase):
     def test_the_persons_answer_unblocks_the_task_and_reaches_its_next_holder_as_their_comment(self):
         task = self.ready()

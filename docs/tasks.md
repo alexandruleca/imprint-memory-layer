@@ -268,6 +268,7 @@ An answer that differs from an Assumption a session already acted on ends any cl
 For a landing Question on a Done Task, a differing answer ends any active landing claim until a deployment event follows the Question in the Board's event order, even when the devices' wall clocks disagree.
 After such a deployment, the differing answer creates the follow-up Task.
 Every device applies an assumption only to a `decision` Question, whatever an agent or a paired device wrote.
+Only you clear a Question that waits for you: while a Task asks one in another category, an agent's unblock or new block of it is refused, and so is an agent's removal of `user` from a Task's assignees ([ADR 0343](adr/0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md)).
 
 ## From the terminal
 
