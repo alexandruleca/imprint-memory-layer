@@ -64,7 +64,7 @@ Ordered by priority. Audit findings with security impact stay on the Board until
 | E7 | P3 | A missing Qdrant binary offline takes 122 s to fail; the download has no deadline | [reliability](reliability.md#qdrant-cannot-start) | Fixed: F12 |
 | E8 | P3 | Unknown keys in `config.json` are ignored silently | [reliability](reliability.md) | Fixed: F10 |
 | E9 | P3 | Fifteen tests need the embedding model and fail offline | [log](log.md) | Fixed: F14 |
-| E10 | P3 | Same-source blocks take 25% of a documentation search page with mostly different text; whether other sources would serve agents better is untested | [ADR 0362](../adr/0362-a-search-page-shows-each-stretch-of-text-once.md) | Open |
+| E10 | P3 | Folding changed 8 of 200 default pages on learned conversations (4.0%), under ADR 0362's 10% condition; 7 of its 9 folds were sessions the dataset holds twice. Same-source blocks, 0.69 of 3.12 per page, remain; a per-source limit is untested | [log](log.md), [ADR 0362](../adr/0362-a-search-page-shows-each-stretch-of-text-once.md) | Measured; ADR 0362 reopened (T-3yxfh) |
 | F1 | Fixed | Qdrant killed under a running server was never restarted; the first call after a restart failed | a312c65b, audit | Fixed |
 | F2 | Fixed | A collection Qdrant did not load was replaced by an empty one; one cut short at creation was refused forever | c4bb23c0, ac6fcf27 | Fixed |
 | F3 | Fixed | Two replacements of one source deleted each other's chunks | 4c4164f8 | Fixed |
@@ -98,5 +98,5 @@ Running Imprint locally costs CPU, memory and disk rather than money. At 100,000
 2. **Fix the open audit findings** (E2), then run fault experiments between two devices. Needed for R3.
 3. **Cut what every request carries** (E3): measured. A four-tool list cost 12% less than the full one with nothing lost; deferral cost more in short sessions. Next: decide which tools a smaller default list keeps, and measure tasks that use the others (the Board, `file_chunks`).
 4. **Retrieval**: questions with rare plain words in the lifecycle dataset, the open risk of ADR 0363's floor; replaced decisions marked so they rank below their replacements; the same evaluation on a store of learned conversations.
-5. **Measure folding on learned conversations**, then test a per-source limit (E10).
+5. **Decide folding** (E10): on learned conversations it changed 4.0% of default pages, under the 10% that ADR 0362 set for keeping it. Next: measure a per-source limit on the same probe, then remove folding or replace it (T-3yxfh).
 6. **Split the Dispatcher's largest functions** and move the read API out of the MCP adapter, so the code agents run unattended is the easiest to change.

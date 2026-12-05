@@ -17,6 +17,7 @@ Results that are not yet reproduced or that came out inconclusive say so.
 - [x] Relevance gate and lexical rank floor: selected on the dev split, confirmed on the test split and on rendered pages (ADRs 0363, 0364)
 - [x] Agent pilot: five tasks, three arms, five repetitions (`evals/agents`, [agent pilot](agent-pilot.md))
 - [x] Search folds repeated text, measured on overlapping chunks of real files ([ADR 0362](../adr/0362-a-search-page-shows-each-stretch-of-text-once.md))
+- [x] Folding measured on learned conversations (E10): under ADR 0362's condition, reopened as T-3yxfh
 - [x] Reliability fault injection (`evals/reliability`, [reliability](reliability.md)), with fixes for three data-loss faults
 - [x] CI: the harnesses' unit tests in PR CI, the lifecycle eval weekly against `evals/memory/gates.json`
 - [x] Scorecard, findings register, roadmap ([scorecard](scorecard.md))
@@ -146,3 +147,12 @@ Results that are not yet reproduced or that came out inconclusive say so.
   100 trials at 5e2d5a9a, all completed, $2.57: the 15 read tools add 6,158 tokens to every request, deferred 1,772, the four-tool list 2,757.
   Deferring cost 11% more than full exposure (one more request per trial for `ToolSearch`, 23% more cache writes); the four-tool list cost 12% less and passed every trial; across all arms the only Imprint tool agents called was `search`.
   Details: [agent pilot](agent-pilot.md#tool-exposure).
+- **Folding on learned conversations (E10).** `python -m evals.memory.folding_conversations` samples 200 answerable LongMemEval-S questions (seed 362) and writes their 382 evidence sessions as Claude Code transcripts. It learns them with `cli_conversations.index_transcript` (1,202 chunks, with overlap and spans) and renders every page twice from one hybrid ranking, as the docs probe does.
+  The texts were collected with stand-in vectors at ef8a14d9 and embedded on this host's CPU: 1,379 texts, 5.8 million characters, 88 minutes, with other agents' sessions sharing the machine. Two replays from the cache, the second at 9d82016b, had no misses and gave the same numbers.
+  Folding changed 8 of 200 default pages: 4.0%, with a 95% interval of 2.0% to 7.7%. Wide pages: 14 of 200 (7.0%).
+  That is under ADR 0362's fourth invalidation condition (fewer than 10% of default pages on learned conversations), so the record is reopened as T-3yxfh. The code is unchanged until that decision.
+  - **What folded.** Default pages held 9 folds. Two folded a chunk under another chunk of its own transcript, on 2 pages. The other 7 folded one session under another that LongMemEval holds twice under related questions' ids (`answer_4bfcc250_1` and `answer_4bfcc251_1`, for example); each such pair has 99.8% to 100% of its word 5-shingles in common.
+  - **Little text repeats on a conversation page.** Without folding, 1.6% of a default page's excerpt text repeated an earlier block (docs: 10.0%); with it, 1.0%. Tokens per page went from 790 to 782.
+  - **Answers.** The answer was on 71.0% of default pages either way. On one page the answer's block folded under its identical twin, so the answer had a block of its own on 70.5%.
+  - **Same-source blocks.** A default page showed 3.12 blocks, 0.69 of them a second block of a transcript already shown, with mostly different text. A per-source limit would put other results in their place; it is not measured yet.
+  Report: `evals/memory/reports/20261205T174610Z-fold-chat/`.
