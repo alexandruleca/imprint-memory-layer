@@ -62,6 +62,26 @@ class ReasonTests(NeedsYouCase):
         tasks.assign(self.task, add=['user'], actor=SYSTEM)  # assigned again: a new reason
         self.assertEqual(len(self.rows('assigned')), 1)
 
+    def test_assigned_rows_use_projected_assignment_time_without_history(self):
+        """Needs you versions assigned rows from user_assigned_at (ADR 0369)."""
+        created = tasks.create('Assigned at create', project='shop', assignees=['user'],
+                               acceptance=['done'], status='ready')['id']
+        state = tasks.get(created)
+        self.assertEqual(state['user_assigned_at'], state['created_at'])
+        with patch.object(tasks, 'history', side_effect=AssertionError('history must not run')):
+            [row] = [r for r in needs_you.rows('default', live={'agents': []})['rows']
+                    if r['kind'] == 'assigned' and r['task'] == created]
+        self.assertEqual(row['id'], f"assigned:{created}:{state['user_assigned_at']:.3f}")
+        self.assertEqual(row['since'], state['user_assigned_at'])
+
+        other = tasks.create('Assigned later', project='shop', acceptance=['done'], status='ready')['id']
+        time.sleep(0.01)
+        tasks.assign(other, add=['user'], actor=SYSTEM)
+        later = tasks.get(other)
+        self.assertGreater(later['user_assigned_at'], later['created_at'])
+        tasks.assign(other, remove=['user'])
+        self.assertNotIn('user_assigned_at', tasks.get(other))
+
     def test_a_dismissed_review_returns_only_when_the_task_reaches_review_again(self):
         dispatched.run(self.task)  # worked: now in Review, and no device reviews
         [row] = self.rows('review')

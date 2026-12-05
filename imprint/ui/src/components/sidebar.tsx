@@ -47,6 +47,8 @@ declare global {
       quit: () => void;
       minimize: () => void;
       maximize: () => void;
+      /** Person-acting secret from the launcher after a reload stripped the fragment (ADR 0367). */
+      personActingSecret?: () => string | null;
       /** The desktop app follows the dashboard's theme choice (ADR 0154). */
       setTheme?: (choice: "light" | "dark" | "system") => void;
       openCompanion: () => void;

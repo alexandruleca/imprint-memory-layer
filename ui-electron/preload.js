@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   quit:       () => ipcRenderer.send('app-quit'),
   minimize:   () => ipcRenderer.send('win-minimize'),
   maximize:   () => ipcRenderer.send('win-maximize'),
+  // Person-acting secret from the launcher process when the fragment is gone
+  // (location.reload, force reload); trusted windows only (ADR 0330 / 0367).
+  personActingSecret: () => ipcRenderer.sendSync('dashboard-person-acting-secret'),
   // The dashboard's theme choice: 'light', 'dark' or 'system' (ADR 0154).
   setTheme:   choice => ipcRenderer.send('theme-set', choice),
   openCompanion: () => ipcRenderer.send('voice-open-companion'),

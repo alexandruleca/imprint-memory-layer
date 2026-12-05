@@ -44,3 +44,32 @@ test('reloading a browser tab without the launcher leaves person-acting read-onl
   await expect(notice).toContainText('imprint ui open');
   await expect(notice).toContainText('desktop app');
 });
+
+test('desktop IPC seed keeps person-acting after a reload without the fragment (ADR 0367)', async ({ page }) => {
+  const secrets: string[] = [];
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      electronAPI: {
+        isElectron: true,
+        platform: 'linux',
+        personActingSecret: () => 'ipc-dashboard-secret',
+        close() {}, quit() {}, minimize() {}, maximize() {},
+        openCompanion() {}, closeCompanion() {}, pinCompanion() {},
+      },
+    });
+  });
+  await page.route('**/api/**', async route => {
+    const secret = route.request().headers()['x-imprint-dashboard'];
+    if (secret) secrets.push(secret);
+    await route.fulfill({ json: {} });
+  });
+  await page.route('**/api/stream', route => route.fulfill({ status: 204 }));
+  await page.route('**/api/workspaces', route => route.fulfill({
+    json: { active: 'default', workspaces: ['default'] },
+  }));
+  await page.route('**/api/ui', route => route.fulfill({ json: { mode: 'advanced', tutorials: false } }));
+  // No #dashboard= on the address: as after location.reload() stripped it.
+  await page.goto('/agents/');
+  await expect(page.getByTestId('person-acting-closed')).toHaveCount(0);
+  await expect.poll(() => secrets.includes('ipc-dashboard-secret')).toBe(true);
+});

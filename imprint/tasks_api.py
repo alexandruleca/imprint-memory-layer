@@ -164,10 +164,15 @@ async def set_autonomy(request: Request):
 @router.get("/dispatch")
 def dispatch_status(refresh: bool = False):
     """This device's Dispatcher for the active workspace (ADR 0220): the
-    Board's strip; ``refresh`` checks the clients again (ADR 0222)."""
+    Board's strip; ``refresh`` checks the clients again (ADR 0222). Client
+    probes share the 2 s budget so a first open cannot wait on every CLI
+    (ADR 0368)."""
     from .dispatch import status
     try:
-        return status.status(config.get_active_workspace(), projects=False, refresh=refresh)
+        return status.status(
+            config.get_active_workspace(), projects=False, refresh=refresh,
+            client_check_seconds=status.CLI_CLIENT_CHECK_SECONDS,
+        )
     except (ValueError, LookupError, OSError) as error:
         return _refused(error)
 
