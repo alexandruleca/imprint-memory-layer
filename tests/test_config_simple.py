@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from imprint import config_schema, config_simple
 from imprint.config_schema import SETTINGS_BY_KEY
+from dashboard_client import person_headers
 
 
 class CatalogShapeTests(unittest.TestCase):
@@ -159,7 +160,7 @@ class SimpleSettingsAPITests(unittest.IsolatedAsyncioTestCase):
         from imprint.api import app
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"IMPRINT_DATA_DIR": directory}):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
-                                         base_url="http://127.0.0.1:8420") as client:
+                                         base_url="http://127.0.0.1:8420", headers=person_headers(app)) as client:
                 groups = (await client.get("/api/settings/simple")).json()["groups"]
                 self.assertEqual([group["id"] for group in groups],
                                  ["assistant", "echo", "recordings", "tidy", "privacy", "agents", "devices", "app"])

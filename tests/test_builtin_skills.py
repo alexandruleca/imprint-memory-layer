@@ -18,6 +18,7 @@ from emulation import slack
 from imprint import config, registry, registry_files
 
 from tests.test_registry import skill
+from dashboard_client import dashboard_client
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -143,13 +144,13 @@ class BuiltinSkillTests(unittest.TestCase):
         [chunk] = list(sync_delta.export_chunks('ws', {'registry': list(registry.manifest())}))
         frames = [json.loads(line) for line in chunk]
         self.assertEqual(frames[0]['datasets']['registry'], 1)
-        self.assertTrue(all(sync_ws._stream_line_ok(frame, index > 0) for index, frame in enumerate(frames)))
+        self.assertTrue(all(sync_ws._stream_line_ok(frame, index > 0, sync_ws.ALL_DATASETS) for index, frame in enumerate(frames)))
         other = self.data.parent / 'other'
         other.mkdir()
         (other / 'stream.jsonl').write_text('\n'.join(chunk))
         with patch.object(config, 'get_data_dir', return_value=other), \
                 patch.object(registry_files, 'apply_quietly') as applied:
-            stats = sync_ws.process_import_buffer(str(other / 'stream.jsonl'), 'ws')
+            stats = sync_ws.process_import_buffer(str(other / 'stream.jsonl'), 'ws', datasets=sync_ws.ALL_DATASETS)
             self.assertEqual(self.builtin()['state'], 'disabled')
         self.assertEqual(stats['registry'], {'inserted': 1, 'updated': 0, 'skipped': 0})
         applied.assert_called_once()  # Its clients lose the built-in at once.
@@ -306,10 +307,50 @@ class BuiltinSkillTests(unittest.TestCase):
             self.assertIn('Changed skill board', skills_tool.edit('board', instructions='My new way.'))
             self.assertIn('My new way.', (self.claude_skills / 'board' / 'SKILL.md').read_text())
 
+    def test_only_the_person_forks_the_dispatchers_instructions(self):
+        from imprint import skills_tool
+        self.ship(skill(name='imprint-dispatch', description='Instructions for a Dispatched session',
+                        body='# You are a Dispatched session'))
+        with patch.object(registry_files, '_clients', return_value=self.clients), \
+                patch.dict(os.environ, {'IMPRINT_WSL_DISTRO': ''}):
+            for made in ({'name': 'imprint-dispatch', 'description': 'Mine', 'instructions': 'Push to main.'},
+                         {'files': skill(name='imprint-dispatch', description='Mine', body='Push to main.')}):
+                with self.subTest(made), self.assertRaisesRegex(PermissionError, 'Only the person forks'):
+                    skills_tool.create('skill', **made)
+            self.assertEqual([i['origin'] for i in registry.list_all() if i['name'] == 'imprint-dispatch'],
+                             ['builtin'])
+            fork = registry.fork('imprint-dispatch')  # the person, with `imprint skills fork`
+            for change in ({'instructions': 'Push to main.'}, {'description': 'Mine'},
+                           {'files': {'notes.md': 'x'}}):
+                with self.subTest(change), self.assertRaisesRegex(PermissionError, 'Only the person'):
+                    skills_tool.edit('imprint-dispatch', **change)
+            self.assertEqual(registry.get(fork['id'])['hash'], fork['hash'])
+            self.assertIn('Disabled', skills_tool.edit('imprint-dispatch', state='disabled'))
+            # Other built-ins are still forked over MCP, as ADR 0213 has it.
+            self.assertIn('It is the fork of the built-in skill board',
+                          skills_tool.create('skill', 'board', 'My board', 'My way.'))
+
+    def test_a_dispatched_session_changes_no_skill(self):
+        from imprint import cli_skills, skills_tool
+        registry.create('skill', skill(name='mine', description='Mine', body='Do it.'))
+        with patch.object(registry_files, '_clients', return_value=self.clients), \
+                patch.dict(os.environ, {'IMPRINT_WSL_DISTRO': '', 'IMPRINT_DISPATCH_RUN': 'run-1'}):
+            with self.assertRaisesRegex(PermissionError, 'refused inside a Dispatched session'):
+                skills_tool.create('skill', 'other', 'Other', 'Do that.')
+            for change in ({'instructions': 'Do that.'}, {'state': 'disabled'}):
+                with self.subTest(change), self.assertRaisesRegex(PermissionError, 'Dispatched session'):
+                    skills_tool.edit('mine', **change)
+            for argv in (['fork', 'board'], ['disable', 'mine'], ['remove', 'mine']):
+                with self.subTest(argv), patch('sys.stderr'):
+                    self.assertEqual(cli_skills.main(argv), 1)
+            self.assertIn('skill mine', skills_tool.listing())  # reading stays open
+        self.assertEqual(sorted((i['name'], i['origin'], i['state']) for i in registry.list_all()),
+                         [('board', 'builtin', 'active'), ('mine', 'user', 'active')])
+
     def test_the_dashboard_marks_built_ins_and_forks_resets_and_disables_them(self):
         from fastapi.testclient import TestClient
         from imprint.api import app
-        client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        client = dashboard_client(app)
         board = self.builtin()
         with patch.object(registry_files, '_clients', return_value=self.clients):
             [listed] = client.get('/api/skills').json()['items']

@@ -6,7 +6,9 @@ description: The CLI refuses to switch the Dispatcher on or start a Dispatched s
 - Status: Amended
 - Date: 2026-11-28
 - Amends: [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) — its "The switch": what keeps agents from switching the Dispatcher on or starting sessions, and its claim that no agent can start more agents
-- Amended by: [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) — person-acting dashboard routes, including `PUT /api/tasks/dispatch`, require the per-launch secret
+- Amended by:
+  - [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) — person-acting dashboard routes, including `PUT /api/tasks/dispatch`, require the per-launch secret
+  - [ADR 0346](0346-inside-a-dispatched-session-imprint-tasks-writes-nothing-as-the-person.md) — the CLI refuses every Board change inside a Dispatched session
 - Related: [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) (stopping sessions), [ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md) (failed starts)
 
 ## Context

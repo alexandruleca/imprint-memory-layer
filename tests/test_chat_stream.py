@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, Mock, patch
 
 from imprint import chat
 from emulation import slack
+from dashboard_client import person_headers
 
 
 class ProvisioningTests(unittest.TestCase):
@@ -638,7 +639,7 @@ class ToolBudgetSettingTests(unittest.IsolatedAsyncioTestCase):
         from imprint import config_schema
         from imprint.api import app
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory}):
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420') as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420', headers=person_headers(app)) as client:
                 settings = {row['key']: row for row in (await client.get('/api/config')).json()['settings']}
                 self.assertNotIn('chat.max_tool_iters', settings)
                 for key, default, changed, invalid in (

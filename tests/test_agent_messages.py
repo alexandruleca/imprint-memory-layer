@@ -221,9 +221,9 @@ class InboxTests(MessagesCase):
 class ApiTests(MessagesCase):
     def setUp(self):
         super().setUp()
-        from fastapi.testclient import TestClient
+        from dashboard_client import dashboard_client
         from imprint.api import app
-        self.api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        self.api = dashboard_client(app)
 
     def test_the_dashboard_sends_and_lists_a_sessions_messages(self):
         sid = self.session()

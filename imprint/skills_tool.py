@@ -10,13 +10,21 @@ clients' folders at once and reaches paired devices with the next sync.
 
 The release's built-in skills (ADR 0213) are listed and read like the
 user's items. ``edit`` only enables or disables one: changing it takes a
-fork, which a skill created with its name is.
+fork, which a skill created with its name is. Two changes are the person's
+alone (ADR 0342): any change made inside a Dispatched session, and a fork of
+a built-in the Dispatcher gives every Dispatched session as its
+instructions (``PERSON_ONLY``).
 """
 from __future__ import annotations
 
 import os
 
 from . import registry
+
+# Built-ins only the person forks or changes the fork of: the Dispatcher
+# gives imprint-dispatch (dispatch.dispatched.SKILL) to every unattended
+# session on every paired device as its instructions (ADR 0342).
+PERSON_ONLY = frozenset({('skill', 'imprint-dispatch')})
 
 # Estimated tokens the handshake's list may take; descriptions are cut to
 # DESCRIPTION_CHARS there and listed in full by skills(action="list").
@@ -179,9 +187,23 @@ def _written(item: dict) -> str:
     return '\n'.join(lines + [f'Left as it was: {problem}' for problem in problems])
 
 
+def _refuse_inside_dispatched() -> None:
+    """A Dispatched session runs without the person: what it changes in their
+    skills reaches every client and paired device unreviewed (ADR 0342)."""
+    if os.environ.get('IMPRINT_DISPATCH_RUN'):
+        raise PermissionError("skill_edit is refused inside a Dispatched session: the person's skills and "
+                              'personas change only while the person works with an agent, or in Imprint')
+
+
+def _person_only(kind: str, name: str) -> str:
+    return (f"Only the person forks the built-in {kind} {name} or changes its fork, on Imprint's Skills page or "
+            f'with `imprint skills`: every Dispatched session on their devices follows it.')
+
+
 def create(kind: str, name: str = '', description: str = '', instructions: str = '',
            files: dict | None = None) -> str:
     """Keep a new skill or persona."""
+    _refuse_inside_dispatched()
     if kind not in registry.KINDS:
         raise ValueError(f'kind must be one of {", ".join(registry.KINDS)}')
     main = registry.MAIN[kind]
@@ -190,6 +212,9 @@ def create(kind: str, name: str = '', description: str = '', instructions: str =
         if not (name and description and instructions):
             raise ValueError(f'A new {kind} needs name, description and instructions, or files with its {main}')
         files[main] = registry.compose(kind, name, description, instructions)[main]
+    named = registry.validate(kind, files)['name']
+    if (kind, named) in PERSON_ONLY:
+        raise PermissionError(_person_only(kind, named))
     item = registry.create(kind, files)
     fork = (f" It is the fork of the built-in {kind} {item['name']}, and replaces it in every client."
             if item['fork_of'] else '')
@@ -201,9 +226,12 @@ def edit(name: str, kind: str = '', description: str = '', instructions: str = '
          files: dict | None = None, state: str = '') -> str:
     """Change an item's files, description or instructions, or enable or
     disable it. A file mapped to null is removed from a skill."""
+    _refuse_inside_dispatched()
     if state and state not in WRITE_STATES:
         raise ValueError('state must be active or disabled; the user removes items in Imprint')
     item = _find(name, kind)
+    if (item['kind'], item['name']) in PERSON_ONLY and (files or description or instructions):
+        raise PermissionError(_person_only(item['kind'], item['name']))
     if item['origin'] == registry.BUILTIN and (files or description or instructions):
         raise ValueError(registry.read_only(item['name']) + ' A skill you create with its name '
                          '(skill_edit(action="create")) is its fork too.')

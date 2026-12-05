@@ -63,11 +63,13 @@ Choose the category by what is at stake:
 - `security` (credentials, permissions, exposure), `data-loss` (deleting or overwriting data) or `spending` (money, paid quotas): these wait for the person, however long.
 - `access`: something only the person has, such as a device, a sign-in, an install or a grant. It waits too.
 
+Only the person clears a `security`, `data-loss`, `spending` or `access` Question: Imprint refuses an agent's unblock or new block while one waits. To withdraw one you asked by mistake, comment to `user`.
+
 When a Task you take says Imprint assumed a recommendation, go ahead with it and record the Assumption the same way. An answer the person gives later that differs from an assumption already acted on sends open work back to Ready, or, once it is Done, creates a Ready Task that changes it.
 
 ## Talking to others
 
-Comment on the Task the message is about: `task_edit(action="comment", task="T-…", text="…", to=[…])`. An address is `user`, `holder`, an agent's name, a client (`codex`, `claude-code`), `@device` or `client@device`; `@name` in the text addresses too (outside code, and not `@scope/…`), and a comment with no address goes to the Task's holder. Comments addressed to you arrive once as a notice: in Claude Code after your next tool call, and in every client on your next Imprint reply. `tasks(action="inbox")` lists the unread ones. A Task assigned to `user` belongs to the user: comment on it, and leave it unclaimed.
+Comment on the Task the message is about: `task_edit(action="comment", task="T-…", text="…", to=[…])`. An address is `user`, `holder`, an agent's name, a client (`codex`, `claude-code`), `@device` or `client@device`; `@name` in the text addresses too (outside code, and not `@scope/…`), and a comment with no address goes to the Task's holder. Comments addressed to you arrive once as a notice: in Claude Code after your next tool call, and in every client on your next Imprint reply. `tasks(action="inbox")` lists the unread ones. A Task assigned to `user` belongs to the user: comment on it, and leave it unclaimed; only the user takes `user` off it.
 
 - **A comment from the user outranks your plan.** Act on it and reply on the Task before going on. When it says stop or hold, record a checkpoint and release the Task.
 - **To reach the user** for a decision, a review or a check only they can run, comment to `user`: the comment stays on their dashboard's Needs-you list until they answer.

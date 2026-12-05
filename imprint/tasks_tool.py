@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from . import tasks
+from .tasks.text import indented, one_line
 
 STATUS_LABELS = tasks.STATUS_LABELS
 COLUMN_LINES = 20
@@ -207,13 +208,13 @@ def _pending(me: dict, workspace: str | None) -> tuple[list[str], list[str]]:
     for key in tasks.unseen(me['session'], list(lost), workspace=workspace):
         item = lost[key]
         keys.append(key)
-        lines.append(f"You lost your claim on {item['task']} ({item['title']}) to {tasks.label(item['to'])}, "
+        lines.append(f"You lost your claim on {item['task']} ({one_line(item['title'])}) to {tasks.label(item['to'])}, "
                      'who claimed it first on another device. Stop working on it.')
     taken = {f"taken:{item['claim']}": item for item in tasks.taken_over(me['session'], workspace=workspace)}
     for key in tasks.unseen(me['session'], list(taken), workspace=workspace):
         item = taken[key]
         keys.append(key)
-        lines.append(f"{tasks.label(item['by'])} took over your claim on {item['task']} ({item['title']}) "
+        lines.append(f"{tasks.label(item['by'])} took over your claim on {item['task']} ({one_line(item['title'])}) "
                      f"at {time.strftime('%Y-%m-%d %H:%M', time.localtime(item['at']))}: it was Stale, "
                      f"{STALE_WHY.get(item['why'], STALE_WHY[None])}. Stop working on it; "
                      'comment on the Task if you still have work there.')
@@ -224,8 +225,9 @@ def _pending(me: dict, workspace: str | None) -> tuple[list[str], list[str]]:
     keys += fresh
     for key in fresh[:NOTICE_COMMENTS]:
         item = unread[key]
-        text = item['text'] if len(item['text']) <= NOTICE_CHARS else item['text'][:NOTICE_CHARS] + '…'
-        lines.append(f"New comment on {item['task']} ({item['title']}) from {_who(item['by'])}: {text}")
+        text = one_line(item['text'])
+        text = text if len(text) <= NOTICE_CHARS else text[:NOTICE_CHARS] + '…'
+        lines.append(f"New comment on {item['task']} ({one_line(item['title'])}) from {_who(item['by'])}: {text}")
     if len(fresh) > NOTICE_COMMENTS:
         lines.append(f'And {len(fresh) - NOTICE_COMMENTS} more: tasks(action="inbox").')
     held = [state for state in tasks.listing(workspace=workspace)
@@ -362,7 +364,7 @@ def persons_comments(task: str, board_session: str, workspace: str | None) -> st
     items = [e for e in items if f"notified:{e['id']}" in told and f"read:{e['id']}" in read]
     shown, used = [], 0
     for event in reversed(items):  # the newest first, within the cap
-        line = f"- {_when(event['recorded_at'])}: {event['data']['text']}"
+        line = f"- {_when(event['recorded_at'])}: {indented(event['data']['text'])}"
         if used + len(line) > registry.CAP and shown:
             break
         shown.insert(0, (event, line))
@@ -379,8 +381,9 @@ def persons_comments(task: str, board_session: str, workspace: str | None) -> st
 def inbox_text(items: list[dict]) -> str:
     if not items:
         return 'No unread comments.'
-    return '\n'.join(f"{item['task']} ({item['title']}), {_when(item['at'])}, from {_who(item['by'])}"
-                     f"{' to ' + ', '.join(item['to']) if item['to'] else ''}: {item['text']}" for item in items)
+    return '\n'.join(f"{item['task']} ({one_line(item['title'])}), {_when(item['at'])}, from {_who(item['by'])}"
+                     f"{' to ' + ', '.join(item['to']) if item['to'] else ''}: {indented(item['text'])}"
+                     for item in items)
 
 
 SESSION_START_LINES = 6
@@ -458,7 +461,7 @@ def _ago(seconds: float) -> str:
 def line(state: dict) -> str:
     """One Task on one line: id, priority, title, project, tags, assignees and
     what holds it up."""
-    text = f"{state['id']} {state['priority']} {state['title']} · {state['project']}"
+    text = f"{state['id']} {state['priority']} {one_line(state['title'])} · {state['project']}"
     progress = state.get('progress') if state.get('kind') == 'feature' else None
     if progress is not None:
         text += (f" (Feature, {STATUS_LABELS[state['status']]}: {progress['done']} of {progress['total']} done"
@@ -485,9 +488,9 @@ def line(state: dict) -> str:
 
 def question_lines(asked: dict) -> list[str]:
     """A Question waiting for the person (ADR 0256), with its options."""
-    lines = [f"Question for the person ({asked.get('category')}, {_who(asked['by'])}): {asked['text']}"]
+    lines = [f"Question for the person ({asked.get('category')}, {_who(asked['by'])}): {indented(asked['text'])}"]
     for number, option in enumerate(asked['options'], 1):
-        lines.append(f"  {number}. {option}" + (' (recommended)' if number - 1 == asked.get('recommendation') else ''))
+        lines.append(f"  {number}. {one_line(option)}" + (' (recommended)' if number - 1 == asked.get('recommendation') else ''))
     return lines
 
 
@@ -521,12 +524,12 @@ def generation_text(generation: int) -> str:
 
 
 def detail(state: dict) -> str:
-    lines = [f"{state['id']} · {state['title']}",
+    lines = [f"{state['id']} · {one_line(state['title'])}",
              f"Status: {STATUS_LABELS[state['status']]} · Priority: {state['priority']} · Project: {state['project']}"]
     if state.get('ready_at') is not None:
         lines.append(f"Ready to go: moves to Ready at {_when(state['ready_at'])}")
     if state.get('feature'):
-        lines.append(f"Feature: {state['feature']} {state.get('feature_title') or ''}".rstrip())
+        lines.append(f"Feature: {state['feature']} {one_line(state.get('feature_title') or '')}".rstrip())
     if state.get('kind') == 'feature':
         lines.append('A Feature: its status follows its Tasks' + ('' if state.get('tasks') else ', and it has none yet'))
     if state.get('tasks'):
@@ -550,11 +553,11 @@ def detail(state: dict) -> str:
     if asked:
         lines.extend(question_lines(asked))
     elif state.get('blocked'):
-        lines.append(f"Blocked: {state['blocked']['reason']} ({_who(state['blocked']['by'])})")
+        lines.append(f"Blocked: {indented(state['blocked']['reason'])} ({_who(state['blocked']['by'])})")
     assumed = tasks.assumption(state)
     if assumed and not asked:
-        lines.append(f"Assumption: nobody answered \"{assumed['text']}\" in time, so Imprint assumed "
-                     f"\"{assumed['answer']['text']}\" (the recommendation); the person may still answer")
+        lines.append(f"Assumption: nobody answered \"{one_line(assumed['text'])}\" in time, so Imprint assumed "
+                     f"\"{one_line(assumed['answer']['text'])}\" (the recommendation); the person may still answer")
     if state.get('generation'):
         lines.append(generation_text(state['generation']))
     holder = state.get('holder')
@@ -570,9 +573,9 @@ def detail(state: dict) -> str:
     if checkpoint:
         where = ' @ '.join(part for part in (checkpoint.get('branch'), checkpoint.get('commit')) if part)
         lines.append(f"Last checkpoint ({_who(checkpoint['by'])}, {_when(checkpoint['at'])}"
-                     f"{', ' + where if where else ''}): {checkpoint['text']}")
+                     f"{', ' + where if where else ''}): {indented(checkpoint['text'])}")
         if checkpoint.get('next'):
-            lines.append(f"Next: {checkpoint['next']}")
+            lines.append(f"Next: {indented(checkpoint['next'])}")
         if checkpoint.get('files'):
             lines.append('Files: ' + ', '.join(checkpoint['files'][:20]))
     if state.get('worked_by') and state['status'] == 'review':
@@ -582,15 +585,15 @@ def detail(state: dict) -> str:
         lines.append(f"Ended {_when(state['ended_at'])}")
     if state.get('acceptance'):
         lines.append('Acceptance criteria:')
-        lines.extend(f'- {criterion}' for criterion in state['acceptance'])
+        lines.extend(f'- {indented(criterion)}' for criterion in state['acceptance'])
     if state.get('description'):
-        lines.extend(['Description:', state['description']])
+        lines.extend(['Description:', '  ' + indented(state['description'])])
     comments = state.get('comments') or []
     if comments:
         more = state.get('comment_count', len(comments)) - len(comments[-5:])
         lines.append(f"Comments{f' (last 5 of {len(comments[-5:]) + more})' if more > 0 else ''}:")
-        lines.extend(f"- {_when(c['at'])} {_who(c['by'])}{' to ' + ', '.join(c['to']) if c['to'] else ''}: {c['text']}"
-                     for c in comments[-5:])
+        lines.extend(f"- {_when(c['at'])} {_who(c['by'])}{' to ' + ', '.join(c['to']) if c['to'] else ''}: "
+                     f"{indented(c['text'])}" for c in comments[-5:])
     return '\n'.join(lines)
 
 
@@ -646,7 +649,7 @@ def filters(*, project='', feature='', tag='', status='', priority='', assignee=
 
 
 def frontier_text(feature: dict, states: list[dict]) -> str:
-    head = f"Frontier of {feature['id']} ({feature['title']}): {len(states)} to take now"
+    head = f"Frontier of {feature['id']} ({one_line(feature['title'])}): {len(states)} to take now"
     return '\n'.join([head, *(f'- {line(state)}' for state in states)])
 
 
@@ -698,14 +701,14 @@ def progress_text(report: dict) -> str:
         lines += [f"- {p['name']}: {_progress_line(p)}" for p in report['projects']]
     if report['features']:
         lines.append('Features:')
-        lines += [f"- {f['id']} {f['title']} ({f['project']}): {_progress_line(f)}" for f in report['features']]
+        lines += [f"- {f['id']} {one_line(f['title'])} ({f['project']}): {_progress_line(f)}" for f in report['features']]
     lines.append('Estimates follow the pace of the last 14 days, once 3 Tasks were finished in them.')
     return '\n'.join(lines)
 
 
 def handoff_text(handoff: dict) -> str:
     state = handoff['task']
-    lines = [f"Handoff for {state['id']} · {state['title']}"]
+    lines = [f"Handoff for {state['id']} · {one_line(state['title'])}"]
     previous = handoff['previous_holder']
     if previous:
         lines.append(f"Previous holder: {tasks.label(previous)} on {previous.get('device')}, since {_when(previous['since'])}")
@@ -713,9 +716,9 @@ def handoff_text(handoff: dict) -> str:
         lines.append('Nobody has held it yet.')
     last = handoff['last_checkpoint']
     if last:
-        lines.append(f"Last checkpoint ({_when(last['at'])}): {last['text']}")
+        lines.append(f"Last checkpoint ({_when(last['at'])}): {indented(last['text'])}")
         if last.get('next'):
-            lines.append(f"Next: {last['next']}")
+            lines.append(f"Next: {indented(last['next'])}")
     if handoff['branch'] or handoff['commit']:
         lines.append('Work: ' + ' @ '.join(p for p in (handoff['branch'], handoff['commit']) if p))
     if handoff['files']:
@@ -723,7 +726,7 @@ def handoff_text(handoff: dict) -> str:
     earlier = handoff['checkpoints'][:-1]
     if earlier:
         lines.append('Earlier checkpoints:')
-        lines.extend(f"- {_when(c['at'])}: {c['text']}" for c in earlier)
+        lines.extend(f"- {_when(c['at'])}: {indented(c['text'])}" for c in earlier)
     if handoff['conversation']:
         lines.append(f'Conversation: read_source(source="{handoff["conversation"]}", project="{state["project"]}"), '
                      'if Imprint has learned it')

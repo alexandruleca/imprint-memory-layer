@@ -1,6 +1,13 @@
 """Deterministic evidence excerpts; character budgets are not token estimates."""
 import json
+import math
 import re
+from datetime import datetime, timezone
+
+# Path statuses whose original path helps no one here: another device's file
+# this device cannot map, or one outside the roots the session may read.
+# get_memory still shows the path.
+_PATH_UNHELPFUL = frozenset({'outside-workspace-roots', 'foreign-unmapped'})
 
 
 def excerpt(content: str, query: str, width: int) -> tuple[str, int, bool]:
@@ -18,19 +25,35 @@ def excerpt(content: str, query: str, width: int) -> tuple[str, int, bool]:
     return content[start:start + width], start, True
 
 
+def recorded_date(result: dict) -> str:
+    """The UTC day a memory was first recorded (``recorded_at``, else when it
+    was stored here), so that an older decision reads as older; '' when unknown."""
+    for key in ('recorded_at', 'timestamp'):
+        value = result.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+            try:
+                return datetime.fromtimestamp(value, timezone.utc).strftime('%Y-%m-%d')
+            except (OverflowError, OSError, ValueError):
+                return ''
+    return ''
+
+
 def memory_meta(result: dict, label: str) -> list[str]:
-    """Provenance fields of one memory: label, project/type/source, hash, device and path."""
+    """Provenance fields of one memory: label, project/type/source, date, hash, device and path."""
     origin = result.get('recorded_device') or {}
     path = result.get('path_context') or {}
     meta = [label]
     for key in ('project', 'type', 'source'):
         if result.get(key):
             meta.append(f'{key}:{str(result[key])[:256]}')
+    if day := recorded_date(result):
+        meta.append('recorded ' + day)
     if result.get('source_hash'):
         meta.append('sha256:' + result['source_hash'][:12])
     meta.append('recorded on: ' + str(origin.get('name') or 'unknown origin')[:128]
                 + (f" [{origin['id']}]" if origin.get('id') else ''))
-    if path.get('original_source_path'):
+    if (path.get('original_source_path') and not str(result.get('source', '')).startswith('conversation/')
+            and path.get('path_status') not in _PATH_UNHELPFUL):
         meta.append('original path (reference): ' + str(path['original_source_path'])[:256])
         meta.append('path status: ' + path.get('path_status', 'unknown'))
     if path.get('local_source_path'):
@@ -54,6 +77,15 @@ def expand_hint(memory_id: str, start: int, end: int, total: int) -> str:
             f'get_memory(memory_id={json.dumps(memory_id, ensure_ascii=False)})]')
 
 
+def match_label(result: dict) -> str:
+    """How a result matched. A row only the exact-term channel found was not
+    scored by meaning: it shows no similarity rather than 0.000."""
+    match = result.get('match_type')
+    if match == 'lexical':
+        return 'match:lexical'
+    return f"sim:{result['similarity']:.3f}" + (f' match:{match}' if match else '')
+
+
 def compact_search(results, query, workspace, offset, limit, max_chars, threshold):
     """Emit whole result blocks and a continuation that never skips hidden hits."""
     header = f'Workspace: {workspace}. Search evidence; verify live sources before edits.\n'
@@ -67,7 +99,7 @@ def compact_search(results, query, workspace, offset, limit, max_chars, threshol
         rid = result.get('id', '')
         origin = result.get('recorded_device') or {}
         path = result.get('path_context') or {}
-        meta = memory_meta(result, f"[{offset + index + 1}] id:{rid} sim:{result['similarity']:.3f}")
+        meta = memory_meta(result, f"[{offset + index + 1}] id:{rid} {match_label(result)}")
         content = result.get('content', '')
         width = min(900 if not blocks else 300, max_chars - used - len(' | '.join(meta)) - 300)
         if width < 100:

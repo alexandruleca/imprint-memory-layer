@@ -4,6 +4,7 @@ validation, and the chat and voice tools. Every clock is injected."""
 
 import os
 import tempfile
+import threading
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -304,6 +305,57 @@ class ApiTests(Case):
         self.assertEqual(self.client.post("/api/schedule", content=b"[]",
                                           headers={"content-type": "application/json"}).status_code, 400)
         self.assertEqual(self.client.get("/api/schedule?view=sideways").status_code, 400)
+
+
+class ScheduledQuestionTests(Case):
+    NOW = at("2026-11-08T14:05")
+
+    def run_question(self, created_by):
+        """The scheduled question's reply, run here instead of on its thread:
+        the keyword arguments its stream_reply got."""
+        from imprint import api
+        entry = schedule.create("prompt", payload={"question": "Store a note that I left early."},
+                                in_="1m", created_by=created_by, now=self.NOW)
+        seen = {}
+
+        def reply(prior, question, **options):
+            seen.update(options)
+            yield {"type": "assistant_message", "text": "Done."}
+
+        def start(sid, produce, prepare=None, waiting=None):
+            list(produce(threading.Event()))
+
+        with patch.object(api.chat_mod, "stream_reply", side_effect=reply), \
+                patch.object(api.chat_replies, "start", side_effect=start):
+            api._scheduled_prompt(entry)
+        return seen
+
+    def test_a_question_voice_scheduled_keeps_voices_tools_but_is_written(self):
+        options = self.run_question("voice")
+        self.assertTrue(options.get("read_only"))
+        self.assertIs(options.get("spoken"), False)
+
+    def test_questions_from_chat_and_the_dashboard_run_with_every_tool(self):
+        for creator in ("chat", "dashboard"):
+            self.assertFalse(self.run_question(creator).get("read_only"), creator)
+
+    def test_a_written_read_only_reply_offers_no_write_and_is_not_told_to_speak(self):
+        from test_chat_stream import remote_provider, text_chunk
+        replies = []
+        for options in ({"read_only": True}, {"read_only": True, "spoken": False}):
+            client, patches = remote_provider([text_chunk("Hello.")])
+            with patches[0], patches[1], patches[2]:
+                list(chat.stream_reply([], "hi", **options))
+            replies.append(client.chat.completions.create.call_args.kwargs)
+        voice, written = replies
+        for request in (voice, written):
+            offered = {tool["function"]["name"] for tool in request["tools"]}
+            self.assertNotIn("store", offered)
+            self.assertIn("schedule_prompt", offered)
+            self.assertIn("Only read tools are available", request["messages"][0]["content"])
+        self.assertIn("This is an English voice conversation.", voice["messages"][0]["content"])
+        self.assertNotIn("This is an English voice conversation.", written["messages"][0]["content"])
+        self.assertIn("Only read tools are available in this reply.", written["messages"][0]["content"])
 
 
 class ChatToolTests(Case):

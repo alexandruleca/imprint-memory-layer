@@ -53,7 +53,8 @@ class TagBacklogSyncTests(ProjectStoreTests):
         stats = {}
         for stream in sync_delta.export_chunks(source, keys):
             buffer.write_text('\n'.join(stream))
-            for dataset, values in sync_ws.process_import_buffer(str(buffer), target).items():
+            for dataset, values in sync_ws.process_import_buffer(str(buffer), target,
+                                                                 datasets=sync_ws.ALL_DATASETS).items():
                 held = stats.setdefault(dataset, {})
                 for key, value in values.items():
                     held[key] = held.get(key, 0) + value

@@ -6,6 +6,39 @@ from imprint import server
 from imprint.mcp_output import compact_search, excerpt, expand_hint
 
 
+class ResultHeaderTests(unittest.TestCase):
+    """What a result's header tells an agent (audit A3, A5, A12)."""
+
+    def header(self, **fields):
+        row = {'id': 'm1', 'content': 'the store moved from Redis to SQLite', 'similarity': .71, 'project': 'p',
+               'source': 'notes.md', 'type': 'decision', 'recorded_device': {'id': 'd1', 'name': 'laptop'},
+               'path_context': {}, **fields}
+        return compact_search([row], 'redis', 'team', 0, 5, 4000, .2).splitlines()[1]
+
+    def test_a_result_says_when_it_was_recorded(self):
+        self.assertIn('recorded 2025-03-01', self.header(recorded_at=1740830400.0, timestamp=1764000000.0))
+        self.assertIn('recorded 2025-11-24', self.header(timestamp=1764000000.0))
+        for unknown in ({}, {'timestamp': 0}, {'timestamp': float('nan')}, {'timestamp': True}, {'recorded_at': 1e20}):
+            self.assertNotIn('recorded 1', self.header(**unknown), unknown)
+
+    def test_an_exact_term_hit_shows_its_match_not_a_zero_similarity(self):
+        lexical = self.header(similarity=0.0, match_type='lexical', lexical_score=.6)
+        self.assertIn('id:m1 match:lexical', lexical)
+        self.assertNotIn('sim:0.000', lexical)
+        self.assertIn('id:m1 sim:0.710 match:hybrid', self.header(match_type='hybrid'))
+        self.assertIn('id:m1 sim:0.710 |', self.header())
+
+    def test_paths_that_help_no_one_here_are_left_to_get_memory(self):
+        far = {'original_source_path': '/home/someone/.claude/projects/x/' + 'a' * 120 + '.jsonl',
+               'path_status': 'outside-workspace-roots'}
+        self.assertNotIn('original path', self.header(source='conversation/f8cc820b', path_context=far))
+        self.assertNotIn('original path', self.header(path_context=far))
+        self.assertNotIn('original path', self.header(path_context={**far, 'path_status': 'foreign-unmapped'}))
+        kept = self.header(path_context={**far, 'path_status': 'local-file-missing'})
+        self.assertIn('original path (reference)', kept)
+        self.assertIn('path status: local-file-missing', kept)
+
+
 class CompactEvidenceTests(unittest.TestCase):
     def test_expansion_hint_names_the_actual_mcp_argument(self):
         self.assertIn('get_memory(memory_id="b93a69214464b791")',

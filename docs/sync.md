@@ -361,6 +361,10 @@ imprint sync wss://sync.yourdomain.com/7f3a9c21-Ab3xY9Kq --two-way
 
 Prebuilt relay images are on GHCR — see the [Docker deployment guide](./docker.md) for pinned tags, `docker compose`, and TLS termination.
 
+### What sync guarantees
+
+Sync converges: once each device has received the other's changes, both hold the same memories, facts, deletions and Board events for the datasets the pairing offers. It keeps no single global order. Each dataset merges by its own rule (logical ID for memories, latest retag for tags, deletions over older copies, union for Board events, newest for leases, settings and skills), and where the rule is *newest*, it compares the devices' clocks. The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) lists these guarantees, and what a paired device is trusted with.
+
 ## Dashboard
 
 ```bash

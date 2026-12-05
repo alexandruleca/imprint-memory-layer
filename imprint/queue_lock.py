@@ -251,21 +251,42 @@ def read_holder() -> dict | None:
     return data
 
 
-def clear_stale() -> None:
-    """Clear stale metadata only while holding the original lock inode."""
-    holder = read_holder()
-    if holder is not None:
-        return
+def held() -> bool:
+    """Whether a process holds the queue lock now, this one included."""
+    try:
+        fd = os.open(str(lock_path()), os.O_RDWR)
+    except FileNotFoundError:
+        return False
+    try:
+        if _lock(fd, False):
+            _unlock(fd)
+            return False
+        return True
+    finally:
+        os.close(fd)
+
+
+def clear_stale() -> bool:
+    """Clear the holder metadata when no process holds the lock, and say
+    whether it did. A live holder always holds the lock while its metadata
+    names it, so metadata on a free lock is stale whatever its PID says: a
+    holder that crashed leaves its PID behind, and after a restart another
+    process may carry that PID. Taking the lock for that moment is what any
+    taker does; one that finds it busy meanwhile waits or queues as usual."""
     p = lock_path()
     try:
         fd = os.open(str(p), os.O_RDWR)
     except FileNotFoundError:
-        return
+        return False
     try:
-        if _lock(fd, False):
-            try:
-                os.ftruncate(fd, 0)
-            finally:
-                _unlock(fd)
+        if not _lock(fd, False):
+            return False
+        try:
+            if os.fstat(fd).st_size == 0:
+                return False
+            os.ftruncate(fd, 0)
+            return True
+        finally:
+            _unlock(fd)
     finally:
         os.close(fd)

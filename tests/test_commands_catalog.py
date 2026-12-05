@@ -22,12 +22,15 @@ REPO = Path(__file__).resolve().parents[1]
 SAMPLES = {'switch': True, 'path': '/home/me/project', 'text': 'value', 'project': 'notes', 'client': 'cursor'}
 
 
-def request(method, path, body=None):
+def request(method, path, body=None, person=False):
+    """Calls the dashboard API; `person` presents the person's secret (ADR 0344)."""
     from imprint.api import app
+    from dashboard_client import person_headers
+    headers = person_headers(app) if person else {}
 
     async def send():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420') as client:
-            return await client.request(method, path, json=body)
+            return await client.request(method, path, json=body, headers=headers)
     return asyncio.run(send())
 
 
@@ -74,11 +77,17 @@ class AllowedCommandTests(unittest.TestCase):
     def test_the_catalog_and_dialog_flows_are_accepted(self):
         self.assertEqual(commands.ALLOWED,
                          {command['name'] for command in commands.CATALOG} | {'wipe', 'migrate', 'workspace', 'wsl'})
-        response = request('POST', '/api/commands/connect', {'target': 'cursor'})
+        response = request('POST', '/api/commands/connect', {'target': 'cursor'}, person=True)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(queue.get_job(response.json()['job_id'])['body']['target'], 'cursor')
-        response = request('POST', '/api/commands/wsl', {'action': 'setup', 'distribution': 'Ubuntu', 'target': 'codex'})
+        response = request('POST', '/api/commands/wsl', {'action': 'setup', 'distribution': 'Ubuntu', 'target': 'codex'}, person=True)
         self.assertEqual(response.status_code, 200, response.text)
+
+    def test_dialog_flows_without_the_persons_secret_are_refused(self):
+        for command, body in (('connect', {'target': 'cursor'}),
+                              ('wsl', {'action': 'setup', 'distribution': 'Ubuntu', 'target': 'codex'})):
+            self.assertEqual(request('POST', f'/api/commands/{command}', body).status_code, 403, command)
+        self.assertEqual(queue.list_queue(recent_limit=0)['queued'], [])
 
     def test_commands_that_replace_or_stop_the_dashboard_are_refused(self):
         for command in ('setup', 'enable', 'disable', 'bootstrap', 'profile', 'ui', 'server', 'uninstall', 'update'):

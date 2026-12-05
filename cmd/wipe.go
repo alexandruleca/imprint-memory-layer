@@ -104,9 +104,7 @@ func wipeSingleWorkspace(projectDir, dataDir, workspace string, force bool) {
 			"-c", fmt.Sprintf(`
 from imprint import qdrant_runner, source_snapshots
 source_snapshots.remove(workspace=%q)
-from qdrant_client import QdrantClient
-h, p = qdrant_runner.ensure_running()
-c = QdrantClient(host=h, port=p, timeout=10)
+c = qdrant_runner.client(timeout=10)
 try:
     c.delete_collection(%q)
     print("deleted")
@@ -244,7 +242,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 	// Remove other files
 	// extraction-results.sqlite3 is shared by every workspace (keyed by
 	// content hash, ADR 0040), so only wiping everything removes it.
-	for _, name := range []string{"qdrant.pid", "workspace.json", "extraction-results.sqlite3", "source-snapshots.sqlite3", "source-snapshots.sqlite3-wal", "source-snapshots.sqlite3-shm", "source-snapshots.sqlite3-journal", "project-associations.sqlite3", "project-associations.sqlite3-wal", "project-associations.sqlite3-shm", "project-associations.sqlite3-journal"} {
+	for _, name := range []string{"qdrant.pid", "qdrant.started", "workspace.json", "extraction-results.sqlite3", "source-snapshots.sqlite3", "source-snapshots.sqlite3-wal", "source-snapshots.sqlite3-shm", "source-snapshots.sqlite3-journal", "project-associations.sqlite3", "project-associations.sqlite3-wal", "project-associations.sqlite3-shm", "project-associations.sqlite3-journal"} {
 		path := filepath.Join(dataDir, name)
 		if platform.FileExists(path) {
 			if err := os.Remove(path); err != nil {
