@@ -8,23 +8,25 @@ Each one runs on its own data folder and Qdrant port (17700-17799), never on an 
 `evals/reliability` holds the harness: `python -m evals.reliability.run [exp1 … exp9]` writes `evals/reliability/results.json`, which stays local because it holds paths and device names.
 Most experiments use fake embeddings, so they measure storage rather than model speed. The ingest-kill and large-input experiments use the real model on the CPU.
 Every run was on Linux (WSL2) on 2026-12-05. The first pass measured the code before the fixes below; the malformed-config, corrupted-index and concurrent-writer experiments ran again after them, at 6b1964ff.
+The code and security audit (T-32wn6) then landed on dev and was merged in (c71b66a4); the Qdrant experiments, the full disk and the corrupted index ran again on it and after the fixes that followed (a312c65b, ac6fcf27).
 
 Verdicts: **OK** means nothing acknowledged was lost and any error was clear. **Degraded** means nothing was lost, but the error or the wait was poor. **Fail** means data was lost, or a process could not start.
-Two further findings went to the code and security audit (T-32wn6) and are not described here until their fixes ship.
+Two findings went to the audit first and are described below now that its fixes have shipped: another installation's Qdrant on the same port, and a stale PID file.
 
 ## Summary
 
 | Fault | Before | After |
 | --- | --- | --- |
 | Ingest killed (SIGKILL, random and three set points) | OK | |
-| Qdrant killed under a running MCP server | Fail: never restarted | Changed on the audit branch (T-32wn6); not remeasured here |
-| Qdrant cannot start | Degraded: 30-122 s per call | Changed on the audit branch; not remeasured here |
+| Qdrant killed under a running MCP server | Fail: never restarted | OK: the server starts it again and every call succeeds (audit, a312c65b) |
+| Qdrant cannot start | Degraded: 30-122 s per call | Degraded: 0.3-3.3 s, except a missing binary offline, still 122 s (audit) |
+| Another installation's Qdrant on the port | Fail: its notes went into the other installation's collection | OK: refused, with how to fix it (audit) |
 | Malformed `config.json` | Fail | OK, except unknown keys, still ignored silently (73a5af09) |
 | Corrupted index | Fail in 4 of 7 corruptions | Fail in 4 of 7; the missing collection config is now recoverable (c4bb23c0) |
-| Disk full | Degraded: raw Qdrant errors | `imprint doctor` warns below 1 GiB free (6b1964ff); errors unchanged |
+| Disk full | Degraded: raw Qdrant errors | Degraded: refused writes name the disk and its free space (a312c65b); `imprint doctor` warns below 1 GiB free (6b1964ff); SQLite's errors unchanged |
 | Two writers at once | Fail for one source | OK (4c4164f8) |
 | Oversized inputs | OK; one 20,000-character note takes 18 s and 3.6 GB on the CPU | |
-| Start interrupted | OK; a stopped lock holder blocks others for 181 s | |
+| Start interrupted | Fail: stopping signalled whatever process a stale PID file named; a stopped lock holder blocks others for 181 s | Stale PID: OK (audit); the stopped lock holder: unchanged |
 
 ## Ingest killed
 
@@ -38,7 +40,9 @@ When a changed file was killed before pruning, old and new chunks coexisted (54 
 With the MCP server up, the Qdrant daemon was killed.
 Every tool then failed (`Connection reset by peer`, `Connection refused`) and the server did not start Qdrant again; it answered only after another process did.
 Some read tools reported a missing memory or source instead of an unreachable store.
-The audit branch restarts the daemon and retries once, and makes those reads raise.
+The audit made the server's client start a stopped daemon and make a refused call again, and made those reads raise.
+On that code the first call after the kill still failed: it went out on a kept-alive connection, which is reset rather than refused.
+A call whose connection dropped is now made again too when the daemon is no longer running (a312c65b). Every call after the kill then succeeded, the first in 1.6-1.9 s, and no note was lost.
 
 ## Qdrant cannot start
 
@@ -49,7 +53,14 @@ The audit branch restarts the daemon and retries once, and makes those reads rai
 | Binary corrupt | 2 s | `Exec format error` with the path |
 | Binary exits at once | 32 s | Not ready within 30 s |
 
-The waits came from polling a child that had already exited and from a download without a deadline; the audit branch changes both.
+The waits came from polling a child that had already exited and from a download without a deadline.
+With the audit's changes the port held by another server failed in 0.3 s and the binary that exits at once in 3.3 s, each naming `qdrant.log`. The corrupt binary still took 2 s. A missing binary offline still took 122 s per call, because the download has no deadline.
+
+## Another installation's Qdrant on the port
+
+A second data folder was given the port on which another data folder's Qdrant already ran, as a second installation, a test or an eval harness can be.
+Before the audit it used that Qdrant: its note went into the other installation's collection, and its searches returned the other installation's notes.
+With the per-installation key ([ADR 0345](../adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md)) its calls are refused, naming the key file, the other server and how to give this one another port, and the other collection holds only its own note.
 
 ## Malformed config.json
 
@@ -90,8 +101,11 @@ Notes stored with `store` live only in Qdrant; a paired device's copy is their o
 
 The data folder sat on a 400 MiB tmpfs that was then filled.
 No acknowledged write was lost. Every refused write said so, but as Qdrant's raw response (`500 … No space left on device: WAL buffer size exceeds available disk space`), and at zero bytes free `status` and `kg_edit` failed with SQLite's `disk I/O error`.
+Refused writes now name the disk that holds the storage and its free space (a312c65b); SQLite's errors are unchanged.
 Search kept working while the disk was full. Once space was freed, a new process stored, searched and added a fact, and every SQLite database passed `integrity_check`.
 Under a file-size limit (`ulimit -f`), the Qdrant that Imprint started inherited the limit and died on its first large write; the next process without the limit started it again.
+Qdrant died while creating the collection, leaving a folder without `config.json` that it skipped on the next start. The guard of c4bb23c0 then refused every later write, where before the next process had created the collection and stored.
+A skipped folder with no WAL file and no `segment.json` never held a point, since Qdrant logs a write before acknowledging it: such a folder now moves to `data/qdrant_set_aside` and the collection is created again (ac6fcf27). A folder with either is still refused.
 
 ## Two writers at once
 
@@ -115,7 +129,8 @@ With real embeddings on the CPU, one 20,000-character note took 18 s and the pro
 
 A starter killed right after it spawned Qdrant left a daemon that the next start adopted in 0.02 s.
 A starter and its daemon killed together, at three moments, left a stale PID file; each next start recovered in 2.5-5.8 s with every note present.
-A process stopped with Ctrl-Z while it held the start lock made every other process wait 181 s and then fail.
+A process stopped with Ctrl-Z while it held the start lock made every other process wait 181 s and then fail; it still does.
+With Qdrant not running and `qdrant.pid` naming an unrelated live process (a reused PID), `stop()` signalled that process before the audit; it now leaves it alone and returns False.
 
 ## Not covered
 
