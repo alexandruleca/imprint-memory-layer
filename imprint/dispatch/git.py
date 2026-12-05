@@ -242,7 +242,7 @@ def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str
     also covers a push to a URL that is not a configured remote. A remote
     whose push URLs mix the two is refused, and so is a push to paths on
     this machine with git 2.54, which runs the hooks the target's settings
-    define (ADR 0396)."""
+    define (ADR 0397)."""
     if isolation.subcommand(args) != 'push':
         return args, {}
     at, remote = isolation.first_positional(args)

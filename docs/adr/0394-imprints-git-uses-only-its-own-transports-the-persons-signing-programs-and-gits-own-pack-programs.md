@@ -6,7 +6,7 @@ description: Imprint's own git reaches remotes only over https, http, ssh and lo
 - Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md) — further programs a repository's own settings name, which Imprint's git does not run
-- Amended by: [ADR 0396](0396-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md) — the receive-pack at a repository on this machine runs none of that repository's hooks, and git 2.54 pushes to none
+- Amended by: [ADR 0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md) — the receive-pack at a repository on this machine runs none of that repository's hooks, and git 2.54 pushes to none
 - Related: [ADR 0253](0253-a-devices-dispatcher-sets-up-the-projects-it-has-work-for.md) (the transports a clone may use), [ADR 0379](0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md), [worktrees](../dispatcher/worktrees.md), [threat model](../threat-model.md)
 
 ## Context

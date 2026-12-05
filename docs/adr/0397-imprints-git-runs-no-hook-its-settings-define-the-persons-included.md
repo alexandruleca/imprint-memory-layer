@@ -1,5 +1,5 @@
 ---
-title: ADR 0396 — Imprint's git runs no hook its settings define, the person's included
+title: ADR 0397 — Imprint's git runs no hook its settings define, the person's included
 description: Since git 2.54 settings can define hooks themselves, which run whatever core.hooksPath names, so Imprint's git switches every hook off by event and by name, the person's own included, and its receive-pack at a repository on this machine switches them off by event, refusing to push there with git 2.54.
 ---
 

@@ -1,6 +1,6 @@
 """Imprint's own git runs no hook that settings define (git 2.54 and later:
 ``hook.<name>.command`` run on ``hook.<name>.event``), whichever scope
-defines it, and none of a repository on this machine it pushes to (ADR 0396)."""
+defines it, and none of a repository on this machine it pushes to (ADR 0397)."""
 
 import os
 import re

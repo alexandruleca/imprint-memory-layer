@@ -8,7 +8,7 @@ pushes and counts as an ancestor while every commit id stays the reviewed one.
 A hook, or an fsmonitor program, that the repository's settings name may sit
 inside the worktree being merged. Hooks the settings define themselves (git
 2.54 and later) run whatever ``core.hooksPath`` says, so every one is
-switched off by its event and by its name (ADR 0396).
+switched off by its event and by its name (ADR 0397).
 
 Where nothing can be made: on Linux, macOS and inside WSL, ``/dev/null`` is a
 device, so git finds no file or folder under it. Git for Windows maps only the
@@ -49,7 +49,7 @@ _QUIET_GRAFTS = ('advice.graftFileDeprecated', 'false')
 # can define a hook themselves (hook.<name>.command, run on each
 # hook.<name>.event), which core.hooksPath does not reach; since git 2.55
 # hook.<event>.enabled=false switches off every hook of an event, whoever's
-# settings define it. Older git ignores these keys (ADR 0396).
+# settings define it. Older git ignores these keys (ADR 0397).
 HOOK_EVENTS = (
     'applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit',
     'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge',
@@ -165,7 +165,7 @@ _FAVOR = ('ours', 'theirs')
 # diff file content, nor reach a remote, so no program the settings name runs.
 # They also never fetch a missing object from a promisor remote, whose
 # upload program the repository's settings could name (ADR 0394). None
-# writes a ref, which runs the reference-transaction hook (ADR 0396):
+# writes a ref, which runs the reference-transaction hook (ADR 0397):
 # ``remote`` and ``symbolic-ref`` only in the forms that read (``_writes_ref``).
 _SAFE = frozenset({
     'check-ref-format', 'config', 'count-objects', 'for-each-ref',
@@ -311,7 +311,7 @@ def receive_hooks_switchable(version: str) -> bool:
     """Whether the git that prints ``version`` (``git version``'s output)
     can switch off every hook of a repository it pushes to on this machine,
     whose settings Imprint never reads: git 2.54 runs hooks those settings
-    define and can switch them off only by name (ADR 0396)."""
+    define and can switch them off only by name (ADR 0397)."""
     match = re.search(r'(\d+)\.(\d+)', version)
     return not match or (int(match[1]), int(match[2])) != (2, 54)
 
@@ -524,7 +524,7 @@ def hooks_off(listing: bytes) -> list[tuple[str, str]]:
     as no hook folder of theirs runs for Imprint's git either. git 2.54
     has only this switch; later versions also have ``prefix``'s switch by
     event, which reaches names a command's settings gain while it runs, such
-    as through an ``includeIf "onbranch:…"`` (ADR 0396)."""
+    as through an ``includeIf "onbranch:…"`` (ADR 0397)."""
     names = sorted({match[1] for _, key, _ in _entries(listing)
                     # A name with nothing but a switch defines no hook: prefix's own switches by event.
                     if (match := _HOOK_NAME.match(key)) and match[2] != 'enabled'})
