@@ -225,7 +225,7 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> dict[str, str]:
         submodules = isolation.submodules_by_commit_settings(args, listing, read)
         # Inside a WSL distribution command() numbers them from 0 again.
         return isolation.drivers_env(listing, args, os.environ, submodules)
-    except (isolation.UnpassableSetting, isolation.UnreadableSubmodules) as error:
+    except isolation.UnpassableSetting as error:
         raise GitError(f'{path}: {error}') from None
 
 

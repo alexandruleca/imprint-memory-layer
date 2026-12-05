@@ -36,7 +36,9 @@ A worktree whose checkout fails is removed again.
 A submodule, or a repository committed inside the worktree, has settings of its own, which Imprint does not read, so Imprint's git never works inside one:
 - every command runs with `submodule.recurse=false`, so no checkout, reset or merge goes on inside a submodule;
 - a status or diff judges each submodule by its commit alone (`--ignore-submodules=dirty`), so git starts no status inside it, whatever `.gitmodules` says;
-- a command that may start a status of its own (a merge first saves the worktree's state with `git stash create`) runs with `submodule.<name>.ignore=dirty` for every submodule name in `.gitmodules`, on disk, in the index and in HEAD, and in the repository's settings; the command's own settings outrank both. When a `.gitmodules` exists but cannot be read, the command does not run.
+- a command that may start a status of its own (a merge first saves the worktree's state with `git stash create`) runs with `submodule.<name>.ignore=dirty` for every submodule name in `.gitmodules`, on disk, in the index and in HEAD, and in the repository's settings; the command's own settings outrank both. A `.gitmodules` git cannot parse gives the names before the line it stops at, as git's own lookup does.
+
+A repository committed inside the worktree with no `.gitmodules` entry has no name to set, and git's status of changed tracked files still goes inside it, whatever the settings say. So Imprint merges only on a clean worktree: `prepare` checks one first, and Deploy and landing sessions merge in worktrees they have just made.
 
 - **What stays.** The person's global and system settings stay, and so does a filter whose command is exactly what `git lfs install` writes (`git-lfs clean -- %f`, `git-lfs smudge -- %f`, `git-lfs filter-process`), wherever it is set.
   git-lfs reads the repository's settings too, so when they name a program for it (`lfs.extension.<name>.clean` or `.smudge`, `lfs.customtransfer.<name>.path`), the git-lfs filter is replaced as well, wherever it is set, and so is a merge driver or filter whose command runs git-lfs: git-lfs does not run.
@@ -91,12 +93,14 @@ On 2026-12-05, in WSL on Linux x64, with git 2.53 and the repository's virtual e
   - a filter a nested repository's own settings define runs in neither status, diff nor merge, in the Dispatcher's git or the landing script; nor does a submodule's in a checkout or reset when the repository's settings ask git to recurse;
   - the person's git-lfs filter runs in Imprint's checkout, and stops running once the repository's settings name an extension or custom transfer program for git-lfs;
   - the worktrees `scratch` and `prepare` make run no filter a conditional include adds, and no other code in Imprint runs `worktree add`;
-  - a merge starts no status inside a checked-out submodule whose `ignore` is `none`, set in `.gitmodules` as committed, as changed on disk or only in the index, or in the repository's settings, in the Dispatcher's git and the landing script; a `.gitmodules` that cannot be read stops a merge;
+  - a merge starts no status inside a checked-out submodule whose `ignore` is `none`, set in `.gitmodules` as committed, as changed on disk or only in the index, or in the repository's settings, in the Dispatcher's git and the landing script; nor does a checkout when only the index's `.gitmodules` names it;
+  - a `.gitmodules` both sides changed lets a merge conflict and abort; one git cannot parse gives the names before the line it stops at;
   - a git-lfs merge driver in the person's settings is replaced along with the git-lfs filter;
   - the person's own global filter still runs;
   - a git-lfs filter and read-only commands are left alone.
 - The behaviour tests fail with the change removed, and the name and clean-merge tests fail on the first version of this change.
 - Each test of the second review's findings fails with its fix reverted: a plain `worktree add`, no `|| exit 1`, no `--ours`/`--theirs`, no Windows check, no renumbering.
 - Each test of the third review's findings fails with its fix reverted: no `submodule.recurse=false`, no `--ignore-submodules=dirty` in either caller, the git-lfs filter always kept, a plain `worktree add` in `scratch` or `prepare`.
-- Each test of the fourth review's findings fails with its fix reverted: no `submodule.<name>.ignore` settings, in either caller; `.gitmodules` not read on disk, or not from the index; an unreadable `.gitmodules` accepted; a git-lfs merge driver kept.
+- Each test of the fourth review's findings fails with its fix reverted: no `submodule.<name>.ignore` settings, in either caller; `.gitmodules` not read on disk; a git-lfs merge driver kept.
+- Each test of the fifth review's findings fails with its fix reverted: the index's `.gitmodules` not read, a `.gitmodules` git cannot parse refused or its names dropped.
 - The Dispatcher, Deploy, landing, worktree, WSL and refguard tests pass.

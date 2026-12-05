@@ -465,19 +465,67 @@ class DriverTests(unittest.TestCase):
         sh(self.repo, 'merge', '--no-ff', '--no-edit', 'other')  # git's own merge goes inside: the setup is live
         self.assertIn('flt.sh', self.programs_run())
 
-    def test_a_gitmodules_that_cannot_be_read_stops_a_merge(self):
+    def test_a_gitmodules_in_conflict_lets_a_merge_conflict_and_abort(self):
+        """Both sides change .gitmodules: the merge stops on it, as git's
+        own does, and aborting it works, with the conflict markers on disk."""
         self.populated_submodule()
-        (self.repo / '.gitmodules').write_text('[submodule "lib"\n')
-        code, out, err = git.result(str(self.repo), 'status', '--porcelain')  # reads no .gitmodules
-        self.assertEqual(code, 0, err)
-        with self.assertRaises(git.GitError):
-            git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'other')
-        with self.assertRaises(adr_landing._error):
-            adr_landing._git(str(self.repo), 'merge', '--no-ff', '--no-edit', 'other')
-        self.assertFalse((self.repo / 'h.txt').exists())
+        sh(self.repo, 'config', '-f', '.gitmodules', 'submodule.lib.branch', 'dev-side')
+        sh(self.repo, 'commit', '-qam', 'dev side')
+        sh(self.repo, 'checkout', '-q', 'other')
+        sh(self.repo, 'config', '-f', '.gitmodules', 'submodule.lib.branch', 'other-side')
+        sh(self.repo, 'commit', '-qam', 'other side')
+        sh(self.repo, 'checkout', '-q', 'dev')
+        self.ran.unlink(missing_ok=True)
+        code, out, err = git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'other')
+        self.assertEqual(code, 1, out + err)
+        self.assertIn('.gitmodules', git.run(str(self.repo), 'diff', '--name-only', '--diff-filter=U'))
+        self.assertIn('<<<<<<<', (self.repo / '.gitmodules').read_text())
+        self.assertEqual(git.result(str(self.repo), 'merge', '--abort')[0], 0)
+        code, out, err = git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'other')
+        self.assertEqual(code, 1, out + err)
+        adr_landing._git(str(self.repo), 'merge', '--abort')
+        self.assertFalse((self.repo / '.git' / 'MERGE_HEAD').exists())
+        self.assertEqual(self.programs_run(), [])
+
+    def test_a_gitmodules_git_cannot_parse_gives_the_names_before_the_line_it_stops_at(self):
+        """Committed and gone from disk: git reads the index's up to the line
+        it cannot parse and uses what came before (one on disk stops git's
+        merge instead)."""
+        self.populated_submodule()
+        start = sh(self.repo, 'rev-parse', 'HEAD')
+        (self.repo / '.gitmodules').write_text(f'[submodule "early"]\n\tpath = lib\n\turl = {self.root / "library"}\n'
+                                               '\tignore = none\n<<<<<<< not settings\n')
+        sh(self.repo, 'commit', '-qam', 'cannot be parsed')
+        malformed = sh(self.repo, 'rev-parse', 'HEAD')
+        (self.repo / '.gitmodules').unlink()
+        self.ran.unlink(missing_ok=True)
+        code, out, err = git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'other')
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'reset', '-q', '--hard', malformed)
+        (self.repo / '.gitmodules').unlink()
+        sh(self.repo, 'merge', '--no-ff', '--no-edit', 'other')  # git's own merge goes inside: the setup is live
+        self.assertIn('flt.sh', self.programs_run())
+        self.assertNotEqual(start, malformed)
         self.assertEqual(git_isolation._submodule_names(b'submodule.a.b.c.path\nx\0submodule.s p.ignore\nnone\0'
                                                         b'core.bare\nfalse\0submodule.recurse\ntrue\0'),
                          {'a.b.c', 's p'})
+
+    def test_a_name_only_the_index_gives_is_set_too(self):
+        """.gitmodules staged under a name of its own and gone from disk:
+        git looks the submodule up in the index's, as a checkout that lists
+        local changes does."""
+        self.populated_submodule()
+        (self.repo / '.gitmodules').write_text(f'[submodule "staged"]\n\tpath = lib\n'
+                                               f'\turl = {self.root / "library"}\n\tignore = none\n')
+        sh(self.repo, 'add', '.gitmodules')
+        (self.repo / '.gitmodules').unlink()
+        self.ran.unlink(missing_ok=True)
+        git.run(str(self.repo), 'checkout', 'other')
+        git.run(str(self.repo), 'checkout', 'dev')
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'checkout', 'other')  # git's own checkout goes inside: the setup is live
+        self.assertIn('flt.sh', self.programs_run())
 
     def test_a_git_lfs_merge_driver_goes_with_the_git_lfs_filter(self):
         listing = (b'global\0merge.lfs.driver\ngit lfs merge-driver --ancestor %O --current %A --other %B\0'

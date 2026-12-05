@@ -525,7 +525,7 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
             # numbers them from 0 again for git inside a WSL distribution.
             env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})},
                                                               submodules)}
-        except (git_isolation.UnpassableSetting, git_isolation.UnreadableSubmodules) as error:
+        except git_isolation.UnpassableSetting as error:
             raise _error(f'{path}: {error}') from None
     try:
         argv, options = _command(path, *args, **({'env': env} if env else {}))

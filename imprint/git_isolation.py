@@ -231,10 +231,6 @@ _STATUS_OF_ITS_OWN = frozenset({'merge', 'pull', 'rebase', 'stash', 'checkout', 
                                 'revert', 'am'})
 
 
-class UnreadableSubmodules(ValueError):
-    """The worktree's .gitmodules exists but cannot be read as settings."""
-
-
 def _submodule_names(listing: bytes, scoped: bool = False) -> set[str]:
     """The submodule names ``git config -z --list`` output mentions
     (``submodule.<name>.<variable>``), with ``--show-scope``'s fields when
@@ -256,27 +252,26 @@ def submodules_by_commit_settings(args, listing: bytes, read) -> list[tuple[str,
     names and those of .gitmodules in the worktree, the index and HEAD. The
     command's own settings outrank .gitmodules and the repository's, so no
     status starts inside a submodule, whose settings Imprint never reads
-    (ADR 0383). ``read(*args, stdin=None) -> (code, stdout)`` runs Imprint's
-    git where the command will run. UnreadableSubmodules when a .gitmodules
-    exists but cannot be read."""
+    (ADR 0383). A .gitmodules git cannot parse gives the names before the
+    line it stops at, as git's own lookup does. ``read(*args, stdin=None) ->
+    (code, stdout)`` runs Imprint's git where the command will run.
+
+    A repository committed inside the worktree without a .gitmodules entry
+    has no name to set: on a worktree with changes to tracked files, git's
+    status of them goes inside it whatever the settings say. Imprint's
+    merges run on clean worktrees (``worktrees.prepare`` checks first;
+    Deploy and landing sessions merge in worktrees they have just made)."""
     if subcommand(args) not in _STATUS_OF_ITS_OWN:
         return []
     names = _submodule_names(listing, scoped=True)
     _, found = read('cat-file', '--batch-check', stdin=b':.gitmodules\nHEAD:.gitmodules\n')
     for blob in sorted({line.split()[0] for line in found.decode('utf-8', 'replace').splitlines()
                         if line.split()[1:2] == ['blob']}):
-        code, settings = read('config', '-z', '--blob', blob, '--list')
-        if code:
-            raise UnreadableSubmodules(f'.gitmodules ({blob}) cannot be read as settings')
-        names |= _submodule_names(settings)
+        names |= _submodule_names(read('config', '-z', '--blob', blob, '--list')[1])
     code, top = read('rev-parse', '--show-toplevel')
     if code == 0:
         on_disk = top.decode('utf-8', 'surrogateescape').strip() + '/.gitmodules'
-        code, settings = read('config', '-z', '--file', on_disk, '--list')
-        if code == 0:
-            names |= _submodule_names(settings)
-        elif read('hash-object', '--no-filters', '--', on_disk)[0] == 0:  # there, and not settings
-            raise UnreadableSubmodules(f'{on_disk} cannot be read as settings')
+        names |= _submodule_names(read('config', '-z', '--file', on_disk, '--list')[1])
     return [(f'submodule.{name}.ignore', 'dirty') for name in sorted(names)]
 
 
