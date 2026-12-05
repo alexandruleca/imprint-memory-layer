@@ -47,7 +47,8 @@ Nothing is put back for you.
 Imprint's own git commands start `git --no-replace-objects` and read neither a grafts file nor a commit-graph file, and each session gets `GIT_NO_REPLACE_OBJECTS=1` and a `GIT_GRAFT_FILE` that names no file, so a review reads, and Deploy merges, the history the commit ids name; a grafts file a run leaves is listed with the refs.
 Imprint's own git runs no hook or fsmonitor program the repository's settings name, and no merge driver, filter or diff program the repository's own settings define ([ADR 0387](../adr/0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md)), even one a setting conditional on a new worktree's branch adds: Imprint makes a worktree without its checkout, then checks it out itself inside it.
 It never works inside a submodule, whose settings are its own: its status checks judge a submodule by its commit.
-A push runs the hooks in the repository's git folder.
+Imprint's pushes run with hooks disabled.
+For a checkout configured for Git LFS, Imprint uploads LFS objects directly before publishing the ref ([ADR 0391](../adr/0391-imprint-pushes-with-hooks-off-and-uploads-lfs-itself.md)).
 In a linked worktree, Imprint binds `--git-dir` and `--work-tree` to that worktree's own git directory after checking the link names this folder, so merges and pushes stay in the project's repository.
 [ADR 0348](../adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md), [ADR 0349](../adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [ADR 0378](../adr/0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md), [ADR 0379](../adr/0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md), [ADR 0371](../adr/0371-imprints-git-in-a-linked-worktree-uses-that-worktrees-own-git-dir.md).
 

@@ -59,8 +59,8 @@ def local_reads(seconds: float):
 
 
 # Imprint's own git reads history as the remote has it and runs no hook or
-# fsmonitor program the repository's settings name (``git_isolation``); a push runs the
-# repository's own hooks (``result``). git inside a WSL distribution takes the
+# fsmonitor program the repository's settings name (``git_isolation``).
+# git inside a WSL distribution takes the
 # Linux settings, git on Windows its own.
 
 
@@ -149,13 +149,6 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
     return git_args, options
 
 
-def _own_hooks(path: str) -> str:
-    """The repository's own hooks folder, in its git folder: where ``git lfs
-    install`` puts its pre-push hook, rather than a hooks path the
-    repository's settings name, which may be inside the worktree being pushed."""
-    return run(path, 'rev-parse', '--path-format=absolute', '--git-common-dir') + '/hooks'
-
-
 def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
            stdin: str | None = None) -> tuple[int, str, str]:
     """git's exit code, standard output and standard error, both stripped,
@@ -170,8 +163,6 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             raise GitError('Local Git time budget expired')
         # A partial clone may otherwise fetch missing objects during a read.
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
-    if args and args[0] == 'push':
-        args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
     args = isolation.submodules_by_commit(args)
     if isolation.needs_drivers_off(args):
         env = {**(env or {}), **_drivers_off(path, args, timeout)}
@@ -265,10 +256,39 @@ def upstream_remote(path: str, branch: str | None) -> str | None:
     return remote if remote and remote != '.' else None
 
 
+def _lfs_upload(path: str, remote: str, commit: str) -> None:
+    """Upload LFS objects for a configured LFS checkout before publishing its ref."""
+    code, out, err = result(path, 'config', '--name-only', '--get-regexp', r'^(filter\.lfs\.|lfs\.)')
+    if code == 1:  # no matching configuration
+        return
+    if code:
+        raise GitError(diagnostic(out, err, f'git config exited with {code}'))
+    names = out.lower().splitlines()
+    if not any(name.startswith('filter.lfs.') for name in names):
+        return
+    if any(isolation.lfs_upload_runs_program(name) for name in names):
+        raise GitError('Imprint cannot upload Git LFS objects with custom transfers or extensions configured')
+    run(path, '-c', 'alias.lfs=', '-c', 'lfs.basictransfersonly=true',
+        '-c', 'lfs.allowincompletepush=false', 'lfs', 'push', '--', remote, commit,
+        timeout=NETWORK_TIMEOUT, network=True)
+
+
+def push_ref(path: str, remote: str, source: str, destination: str, *,
+             expected: str | None = None) -> tuple[int, str, str]:
+    """Publish one commit, optionally with a lease, after its LFS upload succeeds."""
+    commit = run(path, 'rev-parse', '--verify', f'{source}^{{commit}}')
+    _lfs_upload(path, remote, commit)
+    lease = (f'--force-with-lease={destination}:{expected}',) if expected is not None else ()
+    return result(path, 'push', '--quiet', *lease, '--', remote, f'{commit}:{destination}',
+                  timeout=NETWORK_TIMEOUT, network=True)
+
+
 def push_branch(path: str, remote: str, branch: str) -> None:
     """Push ``branch`` to the same name on ``remote``, never with force (ADR 0238)."""
-    run(path, 'push', '--quiet', remote, f'refs/heads/{branch}:refs/heads/{branch}', timeout=NETWORK_TIMEOUT,
-        network=True)
+    ref = f'refs/heads/{branch}'
+    code, out, err = push_ref(path, remote, ref, ref)
+    if code:
+        raise GitError(diagnostic(out, err, f'git push exited with {code}'))
 
 
 def remote_tip(path: str, remote: str, branch: str) -> str | None:

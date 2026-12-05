@@ -4,6 +4,7 @@ fsmonitor program a repository's settings name (ADR 0349 and the records that am
 import hashlib
 import json
 import os
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -160,16 +161,51 @@ class HistoryTests(unittest.TestCase):
 
         self.assertEqual(sorted(p.name for p in marks.iterdir()), [])
 
-    def test_a_push_runs_the_repositorys_own_hooks_not_the_ones_its_settings_name(self):
+    def test_imprint_push_uses_the_no_hooks_path(self):
         bare = self.root / 'remote.git'
         _git(self.root, 'init', '-q', '--bare', str(bare))
         _git(self.repo, 'remote', 'add', 'origin', str(bare))
-        marks = self.hooks('pre-push')
 
-        git.push_branch(str(self.repo), 'origin', 'task')
+        with patch.object(git, 'command', wraps=git.command) as command:
+            git.push_branch(str(self.repo), 'origin', 'task')
 
-        self.assertEqual(sorted(p.name for p in marks.iterdir()), ['own-pre-push'])
+        push_args, push_options = next((call.args, call.kwargs) for call in command.call_args_list
+                                       if call.args[1] == 'push')
+        argv, _ = git.command(*push_args, **push_options)
+        hooks_paths = [arg for arg in argv if arg.startswith('core.hooksPath=')]
+        expected = git_isolation.no_hooks_folder() if git_isolation.windows_host() else git_isolation.POSIX_NO_HOOKS
+        self.assertEqual(hooks_paths, [f'core.hooksPath={expected}'])
         self.assertEqual(_out('--git-dir', str(bare), 'rev-parse', 'task'), self.c)
+
+        marks = self.hooks('pre-push')
+        _git(self.repo, 'push', 'origin', 'task:person')
+        self.assertEqual(sorted(p.name for p in marks.iterdir()), ['settings-pre-push'])
+
+    @unittest.skipUnless(shutil.which('git-lfs'), 'Git LFS is required for a real upload')
+    def test_imprint_uploads_lfs_objects_before_publishing_the_ref(self):
+        bare = self.root / 'remote.git'
+        _git(self.root, 'init', '-q', '--bare', str(bare))
+        _git(self.repo, 'remote', 'add', 'origin', bare.as_uri())
+        _git(self.repo, 'lfs', 'install', '--local', '--skip-repo')
+        _git(self.repo, 'lfs', 'track', '*.bin')
+        payload = b'large-file contents'
+        (self.repo / 'asset.bin').write_bytes(payload)
+        _git(self.repo, 'add', '.gitattributes', 'asset.bin')
+        _git(self.repo, 'commit', '-qm', 'track an LFS object')
+        digest = hashlib.sha256(payload).hexdigest()
+        object_path = Path('lfs', 'objects', digest[:2], digest[2:4], digest)
+        local_object = self.repo / '.git' / object_path
+        local_object.unlink()
+
+        with self.assertRaises(git.GitError):
+            git.push_branch(str(self.repo), 'origin', 'task')
+        self.assertFalse((bare / 'refs' / 'heads' / 'task').exists())
+
+        local_object.write_bytes(payload)
+        git.push_branch(str(self.repo), 'origin', 'task')
+        self.assertEqual((bare / object_path).read_bytes(), payload)
+        self.assertEqual(_out('--git-dir', str(bare), 'rev-parse', 'task'),
+                         _out('-C', str(self.repo), 'rev-parse', 'task'))
 
     def test_refguard_names_a_grafts_file_a_run_wrote_and_its_removal(self):
         before = json.dumps(refguard.snapshot(str(self.repo)))
