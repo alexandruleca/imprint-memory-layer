@@ -248,8 +248,10 @@ class DriverTests(unittest.TestCase):
             with self.assertRaises(git_isolation.UnpassableSetting):
                 git_isolation.drivers_env(listing, ('merge', 'dev'))
             self.assertEqual(git_isolation.drivers_env(b'local\0merge.\xc3\xa9.driver\n./d\0', ('merge',)),
-                             {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'merge.\xe9.driver',
-                              'GIT_CONFIG_VALUE_0': git_isolation.GITS_OWN_MERGE})
+                             {'GIT_CONFIG_COUNT': '2', 'GIT_CONFIG_KEY_0': 'merge.\xe9.driver',
+                              'GIT_CONFIG_VALUE_0': git_isolation.GITS_OWN_MERGE,
+                              'GIT_CONFIG_KEY_1': 'credential.helper', 'GIT_CONFIG_VALUE_1': '',
+                              'GIT_SSH_COMMAND': 'ssh', 'GIT_ASKPASS': ''})
         with patch.object(git_isolation, 'windows_host', return_value=True), \
                 patch.object(git, 'command', return_value=(['true'], {})), \
                 patch.object(git.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, listing, b'')):
@@ -387,7 +389,13 @@ class DriverTests(unittest.TestCase):
     def test_git_lfs_runs_only_while_the_repository_names_no_program_for_it(self):
         bin_folder = self.root / 'bin'
         bin_folder.mkdir()
-        (bin_folder / 'git-lfs').write_text(f'#!/bin/sh\necho git-lfs >> "{self.ran}"\ncat\n')
+        settings = self.root / 'lfs-settings'
+        (bin_folder / 'git-lfs').write_text(
+            f'#!/bin/sh\necho git-lfs >> "{self.ran}"\n'
+            f'printf "%s\\n" "$GIT_SSH_COMMAND" "$GIT_ASKPASS" > "{settings}"\n'
+            f'git config --get-all credential.helper >> "{settings}"\n'
+            'cat\n'
+        )
         (bin_folder / 'git-lfs').chmod(0o755)
         # The person's git-lfs, by its path: Git for Windows puts its own
         # git-lfs ahead of PATH. The person's global settings stay whatever
@@ -401,9 +409,18 @@ class DriverTests(unittest.TestCase):
         sh(self.repo, 'add', '-A')
         sh(self.repo, 'commit', '-qm', 'assets')
         sh(self.repo, 'checkout', '-q', 'dev')
+        sh(self.repo, 'config', 'core.sshCommand', 'repository-ssh')
+        sh(self.repo, 'config', 'core.askPass', 'repository-prompt')
+        sh(self.repo, 'config', 'credential.helper', 'repository-helper')
+        sh(self.repo, 'config', '--global', 'core.sshCommand', 'person-ssh')
+        sh(self.repo, 'config', '--global', 'core.askPass', 'person-prompt')
+        sh(self.repo, 'config', '--global', 'credential.helper', 'person-helper')
         self.ran.unlink(missing_ok=True)
         git.run(str(self.repo), 'checkout', '-q', 'assets')
         self.assertEqual(self.programs_run(), ['git-lfs'])  # the person's git-lfs, as installed
+        # The filter sees the command configuration after the repository's entries.
+        self.assertEqual(settings.read_text().splitlines()[:2], ['person-ssh', 'person-prompt'])
+        self.assertEqual(settings.read_text().splitlines()[-2:], ['', 'person-helper'])
         for key in ('lfs.extension.own.clean', 'lfs.customtransfer.own.path'):
             sh(self.repo, 'checkout', '-q', 'dev')
             sh(self.repo, 'config', key, (self.root / 'flt.sh').as_posix())

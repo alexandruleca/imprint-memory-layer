@@ -193,6 +193,26 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             proc.stderr.decode('utf-8', 'replace').strip())
 
 
+def _wsl_network_programs(distro: str, timeout: float) -> dict[str, str]:
+    """Read only the program variables inherited inside the distribution."""
+    from . import wsl
+    if timeout <= 0:
+        raise GitError(f'git did not answer in time in {distro}')
+    script = '\n'.join(
+        f'if [ "${{{name}+x}}" ]; then printf "{name}=%s\\000" "${name}"; fi'
+        for name in isolation.NETWORK_PROGRAM_VARS
+    )
+    try:
+        code, out, _ = wsl.call(distro, ['sh', '-c', script], timeout=timeout)
+    except RuntimeError as error:
+        raise GitError(str(error)) from None
+    if code:
+        raise GitError(f'Could not read the Git program environment in {distro}')
+    names = set(isolation.NETWORK_PROGRAM_VARS)
+    return {key: value for item in out.split('\0')
+            for key, _, value in [item.partition('=')] if key in names}
+
+
 def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str], bytes]:
     """git's environment settings that keep the merge drivers, filters and
     diff programs the repository's own settings define from running when git
@@ -228,7 +248,10 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str]
     try:
         submodules = isolation.submodules_by_commit_settings(args, listing, read)
         # Inside a WSL distribution command() numbers them from 0 again.
-        return isolation.drivers_env(listing, args, os.environ, submodules), listing
+        distro, _ = location(path)
+        inherited = _wsl_network_programs(distro, end - time.monotonic()) if distro else None
+        return isolation.drivers_env(listing, args, os.environ, submodules,
+                                     inherited_network=inherited), listing
     except isolation.UnpassableSetting as error:
         raise GitError(f'{path}: {error}') from None
 
