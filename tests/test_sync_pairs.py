@@ -45,7 +45,7 @@ class PairedSyncTests(unittest.TestCase):
         self.sent = []  # (device, keys it was asked to send)
         self.manifests = {side: {'memories': {side * 16: 0.0}, 'facts': {}, 'sources': {}} for side in ('a', 'b')}
 
-        def importer(path, workspace, on_progress=None):
+        def importer(path, workspace, on_progress=None, datasets=None):
             self.imports.append((self.side.get(), workspace, Path(path).read_text()))
             return STATS
 
@@ -697,7 +697,7 @@ class PairedSyncTests(unittest.TestCase):
             await self.initial(endpoint)
             stored = []
 
-            def importer(path, workspace, on_progress=None):
+            def importer(path, workspace, on_progress=None, datasets=None):
                 if self.side.get() == 'b' and stored:
                     raise RuntimeError('disk full')
                 stored.append(self.side.get())
@@ -722,7 +722,7 @@ class PairedSyncTests(unittest.TestCase):
             loop = asyncio.get_running_loop()
             consumer = []
 
-            def importer(path, workspace, on_progress=None):
+            def importer(path, workspace, on_progress=None, datasets=None):
                 loop.call_soon_threadsafe(consumer[0].cancel)  # b goes away while storing
                 time.sleep(slack(.1))
                 return STATS

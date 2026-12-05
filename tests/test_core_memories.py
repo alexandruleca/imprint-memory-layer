@@ -206,12 +206,12 @@ class CoreMemoryTests(unittest.TestCase):
         self.assertEqual(len(chunks), 1)
         frames = [json.loads(line) for line in chunks[0]]
         self.assertEqual(frames[0]['datasets'], {'memories': 0, 'facts': 0, 'core': 1})
-        self.assertTrue(all(sync_ws._stream_line_ok(frame, index > 0) for index, frame in enumerate(frames)))
+        self.assertTrue(all(sync_ws._stream_line_ok(frame, index > 0, sync_ws.ALL_DATASETS) for index, frame in enumerate(frames)))
         # Received on another device, it is stored with the paired import.
         core_memories.update(record['id'], state='retired')
         buffer = self.data / 'stream.jsonl'
         buffer.write_text('\n'.join(chunks[0]))
-        stats = sync_ws.process_import_buffer(str(buffer), 'ws')
+        stats = sync_ws.process_import_buffer(str(buffer), 'ws', datasets=sync_ws.ALL_DATASETS)
         self.assertEqual(stats['core'], {'inserted': 0, 'updated': 0, 'skipped': 1})  # Retiring here is newer.
         self.assertEqual(core_memories.get(record['id'])['state'], 'retired')
 

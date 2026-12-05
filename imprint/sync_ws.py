@@ -657,9 +657,16 @@ def process_import_buffer(
     path: str,
     workspace: str,
     on_progress: Callable[[str, int, int], None] | None = None,
+    datasets: frozenset = None,
 ) -> dict:
     """Process a JSONL buffer file, importing memories and facts into
     ``workspace``.
+
+    ``datasets``: the record datasets this session agreed to take, by
+    default those of a one-shot session (``ONE_SHOT_DATASETS``). Batches of
+    any other are not stored and are counted under ``refused``: the
+    device-wide datasets (guidelines, skills, the Board, ...) travel only
+    between paired devices that offered them in their handshake.
 
     Returns stats dict: {memories: {inserted, updated, skipped}, facts: {inserted, skipped}}.
     ``updated`` counts memories this workspace had whose newer classification
@@ -675,6 +682,7 @@ def process_import_buffer(
     except Exception:
         kg = None
 
+    datasets = ONE_SHOT_DATASETS if datasets is None else datasets
     stats = {
         "memories": {"inserted": 0, "updated": 0, "skipped": 0},
         "facts": {"inserted": 0, "skipped": 0},
@@ -772,6 +780,10 @@ def process_import_buffer(
                 continue
             dataset = msg.get("dataset", "memories")
             records = msg.get("records") or []
+            if dataset not in datasets:
+                refused = stats.setdefault("refused", {})
+                refused[dataset] = refused.get(dataset, 0) + len(records)
+                continue
             if dataset == "memories":
                 import_memories(records)
             elif dataset == "facts":
@@ -804,7 +816,8 @@ class _StopImport(Exception):
     """Raised from the progress callback to stop an import thread."""
 
 
-async def _store(path: str, workspace: str, phase: str, cancel: asyncio.Event, result: dict):
+async def _store(path: str, workspace: str, phase: str, cancel: asyncio.Event, result: dict,
+                 datasets: frozenset = None):
     """Import ``path`` into ``workspace`` on a worker thread, yielding
     ``progress`` events, and a ``storing`` status every ``STORE_HEARTBEAT``
     seconds without one. Sets ``result["stats"]`` when done. Cancellation
@@ -818,7 +831,7 @@ async def _store(path: str, workspace: str, phase: str, cancel: asyncio.Event, r
             raise _StopImport()
         loop.call_soon_threadsafe(updates.put_nowait, (dataset, done, total))
 
-    worker = asyncio.ensure_future(asyncio.to_thread(process_import_buffer, path, workspace, report))
+    worker = asyncio.ensure_future(asyncio.to_thread(process_import_buffer, path, workspace, report, datasets))
     # A worker stopped by a task cancellation finishes unobserved.
     worker.add_done_callback(lambda f: f.cancelled() or f.exception())
     beat = loop.time()
@@ -963,12 +976,15 @@ async def _send_export(channel: _Channel, workspace: str, phase: str, cancel: as
             yield {"type": "progress", "phase": phase, "dataset": ds, "done": sent[ds], "total": totals.get(ds, 0)}
 
 
-async def _receive_stream(channel: _Channel, out, phase: str, cancel: asyncio.Event, first: dict | None = None):
+async def _receive_stream(channel: _Channel, out, phase: str, cancel: asyncio.Event, first: dict | None = None,
+                          datasets: frozenset = None):
     """Write the peer's stream to ``out`` until ``done``, yielding
     ``progress`` events. Raises ``RuntimeError`` when the peer sends an
     error line or anything other than stream lines (e.g. a refusal).
     ``first``: the stream's opening frame, when the caller read it. A peer
-    that stops sending mid-stream fails it after ``STREAM_WAIT`` seconds."""
+    that stops sending mid-stream fails it after ``STREAM_WAIT`` seconds.
+    ``datasets``: the record datasets the session takes (``_stream_line_ok``)."""
+    datasets = ONE_SHOT_DATASETS if datasets is None else datasets
     totals: dict[str, int] = {}
     received: dict[str, int] = {}
     while True:
@@ -980,7 +996,7 @@ async def _receive_stream(channel: _Channel, out, phase: str, cancel: asyncio.Ev
         kind = msg.get("kind")
         if kind == "error":
             raise RuntimeError(_printable(msg.get("message", "peer export error")))
-        if not _stream_line_ok(msg, bool(totals)):
+        if not _stream_line_ok(msg, bool(totals), datasets):
             raise RuntimeError(_printable(msg.get("body") or "unexpected frame in data stream"))
         # Re-serialised, so the buffer holds exactly one JSON value per line.
         out.write(json.dumps(msg, separators=(",", ":")) + "\n")
@@ -996,22 +1012,30 @@ async def _receive_stream(channel: _Channel, out, phase: str, cancel: asyncio.Ev
 
 # The record datasets a stream may carry; source snapshots travel as parts.
 _STREAM_DATASETS = ("memories", "facts", "core", "placements", "organize", "backlog", "registry", "recordings", "tasks")
+# Those a one-shot session (a share code, no pairing) takes. The others are
+# the person's device-wide data and their Board: they travel only between
+# paired devices whose handshake offered them (sync_delta.extras_offered).
+ONE_SHOT_DATASETS = frozenset(("memories", "facts"))
+# Every dataset: what a paired device takes when it offered them all.
+ALL_DATASETS = frozenset(_STREAM_DATASETS)
 
 
-def _stream_line_ok(msg: dict, after_meta: bool) -> bool:
+def _stream_line_ok(msg: dict, after_meta: bool, datasets: frozenset = ONE_SHOT_DATASETS) -> bool:
     """A data stream is one meta line (with vectors), batches of records,
     source snapshot parts, then done. The importer checks the parts' order,
-    size and checksum."""
+    size and checksum. A dataset outside ``datasets``, the ones the session
+    takes, fails the stream."""
     kind = msg.get("kind")
     if kind == "meta":
-        datasets = msg.get("datasets")
-        return (not after_meta and msg.get("vectors") is True and isinstance(datasets, dict)
-                and all(k in _STREAM_DATASETS and type(v) is int and v >= 0 for k, v in datasets.items()))
+        counts = msg.get("datasets")
+        return (not after_meta and msg.get("vectors") is True and isinstance(counts, dict)
+                and all(k in _STREAM_DATASETS and (k in datasets or v == 0) and type(v) is int and v >= 0
+                        for k, v in counts.items()))
     if not after_meta:
         return False
     if kind == "batch":
         records = msg.get("records")
-        if msg.get("dataset") not in _STREAM_DATASETS or not isinstance(records, list):
+        if msg.get("dataset") not in datasets or not isinstance(records, list):
             return False
         if not all(isinstance(r, dict) for r in records):
             return False

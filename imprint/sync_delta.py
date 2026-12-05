@@ -63,6 +63,14 @@ def extras_offered() -> dict[str, bool]:
             'core_tiers': True, 'deletions': True}
 
 
+def paired_datasets() -> frozenset:
+    """The record datasets this device takes from a paired device: memories,
+    facts and the extras its own handshake offers (``extras_offered``), and
+    no others, whatever the other device sends."""
+    offered = extras_offered()
+    return frozenset(('memories', 'facts')) | {dataset for dataset in EXTRAS if offered.get(dataset)}
+
+
 def extras_of(snapshot: dict) -> frozenset:
     """The extra datasets a peer's handshake offers, and ``deletions`` when
     it swaps deletions. Core memories go only to a peer that tells
@@ -338,7 +346,8 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
             async for event in _send(channel, workspace, keys, cancel):
                 yield event
         else:
-            async for event in _receive(channel, workspace, wanted(remote, local), cancel, result, storing):
+            async for event in _receive(channel, workspace, wanted(remote, local), cancel, result, storing,
+                                        paired_datasets()):
                 yield event
 
 
@@ -403,7 +412,8 @@ async def _send(channel, workspace: str, keys: dict, cancel: asyncio.Event):
             close()
 
 
-async def _receive(channel, workspace: str, keys: dict, cancel: asyncio.Event, result: dict, storing: bool = False):
+async def _receive(channel, workspace: str, keys: dict, cancel: asyncio.Event, result: dict, storing: bool = False,
+                   takes: frozenset = frozenset(('memories', 'facts'))):
     from .sync_ws import _check_cancel, _printable, _receive_stream, _store, _temp_buffer
     totals = {dataset: len(keys[dataset]) for dataset in ('memories', 'facts')}
     stats = {'memories': {'inserted': 0, 'updated': 0, 'skipped': 0}, 'facts': {'inserted': 0, 'skipped': 0}}
@@ -422,12 +432,12 @@ async def _receive(channel, workspace: str, keys: dict, cancel: asyncio.Event, r
         fd, path = _temp_buffer()
         try:
             with os.fdopen(fd, 'w') as out:
-                async for _ in _receive_stream(channel, out, 'receive', cancel, first=first):
+                async for _ in _receive_stream(channel, out, 'receive', cancel, first=first, datasets=takes):
                     pass
             stored: dict = {}
             yield {'type': 'status', 'status': 'storing'}
             try:
-                async for event in _store(path, workspace, 'store', cancel, stored):
+                async for event in _store(path, workspace, 'store', cancel, stored, takes):
                     if event['type'] == 'status':
                         if storing:
                             await channel.send({'kind': 'storing', 'seq': seq})

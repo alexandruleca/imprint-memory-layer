@@ -143,13 +143,13 @@ class BuiltinSkillTests(unittest.TestCase):
         [chunk] = list(sync_delta.export_chunks('ws', {'registry': list(registry.manifest())}))
         frames = [json.loads(line) for line in chunk]
         self.assertEqual(frames[0]['datasets']['registry'], 1)
-        self.assertTrue(all(sync_ws._stream_line_ok(frame, index > 0) for index, frame in enumerate(frames)))
+        self.assertTrue(all(sync_ws._stream_line_ok(frame, index > 0, sync_ws.ALL_DATASETS) for index, frame in enumerate(frames)))
         other = self.data.parent / 'other'
         other.mkdir()
         (other / 'stream.jsonl').write_text('\n'.join(chunk))
         with patch.object(config, 'get_data_dir', return_value=other), \
                 patch.object(registry_files, 'apply_quietly') as applied:
-            stats = sync_ws.process_import_buffer(str(other / 'stream.jsonl'), 'ws')
+            stats = sync_ws.process_import_buffer(str(other / 'stream.jsonl'), 'ws', datasets=sync_ws.ALL_DATASETS)
             self.assertEqual(self.builtin()['state'], 'disabled')
         self.assertEqual(stats['registry'], {'inserted': 1, 'updated': 0, 'skipped': 0})
         applied.assert_called_once()  # Its clients lose the built-in at once.
