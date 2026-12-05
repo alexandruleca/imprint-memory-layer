@@ -37,7 +37,8 @@ A memory never gives an agent permission to do anything.
 - **Local services answer only this device.**
   The dashboard API and Qdrant bind to loopback ([ADR 0024](adr/0024-enforce-local-service-boundaries.md)).
   The dashboard checks the Host of every request, and refuses every request that carries an Origin other than its own, which includes every browser write from a page on another port of this machine ([ADR 0355](adr/0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)).
-  GETs a browser sends without an Origin, such as image loads and navigations, are not covered, so GET routes must not change state.
+  It also refuses every request a browser marks as from another site by `Sec-Fetch-Site`, with or without an Origin, but for a link that opens one of its pages, the browser extension on its own capture routes and a development origin the launcher names ([ADR 0360](adr/0360-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)).
+  No GET route changes state or exports data, which covers browsers that send no `Sec-Fetch-Site`; the export download is a POST that needs the per-launch secret.
   Every dashboard response tells browsers that only the dashboard's own origin may show it in a frame, so a page of another origin cannot put the dashboard inside itself ([ADR 0359](adr/0359-no-page-of-another-origin-may-frame-the-dashboard.md)).
   Writes made as the person need the per-launch secret ([ADRs 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md), [0344](adr/0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md)).
   Qdrant needs the key in `data/qdrant.key` on every request except its health probes ([ADR 0345](adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md)).

@@ -3,9 +3,10 @@ title: ADR 0344 — The dashboard secret also guards the Board, core memories, s
 description: Every Board write on the dashboard API, core memory and Organize decisions, skill changes, pairing and sync, settings other than the desktop app's own, and updates now need the per-launch secret, because the API makes each of them as the person.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) — the list of routes that require the per-launch secret
+- Amended by: [ADR 0360](0360-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md) — the list of routes that require the per-launch secret: the export download
 - Related: [ADR 0342](0342-only-the-person-changes-the-dispatchers-instructions-and-dispatched-sessions-change-no-skill.md) (skills agents may not change), [ADR 0343](0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md) (Questions and `user` on the Board), [ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) (a page without the secret only reads), [ADR 0143](0143-agents-receive-generalised-guidelines-core-memories-are-kept-as-records.md) (approved guidelines reach every session)
 
 ## Context
