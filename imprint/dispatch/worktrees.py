@@ -17,6 +17,7 @@ import posixpath
 import re
 from pathlib import Path
 
+from ..projects import worktree_folder_name as _folder_name
 from . import git
 
 SLUG_WORDS = 6
@@ -36,10 +37,6 @@ def branch_prefix(task_id: str) -> str:
 
 def branch_name(task_id: str, title: str) -> str:
     return branch_prefix(task_id) + slug(title)
-
-
-def _folder_name(name: str) -> str:
-    return re.sub(r'[^A-Za-z0-9._-]+', '-', name).strip('-.') or 'project'
 
 
 def location(folder: dict, task_id: str) -> str:
