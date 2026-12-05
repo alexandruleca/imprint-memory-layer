@@ -318,7 +318,7 @@ def installed_tip(*, version: str | None = None, repo: str | None = None) -> str
     for name in (tag,) if tag.startswith('v') else (tag, f'v{tag}'):
         try:
             done = subprocess.run(
-                ['git', '-C', repo, 'rev-parse', '--verify', '--quiet', f'refs/tags/{name}^{{commit}}'],
+                ['git', '--no-replace-objects', '-C', repo, 'rev-parse', '--verify', '--quiet', f'refs/tags/{name}^{{commit}}'],
                 capture_output=True, text=True, timeout=10, check=False)
         except (OSError, subprocess.TimeoutExpired):
             return None
@@ -352,7 +352,7 @@ def _repo_for_ancestry() -> str | None:
 def _is_ancestor(commit: str, tip: str, repo: str) -> bool:
     try:
         done = subprocess.run(
-            ['git', '-C', repo, 'merge-base', '--is-ancestor', commit, tip],
+            ['git', '--no-replace-objects', '-C', repo, 'merge-base', '--is-ancestor', commit, tip],
             capture_output=True, timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return False
