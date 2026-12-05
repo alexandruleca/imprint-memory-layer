@@ -52,6 +52,7 @@ Each memory's `origin` names the Imprint write path that stored it; callers cann
   Imprint's git runs no hook or fsmonitor program a repository's settings name, nor a merge driver, filter or diff program the repository's own settings define ([ADR 0387](adr/0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md)), nor a transport, signing program or pack program they name ([ADR 0394](adr/0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md)).
   Imprint's pushes disable hooks and upload LFS objects directly using built-in transfers ([ADR 0391](adr/0391-imprint-pushes-with-hooks-off-and-uploads-lfs-itself.md)).
   Deploy merges onto the base it has just fetched and pushes with a lease on it ([ADR 0239](adr/0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)); a failed fetch starts work only from the tip Imprint itself last fetched ([ADR 0380](adr/0380-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md)).
+  Deploy and Land make that merge in a repository of Imprint's own, which takes every object through `index-pack`, so what they push holds only content the reviewed ids name, whatever the project's shared object store holds ([ADR 0395](adr/0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md)).
 - **Sync uses established cryptography only.**
   SPAKE2 turns the share code's PIN into a key, HKDF-SHA256 derives a key per direction, and AES-256-GCM seals every frame ([sync](sync.md#end-to-end-encryption)).
   The relay sees sizes and timing, never content.
@@ -94,6 +95,7 @@ Each memory's `origin` names the Imprint write path that stored it; callers cann
 ## What Imprint does not protect against
 
 - **Programs running as the same user.** They can read the data folder, including `data/qdrant.key`, the Board's database and the snapshots, and can act as the person.
+  A Dispatched session whose client has no OS sandbox, only a per-action check, is such a program for whatever that check allows, Imprint's merge repository included.
   Imprint's secrets keep out other users' programs and web pages, not malware in the person's own account.
 - **A compromised paired device.** It is trusted as the person's own device for the datasets the pairing offers. Remove its pairing ([ADR 0073](adr/0073-remove-a-pairing-from-one-device.md)).
 - **Prompt injection.** Stored text can try to steer an agent that reads it.
