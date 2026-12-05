@@ -10,6 +10,9 @@ import json
 import os
 import posixpath
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import cache
 from pathlib import Path
 
 # Manifest files that indicate a project root, in priority order
@@ -49,6 +52,39 @@ def worktree_folder_name(project: str) -> str:
     return re.sub(r'[^A-Za-z0-9._-]+', '-', project).strip('-.') or 'project'
 
 
+def _task_project(task_id: str, workspace: str | None) -> str | None:
+    from .tasks.view import project_of
+
+    try:
+        return project_of(task_id, workspace)
+    except LookupError:
+        return None
+
+
+def _known_projects(workspace: str | None) -> set[str]:
+    from . import workspace_policy as policy
+    from .tasks.view import project_names
+
+    known = project_names(workspace)
+    with policy._db() as conn:
+        known.update(name for name, in conn.execute('SELECT project FROM project_roots WHERE workspace=?',
+                                                   (policy.workspace_name(workspace),)))
+    return known
+
+
+_worktree_reads = ContextVar('worktree_project_reads', default=(_task_project, _known_projects))
+
+
+@contextmanager
+def reuse_worktree_projects():
+    """Share Board lookups within one transcript batch."""
+    token = _worktree_reads.set((cache(_task_project), cache(_known_projects)))
+    try:
+        yield
+    finally:
+        _worktree_reads.reset(token)
+
+
 def worktree_project(cwd: str, workspace: str | None = None) -> str | None:
     """Project of a recorded Dispatcher worktree, including removed worktrees.
 
@@ -58,23 +94,14 @@ def worktree_project(cwd: str, workspace: str | None = None) -> str | None:
     worktree = _DISPATCH_WORKTREE.match(posixpath.normpath(cwd.replace('\\', '/')))
     if not worktree:
         return None
-    from . import workspace_policy as policy
-    from .tasks.view import project_of, project_names
+    task_project, known_projects = _worktree_reads.get()
     slug = worktree['project']
     task_id = worktree['task'].partition('.')[0]
     if re.fullmatch(r'T-[A-Za-z0-9]+', task_id):
-        try:
-            project = project_of(task_id, workspace)
-        except LookupError:
-            pass
-        else:
-            if worktree_folder_name(project) == slug:
-                return project
-    known = project_names(workspace)
-    with policy._db() as conn:
-        known.update(name for name, in conn.execute('SELECT project FROM project_roots WHERE workspace=?',
-                                                   (policy.workspace_name(workspace),)))
-    candidates = {name for name in known if worktree_folder_name(name) == slug}
+        project = task_project(task_id, workspace)
+        if project is not None and worktree_folder_name(project) == slug:
+            return project
+    candidates = {name for name in known_projects(workspace) if worktree_folder_name(name) == slug}
     if len(candidates) > 1:
         return ''
     return next(iter(candidates), slug)

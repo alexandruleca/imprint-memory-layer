@@ -79,6 +79,35 @@ class ConversationIngestionTests(unittest.TestCase):
                     patch('imprint.tasks.view._view', side_effect=AssertionError('built Board view')):
                 self.assertEqual(learner.learn([('cursor', data)]), 0)
 
+    def test_new_worktree_transcripts_reuse_the_task_projection(self):
+        import json
+        from pathlib import Path
+        from imprint import tasks
+        from imprint.tasks import view
+
+        with tempfile.TemporaryDirectory() as data, patch.dict('os.environ', {'IMPRINT_DATA_DIR': data}):
+            root = Path(data)
+            task = tasks.create('Document the project', project='My Notes')['id']
+            cwd = root / '.imprint' / 'worktrees' / 'My-Notes' / task
+            paths = [root / f'{i:08}.jsonl' for i in range(3)]
+            for path in paths:
+                path.write_text(json.dumps({'type': 'user', 'cwd': str(cwd)}))
+            found = []
+
+            def index(path, **kwargs):
+                found.append(learner.identify(path)[1])
+                return 0, 0
+
+            with patch.object(learner, 'store_transcripts', return_value=paths), \
+                    patch.object(learner, 'owned', return_value=True), \
+                    patch.object(learner, 'index_transcript', side_effect=index), \
+                    patch.object(vs, 'get_source_mtimes', return_value={}), \
+                    patch('imprint.tag_backlog.report'), \
+                    patch.object(view, 'project_of', wraps=view.project_of) as read:
+                self.assertEqual(learner.learn([('cursor', data)]), 0)
+            self.assertEqual(found, ['My Notes'] * len(paths))
+            read.assert_called_once_with(task, None)
+
     def test_partial_source_watermarks_force_retry_regardless_of_scroll_order(self):
         for times in ([123, 0], [0, 123]):
             with patch.object(vs, '_scroll_all', return_value=[{'source': 'conversation/test', 'source_mtime': t} for t in times]):
