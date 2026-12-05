@@ -66,10 +66,15 @@ var (
 	relayTrustedProxies []netip.Prefix
 
 	// A peer that stops reading or writing must not hold a transfer forever.
-	// Progress re-arms the deadline every relayThroughputChunk bytes. A
-	// variable so tests can cross it.
-	relayFrameTimeout = 2 * time.Minute
+	// Progress re-arms the deadline every relayThroughputChunk bytes. Held
+	// in a variable tests can shorten while rooms run (relayFrameTimeout).
+	relayFrameNanos atomic.Int64
 )
+
+func init() { relayFrameNanos.Store(int64(2 * time.Minute)) }
+
+// relayFrameTimeout is how long a transfer may make no progress at either end.
+func relayFrameTimeout() time.Duration { return time.Duration(relayFrameNanos.Load()) }
 
 // What a browser gets from the relay: what this server is, with no scripts
 // or third-party requests unless the operator adds analytics (relayPageFor).
@@ -274,7 +279,8 @@ func relayAddress(remote string) netip.Addr {
 }
 
 // parseTrustedProxies reads --trusted-proxy: addresses or CIDR ranges,
-// comma-separated.
+// comma-separated. An IPv4-mapped IPv6 range names the IPv4 range, as
+// connections are counted under unmapped addresses.
 func parseTrustedProxies(value string) ([]netip.Prefix, error) {
 	var prefixes []netip.Prefix
 	for _, item := range strings.Split(value, ",") {
@@ -283,6 +289,9 @@ func parseTrustedProxies(value string) ([]netip.Prefix, error) {
 			continue
 		}
 		if prefix, err := netip.ParsePrefix(item); err == nil {
+			if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+				prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+			}
 			prefixes = append(prefixes, prefix.Masked())
 			continue
 		}
@@ -305,30 +314,44 @@ func relayTrusted(ip netip.Addr) bool {
 	return false
 }
 
+// relayForwardedHops is how many X-Forwarded-For entries, from the right,
+// the relay reads before it stops: more proxies than any deployment chains.
+const relayForwardedHops = 16
+
 // relayClientAddress is the address a connection is counted under. A socket
 // from a trusted proxy is counted under the client its X-Forwarded-For names:
 // the right-most entry that is not itself a trusted proxy, as each proxy
 // appends the address it received from. Without one, or from any other
-// socket, the socket address counts, whatever the header says.
+// socket, the socket address counts, whatever the header says. The header is
+// read from the right one entry at a time, never split whole.
 func relayClientAddress(r *http.Request) netip.Addr {
 	peer := relayAddress(r.RemoteAddr)
 	if !relayTrusted(peer) {
 		return peer
 	}
-	var hops []string
-	for _, value := range r.Header.Values("X-Forwarded-For") {
-		hops = append(hops, strings.Split(value, ",")...)
-	}
-	client := peer
-	for i := len(hops) - 1; i >= 0; i-- {
-		hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
-		if err != nil {
-			// A hop nobody can parse: count the last proxy that vouched for it.
-			return client
-		}
-		client = hop.Unmap().WithZone("")
-		if !relayTrusted(client) {
-			return client
+	values := r.Header.Values("X-Forwarded-For")
+	client, read := peer, 0
+	for v := len(values) - 1; v >= 0; v-- {
+		rest := values[v]
+		for {
+			if read == relayForwardedHops {
+				return client
+			}
+			read++
+			comma := strings.LastIndexByte(rest, ',')
+			hop, err := netip.ParseAddr(strings.TrimSpace(rest[comma+1:]))
+			if err != nil {
+				// A hop nobody can parse: count the last proxy that vouched for it.
+				return client
+			}
+			client = hop.Unmap().WithZone("")
+			if !relayTrusted(client) {
+				return client
+			}
+			if comma < 0 {
+				break
+			}
+			rest = rest[:comma]
 		}
 	}
 	return client
@@ -576,11 +599,11 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 		return false
 	}
 
-	timer := time.AfterFunc(relayFrameTimeout, func() {
+	timer := time.AfterFunc(relayFrameTimeout(), func() {
 		_ = conn.Close(websocket.StatusPolicyViolation, "message transfer timed out")
 	})
 	defer timer.Stop()
-	progress := func() { timer.Reset(relayFrameTimeout) }
+	progress := func() { timer.Reset(relayFrameTimeout()) }
 
 	room.mu.Lock()
 	peer := room.readyPeer(role)
@@ -621,18 +644,20 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 // forwardRelayMessage streams one message from reader to peer in
 // relayThroughputChunk pieces. Every piece read or written re-arms both the
 // sender's deadline (progress) and the peer's, so a transfer that moves at
-// either end goes on, and one that moves at neither is cut. A message that
-// fails partway, being too large, cut off or stalled, is never finished: the
-// room's end then sends the peer a close frame inside the message, which every
-// client reads as an error, never as a whole message.
+// either end goes on, and one that moves at neither is cut. A message the
+// relay stops partway, too large or stalled, is never finished: the room's end
+// then sends the peer a close frame inside the message, which every client
+// reads as an error. A sender whose connection ends cleanly between frames
+// reads to the websocket library as the end of its message, so that message
+// is finished as sent; sync's end-to-end seal rejects it.
 func forwardRelayMessage(peer *websocket.Conn, kind websocket.MessageType, reader io.Reader, progress func()) bool {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	timer := time.AfterFunc(relayFrameTimeout, cancel)
+	timer := time.AfterFunc(relayFrameTimeout(), cancel)
 	defer timer.Stop()
 	moved := func() {
 		progress()
-		timer.Reset(relayFrameTimeout)
+		timer.Reset(relayFrameTimeout())
 	}
 	w, err := peer.Writer(ctx, kind)
 	if err != nil {
@@ -758,7 +783,7 @@ func (room *relayRoom) hold(frame relayFrame) bool {
 func writeRelayFrame(conn *websocket.Conn, frame relayFrame) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	timer := time.AfterFunc(relayFrameTimeout, cancel)
+	timer := time.AfterFunc(relayFrameTimeout(), cancel)
 	defer timer.Stop()
 	w, err := conn.Writer(ctx, frame.kind)
 	if err != nil {
@@ -771,7 +796,7 @@ func writeRelayFrame(conn *websocket.Conn, frame relayFrame) error {
 			_ = w.Close()
 			return err
 		}
-		timer.Reset(relayFrameTimeout)
+		timer.Reset(relayFrameTimeout())
 		buf = buf[chunk:]
 	}
 	return w.Close()

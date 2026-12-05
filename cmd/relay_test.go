@@ -737,23 +737,29 @@ func TestRelayRefusesHeldDataBeyondRoomCapacityBeforeBuffering(t *testing.T) {
 // shortTransferDeadline lets a test cross the per-transfer deadline.
 func shortTransferDeadline(t *testing.T, d time.Duration) {
 	t.Helper()
-	saved := relayFrameTimeout
-	relayFrameTimeout = d
-	t.Cleanup(func() { relayFrameTimeout = saved })
+	saved := relayFrameNanos.Load()
+	relayFrameNanos.Store(int64(d))
+	t.Cleanup(func() { relayFrameNanos.Store(saved) })
 }
 
 // pairedRoom joins a consumer, then a provider, both ready to forward.
 func pairedRoom(t *testing.T) (provider, consumer *websocket.Conn) {
 	t.Helper()
+	provider, consumer, _ = pairedRoomID(t)
+	return provider, consumer
+}
+
+func pairedRoomID(t *testing.T) (provider, consumer *websocket.Conn, room string) {
+	t.Helper()
 	base := newTestRelay(t)
-	room := nextRoom(t)
+	room = nextRoom(t)
 	consumer = dialRole(t, base, room, "consumer")
 	consumer.SetReadLimit(-1)
 	waitJoined(t, room, "consumer")
 	provider = dialRole(t, base, room, "provider")
 	provider.SetReadLimit(-1)
 	waitJoined(t, room, "provider")
-	return provider, consumer
+	return provider, consumer, room
 }
 
 // TestRelayStreamsAPairedMessageAsItArrives: a paired room passes each piece
@@ -875,6 +881,35 @@ func TestRelayCutsAStalledTransferButNotASlowOne(t *testing.T) {
 	}
 }
 
+// TestRelayCutsATransferWhoseReceiverStopsReading: a consumer that never
+// reads cannot hold a paired room past the deadline once the relay's writes
+// to it stop moving.
+func TestRelayCutsATransferWhoseReceiverStopsReading(t *testing.T) {
+	shortTransferDeadline(t, 300*time.Millisecond)
+	provider, _, room := pairedRoomID(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(15*time.Second))
+	defer cancel()
+	// The relay cuts the consumer at the deadline, then reads what is left of
+	// the message while it closes the provider: the write ends either way.
+	_ = provider.Write(ctx, websocket.MessageBinary, make([]byte, 64<<20))
+	if ctx.Err() != nil {
+		t.Fatal("the room outlived the deadline with its consumer not reading")
+	}
+	// The room, and the consumer's connection with it, is gone: nothing still
+	// waits on the write to the consumer.
+	for deadline := time.Now().Add(testtime.Slack(10 * time.Second)); ; time.Sleep(10 * time.Millisecond) {
+		roomsMu.Lock()
+		_, open := rooms[room]
+		roomsMu.Unlock()
+		if !open {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the room stayed open with a write to its consumer stuck")
+		}
+	}
+}
+
 func TestRelayCountsClientsBehindATrustedProxy(t *testing.T) {
 	request := func(remote string, forwarded ...string) *http.Request {
 		r := httptest.NewRequest(http.MethodGet, "/room?role=consumer", nil)
@@ -892,6 +927,21 @@ func TestRelayCountsClientsBehindATrustedProxy(t *testing.T) {
 	}
 	var err error
 	relayTrustedProxies, err = parseTrustedProxies("10.0.0.0/8, 192.0.2.9,::ffff:172.16.0.0/108")
+	if got := relayClientAddress(request("172.16.5.5:1", "198.51.100.7")); got.String() != "198.51.100.7" {
+		t.Fatalf("a range written as IPv4-mapped IPv6 trusted nothing: counted as %s", got)
+	}
+	chain := strings.TrimSuffix(strings.Repeat("192.0.2.9,", relayForwardedHops+4), ",")
+	if got := relayClientAddress(request("10.0.0.5:1", "198.51.100.7,"+chain)); got.String() != "192.0.2.9" {
+		t.Fatalf("past %d trusted hops: counted as %s, want the last proxy read", relayForwardedHops, got)
+	}
+	huge := request("10.0.0.5:1", strings.Repeat(",", 1<<20)+"198.51.100.7")
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got := relayClientAddress(huge)
+	runtime.ReadMemStats(&after)
+	if got.String() != "198.51.100.7" || after.TotalAlloc-before.TotalAlloc > 64<<10 {
+		t.Fatalf("a 1 MiB header: counted as %s, allocating %d bytes", got, after.TotalAlloc-before.TotalAlloc)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

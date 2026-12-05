@@ -20,10 +20,12 @@ Two of its limits did not hold as stated:
 - **Paired messages stream.** A paired room passes each message on as it arrives, reading and writing it in 64 KiB pieces (`forwardRelayMessage` in [`cmd/relay.go`](../../cmd/relay.go)).
   - A connection holds one piece, not a message. The 80 MiB limit per message still applies, counted as the message passes.
   - Every piece read or written re-arms both the sender's and the receiver's two-minute deadline, so a transfer that moves at either end goes on, and one that moves at neither is cut.
-  - A message that fails partway, by being too large, cut off or stalled, is never finished. The room's end then sends the receiver a close frame inside the message, which every client reads as an error, never as a whole message.
+  - A message the relay stops partway, because it is too large or stalled, is never finished. The room's end then sends the receiver a close frame inside the message, which every client reads as an error, never as a whole message.
+  - A sender whose connection ends cleanly between frames reads to the websocket library as the end of its message, so that message is passed on as sent, as before this change. Sync's end-to-end seal (AES-GCM) rejects it.
 - **Trusted proxies.** `imprint relay --trusted-proxy <ranges>` (addresses or CIDR ranges, comma-separated, repeatable) names the proxies whose `X-Forwarded-For` the relay believes.
   - A connection from a trusted address is counted, for admission and the waiting budget, under the right-most address in the header that is not itself trusted, since each proxy appends the address it received from.
-  - When the header has no such address, or one that cannot be parsed, the connection counts under the last proxy that vouched for it.
+  - When the header has no such address, or one that cannot be parsed, the connection counts under the last proxy that vouched for it. The header is read from the right one entry at a time, at most 16 entries, so a long header costs nothing.
+  - A range written as IPv4-mapped IPv6 names the IPv4 range.
   - From any other address the header is ignored.
 - **The Swarm deployment trusts its overlay network.** [`docker-compose.relay.yml`](../../docker-compose.relay.yml) passes the private ranges, because only Traefik reaches the relay there and the relay publishes no port.
 - The transfer deadline is a variable, so tests can cross it.
@@ -41,6 +43,7 @@ Two of its limits did not hold as stated:
 - The receiver gets a message's first pieces while the sender is still sending it, and an oversized message is refused once it passes the limit, after its first 80 MiB reached the receiver. The receiver's own 64 MiB frame limit refuses it before that.
 - The public relay's limits apply per client once it runs with `--trusted-proxy`. A relay without the flag keeps counting socket addresses.
 - An operator who trusts addresses that clients can also connect from lets those clients name any address.
+- With a CDN in front of the proxy, the proxy itself must trust the CDN's forwarded header, and the relay must list the CDN's ranges too, or the CDN's edge addresses count as clients.
 - **Migration:** a relay deployed from the compose file picks up the flag on its next update. Self-hosters behind a proxy add it themselves.
 - **Rollback:** an earlier relay reads whole messages and counts socket addresses again. Clients notice no difference.
 
@@ -57,7 +60,9 @@ On 2026-12-05, in WSL on Linux x64, with Go 1.27, `go test ./cmd/ -run Relay`:
 - an oversized message is refused, and the consumer sees an error rather than the part it received;
 - a silent paired room outlives the transfer deadline between messages;
 - the counted address for trusted and untrusted sockets, chains of proxies, several headers, addresses that cannot be parsed and IPv6;
-- one client behind a trusted proxy reaching its limit while another gets in.
+- one client behind a trusted proxy reaching its limit while another gets in;
+- an IPv4-mapped range, the 16-entry cap, and a 1 MiB header of commas read without allocating it;
+- a consumer that stops reading: the room ends at the deadline, and with the receiver's deadline disabled it stays open.
 
 The streaming test fails with whole-message forwarding restored, and the proxy test fails with socket-address admission or with every socket trusted. The other relay tests pass.
 
