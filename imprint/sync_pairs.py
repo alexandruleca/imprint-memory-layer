@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import secrets
+import sqlite3
 import re
 import time
 from contextlib import contextmanager
@@ -71,9 +73,14 @@ def save(record):
 
 
 def _forget_refusals(pair_ids):
-    """What a removed pairing kept refusing goes with it (ADR 0365)."""
+    """What a removed pairing kept refusing goes with it (ADR 0365). A
+    failure here never undoes the change to the pairings: the next refusal
+    kept for any pairing sweeps what is left (``sync_deletions.refuse``)."""
     from . import sync_deletions
-    sync_deletions.forget_pairs(pair_ids)
+    try:
+        sync_deletions.forget_pairs(list(pair_ids))
+    except (OSError, sqlite3.Error) as error:
+        logging.getLogger(__name__).warning('Could not drop what removed pairings refused: %s', error)
 
 
 def update(pair_id, **changes):

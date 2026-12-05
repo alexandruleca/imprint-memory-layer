@@ -922,6 +922,17 @@ class PairedSyncTests(unittest.TestCase):
         self.assertEqual(outcome['blocked'], {kept})
         self.assertEqual(outcome['kept'], {})
 
+    def test_a_pairing_is_saved_even_when_dropping_what_its_predecessor_kept_fails(self):
+        import sqlite3
+        from imprint import sync_deletions
+
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint, direction='receive')
+            with patch.object(sync_deletions, 'forget_pairs', side_effect=sqlite3.OperationalError('locked')):
+                self.on('b', sync_pairs.save, {**self.record('b'), 'id': 'again'})
+            self.assertEqual([record['id'] for record in self.on('b', sync_pairs.pairs)], ['again'])
+        self.scenario(scenario)
+
     def test_removing_a_pairing_drops_what_was_kept_for_it(self):
         from types import SimpleNamespace
         from imprint import sync_deletions
@@ -938,6 +949,10 @@ class PairedSyncTests(unittest.TestCase):
             self.deleted_on('b', 'from-b', [kept])
             with self.held_by_a({kept: time.time() - 60}):
                 await self.repeat()
+            # Another pairing of b, with a third device, keeps its own refusals.
+            mine = self.record('b')
+            self.on('b', sync_pairs.save, {**mine, 'id': 'another-pairing',
+                                            'peer': {**mine['peer'], 'fingerprint': 'c' * 16}})
             self.on('b', sync_deletions.refuse, 'from-b', 'another-pairing', {'memories': {'o' * 16: 1.0}})
             self.assertEqual(kept_on_b(), {kept, 'o' * 16})
             # Pairing the same device again replaces its record, and drops what was kept for it.

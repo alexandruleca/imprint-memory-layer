@@ -3,9 +3,10 @@ title: ADR 0365 — A device that only receives keeps refusing what it deleted, 
 description: On a one-way pairing the receiving device names its deletions to the sender as refused; the sender keeps its copies and stops offering those the refusal covers, and the receiving device keeps each refused deletion, without expiry, while the sender still holds the memory and the pairing lasts, never asking another device to delete it.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0176](0176-deletions-reach-paired-devices-that-hold-the-memory.md) — on a one-way pairing, the receiving device's deletions outlast the 180 days while the sender holds the memory, and the sender stops offering it
+- Amended by: [ADR 0378](0378-a-refused-recording-lasts-while-its-pairing-does-and-a-removed-pairings-refusals-are-swept.md) — a refused recording lasts while its pairing does, only exchanged datasets are refreshed, and a removed pairing's refusals are swept
 - Related: [ADR 0353](0353-a-deletion-also-covers-the-copy-it-deleted-by-its-origins-time.md) (which copies a deletion covers), [ADR 0116](0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md) (the exchange), [ADR 0016](0016-sync-direction-and-workspace-sharing.md) (sync direction), [ADR 0177](0177-recordings-travel-between-devices-that-both-turned-it-on.md) (deleted recordings), [sync](../sync.md)
 
 ## Context
