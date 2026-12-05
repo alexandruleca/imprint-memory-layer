@@ -74,8 +74,9 @@ def save(record):
 
 def _forget_refusals(pair_ids):
     """What a removed pairing kept refusing goes with it (ADR 0365). A
-    failure here never undoes the change to the pairings: the next refusal
-    kept for any pairing sweeps what is left (``sync_deletions.refuse``)."""
+    failure here never undoes the change to the pairings: the next sync of
+    any pairing sweeps what is left (``sync_deletions.refuse`` and
+    ``stop_refusing``)."""
     from . import sync_deletions
     try:
         sync_deletions.forget_pairs(list(pair_ids))

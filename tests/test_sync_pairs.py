@@ -885,7 +885,12 @@ class PairedSyncTests(unittest.TestCase):
         async def scenario(endpoint, relay):
             await self.initial(endpoint, direction=direction)
             self.deleted_on('a', 'from-a', [kept], copies={kept: now - 3600})
-            self.on('a', sync_deletions.refuse, 'from-a', 'another-pairing', {'memories': {kept: now}},
+            # a's pairing with a third device, which keeps a's refusal. Its id sorts after
+            # every real one (hex), so repeat() still syncs a's pairing with b.
+            mine = self.record('a')
+            self.on('a', sync_pairs.save, {**mine, 'id': 'zz-another-pairing',
+                                            'peer': {**mine['peer'], 'fingerprint': 'c' * 16}})
+            self.on('a', sync_deletions.refuse, 'from-a', 'zz-another-pairing', {'memories': {kept: now}},
                     {'memories': {kept: now - 3600}})
             self.manifests['b']['memories'].update({kept: 0.0, 'a' * 16: 0.0})
             self.manifests['a']['memories']['b' * 16] = 0.0
@@ -899,7 +904,7 @@ class PairedSyncTests(unittest.TestCase):
                                                [{'id': kept, 'recorded_at': now - 3600}]))
                 # Nothing is kept for this pairing, on which a sends: once the
                 # other pairing goes, so does the refusal.
-                self.on('a', sync_deletions.forget_pairs, ['another-pairing'])
+                self.on('a', sync_deletions.forget_pairs, ['zz-another-pairing'])
                 outcome['kept'] = self.on('a', sync_deletions.held, 'from-a', refusals=True)
         self.scenario(scenario)
         return kept, outcome
@@ -949,11 +954,11 @@ class PairedSyncTests(unittest.TestCase):
             self.deleted_on('b', 'from-b', [kept])
             with self.held_by_a({kept: time.time() - 60}):
                 await self.repeat()
-            # Another pairing of b, with a third device, keeps its own refusals.
+            # Another pairing of b, with a third device, keeps its own refusals (its id sorts last).
             mine = self.record('b')
-            self.on('b', sync_pairs.save, {**mine, 'id': 'another-pairing',
+            self.on('b', sync_pairs.save, {**mine, 'id': 'zz-another-pairing',
                                             'peer': {**mine['peer'], 'fingerprint': 'c' * 16}})
-            self.on('b', sync_deletions.refuse, 'from-b', 'another-pairing', {'memories': {'o' * 16: 1.0}})
+            self.on('b', sync_deletions.refuse, 'from-b', 'zz-another-pairing', {'memories': {'o' * 16: 1.0}})
             self.assertEqual(kept_on_b(), {kept, 'o' * 16})
             # Pairing the same device again replaces its record, and drops what was kept for it.
             self.on('b', sync_pairs.save, {**mine, 'id': 'again'})  # mine: a's pairing, read before the other existed

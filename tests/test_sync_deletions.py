@@ -268,6 +268,14 @@ class OneWayTests(unittest.TestCase):
             sync_deletions.refuse('w', 'b', {}, held={'recordings': {rid: 1.0}})
             self.assertEqual(sync_deletions.held(None, 'recordings', refusals=True), {})
 
+    def test_what_a_removed_pairing_kept_is_swept_by_a_two_way_sync_too(self):
+        sync_deletions.record('w', [self.M], at=self.now)
+        self.refused_from('gone', {self.M: 0.0})
+        self.paired.discard('gone')
+        with self.later(181):
+            sync_deletions.stop_refusing('b')  # every sync of a pairing that also sends
+            self.assertEqual(sync_deletions.blocked('w', self.old), set())
+
     def test_what_a_removed_pairing_kept_is_swept_by_the_next_refusal(self):
         sync_deletions.record('w', [self.M], at=self.now)
         self.refused_from('gone', {self.M: 0.0})

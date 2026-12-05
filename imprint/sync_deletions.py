@@ -206,8 +206,11 @@ def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None 
 
 def stop_refusing(pair: str) -> None:
     """Drop what was kept for ``pair``: its device is now told of this one's
-    deletions, so they reach it as deletions (ADR 0365)."""
-    forget_pairs([pair])
+    deletions, so they reach it as deletions (ADR 0365). What pairings that
+    no longer exist kept goes too (ADR 0378)."""
+    with _db() as conn:
+        _sweep(conn)
+        conn.execute('DELETE FROM refusals WHERE pair = ?', (pair,))
 
 
 def _sweep(conn) -> None:
