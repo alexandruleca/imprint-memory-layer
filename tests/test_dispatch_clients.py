@@ -635,6 +635,15 @@ class CursorDetectionTests(CursorCase):
         self.assertEqual(clients.default(), 'claude-code')
         self.assertEqual(len(self.probes), 1)
 
+    def test_a_warm_cursor_check_does_not_authorize_a_replaced_binary(self):
+        self.assertTrue(self.cursor_found()['available'])
+        self.sandbox = 3  # The executable's new target has no sandbox helper beside it.
+        self.assertIn('cursor', clients.allowed())
+        with self.assertRaisesRegex(LookupError, 'sandbox helper'):
+            dispatched.start(self.task, client='cursor')
+        self.assertNotIn('cursor', clients.allowed())
+        self.assertIsNone(tasks.get(self.task).get('holder'))
+
     def test_cursor_cli_is_found_on_path_by_either_name_else_at_its_setting(self):
         bin_dir = self.root / 'path'
         bin_dir.mkdir()
@@ -896,8 +905,11 @@ class CursorRunTests(CursorCase):
 
     def test_a_failed_cursor_session_comments_its_last_message(self):
         with patch.dict(os.environ, {'FAKE_MODE': 'fail'}):
-            run = dispatched.run(self.task, client='cursor')
+            started, process = dispatched.start(self.task, client='cursor')
+            self.sandbox = 3  # Starting the run left the old detection cached.
+            run = dispatched.watch(started, process)
         self.assertEqual(run['outcome'], 'failed')
+        self.assertNotIn('cursor', clients.allowed())
         comment = [e for e in tasks.history(self.task) if e['kind'] == 'comment'][-1]
         self.assertIn('The Dispatched session (Cursor CLI) ended (exit code 1)', comment['data']['text'])
         self.assertEqual(comment['data']['text'].split('The end of its log:\n\n', 1)[1],

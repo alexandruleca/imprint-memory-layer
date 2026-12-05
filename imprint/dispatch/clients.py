@@ -272,9 +272,17 @@ def status_snapshot(places, *, refresh: bool, seconds: float):
         _status_snapshot.reset(token)
 
 
+def launch_problem(runner: runners.Runner, binary: str, where: str | None = None) -> str | None:
+    """Check that the selected executable still meets the runner's requirements."""
+    problem = runner.problem(binary, lambda argv: _call(argv, where), where)
+    if problem:
+        forget(where)
+    return problem
+
+
 def forget(where: str | None = None) -> None:
     """Check the clients of this system, or of the WSL distribution
-    ``where``, again on their next use: a run found one signed out (ADR 0255)."""
+    ``where``, again on their next use after a launch check or run failed."""
     with _lock:
         _cache.pop(where, None)
 
