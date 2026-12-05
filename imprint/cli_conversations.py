@@ -22,8 +22,6 @@ Usage:
 
 import argparse
 import os
-import posixpath
-import re
 import sqlite3
 import sys
 from collections.abc import Callable
@@ -33,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from imprint import chunker, tagger, transcripts, vectorstore as vs
 from imprint.classifier import classify
+from imprint.projects import derive_project
 from imprint._cli_signals import install as _install_signals
 
 _install_signals()
@@ -53,13 +52,6 @@ MIN_EXCHANGE_LEN = 1
 # 2: Claude Code messages the client wrote itself are not questions (ADR 0079).
 # 3: Complete readable event evidence with source spans (ADRs 0081 and 0082).
 LEARNER_VERSION = 3
-
-# A user's home as it begins a folder name: Linux /home/<user>, macOS
-# /Users/<user>, Windows <drive>:\Users\<user>.
-_HOME_FOLDER = re.compile(r"-home-|-Users-|[A-Za-z]--Users-")
-_DISPATCH_WORKTREE = re.compile(
-    r"^(?:[A-Za-z]:)?/(?:.*/)?\.imprint/worktrees/(?P<project>[A-Za-z0-9_][A-Za-z0-9._-]*)/[^/]+(?:/|$)"
-)
 
 CLIENTS = {"claude-code": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "cline": "Cline",
            "opencode": "OpenCode"}
@@ -116,7 +108,7 @@ def _build_exchange(user_msgs: list[str], assistant_msgs: list[str], title: str)
 
     Concats ALL assistant messages between user turns (preserves multi-turn
     flow + tool-call narration). No line cap, no code-heavy skip, no
-    truncation — long exchanges are split downstream by chunker.chunk_prose.
+    truncation — long exchanges are split downstream into source spans.
     """
     user_text = _clean_user_text("\n".join(user_msgs))
 
@@ -137,60 +129,6 @@ def _build_exchange(user_msgs: list[str], assistant_msgs: list[str], title: str)
         "user_text": user_text[:500],
         "title": title,
     }
-
-
-def derive_project(cwd: str) -> str:
-    """Derive the project name from a conversation's recorded working directory.
-
-    The name is read from Claude Code's folder name for that directory (every
-    character other than a letter or digit becomes "-"), as learning always
-    has: -home-user-code-node-my-web-app gives my-web-app and
-    -home-user-code-imprint gives imprint. Using the recorded cwd instead of
-    the path a transcript was found at gives a conversation one name however
-    its store is reached (natively or through \\\\wsl.localhost), and gives
-    Codex, Cursor, Copilot and Cline sessions the same names as Claude Code
-    sessions. A home on macOS (/Users/user/code/imprint) or Windows
-    (C:\\Users\\user\\code\\imprint) names projects as a Linux home does.
-    """
-    # Work, Review and Land all put their worktrees under the project's
-    # directory. The transcript can arrive after the worktree was removed.
-    worktree = _DISPATCH_WORKTREE.match(posixpath.normpath(cwd.replace('\\', '/')))
-    if worktree:
-        return worktree['project']
-    folder = re.sub(r"[^A-Za-z0-9]", "-", cwd)
-    if not _HOME_FOLDER.match(folder) or "code-" not in folder:
-        # Keep established names stable. For other layouts use approved project
-        # mappings first, then the nearest actual project manifest, not a home
-        # directory or an arbitrary host cwd.
-        if not cwd:
-            return ''
-        from . import workspace_policy as policy
-        from .wsl_paths import native_path
-        from .projects import MANIFESTS, _extract_name
-        path = Path(native_path(cwd))
-        if not path.is_absolute() or not path.is_dir():
-            return ''
-        path = path.resolve()
-        with policy._db() as conn:
-            mappings = list(conn.execute('SELECT project, path FROM project_roots WHERE workspace=?', (policy.workspace_name(),)))
-        for name, root in sorted(mappings, key=lambda row: -len(row[1])):
-            if path == Path(root) or Path(root) in path.parents:
-                return name
-        for parent in [path, *list(path.parents)[:8]]:
-            if parent == Path.home() or parent == Path(parent.anchor):
-                break
-            for manifest in MANIFESTS:
-                if (parent / manifest).is_file():
-                    return _extract_name(parent / manifest, manifest, parent)
-        return ''
-    remainder = folder[folder.index("code-") + 5:]
-    # Skip known group prefixes (org dirs, language dirs, etc.) up to the
-    # first segment that starts the project name.
-    skip = {"node", "python", "php", "personal", "workspaces"}
-    segments = remainder.split("-")
-    while segments and segments[0] in skip:
-        segments.pop(0)
-    return "-".join(segments) or remainder
 
 
 def identify(transcript_path: str) -> tuple[str, str]:

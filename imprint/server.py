@@ -13,6 +13,7 @@ from . import config
 from . import imprint_graph as kg
 from . import retrieval
 from . import vectorstore as vs
+from .embeddings import ModelNotDownloaded
 from .mcp_output import fact_line, missing_label, missing_note, recorded_date
 
 # MCP handshake ``instructions`` — injected into the system prompt by every
@@ -116,7 +117,7 @@ def _board_project() -> str | None:
     it (ADR 0211), never that folder's path. A WSL client's folder is taken
     as the client sees it, as its hooks do, not as the bridge's
     \\\\wsl.localhost path."""
-    from .cli_conversations import derive_project
+    from .projects import derive_project
     from .wsl_paths import client_path
     return derive_project(client_path(_session.get('directory') or '')) or None
 
@@ -382,7 +383,7 @@ mcp.add_middleware(_StaleNotice())
 
 # A ranked result reaches the agent when its similarity is at least
 # RELEVANCE_THRESHOLD or its lexical score at least RELEVANCE_LEXICAL_MIN
-# (ADR 0352). Measured on the shipped embedding model: another model's
+# (ADR 0364). Measured on the shipped embedding model: another model's
 # similarities lie on another scale, so it keeps the earlier rule, 0.2 or any
 # lexical overlap.
 RELEVANCE_THRESHOLD, RELEVANCE_LEXICAL_MIN = (0.475, 2.0) if config.shipped_embedding() else (0.2, 0.0)
@@ -629,7 +630,7 @@ def wake_up(workspace: str = "") -> str:
 def search_rows(query: Annotated[str, Field(min_length=1, max_length=4000)], project: str = "",
                 type: str = "", lang: str = "", layer: str = "", kind: str = "", domain: str = "",
                 limit: int = 5, offset: int = 0, mode: Literal["hybrid", "semantic"] = "hybrid",
-                source: str = "", *, workspace: str) -> list[dict]:
+                source: str = "", *, workspace: str, notes: list[str] | None = None) -> list[dict]:
     if not query.strip():
         raise ValueError("query is required")
     if len(query) > 4000 or mode not in {"hybrid", "semantic"}:
@@ -647,7 +648,7 @@ def search_rows(query: Annotated[str, Field(min_length=1, max_length=4000)], pro
             tag_filters["domain"] = doms
     return vs.search(
         query, limit=max(1, min(limit, 50)), offset=max(0, min(offset, 255)), project=project, type=type,
-        tag_filters=tag_filters or None, workspace=workspace, mode=mode, source=source,
+        tag_filters=tag_filters or None, workspace=workspace, mode=mode, source=source, notes=notes,
     )
 
 
@@ -738,10 +739,11 @@ def search(
 
     if detail not in {'compact', 'full'} or not 1200 <= max_chars <= 12000:
         return 'Error: detail must be compact or full; max_chars must be 1200–12000'
+    notes: list[str] = []
     try:
         results = search_rows(query, project, type, lang, layer, kind, domain, limit, offset, mode, source,
-                              workspace=ws)
-    except ValueError as error:
+                              workspace=ws, notes=notes)
+    except (ValueError, ModelNotDownloaded) as error:
         return f"Error: {error}"
     limit = max(1, min(limit, 50))
     offset = max(0, min(offset, 255))
@@ -749,7 +751,7 @@ def search(
     if detail == 'compact':
         from .mcp_output import compact_search
         return compact_search(results, query, ws, offset, limit, max_chars, RELEVANCE_THRESHOLD,
-                              RELEVANCE_LEXICAL_MIN)
+                              RELEVANCE_LEXICAL_MIN, notes=notes)
 
     # ── Auto-wake: prepend session context on first search call ──
     # It takes at most half of the budget, so the results always have room.
@@ -762,6 +764,7 @@ def search(
             context = context[:room - len(cut)] + cut
         prefix = context + "\n\n---\n\n"
         _woken_workspaces.add(ws)
+    prefix += "".join(note + "\n\n" for note in notes)
 
     if not results:
         return prefix + "No results. Try reading the relevant files directly."
@@ -1106,6 +1109,8 @@ def kg_edit(
 ) -> str:
     """Add or end a structured fact.
 
+    An end reaches paired devices once both devices support syncing fact ends.
+
     Args:
         op: "add" (default) or "end"
         subject/predicate/object: Required for op=add
@@ -1151,7 +1156,7 @@ def ingest_url(url: str, project: str = "urls", force: bool = False, workspace: 
 
 
 # Extension map for format="code:<lang>" → chunker dispatch hint. The
-# chunker reads rel_path's extension to pick the tree-sitter grammar, so
+# chunker reads rel_path's extension to pick the code size target, so
 # we synthesize a fake file name with the matching ext.
 _CODE_FORMAT_EXT = {
     "python": ".py", "typescript": ".ts", "javascript": ".js",
@@ -1212,7 +1217,7 @@ def ingest_content(
         chunk_mode = "code"
         source_type = "code"
     elif fmt == "json":
-        # Pretty-print so semantic chunker sees structural boundaries.
+        # Pretty-print so the span splitter finds line boundaries.
         try:
             import json as _json
             prepared = _json.dumps(_json.loads(content), indent=2, ensure_ascii=False)

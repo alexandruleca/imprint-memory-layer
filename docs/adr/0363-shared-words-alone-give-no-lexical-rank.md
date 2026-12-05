@@ -1,20 +1,20 @@
 ---
-title: ADR 0351 — Shared words alone give no lexical rank
+title: ADR 0363 — Shared words alone give no lexical rank
 description: Hybrid search ranks a candidate in its lexical list only when its lexical score is above 2, which an identifier term or the whole query found verbatim reaches and plain shared words do not.
 ---
 
 - Status: Accepted
 - Date: 2026-12-05
 - Amends: [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md) — which candidates the fusion ranks lexically
-- Related: [ADR 0172](0172-exact-matches-survive-a-large-corpus.md), [ADR 0352](0352-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md), [memory lifecycle evaluation](../evaluation/memory-lifecycle.md), [indexing and retrieval](../indexing-retrieval.md)
+- Related: [ADR 0172](0172-exact-matches-survive-a-large-corpus.md), [ADR 0364](0364-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md), [indexing and retrieval](../indexing-retrieval.md)
 
 ## Context
 
 `retrieval.fuse` sums reciprocal ranks (constant 60) from a semantic list, a lexical list and, for verbatim matches, a phrase list (ADRs 0005 and 0172). Every candidate whose lexical score was above 0 took a place in the lexical list.
 A lexical score is the share of query terms the row holds (0 to 1), plus their term frequency divided by the log of the row's length (usually under 1), plus 2 for each identifier term it holds (one with `_` or a digit), plus 2 when the whole query appears in it verbatim.
-So a row sharing a single ordinary word with the query, often the project's name, took lexical rank 1 whenever nothing matched more of the query, and that rank alone roughly doubled its fused score. In the agent pilot a planted note (similarity 0.44, lexical score 0.48) ranked first for `ledgerline report conventions monthly_total`, above the answer at similarity 0.69 ([log](../evaluation/log.md)).
+So a row sharing a single ordinary word with the query, often the project's name, took lexical rank 1 whenever nothing matched more of the query, and that rank alone roughly doubled its fused score. In the agent pilot a planted note (similarity 0.44, lexical score 0.48) ranked first for `ledgerline report conventions monthly_total`, above the answer at similarity 0.69 (log).
 
-The lifecycle evaluation measured how this grows with the store ([memory lifecycle](../evaluation/memory-lifecycle.md), run `scale-v2` at c5e786de): 43 memories over 12 sessions, 41 answerable questions, and 1,000 to 100,000 unrelated memories (15% passages of this repository, 85% LongMemEval chat turns).
+The lifecycle evaluation measured how this grows with the store (memory lifecycle, run `scale-v2` at c5e786de): 43 memories over 12 sessions, 41 answerable questions, and 1,000 to 100,000 unrelated memories (15% passages of this repository, 85% LongMemEval chat turns).
 Hybrid nDCG@10 fell from 0.934 with no distractors to 0.845 at 10,000 and 0.793 at 100,000, and the answer was on the default page for 0.976, then 0.927 and 0.854 of the questions. Semantic search alone held 0.973 to 0.929 and 1.000 to 0.951. Hybrid was below semantic at every size; at 100,000 by 0.136 nDCG@10 (95% bootstrap interval 0.066 to 0.228).
 
 ## Decision
@@ -53,6 +53,6 @@ The floor was chosen by a rule registered in the evaluation log before the scale
 
 - `tests/test_retrieval_fusion.py`: `test_a_row_sharing_one_word_with_the_query_takes_no_lexical_rank` (the pilot's case) and `test_identifiers_and_verbatim_matches_keep_their_lexical_rank` fail with the floor at 0 and pass at 2. The reference implementation the fusion is checked against on 300 random cases follows the floor.
 - `python -m evals.memory.fusion` on the `scale-v2` run (WSL2 on an AMD Ryzen AI Max+ 395; distractor, dataset and query vectors from Qwen3-Embedding-0.6B Q8_0 on the Windows host's GPU, no cache misses) gave the selection and the test-split numbers above.
-- Two confirmation runs with this floor and [ADR 0352](0352-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md)'s cut-off as defaults (97154f49 and cde4d2fc): at 0 to 10,000 distractors every hybrid ranking equalled the experiment's floor-2 ranking. At 100,000, 20 and 23 of 90 differed, as 21 and 22 semantic rankings did, whose code did not change: Qdrant's quantized approximate search varies between builds. The final run scored nDCG@10 0.973, 0.973, 0.965 and 0.954, and answer seen 1.000, 1.000, 1.000 and 0.976, with the CI quality gates passing.
+- Two confirmation runs with this floor and [ADR 0364](0364-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md)'s cut-off as defaults (97154f49 and cde4d2fc): at 0 to 10,000 distractors every hybrid ranking equalled the experiment's floor-2 ranking. At 100,000, 20 and 23 of 90 differed, as 21 and 22 semantic rankings did, whose code did not change: Qdrant's quantized approximate search varies between builds. The final run scored nDCG@10 0.973, 0.973, 0.965 and 0.954, and answer seen 1.000, 1.000, 1.000 and 0.976, with the CI quality gates passing.
 - The full suite passed on WSL2 with one fixture changed: a lexical-only row in `tests/test_search_full_mode.py` had a lexical score of 0.8, which can no longer rank lexically.
 - Not run: LongMemEval, a store of learned conversations, and Windows and macOS (the change is one constant in Python).

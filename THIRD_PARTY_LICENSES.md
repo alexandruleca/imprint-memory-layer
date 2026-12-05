@@ -26,9 +26,6 @@ Split across [requirements/base.txt](requirements/base.txt), the CPU build of ON
 | `tokenizers` | Apache 2.0 | base | https://github.com/huggingface/tokenizers |
 | `huggingface-hub` | Apache 2.0 | base | https://github.com/huggingface/huggingface_hub |
 | `numpy` | BSD-3-Clause | base | https://github.com/numpy/numpy |
-| `chonkie` | MIT | base | https://github.com/chonkie-inc/chonkie |
-| `model2vec` | MIT | base | https://github.com/MinishLab/model2vec |
-| `tree-sitter-language-pack` | MIT | base | https://github.com/Goldziher/tree-sitter-language-pack |
 | `anthropic` | MIT | base | https://github.com/anthropics/anthropic-sdk-python |
 | `openai` | Apache 2.0 | base | https://github.com/openai/openai-python |
 | `rapidocr` (including bundled PP-OCR models) | Apache 2.0 | base | https://github.com/RapidAI/RapidOCR |
@@ -80,7 +77,6 @@ obscura is an external CLI binary that provides JS-rendered HTML extraction for 
 | **EmbeddingGemma-300M** (optional legacy model; needs a GGUF conversion) | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) + [Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy) | https://huggingface.co/google/embeddinggemma-300m |
 | BGE-M3 (alternative) | MIT | https://huggingface.co/BAAI/bge-m3 |
 | OpenAI Privacy Filter (opt-in, `redact.privacy_filter`) | Apache-2.0 | https://huggingface.co/openai/privacy-filter (code: https://github.com/openai/privacy-filter) |
-| Model2Vec static embedder (used by chunker) | MIT | https://huggingface.co/minishlab |
 | Whisper large-v3, CTranslate2 conversion (the default transcription model, ADR 0178) | MIT | https://huggingface.co/Systran/faster-whisper-large-v3 (pinned revision in [`imprint/audio_ingest.py`](imprint/audio_ingest.py); original weights: https://github.com/openai/whisper) |
 | pyannote segmentation-3.0, ONNX export (telling voices apart in recordings, ADR 0180) | MIT, Copyright (c) 2023 CNRS | https://huggingface.co/pyannote/segmentation-3.0 (export: https://huggingface.co/csukuangfj/sherpa-onnx-pyannote-segmentation-3-0; pinned in [`imprint/diarize.py`](imprint/diarize.py)) |
 | WeSpeaker ResNet34-LM (VoxCeleb), ONNX export (telling voices apart in recordings, ADR 0180) | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/): "WeSpeaker ResNet34-LM" by the WeSpeaker team, trained on VoxCeleb; converted to ONNX by k2-fsa, used unmodified (an extra graph output is added in memory at load) | https://github.com/wenet-e2e/wespeaker (export: https://huggingface.co/csukuangfj/speaker-embedding-models; pinned in [`imprint/diarize.py`](imprint/diarize.py)) |

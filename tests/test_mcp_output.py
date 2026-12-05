@@ -100,7 +100,7 @@ class FoldedEvidenceTests(unittest.TestCase):
 
 
 class RelevanceGateTests(unittest.TestCase):
-    """Which ranked results reach the agent (ADR 0352)."""
+    """Which ranked results reach the agent (ADR 0364)."""
 
     rows = [{'id': 'similar', 'content': 'Retry the reconnect with backoff.', 'similarity': .62, 'lexical_score': 0},
             {'id': 'weak', 'content': 'A note on the reconnect screen.', 'similarity': .45, 'lexical_score': 1.2},

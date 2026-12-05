@@ -80,7 +80,8 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
     return [*GIT, '-C', where, *args], options
 
 
-def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> tuple[int, str, str]:
+def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
+           stdin: str | None = None) -> tuple[int, str, str]:
     """git's exit code, standard output and standard error, both stripped,
     for a caller that tells failures apart; GitError only when git is
     missing or slow. ``network``: a fetch or push, which never prompts for
@@ -93,6 +94,8 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         # A partial clone may otherwise fetch missing objects during a read.
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
     argv, options = command(path, *args, env=env)
+    if stdin is not None:
+        options['input'] = stdin.encode('utf-8')
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
     except FileNotFoundError:

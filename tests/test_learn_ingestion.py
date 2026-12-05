@@ -11,10 +11,12 @@ from imprint import chunker, cli_conversations as learner, vectorstore as vs
 class ConversationIngestionTests(unittest.TestCase):
     def test_long_exchange_chunks_without_model_inference(self):
         content = '\n\n'.join(f'Paragraph {i}: ' + 'useful conversation text ' * 30 for i in range(100))
-        with patch.object(chunker, '_get_semantic_chunker', side_effect=AssertionError('model inference')):
+        from imprint import config
+        with patch('imprint.embeddings._embed_raw', side_effect=AssertionError('model inference')), \
+                patch('imprint.embeddings.embed_documents_batch', side_effect=AssertionError('model inference')):
             chunks = chunker.chunk_conversation(content)
         self.assertGreater(len(chunks), 8)
-        self.assertTrue(all(0 < len(c) <= chunker.HARD_MAX for c in chunks))
+        self.assertTrue(all(0 < len(c) <= config.CHUNK_HARD_MAX for c in chunks))
         for i in range(100):
             self.assertIn(f'Paragraph {i}:', '\n'.join(chunks))
 

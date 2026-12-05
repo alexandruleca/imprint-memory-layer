@@ -1,5 +1,5 @@
 ---
-title: ADR 0350 — A search page shows each stretch of text once
+title: ADR 0362 — A search page shows each stretch of text once
 description: A search or recall result whose excerpt is mostly on the page already becomes an "also:" entry under the block that shows it, and still counts toward the continuation.
 ---
 

@@ -66,7 +66,7 @@ def folder_project(folder: str) -> str:
     when this device cannot name it. A folder in a WSL distribution is named
     by its Linux path, so naming it never reads the share or starts the
     distribution."""
-    from ..cli_conversations import derive_project
+    from ..projects import derive_project
     from ..wsl_paths import client_path, windows_to_linux
     in_wsl = windows_to_linux(folder)
     try:

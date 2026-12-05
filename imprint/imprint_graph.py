@@ -1,6 +1,7 @@
 import atexit
 import contextlib
 import json
+import math
 import sqlite3
 import threading
 import time
@@ -224,24 +225,36 @@ def import_fact(record: dict, workspace: str | None = None) -> bool:
     """Preserve origin/timestamps, enforce exclusions and redact secrets
     (whatever the sender did, ADR 0060) on imported facts.
 
-    A fact's versions share its valid_from and differ only in redaction. The most redacted one is kept: a received fact this
-    workspace holds more redacted is skipped, and one that redacts a held
-    version further replaces it."""
+    A fact's versions share its valid_from. Keep the most redacted text and
+    the latest recorded end, even when a more redacted copy arrives open."""
     from .workspace_policy import workspace_name, write_guard
     from .device import _identity
     from .redaction import redact_all
     ws = workspace_name(workspace)
     text = tuple(redact_all([record.get('subject', ''), record.get('predicate', ''), record.get('object', '')]))
     when, source = record.get('valid_from', 0), record.get('source', '') or ''
+    ended = record.get('ended')
+    if ended is not None and (type(ended) not in (int, float) or not math.isfinite(ended) or ended <= 0):
+        raise ValueError('A fact end must be a positive finite timestamp')
     with write_guard([{'source': source}], ws), _connection(ws) as conn, conn:
-        versions = {row['id']: (row['subject'], row['predicate'], row['object']) for row in conn.execute(
-            'SELECT id, subject, predicate, object FROM facts WHERE valid_from=?', (when,))}
-        if any(held == text or _supersedes(held, text) for held in versions.values()):
-            return False
-        conn.executemany('DELETE FROM facts WHERE id=?', [(fact_id,) for fact_id, held in versions.items()
-                                                          if _supersedes(text, held)])
+        conn.execute('BEGIN IMMEDIATE')
+        versions = [(row, (row['subject'], row['predicate'], row['object'])) for row in conn.execute(
+            'SELECT id, subject, predicate, object, ended FROM facts WHERE valid_from=?', (when,))]
+        kept = [row['id'] for row, held in versions if held == text or _supersedes(held, text)]
+        if kept:
+            if ended is None:
+                return False
+            changed = conn.executemany('UPDATE facts SET ended=? WHERE id=? AND (ended IS NULL OR ended<?)',
+                                       [(ended, fact_id, ended) for fact_id in kept])
+            return changed.rowcount > 0
+        replaced = [row for row, held in versions if _supersedes(text, held)]
+        ends = [row['ended'] for row in replaced if row['ended'] is not None]
+        if ended is not None:
+            ends.append(ended)
+        ended = max(ends, default=None)
+        conn.executemany('DELETE FROM facts WHERE id=?', [(row['id'],) for row in replaced])
         conn.execute('INSERT INTO facts (subject, predicate, object, valid_from, ended, source, recorded_device) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                     (*text, when, record.get('ended'), source, json.dumps(_identity(record.get('recorded_device')))))
+                     (*text, when, ended, source, json.dumps(_identity(record.get('recorded_device')))))
     return True
 
 

@@ -36,7 +36,9 @@ A memory never gives an agent permission to do anything.
 
 - **Local services answer only this device.**
   The dashboard API and Qdrant bind to loopback ([ADR 0024](adr/0024-enforce-local-service-boundaries.md)).
-  The dashboard checks the Host and Origin of every request.
+  The dashboard checks the Host of every request, and refuses every request that carries an Origin other than its own, which includes every browser write from a page on another port of this machine ([ADR 0355](adr/0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)).
+  GETs a browser sends without an Origin, such as image loads and navigations, are not covered, so GET routes must not change state.
+  Every dashboard response tells browsers that only the dashboard's own origin may show it in a frame, so a page of another origin cannot put the dashboard inside itself ([ADR 0359](adr/0359-no-page-of-another-origin-may-frame-the-dashboard.md)).
   Writes made as the person need the per-launch secret ([ADRs 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md), [0344](adr/0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md)).
   Qdrant needs the key in `data/qdrant.key` on every request except its health probes ([ADR 0345](adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md)).
 - **Agents reach Imprint through its MCP tools**, which write as the session.
@@ -72,6 +74,8 @@ A memory never gives an agent permission to do anything.
 - A claim is a lease, not a lock: it lapses when its holder stops renewing it ([claims](tasks.md#claims)).
 - Two devices can claim one Task within the same minute, before either claim has reached the other.
   The earlier claim holds and the later holder is told to stop, but the work it did stays on its branch.
+- Local status changes preserve claim ownership: a live Task can be moved by its holder, the person or Imprint.
+  The check uses the accepting device’s current Board state ([ADR 0351](adr/0351-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md)).
 - A Stale Task taken over while its holder was only slow can be worked twice, the same way.
 - Landing merges a Task's branch into its base. Merging work the base already holds changes nothing.
   A step that acts outside the repository, such as a push, a pull request or a message to the person, can happen twice when the work runs twice.

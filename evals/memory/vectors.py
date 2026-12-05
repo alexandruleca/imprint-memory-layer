@@ -67,7 +67,7 @@ def collecting(sink: set):
     from imprint import config, embeddings
     original = embeddings._embed_raw
 
-    def fake(texts):
+    def fake(texts, download=True):
         sink.update(texts)
         return np.stack([stand_in(text, config.EMBEDDING_DIM) for text in texts])
     embeddings._embed_raw = fake
@@ -82,7 +82,7 @@ def cached(cache: Cache):
     from imprint import embeddings
     original = embeddings._embed_raw
 
-    def served(texts):
+    def served(texts, download=True):
         rows = [cache.get(text) for text in texts]
         missing = [i for i, row in enumerate(rows) if row is None]
         if missing:

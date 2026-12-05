@@ -37,16 +37,16 @@ MODES = ('semantic', 'lexical', 'hybrid')
 FLOOR_PREFIX = 'hybrid-l'
 # Output views over one ranking: (limit, max_chars, relevance rule or None).
 # A rule is (similarity_min, lexical_min) for retrieval.relevant; None is the
-# server's own (ADR 0352).
+# server's own (ADR 0364).
 VIEWS = {
     'default': (5, 4000, None),  # the MCP search tool's defaults
     'tight': (3, 1200, None),
     'limit10': (10, 4000, None),
     'wide': (10, 12000, None),
-    'ungated': (5, 4000, (0.2, 0.0)),  # the rule before ADR 0352: 0.2, or any lexical overlap
+    'ungated': (5, 4000, (0.2, 0.0)),  # the rule before ADR 0364: 0.2, or any lexical overlap
 }
 VISIBLE_ID = re.compile(r'^\[\d+\] id:([0-9a-f]{16})\b', re.M)
-# Results folded under a block that shows their text (ADR 0350): on the page, without a block.
+# Results folded under a block that shows their text (ADR 0362): on the page, without a block.
 FOLDED_ID = re.compile(r'(?:^also: |, )\[\d+\] id:([0-9a-f]{16})\b', re.M)
 STORED = re.compile(r'\[([0-9a-f]{16})\]')
 

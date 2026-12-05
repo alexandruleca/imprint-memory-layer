@@ -24,7 +24,8 @@ def purge(target, *, workspace=None, kind='path', recursive=False, apply=False):
         offset = None
         while True:
             points, offset = client.scroll(collection_name=collection, limit=256, offset=offset,
-                                           with_payload=['source', 'source_path', 'project', 'source_device', 'source_path_local', '_mid'], with_vectors=False)
+                                           with_payload=['source', 'source_path', 'project', 'source_device', 'source_path_local',
+                                                         *vs._PROPAGATE_FIELDS], with_vectors=False)
             for point in points:
                 payload = point.payload or {}
                 if kind == 'path':

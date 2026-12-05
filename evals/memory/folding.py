@@ -1,4 +1,4 @@
-"""What folding (ADR 0350) changes on a search page.
+"""What folding (ADR 0362) changes on a search page.
 
 The lifecycle dataset's passages carry no place in their source, so its runs
 cannot show the case folding is for: overlapping chunks of one ingested file.
@@ -6,7 +6,7 @@ This probe ingests docs/ at the corpus's pinned revision with Imprint's own
 chunker into the harness's sandbox, asks each ADR's title and description,
 and renders every page twice from the same hybrid ranking: as shipped, and
 with folding switched off (``Shown.holding`` answering None, which is the
-output before ADR 0350 byte for byte).
+output before ADR 0362 byte for byte).
 
     python -m evals.memory.folding --run-dir DIR [--data-dir D --qdrant-port P]
     # where the CPU is slow: collect the texts, embed them on a GPU, replay

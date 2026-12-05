@@ -43,28 +43,52 @@ def _pooling() -> int:
 CPU_UBATCH = 512  # tokens per micro-batch when embedding on the CPU
 
 
-def _load():
+class ModelNotDownloaded(RuntimeError):
+    """The embedding model's GGUF is not on this device, and the caller reads
+    only: search never downloads it (ADR 0357)."""
+
+
+def _model_file(download: bool) -> Path:
+    """The GGUF of the configured model, downloaded first when ``download``
+    allows it; otherwise ModelNotDownloaded when it is not here yet."""
+    if not config.MODEL_FILE:
+        raise ValueError(f"Set model.file to the GGUF file in {config.MODEL_NAME}")
+    model_key = hashlib.sha256(f"{config.MODEL_NAME}@{config.MODEL_REVISION}".encode()).hexdigest()[:16]
+    model_dir = config.get_data_dir() / "models" / "embeddings" / model_key
+    if download:
+        return Path(hf_hub_download(config.MODEL_NAME, config.MODEL_FILE, revision=config.MODEL_REVISION,
+                                    local_dir=model_dir, token=config.hub_token()))
+    # Where hf_hub_download puts the file. It moves a fresh download here
+    # whole, but copies one the global hub cache holds onto this path in
+    # place, so a reader can meet a partial file for a moment: the default
+    # model then fails its checksum and records nothing (ADR 0358).
+    path = model_dir / config.MODEL_FILE
+    if not path.is_file():
+        raise ModelNotDownloaded(
+            f"The embedding model {config.MODEL_FILE} is not downloaded on this device, and search does not "
+            "download it; storing a memory, `imprint ingest` or `imprint learn` does.")
+    return path
+
+
+def _load(download: bool = True):
+    """The embedding model, loaded once per process. Writers download a
+    missing GGUF; readers (``download=False``) raise ModelNotDownloaded."""
     global _model, _on_gpu, _specials
     with _lock:
         if _model is not None:
             return _model
-        if not config.MODEL_FILE:
-            raise ValueError(f"Set model.file to the GGUF file in {config.MODEL_NAME}")
-        model_key = hashlib.sha256(f"{config.MODEL_NAME}@{config.MODEL_REVISION}".encode()).hexdigest()[:16]
-        model_dir = config.get_data_dir() / "models" / "embeddings" / model_key
-        path = hf_hub_download(config.MODEL_NAME, config.MODEL_FILE, revision=config.MODEL_REVISION,
-                               local_dir=model_dir, token=config.hub_token())
+        path = _model_file(download)
         from . import model_profiles as profiles
         if (config.MODEL_NAME, config.MODEL_REVISION, config.MODEL_FILE) == (profiles.EMBEDDING_REPO, profiles.EMBEDDING_REVISION, profiles.EMBEDDING_FILE):
-            from .downloads import verify_archive
-            verify_archive(Path(path), profiles.EMBEDDING_SHA256)
+            from .downloads import verify_once
+            verify_once(path, profiles.EMBEDDING_SHA256)
         from . import llama_runtime
         length = config.MAX_SEQ_LENGTH
         # On the CPU a smaller micro-batch gives the same vectors with about
         # 1 GB less peak memory for a long input; on a GPU it shifts them a
         # little, so stored vectors keep the full one there (docs/evaluation/log.md).
         model, on_gpu = llama_runtime.load(
-            path, 0 if config.DEVICE == "cpu" else -1, embedding=True, pooling_type=_pooling(),
+            str(path), 0 if config.DEVICE == "cpu" else -1, embedding=True, pooling_type=_pooling(),
             n_ctx=length, n_batch=length, n_ubatch=length, cpu_options={"n_ubatch": min(length, CPU_UBATCH)},
             n_threads=config.CPU_THREADS, n_threads_batch=config.CPU_THREADS)
         if config.DEVICE == "gpu" and not on_gpu:
@@ -96,10 +120,10 @@ def _fit(model, text: str) -> str:
     return text
 
 
-def _embed_raw(texts: list[str]) -> np.ndarray:
+def _embed_raw(texts: list[str], *, download: bool = True) -> np.ndarray:
     """Embed texts into L2-normalized vectors (dimension per config.EMBEDDING_DIM)."""
     with _lock:
-        model = _load()
+        model = _load(download)
         raw = np.array(model.embed([_fit(model, text) for text in texts], normalize=False, truncate=False),
                        dtype=np.float32)
     if raw.ndim != 2 or len(raw) != len(texts):
@@ -128,7 +152,8 @@ _query_cache: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
 
 
 def embed_query(text: str) -> list[float]:
-    """Embed a search query into a dense vector."""
+    """Embed a search query into a dense vector. Search reads only, so a
+    model not downloaded yet raises ModelNotDownloaded (ADR 0357)."""
     query = text[:_PRETRIM_CHARS]
     if config.QUERY_INSTRUCTION:
         query = f"Instruct: {config.QUERY_INSTRUCTION}\nQuery: {query}"
@@ -138,7 +163,7 @@ def embed_query(text: str) -> list[float]:
         if held is not None:
             _query_cache.move_to_end(key)
             return held.tolist()
-    vector = _embed_raw([query])[0]
+    vector = _embed_raw([query], download=False)[0]
     with _lock:
         _query_cache[key] = vector
         _query_cache.move_to_end(key)

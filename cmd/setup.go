@@ -680,7 +680,7 @@ func setupBackend() backendPaths {
 	// Sanity check — the core runtime packages should import. If anything
 	// core is missing we give up loud; the extractor/LLM extras are probed
 	// later with graceful fallback.
-	coreReq := []string{"fastmcp", "qdrant_client", "chonkie", "rapidocr", "pypdfium2", "PIL"}
+	coreReq := []string{"fastmcp", "qdrant_client", "rapidocr", "pypdfium2", "PIL"}
 	if stillMissing := checkPythonImports(venvPython, coreReq); len(stillMissing) > 0 {
 		output.Fail("Core packages failed to install: " + strings.Join(stillMissing, ", "))
 	}

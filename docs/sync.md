@@ -57,8 +57,8 @@ The public relay at `wss://sync.alexandruleca.com` is the default — pass `--re
 
 - Qdrant points — content, metadata **and the stored vector**, streamed in batches. Each record carries the sender's `embedding_identity`; the importer rejects a missing or mismatched identity before any upsert, so both machines need the same embedding profile (see [embedding profile compatibility](#embedding-profile-compatibility)). Imports dedup by the record's logical ID.
 - Tags follow the latest retag. A memory the receiver already has keeps its content and vector, but takes the sender's tags, type and LLM-tagged flag when they were set more recently (`tagged_at`, stamped by `imprint retag` and background LLM tagging). So a memory created on one machine and retagged on the other gets the new tags on both. Ties keep the local tags. A retag always stamps past the tags it replaced, so the order holds even when the devices' clocks disagree. Memories retagged before this existed carry no stamp and stay as they are until their next retag ([ADR 0051](adr/0051-synced-tags-follow-the-latest-retag.md)).
-- Complete redacted source snapshots and character-span manifests, as bounded compressed checksummed frames after the point batches. Only complete validated transfers publish. Newer source update times win for heads; points still merge without deletions. Purge exclusions and project placement apply. Snapshot bundles include `source-snapshots.jsonl`. See [source memory](source-memory.md) for version compatibility and clock-skew limits.
-- Knowledge graph facts (SQLite `facts` table) — streamed in batches, deduped by `(subject, predicate, object, valid_from)`.
+- Complete redacted source snapshots and character-span manifests, as bounded compressed checksummed frames after the point batches. Only complete validated transfers publish. Newer source update times win for heads; points still merge without deletions. Purge exclusions and project placement apply: a source a purge excluded is neither offered nor sent, even while an interrupted purge has left its snapshot here. Snapshot bundles include `source-snapshots.jsonl`. See [source memory](source-memory.md) for version compatibility and clock-skew limits.
+- Knowledge graph facts are streamed in batches and deduplicated by `(subject, predicate, object, valid_from)`. An open copy cannot reopen an ended fact. Capable paired devices propagate the latest end time. A pair with an older release exchanges missing facts by key until both devices support updating end times ([ADR 0350](adr/0350-fact-ends-sync-between-capable-peers.md)).
 - Project placement rules (moves), with when each last changed and moves back as removed rules, to a peer that offers them. The receiver takes a rule newer than its own and moves its own copies of the memories it governs, as a move made there; when a job holds the queue, an `apply-placements` job does it next. Rules stream before memories, so memories that follow are placed by them ([ADR 0134](adr/0134-placement-rules-and-organize-proposals-sync.md)).
 - Organize's proposals and decisions, newest change winning, to a peer that offers them, with quotes and previews redacted again on arrival.
 - Memories that wait for LLM tagging, to a peer that offers them: the receiver marks those it has not classified as waiting too, so a device that runs LLM tagging tags them, and their tags come back like any classification. Each sync also says whether the device runs LLM tagging; with `tagger.llm` off and `tagger.peer` on (the default), a device paired with one that tags marks its new memories for it and never loads a tagging model itself ([ADR 0138](adr/0138-memories-that-wait-for-llm-tagging-travel-to-a-paired-device-that-tags.md)).
@@ -102,16 +102,16 @@ The backend reconnects through the same relay using a new, private pair capabili
 not the old share PIN or a device fingerprint. It verifies the paired workspace
 mapping and only runs the approved directions. About once a minute, when both
 workers can connect, each device lists what sync can change without reading
-vectors (each memory with its classification stamp, each fact, each source
-snapshot with its update time), the devices swap these lists, and each sends
+vectors (each memory with its classification stamp, each fact with its end time
+when supported, each source snapshot with its update time), the devices swap these lists, and each sends
 only what the other lacks or holds an older version of. An unchanged workspace
 sends nothing else. The records travel in chunks of up to 200 memories (with
 their vectors) or facts, or one source snapshot, and the receiver stores and
 acknowledges each before the next, so an interrupted sync keeps what arrived
 and the next attempt sends the rest. The sender prepares the next chunk while the other device stores the last ([ADR 0123](adr/0123-a-paired-sender-prepares-the-next-chunk-while-the-last-is-stored.md)). An attempt runs as long as it makes
-progress; it stops after 10 minutes without any. Both devices need the same
-release for this; a device on an older one gets and sends whole workspaces, as
-before ([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
+progress and stops after 10 minutes without any. Both devices need a compatible
+delta protocol version. A peer without it gets and sends whole workspaces
+([ADR 0116](adr/0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)).
 Received records are redacted again before they are stored; with
 `redact.privacy_filter` on, that takes about a second a memory on a CPU, so a
 first sync of a large workspace can store for hours, unless the sending device
@@ -209,6 +209,13 @@ named, so no device learns the ID of a memory it did not have. The other device
 deletes its copy when it is older than the deletion and passes the deletion on
 to its own pairings, and no device imports a memory older than a deletion it
 holds, so one that was away cannot bring it back. Deletions are kept 180 days.
+A copy is older when it was recorded before the deletion, or at or before the
+copy the deletion deleted, by the time that copy's origin recorded it, which
+the deletion carries ([ADR 0353](adr/0353-a-deletion-also-covers-the-copy-it-deleted-by-its-origins-time.md)).
+So a device whose clock lags keeps its deletions. A memory stored again after
+a deletion stays when the device that stores it again records it no earlier
+than the deletion and later than the copy deleted. A device on an older release
+compares by the deletion's time alone.
 
 | Deleted here by | Deleted on paired devices |
 | --- | --- |

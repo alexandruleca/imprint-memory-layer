@@ -6,7 +6,9 @@ description: Store one complete redacted readable source with a versioned charac
 - Status: Amended
 - Date: 2026-10-26
 - Amends: [ADR 0080](0080-conversations-are-relearned-when-their-reading-changes.md) — completion checks include the source profile and published manifest
-- Amended by: [ADR 0196](0196-a-file-gone-from-disk-keeps-its-snapshot.md) — pruning a file gone from disk keeps its snapshot, marked missing, for a set time
+- Amended by:
+  - [ADR 0196](0196-a-file-gone-from-disk-keeps-its-snapshot.md) — pruning a file gone from disk keeps its snapshot, marked missing, for a set time
+  - [ADR 0354](0354-the-legacy-chonkie-chunking-helpers-are-removed.md) — no legacy Chonkie helpers are kept for direct callers
 - Related: [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md), [ADR 0015](0015-workspace-roots-and-source-purge.md), [ADR 0020](0020-explicit-pairing-and-automatic-workspace-sync.md), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md), [ADR 0082](0082-retain-readable-conversation-evidence.md), [source memory](../source-memory.md)
 
 ## Context

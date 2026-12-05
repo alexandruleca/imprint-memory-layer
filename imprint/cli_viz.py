@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from imprint import config, vectorstore as vs, imprint_graph as kg
 from imprint import topics as _topics
 from imprint import chat as chat_mod, chat_store
-from imprint.http_security import local_host, local_origin, loopback_address
+from imprint.http_security import FRAME_HEADERS, local_host, loopback_address, own_origin
 from qdrant_client import models as qm
 
 DEFAULT_PORT = 8420
@@ -272,21 +272,23 @@ def build_node_page(project: str = "", type_: str = "", domain: str = "",
 
 def search_nodes(query: str, project: str = "", type_: str = "",
                  domain: str = "", limit: int = 20, mode: str = "hybrid", workspace: str | None = None) -> dict:
-    """Semantic search wrapper."""
+    """Semantic search wrapper. ``notes`` says when search ran without its
+    semantic channel (ADR 0356)."""
     tag_filters = {}
     if domain:
         tag_filters["domain"] = [domain]
 
+    notes: list[str] = []
     results = vs.search(
         query=query,
         limit=limit,
         project=project,
         type=type_,
-        tag_filters=tag_filters if tag_filters else None, mode=mode, workspace=workspace,
+        tag_filters=tag_filters if tag_filters else None, mode=mode, workspace=workspace, notes=notes,
     )
     for row in results:
         row["label"] = _extract_label(row.get("content", ""), row.get("source", ""))
-    return {"nodes": results}
+    return {"nodes": results, "notes": notes}
 
 
 def get_memory(node_id: str, workspace: str | None = None) -> dict:
@@ -3465,12 +3467,19 @@ class VizHandler(http.server.BaseHTTPRequestHandler):
         if not super().parse_request():
             return False
         origin = self.headers.get("Origin")
-        if (not loopback_address(self.client_address[0])
-                or not local_host(self.headers.get("Host", ""))
-                or (origin is not None and not local_origin(origin))):
+        host = self.headers.get("Host", "")
+        # Its own page's origin only, as the dashboard API (ADR 0355).
+        if (not loopback_address(self.client_address[0]) or not local_host(host)
+                or (origin is not None and not own_origin(origin, host))):
             self.send_error(403, "Only local dashboard requests are allowed")
             return False
         return True
+
+    def end_headers(self):
+        # No page of another origin may embed it (ADR 0359).
+        for name, value in FRAME_HEADERS:
+            self.send_header(name, value)
+        super().end_headers()
 
     def do_GET(self):
         parsed = urlparse(self.path)

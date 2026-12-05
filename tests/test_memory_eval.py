@@ -273,8 +273,8 @@ class HarnessLatencyTests(unittest.TestCase):
         from collections import OrderedDict
         from evals.memory import harness
         from imprint import embeddings
-        served = lambda texts: np.array([[1.0, 0.0]] * len(texts))
-        model = Mock(side_effect=lambda texts: np.array([[0.0, 1.0]] * len(texts)))
+        served = lambda texts, download=True: np.array([[1.0, 0.0]] * len(texts))
+        model = Mock(side_effect=lambda texts, download=True: np.array([[0.0, 1.0]] * len(texts)))
         with patch.object(embeddings, '_embed_raw', served), patch.object(embeddings, '_query_cache', OrderedDict()):
             self.assertEqual(embeddings.embed_query('what timeout fixed the hang?'), [1.0, 0.0])
             cache = embeddings._query_cache

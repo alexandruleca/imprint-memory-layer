@@ -84,7 +84,7 @@ class FusionEquivalenceTests(unittest.TestCase):
         self.assertEqual([r['id'] for r in fused], ['answer', 'weak'])
         self.assertEqual(fused[1]['match_type'], 'semantic')
         self.assertGreater(fused[1]['lexical_score'], 0)  # still reported, only not ranked
-        with patch.object(retrieval, 'LEXICAL_RANK_MIN', 0.0):  # the rule before ADR 0351
+        with patch.object(retrieval, 'LEXICAL_RANK_MIN', 0.0):  # the rule before ADR 0363
             self.assertEqual([r['id'] for r in retrieval.fuse(query, semantic, [])], ['weak', 'answer'])
 
     def test_identifiers_and_verbatim_matches_keep_their_lexical_rank(self):

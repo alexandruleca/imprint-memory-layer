@@ -42,7 +42,7 @@ from . import commands
 from . import queue as job_queue
 from . import updates
 from . import dashboard_auth
-from .http_security import local_origin, local_host, loopback_address
+from .http_security import NoFraming, local_origin, local_host, loopback_address, own_origin
 from .workspace_policy import workspace_name
 from .processes import is_alive
 
@@ -71,6 +71,8 @@ from .cli_viz import (
 
 app = FastAPI(title="Imprint API", version="1.0.0")
 app.state.container_bind = False
+# Exact loopback origins of a dashboard development server, from `--dev-origin` (ADR 0355).
+app.state.dev_origins = frozenset()
 app.state.server = None  # The DashboardServer serving this app, if any.
 app.state.dashboard_secret = dashboard_auth.consume_launch_secret()
 
@@ -84,9 +86,16 @@ async def embedding_profile_conflict(_request: Request, error: vs.EmbeddingProfi
     }, status_code=409)
 
 
+class DevelopmentCORS(CORSMiddleware):
+    """Cross-origin access only for the origins `--dev-origin` names (ADR 0355).
+    The dashboard's own pages are same-origin and need none."""
+
+    def is_allowed_origin(self, origin: str) -> bool:
+        return origin in app.state.dev_origins
+
+
 app.add_middleware(
-    CORSMiddleware,
-    allow_origin_regex=r"http://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?",
+    DevelopmentCORS,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],
@@ -111,9 +120,12 @@ async def reject_remote_origin(request: Request, call_next):
         return await boundary(request, call_next)
     if request.headers.get('x-imprint-extension-id') is not None:
         return JSONResponse({'detail': 'Browser clients must use the capture API'}, status_code=403)
+    # A page may call the API only from the dashboard's own origin, or from a
+    # development origin the launcher was given (ADR 0355).
     origin = request.headers.get("origin")
-    if origin is not None and not local_origin(origin):
-        return JSONResponse({"detail": "Only local dashboard origins are allowed"}, status_code=403)
+    if origin is not None and not (own_origin(origin, request.headers.get("host", ""))
+                                   or origin in app.state.dev_origins):
+        return JSONResponse({"detail": "Only the dashboard's own origin is allowed"}, status_code=403)
     return await call_next(request)
 
 
@@ -153,6 +165,10 @@ async def invalidate_summaries_after_writes(request: Request, call_next):
         from . import dashboard_summary
         dashboard_summary.invalidate()
     return response
+
+
+# Added last, so it wraps every other middleware: their refusals carry it too (ADR 0359).
+app.add_middleware(NoFraming)
 
 
 def _scheduled_prompt(entry: dict) -> dict:
@@ -308,7 +324,11 @@ def api_search(
         scope = workspace_name(workspace) if workspace else None
     except ValueError as error:
         return JSONResponse({"detail": str(error)}, status_code=400)
-    return search_nodes(q, project=project, type_=type, domain=domain, limit=limit, mode=mode, workspace=scope)
+    from .embeddings import ModelNotDownloaded
+    try:
+        return search_nodes(q, project=project, type_=type, domain=domain, limit=limit, mode=mode, workspace=scope)
+    except ModelNotDownloaded as error:  # semantic mode (ADR 0357); hybrid answers without the model (ADR 0356)
+        return JSONResponse({"detail": str(error)}, status_code=503)
 
 
 @app.get("/api/neighbors")
@@ -2695,8 +2715,10 @@ class DashboardServer(uvicorn.Server):
     """
 
     def __init__(self, host: str = "127.0.0.1", port: int = 8420):
+        # NoFraming outside the app too: the error page Starlette writes for an
+        # unhandled exception comes from outside its middleware (ADR 0359).
         super().__init__(uvicorn.Config(
-            app, host=host, port=port, log_level="info", proxy_headers=False,
+            NoFraming(app), host=host, port=port, log_level="info", proxy_headers=False,
             ws_max_size=2_000_000, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
         ))
         self.restart_requested = False
@@ -2747,6 +2769,9 @@ def main():
     parser.add_argument("--container-bind", action="store_true",
                         help="Allow 0.0.0.0 inside a container; publish its port on host loopback only")
     parser.add_argument("--dev", action="store_true", help="Development mode (no static mount)")
+    parser.add_argument("--dev-origin", action="append", default=[], metavar="ORIGIN",
+                        help="With --dev: also accept this exact loopback origin, the dashboard's "
+                             "development server (e.g. http://localhost:3000); repeatable")
     parser.add_argument("--no-browser", action="store_true", help="Don't open browser")
     parser.add_argument("--auto-shutdown", action="store_true",
                         help="Shut down when the UI disconnects (used by `imprint ui`)")
@@ -2754,6 +2779,14 @@ def main():
     if args.host not in {"127.0.0.1", "localhost", "::1"} and not (args.container_bind and args.host == "0.0.0.0"):
         parser.error("The dashboard supports loopback access only; authenticated remote mode is not implemented")
     app.state.container_bind = args.container_bind and args.host == "0.0.0.0"
+    if args.dev_origin and not args.dev:
+        parser.error("--dev-origin is for development with --dev")
+    # A browser's Origin has no path and a lower-case host.
+    dev_origins = {origin.rstrip("/").lower() for origin in args.dev_origin}
+    for origin in dev_origins:
+        if not local_origin(origin):
+            parser.error(f"--dev-origin must be an http origin on loopback, such as http://localhost:3000: {origin}")
+    app.state.dev_origins = frozenset(dev_origins)
 
     if not args.dev:
         mount_static()

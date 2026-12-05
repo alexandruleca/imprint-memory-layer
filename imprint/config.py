@@ -55,7 +55,7 @@ if QUERY_INSTRUCTION == "auto":
 
 def shipped_embedding() -> bool:
     """Whether search embeds with the shipped model as shipped: the vectors
-    Imprint's similarity cut-off was measured on (ADR 0352)."""
+    Imprint's similarity cut-off was measured on (ADR 0364)."""
     return (MODEL_NAME == _profiles.EMBEDDING_REPO and MODEL_FILE == _profiles.EMBEDDING_FILE
             and EMBEDDING_DIM == _profiles.EMBEDDING_DIM and POOLING in ("auto", "last")
             and QUERY_INSTRUCTION == _profiles.QUERY_INSTRUCTION)
@@ -81,8 +81,6 @@ QDRANT_NO_SPAWN = _get("qdrant.no_spawn")
 CHUNK_OVERLAP = _get("chunker.overlap")
 CHUNK_SIZE_CODE = _get("chunker.size_code")
 CHUNK_SIZE_PROSE = _get("chunker.size_prose")
-# Legacy alias
-CHUNK_SIZE_CHARS = int(os.environ.get("IMPRINT_CHUNK_SIZE", str(CHUNK_SIZE_PROSE)))
 CHUNK_HARD_MAX = _get("chunker.hard_max")
 
 # ── Hugging Face Hub ───────────────────────────────────────────

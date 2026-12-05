@@ -626,7 +626,87 @@ class RefGuardTests(DispatchCase):
 
         self.assertEqual(run['outcome'], 'review', run)
         self.assertEqual(self.notes(), [])
-        self.assertIn('refs/heads/dev', json.loads(store.get(run['id'])['guard'])['refs'])
+        # Compared once at its end, the record leaves the run's row, and lists of runs never read it.
+        self.assertIsNone(store.get(run['id'])['guard'])
+        self.assertNotIn('guard', store.recent(1)[0])
+        self.assertNotIn('guard', store.runs_of(self.task)[0])
+        # A store an earlier release left with ended runs' records is cleared when a process first opens it.
+        store.update(run['id'], guard=json.dumps({'path': str(self.repo), 'refs': {}, 'head': ''}))
+        store._ready.clear()
+        self.assertIsNone(store.get(run['id'])['guard'])
+
+    def test_no_list_of_runs_reads_a_runs_recorded_refs(self):
+        from imprint import agents_live
+        run = dispatched.run(self.task)
+        recorded = json.dumps({'path': str(self.repo), 'refs': {}, 'head': ''})
+        store.update(run['id'], ended_at=None, guard=recorded)  # as while it is under way
+        self.assertEqual(store.get(run['id'])['guard'], recorded)
+        [running] = [r for r in store.unfinished() if r['id'] == run['id']]
+        self.assertNotIn('guard', running)
+        self.assertNotIn('guard', store.recent(1)[0])
+        self.assertNotIn('guard', store.runs_of(self.task)[0])
+        [shown] = agents_live._dispatch_runs([run['conversation']], [run['session']])
+        self.assertNotIn('guard', shown)
+        store.update(run['id'], ended_at=time.time())
+        self.assertTrue(store.uncleaned({'default'}))
+        self.assertTrue(all('guard' not in r for r in store.uncleaned({'default'})))
+
+    def during_end(self, change):
+        """``change`` made as the run's end begins, after its session exited: as the session or
+        the person would have made it while the run was under way."""
+        remove_temp = dispatched._remove_temp
+
+        def changed_then_removed(run):
+            change()
+            return remove_temp(run)
+        return patch.object(dispatched, '_remove_temp', changed_then_removed)
+
+    def test_a_task_deleted_during_the_run_still_has_the_runs_end_recorded(self):
+        def person():
+            _git(self.repo, 'branch', 'mine')  # the person's own work meanwhile
+            tasks.delete(self.task)
+
+        with self.during_end(person), self.assertLogs('imprint.dispatch.dispatched', 'WARNING') as logged:
+            run = dispatched.run(self.task)
+
+        self.assertIsNotNone(run['ended_at'])
+        self.assertEqual(run['outcome'], 'stopped', run)
+        self.assertIn('refs/heads/mine was created', '\n'.join(logged.output))
+        self.assertIsNone(store.get(run['id'])['guard'])
+
+    def test_hundreds_of_new_refs_are_counted_and_the_run_still_ends(self):
+        head = subprocess.run(['git', '-C', str(self.repo), 'rev-parse', 'HEAD'], capture_output=True,
+                              text=True, check=True).stdout.strip()
+        made = ''.join(f'create refs/tags/release-candidate-build-{n:04d}-of-the-nightly-train {head}\n'
+                       for n in range(400))
+
+        def session():
+            subprocess.run(['git', '-C', str(self.repo), 'update-ref', '--stdin'], input=made, text=True,
+                           check=True, capture_output=True)
+
+        with patch.dict(os.environ, {'FAKE_MODE': 'crash'}), self.during_end(session):
+            run = dispatched.run(self.task)
+
+        self.assertIsNotNone(run['ended_at'])
+        self.assertEqual(run['outcome'], 'failed', run)
+        self.assertIsNone(tasks.get(self.task).get('holder'))  # its claim is released
+        [note] = self.notes()
+        self.assertIn('refs/tags/release-candidate-build-0000-of-the-nightly-train was created', note)
+        self.assertIn('\nand 350 more\n', note)
+        self.assertTrue(any('Its claim is released.' in e['data'].get('text', '')
+                            for e in tasks.history(self.task) if e['kind'] == 'comment'))
+
+    def test_a_ref_name_that_reads_as_a_mention_addresses_no_one(self):
+        moves = [['branch', 'x-@' + 'a' * 70], ['branch', 'y-@codex']]
+        with patch.dict(os.environ, {'FAKE_GIT': json.dumps(moves)}):
+            run = dispatched.run(self.task)
+
+        self.assertEqual(run['outcome'], 'review', run)
+        [note] = self.notes()
+        self.assertIn('refs/heads/y-@codex was created', note)
+        self.assertIn('refs/heads/x-@' + 'a' * 70 + ' was created', note)
+        comment = next(e for e in tasks.history(self.task) if e['kind'] == 'comment' and e['data']['text'] == note)
+        self.assertEqual(comment['data'].get('to'), ['user'])
 
 
 class SkillTests(DispatchCase):

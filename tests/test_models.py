@@ -41,7 +41,7 @@ class EncodingTests(unittest.TestCase):
         embeddings._query_cache.clear()
         self.addCleanup(embeddings._query_cache.clear)
         vectors = iter(np.eye(4, dtype=np.float32)[:, None, :])
-        with patch.object(embeddings, '_embed_raw', side_effect=lambda texts: next(vectors)) as run:
+        with patch.object(embeddings, '_embed_raw', side_effect=lambda texts, **_: next(vectors)) as run:
             first = embeddings.embed_query('How is auth configured?')
             self.assertEqual(embeddings.embed_query('How is auth configured?'), first)
             self.assertEqual(run.call_count, 1)
@@ -114,7 +114,7 @@ class EncodingTests(unittest.TestCase):
         with patch.object(embeddings, '_model', None), patch.object(embeddings, '_on_gpu', False), \
                 patch.object(embeddings, '_specials', 0), \
                 patch.object(embeddings, 'hf_hub_download', return_value='/models/embedding.gguf'), \
-                patch('imprint.downloads.verify_archive'), \
+                patch('imprint.downloads.verify_once'), \
                 patch('imprint.llama_runtime.load', return_value=(model, False)) as load:
             self.assertIs(embeddings._load(), model)
         self.assertEqual(load.call_args.kwargs['n_ubatch'], config.MAX_SEQ_LENGTH)

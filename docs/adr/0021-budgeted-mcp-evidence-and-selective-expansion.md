@@ -5,7 +5,7 @@ description: Compact search excerpts, explicit context expansion and measured to
 
 - Status: Amended
 - Date: 2026-10-23
-- Amended by: [ADR 0350](0350-a-search-page-shows-each-stretch-of-text-once.md) — compact search and recall fold a result whose excerpt is mostly on the page already into an `also:` line
+- Amended by: [ADR 0362](0362-a-search-page-shows-each-stretch-of-text-once.md) — compact search and recall fold a result whose excerpt is mostly on the page already into an `also:` line
 - Related: [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md), [ADR 0006](0006-durable-mcp-and-preserved-client-config.md), [ADR 0019](0019-reproducible-benchmark-evidence.md)
 - Restructured: 2026-10-25
 

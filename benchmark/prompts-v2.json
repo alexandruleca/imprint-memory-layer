@@ -5,8 +5,8 @@
     "name": "Chunking system",
     "prompt": "How does the chunking system work in this project? Explain the dispatch logic, what chunker is used for code vs prose, and the overlap strategy.",
     "checks": [
-      "CodeChunker|tree.sitter",
-      "SemanticChunker",
+      "CodeChunker|tree.sitter|size_code|4000",
+      "SemanticChunker|span",
       "overlap"
     ]
   },

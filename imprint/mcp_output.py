@@ -142,10 +142,13 @@ def _also_cost(folded: list) -> int:
     return len(also_line(folded)) + 1 if folded else 0
 
 
-def compact_search(results, query, workspace, offset, limit, max_chars, threshold, lexical_min=0.0):
+def compact_search(results, query, workspace, offset, limit, max_chars, threshold, lexical_min=0.0, notes=()):
     """Emit whole result blocks and a continuation that never skips hidden hits.
-    A result below ``threshold`` and ``lexical_min`` is skipped (retrieval.relevant)."""
+    A result below ``threshold`` and ``lexical_min`` is skipped (retrieval.relevant).
+    ``notes`` are search's own (a semantic channel that was unavailable), one
+    line each under the header."""
     header = f'Workspace: {workspace}. Search evidence; verify live sources before edits.\n'
+    header += ''.join(note + '\n' for note in notes)
     blocks = []   # [block, the results folded into it]
     shown = Shown()
     used, advanced = len(header), 0
@@ -198,7 +201,7 @@ def compact_search(results, query, workspace, offset, limit, max_chars, threshol
     if not blocks:
         # Nothing on this page passed the relevance rule. Results further down
         # rank lower, by less similarity and no lexical rank, so no next page is
-        # offered (ADR 0352).
+        # offered (ADR 0364).
         return header + 'No relevant matches. Read the relevant files directly if needed.'
     footer = f'More results may exist: offset={offset + advanced}; use filters or get_memory for selected evidence.' if more else ''
     return header + ''.join(block[:-1] + also_line(folded) + '\n\n' if folded else block

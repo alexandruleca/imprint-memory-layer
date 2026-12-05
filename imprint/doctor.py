@@ -93,7 +93,7 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
     def check(name, ok, detail, action=''):
         checks.append({'name': name, 'status': 'ok' if ok else 'attention', 'detail': detail, 'action': action if not ok else ''})
     check('python', sys.version_info >= (3, 12), '.'.join(map(str, sys.version_info[:3])), 'Run imprint bootstrap to provision managed Python 3.12.')
-    for package in ('fastmcp', 'qdrant-client', 'chonkie', 'fastapi', 'python-multipart'):
+    for package in ('fastmcp', 'qdrant-client', 'fastapi', 'python-multipart'):
         try:
             check('dependency:' + package, True, importlib.metadata.version(package))
         except importlib.metadata.PackageNotFoundError:

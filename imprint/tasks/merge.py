@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
+import time
 
 from .actors import ACTORS, SYSTEM, _actor
 from .store import ID_ALPHABET, _append, _project, _reading, _writing
@@ -55,6 +57,15 @@ def import_events(events: list[dict], workspace: str | None = None) -> int:
                 if row is None or (wall, counter) > (row['wall'], row['counter']):
                     conn.execute('INSERT INTO clock (one, wall, counter) VALUES (1, ?, ?) ON CONFLICT (one) DO UPDATE '
                                  'SET wall = excluded.wall, counter = excluded.counter', (wall, counter))
+                # A claim whose lease has not arrived yet still needs a local
+                # receive time, or its remote recorded_at looks Stale here.
+                if str(event['kind']) == 'claimed':
+                    claim_id, recorded = str(event['id']), float(event['recorded_at'])
+                    if conn.execute('SELECT 1 FROM leases WHERE claim = ?', (claim_id,)).fetchone() is None:
+                        conn.execute(
+                            'INSERT INTO leases (claim, renewed_at, active_at, pid, device, received_at, stamped_at) '
+                            'VALUES (?, ?, ?, NULL, ?, ?, ?)',
+                            (claim_id, recorded, recorded, str(event['device']), time.time(), recorded))
         for uid in touched:
             if conn.execute("SELECT 1 FROM events WHERE task = ? AND kind = 'deleted'", (uid,)).fetchone():
                 conn.execute("UPDATE events SET data = '{}' WHERE task = ? AND kind != 'deleted'", (uid,))
@@ -136,7 +147,9 @@ def sync_export(keys: list[str], workspace: str | None = None) -> list[dict]:
         rows = conn.execute('SELECT * FROM events ORDER BY hlc, id')
         records = [{'type': 'event', **event} for event in map(_event_record, rows) if event['id'] in wanted['e']]
         records += [{'type': 'lease', 'claim': row['claim'], 'renewed_at': row['renewed_at'], 'active_at': row['active_at'],
-                     'device': row['device']} for row in conn.execute('SELECT * FROM leases') if row['claim'] in wanted['l']]
+                     'device': row['device'],
+                     **({'stamped_at': row['stamped_at']} if row['stamped_at'] is not None else {})}
+                    for row in conn.execute('SELECT * FROM leases') if row['claim'] in wanted['l']]
         records += [{'type': 'setting', 'key': row['key'], 'value': row['value'], 'updated_at': row['updated_at']}
                     for row in conn.execute('SELECT * FROM settings') if row['key'] in wanted['s']]
         records += [{'type': 'read', 'id': key} for key in sorted(wanted['r'])]
@@ -212,10 +225,21 @@ def sync_import(records: list[dict], workspace: str | None = None) -> dict[str, 
                     if held is not None and held['renewed_at'] >= renewed:
                         stats['skipped'] += 1
                         continue
-                    conn.execute('INSERT INTO leases (claim, renewed_at, active_at, pid, device) VALUES (?, ?, ?, NULL, ?) '
-                                 'ON CONFLICT (claim) DO UPDATE SET renewed_at = excluded.renewed_at, '
-                                 'active_at = MAX(COALESCE(active_at, 0), COALESCE(excluded.active_at, 0)), '
-                                 'pid = NULL, device = excluded.device', (claim, renewed, active, str(record.get('device') or '')))
+                    # Earlier releases send no stamp: their renewed_at is the holder's clock.
+                    stamped = _number(record['stamped_at']) if record.get('stamped_at') is not None else None
+                    # A renewal stamps the holder's clock and versions the lease at
+                    # that time or later, so a stamp past its version is no renewal.
+                    if stamped is not None and not (math.isfinite(stamped) and stamped <= renewed):
+                        stats['skipped'] += 1
+                        continue
+                    conn.execute(
+                        'INSERT INTO leases (claim, renewed_at, active_at, pid, device, received_at, stamped_at) '
+                        'VALUES (?, ?, ?, NULL, ?, ?, ?) '
+                        'ON CONFLICT (claim) DO UPDATE SET renewed_at = excluded.renewed_at, '
+                        'active_at = MAX(COALESCE(active_at, 0), COALESCE(excluded.active_at, 0)), '
+                        'pid = NULL, device = excluded.device, received_at = excluded.received_at, '
+                        'stamped_at = excluded.stamped_at',
+                        (claim, renewed, active, str(record.get('device') or ''), time.time(), stamped))
                     stats['updated' if held is not None else 'inserted'] += 1
                 elif kind == 'setting':
                     key, value, at = str(record['key']), record['value'], _number(record['updated_at'])

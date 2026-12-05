@@ -50,7 +50,7 @@ PRELUDE = textwrap.dedent('''
     if os.environ.get('REL_FAKE_EMBED') == '1':
         import numpy as _np
         from imprint import config as _cfg, embeddings as _emb
-        def _fake(texts):
+        def _fake(texts, download=True):
             rows = []
             for t in texts:
                 seed = int(hashlib.sha256(t.encode('utf-8')).hexdigest()[:8], 16)

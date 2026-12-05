@@ -171,6 +171,7 @@ def import_records(records: list[dict]) -> dict[str, int]:
     from . import sync_deletions
     from .config_schema import resolve
     deleted = sync_deletions.held(None, 'recordings')
+    deleted_copies = sync_deletions.deleted_copies(None, 'recordings')
     limit = int(resolve('audio.max_file_size_mb')[0]) * 1024 * 1024
     for record in records:
         rid = str(record.get('id') or '')
@@ -183,7 +184,8 @@ def import_records(records: list[dict]) -> dict[str, int]:
         except (TypeError, ValueError):
             stats['skipped'] += 1
             continue
-        if (rid in deleted and details['started_at'] < deleted[rid]) or not 0 <= size <= limit:
+        if (rid in deleted and sync_deletions.covers(deleted[rid], deleted_copies.get(rid), details['started_at'])) \
+                or not 0 <= size <= limit:
             stats['skipped'] += 1
             continue
         folder = recordings.root() / rid

@@ -361,7 +361,7 @@ def _files(workspace=None, suffixes=None) -> list[dict]:
     clause, args = _suffixes(suffixes) if suffixes else ('', [])
     with _db() as conn:
         rows = conn.execute(
-            "SELECT source, project, updated_at, json_extract(metadata, '$.kind') AS kind, "
+            "SELECT source, project, version, updated_at, json_extract(metadata, '$.kind') AS kind, "
             "json_extract(metadata, '$.provenance') AS provenance, "
             "json_extract(metadata, '$.details.data_file.format') AS data_format, "
             "json_extract(metadata, '$.details.media') AS media, "
@@ -371,7 +371,8 @@ def _files(workspace=None, suffixes=None) -> list[dict]:
     heads = []
     for row in rows:
         provenance = json.loads(row['provenance']) if row['provenance'] else {}
-        heads.append({'source': row['source'], 'project': row['project'], 'updated_at': row['updated_at'],
+        heads.append({'source': row['source'], 'project': row['project'], 'version': row['version'],
+                      'updated_at': row['updated_at'],
                       'kind': row['kind'] or '', 'provenance': provenance if isinstance(provenance, dict) else {},
                       'data_format': row['data_format'] or '', 'media': row['media'] or '', MISSING: row['missing']})
     return heads
@@ -391,6 +392,74 @@ def remove(source: str | None = None, project: str | None = None, workspace=None
     if not preserve_associations:
         from .project_associations import forget
         forget(metadata, workspace)
+
+
+# ── Heads an interrupted move or purge left behind ────────────────────
+#
+# A move publishes a source's head under its new project, then removes the
+# old one (projects._apply_rules); a purge deletes the chunks, then the head.
+# Interrupted between the two, a head stays that no chunk backs: upkeep's
+# ``orphan-heads`` step and ``vectorstore.replace_source`` remove it.
+
+def _head_rows(rows) -> list[dict]:
+    return [{'source': row['source'], 'project': row['project'], 'version': row['version'],
+             'updated_at': row['updated_at'], MISSING: row['missing']} for row in rows]
+
+
+def shared_heads(workspace=None) -> list[dict]:
+    """The heads of every source held under more than one project, with
+    their version, update time and missing mark. One query that reads
+    only the heads it returns, so a due check may make it often."""
+    if not (config.get_data_dir() / 'source-snapshots.sqlite3').exists():
+        return []
+    ws = _workspace(workspace)
+    with _db() as conn:
+        rows = conn.execute(
+            f"SELECT source, project, version, updated_at, json_extract(metadata, '$.{MISSING}') AS missing "
+            "FROM heads WHERE workspace=? AND source IN (SELECT source FROM heads WHERE workspace=? "
+            "GROUP BY source HAVING count(*) > 1) ORDER BY source, project", (ws, ws)).fetchall()
+    return _head_rows(rows)
+
+
+def heads_of(source: str, workspace=None) -> list[dict]:
+    """Every head of ``source``, one per project holding it."""
+    if not (config.get_data_dir() / 'source-snapshots.sqlite3').exists():
+        return []
+    with _db() as conn:
+        rows = conn.execute(
+            f"SELECT source, project, version, updated_at, json_extract(metadata, '$.{MISSING}') AS missing "
+            'FROM heads WHERE workspace=? AND source=? ORDER BY project', (_workspace(workspace), source)).fetchall()
+    return _head_rows(rows)
+
+
+def discard(head: dict, workspace=None, *, forget_associations: bool) -> bool:
+    """Remove one head, only while it is still the version ``head`` names:
+    one published meanwhile (a sync, an ingest) stays. ``forget_associations``
+    also drops its source's project associations, as a purge does; an
+    orphan beside a live head of the same source shares them, so keeps them."""
+    key = (_workspace(workspace), head['project'], head['source'], head['version'])
+    with _db() as conn:
+        row = conn.execute('SELECT metadata FROM heads WHERE workspace=? AND project=? AND source=? AND version=?',
+                           key).fetchone()
+        if row is None:
+            return False
+        conn.execute('DELETE FROM heads WHERE workspace=? AND project=? AND source=? AND version=?', key)
+    if forget_associations:
+        from .project_associations import forget
+        forget([json.loads(row['metadata'])], workspace)
+    return True
+
+
+def shareable(metadata, workspace) -> list[dict]:
+    """The heads of ``metadata`` that may leave this device: none of a
+    source a purge excluded (ADR 0015), which an interrupted purge leaves
+    behind until upkeep removes it."""
+    from .workspace_policy import exclusion_rules, record_excluded
+    rules = exclusion_rules(workspace)
+    if not rules:
+        return list(metadata)
+    return [meta for meta in metadata
+            if not record_excluded({**(meta.get('provenance') or {}), 'source': meta['source']}, rules)]
 
 
 # ── Heads of files gone from disk (ADR 0196) ──────────────────────────
@@ -515,8 +584,9 @@ def rehome(snapshot, project):
 
 
 def export_parts(workspace, metadata=None):
-    """Transfer frames of the workspace's snapshots, or of ``metadata``'s."""
-    for meta in list_metadata(workspace) if metadata is None else metadata:
+    """Transfer frames of the workspace's snapshots, or of ``metadata``'s,
+    leaving out those of sources a purge excluded."""
+    for meta in shareable(list_metadata(workspace) if metadata is None else metadata, _workspace(workspace)):
         snapshot = get(meta['source'], meta['project'], workspace)
         # Export redacts again, including snapshots created under an older policy.
         snapshot = sanitize(snapshot)

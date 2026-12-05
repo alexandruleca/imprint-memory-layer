@@ -11,11 +11,11 @@ Results and their interpretation: [docs/evaluation/memory-lifecycle.md](../../do
 | `dataset.py` | Loads a dataset and refuses labels that cannot be scored (an answer stored after its query, a stale memory nothing supersedes). Odd query numbers are the dev split, even ones the test split. |
 | `corpus.py` | Distractors: passages of this repository at a pinned commit (15%) and LongMemEval-S chat turns (85%); each size is a subset of the next. |
 | `vectors.py` | Embedding cache keyed by the exact text Imprint embeds: collect the texts, embed them once on the fastest host, replay from the cache. |
-| `harness.py` | Replays the sessions through Imprint's own `store` and `search_rows`, renders every result with `compact_search` in several views (the defaults, tighter and wider budgets, and `ungated`, the relevance rule before ADR 0352), and writes `results.jsonl`, `sizes.json` and a report. Latency is warm and serial at the final corpus state, with each query embedded by this host's model, never from the cache. |
-| `metrics.py`, `report.py` | Recall, precision, MRR, nDCG, answer visibility (a block of its own) and answer on page (also when folded under a block that shows its text, ADR 0350), temporal and exposure measures; paired bootstrap intervals; quality-gate checks. |
-| `folding.py` | What folding (ADR 0350) changes on a page: docs/ at the pinned revision ingested with Imprint's chunker, each ADR's title and description asked, every page rendered with and without folding from one ranking. |
-| `fusion.py` | Lexical rank floor selection over a run made with `--fusion-floors`, by the rule registered in docs/evaluation/log.md (ADR 0351). |
-| `gate.py` | Relevance-gate calibration over a run's recorded rankings, by the rule registered in docs/evaluation/log.md (ADR 0352). |
+| `harness.py` | Replays the sessions through Imprint's own `store` and `search_rows`, renders every result with `compact_search` in several views (the defaults, tighter and wider budgets, and `ungated`, the relevance rule before ADR 0364), and writes `results.jsonl`, `sizes.json` and a report. Latency is warm and serial at the final corpus state, with each query embedded by this host's model, never from the cache. |
+| `metrics.py`, `report.py` | Recall, precision, MRR, nDCG, answer visibility (a block of its own) and answer on page (also when folded under a block that shows its text, ADR 0362), temporal and exposure measures; paired bootstrap intervals; quality-gate checks. |
+| `folding.py` | What folding (ADR 0362) changes on a page: docs/ at the pinned revision ingested with Imprint's chunker, each ADR's title and description asked, every page rendered with and without folding from one ranking. |
+| `fusion.py` | Lexical rank floor selection over a run made with `--fusion-floors`, by the rule registered in docs/evaluation/log.md (ADR 0363). |
+| `gate.py` | Relevance-gate calibration over a run's recorded rankings, by the rule registered in docs/evaluation/log.md (ADR 0364). |
 | `gates.json` | Minimums and maximums the scheduled CI run must meet. |
 
 ## Run
@@ -38,7 +38,7 @@ python -m evals.memory.harness report RUN_DIR   # rebuild report.json and report
 python -m evals.memory.harness check RUN_DIR    # exit 1 when a quality gate in gates.json is missed
 python -m evals.memory.fusion RUN_DIR           # lexical rank floor selection (a run with --fusion-floors)
 python -m evals.memory.gate RUN_DIR             # relevance-gate calibration
-python -m evals.memory.folding --run-dir DIR    # folding on overlapping chunks of real files (ADR 0350)
+python -m evals.memory.folding --run-dir DIR    # folding on overlapping chunks of real files (ADR 0362)
 ```
 
 Runs are written to `runs/` and not committed. The reports, configurations and rule selections of runs that documents cite are kept in `reports/<run>/`.

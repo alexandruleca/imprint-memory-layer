@@ -34,7 +34,7 @@ Two memories are near-duplicates of others; scores count a duplicate's gain once
 ## Metrics
 
 Ranking metrics (Recall@k, MRR, nDCG@10, P@5) score the ranked list. Output metrics score the page `search` returns at its defaults (5 results, 4,000 characters):
-**answer seen** means a gold memory has a block on the page; **answer on page** also counts one folded under another block ([ADR 0350](../adr/0350-a-search-page-shows-each-stretch-of-text-once.md)).
+**answer seen** means a gold memory has a block on the page; **answer on page** also counts one folded under another block ([ADR 0362](../adr/0362-a-search-page-shows-each-stretch-of-text-once.md)).
 **Current first** is the share of temporal queries whose current decision ranks above the replaced one; **stale only** is the share that shows the replaced decision without the current one.
 Tokens use the embedding model's tokenizer. Latency is warm, serial and at the final corpus state.
 
@@ -74,7 +74,7 @@ The run also ranked each question with a lexical floor: a candidate takes a lexi
 
 Each cell is nDCG@10 / answer seen, over all 41 answerable questions.
 On dev, floor 0.5 lost an answer at 1,000 and was dropped; floor 2 had the highest mean nDCG@10.
-On test, floor 2 raised nDCG@10 by 0.097 over every size (95% interval 0.047 to 0.151) and lost no answer at any size, so the rule adopted it ([ADR 0351](../adr/0351-shared-words-alone-give-no-lexical-rank.md)).
+On test, floor 2 raised nDCG@10 by 0.097 over every size (95% interval 0.047 to 0.151) and lost no answer at any size, so the rule adopted it ([ADR 0363](../adr/0363-shared-words-alone-give-no-lexical-rank.md)).
 With it, hybrid search scored as semantic search did at every size: the lexical channel now decides only for identifiers and verbatim phrases.
 
 ## Relevance gate
@@ -82,7 +82,7 @@ With it, hybrid search scored as semantic search did at every size: the lexical 
 `python -m evals.memory.gate` replays each recorded ranking under candidate rules: show a row when its similarity is at least *t* or its lexical score at least *l*.
 The old rule, 0.2 or any shared word, abstained on none of the in-domain questions no memory answers, at any size, and showed 4.5 to 5 results for each.
 With any shared word allowed, no *t* up to 0.6 abstained on a single dev question.
-The registered selection chose *t* = 0.475 and *l* = 2. On test it lost no answer the old rule showed, and abstained on 2, 2, 1 and 1 of 17 in-domain questions at the four sizes, where the old rule abstained on none ([ADR 0352](../adr/0352-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md)).
+The registered selection chose *t* = 0.475 and *l* = 2. On test it lost no answer the old rule showed, and abstained on 2, 2, 1 and 1 of 17 in-domain questions at the four sizes, where the old rule abstained on none ([ADR 0364](../adr/0364-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md)).
 In-domain questions no memory answers still found a memory at similarity 0.38 to 0.69 (median 0.56). Similarity measures "about this project", so a cut-off shortens what such a question shows; it cannot make the store abstain.
 
 **On rendered pages.** The final run (at cde4d2fc, [report](https://github.com/alexandruleca/imprint-memory-layer/tree/dev/evals/memory/reports/20261205T130515Z-confirm-2)) had the floor and this rule as Imprint's defaults. It rendered each page with the rule and with `ungated`, the old rule, from the same ranking:
