@@ -163,6 +163,11 @@ def _prepare(conn: sqlite3.Connection) -> None:
     # The projects this device's Dispatcher cloned because it had no folder for them (ADR 0253).
     conn.execute('CREATE TABLE IF NOT EXISTS clones (workspace TEXT NOT NULL, project TEXT NOT NULL, path TEXT NOT NULL,'
                  ' distro TEXT, remote TEXT NOT NULL, created_at REAL NOT NULL, PRIMARY KEY (workspace, project))')
+    # Each base's tip as Imprint's own fetch last brought it, by the repository's git folder: where a
+    # failed fetch starts work from, rather than a remote-tracking ref anything in the repository may move.
+    conn.execute('CREATE TABLE IF NOT EXISTS fetched_tips (repository TEXT NOT NULL, remote TEXT NOT NULL,'
+                 ' branch TEXT NOT NULL, tip TEXT NOT NULL, at REAL NOT NULL,'
+                 ' PRIMARY KEY (repository, remote, branch))')
     # Pass-over reasons the Dispatcher has been holding, with when each reason started (ADR 0299).
     # Device-local like the rest of this store, so CLI status and a restarted dashboard share them.
     # ``check``: 'guard' when a check before any start gave the reason (its project's folder, a
@@ -273,6 +278,22 @@ def add_clone(workspace: str, project: str, path: str, distro: str | None, remot
     with closing(_connect()) as conn, conn:
         conn.execute('INSERT OR REPLACE INTO clones (workspace, project, path, distro, remote, created_at)'
                      ' VALUES (?, ?, ?, ?, ?, ?)', (workspace, project, path, distro, remote, time.time()))
+
+
+def remember_fetched(repository: str, remote: str, branch: str, tip: str) -> None:
+    """Record ``tip`` as ``branch``'s commit on ``remote`` as Imprint's own fetch brought it."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('INSERT INTO fetched_tips VALUES (?, ?, ?, ?, ?) ON CONFLICT (repository, remote, branch)'
+                     ' DO UPDATE SET tip = excluded.tip, at = excluded.at',
+                     (repository, remote, branch, tip, time.time()))
+
+
+def fetched_tip(repository: str, remote: str, branch: str) -> str | None:
+    """``branch``'s commit on ``remote`` as Imprint last fetched it into ``repository``, if ever."""
+    with closing(_connect()) as conn:
+        row = conn.execute('SELECT tip FROM fetched_tips WHERE repository = ? AND remote = ? AND branch = ?',
+                           (repository, remote, branch)).fetchone()
+    return row['tip'] if row else None
 
 
 def clones(workspace: str | None = None) -> list[dict]:

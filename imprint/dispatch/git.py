@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
+from .. import git_isolation as isolation
 from ..wsl_paths import linux_to_windows, windows_to_linux
 
 TIMEOUT = 30
@@ -57,10 +58,10 @@ def local_reads(seconds: float):
         _local_deadline.reset(token)
 
 
-# Imprint's own git reads objects as they are, as the remote has them: a
-# replace ref in the repository would otherwise change what Imprint checks
-# out, merges and pushes while every commit id stays the reviewed one.
-GIT = ('git', '--no-replace-objects')
+# Imprint's own git reads history as the remote has it and runs no hook or
+# fsmonitor program the repository's settings name (``git_isolation``); a push runs the
+# repository's own hooks (``result``). git inside a WSL distribution takes the
+# Linux settings, git on Windows its own.
 
 
 def _same_folder(a: str, b: str, distro: str | None) -> bool:
@@ -115,25 +116,36 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
     explicit ``--git-dir`` and ``--work-tree`` after the link is checked
     (ADR 0371); a main checkout keeps ``git -C <folder>``."""
     distro, where = location(path)
+    try:
+        isolated = isolation.prefix(windows=False if distro else None)
+    except isolation.HooksFolderNotEmpty as error:
+        raise GitError(str(error)) from None
+    env = {**isolation.env(windows=False if distro else None), **(env or {})}
     options: dict = {}
     if sys.platform == 'win32':
         # Output is captured; the windowless desktop service must not open a console (ADR 0026).
         options['creationflags'] = subprocess.CREATE_NO_WINDOW
     if any(arg == '--git-dir' or arg.startswith('--git-dir=') for arg in args):
-        git_args = [*GIT, '-C', where, *args]
+        git_args = [*isolated, '-C', where, *args]
     elif (bound := _linked_worktree(path, where, distro)):
         git_dir, work_tree = bound
-        git_args = [*GIT, f'--git-dir={git_dir}', f'--work-tree={work_tree}', *args]
+        git_args = [*isolated, f'--git-dir={git_dir}', f'--work-tree={work_tree}', *args]
     else:
-        git_args = [*GIT, '-C', where, *args]
+        git_args = [*isolated, '-C', where, *args]
     if distro:
         # wsl.exe's own errors in UTF-8 rather than UTF-16; variables reach git inside through env.
         options['env'] = {**os.environ, 'WSL_UTF8': '1'}
-        added = [f'{key}={value}' for key, value in (env or {}).items()]
-        return ['wsl.exe', '-d', distro, '--exec', *(['env', *added] if added else []), *git_args], options
-    if env:
-        options['env'] = {**os.environ, **env}
+        added = [f'{key}={value}' for key, value in env.items()]
+        return ['wsl.exe', '-d', distro, '--exec', 'env', *added, *git_args], options
+    options['env'] = {**os.environ, **env}
     return git_args, options
+
+
+def _own_hooks(path: str) -> str:
+    """The repository's own hooks folder, in its git folder: where ``git lfs
+    install`` puts its pre-push hook, rather than a hooks path the
+    repository's settings name, which may be inside the worktree being pushed."""
+    return run(path, 'rev-parse', '--path-format=absolute', '--git-common-dir') + '/hooks'
 
 
 def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
@@ -149,6 +161,8 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             raise GitError('Local Git time budget expired')
         # A partial clone may otherwise fetch missing objects during a read.
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
+    if args and args[0] == 'push':
+        args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
     argv, options = command(path, *args, env=env)
     if stdin is not None:
         options['input'] = stdin.encode('utf-8')
@@ -213,11 +227,24 @@ def remote_tip(path: str, remote: str, branch: str) -> str | None:
     return out.split()[0] if out.strip() else ''
 
 
-def fetch_branch(path: str, remote: str, branch: str) -> None:
+def fetch_branch(path: str, remote: str, branch: str) -> str | None:
     """Fetch ``branch`` from ``remote`` into its remote-tracking ref, so its
-    commits are here (ADR 0238)."""
-    run(path, 'fetch', '--quiet', '--no-tags', remote, f'+refs/heads/{branch}:refs/remotes/{remote}/{branch}',
-        timeout=NETWORK_TIMEOUT, network=True)
+    commits are here (ADR 0238). Returns the commit the fetch itself wrote to
+    that ref, as git reports it, rather than the ref read afterwards, which
+    anything writing the repository's refs could move meanwhile; None from a
+    git older than 2.41, which has no report to read."""
+    tracking = f'refs/remotes/{remote}/{branch}'
+    refspec = f'+refs/heads/{branch}:{tracking}'
+    code, out, err = result(path, 'fetch', '--porcelain', '--verbose', '--no-tags', remote, refspec,
+                            timeout=NETWORK_TIMEOUT, network=True)
+    if code == 129 and 'porcelain' in err:  # git before 2.41
+        run(path, 'fetch', '--quiet', '--no-tags', remote, refspec, timeout=NETWORK_TIMEOUT, network=True)
+        return None
+    if code:
+        raise GitError(diagnostic(out, err, f'git exited with {code}'))
+    # "<flag> <old> <new> <ref>", the flag a space for a fast-forward.
+    reported = [line.split() for line in out.splitlines() if line.endswith(f' {tracking}')]
+    return next((fields[-2] for fields in reported if len(fields) >= 3 and fields[0] != '!'), None)
 
 
 def is_ancestor(path: str, older: str, newer: str) -> bool:
@@ -403,26 +430,78 @@ def tip_of(path: str, ref: str) -> str | None:
 
 
 def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
-    """Return the base commit and any refresh error, using the cached upstream on fetch failure."""
-    refresh_error = None
+    """Return the base commit and any refresh error. When the fetch fails, the
+    commit is the remote's tip as Imprint itself last fetched it here, never
+    the remote-tracking ref, which anything that writes the repository's refs
+    can move; NeverFetched when Imprint has fetched none, raised again
+    without a fetch for ``NEVER_FETCHED_RETRY`` after it."""
     remote = upstream_remote(path, base)
     if remote:
         code, ref, _ = result(path, 'config', '--get', f'branch.{base}.merge')
         if code != 0 or not ref.startswith('refs/heads/'):
             raise GitError(f'Cannot determine the upstream branch for {base}')
         branch = ref.removeprefix('refs/heads/')
+        ref = f'refs/remotes/{remote}/{branch}'
         if refresh:
+            _still_unfetched(path, remote, branch)
             try:
-                fetch_branch(path, remote, branch)
+                fetched = fetch_branch(path, remote, branch)
             except GitError as error:
-                refresh_error = str(error)
                 logging.getLogger(__name__).warning("Could not refresh %s/%s in %s: %s",
                                                     remote, branch, path, error)
-        ref = f'refs/remotes/{remote}/{branch}'
+                return _fetched_before(path, remote, branch, error), str(error)
+            tip = run(path, 'rev-parse', '--verify', f'{fetched or ref}^{{commit}}')
+            from . import store
+            repository = _repository(path)
+            store.remember_fetched(repository, remote, branch, tip)
+            _never_fetched.pop((repository, remote, branch), None)
+            return tip, None
     else:
         # A Task first dispatched from a detached HEAD records that commit as its base.
         ref = base if len(base) in (40, 64) and all(c in '0123456789abcdef' for c in base) else f'refs/heads/{base}'
-    return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}'), refresh_error
+    return run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}'), None
+
+
+def _repository(path: str) -> str:
+    """The repository's git folder, which its main checkout and worktrees share."""
+    return run(path, 'rev-parse', '--path-format=absolute', '--git-common-dir')
+
+
+class NeverFetched(GitError):
+    """A fetch failed, and Imprint has no earlier fetch of the branch here to
+    start from; ``fetch_error`` is the fetch's own error."""
+
+    def __init__(self, message: str, fetch_error: str):
+        super().__init__(message)
+        self.fetch_error = fetch_error
+
+
+# A branch Imprint has never fetched here, whose fetch failed, is not fetched
+# again for this long: every Task of its project is passed over meanwhile
+# with the same error, without a fetch each.
+NEVER_FETCHED_RETRY = 300.0
+_never_fetched: dict[tuple[str, str, str], tuple[float, NeverFetched]] = {}
+
+
+def _fetched_before(path: str, remote: str, branch: str, error: GitError) -> str:
+    from . import store
+    repository = _repository(path)
+    tip = store.fetched_tip(repository, remote, branch)
+    if tip and has_commit(path, tip):
+        return tip
+    never = NeverFetched(f'could not fetch {branch} from {remote} ({error}), '
+                         'and Imprint has not fetched it here before to start from', str(error))
+    _never_fetched[repository, remote, branch] = time.monotonic(), never
+    raise never
+
+
+def _still_unfetched(path: str, remote: str, branch: str) -> None:
+    """Raise the last NeverFetched of this branch again while it is recent."""
+    if not _never_fetched:
+        return
+    held = _never_fetched.get((_repository(path), remote, branch))
+    if held is not None and time.monotonic() - held[0] < NEVER_FETCHED_RETRY:
+        raise NeverFetched(str(held[1]), held[1].fetch_error)
 
 
 def branches(path: str) -> dict:

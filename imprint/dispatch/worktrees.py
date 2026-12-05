@@ -191,7 +191,8 @@ def _fresh_base(folder: dict, base: str, target: str | None = None,
         except git.GitError as failure:
             if not checked_out:
                 raise
-            refresh_error = str(failure)
+            # The folder's own commit is the start, so the fetch's error is the reason.
+            refresh_error = getattr(failure, 'fetch_error', None) or str(failure)
         if refresh_error is not None and checked_out:
             return (folder['commit'], refresh_error, 'folder',
                     f"the folder's commit, as fetching {base} from {remote} failed")

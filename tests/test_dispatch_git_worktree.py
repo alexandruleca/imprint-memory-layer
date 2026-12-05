@@ -4,7 +4,9 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from imprint import git_isolation
 from imprint.dispatch import git
 
 WHO = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t',
@@ -28,6 +30,10 @@ class LinkedWorktreeGitTests(unittest.TestCase):
         sh(self.repo, 'commit', '--allow-empty', '-q', '-m', 'first')
         self.worktree = root / 'wt'
         sh(self.repo, 'worktree', 'add', '-q', '-b', 'task/abcde-work', str(self.worktree))
+        posix = patch.object(git_isolation, 'windows_host', return_value=False)  # one set of settings on any host
+        posix.start()
+        self.addCleanup(posix.stop)
+        self.isolated = list(git_isolation.prefix())  # Imprint's own git (ADR 0349 and the records amending it)
         self.other = root / 'other'
         self.other.mkdir()
         sh(self.other, 'init', '-q', '-b', 'dev')
@@ -39,16 +45,17 @@ class LinkedWorktreeGitTests(unittest.TestCase):
         admin = (self.worktree / '.git').read_text(encoding='utf-8').split(':', 1)[1].strip()
         argv, _ = git.command(str(self.worktree), 'rev-parse', '--show-toplevel')
 
-        self.assertEqual(argv[:2], ['git', '--no-replace-objects'])
-        self.assertEqual(argv[2], f'--git-dir={admin}')
-        self.assertEqual(argv[3], f'--work-tree={self.worktree}')
+        at = len(self.isolated)
+        self.assertEqual(argv[:at], self.isolated)
+        self.assertEqual(argv[at], f'--git-dir={admin}')
+        self.assertEqual(argv[at + 1], f'--work-tree={self.worktree}')
         self.assertEqual(git.run(str(self.worktree), 'rev-parse', '--show-toplevel'),
                          str(self.worktree.resolve()))
 
     def test_a_main_checkout_still_uses_minus_c(self):
         argv, _ = git.command(str(self.repo), 'status')
 
-        self.assertEqual(argv[:4], ['git', '--no-replace-objects', '-C', str(self.repo)])
+        self.assertEqual(argv[:len(self.isolated) + 2], [*self.isolated, '-C', str(self.repo)])
 
     def test_a_link_that_names_another_repository_is_refused(self):
         (self.worktree / '.git').write_text(f'gitdir: {self.other / ".git"}\n', encoding='utf-8')

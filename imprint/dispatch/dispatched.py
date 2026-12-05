@@ -28,7 +28,7 @@ import threading
 import time
 import uuid
 
-from .. import dashboard_auth, processes, tasks
+from .. import dashboard_auth, git_isolation, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from ..tasks.text import indented, one_line
@@ -83,6 +83,14 @@ class Cancelled(Exception):
     """The run was called off before its client started, such as when the
     Dispatcher was switched off while its claim travelled (T-2tsmh): the
     run is recorded as stopped and its claim released."""
+
+
+class NowhereToStart(LookupError):
+    """The base could not be fetched after the claim, and Imprint has never
+    fetched it on this device to start from: the run is recorded as stopped,
+    not failed, and its claim is released. ``start`` fetches a base this
+    checkout does not hold before claiming, so this is only a fetch that
+    began to fail in between; most such Tasks are passed over unclaimed."""
 
 
 class StartFailed(RuntimeError):
@@ -571,14 +579,15 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
     ]) + '\n'
 
 
-def _env(workspace: str, run_id: str) -> dict:
+def _env(workspace: str, run_id: str, distro: str | None = None) -> dict:
     env = {key: value for key, value in os.environ.items() if key not in _DROPPED_ENV
            and not key.startswith('IMPRINT_WSL_')}
     # The session's Imprint server serves the Task's workspace whatever its folder says (ADR 0072's env pin).
     env['IMPRINT_WORKSPACE'] = workspace
     env['IMPRINT_DISPATCH_RUN'] = run_id
-    # The session's git reads the objects Imprint merges and pushes, not what a replace ref says (refguard).
-    env['GIT_NO_REPLACE_OBJECTS'] = '1'
+    # The session's git reads the objects and history Imprint merges and pushes, not what a replace
+    # ref or a grafts file says (refguard): Linux git's settings inside a distribution.
+    env.update(git_isolation.session_env(env, windows=git_isolation.windows_host() and not distro))
     return env
 
 
@@ -1022,6 +1031,11 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 fetch=True, project_target=project_target)
             if waiting_on:
                 raise ValueError(f"{state['id']} is waiting for {', '.join(waiting_on)} to reach {base}")
+        elif not landing and base != folder.get('branch') and git.upstream_remote(folder['path'], base):
+            # A base this checkout does not hold starts from its remote tip: fetched
+            # before the claim, so a base Imprint never fetched here claims nothing
+            # while its remote cannot be reached (NeverFetched passes the Task over).
+            target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
     # A Task worked on before continues from its Handoff: on its own task
     # branch, at its last commit when that branch is not here yet (ADR 0223).
     handoff = (tasks.handoff(state['id'], workspace=workspace)
@@ -1237,7 +1251,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             raise Cancelled('another device claimed the mending first')
         log = store.log_path(run_id)
         log.parent.mkdir(parents=True, exist_ok=True)
-        env = _env(workspace, run_id)
+        env = _env(workspace, run_id, distro)
         if not distro:
             env.update(run_temp.variables(tmp_dir))  # inside a distribution, wsl.launch sets them there
         own = runner.prepare(client_dir_path(run_id), context, distro)  # Cursor CLI: the run's own settings
@@ -1267,6 +1281,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             claimcheck.defer(workspace, str(called_off))
         finish(run_id, None, reason=f'was not started: {called_off}', stopped=True, started=False)
         raise
+    except git.NeverFetched as unreachable:
+        # The remote, not the Task: no failed start to count (ADR 0228's limit).
+        if proc is not None:
+            kill(proc.pid, proc)
+        finish(run_id, None, reason=f'was not started: {unreachable}', stopped=True, started=False)
+        raise NowhereToStart(f"{state['id']} was not started: {unreachable}") from unreachable
     except Exception as error:
         if proc is not None:
             kill(proc.pid, proc)  # it started, but what had to follow did not
