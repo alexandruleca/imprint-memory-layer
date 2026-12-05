@@ -186,7 +186,7 @@ def _paired(path) -> bool:
     if not path.exists():
         return False
     try:
-        conn = sqlite3.connect(f'file:{path.as_posix()}?mode=ro', uri=True, timeout=5)
+        conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=5)
         try:
             return conn.execute('SELECT 1 FROM pairs LIMIT 1').fetchone() is not None
         finally:

@@ -8,6 +8,7 @@ import os
 import tempfile
 import time
 import unittest
+import uuid
 import zlib
 from pathlib import Path
 from unittest.mock import patch
@@ -636,6 +637,40 @@ class OrphanHeadStepTests(Store):
         self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
         self.assertEqual(self.projects_of(self.notes), ['app', 'peer'])
         self.assertEqual(upkeep.due(fresh=True), [])
+
+    def test_a_refresh_keeps_a_head_under_another_project_that_chunks_still_back(self):
+        self.move()
+        client, coll = vs._ensure_collection()
+        (point,) = client.retrieve(coll, [self.chunks(self.code)[0].id], with_vectors=True)
+        client.upsert(coll, [qm.PointStruct(id=str(uuid.uuid4()), vector=point.vector,
+                                            payload={**point.payload, 'project': 'app'})])
+        self.assertEqual(vs.source_chunk_count('app', self.code), 1)
+        self.assertEqual(self.index('refresh'), 1)  # indexes it again under moved
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+
+    def test_replacing_a_source_keeps_a_head_marked_missing_under_another_project(self):
+        # Refresh clears the mark of a file it finds on disk first; any other
+        # replacement of the source keeps a head that is gone from disk (ADR 0196).
+        self.move()
+        ss.mark_missing(self.code, 'app')
+        client, coll = vs._ensure_collection()
+        vs._drop_stale_heads(client, coll, self.code, 'moved', 'default')
+        self.assertEqual(self.projects_of(self.code), ['app', 'moved'])
+        ss.unmark_missing(self.code, 'app')
+        vs._drop_stale_heads(client, coll, self.code, 'moved', 'default')
+        self.assertEqual(self.projects_of(self.code), ['moved'])
+
+    def test_a_paired_devices_head_under_a_purged_folder_keeps_syncing(self):
+        from imprint import sync_delta
+        from imprint import workspace_policy as policy
+        # The peer's copy names a path under the purged folder, on its own disk.
+        self.assertTrue(ss.publish(ss.rehome(ss.get(self.code, 'app'), 'peer'), imported=True))
+        policy.exclude(str(self.folder), 'path', True, 'default')
+        offered = sync_delta.manifest('default')['sources']
+        self.assertIn(sync_delta._source_key({'project': 'peer', 'source': self.code}), offered)
+        self.assertNotIn(sync_delta._source_key({'project': 'app', 'source': self.code}), offered)
+        self.assertEqual(self.exported(), {self.code})  # the peer's head only
+        self.assertEqual(len([h for h in ss.list_files() if h['project'] == 'app']), 2)
 
     def test_a_chunk_stored_without_a_project_backs_the_empty_project_s_head(self):
         client, coll = vs._ensure_collection()

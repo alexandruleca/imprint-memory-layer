@@ -435,7 +435,7 @@ def exclusion_rules(workspace):
     path = config.get_data_dir() / 'workspace-policy.sqlite3'
     if not path.exists():
         return []
-    conn = sqlite3.connect(f'file:{path.as_posix()}?mode=ro', uri=True, timeout=10)
+    conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=10)
     try:
         rows = conn.execute('SELECT kind, path, recursive FROM exclusions WHERE workspace=? ORDER BY kind, path',
                             (workspace,)).fetchall()
