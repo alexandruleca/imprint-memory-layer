@@ -25,7 +25,7 @@ CHILD = textwrap.dedent(r'''
     printed = box + " Imprint Ingest " + box + "\nC:\\Users\\alexa\\Desktop\\" + chr(0xDC) + "bersicht.pdf\n"
     queue._build_argv = lambda command, body: [
         sys.executable, "-c", "import sys; sys.stdout.buffer.write(%s.encode('utf-8'))" % ascii(printed)]
-    job_id = queue.enqueue("ingest", {"dir": "desktop"})
+    job_id = queue.enqueue("ingest", {"dir": "desktop"}, first_root=True)
     asyncio.run(queue._run_job(queue.get_job(job_id)))
     job = queue.get_job(job_id)
     log = (queue._logs_dir() / f"{job_id}.log").read_text(encoding="utf-8")

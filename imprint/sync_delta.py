@@ -360,9 +360,16 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
                                                refusals=True) if refused else {}
         # Kept for the pairing while this device only receives; once it also
         # sends, its deletions reach the other device and nothing is kept.
+        # Only the datasets both devices exchange are refreshed, and a key the
+        # other device does not list now keeps its refusal (ADR 0385).
         refuses = receives and not sends
-        await asyncio.to_thread(sync_deletions.refuse, workspace, pair, refused if refuses else {},
-                                refused_here if refuses else {})
+        if refuses:
+            exchanged = [dataset for dataset in sync_deletions.DATASETS
+                         if dataset not in sync_deletions.DEVICE_WIDE or dataset in extras]
+            await asyncio.to_thread(sync_deletions.refuse, workspace, pair, refused, refused_here,
+                                    datasets=exchanged, held=local)
+        elif pair:
+            await asyncio.to_thread(sync_deletions.stop_refusing, pair)
         if any(refused.values()):
             # An older sender reads neither field and keeps sending them.
             message['refused'] = encode(refused)

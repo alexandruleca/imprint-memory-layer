@@ -154,6 +154,12 @@ class OneWayTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.now = time.time()
         self.old = [{'id': self.M, 'recorded_at': self.now - 3600}]
+        # The pairings these refusals belong to; refuse() sweeps the rows of any other.
+        from imprint import sync_pairs
+        self.paired = {'b', 'c', 'd', 'b-w', 'b-v'}
+        listed = patch.object(sync_pairs, 'pairs', side_effect=lambda **_: [{'id': pid} for pid in self.paired])
+        listed.start()
+        self.addCleanup(listed.stop)
 
     def later(self, days):
         return patch.object(sync_deletions, 'time', SimpleNamespace(time=lambda: self.now + days * 86400))
@@ -239,6 +245,45 @@ class OneWayTests(unittest.TestCase):
             self.assertEqual(sync_deletions.held(None, 'recordings', refusals=True), {rid: self.now})
             self.assertEqual(sync_deletions.deleted_copies('v', 'recordings', refusals=True), {rid: self.now - 60})
             self.assertEqual(sync_deletions.held(None, 'recordings'), {})
+
+    def test_a_refused_recording_stays_refused_while_the_sender_does_not_list_it(self):
+        """ADR 0385: the recordings manifest lists finished recordings only,
+        and none while recordings do not sync, so a recording missing from it
+        may still be held there; its refusal lasts until this device holds
+        it again or the pairing ends."""
+        rid = 'r' * 32
+        sync_deletions.record(None, [rid], dataset='recordings', at=self.now, copies={rid: self.now - 60})
+        listed = {'recordings': {rid: 1.0}}
+        named = sync_deletions.doomed('w', {}, listed, refusals=True)
+        sync_deletions.refuse('w', 'b', named, sync_deletions.copies_of('w', named, refusals=True))
+        # Transcribing there, so not listed; then recordings stop syncing between the two.
+        sync_deletions.refuse('w', 'b', sync_deletions.doomed('w', {}, {'recordings': {}}, refusals=True))
+        sync_deletions.refuse('w', 'b', {}, datasets=('memories',))
+        with self.later(181):
+            sync_deletions.record('w', ['other'])  # which drops expired deletions
+            self.assertEqual(sync_deletions.held(None, 'recordings', refusals=True), {rid: self.now})
+            # Listed again, it is still refused and named as refused.
+            self.assertEqual(sync_deletions.doomed('w', {}, listed, refusals=True)['recordings'], {rid: self.now})
+            # Held here again, it is refused no longer.
+            sync_deletions.refuse('w', 'b', {}, held={'recordings': {rid: 1.0}})
+            self.assertEqual(sync_deletions.held(None, 'recordings', refusals=True), {})
+
+    def test_what_a_removed_pairing_kept_is_swept_by_a_two_way_sync_too(self):
+        sync_deletions.record('w', [self.M], at=self.now)
+        self.refused_from('gone', {self.M: 0.0})
+        self.paired.discard('gone')
+        with self.later(181):
+            sync_deletions.stop_refusing('b')  # every sync of a pairing that also sends
+            self.assertEqual(sync_deletions.blocked('w', self.old), set())
+
+    def test_what_a_removed_pairing_kept_is_swept_by_the_next_refusal(self):
+        sync_deletions.record('w', [self.M], at=self.now)
+        self.refused_from('gone', {self.M: 0.0})
+        self.paired.discard('gone')  # removed while its sync was still under way
+        with self.later(181):
+            self.assertEqual(sync_deletions.blocked('w', self.old), {self.M})
+            self.refused_from('b', {})
+            self.assertEqual(sync_deletions.blocked('w', self.old), set())
 
     def test_the_sender_withholds_only_the_copies_a_refusal_covers_and_deletes_nothing(self):
         from imprint import recordings
@@ -400,6 +445,79 @@ class ImportGuardTests(StoreCase):
             stats = sync_ws.process_import_buffer(str(stream), self.workspace)
         self.assertEqual([p['id'] for p in store.call_args.args[0]], ['e' * 16])
         self.assertEqual(stats['memories'], {'inserted': 1, 'updated': 0, 'skipped': 1})
+
+
+class PeerClockTests(StoreCase):
+    """A deletion's time from another device is held to at most a day past
+    this device's clock, and a copy counts as recorded at most a day after it
+    was first stored here (ADR 0384); copies' own times stay as their origins
+    recorded them, so a deletion still matches the copy it deleted."""
+
+    FAR = 4e9  # a clock decades ahead
+
+    def test_a_deletion_dated_far_ahead_is_kept_at_the_bound_and_expires(self):
+        from imprint import peer_clock
+        held, = self.store(['deleted over there with a clock far ahead'])
+        now = time.time()
+        gone = sync_deletions.apply(self.workspace, {'memories': {held: self.FAR}}, {'memories': {held: 0.0}})
+        self.assertEqual(gone, {'memories': [held]})
+        kept = sync_deletions.held(self.workspace)[held]
+        self.assertLessEqual(kept, peer_clock.latest())
+        self.assertGreaterEqual(kept, now + peer_clock.AHEAD - 5)
+        later = kept + sync_deletions.RETENTION + 1
+        with patch.object(time, 'time', return_value=later):
+            self.assertEqual(sync_deletions.held(self.workspace), {})
+
+    def test_a_deletion_kept_from_before_the_bound_is_held_to_it_once(self):
+        from imprint import peer_clock
+        sync_deletions.record(self.workspace, {'a' * 16: self.FAR}, copies={'a' * 16: self.FAR})
+        sync_deletions._bounded.clear()
+        self.assertLessEqual(sync_deletions.held(self.workspace)['a' * 16], peer_clock.latest() + 1)
+        # The copy's own time is its origin's, and stays.
+        self.assertEqual(sync_deletions.deleted_copies(self.workspace)['a' * 16], self.FAR)
+
+    def test_a_refusal_dated_far_ahead_is_kept_at_the_bound(self):
+        from imprint import peer_clock, sync_pairs
+        with patch.object(sync_pairs, 'pairs', return_value=[{'id': 'pair-1'}]):
+            sync_deletions.refuse(self.workspace, 'pair-1', {'memories': {'b' * 16: self.FAR}})
+        self.assertLessEqual(sync_deletions.held(self.workspace, refusals=True)['b' * 16], peer_clock.latest())
+
+    def test_a_copy_stored_far_ahead_of_its_arrival_is_reached_by_a_later_deletion(self):
+        stored = {'recorded_at': self.FAR, 'timestamp': time.time()}
+        two_days = time.time() + 2 * 86400
+        self.assertTrue(sync_deletions.covers(two_days, None, sync_deletions.copy_time(stored),
+                                              sync_deletions.copy_latest(stored)))
+        # Without the bound it would count as recorded decades from now.
+        self.assertFalse(sync_deletions.covers(two_days, None, sync_deletions.copy_time(stored)))
+
+    def test_a_deletion_from_another_device_reaches_a_copy_stored_long_before_its_time(self):
+        """A copy stored here three days ago whose origin dated it decades
+        ahead counts as recorded a day after it arrived, so a deletion made
+        now reaches it."""
+        mid, = self.store(['stored three days ago, dated decades ahead'])
+        client, coll = vs._ensure_collection()
+        now = time.time()
+        client.set_payload(coll, {'recorded_at': self.FAR, 'timestamp': now - 3 * 86400},
+                           points=[vs._point_uuid(mid)])
+        gone = sync_deletions.apply(self.workspace, {'memories': {mid: now}}, {'memories': {mid: 0.0}})
+        self.assertEqual(gone, {'memories': [mid]})
+        self.assertEqual(self.ids(), [])
+
+    def test_a_copy_from_a_clock_days_ahead_is_deleted_on_its_origin_and_kept_out(self):
+        """The person deletes here a memory a device whose clock ran three days
+        ahead recorded: the deletion carries that copy's own time, so the origin
+        deletes its copy and this device refuses it back."""
+        ahead = time.time() + 3 * 86400
+        mid, = self.store(['recorded on a clock three days ahead'])
+        client, coll = vs._ensure_collection()
+        client.set_payload(coll, {'recorded_at': ahead}, points=[vs._point_uuid(mid)])
+        vs.delete(mid)
+        deleted, copies = sync_deletions.held(self.workspace), sync_deletions.deleted_copies(self.workspace)
+        self.assertEqual(copies[mid], ahead)
+        # On the origin, whose copy carries the same time.
+        self.assertTrue(sync_deletions.covers(deleted[mid], copies[mid], ahead))
+        # And sent back from it, it stays out.
+        self.assertEqual(sync_deletions.blocked(self.workspace, [{'id': mid, 'recorded_at': ahead}]), {mid})
 
 
 if __name__ == '__main__':

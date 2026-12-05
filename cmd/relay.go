@@ -7,7 +7,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -21,8 +24,10 @@ import (
 )
 
 type relayFrame struct {
-	kind websocket.MessageType
-	data []byte
+	kind         websocket.MessageType
+	data         []byte
+	globalCharge int64 // bytes counted against the shared held budget
+	from         netip.Addr
 }
 
 type relayRoom struct {
@@ -34,15 +39,22 @@ type relayRoom struct {
 	// Frames the connected peer sent before the other one joined. Paired
 	// devices connect at the same moment and the consumer opens the key
 	// exchange; dropping that frame left both sides waiting for each other.
-	held      []relayFrame
-	heldBytes int
-	created   time.Time
-	mu        sync.Mutex
+	held       []relayFrame
+	heldBytes  int // includes frames being written to a newly joined peer
+	heldFrames int
+	closed     bool
+	created    time.Time
+	mu         sync.Mutex
 }
 
 var (
-	rooms   = make(map[string]*relayRoom)
-	roomsMu sync.Mutex
+	rooms              = make(map[string]*relayRoom)
+	roomsMu            sync.Mutex
+	relayConnections   int
+	relayAddressCounts = make(map[netip.Addr]int)
+	relayHeldBytes     atomic.Int64
+	heldBudgetMu       sync.Mutex
+	relayAddressHeld   = make(map[netip.Addr]int64)
 
 	// Rooms both machines joined since this relay started: the sessions it
 	// has relayed. Kept in memory like everything else, so a restart resets it.
@@ -68,13 +80,27 @@ const (
 	// Peers cap frames at 64 MiB (imprint/sync_ws.py MAX_FRAME_BYTES); this
 	// leaves room for framing and refuses anything larger.
 	relayMaxMessage = 80 << 20
-	// A peer that stops reading must not hold a forwarded frame forever.
-	relayWriteTimeout = 5 * time.Minute
+	// A peer that stops reading or writing must not hold a transfer forever.
+	// Progress re-arms the deadline every relayThroughputChunk bytes.
+	relayFrameTimeout     = 2 * time.Minute
+	relayThroughputChunk  = 64 << 10
 	// A room still waiting for its second peer after this long is closed.
 	relayUnpairedTTL = time.Hour
 	// Until both peers are in a room, a peer only opens the handshake. A
 	// peer sending more than this before the other joins is disconnected.
-	relayHeldLimit = 1 << 20
+	relayHeldLimit      = 1 << 20
+	relayHeldFrameLimit = 64
+	relayAllHeldLimit   = 32 << 20
+	// Each waiting room may always hold this much for the key exchange, even
+	// when the shared budget is full. One socket address may not fill the
+	// shared pool alone.
+	relayHeldRoomReserve  = 16 << 10
+	relayHeldAddressShare = 4 << 20
+
+	relayConnectionLimit        = 256
+	relayAddressConnectionLimit = 64
+	relayRoomLimit              = 128
+	relayRoomIDLimit            = 128
 )
 
 func Relay(args []string, version string) {
@@ -107,22 +133,7 @@ func Relay(args []string, version string) {
 	go func() {
 		for {
 			time.Sleep(5 * time.Minute)
-			roomsMu.Lock()
-			for id, room := range rooms {
-				room.mu.Lock()
-				unpaired := room.provider == nil || room.consumer == nil
-				if unpaired && time.Since(room.created) > relayUnpairedTTL {
-					if room.provider != nil {
-						room.provider.Close(websocket.StatusGoingAway, "expired")
-					}
-					if room.consumer != nil {
-						room.consumer.Close(websocket.StatusGoingAway, "expired")
-					}
-					delete(rooms, id)
-				}
-				room.mu.Unlock()
-			}
-			roomsMu.Unlock()
+			expireRelayRooms(time.Now())
 		}
 	}()
 
@@ -140,7 +151,11 @@ func Relay(args []string, version string) {
 	}
 	fmt.Println()
 
-	server := &http.Server{Addr: addr, Handler: mux}
+	server := &http.Server{
+		Addr: addr, Handler: mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       time.Minute,
+	}
 	if err := server.ListenAndServe(); err != nil {
 		output.Fail("Relay error: " + err.Error())
 	}
@@ -233,10 +248,102 @@ func relayHandler(page []byte) http.HandlerFunc {
 	}
 }
 
+func relayAddress(remote string) netip.Addr {
+	host, _, _ := net.SplitHostPort(remote)
+	ip, _ := netip.ParseAddr(host)
+	// Use the socket peer. Treat IPv4 and IPv4-mapped IPv6 as one address.
+	return ip.Unmap().WithZone("")
+}
+
+func reserveRelayConnection(ip netip.Addr) bool {
+	roomsMu.Lock()
+	defer roomsMu.Unlock()
+	if relayConnections >= relayConnectionLimit || relayAddressCounts[ip] >= relayAddressConnectionLimit {
+		return false
+	}
+	relayConnections++
+	relayAddressCounts[ip]++
+	return true
+}
+
+func releaseRelayConnection(ip netip.Addr) {
+	roomsMu.Lock()
+	defer roomsMu.Unlock()
+	relayConnections--
+	relayAddressCounts[ip]--
+	if relayAddressCounts[ip] == 0 {
+		delete(relayAddressCounts, ip)
+	}
+}
+
+// close detaches the sockets and releases queued frames under room.mu. A batch
+// already being written keeps its reservation until that write returns.
+func (room *relayRoom) close() {
+	room.closed = true
+	room.provider, room.consumer = nil, nil
+	room.releaseFrames(room.held)
+	room.held = nil
+}
+
+func (room *relayRoom) releaseFrames(frames []relayFrame) {
+	if len(frames) == 0 {
+		return
+	}
+	bytes := 0
+	var global int64
+	byAddr := make(map[netip.Addr]int64)
+	for _, frame := range frames {
+		bytes += len(frame.data)
+		global += frame.globalCharge
+		if frame.globalCharge > 0 {
+			byAddr[frame.from] += frame.globalCharge
+		}
+	}
+	room.heldBytes -= bytes
+	room.heldFrames -= len(frames)
+	if global != 0 {
+		relayHeldBytes.Add(-global)
+	}
+	if len(byAddr) == 0 {
+		return
+	}
+	heldBudgetMu.Lock()
+	for ip, n := range byAddr {
+		relayAddressHeld[ip] -= n
+		if relayAddressHeld[ip] <= 0 {
+			delete(relayAddressHeld, ip)
+		}
+	}
+	heldBudgetMu.Unlock()
+}
+
+func expireRelayRooms(now time.Time) {
+	var expired []*websocket.Conn
+	roomsMu.Lock()
+	for id, room := range rooms {
+		room.mu.Lock()
+		if (room.provider == nil || room.consumer == nil) && now.Sub(room.created) >= relayUnpairedTTL {
+			if room.provider != nil {
+				expired = append(expired, room.provider)
+			}
+			if room.consumer != nil {
+				expired = append(expired, room.consumer)
+			}
+			room.close()
+			delete(rooms, id)
+		}
+		room.mu.Unlock()
+	}
+	roomsMu.Unlock()
+	for _, conn := range expired {
+		conn.CloseNow()
+	}
+}
+
 func relayPeer(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Path[1:]
-	if id == "" {
-		http.Error(w, "room ID required", 400)
+	if id == "" || len(id) > relayRoomIDLimit {
+		http.Error(w, "invalid room ID", http.StatusBadRequest)
 		return
 	}
 	role := r.URL.Query().Get("role")
@@ -244,6 +351,12 @@ func relayPeer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "role must be provider or consumer", 400)
 		return
 	}
+	ip := relayAddress(r.RemoteAddr)
+	if !reserveRelayConnection(ip) {
+		http.Error(w, "relay connection limit reached", http.StatusTooManyRequests)
+		return
+	}
+	defer releaseRelayConnection(ip)
 
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
@@ -257,6 +370,11 @@ func relayPeer(w http.ResponseWriter, r *http.Request) {
 	roomsMu.Lock()
 	room, exists := rooms[id]
 	if !exists {
+		if len(rooms) >= relayRoomLimit {
+			roomsMu.Unlock()
+			conn.Close(websocket.StatusTryAgainLater, "relay room limit reached")
+			return
+		}
 		room = &relayRoom{created: time.Now()}
 		rooms[id] = room
 	}
@@ -283,93 +401,266 @@ func relayPeer(w http.ResponseWriter, r *http.Request) {
 
 	// Deliver what the other peer sent before this one joined, including
 	// frames it sends while that is under way, then receive directly.
-	ctx := context.Background()
-	open := true
-	for open {
-		room.mu.Lock()
-		frames := room.held
-		room.held, room.heldBytes = nil, 0
-		if len(frames) == 0 {
-			*ready = true
-		}
-		room.mu.Unlock()
-		if len(frames) == 0 {
-			break
-		}
-		for _, frame := range frames {
-			writeCtx, cancel := context.WithTimeout(ctx, relayWriteTimeout)
-			err := conn.Write(writeCtx, frame.kind, frame.data)
-			cancel()
-			if err != nil {
-				open = false
-				break
-			}
+	if room.flushHeld(conn, ready) {
+		for room.relayFrame(conn, role, ip) {
 		}
 	}
 
-	// Forward messages from this conn to the peer, holding them while the
-	// peer has not joined or is still receiving what was held for it.
-	for open {
-		msgType, data, err := conn.Read(ctx)
-		if err != nil {
-			break
-		}
-		room.mu.Lock()
-		var peer *websocket.Conn
-		if role == "provider" && room.consumerReady {
-			peer = room.consumer
-		} else if role == "consumer" && room.providerReady {
-			peer = room.provider
-		}
-		overflow := false
-		if peer == nil {
-			room.held = append(room.held, relayFrame{msgType, data})
-			room.heldBytes += len(data)
-			overflow = room.heldBytes > relayHeldLimit
-		}
-		room.mu.Unlock()
-
-		if overflow {
-			conn.Close(websocket.StatusPolicyViolation, "too much data before the other peer joined")
-			break
-		}
-		if peer == nil {
-			continue
-		}
-		writeCtx, cancel := context.WithTimeout(ctx, relayWriteTimeout)
-		err = peer.Write(writeCtx, msgType, data)
-		cancel()
-		if err != nil {
-			break
-		}
-	}
-
-	// Cleanup. Close the peer too so the other side fails fast instead of
-	// hanging on Read until TCP keepalive.
+	// Close both slots for this room, without deleting a room with the same
+	// ID created after this one had already expired or disconnected.
 	roomsMu.Lock()
 	room.mu.Lock()
 	var peer *websocket.Conn
-	if room.provider == conn {
-		room.provider, room.providerReady = nil, false
-		peer = room.consumer
-		room.consumer, room.consumerReady = nil, false
-	}
-	if room.consumer == conn {
-		room.consumer, room.consumerReady = nil, false
-		if peer == nil {
-			peer = room.provider
+	if !room.closed {
+		peer = room.provider
+		if peer == conn {
+			peer = room.consumer
 		}
-		room.provider, room.providerReady = nil, false
-	}
-	room.held, room.heldBytes = nil, 0
-	empty := room.provider == nil && room.consumer == nil
-	room.mu.Unlock()
-	if empty {
+		room.close()
 		delete(rooms, id)
 	}
+	room.mu.Unlock()
 	roomsMu.Unlock()
 	conn.Close(websocket.StatusNormalClosure, "done")
 	if peer != nil {
 		peer.Close(websocket.StatusGoingAway, "peer disconnected")
 	}
+}
+
+func (room *relayRoom) flushHeld(conn *websocket.Conn, ready *bool) bool {
+	for {
+		room.mu.Lock()
+		if room.closed {
+			room.mu.Unlock()
+			return false
+		}
+		frames := room.held
+		room.held = nil
+		if len(frames) == 0 {
+			*ready = true
+			room.mu.Unlock()
+			return true
+		}
+		room.mu.Unlock()
+		var err error
+		for _, frame := range frames {
+			err = writeRelayFrame(conn, frame)
+			if err != nil {
+				break
+			}
+		}
+		room.mu.Lock()
+		room.releaseFrames(frames)
+		room.mu.Unlock()
+		if err != nil {
+			return false
+		}
+	}
+}
+
+func (room *relayRoom) readyPeer(role string) *websocket.Conn {
+	if role == "provider" && room.consumerReady {
+		return room.consumer
+	}
+	if role == "consumer" && room.providerReady {
+		return room.provider
+	}
+	return nil
+}
+
+func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Addr) bool {
+	room.mu.Lock()
+	paired := room.provider != nil && room.consumer != nil
+	var wait time.Duration
+	if !paired {
+		wait = relayUnpairedTTL - time.Since(room.created)
+		if wait <= 0 {
+			room.mu.Unlock()
+			return false
+		}
+	}
+	room.mu.Unlock()
+
+	// Paired peers keep their Readers open without a between-message idle:
+	// one side of a one-shot sync only receives for the whole transfer.
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if paired {
+		ctx, cancel = context.WithCancel(context.Background())
+	} else {
+		ctx, cancel = context.WithTimeout(context.Background(), wait)
+	}
+	defer cancel()
+
+	kind, reader, err := conn.Reader(ctx)
+	if err != nil {
+		return false
+	}
+
+	timer := time.AfterFunc(relayFrameTimeout, func() {
+		_ = conn.Close(websocket.StatusPolicyViolation, "message transfer timed out")
+	})
+	defer timer.Stop()
+	progress := func() { timer.Reset(relayFrameTimeout) }
+
+	room.mu.Lock()
+	peer := room.readyPeer(role)
+	limit := room.heldCapacity(ip)
+	room.mu.Unlock()
+	if peer != nil {
+		// No process-wide forward slots: each room reads and writes on its
+		// own, so a stalled peer only delays its room. SetReadLimit still
+		// bounds a complete message before any of it reaches the peer.
+		// Read in fixed chunks so the deadline re-arms every 64 KiB even when
+		// the websocket fills a large buffer in one Read (unlike io.ReadAll).
+		data, err := readRelayBody(reader, progress)
+		if err != nil {
+			return false
+		}
+		timer.Stop()
+		return writeRelayFrame(peer, relayFrame{kind: kind, data: data, from: ip}) == nil
+	}
+	data, fits, err := readRelayHeld(reader, limit, progress)
+	if err != nil {
+		return false
+	}
+	timer.Stop()
+	if fits {
+		frame := relayFrame{kind: kind, data: data, from: ip}
+		room.mu.Lock()
+		if room.closed {
+			room.mu.Unlock()
+			return false
+		}
+		peer = room.readyPeer(role)
+		if peer != nil {
+			room.mu.Unlock()
+			return writeRelayFrame(peer, frame) == nil
+		}
+		fits = room.hold(frame)
+		room.mu.Unlock()
+	}
+	if !fits {
+		conn.Close(websocket.StatusPolicyViolation, "too much data before the other peer joined")
+	}
+	return fits
+}
+
+// readRelayBody copies a complete websocket message in fixed-size pieces and
+// calls progress after each piece so a transfer deadline can re-arm.
+func readRelayBody(reader io.Reader, progress func()) ([]byte, error) {
+	var data []byte
+	chunk := make([]byte, relayThroughputChunk)
+	for {
+		n, err := reader.Read(chunk)
+		if n > 0 {
+			progress()
+			data = append(data, chunk[:n]...)
+		}
+		if err == io.EOF {
+			return data, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+func readRelayHeld(reader io.Reader, limit int, progress func()) ([]byte, bool, error) {
+	if limit < 0 {
+		return nil, false, nil
+	}
+	// At most one byte past the available capacity is read, and only a
+	// complete message within the capacity can be queued.
+	data, err := readRelayBody(io.LimitReader(reader, int64(limit)+1), progress)
+	if len(data) > limit {
+		return nil, false, err
+	}
+	return data, err == nil, err
+}
+
+// heldCapacity is how many more waiting bytes this room may accept from ip.
+// Call with room.mu held. The room's handshake reserve is always available;
+// bytes above it share the process and per-address budgets.
+func (room *relayRoom) heldCapacity(ip netip.Addr) int {
+	if room.heldFrames >= relayHeldFrameLimit {
+		return -1
+	}
+	roomLeft := relayHeldLimit - room.heldBytes
+	if roomLeft <= 0 {
+		return -1
+	}
+	reserveLeft := relayHeldRoomReserve - room.heldBytes
+	if reserveLeft < 0 {
+		reserveLeft = 0
+	}
+	heldBudgetMu.Lock()
+	addrLeft := int(relayHeldAddressShare - relayAddressHeld[ip])
+	globalLeft := int(relayAllHeldLimit - relayHeldBytes.Load())
+	heldBudgetMu.Unlock()
+	if addrLeft < 0 {
+		addrLeft = 0
+	}
+	if globalLeft < 0 {
+		globalLeft = 0
+	}
+	return min(roomLeft, reserveLeft+min(addrLeft, globalLeft))
+}
+
+func (room *relayRoom) hold(frame relayFrame) bool {
+	size := len(frame.data)
+	if room.heldBytes+size > relayHeldLimit || room.heldFrames >= relayHeldFrameLimit {
+		return false
+	}
+	var globalCharge int64
+	if room.heldBytes >= relayHeldRoomReserve {
+		globalCharge = int64(size)
+	} else if room.heldBytes+size > relayHeldRoomReserve {
+		globalCharge = int64(room.heldBytes + size - relayHeldRoomReserve)
+	}
+
+	heldBudgetMu.Lock()
+	defer heldBudgetMu.Unlock()
+	if globalCharge > 0 {
+		if relayAddressHeld[frame.from]+globalCharge > relayHeldAddressShare {
+			return false
+		}
+		for {
+			used := relayHeldBytes.Load()
+			if used+globalCharge > relayAllHeldLimit {
+				return false
+			}
+			if relayHeldBytes.CompareAndSwap(used, used+globalCharge) {
+				break
+			}
+		}
+		relayAddressHeld[frame.from] += globalCharge
+	}
+	frame.globalCharge = globalCharge
+	room.held = append(room.held, frame)
+	room.heldBytes += size
+	room.heldFrames++
+	return true
+}
+
+func writeRelayFrame(conn *websocket.Conn, frame relayFrame) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	timer := time.AfterFunc(relayFrameTimeout, cancel)
+	defer timer.Stop()
+	w, err := conn.Writer(ctx, frame.kind)
+	if err != nil {
+		return err
+	}
+	buf := frame.data
+	for len(buf) > 0 {
+		chunk := min(len(buf), relayThroughputChunk)
+		if _, err := w.Write(buf[:chunk]); err != nil {
+			_ = w.Close()
+			return err
+		}
+		timer.Reset(relayFrameTimeout)
+		buf = buf[chunk:]
+	}
+	return w.Close()
 }

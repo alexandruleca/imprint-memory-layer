@@ -38,12 +38,15 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
-from . import config
+from . import config, peer_clock
 
 # Datasets whose deletions travel. Recordings belong to the device, not to a
 # workspace: their deletions are kept once and every paired workspace carries them.
 DATASETS = ('memories', 'recordings')
 DEVICE_WIDE = ('recordings',)
+# Datasets whose manifest lists only what is finished: a key it leaves out may
+# still be held, so it does not end a refusal (ADR 0385).
+LISTED_WHEN_FINISHED = ('recordings',)
 # How long a deletion is kept: a device away longer can bring the memory back.
 RETENTION = 180 * 24 * 3600
 # One sync never deletes more than this share of a workspace's memories, nor
@@ -82,10 +85,25 @@ def _db():
         conn.execute('CREATE TABLE IF NOT EXISTS refusals (workspace TEXT NOT NULL, dataset TEXT NOT NULL, '
                      'pair TEXT NOT NULL, key TEXT NOT NULL, deleted_at REAL NOT NULL, recorded_at REAL, '
                      'PRIMARY KEY (workspace, dataset, pair, key))')
+        if str(directory) not in _bounded:
+            _bound_kept(conn)
+            _bounded.add(str(directory))
         yield conn
         conn.commit()
     finally:
         conn.close()
+
+
+_bounded: set[str] = set()
+
+
+def _bound_kept(conn) -> None:
+    """Hold the deletion times kept before ADR 0384 to the latest a peer may
+    send, once a process: a deletion kept from a time far ahead then expires
+    as any other. The copies' times stay as their origins recorded them."""
+    latest = peer_clock.latest()
+    for table in ('deletions', 'deleted_copies', 'refusals'):
+        conn.execute(f'UPDATE {table} SET deleted_at = ? WHERE deleted_at > ?', (latest, latest))
 
 
 def _workspace(workspace: str | None, dataset: str = 'memories') -> str:
@@ -105,11 +123,25 @@ def copy_time(payload: dict) -> float:
     return stamp(payload.get('recorded_at')) or stamp(payload.get('timestamp')) or 0.0
 
 
-def covers(deleted_at: float, deleted_copy: float | None, recorded: float) -> bool:
+def copy_latest(payload: dict, *, received: bool = False) -> float:
+    """The latest a copy counts as recorded against a deletion's own time
+    (ADR 0384): a day past when it was first stored here (its ``timestamp``),
+    and never past the latest time a peer may send. A copy just ``received``
+    carries the sender's ``timestamp``, so only now's bound holds."""
+    latest = peer_clock.latest()
+    first = stamp(payload.get('timestamp'))
+    if first is not None and not received:
+        latest = min(latest, first + peer_clock.AHEAD)
+    return latest
+
+
+def covers(deleted_at: float, deleted_copy: float | None, recorded: float, latest: float = math.inf) -> bool:
     """Whether a deletion covers a copy recorded at ``recorded`` by its
-    origin's clock: before the deletion's own time (ADR 0176), or at or
-    before the copy it deleted, when the deletion says which (ADR 0353)."""
-    return recorded < deleted_at or (deleted_copy is not None and recorded <= deleted_copy)
+    origin's clock: before the deletion's own time (ADR 0176), with the copy
+    counted at ``latest`` at the most (ADR 0384), or at or before the copy it
+    deleted, when the deletion says which (ADR 0353): both are its origin's
+    times, so that match holds whatever that clock said."""
+    return min(recorded, latest) < deleted_at or (deleted_copy is not None and recorded <= deleted_copy)
 
 
 def record(workspace: str | None, keys, dataset: str = 'memories', at: float | None = None,
@@ -164,22 +196,67 @@ def deleted_copies(workspace: str | None, dataset: str = 'memories', *, refusals
         return _kept(conn, 'deleted_copies', 'recorded_at', _workspace(workspace, dataset), dataset, refusals)
 
 
-def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None = None) -> None:
+def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None = None, *,
+           datasets=DATASETS, held: dict | None = None) -> None:
     """Keep what this device refuses from the device of ``pair``, which
     sends to it and is never told of its deletions (ADR 0365): the deletions
     ``doomed`` named of that device's manifest, with ``copies`` (when each
     copy deleted was recorded). They are kept without expiry and replace
     what was kept for ``pair``, so each lasts until a sync of that pairing
     no longer names it (the other device no longer holds the key, or this
-    one holds it again) or the pairing is removed (``forget_pairs``)."""
+    one holds it again) or the pairing is removed (``forget_pairs``).
+
+    Only ``datasets``, those both devices exchange, are refreshed. A
+    recording the other device does not list stays refused, since its
+    manifest lists finished recordings only, until this device holds it
+    again (``held``, this device's manifest) or the pairing ends (ADR 0385).
+    Rows of pairings that no longer exist are swept."""
     with _db() as conn:
-        for dataset in DATASETS:
+        _sweep(conn)
+        for dataset in datasets:
+            if dataset not in DATASETS:
+                continue
             space = _workspace(workspace, dataset)
             said = (copies or {}).get(dataset) or {}
-            conn.execute('DELETE FROM refusals WHERE workspace = ? AND dataset = ? AND pair = ?', (space, dataset, pair))
-            conn.executemany('INSERT INTO refusals VALUES (?, ?, ?, ?, ?, ?)',
-                             [(space, dataset, pair, key, float(when), stamp(said.get(key)))
-                              for key, when in ((refused or {}).get(dataset) or {}).items()])
+            # A deletion's own time is held to the latest a peer may send (ADR 0384).
+            named = {key: when for key, value in ((refused or {}).get(dataset) or {}).items()
+                     if (when := _peer_time(value)) is not None}
+            if dataset in LISTED_WHEN_FINISHED:
+                again = [key for key in ((held or {}).get(dataset) or {}) if isinstance(key, str)]
+                conn.executemany('DELETE FROM refusals WHERE workspace = ? AND dataset = ? AND pair = ? AND key = ?',
+                                 [(space, dataset, pair, key) for key in again])
+            else:
+                conn.execute('DELETE FROM refusals WHERE workspace = ? AND dataset = ? AND pair = ?',
+                             (space, dataset, pair))
+            conn.executemany('INSERT INTO refusals VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (workspace, dataset, pair, key) '
+                             'DO UPDATE SET deleted_at = max(deleted_at, excluded.deleted_at), '
+                             'recorded_at = max(coalesce(recorded_at, 0), coalesce(excluded.recorded_at, 0))',
+                             [(space, dataset, pair, key, when, stamp(said.get(key)))
+                              for key, when in named.items()])
+
+
+def stop_refusing(pair: str) -> None:
+    """Drop what was kept for ``pair``: its device is now told of this one's
+    deletions, so they reach it as deletions (ADR 0365). What pairings that
+    no longer exist kept goes too (ADR 0385)."""
+    with _db() as conn:
+        _sweep(conn)
+        conn.execute('DELETE FROM refusals WHERE pair = ?', (pair,))
+
+
+def _sweep(conn) -> None:
+    """Drop what is kept for pairings that no longer exist: a sync that was
+    under way while its pairing was removed, or a removal whose clean-up did
+    not finish, leaves nothing behind for long."""
+    from . import sync_pairs
+    try:
+        known = {record['id'] for record in sync_pairs.pairs()}
+    except (OSError, sqlite3.Error, ValueError):
+        return  # without the list of pairings, nothing is swept this time
+    rows = conn.execute('SELECT DISTINCT pair FROM refusals').fetchall()
+    gone = [(pair,) for (pair,) in rows if pair not in known]
+    if gone:
+        conn.executemany('DELETE FROM refusals WHERE pair = ?', gone)
 
 
 def forget_pairs(pairs) -> None:
@@ -222,14 +299,25 @@ def blocked(workspace: str, records: list[dict]) -> set[str]:
         return set()
     copies = deleted_copies(workspace, refusals=True)
     return {record['id'] for record in records if record.get('id') in deleted
-            and covers(deleted[record['id']], copies.get(record['id']), copy_time(record))}
+            and covers(deleted[record['id']], copies.get(record['id']), copy_time(record),
+                       copy_latest(record, received=True))}
+
+
+def _peer_time(value) -> float | None:
+    """A deletion's time another device sent, held to the latest a peer's
+    time may be (ADR 0384); None when it is no time."""
+    when = stamp(value)
+    return None if when is None else peer_clock.bounded(when)
 
 
 def _named(requested: dict, local: dict, copies: dict | None) -> tuple[dict, dict]:
     """Of the deletions another device named, by dataset, those of keys held
-    here with a valid time; and the times it sent of the copies they deleted."""
-    asked = {dataset: {key: float(when) for key, when in (requested.get(dataset) or {}).items()
-                       if key in local.get(dataset, {}) and type(when) in (int, float)} for dataset in DATASETS}
+    here with a valid time; and the times it sent of the copies they deleted.
+    A deletion's time is held to the latest a peer's time may be (ADR 0384);
+    a copy's time stays as its origin recorded it."""
+    asked = {dataset: {key: when for key, value in (requested.get(dataset) or {}).items()
+                       if key in local.get(dataset, {}) and (when := _peer_time(value)) is not None}
+             for dataset in DATASETS}
     said = {dataset: {key: stamp(value) for key, value in ((copies or {}).get(dataset) or {}).items()
                       if key in asked[dataset] and stamp(value) is not None} for dataset in DATASETS}
     return asked, said
@@ -245,7 +333,8 @@ def _covered(workspace: str, asked: dict, said: dict) -> dict[str, dict[str, flo
                                         with_vectors=False)
         for pl in payloads:
             mid = pl.get('_mid')
-            if mid in asked['memories'] and covers(asked['memories'][mid], said['memories'].get(mid), copy_time(pl)):
+            if mid in asked['memories'] and covers(asked['memories'][mid], said['memories'].get(mid), copy_time(pl),
+                                                   copy_latest(pl)):
                 found['memories'][mid] = copy_time(pl)
     if asked['recordings']:
         from . import recordings

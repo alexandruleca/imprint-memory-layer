@@ -735,8 +735,11 @@ class CleanupTests(LoopCase):
     def test_a_worktree_in_use_is_tried_again_later(self):
         worked = dispatched.run(self.task)
         tasks.move(self.task, 'cancelled')
-        with patch.object(loop.worktrees, 'remove', side_effect=RuntimeError('in use')):
+        # Runs record their worktree path; cleanup calls remove_recorded, which
+        # returns False while a process still holds the folder (common on Windows).
+        with patch.object(loop.worktrees, 'remove_recorded', return_value=False):
             self.assertEqual(loop.cleanup(), 0)
+            self.assertTrue(Path(worked['worktree']).exists())
         self.assertEqual(loop.cleanup(), 1)
         self.assertFalse(Path(worked['worktree']).exists())
 

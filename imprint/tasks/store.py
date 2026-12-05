@@ -4,6 +4,7 @@ the projection of each Task's state."""
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import sqlite3
 import time
@@ -11,7 +12,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .. import config
+from .. import config, peer_clock
 from ..sqlite_wal import enable_wal
 from .state import _fold
 
@@ -148,6 +149,19 @@ def _writing(workspace: str | None):
         conn.close()
 
 
+_AHEAD_MS = int(peer_clock.AHEAD * 1000)
+_HLC = re.compile(r'^(\d{13})\.(\d{4})$')
+
+
+def _latest_hlc(conn: sqlite3.Connection, query: str, params: tuple) -> tuple[int, int] | None:
+    """The first timestamp in the form peers read (13.4 digits) of ``query``'s rows."""
+    for row in conn.execute(query, params):
+        found = _HLC.match(str(row['hlc']))
+        if found:
+            return int(found.group(1)), int(found.group(2))
+    return None
+
+
 def _tick(conn: sqlite3.Connection) -> str:
     """The next hybrid logical clock timestamp: the wall clock in
     milliseconds, or the last timestamp's plus a counter when the wall clock
@@ -155,12 +169,27 @@ def _tick(conn: sqlite3.Connection) -> str:
     now = int(time.time() * 1000)
     row = conn.execute('SELECT wall, counter FROM clock').fetchone()
     wall, counter = (row['wall'], row['counter']) if row else (0, -1)
+    if wall > now + _AHEAD_MS:
+        # Past the latest time a peer may send (ADR 0384). A clock this device
+        # set back keeps its order: this device's own clock once read that far,
+        # as its events' recorded_at show. One an import moved there before
+        # imports were bounded, past anything this device's clock ever read,
+        # goes back to the latest timestamp within the bound, so peers take what
+        # it writes next and it still sorts after every event held within it.
+        from .actors import _device
+        reached = conn.execute('SELECT max(recorded_at) AS at FROM events WHERE device = ?', (_device(),)).fetchone()['at']
+        if reached is None or wall > float(reached) * 1000 + _AHEAD_MS:
+            bound = f'{now + _AHEAD_MS:013d}.9999'
+            within = _latest_hlc(conn, 'SELECT hlc FROM events WHERE hlc <= ? ORDER BY hlc DESC LIMIT 50', (bound,))
+            wall, counter = within or (0, -1)
     if now > wall:
         wall, counter = now, 0
     else:
         counter += 1
         if counter > 9999:
             wall, counter = wall + 1, 0
+    if wall > 9_999_999_999_999:
+        wall, counter = now, 0  # past what peers read: order cannot be kept within 13 digits
     conn.execute('INSERT INTO clock (one, wall, counter) VALUES (1, ?, ?) '
                  'ON CONFLICT (one) DO UPDATE SET wall = excluded.wall, counter = excluded.counter', (wall, counter))
     return f'{wall:013d}.{counter:04d}'

@@ -65,8 +65,8 @@ class TasksSyncTests(unittest.TestCase):
         self.assertEqual(self.cycle_notices('peer'), [])
         self.both()
         [notice] = self.cycle_notices('default')
-        self.assertIn(first, notice['reason'])
-        self.assertIn(second, notice['reason'])
+        self.assertIn(f'{first} waits on {second}', notice['reason'])
+        self.assertIn(f'{second} waits on {first}', notice['reason'])
         self.both()
         for workspace in ('default', 'peer'):
             [current] = self.cycle_notices(workspace)
@@ -486,6 +486,104 @@ class TasksSyncTests(unittest.TestCase):
                 self.assertIn(renamed['id'], [t['id'] for t in tasks.listing(text=older['id'], workspace='peer')])
                 [event] = [e for e in tasks.history(renamed['id'], workspace=second) if e['kind'] == 'renamed'][:1]
                 self.assertEqual(event['actor'], 'system')
+
+
+class PeerClockTests(unittest.TestCase):
+    """The Board's clock never moves past a day ahead of this device's for
+    an imported event, and every timestamp keeps the digits peers read
+    (ADR 0384); what other devices send is kept as sent."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        for patcher in (patch.object(config, 'get_data_dir', return_value=Path(directory.name)),
+                        patch.object(tasks.actors, '_device', return_value='device-a'),
+                        patch.dict(os.environ, {'IMPRINT_WORKSPACE': ''})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.task = tasks.create('Clock', project='shop', acceptance=['Bounded'], status='ready')
+
+    def clock(self):
+        from imprint.tasks import store
+        with store._writing(None) as conn:
+            return store._tick(conn)
+
+    def event(self, hlc, kind='appended', data=None, recorded_at=None, device='device-b'):
+        [created] = [e for e in tasks.history(self.task['id']) if e['kind'] == 'created']
+        return {'id': os.urandom(16).hex(), 'task': created['task'], 'kind': kind, 'hlc': hlc, 'device': device,
+                'actor': 'agent', 'session': 's', 'agent': 'quill', 'client': 'codex',
+                'recorded_at': time.time() if recorded_at is None else recorded_at,
+                'data': data if data is not None else {'text': 'from a clock far ahead'}}
+
+    def test_an_event_from_a_clock_far_ahead_is_kept_but_never_moves_this_clock(self):
+        from imprint import peer_clock
+        from imprint.tasks import merge
+        far = self.event('9999999999990.9999', recorded_at=4e9)
+        self.assertEqual(tasks.import_events([far]), 1)
+        stamp = self.clock()
+        self.assertRegex(stamp, merge._HLC)
+        self.assertLessEqual(int(stamp[:13]), peer_clock.latest() * 1000)
+        [kept] = [e for e in tasks.history(self.task['id']) if e['id'] == far['id']]
+        self.assertEqual((kept['hlc'], kept['recorded_at']), (far['hlc'], 4e9))  # kept as sent
+
+    def test_a_clock_an_import_moved_far_ahead_before_the_bound_starts_again_after_what_it_holds(self):
+        from imprint import peer_clock
+        from imprint.tasks import merge, store
+        near = f'{int((time.time() + 2 * 3600) * 1000):013d}.0007'  # a peer two hours ahead
+        tasks.import_events([self.event(near)])
+        with store._writing(None) as conn:  # as an earlier release left it after a far import
+            conn.execute('UPDATE clock SET wall = 9999999999990, counter = 9999')
+        stamp = self.clock()
+        self.assertRegex(stamp, merge._HLC)
+        self.assertLessEqual(int(stamp[:13]), peer_clock.latest() * 1000)
+        self.assertGreater(stamp, near)  # still after every event held within the bound
+
+    def test_a_clock_this_device_set_back_keeps_its_order_and_its_digits(self):
+        from imprint.tasks import merge, store
+        with store._writing(None) as conn:  # this device's own clock once read the format's end
+            conn.execute("UPDATE events SET hlc = '9999999999999.9998', recorded_at = 9999999999.999 "
+                         "WHERE kind = 'created'")
+            conn.execute('UPDATE clock SET wall = 9999999999999, counter = 9998')
+        self.assertEqual(self.clock(), '9999999999999.9999')  # its order kept while the digits last
+        self.assertRegex(self.clock(), merge._HLC)  # never 14 digits
+
+    def test_a_clock_an_import_moved_far_ahead_starts_again_even_after_this_device_wrote_past_it(self):
+        from imprint import peer_clock
+        from imprint.tasks import merge, store
+        with store._writing(None) as conn:  # an earlier release followed an import, then wrote its own event there
+            conn.execute("UPDATE events SET hlc = '4000000000000.0001' WHERE kind = 'created'")
+            conn.execute('UPDATE clock SET wall = 4000000000000, counter = 1')
+        stamp = self.clock()
+        self.assertRegex(stamp, merge._HLC)
+        self.assertLessEqual(int(stamp[:13]), peer_clock.latest() * 1000)
+
+    def test_timestamps_peers_cannot_read_never_stop_the_clock(self):
+        from imprint.tasks import merge, store
+        with store._writing(None) as conn:  # as an earlier release could leave its own events
+            conn.execute("UPDATE events SET hlc = '10000000000003.0000'")
+            conn.execute('UPDATE clock SET wall = 10000000000003, counter = 0')
+        self.assertRegex(self.clock(), merge._HLC)
+
+    def test_a_lease_versioned_far_ahead_is_kept_as_sent_and_not_taken_again(self):
+        from imprint.tasks import store
+        claimed = self.event(f'{int(time.time() * 1000):013d}.0000', kind='claimed', data={'token_hash': 'x' * 64})
+        tasks.import_events([claimed])
+        now = time.time()
+        lease = {'type': 'lease', 'claim': claimed['id'], 'renewed_at': now + 3 * 86400,
+                 'stamped_at': now + 3 * 86400, 'active_at': now + 4 * 86400, 'device': 'device-b'}
+        self.assertEqual(tasks.sync_import([lease])['updated'], 1)
+
+        def held():
+            with store._reading(None) as conn:
+                return dict(conn.execute('SELECT * FROM leases WHERE claim = ?', (claimed['id'],)).fetchone())
+
+        first = held()
+        self.assertEqual(first['renewed_at'], lease['renewed_at'])  # the version both manifests carry
+        self.assertLessEqual(first['active_at'], lease['stamped_at'])  # no progress past its own stamp
+        # The same renewal offered again is not taken again, so it does not look freshly received.
+        with patch.object(time, 'time', return_value=now + 3600):
+            self.assertEqual(tasks.sync_import([lease])['skipped'], 1)
+        self.assertEqual(held()['received_at'], first['received_at'])
 
 
 if __name__ == '__main__':

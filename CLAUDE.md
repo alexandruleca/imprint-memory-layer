@@ -38,7 +38,7 @@ Use explicit workspace/project filters when context must stay isolated.
 | `ingest_content` | Chunk + store an inline blob (text/markdown/csv/json/`code:<lang>`). Dedup + replace by `name`. |
 | `purge_sources` | Preview, then (apply=True) purge a file/directory from one workspace and exclude re-ingestion |
 | `device_context` | Current device, working directory, the session's workspace and why, and approved roots |
-| `use_workspace` | On the user's choice: create a workspace if new, approve the project folder, write `.imprint/workspace.json`, switch the session (no project folder: create only, pass `workspace` per call) |
+| `use_workspace` | On the user's choice: create a workspace if new; a folder already approved for it gets `.imprint/workspace.json` and the session switches, any other waits for the person's approval on Needs you or `imprint workspace use` (ADR 0386; no project folder: create only, pass `workspace` per call) |
 | `skills` | The user's skills and personas: `list`, or `get` one's file (read-only; ADR 0170) |
 | `skill_edit` | Create or change a skill or persona (`create`/`edit`, `state` disabled/active); written into the clients' folders at once |
 | `tasks` | Read the workspace's Board: `board`/`list`/`get`/`history`, `next` (the standalone Task to take unasked; a Feature's frontier when asked), `handoff`, `inbox`, `progress` (how long is left) |

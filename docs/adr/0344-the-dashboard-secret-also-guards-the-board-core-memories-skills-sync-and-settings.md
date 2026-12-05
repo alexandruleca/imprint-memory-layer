@@ -9,6 +9,7 @@ description: Every Board write on the dashboard API, core memory and Organize de
 - Amended by:
   - [ADR 0367](0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md) — the list of routes that require the per-launch secret: the export download
   - [ADR 0377](0377-the-dashboard-secret-travels-in-a-one-shot-file-not-argv-or-the-environment.md) — launcher hand-off is a one-shot file, not argv or the environment
+  - [ADR 0386](0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md) — the list of routes that require the per-launch secret: a workspace's roots and the answers to agents' requests; a queued job gives a workspace its first root only with it
 - Related: [ADR 0342](0342-only-the-person-changes-the-dispatchers-instructions-and-dispatched-sessions-change-no-skill.md) (skills agents may not change), [ADR 0343](0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md) (Questions and `user` on the Board), [ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) (a page without the secret only reads), [ADR 0143](0143-agents-receive-generalised-guidelines-core-memories-are-kept-as-records.md) (approved guidelines reach every session)
 
 ## Context

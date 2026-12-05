@@ -188,6 +188,86 @@ func TestRelayRejectsUnknownRole(t *testing.T) {
 	}
 }
 
+func TestRelayRefusesConnectionsBeyondTheSocketAddressLimit(t *testing.T) {
+	ip := relayAddress("203.0.113.23:1234")
+	if mapped := relayAddress("[::ffff:203.0.113.23]:5678"); mapped != ip {
+		t.Fatalf("IPv4-mapped address got a different connection limit: %s", mapped)
+	}
+	for i := 0; i < relayAddressConnectionLimit; i++ {
+		if !reserveRelayConnection(ip) {
+			t.Fatalf("could not reserve slot %d", i+1)
+		}
+		t.Cleanup(func() { releaseRelayConnection(ip) })
+	}
+	request := httptest.NewRequest(http.MethodGet, "/room?role=consumer", nil)
+	request.RemoteAddr = "203.0.113.23:5678"
+	request.Header.Set("Upgrade", "websocket")
+	request.Header.Set("X-Forwarded-For", "192.0.2.1")
+	response := httptest.NewRecorder()
+	relayHandler(relayPage).ServeHTTP(response, request)
+	if response.Code != http.StatusTooManyRequests {
+		t.Fatalf("got HTTP %d after the connection limit, want %d", response.Code, http.StatusTooManyRequests)
+	}
+}
+
+func TestRelayReadsOnlyWithinTheAvailableHeldBudget(t *testing.T) {
+	const limit = 3
+	noop := func() {}
+	reader := strings.NewReader("a message that does not fit")
+	before := reader.Len()
+	data, fits, err := readRelayHeld(reader, limit, noop)
+	if err != nil || fits || data != nil || before-reader.Len() != limit+1 {
+		t.Fatalf("held read consumed %d bytes, returned %q, fits=%t, err=%v", before-reader.Len(), data, fits, err)
+	}
+	data, fits, err = readRelayHeld(strings.NewReader("abc"), limit, noop)
+	if err != nil || !fits || string(data) != "abc" {
+		t.Fatalf("held read at capacity returned %q, fits=%t, err=%v", data, fits, err)
+	}
+}
+
+// bigSliceReader returns one large slice per Read, like a websocket body that
+// fills io.ReadAll's growing buffer in a single call.
+type bigSliceReader struct {
+	left int
+	size int
+}
+
+func (r *bigSliceReader) Read(p []byte) (int, error) {
+	if r.left <= 0 {
+		return 0, io.EOF
+	}
+	n := r.size
+	if n > r.left {
+		n = r.left
+	}
+	if n > len(p) {
+		n = len(p)
+	}
+	for i := 0; i < n; i++ {
+		p[i] = 'x'
+	}
+	r.left -= n
+	return n, nil
+}
+
+// TestRelayReadBodyRearmsProgressEveryChunk: even when the source fills a
+// large buffer in one Read, progress runs once per throughput chunk.
+func TestRelayReadBodyRearmsProgressEveryChunk(t *testing.T) {
+	const total = 3 * relayThroughputChunk
+	calls := 0
+	data, err := readRelayBody(&bigSliceReader{left: total, size: total}, func() { calls++ })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) != total {
+		t.Fatalf("got %d bytes", len(data))
+	}
+	// One Read of the whole body would fire once; chunked reads fire three times.
+	if calls != 3 {
+		t.Fatalf("progress called %d times, want 3", calls)
+	}
+}
+
 // TestRelayRefusesATakenRole: a second consumer must not replace the one a
 // session is already talking to.
 func TestRelayRefusesATakenRole(t *testing.T) {
@@ -281,6 +361,7 @@ func TestRelayClosesOversizedMessages(t *testing.T) {
 	base := newTestRelay(t)
 	room := nextRoom(t)
 	_ = dialRole(t, base, room, "consumer")
+	waitJoined(t, room, "consumer")
 
 	// The relay refuses the frame once it has read past the limit, while the
 	// rest is still being sent. A websocket client still writing holds its
@@ -301,6 +382,7 @@ func TestRelayClosesOversizedMessages(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
 		t.Fatalf("websocket handshake: %v %v", resp, err)
 	}
+	waitJoined(t, room, "provider")
 	// A final binary frame, masked as a client's must be, with a 64-bit length.
 	// A zero mask leaves the zero payload as it is.
 	header := binary.BigEndian.AppendUint64([]byte{0x82, 0x80 | 127}, relayMaxMessage+1)
@@ -469,5 +551,157 @@ func TestRelayPageAnalytics(t *testing.T) {
 		if ga4IDPattern.MatchString(id) {
 			t.Errorf("%q accepted", id)
 		}
+	}
+}
+
+// rawPeer completes a websocket handshake by hand so the test can send a
+// frame header without finishing its payload.
+func rawPeer(t *testing.T, base, room, role string) net.Conn {
+	t.Helper()
+	host := strings.TrimPrefix(base, "ws://")
+	conn, err := net.DialTimeout("tcp", host, testtime.Slack(10*time.Second))
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	fmt.Fprintf(conn, "GET /%s?role=%s HTTP/1.1\r\nHost: %s\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", room, role, host)
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("handshake: %v %v", resp, err)
+	}
+	return conn
+}
+
+// TestRelayForwardsWhileOtherRoomsStallMidMessage: a peer that starts a
+// message and stalls only delays its own room.
+func TestRelayForwardsWhileOtherRoomsStallMidMessage(t *testing.T) {
+	base := newTestRelay(t)
+	for i := 0; i < 4; i++ {
+		room := nextRoom(t)
+		_ = dialRole(t, base, room, "consumer")
+		waitJoined(t, room, "consumer")
+		p := rawPeer(t, base, room, "provider")
+		waitJoined(t, room, "provider")
+		// FIN|binary, masked, 16-bit length 60000, zero mask, 10 of 60000 bytes.
+		if _, err := p.Write([]byte{0x82, 0x80 | 126, 0xEA, 0x60, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	time.Sleep(200 * time.Millisecond)
+	room := nextRoom(t)
+	consumer := dialRole(t, base, room, "consumer")
+	waitJoined(t, room, "consumer")
+	provider := dialRole(t, base, room, "provider")
+	waitJoined(t, room, "provider")
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(3*time.Second))
+	defer cancel()
+	if err := provider.Write(ctx, websocket.MessageBinary, []byte("hello")); err != nil {
+		t.Fatalf("provider write: %v", err)
+	}
+	start := time.Now()
+	_, got, err := consumer.Read(ctx)
+	if err != nil {
+		t.Fatalf("an unrelated paired room stalled for %v: %v", time.Since(start).Round(time.Millisecond), err)
+	}
+	if string(got) != "hello" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// TestRelayKeepsOneWayPairedStreamsOpen: the silent peer of a one-shot pull
+// only receives; the room must not close between the provider's frames.
+func TestRelayKeepsOneWayPairedStreamsOpen(t *testing.T) {
+	base := newTestRelay(t)
+	room := nextRoom(t)
+	consumer := dialRole(t, base, room, "consumer")
+	waitJoined(t, room, "consumer")
+	provider := dialRole(t, base, room, "provider")
+	waitJoined(t, room, "provider")
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(15*time.Second))
+	defer cancel()
+	if err := consumer.Write(ctx, websocket.MessageBinary, []byte("GET /sync/pull")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := provider.Read(ctx); err != nil {
+		t.Fatal(err)
+	}
+	const frames = 12
+	go func() {
+		for i := 0; i < frames; i++ {
+			if provider.Write(ctx, websocket.MessageBinary, []byte{byte(i)}) != nil {
+				return
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+	}()
+	for i := 0; i < frames; i++ {
+		if _, _, err := consumer.Read(ctx); err != nil {
+			t.Fatalf("one-way stream cut after %d of %d frames: %v", i, frames, err)
+		}
+	}
+}
+
+// TestRelayKeepsAHandshakeWhenSharedHeldBudgetIsFull: a new room can still
+// hold its key-exchange allowance after other waiting rooms fill the shared
+// and per-address budgets.
+func TestRelayKeepsAHandshakeWhenSharedHeldBudgetIsFull(t *testing.T) {
+	base := newTestRelay(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(30*time.Second))
+	defer cancel()
+	fillers := int(relayHeldAddressShare / (1 << 20))
+	if fillers < 1 {
+		t.Fatal("address share smaller than one held message")
+	}
+	for i := 0; i < fillers; i++ {
+		room := nextRoom(t)
+		c := dialRole(t, base, room, "consumer")
+		if err := c.Write(ctx, websocket.MessageBinary, make([]byte, 1<<20)); err != nil {
+			t.Fatalf("filler %d: %v", i, err)
+		}
+		waitRoom(t, room, "held the filler", func(r *relayRoom) bool { return len(r.held) == 1 })
+	}
+	room := nextRoom(t)
+	consumer := dialRole(t, base, room, "consumer")
+	pake := []byte(`{"method":"PAKE","version":2,"msg":"ok"}`)
+	if len(pake) > relayHeldRoomReserve {
+		t.Fatalf("test PAKE larger than room reserve")
+	}
+	if err := consumer.Write(ctx, websocket.MessageText, pake); err != nil {
+		t.Fatalf("consumer write: %v", err)
+	}
+	waitRoom(t, room, "held the handshake", func(r *relayRoom) bool { return len(r.held) == 1 })
+	provider := dialRole(t, base, room, "provider")
+	rctx, rcancel := context.WithTimeout(ctx, testtime.Slack(5*time.Second))
+	defer rcancel()
+	_, got, err := provider.Read(rctx)
+	if err != nil {
+		t.Fatalf("handshake dropped while shared held budget was full: %v", err)
+	}
+	if string(got) != string(pake) {
+		t.Fatalf("got %q", got)
+	}
+}
+
+// TestRelayRefusesHeldDataBeyondRoomCapacityBeforeBuffering covers the
+// end-to-end waiting path, not only readRelayHeld.
+func TestRelayRefusesHeldDataBeyondRoomCapacityBeforeBuffering(t *testing.T) {
+	base := newTestRelay(t)
+	room := nextRoom(t)
+	consumer := dialRole(t, base, room, "consumer")
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(10*time.Second))
+	defer cancel()
+	if err := consumer.Write(ctx, websocket.MessageBinary, make([]byte, relayHeldLimit)); err != nil {
+		t.Fatalf("fill room: %v", err)
+	}
+	waitRoom(t, room, "held the room limit", func(r *relayRoom) bool {
+		return r.heldBytes == relayHeldLimit
+	})
+	err := consumer.Write(ctx, websocket.MessageBinary, []byte("x"))
+	if err == nil {
+		_, _, err = consumer.Read(ctx)
+	}
+	if err == nil {
+		t.Fatal("expected refusal after the room's held limit")
 	}
 }
