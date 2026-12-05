@@ -363,6 +363,11 @@ class Dispatcher:
                 print(f"[imprint] dispatcher could not take on run {run['id']}: {error}", file=sys.stderr, flush=True)
 
     def tick(self) -> None:
+        try:
+            dispatched.stop_past_deadline()
+        except Exception as error:
+            print(f'[imprint] dispatcher could not stop sessions past their time limit: {error}',
+                  file=sys.stderr, flush=True)
         self.watch()
         if time.monotonic() >= self._next_pass:
             self._next_pass = time.monotonic() + self.interval

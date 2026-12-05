@@ -139,6 +139,8 @@ Before a Dispatched client starts, each enabled peer seen in the last ten minute
 A Dispatched session's follow-ups are Generation 1 and may be dispatched; follow-ups of those are Generation 2 and wait for you ([ADR 0259](adr/0259-work-a-dispatched-session-creates-is-dispatched-for-one-generation.md)).
 Creates and Ready moves from that run's MCP server count as the run even when the client has not taken the claim over yet, so the Generation cap cannot be skipped by skipping the takeover.
 
+Concurrency for session starts is taken when the run is recorded, so the CLI and the dashboard cannot both pass the limit; a run's session deadline stops claim renewals and overdue processes even without a live watcher; a Task renamed on sync still resolves under its former id ([ADR 0376](adr/0376-dispatch-limits-hold-without-a-live-watcher-and-renamed-tasks-keep-their-run.md)).
+
 - [Roles](dispatcher/roles.md)
 - [Projects, folders and clones](dispatcher/projects.md)
 - [Clients and sandboxes](dispatcher/clients.md)

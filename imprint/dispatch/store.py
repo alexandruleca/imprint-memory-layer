@@ -481,10 +481,26 @@ def mark_run_cleaned(run_id: str) -> None:
         conn.execute('UPDATE runs SET cleaned = ? WHERE id = ? AND cleaned IS NULL', (time.time(), run_id))
 
 
-def add(run: dict) -> dict:
+# Roles that share dispatch.concurrency (Land and Deploy do not; ADR 0239).
+_SESSION_ROLES = frozenset({'work', 'review', 'refine', 'mend', 'shepherd'})
+
+
+def add(run: dict, *, concurrency: int | None = None) -> dict:
+    """Record a new run. With ``concurrency``, refuse under the same write
+    lock when that many unfinished session runs already exist, so the CLI and
+    the dashboard loop cannot both start past the limit (T-ytc4j)."""
     run = {column: run.get(column) for column in COLUMNS}
     run['started_at'] = run['started_at'] or time.time()
-    with closing(_connect()) as conn, conn:
+    with closing(_connect()) as conn, _write_locked(conn):
+        if concurrency is not None and (run.get('role') or '') in _SESSION_ROLES:
+            held = conn.execute(
+                f"SELECT COUNT(*) FROM runs WHERE ended_at IS NULL AND role IN "
+                f"({','.join('?' * len(_SESSION_ROLES))})", tuple(_SESSION_ROLES)).fetchone()[0]
+            if held >= max(0, concurrency):
+                raise PermissionError(
+                    f'Not started: {concurrency} Dispatched session'
+                    f'{"s" if concurrency != 1 else ""} already run on this device, '
+                    'the limit (dispatch.concurrency)')
         conn.execute(f'INSERT INTO runs ({", ".join(COLUMNS)}) VALUES ({", ".join("?" * len(COLUMNS))})',
                      [run[column] for column in COLUMNS])
     return run
