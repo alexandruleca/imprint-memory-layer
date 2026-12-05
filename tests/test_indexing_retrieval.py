@@ -252,6 +252,24 @@ class StorageTests(unittest.TestCase):
         rows, _ = client.scroll(coll, scroll_filter=models.Filter(must=[models.FieldCondition(key='project', match=models.MatchValue(value=project))]), limit=100)
         return sorted(row.payload['content'] for row in rows)
 
+    def test_hybrid_batches_vector_and_first_lexical_read(self):
+        client, coll = vs._ensure_collection()
+        client.upsert(coll, [models.PointStruct(
+            id=1, vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'content': 'needle', 'project': 'project'},
+        )])
+        with (
+            patch.object(client, 'get_collection', wraps=client.get_collection) as metadata,
+            patch.object(client, 'query_batch_points', wraps=client.query_batch_points) as batch,
+            patch.object(client, 'query_points', wraps=client.query_points) as query,
+            patch.object(client, 'scroll', wraps=client.scroll) as scroll,
+            patch.object(client, 'count', wraps=client.count) as count,
+        ):
+            self.assertEqual(vs.search('needle', project='project')[0]['content'], 'needle')
+        self.assertEqual((metadata.call_count, batch.call_count, query.call_count,
+                          scroll.call_count, count.call_count), (1, 1, 0, 0, 0))
+        self.assertEqual(len(batch.call_args.kwargs['requests']), 2)
+
     def test_lexical_candidates_are_not_crowded_out_by_common_terms(self):
         # A large corpus in miniature (ADR 0172): 30 memories hold the common
         # terms "2026" and "11", the candidate limit is 8, and the meeting
@@ -276,8 +294,11 @@ class StorageTests(unittest.TestCase):
             # one, so its point is ranked at all (an any-term scroll never read it).
             self.assertIn('recording/def', [r['source'] for r in vs.search('rollout ședință', limit=20)])
         # The common term fills what the rare one leaves, up to the limit.
-        found = vs._lexical_candidates(client, coll, [], ['rollout', 'launch'], 8)
-        self.assertEqual((len(found), found[0].id), (8, 99))
+        with patch.object(client, 'scroll', wraps=client.scroll) as scroll:
+            found = vs._lexical_candidates(client, coll, [], ['rollout', 'launch'], 8)
+        self.assertEqual([point.id for point in found], [99, 1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual([call.kwargs['limit'] for call in scroll.call_args_list], [8, 8, 7])
+        self.assertEqual(scroll.call_args.kwargs['scroll_filter'].must_not[0].has_id, [99])
 
     def test_full_content_identity_and_repeated_chunks(self):
         prefix = 'A' * 220

@@ -104,17 +104,14 @@ def reset_workspace(name: str) -> None:
 def lexical_only():
     """The hybrid path with an empty semantic list: what the lexical channel
     and the verbatim-phrase list rank on their own."""
-    from imprint import vectorstore
+    from imprint import embeddings
 
-    class Empty:
-        points = []
-    client = vectorstore._get_client()
-    original = client.query_points
-    client.query_points = lambda *a, **k: Empty()
+    original = embeddings.embed_query
+    embeddings.embed_query = lambda text: None
     try:
         yield
     finally:
-        client.query_points = original
+        embeddings.embed_query = original
 
 
 def rows_for(query: dict, mode: str, limit: int = 10) -> list[dict]:

@@ -1123,9 +1123,24 @@ def search(
         vector = None
         if notes is not None:
             notes.append(_unavailable(error))
-    hits = [] if vector is None else client.query_points(
-        collection_name=coll, query=vector, using=config.QDRANT_VECTOR_NAME, query_filter=flt,
-        limit=CANDIDATE_LIMIT, with_payload=True).points
+    terms = query_terms(query) if mode == "hybrid" else []
+    first_lexical = None
+    if vector is None:
+        hits = []
+    elif terms:
+        # A query without a vector is an ID-ordered read, like scroll.
+        semantic_result, lexical_result = client.query_batch_points(coll, requests=[
+            qm.QueryRequest(query=vector, using=config.QDRANT_VECTOR_NAME, filter=flt,
+                            limit=CANDIDATE_LIMIT, with_payload=True),
+            qm.QueryRequest(filter=_lexical_filter(conditions, terms),
+                            limit=CANDIDATE_LIMIT, with_payload=True),
+        ])
+        hits = semantic_result.points
+        first_lexical = lexical_result.points
+    else:
+        hits = client.query_points(
+            collection_name=coll, query=vector, using=config.QDRANT_VECTOR_NAME, query_filter=flt,
+            limit=CANDIDATE_LIMIT, with_payload=True).points
 
     def result(point, similarity=0.0):
         payload = point.payload or {}
@@ -1140,42 +1155,57 @@ def search(
         return [{**row, 'path_context': device.context(row, workspace)} for row in rows]
     if mode == "semantic":
         return present([{**row, "match_type": "semantic"} for row in semantic[offset:offset + limit]])
-    lexical = [result(point) for point in _lexical_candidates(client, coll, conditions, query_terms(query),
-                                                              CANDIDATE_LIMIT)]
+    lexical = [result(point) for point in _lexical_candidates(
+        client, coll, conditions, terms, CANDIDATE_LIMIT, first_matches=first_lexical,
+    )]
     return present(fuse(query, semantic, lexical)[offset:offset + limit])
 
 
-def _lexical_candidates(client, coll: str, conditions: list, terms: list[str], limit: int) -> list:
+def _lexical_filter(conditions: list, terms: list[str]) -> qm.Filter:
+    return qm.Filter(must=[
+        *conditions,
+        *(qm.FieldCondition(key="content", match=qm.MatchText(text=term)) for term in terms),
+    ])
+
+
+def _lexical_candidates(
+    client, coll: str, conditions: list, terms: list[str], limit: int, *, first_matches: list | None = None,
+) -> list:
     """The points the lexical channel ranks, at most ``limit`` (ADR 0172).
 
     Points holding every term come first, then each term's points from the
     rarest term up while room is left. Qdrant reads matches in point-id order,
     so in a large corpus a term like "2026" or "11" would otherwise fill the
     limit with arbitrary points before an exact phrase match was read."""
-    def has(term: str):
-        return qm.FieldCondition(key="content", match=qm.MatchText(text=term))
+    if not terms:
+        return []
 
-    def read(extra: list, count: int) -> list:
-        points, _ = client.scroll(collection_name=coll, scroll_filter=qm.Filter(must=[*conditions, *extra]),
-                                  limit=count, with_payload=True, with_vectors=False)
-        return points
+    if first_matches is None:
+        first_matches, _ = client.scroll(
+            collection_name=coll, scroll_filter=_lexical_filter(conditions, terms),
+            limit=limit, with_payload=True, with_vectors=False,
+        )
+    if len(terms) == 1 or len(first_matches) >= limit:
+        return first_matches
 
-    found: dict = {}
-    order = terms
-    if len(terms) > 1:
-        found.update((point.id, point) for point in read([has(term) for term in terms], limit))
-        if len(found) < limit:
-            counts = {term: client.count(collection_name=coll, count_filter=qm.Filter(must=[*conditions, has(term)]),
-                                         exact=True).count for term in terms}
-            order = sorted((t for t in terms if counts[t]), key=lambda t: (counts[t], terms.index(t)))
-    for term in order:
+    found = {point.id: point for point in first_matches}
+    counts = {
+        term: client.count(collection_name=coll, count_filter=_lexical_filter(conditions, [term]),
+                           exact=True).count
+        for term in terms
+    }
+    for term in sorted((term for term in terms if counts[term]), key=counts.__getitem__):
+        # Exclude points already held so each returned payload fills a slot.
+        flt = _lexical_filter(conditions, [term])
+        if found:
+            flt.must_not = [qm.HasIdCondition(has_id=list(found))]
+        points, _ = client.scroll(
+            collection_name=coll, scroll_filter=flt,
+            limit=limit - len(found), with_payload=True, with_vectors=False,
+        )
+        found.update((point.id, point) for point in points)
         if len(found) >= limit:
             break
-        # At most len(found) of these are already held, so enough are new.
-        for point in read([has(term)], limit):
-            if len(found) >= limit:
-                break
-            found.setdefault(point.id, point)
     return list(found.values())
 
 
