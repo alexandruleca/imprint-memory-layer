@@ -143,7 +143,7 @@ A device symptom is mended only on the affected device and reads its first avail
 `dispatch.mend.daily_limit` defaults to 6 and includes failed starts.
 Mendings share `dispatch.concurrency` and `dispatch.daily_limit`, and their outcomes leave the Dispatcher's failure streak unchanged.
 
-For GitHub bases that Land does not already check, Mend reads the 50 newest completed runs on the base branch.
+For GitHub bases that Land does not already check, Mend reads the 50 newest completed runs triggered by pushes to the base branch.
 It uses the latest success or failure for each workflow independently.
 A cancelled or skipped run leaves the last known result for that workflow in place, and a success clears only that workflow's failure.
 

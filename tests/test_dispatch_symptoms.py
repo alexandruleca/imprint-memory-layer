@@ -370,17 +370,33 @@ class CiFailedTests(BoardCase):
         run = {
             'conclusion': 'failure', 'url': 'https://github.com/o/r/actions/runs/1',
             'databaseId': 1, 'displayTitle': 'CI', 'workflowName': 'CI', 'workflowDatabaseId': 11,
-            'updatedAt': '2026-12-01T04:00:00Z',
+            'updatedAt': '2026-12-01T04:00:00Z', 'event': 'push',
         }
         unrelated = {'conclusion': 'success', 'databaseId': 2, 'workflowName': 'Free runners for CI',
-                     'workflowDatabaseId': 22}
+                     'workflowDatabaseId': 22, 'event': 'push'}
+        runs = [
+            {'conclusion': 'failure', 'databaseId': 4, 'workflowName': 'Release',
+             'workflowDatabaseId': 44, 'event': 'workflow_dispatch'},
+            {'conclusion': 'failure', 'databaseId': 3, 'workflowName': 'Nightly',
+             'workflowDatabaseId': 33, 'event': 'schedule'},
+            unrelated, run,
+        ]
+
+        def gh(*args, optional=True):
+            if args[:2] != ('run', 'list'):
+                return '[]'
+            if '--event' in args:
+                event = args[args.index('--event') + 1]
+                return json.dumps([run for run in runs if run['event'] == event])
+            return json.dumps(runs)
+
         with patch.object(symptoms.folders, 'open_projects', return_value=[project]), \
              patch.object(symptoms.prs, 'available', return_value=True), \
              patch.object(symptoms.prs, 'github_repo', return_value='o/r'), \
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch.object(symptoms.prs, '_gh', return_value=json.dumps([unrelated, run])):
+             patch.object(symptoms.prs, '_gh', side_effect=gh):
             found = [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED]
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]['title'], 'CI')

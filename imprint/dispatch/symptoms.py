@@ -280,7 +280,7 @@ def _deploy_conflicts(workspace: str, by_id: dict, *, now: float) -> list[dict]:
 
 
 def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict[int, dict]:
-    """The latest success or failure on the branch, keyed by workflow ID."""
+    """The latest push-run success or failure on the branch, keyed by workflow ID."""
     key = (repo, branch)
     held = _ci_cache.get(key)
     if not refresh and held and time.monotonic() - held[0] < CI_TTL:
@@ -291,7 +291,7 @@ def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict[int, di
     try:
         raw = prs._gh(  # noqa: SLF001 — shared gh runner
             'run', 'list', '--repo', repo, '--branch', branch,
-            '--status', 'completed', '--limit', str(CI_RUN_LIMIT),
+            '--event', 'push', '--status', 'completed', '--limit', str(CI_RUN_LIMIT),
             '--json', 'conclusion,url,databaseId,displayTitle,headBranch,updatedAt,workflowName,workflowDatabaseId',
             optional=True)
         listed = json.loads(raw or '[]')
@@ -323,7 +323,7 @@ def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict[int, di
 
 
 def _ci_runs(workspace: str, *, ci: str) -> list[tuple[str | None, str, str, dict]]:
-    """The latest finished CI run on each project's base, by GitHub repository and base.
+    """The latest decided push run per workflow on each project's GitHub base.
     When the last answer is older than ``CI_TTL``: ``ASK`` checks the projects and ``gh``
     now; ``SOON`` starts that check in the background and returns the last answer;
     ``CACHED`` returns the last answer however old. Needs you never waits on the network
