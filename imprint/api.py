@@ -2063,6 +2063,8 @@ def api_config_reset(key: str):
         removed = reset_value(key)
     except KeyError as e:
         return JSONResponse({"error": str(e)}, status_code=404)
+    except ValueError as e:  # a config.json it cannot read, left as it is
+        return JSONResponse({"error": str(e)}, status_code=400)
     except PermissionError as e:
         return JSONResponse({"error": str(e)}, status_code=403)
     _tagging_settings_changed(key)

@@ -60,6 +60,15 @@ class ConfigValidationTests(unittest.TestCase):
             self.assertIsNone(ui_mode.settle())
         self.assertEqual(self.path.read_text(), '{"model": {"name": "kept"},')
 
+    def test_the_settings_page_reset_explains_a_config_it_cannot_read(self):
+        from imprint import api
+        self.write('{"model": {"name": "kept"},')
+        with self.assertLogs("imprint.config", "WARNING"):
+            response = api.api_config_reset("model.name")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("config.json", json.loads(response.body)["error"])
+        self.assertEqual(self.path.read_text(), '{"model": {"name": "kept"},')
+
     def test_a_value_of_the_wrong_type_names_its_key_and_file_and_the_default_applies(self):
         self.write(json.dumps({"chunker": {"size_prose": "abc", "overlap": None}, "tagger": {"zero_shot": "maybe"}}))
         with self.assertLogs("imprint.config", "WARNING") as logs:
