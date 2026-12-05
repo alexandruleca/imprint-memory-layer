@@ -9,6 +9,7 @@ All settings can be persisted via `imprint config` instead of setting environmen
 `imprint config set` refuses a value of the wrong type or outside a setting's range.
 A value Imprint can't use in config.json or an environment variable is skipped with a warning that names the file and key, or the variable, and the next source applies.
 If config.json itself can't be read, every setting uses its environment variable or default, and `imprint config set`, `imprint config reset <key>` and the dashboard leave the file as it is until you fix it or run `imprint config reset --all`.
+A key in config.json that is no setting, such as a misspelled one, does nothing: `imprint config` and `imprint doctor` name it, with the setting it resembles, and `imprint config reset <key>` removes it.
 
 Project association settings (also in **Settings → Project associations**):
 

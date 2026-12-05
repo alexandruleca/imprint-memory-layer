@@ -111,6 +111,42 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertEqual(config_schema.resolve("tagger.llm"), (True, "config"))
         self.assertEqual(config_schema.resolve("ui.tutorials"), (False, "config"))
 
+    # A key in config.json that is no setting is named, never silently ignored.
+
+    def test_an_unknown_key_is_named_with_the_setting_it_resembles(self):
+        self.write(json.dumps({"chunker": {"hardmax": 9000, "size_prose": 6000}, "modle": {"name": "x"}}))
+        found = config_schema.problems()
+        self.assertEqual(len(found), 2, found)
+        self.assertIn(f"chunker.hardmax in {self.path} is no setting, so Imprint ignores it", found[0])
+        self.assertIn("did you mean chunker.hard_max?", found[0])
+        self.assertIn(f"modle in {self.path} is no setting", found[1])
+        self.assertEqual(config_schema.resolve("chunker.size_prose"), (6000, "config"))
+
+    def test_an_unknown_key_is_named_without_its_value(self):
+        # It may be a credential under a mistyped name.
+        self.write(json.dumps({"huggingface": {"tokn": "hf_" + "x" * 30}}))
+        found = config_schema.problems()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("huggingface.tokn", found[0])
+        self.assertNotIn("x" * 30, found[0])
+
+    def test_known_settings_and_their_groups_are_not_reported(self):
+        self.write(json.dumps({"collection": "memories", "chunker": {"hard_max": 9000},
+                               "dispatch": {"github": {"floor": 30}}, "ui": {"mode": "advanced"}}))
+        self.assertEqual(config_schema.problems(), [])
+
+    def test_reset_removes_an_unknown_key_and_keeps_the_rest(self):
+        self.write(json.dumps({"chunker": {"hardmax": 9000, "size_prose": 6000}}))
+        self.assertTrue(config_schema.reset_value("chunker.hardmax"))
+        self.assertEqual(json.loads(self.path.read_text()), {"chunker": {"size_prose": 6000}})
+        with self.assertRaises(KeyError):
+            config_schema.reset_value("chunker.hardmax")
+
+    def test_reset_removes_an_unknown_group_whole(self):
+        self.write(json.dumps({"modle": {"name": "x"}, "collection": "memories"}))
+        self.assertTrue(config_schema.reset_value("modle"))
+        self.assertEqual(json.loads(self.path.read_text()), {"collection": "memories"})
+
 
 if __name__ == "__main__":
     unittest.main()

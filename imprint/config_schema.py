@@ -15,6 +15,7 @@ never echoed back.
 
 from __future__ import annotations
 
+import difflib
 import json
 import logging
 import ntpath
@@ -675,6 +676,8 @@ SETTINGS: list[Setting] = [
 ]
 
 SETTINGS_BY_KEY: dict[str, Setting] = {s.key: s for s in SETTINGS}
+# The groups settings sit in: "dispatch" and "dispatch.github" for dispatch.github.floor.
+_GROUPS = {".".join(s.key.split(".")[:depth]) for s in SETTINGS for depth in range(1, s.key.count(".") + 1)}
 SETTINGS_BY_ENV: dict[str, Setting] = {s.env: s for s in SETTINGS}
 
 
@@ -868,16 +871,42 @@ def _resolved(s: Setting, cfg: dict) -> tuple[Any, str]:
     return s.default, "default"
 
 
+def _unknown_keys(cfg: dict, prefix: str = "") -> list[str]:
+    """The keys in config.json that are no setting, dotted like settings. A
+    group that holds no setting is one key, not each key under it."""
+    found = []
+    for name, value in cfg.items():
+        key = prefix + str(name)
+        if key in SETTINGS_BY_KEY:
+            continue
+        if key in _GROUPS and isinstance(value, dict):
+            found.extend(_unknown_keys(value, key + "."))
+        else:
+            found.append(key)
+    return found
+
+
+def _unknown(key: str) -> str:
+    """Why a key in config.json does nothing, without its value: a credential
+    can sit under a mistyped name."""
+    close = difflib.get_close_matches(key, SETTINGS_BY_KEY, n=1, cutoff=0.8)
+    return (f"{key} in {_config_path()} is no setting, so Imprint ignores it"
+            + (f"; did you mean {close[0]}?" if close else ""))
+
+
 def problems() -> list[str]:
-    """What lookups skip, in the words they report it with: config.json when
-    it cannot be read, and every environment variable or config.json value
-    that does not parse, even one a valid variable hides."""
+    """What lookups skip: config.json when it cannot be read, every key in it
+    that is no setting, and every environment variable or config.json value
+    that does not parse, even one a valid variable hides. Lookups report
+    the values they skip; an unknown key only here and in `imprint config`,
+    since a lookup never reads it."""
     found = []
     try:
         cfg = _load_config()
     except ConfigFileError as e:
         found.append(str(e))
         cfg = {}
+    found.extend(_unknown(key) for key in _unknown_keys(cfg))
     for s in SETTINGS:
         env_val = os.environ.get(s.env)
         if env_val is not None:
@@ -966,7 +995,13 @@ def reset_value(key: str) -> bool:
     from .dispatch import stopgaps
     stopgaps.refuse_dispatched(f'resetting {key}')
     if key not in SETTINGS_BY_KEY:
-        raise KeyError(f"unknown setting: {key}")
+        # A key config.json holds that is no setting goes the same way.
+        cfg = read_config_for_change()
+        if key not in _unknown_keys(cfg):
+            raise KeyError(f"unknown setting: {key}")
+        _del_nested(cfg, key)
+        write_config(cfg)
+        return True
     cfg = read_config_for_change()
     removed = _del_nested(cfg, key)
     if removed:
@@ -1029,6 +1064,12 @@ def cli_list() -> None:
         print(line)
 
     print()
+    unknown = _unknown_keys(read_config())
+    for key in unknown:
+        print(f"  {C_YELLOW}{_unknown(key)}{C_RESET}")
+    if unknown:
+        print(f"  {C_DIM}Remove one with imprint config reset <key>.{C_RESET}")
+        print()
 
 
 def cli_get(key: str) -> None:
@@ -1107,7 +1148,9 @@ def cli_reset(key: str) -> None:
     except (ValueError, PermissionError) as e:
         print(str(e), file=sys.stderr)
         sys.exit(1)
-    if removed:
+    if removed and key not in SETTINGS_BY_KEY:
+        print(f"{C_GREEN}[+]{C_RESET} {key} removed from {_config_path()}")
+    elif removed:
         s = SETTINGS_BY_KEY[key]
         print(f"{C_GREEN}[+]{C_RESET} {key} reset to default ({s.default})")
         _print_effect(key, resolve(key)[0])
