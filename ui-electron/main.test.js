@@ -1281,15 +1281,23 @@ test('a trusted window gets the person-acting secret over IPC when the fragment 
   await settle();
   const dashboard = h.windows[1];
   dashboard.url = `${ORIGIN}/agents/`;
-  const asked = { sender: dashboard.webContents, returnValue: undefined };
+  const main = {};
+  dashboard.webContents.mainFrame = main;
+  const asked = { sender: dashboard.webContents, senderFrame: main, returnValue: undefined };
   h.ipcMain.emit('dashboard-person-acting-secret', asked);
   assert.equal(asked.returnValue, secret);
+
+  const noFrame = { sender: dashboard.webContents, senderFrame: null, returnValue: 'leak' };
+  h.ipcMain.emit('dashboard-person-acting-secret', noFrame);
+  assert.equal(noFrame.returnValue, null, 'a missing frame must not receive the secret');
 
   h.calls.menu.find(item => item.label === 'Open Agents').click();
   await settle();
   const agents = h.windows.at(-1);
   agents.url = `${ORIGIN}/agents/?window=agents`;
-  const fromAgents = { sender: agents.webContents, returnValue: undefined };
+  const agentsMain = {};
+  agents.webContents.mainFrame = agentsMain;
+  const fromAgents = { sender: agents.webContents, senderFrame: agentsMain, returnValue: undefined };
   h.ipcMain.emit('dashboard-person-acting-secret', fromAgents);
   assert.equal(fromAgents.returnValue, secret);
 
@@ -1298,7 +1306,9 @@ test('a trusted window gets the person-acting secret over IPC when the fragment 
   const launcher = h.windows.find(w => (w.url || '').includes('/launcher/'));
   assert.ok(launcher);
   launcher.url = `${ORIGIN}/launcher/`;
-  const fromOrb = { sender: launcher.webContents, returnValue: 'leak' };
+  const orbMain = {};
+  launcher.webContents.mainFrame = orbMain;
+  const fromOrb = { sender: launcher.webContents, senderFrame: orbMain, returnValue: 'leak' };
   h.ipcMain.emit('dashboard-person-acting-secret', fromOrb);
   assert.equal(fromOrb.returnValue, null, 'the orb must not receive the secret');
 });

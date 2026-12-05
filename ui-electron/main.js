@@ -344,10 +344,12 @@ function loadInWindow(contents, url) {
 }
 
 /** Dashboard, Agents and Echo: the windows that already receive #dashboard=
- * on open and may ask the main process for it again after a reload (ADR 0369). */
+ * on open and may ask the main process for it again after a reload (ADR 0367).
+ * A missing frame fails closed: every frame shares the preload. */
 function trustedPersonActingSender(event) {
   return [win, agentsWin, companionWin].some(window => window?.webContents === event.sender)
-    && (!event.senderFrame || event.senderFrame === event.sender.mainFrame)
+    && event.senderFrame != null
+    && event.senderFrame === event.sender.mainFrame
     && sameOrigin(event.sender.getURL(), UI_ORIGIN);
 }
 
