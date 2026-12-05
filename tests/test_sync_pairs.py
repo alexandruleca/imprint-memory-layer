@@ -685,7 +685,7 @@ class PairedSyncTests(unittest.TestCase):
         self.scenario(scenario)
 
     def test_a_deletion_travels_with_when_its_copy_was_recorded_and_without_it_from_an_older_release(self):
-        # ADR 0350: the copy's time goes beside the deletion; a deletion
+        # ADR 0353: the copy's time goes beside the deletion; a deletion
         # recorded without one (as an older release records them) goes without.
         async def scenario(endpoint, relay):
             await self.initial(endpoint)

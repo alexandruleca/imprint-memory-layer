@@ -11,7 +11,7 @@ the devices beyond. A device never imports a memory older than a deletion it
 holds, so one that was away cannot bring it back.
 
 A copy is older when it was recorded before the deletion, by the deleting
-device's clock, or at or before the copy the deletion deleted (ADR 0350): a
+device's clock, or at or before the copy the deletion deleted (ADR 0353): a
 deletion also records when that copy was recorded at its origin (a memory's
 ``recorded_at``, a recording's ``started_at``), which every copy synced from
 it carries too, so a deletion made on a device whose clock lags still covers
@@ -61,7 +61,7 @@ def _db():
     try:
         conn.execute('CREATE TABLE IF NOT EXISTS deletions (workspace TEXT NOT NULL, dataset TEXT NOT NULL, '
                      'key TEXT NOT NULL, deleted_at REAL NOT NULL, PRIMARY KEY (workspace, dataset, key))')
-        # What each deletion deleted, by its origin's time (ADR 0350). A table
+        # What each deletion deleted, by its origin's time (ADR 0353). A table
         # of its own, so an older release still writes ``deletions`` as it did.
         conn.execute('CREATE TABLE IF NOT EXISTS deleted_copies (workspace TEXT NOT NULL, dataset TEXT NOT NULL, '
                      'key TEXT NOT NULL, deleted_at REAL NOT NULL, recorded_at REAL NOT NULL, '
@@ -92,7 +92,7 @@ def copy_time(payload: dict) -> float:
 def covers(deleted_at: float, deleted_copy: float | None, recorded: float) -> bool:
     """Whether a deletion covers a copy recorded at ``recorded`` by its
     origin's clock: before the deletion's own time (ADR 0176), or at or
-    before the copy it deleted, when the deletion says which (ADR 0350)."""
+    before the copy it deleted, when the deletion says which (ADR 0353)."""
     return recorded < deleted_at or (deleted_copy is not None and recorded <= deleted_copy)
 
 
@@ -149,7 +149,7 @@ def doomed(workspace: str, local: dict, remote: dict) -> dict[str, dict[str, flo
 
 def copies_of(workspace: str, asked: dict) -> dict[str, dict[str, float]]:
     """Of the deletions ``doomed`` names, when each deleted copy was
-    recorded, where the deletion says so: sent beside them (ADR 0350)."""
+    recorded, where the deletion says so: sent beside them (ADR 0353)."""
     named: dict[str, dict[str, float]] = {}
     for dataset in DATASETS:
         keys = asked.get(dataset) or {}

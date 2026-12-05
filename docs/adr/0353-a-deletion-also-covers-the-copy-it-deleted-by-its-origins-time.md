@@ -1,5 +1,5 @@
 ---
-title: ADR 0350 — A deletion also covers the copy it deleted, by its origin's time
+title: ADR 0353 — A deletion also covers the copy it deleted, by its origin's time
 description: A deletion records when the copy it deleted was recorded at its origin and sends that time beside it; a copy recorded at or before it is covered, as is a copy recorded before the deletion's own time, so a device whose clock lags no longer loses its deletions to the next sync.
 ---
 

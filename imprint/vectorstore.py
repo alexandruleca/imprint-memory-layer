@@ -1076,7 +1076,7 @@ def _recorded_here(payload: dict) -> bool:
 
 
 # What _propagate reads of each memory deleted: which, who recorded it and
-# when its origin did (ADR 0350).
+# when its origin did (ADR 0353).
 _PROPAGATE_FIELDS = ['_mid', 'recorded_device', 'recorded_at', 'timestamp']
 
 
@@ -1085,7 +1085,7 @@ def _propagate(workspace: str | None, payloads: list[dict], scope: str | None) -
     a failure records one too many rather than one too few: every memory
     (``'all'``, the user's own deletions) or those this device recorded
     (``'own'``, chunks a newer version of their source replaced), each with
-    the time its origin recorded it (ADR 0350)."""
+    the time its origin recorded it (ADR 0353)."""
     if not scope:
         return
     if scope not in ('all', 'own'):

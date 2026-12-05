@@ -308,7 +308,7 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
         from . import sync_deletions
         sends, receives = (provider_sends, consumer_sends) if provider else (consumer_sends, provider_sends)
         mine = await asyncio.to_thread(sync_deletions.doomed, workspace, local, remote) if sends else {}
-        # Beside them, when each deleted copy was recorded (ADR 0350). An older
+        # Beside them, when each deleted copy was recorded (ADR 0353). An older
         # release reads only ``data``, and sends no ``copies``: its deletions
         # are compared by their time, as before.
         copies = await asyncio.to_thread(sync_deletions.copies_of, workspace, mine) if mine else {}

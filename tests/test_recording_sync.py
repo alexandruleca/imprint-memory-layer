@@ -140,7 +140,7 @@ class RecordingSyncTests(unittest.TestCase):
         self.assertEqual(self.on('b', recording_sync.import_records, records), {'completed': 0, 'skipped': 3})
 
     def test_a_recording_deleted_on_a_device_whose_clock_lags_still_goes_and_stays_out(self):
-        # ADR 0350: compared by when the recording started, not by the deleting device's clock.
+        # ADR 0353: compared by when the recording started, not by the deleting device's clock.
         rid = self.on('a', self.recorded)
         records = self.send()[1]
         self.on('b', recording_sync.import_records, records)

@@ -53,7 +53,7 @@ class DeletionRecordTests(unittest.TestCase):
 
 
 class ClockSkewTests(unittest.TestCase):
-    """ADR 0350: a deletion also covers the copy it deleted, by the time its
+    """ADR 0353: a deletion also covers the copy it deleted, by the time its
     origin recorded it, so the deleting device's clock does not decide."""
 
     M = 'm' * 32
@@ -191,7 +191,7 @@ class LocalDeletionTests(StoreCase):
         self.assertTrue(vs.delete(first))
         self.assertTrue(vs.delete(second))
         self.assertEqual(self.recorded(), {first, second})
-        # Each with the time its origin recorded it (ADR 0350).
+        # Each with the time its origin recorded it (ADR 0353).
         copies = sync_deletions.deleted_copies(self.workspace)
         self.assertEqual(copies[second], 1234.5)
         self.assertGreater(copies[first], time.time() - 60)
@@ -248,7 +248,7 @@ class ApplyTests(StoreCase):
         self.assertEqual(gone, {'memories': [old]})
         self.assertEqual(self.ids(), [newer])
         # Recorded with the other device's time, so it reaches devices beyond,
-        # and with the time this copy was recorded (ADR 0350).
+        # and with the time this copy was recorded (ADR 0353).
         self.assertEqual(sync_deletions.held(self.workspace), {old: now})
         self.assertEqual(sync_deletions.deleted_copies(self.workspace), {old: now - 3600})
 
