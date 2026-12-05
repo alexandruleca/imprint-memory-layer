@@ -226,12 +226,16 @@ def move(task: str, status: str, *, position: float | None = None, actor: dict |
                 if holder.get('landing'):
                     raise PermissionError('A landing session hands its result to Land in a checkpoint')
             else:
-                if any(claim['session'] == session for key in ('taken_over', 'lost_claims')
-                       for claim in state.get(key, ())):
-                    raise PermissionError(f"You lost your claim on {state['id']}: claim it again before moving it")
-                if holder and _held(conn, uid):
-                    raise PermissionError(f"{state['id']} is held by another session: only that session, "
-                                          'the person or Imprint can move it while the claim is live')
+                # A live other claim blocks every non-holder, including a session that
+                # lost this Task earlier (ADR 0351 / T-j1q82). Name that holder; do not
+                # tell them to claim again while the claim is live. With no live holder,
+                # a lost session may move like any bystander (Done→Ready, person-assigned).
+                live = _held(conn, uid)
+                if live:
+                    who = live.get('name') or live.get('session') or 'another session'
+                    raise PermissionError(
+                        f"{state['id']} is held by {who}: only that session, "
+                        'the person or Imprint can move it while the claim is live')
         if _is_feature(conn, uid):
             # Only Cancelled is set by hand; a move out of it hands the status back to the Tasks (ADR 0242).
             if status != 'cancelled' and state['status'] != 'cancelled':

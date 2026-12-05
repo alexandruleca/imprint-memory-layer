@@ -15,8 +15,9 @@ Status changes can end a claim, so the Board needs to check who may move a held 
 ## Decision
 
 For a local status change, including cancellation, the Board checks ownership in the same write transaction that records the move.
-Only the holding agent session can move a live Task as an agent, subject to the existing review and landing rules.
-A session recorded as having lost a claim through a Stale takeover or a concurrent claim must hold the Task again before moving it.
+Only the holding agent session can move a Task while its claim is live, subject to the existing review and landing rules.
+A refusal names that holder; it does not tell a session that lost the claim earlier to claim it again while another session holds it.
+Once no claim is live, a session recorded in `taken_over` or `lost_claims` may move the Task like any other non-holder (for example Done back to Ready, or a person-assigned Task), because claiming again is refused for those statuses.
 The person and Imprint retain authority to move a held Task.
 
 ## Rejected alternatives
@@ -35,4 +36,5 @@ If the Board needs to reject events written by independently operating peers aft
 ## Validation
 
 The Board tests cover status changes by the current holder, another agent, the person and Imprint, and check that a refused move preserves the current claim.
+A lost session moving while another holder is live is refused by that holder's name; the same session can reopen a Done Task or move a person-assigned Task once no claim is live (T-j1q82).
 The takeover regression failed on the audit baseline before the write-time check was applied.
