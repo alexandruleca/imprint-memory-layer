@@ -1654,21 +1654,32 @@ def _finish_landing(run: dict, label: str, exit_code: int | None) -> str | None:
 def _tell_moved_refs(run: dict) -> None:
     """Tell the person on the run's Task when the repository's branches, tags
     or main checkout HEAD changed while the run was under way, outside the
-    branches Imprint and its sessions work on (refguard)."""
+    branches Imprint and its sessions work on (refguard). The run's end is
+    recorded whatever happens here: a note the Board refuses (its Task was
+    deleted meanwhile, say) goes to the log. The recorded refs are compared
+    once, then cleared from the run's row."""
     if not run.get('guard'):
-        return  # the session never started
+        return  # the session never started, or its refs were already compared
     try:
         moved = refguard.check(run['guard'])
         text = refguard.notice(moved, json.loads(run['guard'])['path']) if moved else ''
-    except (git.GitError, ValueError, KeyError) as error:
+        if len(moved) > refguard.LISTED:  # the note counts the rest; the log keeps them
+            logging.getLogger(__name__).warning('Dispatched run %s changed these refs: %s', run['id'], moved)
+    except (git.GitError, OSError, ValueError, KeyError) as error:
+        # git's reason in a code block, as the refs are: what it quotes addresses no one.
         text = ("Imprint could not check that this Dispatched run left the repository's branches, tags and "
-                f"main checkout HEAD where they were: {error}")
-    if not text:
-        return
-    if run.get('task'):
-        tasks.comment(run['task'], text, to=['user'], actor=SYSTEM, workspace=run['workspace'])
-    else:
-        logging.getLogger(__name__).warning('Dispatched run %s: %s', run['id'], text)
+                f"main checkout HEAD where they were:\n\n~~~\n{str(error).replace('~~~', '~ ~ ~')}\n~~~")
+    try:
+        if text and run.get('task'):
+            try:
+                tasks.comment(run['task'], text, to=['user'], actor=SYSTEM, workspace=run['workspace'])
+                return
+            except Exception as error:  # the run's end is recorded whatever the Board says
+                text = f'{text}\n(Imprint could not comment this on {run["task"]}: {error})'
+        if text:
+            logging.getLogger(__name__).warning('Dispatched run %s: %s', run['id'], text)
+    finally:
+        store.update(run['id'], guard=None)
 
 
 def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, stopped: bool = False,
