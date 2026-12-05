@@ -10,7 +10,8 @@ switch-off, the Mend digest of each ended day (ADR 0315), agents
 waiting for the person's answer on the Agents page, and Questions agents
 asked on Tasks, answered right in the list, with those
 Imprint answered by their recommendation, which the person may still
-change (ADR 0256).
+change (ADR 0256), and agents' requests to approve a project folder for
+a workspace, approved or declined right in the list (ADR 0386).
 
 A row stays until its reason ends or the person dismisses it, and nothing
 of a Cancelled Task waits (ADR 0265). A Done Task waits only while its work
@@ -403,6 +404,34 @@ def _answers(workspace: str, report: dict | None = None) -> list[dict]:
     return found
 
 
+WORKSPACE_REQUEST = 'workspace:'
+
+
+def _workspace_requests(workspace: str) -> list[dict]:
+    """Agents' requests to approve a project folder for a workspace on this
+    device (ADR 0386), each answered in the list: Approve, or Decline, which
+    dismissing it does too. Device-wide, so they show whatever workspace is
+    on show."""
+    from . import workspace_policy
+    try:
+        requests = workspace_policy.use_requests()
+    except Exception as error:  # the list must not fail because the policy could not be read
+        print(f'[imprint] needs-you could not read workspace requests: {error}', file=sys.stderr, flush=True)
+        return []
+    found = []
+    for request in requests:
+        who = request['client'] or 'An agent'
+        shared = f" It would share the folder with {', '.join(request['overlaps'])}." if request['overlaps'] else ''
+        row = _row('workspace', f"{WORKSPACE_REQUEST}{request['id']}", None,
+                   f"Use workspace {request['workspace']} for {request['folder']}",
+                   _short(f"{who} asks to approve this folder as a root of workspace '{request['workspace']}' "
+                          f"on this device and write .imprint/workspace.json there.{shared}"),
+                   request['asked_at'], workspace)
+        row['approval'] = request
+        found.append(row)
+    return found
+
+
 def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     """Everything waiting for the person, newest first: comments from every
     workspace, the rest from the workspace on show. ``live``: Live's report
@@ -411,8 +440,9 @@ def rows(workspace: str | None = None, *, live: dict | None = None) -> dict:
     workspaces = [active, *(w for w in config.get_known_workspaces() if w != active)]
     from .dispatch import mend_log, symptoms
     found = [*_comments(workspaces), *_task_rows(active), *_answers(active, live),
-             *symptoms.needs_you_rows(active), *mend_log.needs_you_rows(active)]
-    dismissed = set(_dismissed([r for r in found if r['kind'] != 'comment'], active))
+             *symptoms.needs_you_rows(active), *mend_log.needs_you_rows(active), *_workspace_requests(active)]
+    # A comment is read and a workspace request declined; nothing marks them dismissed.
+    dismissed = set(_dismissed([r for r in found if r['kind'] not in ('comment', 'workspace')], active))
     found = [r for r in found if r['id'] not in dismissed]
     # Escalated Waiting-to-land first (ADR 0288), then newest.
     found.sort(key=lambda r: (0 if r.get('kind') == 'landing' and r.get('escalated') else 1, -(r['since'] or 0)))
@@ -449,8 +479,9 @@ def _checked(row_id) -> str:
 
 
 def dismiss(row_id: str, workspace: str | None = None) -> bool:
-    """Dismiss one row: a comment is marked read; any other row is hidden
-    until its Task changes. True when it was shown."""
+    """Dismiss one row: a comment is marked read, an agent's workspace
+    request declined; any other row is hidden until its reason starts again.
+    True when it was shown."""
     return dismiss_many([row_id], workspace) == 1
 
 
@@ -465,11 +496,22 @@ def dismiss_many(row_ids: list[str], workspace: str | None = None) -> int:
         raise ValueError('ids must be a list of row ids')
     ids = [_checked(row_id) for row_id in row_ids]
     comments = [i for i in ids if ':' not in i]  # a comment's id has no kind prefix
-    others = [f'{DISMISSED}{i}' for i in ids if ':' in i]
+    requests = [i[len(WORKSPACE_REQUEST):] for i in ids if i.startswith(WORKSPACE_REQUEST)]
+    others = [f'{DISMISSED}{i}' for i in ids if ':' in i and not i.startswith(WORKSPACE_REQUEST)]
     done = tasks.mark_user_read(comments, workspace=active) if comments else 0
     if others:
         done += len(tasks.take_unseen('user', others, workspace=active))
-    return done
+    return done + sum(_decline(request) for request in requests)
+
+
+def _decline(request: str) -> bool:
+    """Dismissing an agent's workspace request declines it (ADR 0386). True when it was waiting."""
+    from . import workspace_policy
+    try:
+        workspace_policy.decline_request(request)
+    except LookupError:
+        return False
+    return True
 
 
 def dismiss_rows(rows_: list[dict]) -> int:

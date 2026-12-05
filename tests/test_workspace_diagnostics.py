@@ -18,7 +18,7 @@ class WorkspaceTests(unittest.TestCase):
              patch.object(queue, '_notify_dispatcher'):
             config.switch_workspace('original')
             body = {'directory': directory}
-            job = queue.enqueue('ingest', body)
+            job = queue.enqueue('ingest', body, first_root=True)
             config.switch_workspace('other')
             self.assertEqual(queue.get_job(job)['body']['_workspace'], 'original')
             self.assertNotIn('_workspace', body)

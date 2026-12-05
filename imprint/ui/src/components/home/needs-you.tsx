@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { ArrowRight, Bot, ChevronDown, CircleAlert, CircleHelp, Clock, ExternalLink, Eye, Forward, GitMerge, Hand, MessageSquare, MessagesSquare, RotateCw, UserRound, Wrench, X, type LucideIcon } from "lucide-react";
+import { ArrowRight, Bot, ChevronDown, CircleAlert, CircleHelp, Clock, ExternalLink, Eye, FolderCheck, Forward, GitMerge, Hand, MessageSquare, MessagesSquare, RotateCw, UserRound, Wrench, X, type LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,6 +12,7 @@ import { useNow } from "@/components/home/activity";
 import { dismissNeedsYou, dismissNeedsYouRows, getNeedsYou, readyForPickup, type NeedsYouList, type NeedsYouRow } from "@/lib/api";
 import { PromptAnswer } from "@/components/agents/prompt-answer";
 import { QuestionAnswer } from "@/components/agents/question-answer";
+import { WorkspaceApproval } from "@/components/agents/workspace-approval";
 import { MendDigestLines, openMendLog } from "@/components/agents/mend";
 import { useUiMode } from "@/lib/ui-mode";
 import { useCached } from "@/lib/use-cached";
@@ -39,6 +40,7 @@ type Kind = NeedsYouRow["kind"];
 export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: string }> = {
   answer: { icon: CircleHelp, label: "Waiting for your answer", plural: "Answers" },
   question: { icon: MessagesSquare, label: "Question for you", plural: "Questions" },
+  workspace: { icon: FolderCheck, label: "Workspace to approve", plural: "Workspaces" },
   comment: { icon: MessageSquare, label: "Comment for you", plural: "Comments" },
   assigned: { icon: UserRound, label: "Assigned to you", plural: "Assigned" },
   review: { icon: Eye, label: "To review", plural: "To review" },
@@ -208,6 +210,8 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
   const question = entry.rows.find((row) => row.question);
   // A day's Mend digest is read in the entry; its title opens the Mend log where there is one (ADR 0315).
   const digest = entry.rows.find((row) => row.digest)?.digest;
+  // An agent's request to approve a project folder for a workspace is answered in the entry (ADR 0386).
+  const approval = entry.rows.find((row) => row.approval)?.approval;
   const { simple } = useUiMode();
   const openEntry = () => (digest && !simple ? openMendLog() : onOpen(entry.task));
   return (
@@ -215,10 +219,10 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
       <Icon aria-label={kind.label} className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground", first.kind === "answer" && "text-rose-600 dark:text-rose-400")} />
       <div className="min-w-0 flex-1">
         <div className={cn("flex min-w-0 items-baseline gap-x-2 gap-y-0.5", dense ? "flex-nowrap" : "flex-wrap")}>
-          {elsewhere ? (
-            <span className="min-w-0 font-medium">
+          {elsewhere || approval ? (
+            <span className={cn("min-w-0 font-medium", dense && approval && "max-w-[60%] shrink-0 truncate")}>
               {entry.task && <span className="font-mono text-xs">{entry.task} </span>}{entry.title}{" "}
-              <span className="text-xs font-normal text-muted-foreground">(workspace {entry.workspace})</span>
+              {elsewhere && <span className="text-xs font-normal text-muted-foreground">(workspace {entry.workspace})</span>}
             </span>
           ) : (
             <button type="button" onClick={openEntry}
@@ -247,6 +251,7 @@ export function NeedsYouItem({ entry, here, now, showProject, dense = false, onO
           <MendDigestLines digest={digest} title={entry.title} onOpenTask={(id) => onOpen(id)} />
         )}
         {prompt && !elsewhere && <PromptAnswer key={prompt.id} prompt={prompt} onAnswered={onAnswered} className="mt-2" />}
+        {approval && <WorkspaceApproval key={approval.id} request={approval} onAnswered={onAnswered} className="mt-2" />}
         {question?.question && question.task && !elsewhere && (
           <QuestionAnswer key={question.question.id} task={question.task} workspace={question.workspace} question={question.question}
             now={now} onAnswered={onAnswered} className="mt-2" />

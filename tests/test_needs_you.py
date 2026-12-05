@@ -446,3 +446,60 @@ class QuestionTests(NeedsYouCase):
         asked = self.api.post(f'/api/tasks/{self.task}/block', json={
             'reason': 'Which?', 'options': ['a', 'b'], 'recommendation': 2, 'category': 'access'}).json()
         self.assertEqual(asked['task']['questions'][0]['recommendation'], 1)
+
+
+class WorkspaceRequestTests(NeedsYouCase):
+    """An agent's use_workspace for a folder this device has not approved
+    waits for the person in the list (ADR 0386)."""
+
+    def ask(self, name='beta'):
+        from imprint import workspace_policy as policy
+        repo = self.root / 'clones' / 'app'  # outside the shop project's approved root
+        (repo / '.git').mkdir(parents=True, exist_ok=True)
+        (repo / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
+        return repo, policy.request_workspace(name, repo, session='conversation:worker', client='claude-code')
+
+    def test_a_request_is_a_row_the_person_approves_there(self):
+        from imprint import workspace_policy as policy
+        repo, asked = self.ask()
+        self.assertTrue(asked['pending'])
+        [row] = self.rows('workspace')
+        self.assertEqual((row['id'], row['task'], row['workspace']), (f"workspace:{asked['request']}", None, 'default'))
+        self.assertIn('claude-code asks to approve this folder as a root of workspace', row['reason'])
+        self.assertEqual((row['approval']['workspace'], row['approval']['folder']), ('beta', str(repo)))
+        self.assertEqual(self.api.get('/api/agents/waiting').json()['needs_you'], 1)  # the orb counts it
+        approved = self.api.post(f"/api/workspace/requests/{asked['request']}/approve", json={})
+        self.assertEqual(approved.status_code, 200, approved.text)
+        self.assertEqual((approved.json()['workspace'], approved.json()['root_added']), ('beta', True))
+        self.assertEqual(policy.roots('beta'), [str(repo)])
+        self.assertTrue((repo / '.imprint' / 'workspace.json').is_file())
+        self.assertEqual(self.rows('workspace'), [])
+        self.assertEqual(self.api.post(f"/api/workspace/requests/{asked['request']}/approve", json={}).status_code, 404)
+
+    def test_declining_or_dismissing_forgets_it_and_approves_nothing(self):
+        from imprint import workspace_policy as policy
+        repo, asked = self.ask()
+        declined = self.api.post(f"/api/workspace/requests/{asked['request']}/decline")
+        self.assertEqual((declined.status_code, declined.json()['declined']), (200, True))
+        self.assertEqual(self.rows('workspace'), [])
+        self.ask('gamma')
+        [row] = self.rows('workspace')
+        self.assertTrue(self.dismiss(row)['dismissed'])
+        self.assertEqual(self.rows('workspace'), [])
+        self.assertEqual((policy.roots('beta'), policy.roots('gamma')), ([], []))
+        self.assertFalse((repo / '.imprint').exists())
+
+    def test_sharing_is_confirmed_with_the_approval(self):
+        from imprint import workspace_policy as policy
+        repo, _ = self.ask()
+        policy.add_root(str(repo.parent), 'default')
+        [row] = self.rows('workspace')
+        self.assertEqual(row['approval']['overlaps'], ['default'])
+        self.assertIn('It would share the folder with default.', row['reason'])
+        refused = self.api.post(f"/api/workspace/requests/{row['approval']['id']}/approve", json={})
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(policy.roots('beta'), [])
+        self.assertEqual(self.api.post(f"/api/workspace/requests/{row['approval']['id']}/approve",
+                                       json={'allow_overlap': 'yes'}).status_code, 400)
+        approved = self.api.post(f"/api/workspace/requests/{row['approval']['id']}/approve", json={'allow_overlap': True})
+        self.assertEqual((approved.status_code, approved.json()['overlaps']), (200, ['default']))

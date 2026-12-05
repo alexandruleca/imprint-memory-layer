@@ -1627,7 +1627,7 @@ export type TaskQuestion = {
   assumed: string | null; assumed_at: number | null; until: number | null;
 };
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "blocker_cycle" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "blocker_cycle" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest" | "workspace";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;
@@ -1641,6 +1641,15 @@ export type NeedsYouRow = {
   escalated?: boolean;
   /** A day's Mend digest (ADR 0315): its first entries, how many more, and the Tasks Mend filed. */
   digest?: MendDigest;
+  /** An agent's request to approve a project folder for a workspace, approved or declined here (ADR 0386). */
+  approval?: WorkspaceRequest;
+};
+/** An agent's use_workspace for a folder this device has not approved for that workspace (ADR 0386). */
+export type WorkspaceRequest = {
+  id: string; workspace: string; folder: string; file: string;
+  session: string | null; client: string | null; asked_at: number;
+  /** Other workspaces whose roots the folder would share once approved. */
+  overlaps: string[];
 };
 export type MendDigest = {
   day: string;
@@ -1669,6 +1678,17 @@ export function dismissNeedsYouRows(rows: Pick<NeedsYouRow, "id" | "workspace">[
   return fetchAPI<{ dismissed: number }>("/api/tasks/needs-you/dismiss", {
     method: "POST", body: JSON.stringify({ rows: rows.map(({ id, workspace }) => ({ id, workspace })) }),
   });
+}
+
+/** Approve an agent's workspace request: what `imprint workspace use` does in its folder (ADR 0386). */
+export function approveWorkspaceRequest(id: string, allowOverlap: boolean) {
+  return fetchAPI<{ workspace: string; project: string; file: string; root_added: boolean; overlaps: string[] }>(
+    `/api/workspace/requests/${encodeURIComponent(id)}/approve`, { method: "POST", body: JSON.stringify({ allow_overlap: allowOverlap }) });
+}
+/** Decline an agent's workspace request: it is forgotten and nothing changes (ADR 0386). */
+export function declineWorkspaceRequest(id: string) {
+  return fetchAPI<{ workspace: string; folder: string; declined: boolean }>(
+    `/api/workspace/requests/${encodeURIComponent(id)}/decline`, { method: "POST", body: "{}" });
 }
 
 /** The workspace's Board by status, filtered, with what every filter offers. */

@@ -658,6 +658,33 @@ async def api_workspace_root_change(request: Request):
         return JSONResponse({'error': str(error)}, status_code=400)
 
 
+@app.post('/api/workspace/requests/{request_id}/{decision}')
+async def api_workspace_request_answer(request_id: str, decision: str, request: Request):
+    """The person's answer to an agent's use_workspace request (ADR 0386),
+    from Needs you: ``approve`` runs what ``imprint workspace use`` runs for
+    its folder (``allow_overlap`` confirms the sharing the list showed),
+    ``decline`` forgets it. 404 once it is gone."""
+    from . import workspace_policy as policy
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    body = body if isinstance(body, dict) else {}
+    try:
+        if decision == 'approve':
+            allow_overlap = body.get('allow_overlap', False)
+            if not isinstance(allow_overlap, bool):
+                raise ValueError('allow_overlap must be a boolean confirmation')
+            return await asyncio.to_thread(policy.approve_request, request_id, allow_overlap=allow_overlap)
+        if decision == 'decline':
+            return await asyncio.to_thread(policy.decline_request, request_id)
+        return JSONResponse({'error': 'decision must be approve or decline'}, status_code=404)
+    except LookupError as error:
+        return JSONResponse({'error': str(error)}, status_code=404)
+    except ValueError as error:
+        return JSONResponse({'error': str(error)}, status_code=400)
+
+
 @app.post('/api/sources/purge')
 async def api_sources_purge(request: Request):
     from .purge import run_purge
@@ -1856,7 +1883,7 @@ def api_job_retry(job_id: str, request: Request):
         if refused := _refuse_command_for_person(request, job["command"], args):
             return refused
     try:
-        submitted = job_queue.resubmit(job_id)
+        submitted = job_queue.resubmit(job_id, first_root=_from_person(request))
     except LookupError:
         return JSONResponse({"error": "not found"}, status_code=404)
     except job_queue.NotRetryable as error:
@@ -1864,6 +1891,9 @@ def api_job_retry(job_id: str, request: Request):
     except job_queue.RootNotApproved as error:
         return JSONResponse({'error': str(error), 'code': 'root_not_approved', 'workspace': error.workspace,
                              'root': error.root, 'overlaps': error.overlaps}, status_code=409)
+    except job_queue.FirstRootNotConfirmed as error:
+        return JSONResponse({'error': str(error), 'code': 'first_root_not_confirmed',
+                             'workspace': error.workspace}, status_code=403)
     except ValueError as error:
         return JSONResponse({"error": str(error)}, status_code=400)
     return _queued(submitted)
@@ -2167,14 +2197,23 @@ async def api_run_command(command: str, request: Request):
         return refused
 
     try:
-        submitted = job_queue.submit(command, body)
+        # The person's dashboard may give a workspace its first root, as a terminal does (ADR 0386).
+        submitted = job_queue.submit(command, body, first_root=_from_person(request))
     except job_queue.RootNotApproved as error:
         # The dashboard asks to approve the root, then submits the job again.
         return JSONResponse({'error': str(error), 'code': 'root_not_approved', 'workspace': error.workspace,
                              'root': error.root, 'overlaps': error.overlaps}, status_code=409)
+    except job_queue.FirstRootNotConfirmed as error:
+        return JSONResponse({'error': str(error), 'code': 'first_root_not_confirmed',
+                             'workspace': error.workspace}, status_code=403)
     except ValueError as error:
         return JSONResponse({'error': str(error)}, status_code=400)
     return _queued(submitted)
+
+
+def _from_person(request: Request) -> bool:
+    """Whether the request carries the person's dashboard secret (ADR 0320)."""
+    return dashboard_auth.authorized(request.headers, app.state.dashboard_secret)
 
 
 def _queued(submitted: dict) -> dict:

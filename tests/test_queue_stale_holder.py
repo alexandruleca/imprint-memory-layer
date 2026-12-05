@@ -125,7 +125,7 @@ class DispatcherResilienceTests(QueueCase):
         loop.close()
         with patch.object(queue, '_dispatcher_loop', loop), \
                 patch.object(queue, '_dispatcher_wake', asyncio.Event()):
-            job = queue.submit('refresh', {'path': '/z'})['job_id']
+            job = queue.submit('refresh', {'path': '/z'}, first_root=True)['job_id']
         self.assertEqual(queue.get_job(job)['status'], 'queued')
 
     def test_a_failed_pass_is_retried_and_the_loop_goes_on(self):
