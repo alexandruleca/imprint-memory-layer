@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import math
 import logging
 import re
 import shutil
@@ -138,11 +139,17 @@ def _details(meta) -> dict:
     return {'title': ' '.join(str(meta.get('title') or '').split())[:200] or 'Meeting',
             'project': project_name(str(meta.get('project') or recordings.DEFAULT_PROJECT)[:128]),
             'others': meta.get('others') is True, 'consent': True, 'status': status,
-            'started_at': number('started_at'), 'stopped_at': number('stopped_at', True),
+            # When it started, by the sending device's clock: held to the latest a peer may send (ADR 0375).
+            'started_at': _started(number('started_at')), 'stopped_at': number('stopped_at', True),
             'duration': number('duration'), 'error': str(meta.get('error') or '')[:500],
             'memories': int(meta['memories']) if type(meta.get('memories')) is int else 0,
             'transcribed_at': number('transcribed_at', True), 'updated_at': number('updated_at'),
             'audio_removed_at': number('audio_removed_at', True), **_speakers(meta.get('speakers'))}
+
+
+def _started(value: float) -> float:
+    from .peer_clock import bounded
+    return bounded(value) if math.isfinite(value) and value > 0 else 0.0
 
 
 def _speakers(names) -> dict:

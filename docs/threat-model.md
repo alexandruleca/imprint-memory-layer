@@ -73,6 +73,7 @@ Each memory's `origin` names the Imprint write path that stored it; callers cann
 - Skills take the newest change and keep the replaced one in history.
 - Where a rule says *newest*, it compares the devices' clocks.
   A device whose clock is far off orders its changes wrongly against its peers, so keep clocks synchronised.
+  Every time a device takes from another is held to at most a day past its own clock, and the Board's clock never moves past that for an imported event, so a clock far ahead cannot keep a deletion past its retention, keep a copy from later deletions, keep a claim fresh or push the Board's timestamps out of the format peers read ([ADR 0375](adr/0375-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
 
 **The Board.** It gives at-least-once execution, not exactly-once.
 - A claim is a lease, not a lock: it lapses when its holder stops renewing it ([claims](tasks.md#claims)).

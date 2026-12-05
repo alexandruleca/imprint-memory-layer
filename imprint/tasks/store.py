@@ -11,7 +11,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-from .. import config
+from .. import config, peer_clock
 from ..sqlite_wal import enable_wal
 from .state import _fold
 
@@ -148,6 +148,9 @@ def _writing(workspace: str | None):
         conn.close()
 
 
+_AHEAD_MS = int(peer_clock.AHEAD * 1000)
+
+
 def _tick(conn: sqlite3.Connection) -> str:
     """The next hybrid logical clock timestamp: the wall clock in
     milliseconds, or the last timestamp's plus a counter when the wall clock
@@ -155,12 +158,24 @@ def _tick(conn: sqlite3.Connection) -> str:
     now = int(time.time() * 1000)
     row = conn.execute('SELECT wall, counter FROM clock').fetchone()
     wall, counter = (row['wall'], row['counter']) if row else (0, -1)
+    if wall > now + _AHEAD_MS:
+        # Past the latest time a peer may send (ADR 0375). A clock this device
+        # set back keeps its order; one an import moved past anything this
+        # device wrote, before imports were bounded, goes back to this
+        # device's own last timestamp, so peers take what it writes next.
+        from .actors import _device
+        own = conn.execute('SELECT max(hlc) AS hlc FROM events WHERE device = ?', (_device(),)).fetchone()['hlc']
+        own_wall, own_counter = (int(own[:13]), int(own[14:])) if own else (0, -1)
+        if own_wall < wall:
+            wall, counter = own_wall, own_counter
     if now > wall:
         wall, counter = now, 0
     else:
         counter += 1
         if counter > 9999:
             wall, counter = wall + 1, 0
+    if wall > 9_999_999_999_999:
+        wall, counter = now, 0  # past what peers read: order cannot be kept within 13 digits
     conn.execute('INSERT INTO clock (one, wall, counter) VALUES (1, ?, ?) '
                  'ON CONFLICT (one) DO UPDATE SET wall = excluded.wall, counter = excluded.counter', (wall, counter))
     return f'{wall:013d}.{counter:04d}'

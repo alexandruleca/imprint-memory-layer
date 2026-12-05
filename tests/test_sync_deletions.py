@@ -404,3 +404,61 @@ class ImportGuardTests(StoreCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PeerClockTests(StoreCase):
+    """Times another device sends are held to at most a day past this
+    device's clock (ADR 0375), so a time far ahead neither keeps a deletion
+    for ever nor keeps a copy out of reach of later deletions."""
+
+    FAR = 4e9  # a clock decades ahead
+
+    def test_a_deletion_dated_far_ahead_is_kept_at_the_bound_and_expires(self):
+        from imprint import peer_clock
+        held, = self.store(['deleted over there with a clock far ahead'])
+        now = time.time()
+        gone = sync_deletions.apply(self.workspace, {'memories': {held: self.FAR}}, {'memories': {held: 0.0}})
+        self.assertEqual(gone, {'memories': [held]})
+        kept = sync_deletions.held(self.workspace)[held]
+        self.assertLessEqual(kept, peer_clock.latest())
+        self.assertGreaterEqual(kept, now + peer_clock.AHEAD - 5)
+        # It travels on with that bound, and expires after its retention as any other.
+        later = kept + sync_deletions.RETENTION + 1
+        with patch.object(time, 'time', return_value=later):
+            self.assertEqual(sync_deletions.held(self.workspace), {})
+
+    def test_a_deletion_kept_from_before_the_bound_is_held_to_it_once(self):
+        from imprint import peer_clock
+        sync_deletions.record(self.workspace, {'a' * 16: self.FAR}, copies={'a' * 16: self.FAR})
+        sync_deletions._bounded.clear()
+        latest = peer_clock.latest()
+        self.assertLessEqual(sync_deletions.held(self.workspace)['a' * 16], latest + 1)
+        self.assertLessEqual(sync_deletions.deleted_copies(self.workspace)['a' * 16], latest + 1)
+
+    def test_a_refusal_dated_far_ahead_is_kept_at_the_bound(self):
+        from imprint import peer_clock
+        sync_deletions.refuse(self.workspace, 'pair-1', {'memories': {'b' * 16: self.FAR}},
+                              {'memories': {'b' * 16: self.FAR}})
+        self.assertLessEqual(sync_deletions.held(self.workspace, refusals=True)['b' * 16], peer_clock.latest())
+        self.assertLessEqual(sync_deletions.deleted_copies(self.workspace, refusals=True)['b' * 16],
+                             peer_clock.latest())
+
+    def test_a_copy_dated_far_ahead_is_still_reached_by_a_later_deletion(self):
+        from imprint import device, peer_clock
+        received = device.prepare({'content': 'x', 'recorded_at': self.FAR, 'recorded_device': {'id': 'peer'}},
+                                  imported=True)
+        self.assertLessEqual(received['recorded_at'], peer_clock.latest())
+        two_days = time.time() + 2 * 86400
+        self.assertTrue(sync_deletions.covers(two_days, None, sync_deletions.copy_time(received)))
+        # A copy stored before the bound with its time far ahead is held to a day
+        # past when it was first stored here.
+        stored_before = {'recorded_at': self.FAR, 'timestamp': time.time()}
+        self.assertTrue(sync_deletions.covers(two_days, None, sync_deletions.copy_time(stored_before)))
+        self.assertLessEqual(sync_deletions.copy_time({'recorded_at': self.FAR, 'timestamp': 1.0}, received=True),
+                             peer_clock.latest())
+
+    def test_a_recording_dated_far_ahead_starts_at_the_bound(self):
+        from imprint import peer_clock, recording_sync
+        details = recording_sync._details({'started_at': self.FAR, 'status': 'stopped'})
+        self.assertLessEqual(details['started_at'], peer_clock.latest())
+        self.assertEqual(recording_sync._details({'started_at': float('nan')})['started_at'], 0.0)

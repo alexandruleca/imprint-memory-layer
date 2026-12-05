@@ -15,6 +15,7 @@ import math
 import re
 import time
 
+from .. import peer_clock
 from .actors import ACTORS, SYSTEM, _actor
 from .store import ID_ALPHABET, _append, _project, _reading, _writing
 from .validation import _redacted
@@ -33,8 +34,12 @@ _READ_MARK = re.compile(r'[0-9a-f]{32}|dismissed:[a-z]{1,16}:[A-Za-z0-9:._@-]{1,
 
 def import_events(events: list[dict], workspace: str | None = None) -> int:
     """Keep every event not yet held, recompute the Tasks they touch, and
-    move this store's clock past theirs. Returns how many were new."""
+    move this store's clock past theirs. Returns how many were new. The
+    clock never moves past the latest time a peer may send (ADR 0375): an
+    event stamped later is kept, but this device's next timestamps do not
+    follow it, and its ``recorded_at`` is held to that bound."""
     stored, touched = 0, set()
+    latest = peer_clock.latest()
     with _writing(workspace) as conn:
         for event in events:
             if not all(field in event for field in _EVENT_FIELDS) or not isinstance(event['data'], dict):
@@ -42,7 +47,13 @@ def import_events(events: list[dict], workspace: str | None = None) -> int:
             clock = _HLC.match(str(event['hlc']))
             if not clock or event['actor'] not in ACTORS:
                 continue
-            event = {**event, 'data': _redacted_data(event['data'])}
+            try:
+                recorded = float(event['recorded_at'])
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(recorded):
+                continue
+            event = {**event, 'data': _redacted_data(event['data']), 'recorded_at': min(recorded, latest)}
             cursor = conn.execute(
                 'INSERT OR IGNORE INTO events (id, task, kind, data, hlc, device, actor, session, agent, client, recorded_at) '
                 'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -54,13 +65,13 @@ def import_events(events: list[dict], workspace: str | None = None) -> int:
                 touched.add(str(event['task']))
                 wall, counter = int(clock.group(1)), int(clock.group(2))
                 row = conn.execute('SELECT wall, counter FROM clock').fetchone()
-                if row is None or (wall, counter) > (row['wall'], row['counter']):
+                if wall <= latest * 1000 and (row is None or (wall, counter) > (row['wall'], row['counter'])):
                     conn.execute('INSERT INTO clock (one, wall, counter) VALUES (1, ?, ?) ON CONFLICT (one) DO UPDATE '
                                  'SET wall = excluded.wall, counter = excluded.counter', (wall, counter))
                 # A claim whose lease has not arrived yet still needs a local
                 # receive time, or its remote recorded_at looks Stale here.
                 if str(event['kind']) == 'claimed':
-                    claim_id, recorded = str(event['id']), float(event['recorded_at'])
+                    claim_id, recorded = str(event['id']), event['recorded_at']
                     if conn.execute('SELECT 1 FROM leases WHERE claim = ?', (claim_id,)).fetchone() is None:
                         conn.execute(
                             'INSERT INTO leases (claim, renewed_at, active_at, pid, device, received_at, stamped_at) '
@@ -221,15 +232,25 @@ def sync_import(records: list[dict], workspace: str | None = None) -> dict[str, 
                 if kind == 'lease':
                     claim, renewed = str(record['claim']), _number(record['renewed_at'])
                     active = _number(record['active_at']) if record.get('active_at') is not None else None
-                    held = conn.execute('SELECT renewed_at FROM leases WHERE claim = ?', (claim,)).fetchone()
-                    if held is not None and held['renewed_at'] >= renewed:
-                        stats['skipped'] += 1
-                        continue
+                    if not math.isfinite(renewed):
+                        raise ValueError(claim)
                     # Earlier releases send no stamp: their renewed_at is the holder's clock.
                     stamped = _number(record['stamped_at']) if record.get('stamped_at') is not None else None
                     # A renewal stamps the holder's clock and versions the lease at
                     # that time or later, so a stamp past its version is no renewal.
                     if stamped is not None and not (math.isfinite(stamped) and stamped <= renewed):
+                        stats['skipped'] += 1
+                        continue
+                    # Progress made after the renewal's own stamp is no progress (ADR 0375).
+                    if active is not None:
+                        active = min(active, stamped if stamped is not None else renewed) if math.isfinite(active) else None
+                    # The version is held to the latest time a peer may send (ADR 0375), so a
+                    # version from a clock far ahead cannot hold back the renewals after it;
+                    # one held from before that bound gives way to the next renewal.
+                    latest = peer_clock.latest()
+                    renewed = min(renewed, latest)
+                    held = conn.execute('SELECT renewed_at FROM leases WHERE claim = ?', (claim,)).fetchone()
+                    if held is not None and latest >= held['renewed_at'] >= renewed:
                         stats['skipped'] += 1
                         continue
                     conn.execute(

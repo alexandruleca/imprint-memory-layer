@@ -38,7 +38,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 
-from . import config
+from . import config, peer_clock
 
 # Datasets whose deletions travel. Recordings belong to the device, not to a
 # workspace: their deletions are kept once and every paired workspace carries them.
@@ -82,10 +82,26 @@ def _db():
         conn.execute('CREATE TABLE IF NOT EXISTS refusals (workspace TEXT NOT NULL, dataset TEXT NOT NULL, '
                      'pair TEXT NOT NULL, key TEXT NOT NULL, deleted_at REAL NOT NULL, recorded_at REAL, '
                      'PRIMARY KEY (workspace, dataset, pair, key))')
+        if str(directory) not in _bounded:
+            _bound_kept(conn)
+            _bounded.add(str(directory))
         yield conn
         conn.commit()
     finally:
         conn.close()
+
+
+_bounded: set[str] = set()
+
+
+def _bound_kept(conn) -> None:
+    """Hold the times kept before ADR 0375 to the latest a peer may send, once
+    a process: a deletion kept from a time far ahead then expires as any other."""
+    latest = peer_clock.latest()
+    for table, columns in (('deletions', ('deleted_at',)), ('deleted_copies', ('deleted_at', 'recorded_at')),
+                           ('refusals', ('deleted_at', 'recorded_at'))):
+        for column in columns:
+            conn.execute(f'UPDATE {table} SET {column} = ? WHERE {column} > ?', (latest, latest))
 
 
 def _workspace(workspace: str | None, dataset: str = 'memories') -> str:
@@ -99,10 +115,17 @@ def stamp(value) -> float | None:
     return None
 
 
-def copy_time(payload: dict) -> float:
+def copy_time(payload: dict, *, received: bool = False) -> float:
     """When a copy was recorded at its origin: its ``recorded_at``, else its
-    ``timestamp``, else 0."""
-    return stamp(payload.get('recorded_at')) or stamp(payload.get('timestamp')) or 0.0
+    ``timestamp``, else 0, never later than a peer's time may be
+    (``peer_clock``, ADR 0375). A copy stored here is also held to that bound
+    past its ``timestamp``, when it was first stored here; a copy just
+    ``received`` carries the sender's ``timestamp``, so only now's bound holds."""
+    recorded, first = stamp(payload.get('recorded_at')), stamp(payload.get('timestamp'))
+    latest = peer_clock.latest()
+    if first is not None and not received:
+        latest = min(latest, first + peer_clock.AHEAD)
+    return min(recorded or first or 0.0, latest)
 
 
 def covers(deleted_at: float, deleted_copy: float | None, recorded: float) -> bool:
@@ -177,9 +200,10 @@ def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None 
             space = _workspace(workspace, dataset)
             said = (copies or {}).get(dataset) or {}
             conn.execute('DELETE FROM refusals WHERE workspace = ? AND dataset = ? AND pair = ?', (space, dataset, pair))
+            kept = {key: _peer_time(when) for key, when in ((refused or {}).get(dataset) or {}).items()}
             conn.executemany('INSERT INTO refusals VALUES (?, ?, ?, ?, ?, ?)',
-                             [(space, dataset, pair, key, float(when), stamp(said.get(key)))
-                              for key, when in ((refused or {}).get(dataset) or {}).items()])
+                             [(space, dataset, pair, key, when, _peer_time(said.get(key)))
+                              for key, when in kept.items() if when is not None])
 
 
 def forget_pairs(pairs) -> None:
@@ -222,16 +246,25 @@ def blocked(workspace: str, records: list[dict]) -> set[str]:
         return set()
     copies = deleted_copies(workspace, refusals=True)
     return {record['id'] for record in records if record.get('id') in deleted
-            and covers(deleted[record['id']], copies.get(record['id']), copy_time(record))}
+            and covers(deleted[record['id']], copies.get(record['id']), copy_time(record, received=True))}
+
+
+def _peer_time(value) -> float | None:
+    """A time another device sent, held to the latest a peer's time may be
+    (ADR 0375); None when it is no time."""
+    when = stamp(value)
+    return None if when is None else peer_clock.bounded(when)
 
 
 def _named(requested: dict, local: dict, copies: dict | None) -> tuple[dict, dict]:
     """Of the deletions another device named, by dataset, those of keys held
-    here with a valid time; and the times it sent of the copies they deleted."""
-    asked = {dataset: {key: float(when) for key, when in (requested.get(dataset) or {}).items()
-                       if key in local.get(dataset, {}) and type(when) in (int, float)} for dataset in DATASETS}
-    said = {dataset: {key: stamp(value) for key, value in ((copies or {}).get(dataset) or {}).items()
-                      if key in asked[dataset] and stamp(value) is not None} for dataset in DATASETS}
+    here with a valid time; and the times it sent of the copies they deleted.
+    Every time is held to the latest a peer's time may be (ADR 0375)."""
+    asked = {dataset: {key: when for key, value in (requested.get(dataset) or {}).items()
+                       if key in local.get(dataset, {}) and (when := _peer_time(value)) is not None}
+             for dataset in DATASETS}
+    said = {dataset: {key: when for key, value in ((copies or {}).get(dataset) or {}).items()
+                      if key in asked[dataset] and (when := _peer_time(value)) is not None} for dataset in DATASETS}
     return asked, said
 
 
