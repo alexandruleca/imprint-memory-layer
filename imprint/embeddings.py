@@ -43,6 +43,16 @@ def _pooling() -> int:
 CPU_UBATCH = 512  # tokens per micro-batch when embedding on the CPU
 
 
+def _cpu_options(length: int) -> dict | None:
+    """The smaller CPU micro-batch, only for the model it was measured on:
+    Qwen3, causal with last-token pooling. llama.cpp aborts a non-causal model
+    (BGE-M3, EmbeddingGemma) whose input spans micro-batches, and other
+    pooling would see only part of a long input."""
+    if config.MODEL_FAMILY == "qwen3" and config.POOLING in ("auto", "last"):
+        return {"n_ubatch": min(length, CPU_UBATCH)}
+    return None
+
+
 class ModelNotDownloaded(RuntimeError):
     """The embedding model's GGUF is not on this device, and the caller reads
     only: search never downloads it (ADR 0357)."""
@@ -84,12 +94,12 @@ def _load(download: bool = True):
             verify_once(path, profiles.EMBEDDING_SHA256)
         from . import llama_runtime
         length = config.MAX_SEQ_LENGTH
-        # On the CPU a smaller micro-batch gives the same vectors with about
-        # 1 GB less peak memory for a long input; on a GPU it shifts them a
-        # little, so stored vectors keep the full one there (docs/evaluation/log.md).
+        # On the CPU a smaller micro-batch gives Qwen3 the same vectors with
+        # about 1 GB less peak memory for a long input; on a GPU it shifts them
+        # a little, so stored vectors keep the full one there (docs/evaluation/log.md).
         model, on_gpu = llama_runtime.load(
             str(path), 0 if config.DEVICE == "cpu" else -1, embedding=True, pooling_type=_pooling(),
-            n_ctx=length, n_batch=length, n_ubatch=length, cpu_options={"n_ubatch": min(length, CPU_UBATCH)},
+            n_ctx=length, n_batch=length, n_ubatch=length, cpu_options=_cpu_options(length),
             n_threads=config.CPU_THREADS, n_threads_batch=config.CPU_THREADS)
         if config.DEVICE == "gpu" and not on_gpu:
             print("imprint: model.device is gpu, but llama.cpp has no GPU here; embedding on the CPU", file=sys.stderr)
