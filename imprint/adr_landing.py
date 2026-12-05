@@ -9,10 +9,11 @@ the same tree integration without editing the project's checked-out files.
 from __future__ import annotations
 
 import json
-import os
 import re
 import subprocess
 from dataclasses import dataclass, field
+
+from . import git_isolation
 
 FOLDER = 'docs/adr'
 INDEX = f'{FOLDER}/README.md'
@@ -33,8 +34,9 @@ class GitFailed(RuntimeError):
 
 
 def _plain(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
-    # As Imprint's own git (dispatch.git.GIT): objects as the remote has them, whatever replace refs say.
-    return ['git', '--no-replace-objects', '-C', path, *args], {'env': {**os.environ, **env}} if env else {}
+    """As Imprint's own git: history as the remote has it, and no hook or
+    fsmonitor program the repository's settings name (``git_isolation``)."""
+    return git_isolation.native_command(path, *args, extra=env)
 
 
 _command, _error = _plain, GitFailed
@@ -508,7 +510,10 @@ def _merge_entry_amendments(base: str, ours: str, theirs: str, allowed: set[str]
 
 def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
          env: dict | None = None) -> tuple[int, bytes]:
-    argv, options = _command(path, *args, **({'env': env} if env else {}))
+    try:
+        argv, options = _command(path, *args, **({'env': env} if env else {}))
+    except git_isolation.HooksFolderNotEmpty as error:
+        raise _error(str(error)) from None
     try:
         proc = subprocess.run(argv, input=data, capture_output=True, timeout=TIMEOUT, check=False, **options)
     except FileNotFoundError:
