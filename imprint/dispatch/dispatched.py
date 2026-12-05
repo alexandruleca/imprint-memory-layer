@@ -68,7 +68,7 @@ LOG_TAIL = 1500
 # Variables of the process that starts a session that must not reach it: a
 # client's own session markers, the WSL bridge's, and refused ones.
 _DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SSE_PORT',
-                'IMPRINT_CLIENT_SESSION', dashboard_auth.ENV, *runners.REFUSED_ENV)
+                'IMPRINT_CLIENT_SESSION', dashboard_auth.ENV, dashboard_auth.FILE_ENV, *runners.REFUSED_ENV)
 
 
 class ClaimLost(LookupError):

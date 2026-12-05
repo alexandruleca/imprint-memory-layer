@@ -4,12 +4,18 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const os = require('node:os');
 const vm = require('node:vm');
 const path = require('node:path');
 
 // Exercise the actual main process with Electron windows and processes replaced
 // by observable doubles; these do not establish native graphical behavior.
 const RUNTIME_ARGS = ['--project-dir=/source', '--data-dir=/data', '--python=/writable/venv/python'];
+function secretFile(secret) {
+  const file = path.join(os.tmpdir(), `imprint-secret-test.${process.pid}.${Date.now()}`);
+  fs.writeFileSync(file, secret, { mode: 0o600 });
+  return file;
+}
 function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, dashboardPending = false, packaged = true, savedPosition = null,
   runtimeArgs = RUNTIME_ARGS, cli = () => [new Error('spawn ENOENT'), ''], platform = 'darwin',
   mediaStatus = 'granted', consent = async () => true, activity = null, servicePending = false, messageBox = async () => ({ response: 1 }),
@@ -174,12 +180,15 @@ function harness({ alreadyUp = false, failSpawn = false, trayAvailable = true, d
   } };
   const modules = { electron, 'node:path': path, 'node:http': http, 'node:child_process': childProcess, './runtime': require('./runtime'),
     'node:fs': { readFileSync: file => {
+      // One-shot dashboard secret files are real temp paths from the test harness.
+      if (typeof file === 'string' && file.includes('imprint-secret-test.')) return fs.readFileSync(file, 'utf8');
       if (file.endsWith('imprint_ui.json')) { if (daemonUp) return JSON.stringify({ pid: 4242, port: 8420 }); throw Error('Not registered'); }
       if (file.endsWith('wake.json')) { if (wakeFile) return wakeFile; throw Error('No choice'); }
       if (file.endsWith('theme.json')) { if (themeFile) return themeFile; throw Error('No theme'); }
       if (savedPosition) return JSON.stringify(savedPosition); throw Error('No saved position');
     }, mkdirSync() {}, writeFileSync(file, data) { calls.push(['write', path.basename(file), data]); }, renameSync() {},
-    unlinkSync(file) { calls.push(['unlink', path.basename(file)]); } },
+    unlinkSync(file) { calls.push(['unlink', path.basename(file)]); try { fs.unlinkSync(file); } catch { /* harness doubles */ } },
+    existsSync: file => { try { return fs.existsSync(file); } catch { return false; } } },
     './companion': require('./companion'),
     './navigation': require('./navigation'), './service': { DesktopService: Service },
     './activity': { readActivity: dir => { calls.push(['activity', dir]); return typeof activity === 'function' ? activity() : activity; },
@@ -1205,7 +1214,7 @@ test('the owned service credential reaches new and existing Agents windows with 
   const secret = 'from-launcher';
   let needsYou = 0;
   const h = harness({
-    runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`],
+    runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile(secret)}`],
     waiting: () => ({ count: 0, agents: [], needs_you: needsYou, needs_you_listed: needsYou }),
   });
   await settle();
@@ -1234,7 +1243,7 @@ test('the owned service credential reaches new and existing Agents windows with 
 
 test('Echo gets the person-acting secret too: its Companion settings are the person\'s writes (ADR 0344)', async () => {
   const secret = 'from-launcher';
-  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`] });
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile(secret)}`] });
   await settle();
   const dashboard = h.windows[1];
   dashboard.url = `${ORIGIN}/voice/`;
@@ -1245,7 +1254,7 @@ test('Echo gets the person-acting secret too: its Companion settings are the per
 
 test('a desktop reload re-adds the person-acting secret after the page stripped it (ADR 0330)', async () => {
   const secret = 'from-launcher';
-  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`] });
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile(secret)}`] });
   await settle();
   const dashboard = h.windows[1];
   // The page consumes the fragment into memory; a bare reload would open without it.
@@ -1277,7 +1286,7 @@ test('a desktop reload re-adds the person-acting secret after the page stripped 
 
 test('a trusted window gets the person-acting secret over IPC when the fragment is gone (ADR 0368)', async () => {
   const secret = 'from-launcher';
-  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`] });
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret-file=${secretFile(secret)}`] });
   await settle();
   const dashboard = h.windows[1];
   dashboard.url = `${ORIGIN}/agents/`;
