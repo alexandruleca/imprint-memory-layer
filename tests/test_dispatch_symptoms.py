@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import agent_activity, landing, needs_you, tasks, workspace_policy
-from imprint.dispatch import loop, status, store, symptoms
+from imprint.dispatch import loop, mending, status, store, symptoms
 from imprint.tasks.actors import SYSTEM
 
 
@@ -385,10 +385,12 @@ class DeployConflictTests(BoardCase):
 
 
 class CiFailedTests(BoardCase):
+    HEAD = 'a' * 40
+
     def test_a_failed_finished_ci_run_is_a_symptom(self):
         project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
         run = {
-            'conclusion': 'failure', 'url': 'https://github.com/o/r/actions/runs/1',
+            'conclusion': 'failure', 'url': 'https://github.com/o/r/actions/runs/1', 'headSha': self.HEAD,
             'databaseId': 1, 'displayTitle': 'CI', 'workflowName': 'CI', 'workflowDatabaseId': 11,
             'updatedAt': '2026-12-01T04:00:00Z', 'event': 'push',
         }
@@ -416,6 +418,7 @@ class CiFailedTests(BoardCase):
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
+             patch('imprint.dispatch.base_ci._remote_head', return_value=self.HEAD), \
              patch.object(symptoms.prs, '_gh', side_effect=gh):
             found = [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED]
         self.assertEqual(len(found), 1)
@@ -430,32 +433,57 @@ class CiFailedTests(BoardCase):
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
+             patch('imprint.dispatch.base_ci._remote_head', return_value=self.HEAD), \
              patch.object(symptoms, '_ci_answer', return_value={11: {'conclusion': 'success', 'databaseId': 2}}):
             self.assertEqual(
                 [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED], [])
 
     def test_cancelled_and_skipped_runs_neither_create_nor_clear_a_ci_answer(self):
-        failed = {'conclusion': 'failure', 'databaseId': 3, 'workflowDatabaseId': 11}
+        failed = {'conclusion': 'failure', 'databaseId': 3, 'workflowDatabaseId': 11, 'headSha': self.HEAD}
         cancelled = {**failed, 'conclusion': 'cancelled', 'databaseId': 4}
         skipped = {**failed, 'conclusion': 'skipped', 'databaseId': 5}
         succeeded = {**failed, 'conclusion': 'success', 'databaseId': 6}
         with patch.object(symptoms.prs, 'available', return_value=True), \
              patch.object(symptoms.prs, '_gh') as gh:
             gh.return_value = json.dumps([skipped, cancelled])
-            self.assertEqual(symptoms._ci_answer('o/r', 'dev'), {})
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', self.HEAD), {})
             gh.return_value = json.dumps([skipped, cancelled, failed])
-            self.assertEqual(symptoms._ci_answer('o/r', 'dev', refresh=True), {11: failed})
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', self.HEAD, refresh=True), {11: failed})
             gh.return_value = json.dumps([skipped, cancelled])
-            self.assertEqual(symptoms._ci_answer('o/r', 'dev', refresh=True), {11: failed})
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', self.HEAD, refresh=True), {11: failed})
             gh.return_value = json.dumps([succeeded, skipped, cancelled, failed])
-            self.assertEqual(symptoms._ci_answer('o/r', 'dev', refresh=True), {11: succeeded})
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', self.HEAD, refresh=True), {11: succeeded})
+
+
+
+    def test_old_head_workflows_are_ignored_and_failure_conclusions_are_grouped(self):
+        old = 'b' * 40
+        runs = [{'workflowDatabaseId': 90, 'workflowName': 'Retired', 'headSha': old, 'conclusion': 'failure'}]
+        for number, result in enumerate(('failure', 'timed_out', 'startup_failure', 'action_required'), 91):
+            runs.append({'workflowDatabaseId': number, 'workflowName': result, 'headSha': self.HEAD,
+                         'conclusion': result, 'databaseId': number})
+        with patch.object(symptoms.prs, 'available', return_value=True), \
+                patch.object(symptoms.prs, '_gh', return_value=json.dumps(runs)):
+            answer = symptoms._ci_answer('o/r', 'dev', self.HEAD)
+        self.assertEqual(len(answer), 4)
+        findings = [('shop', 'o/r', 'dev', run) for run in answer.values()]
+        with patch.object(symptoms, '_ci_runs', return_value=findings):
+            [row] = symptoms._ci_failed('default', now=time.time())
+        self.assertTrue(row['id'].endswith(self.HEAD))
+        self.assertNotIn('Retired', row['facts'])
+        with patch.object(symptoms, '_ci_runs', return_value=findings[:1]):
+            [earlier] = symptoms._ci_failed('default', now=time.time())
+        self.assertNotEqual(row['facts'], earlier['facts'])
+        self.assertEqual(mending.attempt_key(row), mending.attempt_key(earlier))
+        for result in ('failure', 'timed_out', 'startup_failure', 'action_required'):
+            self.assertIn(result, row['facts'])
 
 
 class CiInNeedsYouTests(BoardCase):
     def test_needs_you_shows_what_the_last_check_found_and_never_asks_gh(self):
         """Needs you answers in about a second (T-9chy8): no gh or git for CI there."""
         project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
-        failed = {'conclusion': 'failure', 'databaseId': 3, 'workflowName': 'ci',
+        failed = {'conclusion': 'failure', 'headSha': 'a' * 40, 'databaseId': 3, 'workflowName': 'ci',
                   'updatedAt': '2026-12-01T04:00:00Z'}
         with patch.object(symptoms.prs, '_gh', side_effect=AssertionError('Needs you asked gh')), \
              patch.object(symptoms.folders, 'open_projects', side_effect=AssertionError('Needs you read projects')):
@@ -466,6 +494,7 @@ class CiInNeedsYouTests(BoardCase):
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
+             patch('imprint.dispatch.base_ci._remote_head', return_value='a' * 40), \
              patch.object(symptoms, '_ci_answer', return_value={11: failed}):
             self.assertTrue([s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED])
         with patch.object(symptoms.prs, '_gh', side_effect=AssertionError('Needs you asked gh')), \
@@ -474,7 +503,7 @@ class CiInNeedsYouTests(BoardCase):
         self.assertEqual([r['symptom'] for r in rows], [symptoms.CI_FAILED])
 
     def test_the_strip_checks_ci_in_the_background_and_shows_the_last_answer(self):
-        failed = ('shop', 'o/r', 'dev', {'conclusion': 'failure', 'databaseId': 4, 'workflowName': 'ci'})
+        failed = ('shop', 'o/r', 'dev', {'conclusion': 'failure', 'headSha': 'a' * 40, 'databaseId': 4, 'workflowName': 'ci'})
         checked = threading.Event()
 
         def check(workspace):

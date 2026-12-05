@@ -16,7 +16,7 @@ import time
 
 from .. import config, landing, tasks
 from ..device import current
-from . import folders, github, guards, landing_session, loop, pr_ci, prs, releases, store
+from . import base_ci, folders, github, guards, landing_session, loop, pr_ci, prs, releases, store
 
 # Symptom kinds, stable ids for Needs you and the strip.
 PASS_OVER = 'pass_over'
@@ -25,6 +25,7 @@ SWITCH_OFF = 'switch_off'
 NOT_LANDED = 'not_landed'
 DEPLOY_CONFLICTS = 'deploy_conflicts'
 CI_FAILED = 'ci_failed'
+BASE_CI_KEY = 'symptom:ci_failed:'
 # Failing checks on Task pull requests, and the same failure on several of one base (ADR 0327).
 PR_CI_FAILED = pr_ci.PR_CI_FAILED
 BASE_FLAKE = pr_ci.BASE_FLAKE
@@ -54,7 +55,7 @@ DEFAULTS = {
 
 CI_TTL = 300.0  # seconds a finished-base CI answer is kept
 CI_RUN_LIMIT = 50
-_ci_cache: dict[tuple[str, str], tuple[float, dict[int, dict]]] = {}
+_ci_cache: dict[tuple[str, str], tuple[float, str, dict[int, dict]]] = {}
 # workspace -> (when, [(project, repo, base, latest decided run per workflow)]): what the last check that
 # asked found, which Needs you reads without asking GitHub or git itself (ADR 0299).
 _ci_found: dict[str, tuple[float, list[tuple[str | None, str, str, dict]]]] = {}
@@ -288,46 +289,49 @@ def _deploy_conflicts(workspace: str, by_id: dict, *, now: float) -> list[dict]:
     return found
 
 
-def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict[int, dict]:
-    """The latest push-run success or failure on the branch, keyed by workflow ID."""
+def _ci_answer(repo: str, branch: str, head: str, *, refresh: bool = False) -> dict[int, dict]:
+    """The latest push-run success or failure on the current branch head, keyed by workflow ID."""
     key = (repo, branch)
     held = _ci_cache.get(key)
+    if held and held[1] != head:
+        held = None
     if not refresh and held and time.monotonic() - held[0] < CI_TTL:
-        return held[1]
+        return held[2]
     if not prs.available():
-        _ci_cache[key] = (time.monotonic(), {})
+        _ci_cache[key] = (time.monotonic(), head, {})
         return {}
     try:
         raw = prs._gh(  # noqa: SLF001 — shared gh runner
             'run', 'list', '--repo', repo, '--branch', branch,
-            '--event', 'push', '--status', 'completed', '--limit', str(CI_RUN_LIMIT),
-            '--json', 'conclusion,url,databaseId,displayTitle,headBranch,updatedAt,workflowName,workflowDatabaseId',
+            '--event', 'push', '--commit', head, '--status', 'completed', '--limit', str(CI_RUN_LIMIT),
+            '--json', 'conclusion,url,displayTitle,headSha,updatedAt,workflowName,workflowDatabaseId',
             optional=True)
         listed = json.loads(raw or '[]')
         if not isinstance(listed, list) or any(not isinstance(run, dict) for run in listed):
             raise ValueError('unexpected GitHub CI response')
     except github.Deferred:
         # The gate holds optional polling and says so once (ADR 0326): keep the last answer.
-        answer = held[1] if held else {}
-        _ci_cache[key] = (time.monotonic(), answer)
+        answer = held[2] if held else {}
+        _ci_cache[key] = (time.monotonic(), head, answer)
         return answer
     except (prs.GitHubError, ValueError, TypeError) as error:
         print(f'[imprint] mend could not read CI for {repo}@{branch}: {error}', file=sys.stderr, flush=True)
-        _ci_cache[key] = (time.monotonic(), {})
+        _ci_cache[key] = (time.monotonic(), head, {})
         return {}
     answer, undecided = {}, set()
     for run in listed:  # GitHub lists runs newest first.
         workflow = run.get('workflowDatabaseId')
-        if not isinstance(workflow, int):
+        if not isinstance(workflow, int) or run.get('headSha') != head:
             continue
-        if run.get('conclusion') in ('success', 'failure'):
+        conclusion = run.get('conclusion')
+        if isinstance(conclusion, str) and (conclusion == 'success' or conclusion in base_ci._FAILURES):
             answer.setdefault(workflow, run)
         else:
             undecided.add(workflow)
     if held:
-        for workflow in undecided.intersection(held[1]):
-            answer.setdefault(workflow, held[1][workflow])
-    _ci_cache[key] = (time.monotonic(), answer)
+        for workflow in undecided.intersection(held[2]):
+            answer.setdefault(workflow, held[2][workflow])
+    _ci_cache[key] = (time.monotonic(), head, answer)
     return answer
 
 
@@ -398,7 +402,14 @@ def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
         if not repo or (repo.lower(), base) in land or (repo, base) in seen:
             continue
         seen.add((repo, base))
-        found.extend((project.get('project'), repo, base, run) for run in _ci_answer(repo, base).values())
+        try:
+            head = base_ci._remote_head(project['path'], remote, base)
+        except git.GitError as error:
+            print(f'[imprint] mend could not read the remote head of {repo}@{base}: {error}',
+                  file=sys.stderr, flush=True)
+            continue
+        if head:
+            found.extend((project.get('project'), repo, base, run) for run in _ci_answer(repo, base, head).values())
     _ci_found[workspace] = (time.monotonic(), found)
     return found
 
@@ -423,29 +434,23 @@ def _ci_failed(workspace: str, *, now: float, ci: str = ASK) -> list[dict]:
         found.append(row)
     if not _setting('dispatch.mend.ci_failed'):
         return found
+    failures: dict[tuple[str | None, str, str, str], list[dict]] = {}
     for project, repo, base, run in _ci_runs(workspace, ci=ci):
         state = managed.get((repo.lower(), base))
         if state and (state.get('failure') or state['verdict'] != 'unavailable'):
             continue  # Land's exact-head verdict owns this destination's CI symptom.
-        if (run.get('conclusion') or '').lower() != 'failure':
-            continue
-        updated = run.get('updatedAt')
-        try:
-            # gh returns RFC3339; fall back to now when unparseable.
-            from datetime import datetime
-            since = datetime.fromisoformat(updated.replace('Z', '+00:00')).timestamp() if updated else now
-        except (TypeError, ValueError, AttributeError):
-            since = now
-        title = run.get('workflowName') or run.get('displayTitle') or f'{repo} CI'
-        detail = f" ({run['displayTitle']})" if run.get('displayTitle') else ''
-        facts = f"The latest decided run of {title} on {base} failed{detail}."
-        if run.get('url'):
-            facts = f"{facts} {run['url']}"
-        run_id = run.get('databaseId') or int(since)
-        found.append(_row(kind=CI_FAILED,
-                          key=f'symptom:ci_failed:{repo}:{base}:{run_id}',
-                          title=title, facts=facts, since=since, workspace=workspace,
-                          project=project, now=now))
+        if run.get('conclusion') in base_ci._FAILURES:
+            failures.setdefault((project, repo, base, run['headSha']), []).append(run)
+    for (project, repo, base, head), runs in failures.items():
+        since = min((stamp for run in runs if (stamp := pr_ci._when(run.get('updatedAt'))) is not None),
+                    default=now)
+        names = [run.get('workflowName') or run.get('displayTitle') or f'{repo} CI' for run in runs]
+        reports = [f"{name} ({run['conclusion']}) {run.get('url') or ''}".rstrip()
+                   for name, run in zip(names, runs)]
+        facts = f"CI failed on {base} at {head[:12]}. " + '. '.join(reports)
+        found.append(_row(kind=CI_FAILED, key=f'{BASE_CI_KEY}{repo.lower()}:{base}:{head}',
+                          title=names[0] if len(names) == 1 else f'{repo}@{base}',
+                          facts=facts, since=since, workspace=workspace, project=project, now=now))
     return found
 
 
@@ -457,7 +462,7 @@ def _pull_requests(workspace: str, *, now: float, ci: str) -> list[dict]:
     runs = _ci_runs(workspace, ci=ci)
     # A base whose own CI fails explains its pull requests' failures as well as their moves do (ADR 0328).
     base_red = {(repo.lower(), base) for _, repo, base, run in runs
-                if (run.get('conclusion') or '').lower() == 'failure'}
+                if run.get('conclusion') in base_ci._FAILURES}
     base_red |= {(state['repo'], state['base']) for state in store.base_ci_rows(workspace) if state.get('failure')}
     return pr_ci.rows(workspace, now=now, row=_row, base_red=base_red)
 

@@ -565,7 +565,7 @@ SETTINGS: list[Setting] = [
             dispatch_mend_deploy_conflict_hours,
             "Hours over which deploy conflicts are counted for a symptom; 0 off"),
     Setting("dispatch.mend.ci_failed", "IMPRINT_DISPATCH_MEND_CI_FAILED", True, bool,
-            "Whether a finished failing CI run on a project's base is a symptom when gh is available"),
+            "Whether failing push workflows on the current remote base form one symptom when gh is available"),
     Setting("dispatch.mend.stopgap_due", "IMPRINT_DISPATCH_MEND_STOPGAP_DUE", True, bool,
             "Whether a recorded stopgap whose restore condition holds on this device is a symptom"),
     # Failing checks on Task pull requests (ADR 0327).
