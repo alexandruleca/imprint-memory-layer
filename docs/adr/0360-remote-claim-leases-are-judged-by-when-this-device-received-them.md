@@ -1,5 +1,5 @@
 ---
-title: ADR 0356 — Remote claim leases are judged by when this device received them
+title: ADR 0360 — Remote claim leases are judged by when this device received them
 description: A claim lease written on another device is live here for tasks.lease_minutes after its latest renewal arrived, by this device's clock; the holder's progress is moved onto this clock by the gap between the renewal's own stamp and its arrival, and every renewal raises the lease's sync version, even on a clock set back.
 ---
 

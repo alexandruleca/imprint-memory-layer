@@ -135,7 +135,7 @@ class _View:
 
     def _freshness(self, holder: dict, lease: dict) -> tuple[float, float]:
         """When the claim was last known live here, and when it last made
-        progress, on this device's clock (ADR 0356). A remote lease is live
+        progress, on this device's clock (ADR 0360). A remote lease is live
         from when this device received its latest renewal. The holder's
         progress is on the holder's clock, as is the renewal's stamp, so the
         gap between that stamp and the renewal's arrival moves it onto this

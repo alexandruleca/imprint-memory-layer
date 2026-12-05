@@ -180,7 +180,7 @@ class TasksSyncTests(unittest.TestCase):
         """A peer whose clock is 20 minutes behind still looks live here when
         its renewal just arrived; once no renewal arrives for the lease, it
         turns Stale on this device's clock, and a peer clock ahead cannot
-        keep a dead claim fresh (ADR 0356)."""
+        keep a dead claim fresh (ADR 0360)."""
         t0 = 1_800_000_000.0
         made = tasks.create('Clock skew', project='shop', acceptance=['Live'], status='ready',
                             workspace='default')['id']
@@ -283,7 +283,7 @@ class TasksSyncTests(unittest.TestCase):
         self.assertTrue(self.on('device-a', real + 33 * 60, made, 'default')['stale'])  # once B stops
 
     def test_a_remote_claim_without_a_lease_row_still_turns_stale(self):
-        # A store from before ADR 0356 can hold a remote claim with no lease row.
+        # A store from before ADR 0360 can hold a remote claim with no lease row.
         t0 = 1_800_000_000.0
         made = self.claim_on_b(t0)
         self.receive_on_a(t0)

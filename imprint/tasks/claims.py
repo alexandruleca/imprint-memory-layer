@@ -25,7 +25,7 @@ def _lease(conn: sqlite3.Connection, claim: str, now: float, pid: int | None, de
            active_at: float | None) -> None:
     # ``renewed_at`` is the lease's sync version, so every renewal raises it,
     # even on a clock set back since the last one; ``stamped_at`` is this
-    # device's clock at the renewal, which peers measure its times by (ADR 0356).
+    # device's clock at the renewal, which peers measure its times by (ADR 0360).
     conn.execute('INSERT INTO leases (claim, renewed_at, active_at, pid, device, received_at, stamped_at) '
                  'VALUES (?, ?, ?, ?, ?, ?, ?) '
                  'ON CONFLICT (claim) DO UPDATE SET renewed_at = MAX(excluded.renewed_at, renewed_at + 0.001), '
