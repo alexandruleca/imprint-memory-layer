@@ -51,11 +51,13 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS tasks_by_id ON tasks (id);
 CREATE TABLE IF NOT EXISTS leases (
-    claim      TEXT PRIMARY KEY,
-    renewed_at REAL NOT NULL,
-    active_at  REAL,
-    pid        INTEGER,
-    device     TEXT NOT NULL
+    claim       TEXT PRIMARY KEY,
+    renewed_at  REAL NOT NULL,
+    active_at   REAL,
+    pid         INTEGER,
+    device      TEXT NOT NULL,
+    received_at REAL NOT NULL DEFAULT 0,
+    stamped_at  REAL
 );
 CREATE TABLE IF NOT EXISTS seen (
     session TEXT NOT NULL,
@@ -106,6 +108,14 @@ def _open(path: Path) -> sqlite3.Connection:
     # A store made before settings synced (ADR 0209) gains their change time.
     if 'updated_at' not in {row['name'] for row in conn.execute('PRAGMA table_info(settings)')}:
         conn.execute('ALTER TABLE settings ADD COLUMN updated_at REAL NOT NULL DEFAULT 0')
+    # Remote leases are judged by when this device received them, and their
+    # holder's times by the holder's clock when it renewed (ADR 0356).
+    from ..private_store import add_column
+    lease_cols = {row['name'] for row in conn.execute('PRAGMA table_info(leases)')}
+    add_column(conn, 'leases', 'received_at', 'REAL NOT NULL DEFAULT 0')
+    add_column(conn, 'leases', 'stamped_at', 'REAL')
+    if 'received_at' not in lease_cols:
+        conn.execute('UPDATE leases SET received_at = renewed_at WHERE received_at = 0')
     return conn
 
 
