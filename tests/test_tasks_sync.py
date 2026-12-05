@@ -180,7 +180,7 @@ class TasksSyncTests(unittest.TestCase):
         """A peer whose clock is 20 minutes behind still looks live here when
         its renewal just arrived; once no renewal arrives for the lease, it
         turns Stale on this device's clock, and a peer clock ahead cannot
-        keep a dead claim fresh (ADR 0350)."""
+        keep a dead claim fresh (ADR 0356)."""
         t0 = 1_800_000_000.0
         made = tasks.create('Clock skew', project='shop', acceptance=['Live'], status='ready',
                             workspace='default')['id']
@@ -295,7 +295,9 @@ class TasksSyncTests(unittest.TestCase):
         self.assertTrue(self.on('device-a', t0 + 30 * 86400, made, 'default')['stale'])
 
     def test_a_lease_from_an_earlier_release_has_no_stamp_and_its_renewal_is_its_clock(self):
-        behind = 20 * 60
+        # An hour behind: progress moved by the renewal's own clock is 70 minutes
+        # old here (Stalling); left on the holder's clock it would be 130 (Stale).
+        behind = 60 * 60
         made = self.claim_on_b(1_800_000_000.0 - behind)
         self.receive_on_a(1_800_000_000.0)
         [claimed] = [e for e in tasks.history(made, workspace='default') if e['kind'] == 'claimed']
@@ -307,6 +309,59 @@ class TasksSyncTests(unittest.TestCase):
                                 'active_at': 1_800_000_000.0 - behind, 'device': 'device-b'}], workspace='default')
             state = tasks.get(made, workspace='default')
         self.assertEqual((state['stalling'], state['stale']), (True, False))
+
+    def test_the_stamp_a_renewal_carries_moves_the_holders_progress_onto_this_clock(self):
+        # B ran ten hours ahead when it last versioned the lease, and its clock was
+        # set right: the version stays ahead while the stamp is B's real clock.
+        t0 = 1_800_000_000.0
+        made = self.claim_on_b(t0)
+        self.receive_on_a(t0)
+        [claimed] = [e for e in tasks.history(made, workspace='default') if e['kind'] == 'claimed']
+        lease = {'type': 'lease', 'claim': claimed['id'], 'renewed_at': t0 + 10 * 3600, 'stamped_at': t0 + 70 * 60,
+                 'active_at': t0, 'device': 'device-b'}
+        with patch.object(tasks.actors, '_device', return_value='device-a'), \
+                patch.object(time, 'time', return_value=t0 + 70 * 60):
+            self.assertEqual(tasks.sync_import([lease], workspace='default')['updated'], 1)
+        state = self.on('device-a', t0 + 70 * 60, made, 'default')
+        self.assertEqual((state['stalling'], state['stale']), (True, False))  # idle 70 minutes, not 130 or 10 hours
+
+    def test_a_stamp_later_than_its_renewal_is_refused(self):
+        t0 = 1_800_000_000.0
+        made = self.claim_on_b(t0)
+        self.receive_on_a(t0)
+        [claimed] = [e for e in tasks.history(made, workspace='default') if e['kind'] == 'claimed']
+        for stamped in (float('inf'), t0 + 120, -float('inf')):
+            with self.subTest(stamped=stamped), patch.object(tasks.actors, '_device', return_value='device-a'), \
+                    patch.object(time, 'time', return_value=t0 + 60):
+                got = tasks.sync_import([{'type': 'lease', 'claim': claimed['id'], 'renewed_at': t0 + 60,
+                                          'stamped_at': stamped, 'active_at': t0 + 60, 'device': 'device-b'}],
+                                        workspace='default')
+                self.assertEqual(got['skipped'], 1)
+                self.assertFalse(self.on('device-a', t0 + 60, made, 'default')['stale'])
+
+    def test_a_claim_that_arrives_before_its_lease_is_timed_from_its_arrival(self):
+        behind, t0 = 20 * 60, 1_800_000_000.0
+        made = self.claim_on_b(t0 - behind)
+        events = [r for r in tasks.sync_export([f"e:{e['id']}" for e in tasks.history(made, workspace='peer')],
+                                               workspace='peer') if r.get('type') == 'event']
+        with patch.object(tasks.actors, '_device', return_value='device-a'), patch.object(time, 'time', return_value=t0):
+            tasks.sync_import(events, workspace='default')
+        self.assertFalse(self.on('device-a', t0, made, 'default')['stale'])
+        self.assertTrue(self.on('device-a', t0 + 16 * 60, made, 'default')['stale'])
+
+    def test_a_store_from_before_the_receive_time_judges_its_leases_as_before_until_one_arrives(self):
+        behind, t0 = 20 * 60, 1_800_000_000.0
+        made = self.claim_on_b(t0 - behind)
+        self.receive_on_a(t0)
+        conn = sqlite3.connect(config.tasks_db_path('default'))
+        conn.execute('ALTER TABLE leases DROP COLUMN received_at')
+        conn.execute('ALTER TABLE leases DROP COLUMN stamped_at')
+        conn.commit()
+        conn.close()
+        self.assertTrue(self.on('device-a', t0 + 60, made, 'default')['stale'])  # the holder's clock, as before
+        self.renew_on_b(t0 + 120 - behind, t0 + 120 - behind)
+        self.receive_on_a(t0 + 120)
+        self.assertFalse(self.on('device-a', t0 + 120, made, 'default')['stale'])
 
     def test_lease_renewals_the_autonomy_setting_and_the_users_read_marks_travel(self):
         made = tasks.create('Lease', project='shop', acceptance=['x'], status='ready', workspace='default')['id']

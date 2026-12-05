@@ -110,12 +110,11 @@ def _open(path: Path) -> sqlite3.Connection:
         conn.execute('ALTER TABLE settings ADD COLUMN updated_at REAL NOT NULL DEFAULT 0')
     # Remote leases are judged by when this device received them, and their
     # holder's times by the holder's clock when it renewed (ADR 0356).
+    # A lease stored before them has received_at 0 and is judged by its
+    # holder's times, as before, until its next renewal arrives.
     from ..private_store import add_column
-    lease_cols = {row['name'] for row in conn.execute('PRAGMA table_info(leases)')}
     add_column(conn, 'leases', 'received_at', 'REAL NOT NULL DEFAULT 0')
     add_column(conn, 'leases', 'stamped_at', 'REAL')
-    if 'received_at' not in lease_cols:
-        conn.execute('UPDATE leases SET received_at = renewed_at WHERE received_at = 0')
     return conn
 
 

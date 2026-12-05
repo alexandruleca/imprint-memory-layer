@@ -57,14 +57,22 @@ A remote claim with no lease row on this device, which only a store from before 
 
 - A live holder on a skewed peer stays live here for `tasks.lease_minutes` after each renewal this device receives; a peer that goes silent turns Stale here, whichever way its clock is wrong.
 - A remote holder turns Stalling and idle-Stale here when it does on its own device, within the sync delay.
-- A peer whose clock ran ahead and was set back keeps reaching this device with its renewals. Its own progress stamps from while it ran ahead stay in the future on its clock, so the claim reads as having made progress until the clock catches up, on every device, as before.
-- Stores gain `received_at` (set to `renewed_at` on upgrade, corrected by the next renewal received) and `stamped_at` (empty until the next renewal).
+- A peer whose clock ran ahead and was set back keeps reaching this device with its renewals.
+  Its own progress stamps from while it ran ahead stay in the future on its clock, so the claim reads as having made progress until the clock catches up, on every device, as before.
+- A jump in this device's own clock now moves every remote claim with it, as it already moved this device's own claims.
+  A clock corrected forward by more than `tasks.lease_minutes` makes live remote claims read Stale until their next renewal arrives, usually within two minutes.
+  A clock corrected back keeps a claim whose holder died meanwhile live for as long as the clock was ahead.
+- A renewal that arrives late, such as the first exchange after a device comes back online, keeps its claim live for `tasks.lease_minutes` after it arrives, however long ago it was written.
+- A lease whose stamp is later than its own version, or not a finite number, is refused: a renewal never stamps after it versions.
+- Stores gain `received_at` and `stamped_at`.
+  A lease stored before them has `received_at` 0 and is judged by its holder's times, as before, until its next renewal arrives.
   Earlier releases ignore the new `stamped_at` field of a synced lease; a lease from them has none, and its `renewed_at` serves as the stamp, which is their clock.
 - Far-future times sent by a peer are handled separately (T-3jjss); this record only changes which clock measures an ordinary remote lease.
 
 ## Invalidation conditions
 
 - If paired devices commonly go longer than `tasks.lease_minutes` between Board exchanges while both are up, remote claims will look Stale while their holders work; then raise the lease or exchange more often, rather than trusting the peer's clock again.
+- If jumps in a device's own clock turn out to misjudge claims in practice, then measure the time since each arrival with the server's monotonic clock as well.
 - If the Board exchange stops carrying leases on their own (for example, only with events), the arrival time no longer follows renewals, and this rule must be revisited.
 
 ## Validation
@@ -76,6 +84,13 @@ A remote claim with no lease row on this device, which only a store from before 
 - `test_a_remote_idle_holder_turns_stalling_and_stale_here_as_on_its_device`: with the clocks agreeing and 20 minutes apart, an idle remote holder turns Stalling at 60 minutes and idle-Stale at 120 here, as on its own device.
 - `test_renewals_after_the_holders_clock_is_set_back_still_arrive`: a peer that ran ten hours ahead and was set back stays live here while it renews.
 - `test_a_remote_claim_without_a_lease_row_still_turns_stale`: a store from before this record judges such a claim by the holder's times.
+- `test_a_lease_from_an_earlier_release_has_no_stamp_and_its_renewal_is_its_clock`: a lease without a stamp, from a holder an hour behind, reads Stalling after 70 idle minutes, not idle-Stale.
+- `test_the_stamp_a_renewal_carries_moves_the_holders_progress_onto_this_clock`: a lease versioned ahead of its stamp after a set-back clock is judged by the stamp.
+- `test_a_stamp_later_than_its_renewal_is_refused`: infinite stamps and stamps past the lease's version are skipped.
+- `test_a_claim_that_arrives_before_its_lease_is_timed_from_its_arrival`: a claim event alone is live on arrival and Stale `tasks.lease_minutes` later.
+- `test_a_store_from_before_the_receive_time_judges_its_leases_as_before_until_one_arrives`: a store without the new columns gains them, and the next renewal received makes its remote claim live.
 
-The criteria's first test failed on the code before this record; the others failed on its first version.
+The criteria's first test failed on the code before this record.
+The without-lease-row, idle-holder, set-back and earlier-release tests failed on this record's first version.
+The stamp, stub-lease and refused-stamp tests each fail when the code they cover is removed.
 Not run: two real devices with deliberately skewed clocks.

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import time
 
@@ -226,6 +227,11 @@ def sync_import(records: list[dict], workspace: str | None = None) -> dict[str, 
                         continue
                     # Earlier releases send no stamp: their renewed_at is the holder's clock.
                     stamped = _number(record['stamped_at']) if record.get('stamped_at') is not None else None
+                    # A renewal stamps the holder's clock and versions the lease at
+                    # that time or later, so a stamp past its version is no renewal.
+                    if stamped is not None and not (math.isfinite(stamped) and stamped <= renewed):
+                        stats['skipped'] += 1
+                        continue
                     conn.execute(
                         'INSERT INTO leases (claim, renewed_at, active_at, pid, device, received_at, stamped_at) '
                         'VALUES (?, ?, ?, NULL, ?, ?, ?) '
