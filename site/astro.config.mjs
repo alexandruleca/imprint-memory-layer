@@ -157,6 +157,17 @@ export default defineConfig({
           ],
         },
         {
+          label: 'Evaluation',
+          items: [
+            { label: 'Production-readiness scorecard', slug: 'evaluation/scorecard' },
+            { label: 'Memory lifecycle', slug: 'evaluation/memory-lifecycle' },
+            { label: 'Agent pilot', slug: 'evaluation/agent-pilot' },
+            { label: 'Reliability under faults', slug: 'evaluation/reliability' },
+            { label: 'Engineering baseline', slug: 'evaluation/baseline' },
+            { label: 'Evaluation log', slug: 'evaluation/log' },
+          ],
+        },
+        {
           label: 'Research and experiments',
           items: [
             { label: 'Voice and avatar feasibility', slug: 'voice-avatar-feasibility' },

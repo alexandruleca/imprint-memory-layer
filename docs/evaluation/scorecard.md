@@ -1,0 +1,99 @@
+---
+title: Production-readiness scorecard, 2026-12-05
+description: Fifteen categories scored 0-10 against one rubric from measured evidence, readiness levels with their blockers, a prioritized findings register, the cost of carrying memory, and a roadmap.
+---
+
+This scorecard judges Imprint at `task/ehbz5-engineering-evaluation` (dev at 4e553347 merged in, plus the evaluation's fixes), on 2026-12-05.
+Each score rests on a measurement in this folder or on a cited record; where nothing was measured, the score says so and stays low.
+The evidence: the [baseline](baseline.md), the [memory lifecycle evaluation](memory-lifecycle.md), the [agent pilot](agent-pilot.md), [reliability under faults](reliability.md) and the [evaluation log](log.md).
+
+## How scores are given
+
+Every category uses the same anchors.
+
+| Score | Meaning |
+| --- | --- |
+| 0-2 | Absent, or broken on the main path |
+| 3-4 | Exists; unmeasured, or fails in common situations |
+| 5-6 | Works on the main path; measured at small scale; known gaps without mitigation |
+| 7-8 | Measured at realistic scale, gated in CI, failure modes handled or documented with recovery |
+| 9-10 | Measured at production scale against stated objectives, monitored in use, independently checked |
+
+## Scores
+
+| Category | Score | Evidence | What would raise it |
+| --- | ---: | --- | --- |
+| Functional correctness | 6 | 3,078 tests pass; 80.6% branch coverage; CI on Linux, macOS and Windows. The audit (T-32wn6) filed 18 code-quality findings, none P0 or P1; 7 have landed. This evaluation found and fixed three data-loss bugs (a collection replaced by an empty one, concurrent replacements of one source, a URL left half replaced). | The open sync findings fixed; tests for the error paths of `server.py` (53% covered) and `qdrant_runner.py` (58%) |
+| Memory effectiveness | 6 | Agent pilot: with the fact only in memory, 20 of 20 trials passed with Imprint and 0 of 10 without; all 10 retry trials applied the current policy over the retired one. Lifecycle over 12 sessions with 0 to 100,000 unrelated memories: the default search showed the answer for 0.976 of questions at size 0 and 0.854 at 100,000; with ADR 0351's floor, 1.000 and 0.951. No other workspace's memory appeared. A replaced decision ranked above its replacement for 1 of 4 questions at every size; nothing marks one memory as replacing another. | An agent evaluation over real work, where memory can also mislead; replaced decisions marked as such |
+| Retrieval efficiency | 6 | One CPU, warm and serial, at 100,000 memories: a hybrid search takes 246 ms at the median, 360 ms at p95 and 456 ms at p99. Embedding the question is about 150 ms of that; ranking takes 99 ms at the median and no longer than at 10,000. Semantic search takes 176 ms. Hybrid fusion scored each candidate several times (62% of search time at 100,000); fixed (F6). No objective is stated and nothing measured concurrent searches. | Latency objectives stated and gated at 100,000 |
+| Token and inference efficiency | 5 | A default search page cost about 620 tokens with the answer and 590 without one (size 0) before ADR 0352, and 430 and 250 after it. Carrying Imprint added $0.004-0.013 (17-95%) per trial where memory was not needed, mostly tool schemas: about 10,700 tokens per request for all 24 tools. Folding (ADR 0350) removes repeated text without losing answers, but changed only 7% of pages on documentation. The relevance rule (ADR 0352) cut a page for a question no memory answers from 565-829 tokens to 248-673, and a page with the answer by 64-193 tokens, losing no answer. | Trimmed or deferred tool schemas, measured; an abstention gate that holds on the test split |
+| Security | 5 | The audit's threat model covered every component. It filed 17 security findings, none P0 or P1 (1 P2 and 13 P3 are open; 3 have landed). Credentials are redacted before any write or model call (ADR 0060); Qdrant needs a per-installation key (ADR 0345); the dashboard API needs its secret (ADR 0344). No independent review or penetration test. | The open findings fixed; an independent review |
+| Data durability | 4 | No acknowledged write was lost to SIGKILL, a full disk or an interrupted start. In 4 of 7 index corruptions every note stored with `store` was lost: notes live only in Qdrant. Ingested files came back byte for byte from their snapshots in all 7. | Notes backed up outside Qdrant, with a tested restore |
+| Distributed correctness | 4 | The Board's events merge by union with a hybrid logical clock (ADRs 0208, 0218). The audit found that clock skew can turn live claims Stale, a deleted memory can return from a lagging or one-way peer, and far-future times from a peer are kept; these are open. No experiment injects faults into sync. | Those findings fixed; sync and Board fault experiments between two devices |
+| Scalability | 5 | Measured at 0, 1,000, 10,000 and 100,000 memories. Quality fell with size until ADR 0351 (hybrid nDCG@10 0.934 to 0.793; 0.973 to 0.929 with the floor). At 100,000: 861 MiB on disk, Qdrant 1.4 GiB resident and 2.4 GiB at peak. Nothing measured above 100,000 or under concurrent load. | A run at 1M memories, or a stated limit; concurrent searches |
+| Reliability | 6 | Fault injection on isolated data folders (9 experiments). After the fixes, Qdrant killed under a running server, another installation on the port, malformed config, two writers and a stale PID file are all OK. Still Degraded: Qdrant that cannot start because its binary is missing offline (122 s, the download has no deadline), and a stopped lock holder that blocks others for 181 s. | A download deadline; detecting a stopped lock holder; Windows and macOS runs |
+| Observability | 5 | `imprint status`, `imprint doctor` (settings it skipped, free disk under 1 GiB), Qdrant's bounded log, the Agents page and the Dispatcher's run logs. Errors now name the full disk, the unloaded collection and the other installation. There are no metrics, traces or alerts, and search does not record its latency in use. | Search and ingest timings recorded in use; a health endpoint a monitor can read |
+| Maintainability | 5 | 350 ADRs whose structure and index are checked by tests. Average cyclomatic complexity is 6.2, but 67 functions exceed 30; the Dispatcher's `start` is 181. The read API lives in the MCP adapter (T-jk0vx). The chunker's Chonkie paths have no production caller (T-5w7fz). | The Dispatcher's largest functions split; the read API out of `server.py` |
+| Test quality | 6 | The suite runs in 2.4 minutes on 8 workers. Retrieval quality now has a versioned dataset, PR-CI unit tests for its scoring, and weekly gates. Coverage is uneven: 29% of test functions are the Dispatcher's, while the chunker has 13%. Fifteen tests need the embedding model and fail offline. | Coverage of the error paths named above; the model-dependent tests marked, or given a stand-in model |
+| Installation and upgrade | 5 | Not exercised by this evaluation. CI builds and smoke-tests the runtime with a real Qdrant on three operating systems; Python dependencies are hash-locked; `imprint update` installs the way the install was set up (ADR 0023). | An upgrade from the previous release with data, tested in CI |
+| Documentation accuracy | 6 | Tests keep the ADR index, its statuses and its links consistent. Drift found: `BENCHMARK.md` reports latency from the retired ONNX embedder (T-yaqx2), the chunker's documented Chonkie paths are unreachable, and pages linked to this folder's lifecycle page before it existed. | Published numbers regenerated from the harnesses; a link check over docs/ |
+| Operational readiness | 4 | A personal tool. No objectives, alerts or runbook for a failed Qdrant. Files can be restored (`imprint restore`); notes cannot. Recovery from a corrupted index means losing notes unless a paired device holds them. | A backup and restore runbook; a stated service objective for search latency |
+
+## Readiness levels
+
+| Level | Verdict | Blockers |
+| --- | --- | --- |
+| R0 Experimental personal | Met | None |
+| R1 Reliable daily personal | Met for one person who can repair by hand, with these gaps | Notes have no backup outside Qdrant (4 of 7 corruptions lost them all); a stopped lock holder blocks others for 181 s; a missing Qdrant binary offline takes 122 s to report |
+| R2 Small engineering team | Not met | Imprint serves one person's devices: there is no access control between people. Notes have no backup. Search was measured up to 100,000 memories and serially only |
+| R3 Distributed multi-agent | Not met | Open sync and Board findings on clocks, deletions and claims; no fault experiments between devices; the Dispatcher's largest functions are the least maintainable code |
+| R4 Enterprise or security-sensitive | Not met | No independent security review, multi-tenant isolation, single sign-on, compliance work or service objectives |
+
+## Findings register
+
+Ordered by priority. Audit findings with security impact stay on the Board until they are fixed; this table counts them only.
+
+| ID | Priority | Finding | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| E1 | P1 | Stored notes live only in Qdrant: 4 of 7 index corruptions lost every one | [reliability](reliability.md#corrupted-index) | Open |
+| E2 | P2 | Open audit findings: 14 security (1 P2, 13 P3) and 11 code quality (T-766mg and T-k89kq among them, in review), among them sync deletions and clock handling | T-32wn6 and its Tasks | Open |
+| E3 | P2 | Carrying Imprint costs about 10,700 tokens of tool schemas on every request, needed or not | [agent pilot](agent-pilot.md#what-it-shows) | Open |
+| E4 | P2 | A stopped lock holder blocks other writers for 181 s | [reliability](reliability.md#start-interrupted) | Open |
+| E5 | P2 | A row sharing one query word with the query took lexical rank 1 and doubled its fused score | [log](log.md), T-k89kq | Fixed: F8 |
+| E6 | P2 | Cosine similarity cannot tell "answers this" from "about this project", so no similarity gate abstains in-domain | [log](log.md) | Measured; see the lifecycle page |
+| E7 | P3 | A missing Qdrant binary offline takes 122 s to fail; the download has no deadline | [reliability](reliability.md#qdrant-cannot-start) | Open |
+| E8 | P3 | Unknown keys in `config.json` are ignored silently | [reliability](reliability.md) | Open |
+| E9 | P3 | Fifteen tests need the embedding model and fail offline | [log](log.md) | Open |
+| E10 | P3 | Same-source blocks take 25% of a documentation search page with mostly different text; whether other sources would serve agents better is untested | [ADR 0350](../adr/0350-a-search-page-shows-each-stretch-of-text-once.md) | Open |
+| F1 | Fixed | Qdrant killed under a running server was never restarted; the first call after a restart failed | a312c65b, audit | Fixed |
+| F2 | Fixed | A collection Qdrant did not load was replaced by an empty one; one cut short at creation was refused forever | c4bb23c0, ac6fcf27 | Fixed |
+| F3 | Fixed | Two replacements of one source deleted each other's chunks | 4c4164f8 | Fixed |
+| F4 | Fixed | A malformed `config.json` stopped every entry point or was overwritten | 73a5af09 | Fixed |
+| F5 | Fixed | A URL left half replaced was never fetched again | db883bb7, T-q2fcw | Fixed |
+| F6 | Fixed | Hybrid fusion scored each candidate several times (62% of search time at 100k) | 0317e030, b987f200 | Fixed |
+| F7 | Fixed | Overlapping chunks and identical excerpts each took a block | ADR 0350, T-766mg | In review |
+| F8 | Fixed | A row sharing one word with the query took lexical rank 1, so hybrid search fell below semantic search at every size (nDCG@10 0.793 against 0.929 at 100,000) | [ADR 0351](../adr/0351-shared-words-alone-give-no-lexical-rank.md), T-k89kq | In review |
+| F9 | Fixed | Any shared word showed a result as evidence: an unrelated memory with similarity 0 was result [1] (audit A2), and no in-domain question went unanswered | [ADR 0352](../adr/0352-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md), T-k89kq | In review |
+
+## What memory costs, and when it pays
+
+The agent pilot gives one model's prices (claude-sonnet-5-5, medium effort).
+Where a task did not need memory, carrying Imprint cost $0.0057 more per trial without the prompt sentence and $0.0103 more with it (means over three tasks).
+Where the fact existed only in memory, trials without Imprint failed 10 of 10 at about the same cost as trials with it.
+
+If a share *p* of sessions needs a fact that only memory holds, and a session that misses it costs *C* to notice and redo, memory pays when *p* × *C* is above the carrying cost.
+At *C* = $5 (a few minutes of a person's attention), that is *p* above 0.1-0.2%; at *C* = $0.50 (the agent simply runs again), above 1-2%.
+This is a model with assumed costs, not a measurement: the pilot measured neither *p* nor *C*.
+
+Running Imprint locally costs CPU, memory and disk rather than money. At 100,000 memories the store took 861 MiB of disk and Qdrant 1.4 GiB of memory (2.4 GiB while ingesting). Embedding is the expensive part: this machine's CPU embeds about 230 tokens a second, so a 1,000-token note takes about 4 s, and 100,000 memories took 2.9 hours on its GPU. A search costs 150 to 200 ms of CPU to embed the question and 12 to 120 ms to rank.
+
+## Roadmap
+
+1. **Back up notes outside Qdrant** (E1): notes kept with the source snapshots, or exported on a schedule, with a tested restore. Unblocks R1 without gaps.
+2. **Fix the open sync and Board findings** (E2): deletions that return, clock skew in leases, unbounded times from peers. Then fault experiments between two devices. Needed for R3.
+3. **Cut what every request carries** (E3): measure trimmed tool descriptions and deferred schemas with the agent pilot.
+4. **Fix the two slow failures** (E4, E7): detect a stopped lock holder; give the Qdrant download a deadline.
+5. **Retrieval**: questions with rare plain words in the lifecycle dataset, the open risk of ADR 0351's floor; replaced decisions marked so they rank below their replacements; the same evaluation on a store of learned conversations.
+6. **Warn on unknown config keys** (E8), and mark or stub the model-dependent tests (E9).
+7. **Measure folding on learned conversations**, then test a per-source limit (E10).
+8. **Split the Dispatcher's largest functions** and move the read API out of the MCP adapter, so the code agents run unattended is the easiest to change.
