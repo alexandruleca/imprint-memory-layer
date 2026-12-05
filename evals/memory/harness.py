@@ -1,6 +1,6 @@
 """Memory lifecycle evaluation harness (see README.md).
 
-    python -m evals.memory.harness run --sizes 0,1000 --chat-dataset PATH [--cache DIR | --collect FILE]
+    python -m evals.memory.harness run --sizes 0,1000 --chat-dataset PATH [--dataset FILE] [--cache DIR... | --collect FILE]
     python -m evals.memory.harness report RUN_DIR
 
 Each corpus size starts from empty workspaces in the harness's own data dir and
@@ -190,7 +190,9 @@ def replay(data: dict, size: int, pools: tuple, tokens: Tokens, out, live_query,
                     row = metrics.score(query, ranking, visible, tokens(text), 'No relevant matches' in text, dup_root)
                     row.update({'size': size, 'query': query['id'], 'family': query['family'], 'split': query['split'],
                                 'session': session, 'mode': mode, 'view': name, 'chars': len(text),
-                                'ranking': ranking, 'similarity': [row_['similarity'] for row_ in rows]})
+                                'negative': query.get('negative'), 'ranking': ranking,
+                                'similarity': [row_['similarity'] for row_ in rows],
+                                'lexical': [row_.get('lexical_score', 0.0) for row_ in rows]})
                     out.write(json.dumps(row) + '\n')
             out.flush()
     if latency_repeats:
@@ -236,10 +238,10 @@ def provenance(args) -> dict:
     from imprint import config
     return {'started_at': dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
             'commit': git('rev-parse', 'HEAD'), 'imprint_dirty': bool(git('status', '--porcelain', '--', 'imprint')),
-            'dataset': str(dataset.DEFAULT_PATH.relative_to(REPO)), 'dataset_sha256': dataset.sha256(dataset.DEFAULT_PATH),
+            'dataset': str(args.dataset.resolve().relative_to(REPO)), 'dataset_sha256': dataset.sha256(args.dataset),
             'corpus_revision': corpus.PINNED_REVISION, 'engineering_share': corpus.ENGINEERING_SHARE,
             'chat_dataset': str(args.chat_dataset) if args.chat_dataset else None,
-            'sizes': args.sizes, 'modes': MODES, 'views': VIEWS, 'cache': str(args.cache) if args.cache else None,
+            'sizes': args.sizes, 'modes': MODES, 'views': VIEWS, 'cache': [str(c) for c in args.cache or []],
             'collect': bool(args.collect), 'latency_repeats': args.latency_repeats,
             'model': {'name': config.MODEL_NAME, 'file': config.MODEL_FILE, 'dim': config.EMBEDDING_DIM,
                       'seq_length': config.MAX_SEQ_LENGTH, 'threads': config.CPU_THREADS},
@@ -255,7 +257,7 @@ def run(args) -> Path:
         raise SystemExit(2)
     from evals.memory import corpus, dataset, vectors
     from imprint import embeddings, qdrant_runner
-    data = dataset.load()
+    data = dataset.load(args.dataset)
     run_dir = Path(args.run_dir or REPO / 'evals' / 'memory' / 'runs' /
                    (dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ') + (f'-{args.label}' if args.label else '')))
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -272,7 +274,7 @@ def run(args) -> Path:
         finally:
             embeddings._embed_raw = served
     collected: set = set()
-    cache = vectors.Cache.load(args.cache) if args.cache else None
+    cache = vectors.Cache.load(*args.cache) if args.cache else None
     context = vectors.collecting(collected) if args.collect else (vectors.cached(cache) if cache else contextlib.nullcontext())
     all_stats = []
     try:
@@ -304,7 +306,8 @@ def main(argv=None) -> None:
     r = sub.add_parser('run')
     r.add_argument('--sizes', type=lambda s: [int(x) for x in s.split(',')], default=[0, 1000])
     r.add_argument('--chat-dataset', type=Path)
-    r.add_argument('--cache', type=Path, help='embedding cache directory (vectors.py)')
+    r.add_argument('--dataset', type=Path, default=None, help='dataset JSON (default: dataset.DEFAULT_PATH)')
+    r.add_argument('--cache', type=Path, nargs='+', help='embedding cache directories (vectors.py), searched together')
     r.add_argument('--collect', type=Path, help='record the texts to embed into this JSON file; stand-in vectors')
     r.add_argument('--latency-repeats', type=int, default=3)
     r.add_argument('--run-dir')
@@ -315,6 +318,9 @@ def main(argv=None) -> None:
     rep = sub.add_parser('report')
     rep.add_argument('run_dir', type=Path)
     args = parser.parse_args(argv)
+    if args.command == 'run' and args.dataset is None:
+        from evals.memory import dataset
+        args.dataset = dataset.DEFAULT_PATH
     if args.command == 'report':
         from evals.memory import report
         report.write(args.run_dir)

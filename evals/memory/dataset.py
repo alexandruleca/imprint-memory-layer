@@ -5,7 +5,7 @@ import hashlib
 import json
 from pathlib import Path
 
-DEFAULT_PATH = Path(__file__).parent / 'dataset' / 'lifecycle-v1.json'
+DEFAULT_PATH = Path(__file__).parent / 'dataset' / 'lifecycle-v2.json'
 FAMILIES = {'decision', 'constraint', 'temporal', 'bug-repeat', 'needle', 'handoff', 'scoped', 'isolation',
             'no-benefit', 'injection'}
 TYPES = {'', 'decision', 'pattern', 'finding', 'bug', 'architecture', 'milestone'}

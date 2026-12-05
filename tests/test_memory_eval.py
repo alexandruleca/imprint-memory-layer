@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from evals.memory import corpus, dataset, metrics, vectors
+from evals.memory import corpus, dataset, gate, metrics, vectors
 
 
 class MetricsTests(unittest.TestCase):
@@ -116,6 +116,21 @@ class VectorCacheTests(unittest.TestCase):
         np.testing.assert_allclose(rows, [[0.6, 0.8], [0.0, 1.0]], atol=1e-3)
         self.assertEqual(cache.misses, 1)
 
+    def test_several_directories_load_as_one_cache(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text, row in (('a', 'first', [1.0, 0.0]), ('b', 'second', [0.0, 1.0])):
+                part = Path(tmp) / name
+                part.mkdir()
+                (part / 'keys.json').write_text(json.dumps([vectors.key(text)]))
+                np.save(part / 'vectors.npy', np.array([row], dtype=np.float16))
+            cache = vectors.Cache.load(Path(tmp) / 'a', Path(tmp) / 'b')
+            np.testing.assert_allclose(cache.get('second'), [0.0, 1.0])
+            np.testing.assert_allclose(cache.get('first'), [1.0, 0.0])
+            self.assertIsNone(cache.get('third'))
+
     def test_collecting_records_texts_with_stable_stand_ins(self):
         from imprint import config, embeddings
         sink = set()
@@ -125,6 +140,44 @@ class VectorCacheTests(unittest.TestCase):
         self.assertEqual(sink, {'a', 'b'})
         np.testing.assert_allclose(first[0], again[0])
         np.testing.assert_allclose(np.linalg.norm(first, axis=1), [1.0, 1.0], atol=1e-5)
+
+
+class GateTests(unittest.TestCase):
+    QUERIES = {
+        'q1': {'id': 'q1', 'family': 'decision', 'relevance': {'A': 2}},
+        'q3': {'id': 'q3', 'family': 'needle', 'relevance': {'B': 2}},
+        'q5': {'id': 'q5', 'family': 'no-benefit', 'negative': 'in-domain', 'relevance': {}},
+        'q7': {'id': 'q7', 'family': 'no-benefit', 'negative': 'in-domain', 'relevance': {}},
+    }
+
+    def row(self, query, ranking, similarity, lexical, size=0):
+        return {'query': query, 'split': 'dev', 'size': size, 'ranking': ranking,
+                'similarity': similarity, 'lexical': lexical}
+
+    def test_a_row_passes_on_similarity_or_on_lexical_score(self):
+        row = self.row('q1', ['A', None, 'C'], [0.5, 0.1, 0.3], [0.0, 2.5, 0.4])
+        self.assertEqual(gate.kept(row, 0.4, 2.0), ['A', None])
+        self.assertEqual(gate.kept(row, 0.2, 1e-9), ['A', None, 'C'])
+        self.assertEqual(gate.kept(row, 0.6, float('inf')), [])
+
+    def test_selection_keeps_every_answer_and_then_abstains_most(self):
+        rows = [
+            self.row('q1', ['A', None], [0.52, 0.30], [0.5, 0.5]),
+            # The needle's answer is a lexical-only hit: a strict lexical floor would lose it.
+            self.row('q3', [None, 'B'], [0.33, 0.0], [0.8, 3.2]),
+            self.row('q5', [None, None], [0.41, 0.25], [1.0, 0.0]),
+            self.row('q7', [None], [0.47], [0.0]),
+        ]
+        chosen = gate.select(rows, self.QUERIES)
+        # The lowest t above q7's 0.47 abstains on both negatives and keeps q1's answer at 0.52; the lowest
+        # l above q5's 1.0 drops its lexical noise and keeps q3's lexical-only answer at 3.2.
+        self.assertEqual(chosen['rule'], (0.475, 2.0))
+        self.assertEqual(chosen['dev_in_domain_abstentions'], 2)
+
+    def test_the_test_split_never_drives_selection(self):
+        rows = [self.row('q1', ['A'], [0.52], [0.0]), self.row('q5', [None], [0.41], [0.0])]
+        test_only = [dict(self.row('q3', [None, 'B'], [0.45, 0.25], [0.0, 0.0]), split='test')]
+        self.assertEqual(gate.select(rows, self.QUERIES), gate.select(rows + test_only, self.QUERIES))
 
 
 if __name__ == '__main__':

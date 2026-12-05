@@ -38,11 +38,15 @@ class Cache:
         self.misses = 0
 
     @classmethod
-    def load(cls, directory: Path) -> 'Cache':
-        directory = Path(directory)
-        keys = json.loads((directory / 'keys.json').read_text())
-        meta = json.loads((directory / 'meta.json').read_text()) if (directory / 'meta.json').exists() else {}
-        return cls(keys, np.load(directory / 'vectors.npy', mmap_mode='r'), meta)
+    def load(cls, *directories: Path) -> 'Cache':
+        """One cache, or several searched together (a later one adds texts an earlier one lacks)."""
+        keys, matrices, metas = [], [], []
+        for directory in map(Path, directories):
+            keys += json.loads((directory / 'keys.json').read_text())
+            matrices.append(np.load(directory / 'vectors.npy', mmap_mode='r'))
+            metas.append(json.loads((directory / 'meta.json').read_text()) if (directory / 'meta.json').exists() else {})
+        matrix = matrices[0] if len(matrices) == 1 else np.concatenate(matrices)
+        return cls(keys, matrix, metas[0] if len(metas) == 1 else {'parts': metas})
 
     def get(self, text: str):
         row = self.index.get(key(text))
