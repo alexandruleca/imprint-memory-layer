@@ -213,8 +213,8 @@ A copy is older when it was recorded before the deletion, or at or before the
 copy the deletion deleted, by the time that copy's origin recorded it, which
 the deletion carries ([ADR 0350](adr/0350-a-deletion-also-covers-the-copy-it-deleted-by-its-origins-time.md)).
 So a device whose clock lags keeps its deletions. A memory stored again after
-a deletion stays when its new copy is recorded later than the copy deleted, by
-the clock of the device that stores it again. A device on an older release
+a deletion stays when the device that stores it again records it no earlier
+than the deletion and later than the copy deleted. A device on an older release
 compares by the deletion's time alone.
 
 | Deleted here by | Deleted on paired devices |

@@ -31,7 +31,7 @@ Copies made independently do not: the same file indexed on two devices gives the
 - **A deletion covers a copy recorded before the deletion's own time, as before, or at or before the copy it deleted.**
   The receiver deletes the copies a deletion covers, and records the deletion with the time of the copy it deleted, so the devices beyond compare by origin time too.
   No device imports a copy a deletion it holds covers.
-  A copy stored again after the deletion has a later `recorded_at` than the copy deleted, so it stays and syncs.
+  A copy stored again after the deletion stays and syncs when its `recorded_at` is no earlier than the deletion's time and later than the copy deleted.
 
 The rule applies to memories and to recordings (`sync_deletions.covers`).
 
