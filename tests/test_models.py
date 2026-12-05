@@ -247,13 +247,13 @@ class LocalHelperTests(unittest.TestCase):
             local_llm.fit_messages(llm, messages[:2] + [call('only'), {'role': 'tool', 'tool_call_id': 'only', 'content': 'z' * 100}], 20, tools='')
 
     def test_chat_search_uses_workspace_wake_state_and_retrieval_filters(self):
-        from imprint import chat, server
-        with patch.object(server, '_validate_ws', return_value=('example', None)), \
-             patch.object(server, '_woken_workspaces', set()), patch.object(server, 'search', return_value='evidence') as search:
+        from imprint import chat, read_api
+        with patch.object(read_api, 'validate_workspace', return_value=('example', None)), \
+             patch.object(read_api, 'woken_workspaces', set()), patch.object(read_api, 'search', return_value='evidence') as search:
             result = chat._run_tool('search', {'query': 'query', 'source': 'project/source.py', 'offset': 10,
                                                'mode': 'semantic', 'workspace': 'other'}, 'example', False)
             self.assertEqual(result, 'evidence')
-            self.assertIn('example', server._woken_workspaces)
+            self.assertIn('example', read_api.woken_workspaces)
             self.assertEqual(search.call_args.kwargs['offset'], 10)
             self.assertEqual(search.call_args.kwargs['workspace'], 'example')
             search.reset_mock()
