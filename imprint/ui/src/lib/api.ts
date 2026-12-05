@@ -1765,6 +1765,7 @@ export type DispatchStatus = {
     since?: number | null; age?: number; workspace: string; project?: string | null; device?: string | null;
     /** A not-landed Task's reason and what to do about it; the strip groups symptoms alike in both. */
     cause?: string | null; action?: string | null;
+    links?: { label: string; url: string }[];
   }[];
   /** Role switches marked temporary on this device, with what restores them (ADR 0331); an older API omits it. */
   stopgaps?: { role: DispatchRole; previous: "on" | "off"; current: "on" | "off"; until_kind: "tasks" | "commits" | "date";

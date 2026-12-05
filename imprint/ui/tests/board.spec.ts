@@ -858,6 +858,23 @@ test('the Dispatcher strip names a taskless device mending by its symptom title,
   await expect(recent.getByRole('button', { name: /^T-/ })).toHaveCount(0);
 });
 
+test('Needs a look links an open Land pull request', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  const url = 'https://github.com/example/shop/pull/42';
+  await mockDispatch(page, {
+    symptoms: [{ kind: 'not_landed', id: 'symptom:not_landed:T-dddd4', task: 'T-dddd4', title: 'Reviewed change',
+      facts: 'Done but not landed for 2+ hours.', workspace: 'default', cause: 'waiting for your merge',
+      links: [{ label: 'Pull request', url }] }],
+  });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  await strip.getByRole('button', { name: '1 need a look' }).click();
+  const group = strip.getByRole('list', { name: 'Dispatcher symptoms' });
+  await expect(group).toContainText('Not landed: waiting for your merge');
+  await expect(group.getByRole('link', { name: 'Pull request' })).toHaveAttribute('href', url);
+});
+
 test('the Dispatcher strip fits a phone folded and open', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await base(page, { mode: 'advanced', tutorials: false });

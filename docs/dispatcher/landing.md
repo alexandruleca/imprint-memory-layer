@@ -18,6 +18,8 @@ Land can advance an existing head when the result builds on it.
 Its title starts with the Task id.
 Its body names the Task, quotes the review that passed it, and lists its commits and, from a stacked branch, what it leaves out.
 It shows under Needs you's **Waiting to land** as waiting for your merge, with its link.
+Paired devices without the checkout can show that link from Land's latest open pull request note. A trusted landed answer takes precedence.
+The Dispatcher's **Needs a look** lists confirmed landing waits and links to their pull requests. An answer of **unknown here** stays available on the Task and does not create a Mend symptom.
 An open one takes new commits when the Task changes, and Land can merge it once approved where this device may do so.
 Merging it on GitHub lands the Task, with a "Deployed" note naming the pull request and its merge commit.
 Closing it unmerged brings the Task back to you, and your next change to the Task opens a new one.

@@ -112,11 +112,15 @@ function TaskChips({ items, onOpen, limit = 8 }: { items: Symptom[]; onOpen: (ta
   return (
     <ul className="flex flex-wrap items-center gap-1" aria-label="Tasks">
       {shown.map((s) => s.task && (
-        <li key={s.id}>
+        <li key={s.id} className="flex items-center gap-1">
           <button type="button" title={s.title} onClick={() => onOpen(s.task!)}
             className="rounded-md border bg-background px-1.5 py-0.5 font-mono text-[11px] text-foreground transition-colors hover:border-foreground/30 hover:bg-muted">
             {s.task}
           </button>
+          {s.links?.map((link) => (
+            <a key={link.url} href={link.url} target="_blank" rel="noopener noreferrer"
+              className="px-1 text-[11px] underline underline-offset-2">{link.label}</a>
+          ))}
         </li>
       ))}
       {items.length > limit && (

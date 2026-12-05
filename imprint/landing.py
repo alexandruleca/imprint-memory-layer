@@ -75,6 +75,7 @@ _fetch_tried: dict[tuple[str, str, str], float] = {}  # (folder, remote, base) -
 
 SETTING = 'landing:'
 _LINK = re.compile(r'https?://[^\s)>\]]+')
+_GITHUB_PULL_LINK = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+')
 # workspace -> {'at': when computed, 'by_id': {task_id: answer}, 'deploy_on': bool,
 #               'inputs': {task_id: what its answer was computed from}}
 _cache: dict[str, dict] = {}
@@ -250,6 +251,16 @@ def _links_from_text(text: str) -> list[dict]:
     return found
 
 
+def pull_request_links(answer: dict) -> list[dict]:
+    """The GitHub pull request links in a landing answer, including a synced one."""
+    links = answer.get('links')
+    if not isinstance(links, list):
+        return []
+    return [{'label': 'Pull request', 'url': link['url']} for link in links
+            if isinstance(link, dict) and isinstance(link.get('url'), str)
+            and _GITHUB_PULL_LINK.fullmatch(link['url'])]
+
+
 def _merge_links(folder: dict, remote: str | None, base: str, branch: str | None) -> list[dict]:
     from .dispatch import prs
     url = ''
@@ -294,6 +305,20 @@ def _pull_request_answer(note: dict, since: float) -> dict:
         reason = WAITING_MERGE
     return _answer(landed=False, reason=reason, since=note.get('at') or since, action=text,
                    links=_links_from_text(text))
+
+
+def _portable_answer(state: dict, peer: dict | None) -> dict | None:
+    """Use a trusted landing result or Land's latest open PR note without git."""
+    trusted = peer if _trusted(peer, state) else None
+    if trusted and trusted['landed']:
+        return {**trusted, 'label': shown(trusted)}
+    note = _refusal_note(state)
+    if note and pr_landing.WAITS in note['text']:
+        answer = _pull_request_answer(note, _since(state))
+        links = pull_request_links(answer)
+        if links:
+            return {**answer, 'links': links, 'from_pr_note': True}
+    return {**trusted, 'label': shown(trusted)} if trusted else None
 
 
 def _deploy_may_push(folder: dict, base: str, workspace: str) -> bool:
@@ -505,10 +530,8 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
     folder = guards._once(memo, ('folder', project, workspace),  # noqa: SLF001
                           lambda: folders.resolve(project, workspace))
     if not folder.get('ok'):
-        peer = _read_setting(state['id'], workspace)
-        if _trusted(peer, state):
-            return {**peer, 'label': shown(peer)}
-        return _answer(landed=False, reason=UNKNOWN, since=since, unknown=True)
+        return (_portable_answer(state, _read_setting(state['id'], workspace))
+                or _answer(landed=False, reason=UNKNOWN, since=since, unknown=True))
 
     path = folder['path']
     try:
@@ -647,13 +670,14 @@ def _rows(workspace: str) -> tuple[dict[str, dict], dict[str, dict]]:
     with _reading(workspace) as conn:
         if conn is None:
             return mine, others
-        rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE ?", (f'{SETTING}%',)).fetchall()
+        rows = conn.execute("SELECT key, value, updated_at FROM settings WHERE key LIKE ?", (f'{SETTING}%',)).fetchall()
     for row in rows:
         try:
             value = json.loads(row['value'])
         except (TypeError, ValueError):
             continue
         if isinstance(value, dict):
+            value['computed_at'] = float(row['updated_at'])
             (mine if value.get('device') == here else others)[row['key'][len(SETTING):]] = value
     return mine, others
 
@@ -666,7 +690,8 @@ def _may_write(kept: dict | None, peer: dict | None, answer: dict, inputs: str) 
     device's answer about the same work stands when it found the work
     landed, or when its copy of the base was fetched later than this one's,
     so two devices never take turns rewriting one answer."""
-    if answer.get('unknown'):
+    # A note travels with the Task already and is not an observation of the base.
+    if answer.get('unknown') or answer.get('from_pr_note'):
         return False
     if peer is None or peer.get('unknown') or peer.get('inputs') != inputs:
         return True
@@ -834,7 +859,8 @@ def _refresh(active: str, *, memo: dict | None, fresh_ok: bool, reuse: bool,
                 continue
         answer = _compute_within(state, active, shared, deadline)
         if answer is None:  # no time left in this read
-            by_id[task_id] = known or (_read_setting(task_id, active) if task_id in stored else None) or _answer(
+            portable = _portable_answer(state, kept or peers.get(task_id)) if not known or known.get('unknown') else None
+            by_id[task_id] = portable or known or _answer(
                 landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
             inputs[task_id] = before.get(task_id) if known else None
             later.append(task_id)
@@ -964,9 +990,8 @@ def of(state: dict, workspace: str | None = None, *, refresh_cache: bool = False
     if found is not None:
         return _served(found)
     # Done after the last refresh, or a peer-only answer.
-    peer = _read_setting(state['id'], active)
-    if _trusted(peer, state):
-        return _served(peer)
+    if portable := _portable_answer(state, _read_setting(state['id'], active)):
+        return _served(portable)
     return _answer(landed=False, reason=UNKNOWN, since=_since(state), unknown=True)
 
 
@@ -982,8 +1007,8 @@ def attach(states: list[dict], workspace: str | None = None) -> list[dict]:
     for state in states:
         if state.get('status') == 'done' and state.get('kind') != 'feature':
             answer = by_id.get(state['id'])
-            if answer is None and _trusted(peer := _read_setting(state['id'], active), state):
-                answer = peer
+            if answer is None:
+                answer = _portable_answer(state, _read_setting(state['id'], active))
             if answer:
                 answer = _served(answer)
                 state['landing'] = {

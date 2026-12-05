@@ -139,6 +139,35 @@ class LandingReasons(unittest.TestCase):
         self.assertEqual(answer['reason'], landing.UNKNOWN)
         self.assertTrue(answer['unknown'])
 
+    def test_a_device_without_a_folder_uses_the_open_land_pull_request_note(self):
+        state = self.state(commit='deadbeef' * 5)
+        url = 'https://github.com/example/shop/pull/42'
+        note = {'text': f'Imprint opened pull request #42. It waits for you to merge it on GitHub: {url}',
+                'at': time.time(), 'by': {'kind': 'system'}}
+        state['comments'] = [note]
+        with patch.object(folders, 'resolve', return_value={'ok': False}), \
+             patch.object(tasks, 'handoff', return_value=state['last_checkpoint']), \
+             patch.object(landing, '_read_setting', return_value=None) as peer:
+            answer = landing._compute_one(state, 'default', memo={})
+            self.assertEqual(answer['reason'], landing.WAITING_MERGE)
+            self.assertEqual(answer['links'], [{'label': 'Pull request', 'url': url}])
+            self.assertFalse(landing._may_write(None, None, answer, landing._inputs(state)))
+            with landing.cached_only(), patch.object(tasks, 'listing', return_value=[state]), \
+                 patch.object(store, 'roles', return_value=set()), \
+                 patch.object(landing, '_rows', return_value=({}, {})), \
+                 patch.object(landing, '_refresh_later'):
+                cached = landing.refresh('default')[state['id']]
+            self.assertEqual((cached['reason'], cached['links']), (answer['reason'], answer['links']))
+
+            peer.return_value = landing._answer(landed=True)
+            self.assertTrue(landing._compute_one(state, 'default', memo={})['landed'])
+
+            peer.return_value = None
+            state['comments'].append({'text': 'Deployed into main.', 'by': {'kind': 'system'}})
+            self.assertTrue(landing._compute_one(state, 'default', memo={})['unknown'])
+            state['comments'] = [{**note, 'by': {'kind': 'agent'}}]
+            self.assertTrue(landing._compute_one(state, 'default', memo={})['unknown'])
+
     def test_shown_label(self):
         self.assertEqual(landing.shown({'landed': True}), 'landed')
         self.assertEqual(landing.shown({'landed': False, 'reason': landing.NOT_PUSHED}),
