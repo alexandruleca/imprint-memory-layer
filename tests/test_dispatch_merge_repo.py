@@ -84,7 +84,8 @@ class MergeRepoTests(unittest.TestCase):
         vault = Path(merge_repo.location(self.folder))
         self.assertEqual(vault, self.home / '.imprint' / 'merge' / 'shop.git')
         self.assertFalse((vault / 'objects' / 'info' / 'alternates').exists())
-        self.assertEqual(sh(vault, 'for-each-ref', 'refs/imprint/'), '')  # the landing's refs are gone
+        self.assertEqual(sh(vault, 'for-each-ref', 'refs/imprint/landing/'), '')  # the landing's refs are gone
+        self.assertEqual(sh(vault, 'rev-parse', merge_repo.KEPT), self.target)  # the base stays for the next
 
     def test_a_reviewed_blob_rewritten_in_the_shared_store_never_reaches_the_remote(self):
         blob = sh(self.repo, 'rev-parse', f'{self.work}:f.txt')
@@ -138,6 +139,70 @@ class MergeRepoTests(unittest.TestCase):
         for setting in ('core.alternateRefsCommand=true', 'core.unsetenvvars=PERL5LIB',
                         'uploadpack.allowAnySHA1InWant=true'):
             self.assertIn(f'-c {setting}', git_isolation.local_upload_pack())
+
+    def objects(self, repository: Path) -> int:
+        counted = dict(line.split(': ') for line in sh(repository, 'count-objects', '-v').splitlines())
+        return int(counted['count']) + int(counted['in-pack'])
+
+    def test_a_later_landing_brings_only_what_is_new(self):
+        sh(self.repo, 'checkout', '-q', 'dev')
+        for i in range(120):  # history enough that a whole copy shows
+            (self.repo / f'h{i % 30}.txt').write_text(f'{i}\n')
+            sh(self.repo, 'add', '-A')
+            sh(self.repo, 'commit', '-qm', f'h{i}')
+        sh(self.repo, 'push', '-q', 'origin', 'dev')
+        sh(self.repo, 'fetch', '-q', 'origin')
+        target = sh(self.repo, 'rev-parse', 'refs/remotes/origin/dev')
+        self.assertEqual(deploy._merge_and_push(self.folder, 'T-abcde', 'task/abcde-work', self.work, 'origin',
+                                                'dev', target)[0], 'pushed')
+        vault = Path(merge_repo.location(self.folder))
+        first = self.objects(vault)
+        sh(self.repo, 'fetch', '-q', 'origin')
+        sh(self.repo, 'checkout', '-q', '-b', 'task/fghij-two', 'refs/remotes/origin/dev')
+        (self.repo / 'two.txt').write_text('two\n')
+        sh(self.repo, 'add', 'two.txt')
+        sh(self.repo, 'commit', '-qm', 'two')
+        work = sh(self.repo, 'rev-parse', 'HEAD')
+        target = sh(self.repo, 'rev-parse', 'refs/remotes/origin/dev')
+        self.assertEqual(deploy._merge_and_push(self.folder, 'T-fghij', 'task/fghij-two', work, 'origin', 'dev',
+                                                target)[0], 'pushed')
+        self.assertGreater(first, 300)
+        self.assertLess(self.objects(vault) - first, 20)
+
+    def test_the_project_serves_the_merge_repository_through_the_hardened_upload_pack(self):
+        vault = merge_repo.ensure(self.folder)
+        seen = []
+        real = git.run
+
+        def run(path, *args, **kwargs):
+            if 'fetch' in args:
+                seen.append(kwargs.get('upload_pack'))
+            return real(path, *args, **kwargs)
+
+        with patch.object(git, 'run', run):
+            merge_repo.take(self.folder, vault, 'T-abcde', {'target': self.target, 'work': self.work})
+        self.assertEqual(seen, [git_isolation.local_upload_pack()])
+
+    def test_a_shallow_or_partial_project_is_refused_plainly(self):
+        source = self.root / 'source.git'
+        sh(self.root, 'clone', '-q', '--bare', str(self.repo), str(source))
+        sh(source, 'config', 'uploadpack.allowFilter', 'true')
+        for name, how in (('shallow', '--depth=1'), ('partial', '--filter=blob:none')):
+            clone = self.root / name
+            sh(self.root, 'clone', '-q', how, f'file://{source}', str(clone))
+            folder = {**self.folder, 'path': str(clone), 'git_dir': str(clone / '.git'), 'project': name}
+            with self.assertRaises(git.GitError) as raised:
+                merge_repo.ensure(folder)
+            self.assertIn(f'is a {name} clone', str(raised.exception))
+            self.assertFalse(Path(merge_repo.location(folder)).exists())
+
+    def test_a_sha256_project_gets_a_sha256_merge_repository(self):
+        project = self.root / 'sha256'
+        sh(self.root, 'init', '-q', '--object-format=sha256', str(project))
+        sh(project, 'commit', '-q', '--allow-empty', '-m', 'x')
+        folder = {**self.folder, 'path': str(project), 'git_dir': str(project / '.git'), 'project': 'sha256'}
+        vault = merge_repo.ensure(folder)
+        self.assertEqual(sh(vault, 'rev-parse', '--show-object-format'), 'sha256')
 
 
 if __name__ == '__main__':

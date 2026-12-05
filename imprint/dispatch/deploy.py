@@ -772,6 +772,14 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
             if not base_ci.permits(workspace, state['project'], path, remote, remote_url, into, target,
                                    deferred=ci_deferred):
                 return None
+            if not (pr_work or prepared) and commit and not work.startswith(commit):
+                # The reviewed commit is not readable here, and work_commit fell back to its
+                # branch's tip: that answers whether it already landed, never what to land
+                # (ADR 0392).
+                _say_once(task, workspace, NOT_HERE, f'The Dispatcher on this device {NOT_HERE} ({commit[:12]} on '
+                          f'{branch or "its branch"}). Push it, and deploy runs on the next pass, or merge it '
+                          f'yourself. {_merge_link(folder, remote, into, branch)}')
+                return None
             outcome = _merge_and_push(folder, task, pr_head if pr_work else branch or work[:12],
                                       pr_work or (prepared or {}).get('tip') or work, remote, into, target)
             if outcome is None:

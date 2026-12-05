@@ -28,6 +28,8 @@ from . import git, worktrees
 
 # Where the base and the reviewed commit wait while one Task lands.
 REFS = 'refs/imprint/landing'
+# The last base taken in: what the next landing's fetch need not bring again.
+KEPT = 'refs/imprint/kept/base'
 
 
 def location(folder: dict) -> str:
@@ -41,9 +43,26 @@ def location(folder: dict) -> str:
     return os.path.join(str(Path.home()), '.imprint', 'merge', name)
 
 
+def _whole(folder: dict) -> str:
+    """The project's object format. GitError when its repository lacks
+    history the merge repository would need: a shallow or partial clone."""
+    path = folder['path']
+    if git.run(path, 'rev-parse', '--is-shallow-repository') == 'true':
+        raise git.GitError(f"{path} is a shallow clone: Land merges in a repository of Imprint's own, which needs "
+                           'the history it lacks. Fetch it whole (git fetch --unshallow), or merge it yourself')
+    code, promisors, _ = git.result(path, 'config', '--get-regexp', r'^(remote\..+\.promisor|extensions\.partialclone)$')
+    if code == 0 and any(not line.endswith(' false') for line in promisors.splitlines()):
+        raise git.GitError(f"{path} is a partial clone: Land merges in a repository of Imprint's own, which needs "
+                           'every object it lacks. Merge it yourself')
+    return git.run(path, 'rev-parse', '--show-object-format')
+
+
 def ensure(folder: dict) -> str:
-    """The project's merge repository, made when missing; its path as this
-    runtime reaches it. GitError when something else is in its place."""
+    """The project's merge repository, made when missing, in the project's
+    object format; its path as this runtime reaches it. GitError when
+    something else is in its place, or the project's repository lacks
+    history it would need."""
+    object_format = _whole(folder)
     path = location(folder)
     native = worktrees.wsl_native(folder, path)
     if not os.path.isfile(os.path.join(native, 'HEAD')):
@@ -53,7 +72,7 @@ def ensure(folder: dict) -> str:
         worktrees._make_parent(folder, path)
         join = posixpath if folder.get('distro') else os.path
         parent = worktrees.wsl_native(folder, join.dirname(path))
-        git.run(parent, 'init', '--quiet', '--bare', join.basename(path))
+        git.run(parent, 'init', '--quiet', '--bare', f'--object-format={object_format}', join.basename(path))
     # The project's repository fetches the merge back by its id.
     git.run(native, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
     return native
@@ -71,14 +90,20 @@ def _identity(folder: dict, vault: str) -> None:
 
 
 def take(folder: dict, vault: str, task: str, wanted: dict[str, str]) -> None:
-    """Fetch ``wanted`` (name -> object id) from the project's repository
-    into ``vault`` under :data:`REFS`, through ``index-pack``. The project's
-    repository serves them with an upload-pack that runs none of the
-    programs its settings could name (``local_upload_pack``)."""
+    """Fetch ``wanted`` (name -> object id; ``target`` the base) from the
+    project's repository into ``vault`` under :data:`REFS`, through
+    ``index-pack``. The project's repository serves them with an upload-pack
+    that runs none of the programs its settings could name
+    (``local_upload_pack``). The base is kept (:data:`KEPT`), so the next
+    landing brings only what is new, and its ``.gitattributes`` are the
+    ones the merge reads, as a merge in a checkout of it did."""
     refspecs = [f'+{oid}:{REFS}/{task}/{name}' for name, oid in wanted.items()]
     git.run(vault, 'fetch', '--quiet', '--no-tags', '--no-write-fetch-head', '--', folder['git_dir'], *refspecs,
             upload_pack=isolation.local_upload_pack(), timeout=git.NETWORK_TIMEOUT)
     _identity(folder, vault)
+    if 'target' in wanted:
+        git.run(vault, 'update-ref', KEPT, wanted['target'])
+        git.run(vault, 'config', 'attr.tree', wanted['target'])
 
 
 def merge(vault: str, target: str, work: str, message: str) -> tuple[str | None, list[str]]:
