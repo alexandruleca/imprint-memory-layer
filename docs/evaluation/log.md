@@ -12,10 +12,11 @@ Results that are not yet reproduced or that came out inconclusive say so.
 - [x] Baseline: commit, environment, test suite, coverage, complexity ([baseline](baseline.md))
 - [x] Lifecycle dataset and harness committed before scaled runs (`evals/memory`, ab031a49)
 - [x] Hybrid fusion scores each candidate once (0317e030), measured before and after
-- [ ] Embedding cache for the 100k corpus (Windows Vulkan GPU)
+- [x] Embedding cache for the 100k corpus (Windows Vulkan GPU: 109,949 texts in 10,568 s)
 - [ ] Lifecycle runs at 0, 1k, 10k and 100k distractors, with latency and resources
 - [ ] Relevance gate: calibrate on the dev split, confirm on the test split
 - [x] Agent pilot: five tasks, three arms, five repetitions (`evals/agents`, [agent pilot](agent-pilot.md))
+- [x] Search folds repeated text, measured on overlapping chunks of real files ([ADR 0350](../adr/0350-a-search-page-shows-each-stretch-of-text-once.md))
 - [x] Reliability fault injection (`evals/reliability`, [reliability](reliability.md)), with fixes for three data-loss faults
 - [x] CI: the harnesses' unit tests in PR CI, the lifecycle eval weekly against `evals/memory/gates.json`
 - [ ] Scorecard, findings register, roadmap ([scorecard](scorecard.md))
@@ -81,3 +82,7 @@ Results that are not yet reproduced or that came out inconclusive say so.
   On the merged code: another installation's Qdrant on the port is refused (it shared the other collection before); `stop()` leaves a process a stale PID file names alone (it signalled it before); Qdrant that cannot start fails in 0.3-3.3 s instead of 30-32 s, except a missing binary offline, still 122 s.
 - **Qdrant killed, again (a312c65b).** On the audit's code the first call after the kill still failed with `Connection reset by peer`: it went out on a kept-alive connection, and only refused connections were retried. Dropped calls to a daemon that is gone are now made again; exp2 went from DEGRADED to OK. Refused writes on a full disk name the disk and its free space.
 - **Collection cut short (ac6fcf27).** The full-disk experiment's file-size case found that c4bb23c0 refused, forever, a collection folder Qdrant had died creating. A skipped folder with no WAL file and no `segment.json` now moves to `data/qdrant_set_aside` and the collection is created again; exp5 still refuses a collection whose `config.json` was deleted.
+- **A page shows each stretch of text once (fddbd06f, T-766mg, [ADR 0350](../adr/0350-a-search-page-shows-each-stretch-of-text-once.md)).** A result whose excerpt is mostly on the page already (same source: half its window; any source: 80% of its word 5-shingles) becomes an `also:` entry under the block that shows it.
+  The lifecycle dataset cannot show this case: its passages record no place in their source. `evals/memory/folding.py` ingests docs/ at 088a054b with Imprint's chunker and asks each ADR's title and description (682 queries), rendering every page from one ranking with and without folding.
+  Folding changed 45 of 682 default pages: sources shown 2.89 to 2.93, repeated excerpt text 10.0% to 9.4%, the answer on every page before and after. Most repeated text in docs is partial quoting between files (15.0% of later blocks' text, against 6.8% from the same file), which neither rule folds. At size 0 on the lifecycle dataset nothing folded.
+  The lifecycle report now shows `answer on page` (a block, or folded under one) beside `answer seen`, and the number folded.

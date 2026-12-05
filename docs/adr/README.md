@@ -42,12 +42,13 @@ The records in force, by area. An amended record is listed with the records that
 ### Storage and retrieval
 
 - [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md) **Source lifecycle and hybrid retrieval.** Content provenance, safe source replacement and bounded hybrid ranking. Amended by [ADR 0110](0110-the-scan-follows-no-links.md) (the scan follows no links) and [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) (lexical candidates and verbatim matches).
-- [ADR 0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) **Budgeted MCP evidence and selective expansion.** Compact bounded MCP evidence, selective expansion and separately pinned runtime/corpus benchmark provenance.
+- [ADR 0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) **Budgeted MCP evidence and selective expansion.** Compact bounded MCP evidence, selective expansion and separately pinned runtime/corpus benchmark provenance. Amended by [ADR 0350](0350-a-search-page-shows-each-stretch-of-text-once.md) (a page shows each stretch of text once).
 - [ADR 0022](0022-http-client-lifetime-during-model-work.md) **Retain HTTP clients during model work.** Keep HTTP Qdrant clients alive through cold model work; retire the embedded-lock idle timer.
 - [ADR 0036](0036-move-memories-between-projects.md) **Move memories between projects.** Projects place memories their writers named; workspace rules applied at every write keep moves through refresh, learning and sync, without changing source keys. Amended by [ADR 0134](0134-placement-rules-and-organize-proposals-sync.md) (rules travel to paired devices).
 - [ADR 0058](0058-recall-batched-reads-with-optional-local-planning.md) **Recall: batched reads with optional local planning.** One additive read-only `recall` tool runs several read steps concurrently under one budget; without a plan it is `search`; an opt-in local model may add steps and answer with checked citations.
 - [ADR 0063](0063-auto-spawned-local-qdrant-server.md) **Run Qdrant as an auto-spawned local server.** Every Imprint process reaches one Qdrant server on loopback that the first process to need it starts; embedded mode admits one process at a time.
 - [ADR 0345](0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md) **Imprint's Qdrant requires a key every Imprint client sends.** The managed daemon starts with an API key from `data/qdrant.key` (mode `0600`, made on first use; `IMPRINT_QDRANT_API_KEY` overrides it) and every client connects through `qdrant_runner.client()`; a daemon an earlier release started requires none until it is stopped, which `imprint status` and `imprint doctor` point out.
+- [ADR 0350](0350-a-search-page-shows-each-stretch-of-text-once.md) **A search page shows each stretch of text once.** A search or recall result whose excerpt is mostly on the page already (same source: half its window shown; any source: 80% of its word 5-shingles) becomes an `also:` entry under the block that shows it and still counts toward the continuation.
 - [ADR 0204](0204-qdrant-logs-its-own-events-and-its-log-stays-bounded.md) **Qdrant logs its own events, and its log stays bounded.** The daemon logs at `info,actix_web=warn` (no line per request), and `qdrant.log` is cut back to its last megabyte past 10 MB, at start everywhere and on connect on Linux and macOS.
 - [ADR 0065](0065-qdrant-over-lancedb-as-the-vector-store.md) **Qdrant over LanceDB as the vector store.** Memories live in Qdrant, reached through its server API so the auto-spawned local server and a separately run one serve the same code; it replaced LanceDB, which as the owner recalls could not run as a remote server.
 
@@ -441,7 +442,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0018](0018-single-sync-implementation-and-end-to-end-encryption.md) | 2026-10-23 | Accepted | Single sync implementation and end-to-end encryption |
 | [0019](0019-reproducible-benchmark-evidence.md) | 2026-10-23 | Accepted | Reproducible benchmark evidence |
 | [0020](0020-explicit-pairing-and-automatic-workspace-sync.md) | 2026-10-23 | Amended by [ADR 0073](0073-remove-a-pairing-from-one-device.md), [ADR 0116](0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md), [ADR 0176](0176-deletions-reach-paired-devices-that-hold-the-memory.md) | Explicit pairing and automatic workspace sync |
-| [0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) | 2026-10-23 | Accepted | Budgeted MCP evidence and selective expansion |
+| [0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) | 2026-10-23 | Amended by [ADR 0350](0350-a-search-page-shows-each-stretch-of-text-once.md) | Budgeted MCP evidence and selective expansion |
 | [0022](0022-http-client-lifetime-during-model-work.md) | 2026-10-23 | Accepted | Retain HTTP clients during model work |
 | [0023](0023-update-by-installation-type.md) | 2026-10-23 | Amended by [ADR 0050](0050-registered-dashboard-server-and-supervised-restart.md), [ADR 0128](0128-the-dashboard-follows-the-windows-installer-to-the-end.md), [ADR 0175](0175-releases-install-by-themselves-when-nothing-would-be-interrupted.md) | Update by installation type |
 | [0024](0024-enforce-local-service-boundaries.md) | 2026-10-23 | Accepted | Enforce local service boundaries |
@@ -770,6 +771,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0347](0347-dispatched-codex-runs-get-no-write-access-to-the-repositorys-git-folder.md) | 2026-12-05 | Accepted | Dispatched Codex runs get no write access to the repository's git folder |
 | [0348](0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md) | 2026-12-05 | Accepted | Imprint tells the person when a Dispatched run's repository changed outside the Task branches |
 | [0349](0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md) | 2026-12-05 | Accepted | Imprint's git and Dispatched sessions read objects without replace refs |
+| [0350](0350-a-search-page-shows-each-stretch-of-text-once.md) | 2026-12-05 | Accepted | A search page shows each stretch of text once |
 
 ## How to write and maintain ADRs
 

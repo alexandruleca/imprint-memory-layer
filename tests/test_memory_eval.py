@@ -283,6 +283,8 @@ class FoldingProbeTests(unittest.TestCase):
         self.assertTrue(after['gold_shown'] and after['gold_on_page'])
         self.assertEqual(before['covered'], after['covered'])
         self.assertLess(after['tokens'], before['tokens'])
+        self.assertGreater(before['repeated_text'], 0.05)
+        self.assertLess(after['repeated_text'], before['repeated_text'])
 
 
 if __name__ == '__main__':
