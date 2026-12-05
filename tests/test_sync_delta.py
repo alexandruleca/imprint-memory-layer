@@ -209,5 +209,32 @@ class ManifestTests(unittest.TestCase):
                                  'recordings': {'d' * 32: 9.0}, 'tasks': {'e:' + 'e' * 32: 0.0}})
 
 
+class SnapshotDeletionTests(unittest.TestCase):
+    def test_an_imported_head_whose_chunks_were_deleted_here_is_refused(self):
+        """A peer must not restore a snapshot head for memories deleted here."""
+        from imprint import sync_deletions
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(config, 'get_data_dir', return_value=Path(directory)):
+            doc = {'text': 'hello world\n', 'kind': 'text', 'metadata': {}}
+            rows = [{'content': doc['text'], 'source_start': 0, 'source_end': len(doc['text']),
+                     'source_prefix': '', 'chunk_index': 0}]
+            snap = source_snapshots.prepare(doc, rows, 'file.txt', 'shop')
+            self.assertTrue(source_snapshots.publish(snap, 'default'))
+            mid = snap['metadata']['manifest'][0]['id']
+            sync_deletions.record('default', [mid])
+            with source_snapshots._db() as conn:
+                conn.execute('DELETE FROM heads')
+            peer = source_snapshots.prepare(doc, rows, 'file.txt', 'shop')
+            peer['metadata']['updated_at'] = snap['metadata']['updated_at'] + 10
+            self.assertFalse(source_snapshots.publish(peer, 'default', imported=True))
+            doc2 = {'text': 'hello world!\n', 'kind': 'text', 'metadata': {}}
+            rows2 = [{'content': doc2['text'], 'source_start': 0, 'source_end': len(doc2['text']),
+                      'source_prefix': '', 'chunk_index': 0}]
+            fresh = source_snapshots.prepare(doc2, rows2, 'file.txt', 'shop')
+            fresh['metadata']['updated_at'] = snap['metadata']['updated_at'] + 20
+            self.assertNotEqual(fresh['metadata']['manifest'][0]['id'], mid)
+            self.assertTrue(source_snapshots.publish(fresh, 'default', imported=True))
+
+
 if __name__ == '__main__':
     unittest.main()
