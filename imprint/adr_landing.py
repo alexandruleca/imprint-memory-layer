@@ -9,6 +9,7 @@ the same tree integration without editing the project's checked-out files.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -513,7 +514,8 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
     if git_isolation.needs_drivers_off(args):
         # No merge driver, filter or diff program the repository's own settings define (ADR 0383).
         _, listing = _git(path, *git_isolation.DRIVERS_QUERY, ok=(0, 1))
-        args = (*git_isolation.drivers_off(listing.decode('utf-8', 'replace')), *args)
+        env = {**(env or {}), **git_isolation.config_env(git_isolation.drivers_off(listing),
+                                                         {**os.environ, **(env or {})})}
     try:
         argv, options = _command(path, *args, **({'env': env} if env else {}))
     except git_isolation.HooksFolderNotEmpty as error:

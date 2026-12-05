@@ -1,6 +1,6 @@
 ---
 title: ADR 0383 — Imprint's git runs no merge driver, filter or diff program a repository's own settings define
-description: Before a git command that can check out, merge or diff file content, Imprint reads the merge drivers, clean and smudge filters and diff programs the repository's own settings define and turns each off for that command, so a branch's .gitattributes cannot make Imprint's merges and checkouts run them; the person's global and system settings, and git-lfs's own filter, still apply.
+description: Before a git command that can check out, merge or diff file content, Imprint reads the merge drivers, clean and smudge filters and diff programs the repository's own settings define and replaces each for that command, a merge driver by git's own merge, so a branch's .gitattributes cannot make Imprint's merges and checkouts run them; the person's global and system settings, and git-lfs's own filter, still apply.
 ---
 
 - Status: Accepted
@@ -19,8 +19,14 @@ A `.gitattributes` file in the tree being worked on picks which name applies to 
 
 ## Decision
 
-Before a git command that can check out, merge or diff file content, Imprint's git reads the merge drivers, filters and diff programs the repository's own settings define (`git config --show-scope`, scopes `local` and `worktree`).
-It then runs the command with each one emptied (`-c merge.<name>.driver=`, `-c filter.<name>.smudge=`, and `filter.<name>.required=false`), so git runs none of them ([`git_isolation.py`](../../imprint/git_isolation.py), `drivers_off`).
+Before a git command that can check out, merge or diff file content, Imprint's git reads every setting with its scope (`git config -z --show-scope --list`) and picks the merge drivers, filters and diff programs the repository's own settings define (scopes `local` and `worktree`, names kept byte for byte).
+It then runs the command with each one replaced, so git runs none of them ([`git_isolation.py`](../../imprint/git_isolation.py), `drivers_off`):
+- a merge driver by git's own merge, `git merge-file --marker-size=%L %A %O %B`, so a file merges, or conflicts with markers, as it would with no driver;
+- a filter by none (an empty command, `required` false), so content passes through as stored;
+- a diff program by an empty one, so a diff that would run it fails rather than runs it.
+
+The replacements travel in git's own environment settings (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`), which carry any name exactly, an `=`, a space or bytes that are not text included; a command line `-c` cannot.
+Where a name cannot reach git exactly, through `wsl.exe` into a distribution, the command does not run.
 
 - **What stays.** The person's global and system settings stay, and so does a filter whose command is exactly what `git lfs install` writes (`git-lfs clean -- %f`, `git-lfs smudge -- %f`, `git-lfs filter-process`), wherever it is set.
 - **Which commands.** Every command except those that only read refs, objects or settings (`rev-parse`, `for-each-ref`, `cat-file`, `merge-base`, `fetch`, `push`, `config` and the like, and `hash-object --no-filters`).
@@ -31,6 +37,8 @@ It then runs the command with each one emptied (`-c merge.<name>.driver=`, `-c f
 
 - **Read no `.gitattributes` from the tree being worked on (`--attr-source` of an empty tree).**
   Git LFS selects its filter through the repository's `.gitattributes`, so every worktree of an LFS repository would hold pointer files instead of content.
+- **Empty a merge driver (`merge.<name>.driver=`).** git still treats the name as a driver, fails to run it and records a conflict holding one side, without markers.
+- **Pass the replacements as `-c key=value`.** git splits it at the first `=`, so a name containing `=` sets another key; and `git config --get-regexp` skips names that are not valid text in git's locale.
 - **Refuse to merge a branch whose `.gitattributes` picks a configured program.**
   It stops the person's own merges of repositories that use such programs on purpose, and a filter also runs on checkout and status, not only on merge.
 - **Merge with `git merge-tree --write-tree`.**
@@ -39,7 +47,7 @@ It then runs the command with each one emptied (`-c merge.<name>.driver=`, `-c f
 ## Consequences
 
 - A merge driver, filter or diff program a session adds to the repository's settings does not run in Imprint's own merges, checkouts, worktrees, status checks or diffs, whatever a branch's `.gitattributes` picks.
-- A repository that relies on a driver or filter set in its own settings gets git's built-in merge and no filter in Imprint's worktrees; set it in the person's global settings to have Imprint use it.
+- A repository that relies on a driver or filter set in its own settings gets git's own merge and no filter in Imprint's worktrees; set it in the person's global settings to have Imprint use it.
 - Each command that can run one costs one more git call, to read the settings.
 - **Migration:** none.
 - **Rollback:** an earlier release runs them again.
@@ -57,7 +65,9 @@ On 2026-12-05, in WSL on Linux x64, with git 2.53 and the repository's virtual e
   - checking out and merging a branch whose `.gitattributes` picks a driver, filter and diff program the repository's settings define runs none of them, and the merge conflicts as git's own merge would;
   - a worktree of that branch is made without its filter;
   - the landing script merges without them;
+  - names with `=`, a space or a byte that is not text, and a driver picked by `merge.default`, run nothing;
+  - changes to different lines of a file a replaced driver would merge merge cleanly, as git's own merge does;
   - the person's own global filter still runs;
   - a git-lfs filter and read-only commands are left alone.
-- The three behaviour tests fail with the change removed.
+- The behaviour tests fail with the change removed, and the name and clean-merge tests fail on the first version of this change.
 - The Dispatcher, Deploy, landing, worktree, WSL and refguard tests pass.

@@ -163,7 +163,8 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
     missing or slow. ``network``: a fetch or push, which never prompts for
     credentials."""
     env = _NO_PROMPTS if network else None
-    if (deadline := _local_deadline.get()) is not None:
+    deadline = _local_deadline.get()
+    if deadline is not None:
         timeout = min(timeout, deadline - time.monotonic())
         if timeout <= 0:
             raise GitError('Local Git time budget expired')
@@ -172,7 +173,11 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
     if args and args[0] == 'push':
         args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
     if isolation.needs_drivers_off(args):
-        args = (*_drivers_off(path, timeout), *args)
+        env = {**(env or {}), **_drivers_off(path, timeout)}
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                raise GitError('Local Git time budget expired')
     argv, options = command(path, *args, env=env)
     if stdin is not None:
         options['input'] = stdin.encode('utf-8')
@@ -186,11 +191,11 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             proc.stderr.decode('utf-8', 'replace').strip())
 
 
-def _drivers_off(path: str, timeout: float) -> tuple[str, ...]:
-    """The ``-c`` settings that keep the merge drivers, filters and diff
-    programs the repository's own settings define from running (ADR 0383).
-    GitError when they cannot be read: then no command that could run one
-    does."""
+def _drivers_off(path: str, timeout: float) -> dict[str, str]:
+    """git's environment settings that keep the merge drivers, filters and
+    diff programs the repository's own settings define from running (ADR
+    0383). GitError when they cannot be read, or cannot be passed into a
+    WSL distribution exactly: then no command that could run one does."""
     argv, options = command(path, *isolation.DRIVERS_QUERY)
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
@@ -201,7 +206,18 @@ def _drivers_off(path: str, timeout: float) -> tuple[str, ...]:
     if proc.returncode not in (0, 1):  # 1: nothing matched
         err = proc.stderr.decode('utf-8', 'replace').strip()
         raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
-    return isolation.drivers_off(proc.stdout.decode('utf-8', 'replace'))
+    settings = isolation.drivers_off(proc.stdout)
+    distro, _ = location(path)
+    if distro:
+        # Variables reach git inside the distribution through wsl.exe's command line.
+        for key, _ in settings:
+            try:
+                key.encode('utf-8')
+            except UnicodeEncodeError:
+                raise GitError(f"{path}: a setting of the repository has a name Imprint cannot pass into "
+                               f"{distro}; remove it to let Imprint's git run there") from None
+        return isolation.config_env(settings)
+    return isolation.config_env(settings, os.environ)
 
 
 def diagnostic(out: str, err: str, fallback: str) -> str:

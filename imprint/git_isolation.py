@@ -95,12 +95,17 @@ def native_command(path: str, *args: str, extra: dict | None = None) -> tuple[li
 
 # Programs a repository's settings can name for its content: a merge driver,
 # a clean/smudge filter, a diff program. A Task branch's .gitattributes picks
-# them, so Imprint's own git empties those the repository's own settings
+# them, so Imprint's own git replaces those the repository's own settings
 # define (ADR 0383); the person's global and system settings stay.
 DRIVER_KEYS = r'^(merge\..+\.driver|filter\..+\.(clean|smudge|process)|diff\..+\.(textconv|command))$'
-_DRIVER = re.compile(DRIVER_KEYS)
+# Every setting, filtered here: git's own --get-regexp skips names that are
+# not valid text in its locale.
+DRIVERS_QUERY = ('config', '-z', '--show-scope', '--list')
+_DRIVER = re.compile(DRIVER_KEYS, re.S)
 # What git-lfs itself writes, kept wherever it is set.
 _LFS = re.compile(r'^git-lfs (clean|smudge|filter-process)( -- %f)?$')
+# A replaced merge driver merges as git itself does, with its conflict markers.
+GITS_OWN_MERGE = 'git merge-file --marker-size=%L %A %O %B'
 # Commands that read refs, objects or settings and never check out, merge or
 # diff file content, so no driver, filter or diff program runs.
 _SAFE = frozenset({
@@ -126,28 +131,47 @@ def needs_drivers_off(args) -> bool:
     command = subcommand(args)
     if command == 'hash-object' and '--no-filters' in args:
         return False
+    if command == 'cat-file' and any(arg in ('--filters', '--textconv') for arg in args):
+        return True
     return command not in _SAFE
 
 
-DRIVERS_QUERY = ('config', '--show-scope', '--get-regexp', DRIVER_KEYS)
-
-
-def drivers_off(listing: str) -> tuple[str, ...]:
-    """``-c`` settings that empty every merge driver, filter and diff program
-    the repository's own settings define, from ``git config --show-scope
-    --get-regexp DRIVER_KEYS``'s output. The person's global and system
-    settings, and Imprint's own (``command`` scope), stay; a filter git-lfs
-    wrote stays wherever it is set."""
-    off: list[str] = []  # flat '-c', 'key=' pairs
-    for line in listing.splitlines():
-        scope, _, entry = line.partition('\t')
-        key, _, value = entry.partition(' ')
-        if scope in ('global', 'system', 'command') or not _DRIVER.match(key):
+def drivers_off(listing: bytes) -> list[tuple[str, str]]:
+    """The settings that replace every merge driver, filter and diff program
+    the repository's own settings define, from ``DRIVERS_QUERY``'s output
+    (``scope NUL key LF value NUL``), keys kept byte for byte: a merge driver
+    merges as git does, a filter and a diff program are emptied. The
+    person's global and system settings, and Imprint's own (``command``
+    scope), stay; a filter git-lfs wrote stays wherever it is set."""
+    fields = listing.split(b'\0')
+    off: dict[str, str] = {}
+    for scope, entry in zip(fields[::2], fields[1::2]):
+        key, _, value = entry.decode('utf-8', 'surrogateescape').partition('\n')
+        if scope.decode('utf-8', 'replace') in ('global', 'system', 'command') or not _DRIVER.match(key):
             continue
         if key.startswith('filter.lfs.') and _LFS.match(value.strip()):
             continue
-        off += ['-c', f'{key}=']
-        if key.startswith('filter.'):
-            off += ['-c', f"{key.rsplit('.', 1)[0]}.required=false"]
-    pairs = dict.fromkeys(zip(off[::2], off[1::2]))  # each once, in order
-    return tuple(part for pair in pairs for part in pair)
+        if key.startswith('merge.'):
+            off[key] = GITS_OWN_MERGE
+        else:
+            off[key] = ''
+            if key.startswith('filter.'):
+                off[key.rsplit('.', 1)[0] + '.required'] = 'false'
+    return list(off.items())
+
+
+def config_env(settings: list[tuple[str, str]], environ: dict | None = None) -> dict[str, str]:
+    """``settings`` as git's own environment settings (GIT_CONFIG_COUNT,
+    GIT_CONFIG_KEY_n, GIT_CONFIG_VALUE_n), after any ``environ`` already has:
+    they carry any key exactly, which ``-c key=value`` cannot."""
+    if not settings:
+        return {}
+    try:
+        count = int((environ or {}).get('GIT_CONFIG_COUNT') or 0)
+    except ValueError:
+        count = 0
+    added = {'GIT_CONFIG_COUNT': str(count + len(settings))}
+    for index, (key, value) in enumerate(settings, start=count):
+        added[f'GIT_CONFIG_KEY_{index}'] = key
+        added[f'GIT_CONFIG_VALUE_{index}'] = value
+    return added

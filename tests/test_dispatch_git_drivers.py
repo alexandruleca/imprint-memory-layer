@@ -97,22 +97,76 @@ class DriverTests(unittest.TestCase):
         self.assertIn('mine.sh', self.programs_run())
 
     def test_settings_that_name_no_program_and_read_commands_are_left_alone(self):
-        listing = ('local\tmerge.picked.driver ./drv.sh %A\n'
-                   'local\tfilter.lfs.smudge git-lfs smudge -- %f\n'
-                   'local\tfilter.lfs.process git-lfs filter-process\n'
-                   'local\tfilter.lfs.clean ./not-git-lfs\n'
-                   'global\tfilter.mine.smudge ./mine\n'
-                   'command\tdiff.ours.textconv ./ours\n'
-                   'worktree\tdiff.picked.textconv ./cnv.sh\n')
+        listing = (b'local\0merge.picked.driver\n./drv.sh %A\0'
+                   b'local\0filter.lfs.smudge\ngit-lfs smudge -- %f\0'
+                   b'local\0filter.lfs.process\ngit-lfs filter-process\0'
+                   b'local\0filter.lfs.clean\n./not-git-lfs\0'
+                   b'global\0filter.mine.smudge\n./mine\0'
+                   b'command\0diff.ours.textconv\n./ours\0'
+                   b'worktree\0diff.picked.textconv\n./cnv.sh\0')
         self.assertEqual(git_isolation.drivers_off(listing),
-                         ('-c', 'merge.picked.driver=', '-c', 'filter.lfs.clean=', '-c', 'filter.lfs.required=false',
-                          '-c', 'diff.picked.textconv='))
+                         [('merge.picked.driver', git_isolation.GITS_OWN_MERGE), ('filter.lfs.clean', ''),
+                          ('filter.lfs.required', 'false'), ('diff.picked.textconv', '')])
         self.assertFalse(git_isolation.needs_drivers_off(('rev-parse', 'HEAD')))
         self.assertFalse(git_isolation.needs_drivers_off(('-c', 'core.hooksPath=/x', 'push', 'origin')))
         self.assertTrue(git_isolation.needs_drivers_off(('-c', 'a=b', 'merge', 'dev')))
         self.assertTrue(git_isolation.needs_drivers_off(('worktree', 'add', 'x')))
         self.assertFalse(git_isolation.needs_drivers_off(('hash-object', '--no-filters', '--', 'x')))
         self.assertTrue(git_isolation.needs_drivers_off(('hash-object', '--', 'x')))
+        self.assertTrue(git_isolation.needs_drivers_off(('cat-file', '--filters', 'HEAD:f.txt')))
+
+    def test_names_no_command_line_setting_could_carry_are_replaced_exactly(self):
+        """A driver named with '=', a space or bytes that are not UTF-8, and
+        one picked by merge.default with no .gitattributes at all."""
+        script = self.root / 'drv.sh'
+        names = ['a=b', 'a b', b'\xff']
+        for name in names:
+            raw = name if isinstance(name, bytes) else name.encode()
+            subprocess.run([b'git', b'-C', bytes(self.repo), b'config', b'merge.' + raw + b'.driver',
+                            str(script).encode() + b' %A'], check=True, env={**os.environ, **WHO})
+        for name in names:
+            raw = name if isinstance(name, bytes) else name.encode()
+            for branch in ('dev', 'task'):
+                sh(self.repo, 'checkout', '-q', branch)
+                (self.repo / '.gitattributes').write_bytes(b'* merge=' + raw + b'\n')
+                sh(self.repo, 'add', '.gitattributes')
+                sh(self.repo, 'commit', '-qm', 'pick')
+            self.ran.unlink(missing_ok=True)  # the setup's own plain git ran the filter
+            git.run(str(self.repo), 'checkout', '-q', 'task')
+            git.result(str(self.repo), 'merge', '--no-edit', 'dev')
+            git.result(str(self.repo), 'merge', '--abort')
+            self.assertEqual(self.programs_run(), [], name)
+        sh(self.repo, 'config', 'merge.default', 'a b')
+        for branch in ('dev', 'task'):
+            sh(self.repo, 'checkout', '-q', branch)
+            sh(self.repo, 'rm', '-q', '.gitattributes')
+            sh(self.repo, 'commit', '-qm', 'no attributes')
+        self.ran.unlink(missing_ok=True)
+        git.result(str(self.repo), 'merge', '--no-edit', 'dev')
+        self.assertEqual(self.programs_run(), [])
+
+    def test_a_replaced_merge_driver_merges_as_git_does(self):
+        """Changes to different lines of a file a local driver would merge
+        still merge cleanly, as git's own merge does."""
+        clean = self.root / 'clean'
+        sh(self.root, 'init', '-q', '-b', 'dev', str(clean))
+        (clean / 'f.txt').write_text('1\n2\n3\n4\n5\n6\n7\n')
+        (clean / '.gitattributes').write_text('* merge=picked\n')
+        sh(clean, 'add', '-A')
+        sh(clean, 'commit', '-qm', 'base')
+        sh(clean, 'checkout', '-qb', 'task')
+        (clean / 'f.txt').write_text('1\nX\n3\n4\n5\n6\n7\n')
+        sh(clean, 'commit', '-qam', 'task')
+        sh(clean, 'checkout', '-q', 'dev')
+        (clean / 'f.txt').write_text('1\n2\n3\n4\n5\n6\nY\n')
+        sh(clean, 'commit', '-qam', 'dev')
+        sh(clean, 'config', 'merge.picked.driver', f'{self.root / "drv.sh"} %A')
+        self.ran.unlink(missing_ok=True)
+        git.run(str(clean), 'checkout', '-q', 'task')
+        code, out, err = git.result(str(clean), 'merge', '--no-edit', 'dev')
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual((clean / 'f.txt').read_text(), '1\nX\n3\n4\n5\n6\nY\n')
+        self.assertEqual(self.programs_run(), [])
 
 
 if __name__ == '__main__':
