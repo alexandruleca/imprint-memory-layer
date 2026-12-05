@@ -21,6 +21,13 @@ from emulation import slack, until
 from dashboard_client import person_headers
 
 
+
+def _trust_as_earlier_releases_did(peer):
+    """The trust list an earlier release kept: removing the pairing still clears it."""
+    path = config.get_data_dir() / 'trusted_devices.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([{'Fingerprint': peer['fingerprint'], 'Hostname': peer.get('hostname', ''), 'Added': 1}]))
+
 class ReconnectingRelay(Relay):
     async def handler(self, ws):
         room = ws.request.path.lstrip('/').partition('?')[0]
@@ -248,7 +255,7 @@ class PairedSyncTests(unittest.TestCase):
         async def scenario(endpoint, relay):
             await self.initial(endpoint)
             pair = sync_pairs.pairs()[0]
-            sync_ws.save_trusted_device(pair['peer'])
+            _trust_as_earlier_releases_did(pair['peer'])
             with self.assertRaisesRegex(ValueError, 'confirmation'):
                 sync_pairs.forget(pair['id'])
             sync_pairs.forget(pair['id'], confirmed=True)
@@ -342,6 +349,24 @@ class PairedSyncTests(unittest.TestCase):
         sync_pairs.forget(one['id'], confirmed=True)
         self.assertEqual([p['state'] for p in sync_pairs.pairs()], ['forget_pending'] * 2)
 
+    def test_the_approval_route_takes_an_earlier_dashboards_trust_answer_as_accept(self):
+        """ADR 0366: a dashboard page loaded before the upgrade still sends "trust"."""
+        from imprint.api import app
+
+        async def run():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420',
+                                         headers=person_headers(app)) as client:
+                answers = []
+                for decision in ('accept', 'TRUST', 'reject', 'maybe', ''):
+                    with patch.object(sync_ws, 'submit_approval', return_value=True) as submit:
+                        response = await client.post('/api/sync/approve', json={'session_id': 's1', 'decision': decision})
+                    answers.append((decision, response.status_code, [c.args for c in submit.call_args_list]))
+                return answers
+
+        self.assertEqual(asyncio.run(run()), [
+            ('accept', 200, [('s1', 'accept')]), ('TRUST', 200, [('s1', 'trust')]), ('reject', 200, [('s1', 'reject')]),
+            ('maybe', 400, []), ('', 400, [])])
+
     def test_http_controls_validate_confirmation_and_do_not_expose_credentials(self):
         from imprint.api import app
         peer = self.identities['b']
@@ -380,7 +405,7 @@ class PairedSyncTests(unittest.TestCase):
                 await self.repeat()  # checkpoints digests into the records
                 pair = sync_pairs.pairs()[0]
                 self.assertIsNotNone(pair['local_digest'])
-                sync_ws.save_trusted_device(pair['peer'])
+                _trust_as_earlier_releases_did(pair['peer'])
                 if pending:
                     sync_pairs.forget(pair['id'], confirmed=True)
                 for confirmed in (False, 'yes', 1):

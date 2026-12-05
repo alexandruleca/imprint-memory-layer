@@ -142,7 +142,7 @@ export async function cancelSync(sessionId: string): Promise<void> {
   });
 }
 
-export type SyncApprovalDecision = "accept" | "trust" | "reject";
+export type SyncApprovalDecision = "accept" | "reject";
 
 export interface PairedDevice {
   id: string;

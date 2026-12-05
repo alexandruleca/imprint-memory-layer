@@ -327,7 +327,7 @@ Leaving the page does not cancel the job.
 ### Sync
 
 - **Live sync** serves a workspace (two-way, send only or receive only, optionally through a relay) and shows a code to enter on the other device, or receives with such a code.
-  The serving device approves each request once or trusts the device; a push asks before it sends ([sync](sync.md)).
+  The serving device accepts or rejects each request; a push asks before it sends ([sync](sync.md)).
 - **Paired devices** lists devices paired for automatic sync, with their state and when each was last seen, and counts pairings, devices and those that need attention (removal pending, not seen for a week, or a failed connection).
   More than eight pairings are searched (device, workspace, relay), filtered by state and paged.
   Automatic sync can be paused and resumed; a device can be forgotten on both devices or removed from this one, each confirmed first ([ADR 0020](adr/0020-explicit-pairing-and-automatic-workspace-sync.md), [ADR 0073](adr/0073-remove-a-pairing-from-one-device.md)).

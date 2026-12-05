@@ -264,17 +264,22 @@ class LiveSyncTests(unittest.TestCase):
         _, consumer, _ = self.sync(decision='maybe')
         self.assertEqual(consumer[-1]['message'], 'Handshake rejected: rejected by provider')
 
-    def test_trusted_device_is_accepted_without_a_prompt(self):
-        with patch.object(sync_ws, 'load_trusted_devices', return_value={self.identity['fingerprint']: {}}):
-            provider, consumer, _ = self.sync()
-        self.assertIn('auto_accepted', self.kinds(provider))
-        self.assertNotIn('approval_required', self.kinds(provider))
-        self.assertEqual(consumer[-1]['type'], 'done')
+    def test_a_one_shot_session_waits_for_approval_whatever_fingerprint_it_names(self):
+        # ADR 0366: a fingerprint earlier releases trusted names the device but proves nothing.
+        trusted = config.get_data_dir() / 'trusted_devices.json'
+        trusted.parent.mkdir(parents=True, exist_ok=True)
+        trusted.write_text(json.dumps([{'Fingerprint': self.identity['fingerprint'], 'Hostname': 'h', 'Added': 1}]))
+        provider, consumer, _ = self.sync(decision='reject')
+        self.assertIn('approval_required', self.kinds(provider))
+        self.assertNotIn('auto_accepted', self.kinds(provider))
+        self.assertEqual(consumer[-1], {'type': 'error', 'message': 'Handshake rejected: rejected by provider'})
+        self.export.assert_not_called()
 
-    def test_trust_decision_is_remembered(self):
-        provider, _, _ = self.sync(decision='trust')
-        self.assertIn('trusted', self.kinds(provider))
-        self.assertIn(self.identity['fingerprint'], sync_ws.load_trusted_devices())
+    def test_an_earlier_dashboards_trust_answer_accepts_this_session_only(self):
+        provider, consumer, _ = self.sync(decision='trust')
+        self.assertEqual(consumer[-1]['type'], 'done')
+        self.assertNotIn('trusted', self.kinds(provider))
+        self.assertFalse((config.get_data_dir() / 'trusted_devices.json').exists())
 
     def test_altered_frame_stops_the_sync_and_stores_nothing(self):
         def flip(role, index, frame):

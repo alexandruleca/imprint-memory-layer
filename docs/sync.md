@@ -31,7 +31,7 @@ sequenceDiagram
 
     B->>R: sealed HELLO (hostname, user, os, fingerprint)
     R->>A: forward
-    Note over A: cannot open it: wrong PIN, session ends<br/>trusted fingerprint: accept, else ask [y/n/t]
+    Note over A: cannot open it: wrong PIN, session ends<br/>paired session: accept, else ask [y/N]
     A-->>R: sealed 200 + grant {pull, push} + A's device, or 403
     R-->>B: forward
     Note over B: plan = grant AND own policy (receive-only by default)<br/>push planned: show A's device, ask [y/N]<br/>no phase left: fail with nothing to sync
@@ -145,8 +145,8 @@ imprint sync remove <pair-id>  # this device only, now; asks for confirmation
 ```
 
 **Forget on both devices…** requires confirmation and affects **all paired workspaces
-with that device**. It revokes automatic transfer locally and removes its old
-fingerprint trust immediately. When both workers reconnect, an encrypted
+with that device**. It revokes automatic transfer locally and removes the device
+from the trust list earlier releases kept immediately. When both workers reconnect, an encrypted
 notification causes the other device to forget this one too. While it is offline,
 the interface says **remote removal pending**. Keep Imprint running on both to
 finish; the relay does not store an offline revocation mailbox. A lost final
@@ -158,7 +158,7 @@ already shared. Pair again with a fresh code to restore authorization.
 reset or lost. It has its own confirmation, also affects all paired workspaces
 with that device, and deletes this device's side at once: the pair records with
 their relay room, pair secret and sync checkpoints (the store overwrites deleted
-rows), the old fingerprint trust, and any session running for it (a worker in
+rows), its entry in the trust list earlier releases kept, and any session running for it (a worker in
 another process stops within its two-second management tick). Nothing is sent;
 neither the relay nor the other device is contacted. It works on an active or
 paused pairing and on one whose removal is pending. **Paired devices** highlights
@@ -293,7 +293,7 @@ Joining defaults to receive-only because the code is all a machine needs to join
 
 - **Handshake.** The serving side's sealed `200` reply body is the grant plus its device: `{"pull": bool, "push": bool, "device": {hostname, user, os, fingerprint}}`. `pull` means the serving side sends; `push` means it imports.
 - **Plan.** The joining side runs `pull = grant.pull AND it may receive` and `push = grant.push AND it may send`, prints the plan (`Plan: pull only — push skipped (this machine is receive-only)`) and skips the other phase. The dashboard shows the same line from a `{"type":"plan",...}` event. If no phase remains, it fails before transferring anything: `nothing to sync: pull skipped (this machine is send-only), push skipped (the provider is send-only)`.
-- **Confirmation.** When the plan includes a push, the joining side first shows the serving machine and asks: `Send your workspace 'team' to studio (alice, Linux, id a3f2c1d4)? [y/N]`. Anything but yes skips the push — the pull still runs, or the session ends with `nothing to sync: … push skipped (you chose not to send)` if there is none. The dashboard asks with **Send** / **Don't send** buttons (a `confirm_push` event answered through `/api/sync/approve`). Trusting a device skips the serving side's approval, never this question.
+- **Confirmation.** When the plan includes a push, the joining side first shows the serving machine and asks: `Send your workspace 'team' to studio (alice, Linux, id a3f2c1d4)? [y/N]`. Anything but yes skips the push — the pull still runs, or the session ends with `nothing to sync: … push skipped (you chose not to send)` if there is none. The dashboard asks with **Send** / **Don't send** buttons (a `confirm_push` event answered through `/api/sync/approve`). A paired session skips the serving side's approval, never this question.
 - **Enforcement.** The serving side applies its own policy whatever the joining side requests: a request outside the grant gets `{"status":403,"body":"provider is serving send-only: pushes are refused"}` (or the receive-only equivalent) and ends the session without importing or sending anything.
 - Unknown flags are errors, so a misspelled flag cannot widen a sync. `--fresh` with `--send-only` is rejected because nothing is downloaded.
 
@@ -344,14 +344,13 @@ The serving side prints the share code with the relay address in front when it i
 
 The share code authenticates the session. On top of it, the serving machine decides which devices may sync, and the joining machine sees the serving device before it sends anything ([confirmation](#direction-who-sends)):
 
-- **Device fingerprint** — stable 8-char hex ID persisted at `data/device_id.txt`, one per machine. It arrives inside the sealed HELLO. The serving machine asks you to accept an unknown fingerprint; fingerprints in `data/trusted_devices.json` are accepted without asking. A fingerprint is an identifier, not a secret — trust skips the question, never the code.
+- **Device fingerprint** — stable 8-char hex ID persisted at `data/device_id.txt`, one per machine. It arrives inside the sealed HELLO. A fingerprint is an identifier, not a secret: it names the device on the prompt and proves nothing, so the serving machine asks about every one-time session, whatever fingerprint it names ([ADR 0366](adr/0366-every-one-time-sync-waits-for-the-serving-sides-approval.md)). Devices that sync again without asking are [paired](#automatic-sync-between-paired-devices): their pairing was approved on both sides and carries its own secret.
 
 Prompt options on the serving side:
-- `y` / `yes` — accept this session only
-- `t` / `trust` — accept and remember the fingerprint
+- `y` / `yes` — accept this session
 - anything else — reject
 
-The dashboard surfaces the same gate: after the key exchange, the server emits an `approval_required` event with the peer's hostname / user / os / fingerprint, and waits. The UI renders **Accept once** / **Trust & accept** / **Reject** buttons that POST `/api/sync/approve` with `{session_id, decision}`; any other decision rejects. Previously-trusted fingerprints auto-accept (emitting `auto_accepted` instead). The trust list is shared between CLI and dashboard sessions.
+The dashboard surfaces the same gate: after the key exchange, the server emits an `approval_required` event with the peer's hostname / user / os / fingerprint, and waits. The UI renders **Accept** / **Reject** buttons that POST `/api/sync/approve` with `{session_id, decision}`; any other decision rejects. `trust`, which dashboards and CLIs of earlier releases send, accepts that session only. Sessions between paired devices, which the paired-sync worker runs rather than this stream, are accepted without asking. Earlier releases kept a list of trusted fingerprints in `data/trusted_devices.json`; nothing accepts a session by it any more, and removing a pairing still removes that device from it.
 
 ```bash
 # Use the default public relay
@@ -369,7 +368,7 @@ imprint sync serve --relay sync.yourdomain.com
 # → prints: imprint sync wss://sync.yourdomain.com/7f3a9c21-Ab3xY9Kq
 
 imprint sync wss://sync.yourdomain.com/7f3a9c21-Ab3xY9Kq --two-way
-# → Machine A sees hostname/user/os/fingerprint + prompts [y/n/t]
+# → Machine A sees hostname/user/os/fingerprint + prompts [y/N]
 # → Machine B sees Machine A's device and is asked before sending [y/N]
 # → on both yes: two-way merge of the active workspace, done
 ```

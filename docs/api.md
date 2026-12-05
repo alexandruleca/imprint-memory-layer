@@ -379,7 +379,7 @@ record is gone) or the prompt has ended.
 | POST | `/api/sync/serve` | SSE stream: serve one workspace for live sync. JSON body (all optional): `workspace` (an existing workspace; default: active, captured at start), `direction` = `both` \| `send` \| `receive` (default `both`) and `relay` (host, default: the public relay). Invalid values return 400. A POST with a JSON body so a cross-site page cannot start a session. |
 | POST | `/api/sync/receive` | SSE stream: join a served room. Body: `{"code"}` — the share code the serving side shows, `<room>-<pin>`, on its own or behind `<host>/` or `wss://<host>/` — plus optional `workspace` (default: active; a new name is created when data arrives) and `direction` = `receive` (default) \| `both` \| `send`. A send-only receive needs an existing workspace. |
 | POST | `/api/sync/cancel` | Cancel an active peer-sync session by `session_id`. |
-| POST | `/api/sync/approve` | Resolve a pending sync decision. Body: `{"session_id": "...", "decision": "accept" \| "trust" \| "reject"}`. Serving: answers `approval_required` (`trust` also remembers the device). Joining: answers `confirm_push` (`accept` sends the workspace, anything else skips the push). |
+| POST | `/api/sync/approve` | Resolve a pending sync decision. Body: `{"session_id": "...", "decision": "accept" \| "reject"}`. Serving: answers `approval_required` (`trust`, which dashboards of earlier releases send, accepts that session only). Joining: answers `confirm_push` (`accept` sends the workspace, anything else skips the push). |
 | GET | `/api/desktop-learn/history` | Previously-indexed Claude Desktop / ChatGPT Desktop export zips (SHA-keyed). |
 | POST | `/api/desktop-learn/scan` | One-shot Downloads scan for new desktop-app conversation exports. Body (optional): `{"paths": ["/extra/dir", ...]}`; extra folders must be inside the workspace's approved roots (ADR 0034). Returns the structured scan result used by the dashboard. |
 
@@ -388,7 +388,7 @@ Live peer sync runs the same sessions as `imprint sync` (one implementation,
 status events, `serve` emits `room` (`code`, `target` — what the other
 machine enters: the code, behind the relay address unless it is the default —
 `room_id`, `pin`, `relay`, `workspace` and the `pull`/`push` grant peers
-receive), `approval_required` / `auto_accepted` / `trusted`, `peer_connected`
+receive), `approval_required`, `peer_connected`
 and `refused` (`request`: `pull` \| `push`) when its direction policy turns a
 peer's request down; `receive` emits `session` (`session_id`, `workspace`),
 `peer_connected` (the serving device), `confirm_push` (`workspace` and the
