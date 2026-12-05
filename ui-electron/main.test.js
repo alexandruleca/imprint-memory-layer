@@ -1275,7 +1275,7 @@ test('a desktop reload re-adds the person-acting secret after the page stripped 
   assert.equal(agents.url, `${ORIGIN}/agents/?window=agents#dashboard=${secret}`);
 });
 
-test('a trusted window gets the person-acting secret over IPC when the fragment is gone (ADR 0367)', async () => {
+test('a trusted window gets the person-acting secret over IPC when the fragment is gone (ADR 0368)', async () => {
   const secret = 'from-launcher';
   const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`] });
   await settle();

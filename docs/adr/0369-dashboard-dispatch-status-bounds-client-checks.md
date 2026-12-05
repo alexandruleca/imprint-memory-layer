@@ -1,5 +1,5 @@
 ---
-title: ADR 0368 — Dashboard Dispatcher status bounds client checks
+title: ADR 0369 — Dashboard Dispatcher status bounds client checks
 description: GET /api/tasks/dispatch always uses the 2 s client-check budget so the Board strip cannot wait on every CLI probe.
 ---
 

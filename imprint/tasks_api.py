@@ -166,7 +166,7 @@ def dispatch_status(refresh: bool = False):
     """This device's Dispatcher for the active workspace (ADR 0220): the
     Board's strip; ``refresh`` checks the clients again (ADR 0222). Client
     probes share the 2 s budget so a first open cannot wait on every CLI
-    (ADR 0368)."""
+    (ADR 0369)."""
     from .dispatch import status
     try:
         return status.status(

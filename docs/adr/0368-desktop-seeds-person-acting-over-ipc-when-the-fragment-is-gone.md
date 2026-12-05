@@ -1,5 +1,5 @@
 ---
-title: ADR 0367 — Desktop seeds person-acting over IPC when the fragment is gone
+title: ADR 0368 — Desktop seeds person-acting over IPC when the fragment is gone
 description: A trusted desktop window that reloads without #dashboard= asks the launcher for the secret in memory; browser tabs stay read-only.
 ---
 

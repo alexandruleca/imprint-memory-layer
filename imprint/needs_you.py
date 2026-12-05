@@ -79,7 +79,7 @@ def _versioned(kind: str, state: dict, version=None) -> str:
 def _assigned_at(state: dict, workspace: str) -> float:
     """When the person was last assigned this Task: the version of its row.
 
-    Prefer the projection field (ADR 0369). A Board written before that field
+    Prefer the projection field (ADR 0370). A Board written before that field
     still walks history once so dismissal keys stay correct."""
     since = state.get('user_assigned_at')
     if isinstance(since, (int, float)):

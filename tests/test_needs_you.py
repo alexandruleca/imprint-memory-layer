@@ -63,7 +63,7 @@ class ReasonTests(NeedsYouCase):
         self.assertEqual(len(self.rows('assigned')), 1)
 
     def test_assigned_rows_use_projected_assignment_time_without_history(self):
-        """Needs you versions assigned rows from user_assigned_at (ADR 0369)."""
+        """Needs you versions assigned rows from user_assigned_at (ADR 0370)."""
         created = tasks.create('Assigned at create', project='shop', assignees=['user'],
                                acceptance=['done'], status='ready')['id']
         state = tasks.get(created)

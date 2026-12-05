@@ -45,7 +45,7 @@ test('reloading a browser tab without the launcher leaves person-acting read-onl
   await expect(notice).toContainText('desktop app');
 });
 
-test('desktop IPC seed keeps person-acting after a reload without the fragment (ADR 0367)', async ({ page }) => {
+test('desktop IPC seed keeps person-acting after a reload without the fragment (ADR 0368)', async ({ page }) => {
   const secrets: string[] = [];
   await page.addInitScript(() => {
     Object.assign(window, {

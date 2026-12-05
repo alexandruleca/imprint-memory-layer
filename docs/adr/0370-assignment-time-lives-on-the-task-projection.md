@@ -1,5 +1,5 @@
 ---
-title: ADR 0369 — Assignment time lives on the Task projection
+title: ADR 0370 — Assignment time lives on the Task projection
 description: Needs-you versions an assigned row from projected user_assigned_at instead of walking every event on each read.
 ---
 

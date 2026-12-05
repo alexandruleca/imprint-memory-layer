@@ -344,7 +344,7 @@ function loadInWindow(contents, url) {
 }
 
 /** Dashboard, Agents and Echo: the windows that already receive #dashboard=
- * on open and may ask the main process for it again after a reload (ADR 0367).
+ * on open and may ask the main process for it again after a reload (ADR 0368).
  * A missing frame fails closed: every frame shares the preload. */
 function trustedPersonActingSender(event) {
   return [win, agentsWin, companionWin].some(window => window?.webContents === event.sender)
@@ -1370,7 +1370,7 @@ ipcMain.on('agents-open', (event, task) => {
   openAgents(typeof task === 'string' ? task : null);
 });
 // Person-acting secret for a reload that left the fragment off the address
-// (location.reload, force reload): sync, trusted windows only (ADR 0369).
+// (location.reload, force reload): sync, trusted windows only (ADR 0370).
 ipcMain.on('dashboard-person-acting-secret', event => {
   event.returnValue = trustedPersonActingSender(event) && service?.secret ? service.secret : null;
 });

@@ -31,7 +31,7 @@ class StripTests(DispatchApiCase):
         self.assertEqual((shown['running'], shown['recent'], shown['devices']), ([], [], []))
 
     def test_dispatch_status_always_bounds_client_checks(self):
-        """GET /api/tasks/dispatch passes the 2 s budget even with refresh (ADR 0368)."""
+        """GET /api/tasks/dispatch passes the 2 s budget even with refresh (ADR 0369)."""
         from imprint.dispatch import status as dispatch_status
         seen = []
 

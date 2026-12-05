@@ -22,7 +22,7 @@ def _created(state: dict | None, event: dict) -> dict:
         'created_at': event['recorded_at'], 'created_hlc': event['hlc'], 'created_by': _who(event),
         'updated_at': event['recorded_at'], 'ended_at': None, 'status_at': event['recorded_at'], 'former_ids': [],
     }
-    # Needs-you versions an assigned row by when the person was last added (ADR 0369).
+    # Needs-you versions an assigned row by when the person was last added (ADR 0370).
     if 'user' in assignees:
         state['user_assigned_at'] = event['recorded_at']
     return state
@@ -95,7 +95,7 @@ def _tagged(state: dict, event: dict) -> dict:
 
 def _assigned(state: dict, event: dict) -> dict:
     state['assignees'] = _set_changes(state['assignees'], event['data'])
-    # Last time the person was added: Needs-you dismissal version (ADR 0369).
+    # Last time the person was added: Needs-you dismissal version (ADR 0370).
     if 'user' in (event['data'].get('add') or []):
         state['user_assigned_at'] = event['recorded_at']
     elif 'user' not in state['assignees']:

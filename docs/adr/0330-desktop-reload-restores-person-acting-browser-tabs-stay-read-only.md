@@ -6,7 +6,7 @@ description: After a reload the desktop app re-supplies the person-acting fragme
 - Status: Amended
 - Date: 2026-12-02
 - Amends: [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) — credential lifetime across a reload of an already-authorised page
-- Amended by: [ADR 0367](0367-desktop-seeds-person-acting-over-ipc-when-the-fragment-is-gone.md) — IPC seed when the fragment is not re-attached
+- Amended by: [ADR 0368](0368-desktop-seeds-person-acting-over-ipc-when-the-fragment-is-gone.md) — IPC seed when the fragment is not re-attached
 - Related: [ADR 0025](0025-desktop-owned-background-service.md) (desktop-owned service), [ADR 0232](0232-agents-get-their-own-desktop-window-and-a-fourth-orb-action.md) (Agents window)
 
 ## Context
@@ -38,11 +38,11 @@ A person-acting 403 from the server is shown with that same guidance, never only
 - Reloading the desktop dashboard or Agents window keeps answering prompts, starting hosted sessions and switching Dispatcher roles.
 - A browser tab to the port remains a read-only view after reload; a compact note in the top bar (not a page banner) tells the person how to get a privileged window again, without changing `<main>` layout height.
 - The secret still lives only in the launcher process and in page memory for the life of a load; it is not written to disk by this change.
-- Keyboard reload (F5, Ctrl+R, Cmd+R) and same-origin navigations still re-attach the fragment; loads that never fire those hooks (including `location.reload()` and force reload) are covered by [ADR 0367](0367-desktop-seeds-person-acting-over-ipc-when-the-fragment-is-gone.md).
+- Keyboard reload (F5, Ctrl+R, Cmd+R) and same-origin navigations still re-attach the fragment; loads that never fire those hooks (including `location.reload()` and force reload) are covered by [ADR 0368](0368-desktop-seeds-person-acting-over-ipc-when-the-fragment-is-gone.md).
 
 ## Invalidation conditions
 
-- If the desktop app can no longer re-attach the fragment on reload and the IPC seed in ADR 0367 also fails, choose another in-memory channel from the main process to the page, still without durable storage.
+- If the desktop app can no longer re-attach the fragment on reload and the IPC seed in ADR 0368 also fails, choose another in-memory channel from the main process to the page, still without durable storage.
 - If browser tabs must keep person-acting across reload without the launcher, reopen the `sessionStorage` option with a fresh security review.
 
 ## Validation
@@ -50,4 +50,4 @@ A person-acting 403 from the server is shown with that same guidance, never only
 - `ui-electron/main.test.js`: after the page URL has lost the fragment, Ctrl+R / F5 and a same-origin `will-navigate` reload the dashboard and Agents windows with `#dashboard=` restored.
 - `ui-electron/navigation.test.js`: `hasDashboardSecret` / `withDashboardSecret` round-trip.
 - `imprint/ui/tests/person-acting.spec.ts`: a reload that re-supplies the fragment keeps the secret on API calls and hides the notice; a browser reload without the launcher shows the read-only notice.
-- See also [ADR 0367](0367-desktop-seeds-person-acting-over-ipc-when-the-fragment-is-gone.md) for the IPC channel.
+- See also [ADR 0368](0368-desktop-seeds-person-acting-over-ipc-when-the-fragment-is-gone.md) for the IPC channel.
