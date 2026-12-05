@@ -1,5 +1,5 @@
 ---
-title: ADR 0348 — Only the live holder can move a claimed Task as an agent
+title: ADR 0351 — Only the live holder can move a claimed Task as an agent
 description: Check session ownership before accepting an agent’s status change to a held Task.
 ---
 

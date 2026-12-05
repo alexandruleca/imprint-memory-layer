@@ -70,7 +70,7 @@ A memory never gives an agent permission to do anything.
 - Two devices can claim one Task within the same minute, before either claim has reached the other.
   The earlier claim holds and the later holder is told to stop, but the work it did stays on its branch.
 - Local status changes preserve claim ownership: a live Task can be moved by its holder, the person or Imprint.
-  The check uses the accepting device’s current Board state ([ADR 0348](adr/0348-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md)).
+  The check uses the accepting device’s current Board state ([ADR 0351](adr/0351-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md)).
 - A Stale Task taken over while its holder was only slow can be worked twice, the same way.
 - Landing merges a Task's branch into its base. Merging work the base already holds changes nothing.
   A step that acts outside the repository, such as a push, a pull request or a message to the person, can happen twice when the work runs twice.
