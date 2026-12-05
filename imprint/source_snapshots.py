@@ -118,6 +118,12 @@ def publish(snapshot: dict, workspace=None, *, imported=False):
                 clean = prepare(doc, clean_rows, meta['source'], meta['project'])
                 clean['metadata'].update(updated_at=meta['updated_at'], provenance=meta['provenance'])
                 meta, text = clean['metadata'], clean['text']
+        # A head whose chunks were deleted here must not return through sync
+        # (ADR 0176 / T-w8yj4). A newer re-ingest carries new chunk ids.
+        from . import sync_deletions
+        tombstoned = sync_deletions.held(ws)
+        if any(isinstance(row, dict) and row.get('id') in tombstoned for row in meta.get('manifest') or []):
+            return False
     from .workspace_policy import write_guard
     guard_record = {'source': meta['source'], 'project': meta['project'], **meta.get('provenance', {})}
     with write_guard([guard_record], ws), _db() as conn:
