@@ -250,7 +250,7 @@ def cleanup() -> int:
                   f"{run['workspace']}: {result}", file=sys.stderr, flush=True)
             continue
         if run['role'] == landing_session.ROLE:
-            state = dispatched._state_or_none(run['task'], run['workspace'])
+            state = dispatched._state_for_run(run)
             if run['outcome'] == 'prepared' or state is None or state['status'] == 'cancelled':
                 if worktrees.remove_recorded(run['worktree'], run['distro']):
                     removed += 1
@@ -270,7 +270,7 @@ def cleanup() -> int:
                 print(f"[imprint] dispatcher could not remove the copy refinement used for {run['task']} yet: {error}",
                       file=sys.stderr, flush=True)
             continue
-        state = dispatched._state_or_none(run['task'], run['workspace'])  # None: deleted, or its workspace is gone
+        state = dispatched._state_for_run(run)  # None: deleted, or its workspace is gone
         if state is not None and state['status'] not in ('done', 'cancelled'):
             continue
         try:
