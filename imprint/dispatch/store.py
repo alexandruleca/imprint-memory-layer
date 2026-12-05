@@ -29,6 +29,7 @@ SWITCH_ROLES = ('work', 'review')
 # Roles that start agent sessions and may pin a client of their own (amends ADR 0261).
 # Land and Mend join the strip when those roles exist; Deploy never does (no agent).
 CLIENT_ROLES = ('work', 'review', 'refine', 'land', 'mend')
+DASHBOARD_SHUTDOWN = 'was stopped because the dashboard server stopped'
 REMOTE_STOP_PREFIX = 'was stopped by the person from '
 
 COLUMNS = ('id', 'workspace', 'task', 'title', 'project', 'client', 'role', 'session', 'conversation', 'claim',

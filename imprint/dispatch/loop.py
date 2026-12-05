@@ -32,7 +32,6 @@ CLEANUP_SECONDS = 600.0
 # How often the device records its projects' sources and sets up the ones it lacks (ADR 0253).
 SETUP_SECONDS = 300.0
 POLL_SECONDS = 2.0
-SHUTDOWN_REASON = 'was stopped because the dashboard server stopped'
 
 
 def _setting(key: str):
@@ -328,9 +327,9 @@ class Dispatcher:
         self._stopping.set()
         self._wake.set()
         pid = os.getpid()
-        store.stop_watched(pid, processes.started(pid), SHUTDOWN_REASON)
+        store.stop_watched(pid, processes.started(pid), store.DASHBOARD_SHUTDOWN)
 
-    def stop(self, reason: str = SHUTDOWN_REASON) -> None:
+    def stop(self, reason: str = store.DASHBOARD_SHUTDOWN) -> None:
         self._stopping.set()
         self._wake.set()
         if self._thread:
@@ -378,8 +377,8 @@ class Dispatcher:
                     store.update(run['id'], **mine)
                     session = dispatched.Session({**run, **mine})
                     self.sessions[run['id']] = session
-                    if run.get('stop_reason') == SHUTDOWN_REASON:
-                        session.stop(SHUTDOWN_REASON)
+                    if run.get('stop_reason') == store.DASHBOARD_SHUTDOWN:
+                        session.stop(store.DASHBOARD_SHUTDOWN)
                 else:
                     dispatched.finish(run['id'], None, reason='ended while no Dispatcher watched it')
             except Exception as error:
