@@ -16,8 +16,8 @@ Consumers need a stable, non-spoofable marker of the write path to weigh evidenc
 ## Decision
 
 - **Stamp `origin` at write time.**
-  [`origin.for_write`](../../imprint/origin.py) derives the value from `source_type` and `source` inside [`vectorstore`](../../imprint/vectorstore.py)'s store paths.
-  No tool or API argument sets it.
+  [`vectorstore.store`](../../imprint/vectorstore.py) stamps a write-path `origin` the caller of that helper names (MCP and chat keep `agent-store`); batch ingest derives it from `source_type` via [`origin.for_write`](../../imprint/origin.py).
+  No MCP or API argument sets it.
   Values: `agent-store`, `agent-ingest`, `learned`, `indexed`, `captured`, `export`, `model-summary`, `recording`, `sync-legacy`.
 - **Sync keeps it.**
   `origin` is in `device.TRANSFER_FIELDS`.

@@ -209,6 +209,7 @@ def extract(transcript_path: str, project: str = "") -> int:
             source="auto-extract",
             tags=tags,
             tag_pending=pending,
+            origin="learned",
         )
         stored += 1
 

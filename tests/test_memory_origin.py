@@ -61,5 +61,53 @@ class OriginStoreTests(unittest.TestCase):
             [line for line in learned if line.startswith('origin:')])
 
 
+    def test_store_ignores_caller_source_type_for_origin(self):
+        captured = {}
+
+        def fake_persist(client, coll, points, workspace):
+            captured['payload'] = points[0].payload
+
+        with patch.object(vectorstore, '_ensure_collection', return_value=(object(), 'memories')), \
+             patch.object(vectorstore, '_live_existing_ids', return_value=set()), \
+             patch.object(vectorstore, '_redacted', side_effect=lambda records, workspace: records), \
+             patch.object(vectorstore, '_retire_superseded'), \
+             patch.object(vectorstore, '_persist_points', side_effect=fake_persist), \
+             patch.object(vectorstore.embeddings, 'embed_document', return_value=[0.0] * 8), \
+             patch.object(vectorstore, '_wal_log'):
+            vectorstore.store(
+                'Spoofed as learned',
+                project='imprint-memory-layer',
+                type='decision',
+                source='conversation/deadbeef',
+                source_type='conversation',
+            )
+            vectorstore.store(
+                'Trusted learned note',
+                project='imprint-memory-layer',
+                type='decision',
+                source='memory/note.md',
+                source_type='memory',
+                origin='learned',
+            )
+
+        # Last persist wins in captured; re-run first alone below.
+        self.assertEqual(captured['payload']['origin'], 'learned')
+        captured.clear()
+        with patch.object(vectorstore, '_ensure_collection', return_value=(object(), 'memories')), \
+             patch.object(vectorstore, '_live_existing_ids', return_value=set()), \
+             patch.object(vectorstore, '_redacted', side_effect=lambda records, workspace: records), \
+             patch.object(vectorstore, '_retire_superseded'), \
+             patch.object(vectorstore, '_persist_points', side_effect=fake_persist), \
+             patch.object(vectorstore.embeddings, 'embed_document', return_value=[0.0] * 8), \
+             patch.object(vectorstore, '_wal_log'):
+            vectorstore.store(
+                'Spoofed as learned',
+                project='imprint-memory-layer',
+                type='decision',
+                source='conversation/deadbeef',
+                source_type='conversation',
+            )
+        self.assertEqual(captured['payload']['origin'], 'agent-store')
+
 if __name__ == '__main__':
     unittest.main()

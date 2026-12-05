@@ -214,7 +214,7 @@ def learn_auto_memory(root: Path) -> int:
             if not content or is_excluded(path=str(f), source=f"memory/{f.name}"):
                 continue
             vs.store(content=content, project=project, type="decision", source=f"memory/{f.name}",
-                     source_path=str(f.resolve()), source_type="memory")
+                     source_path=str(f.resolve()), source_type="memory", origin="learned")
             stored += 1
     return stored
 
