@@ -302,7 +302,7 @@ def _refusal_note(state: dict) -> dict | None:
     return note
 
 
-def _pull_request_answer(note: dict, state: dict, workspace: str) -> dict:
+def _pull_request_answer(note: dict, state: dict, workspace: str, *, local_remote: str) -> dict:
     """Land's answer for a closed pull request, conflict or unnamed stacked work (ADR 0290)."""
     text = note['text']
     if pr_landing.CONFLICTS in text:
@@ -313,14 +313,14 @@ def _pull_request_answer(note: dict, state: dict, workspace: str) -> dict:
         reason = WAITING_MERGE  # Land's pull request was closed without merging
         action, _, url = text.rpartition(' ')
         if _GITHUB_PULL_LINK.fullmatch(url):
-            links = _project_pr_link(url, state, workspace)
+            links = _project_pr_link(url, state, workspace, local_remote=local_remote)
             return _answer(landed=False, reason=reason, since=note.get('at') or _since(state),
                            action=action, links=links)
     return _answer(landed=False, reason=reason, since=note.get('at') or _since(state), action=text)
 
 
-def _open_pr_answer(note: dict, state: dict, workspace: str) -> dict | None:
-    """Use Land's open-note format and the project's recorded repository."""
+def _open_pr_answer(note: dict, state: dict, workspace: str, *, local_remote: str = '') -> dict | None:
+    """Use Land's open-note format and the project's verified repository."""
     text = note['text']
     opened = _OPEN_PR_NOTE.match(text)
     if not opened:
@@ -329,16 +329,18 @@ def _open_pr_answer(note: dict, state: dict, workspace: str) -> dict | None:
     link = _GITHUB_PULL_LINK.fullmatch(url) if marker else None
     if not link or link['pr'] != opened[1]:
         return None
-    links = _project_pr_link(url, state, workspace)
+    links = _project_pr_link(url, state, workspace, local_remote=local_remote)
     if not links:
         return None
     return {**_answer(landed=False, reason=WAITING_MERGE, since=note.get('at') or _since(state),
                       links=links), 'from_pr_note': True}
 
 
-def _project_pr_link(url: str, state: dict, workspace: str) -> list[dict]:
-    project = tasks.project_source(state.get('project') or '', workspace=workspace)
-    repo = prs.github_repo(project['remote']) if project else None
+def _project_pr_link(url: str, state: dict, workspace: str, *, local_remote: str = '') -> list[dict]:
+    repo = prs.github_repo(local_remote) if local_remote else None
+    if not repo:
+        project = tasks.project_source(state.get('project') or '', workspace=workspace)
+        repo = prs.github_repo(project['remote']) if project else None
     return pull_request_links({'links': [{'url': url}]}, repo=repo or '')
 
 
@@ -626,12 +628,12 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
 
     note = _refusal_note(state)
     if note and _OPEN_PR_NOTE.match(note['text']):
-        if opened := _open_pr_answer(note, state, workspace):
+        if opened := _open_pr_answer(note, state, workspace, local_remote=url):
             return opened
         note = None
     if note and any(marker in note['text'] for marker in pr_landing.LASTING):
         # Its pull request's own branch settles what the checks below ask of the Task branch (ADR 0290).
-        return _pull_request_answer(note, state, workspace)
+        return _pull_request_answer(note, state, workspace, local_remote=url)
 
     if not work:
         missing_device = handoff.get('commit_missing_device')

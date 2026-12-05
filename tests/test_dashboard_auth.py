@@ -115,6 +115,47 @@ class FragmentDeliveryTests(unittest.TestCase):
                     self.assertNotIn(dashboard_auth.ENV, env)
                     self.assertNotIn(dashboard_auth.FILE_ENV, env)
 
+    @unittest.skipUnless(os.name == 'posix' and os.path.exists('/proc/self/environ'),
+                         'Linux /proc process metadata')
+    def test_one_shot_file_keeps_the_secret_out_of_proc_environ_and_cmdline(self):
+        """After consume, the secret is absent from this process's /proc environ
+        and cmdline (ADR 0377 / T-qr0ww). The child reads only a path; the value
+        never appears in argv or ENV (the old residual)."""
+        import subprocess
+        import sys
+        import textwrap
+
+        secret = 'qr0ww-proc-secret-value'
+        # Script source must not contain the secret: it would appear in cmdline.
+        script = textwrap.dedent('''
+            import os, sys
+            from pathlib import Path
+            from imprint import dashboard_auth
+            path = Path(sys.argv[1])
+            expected = path.read_text(encoding="utf-8").strip()
+            os.environ[dashboard_auth.FILE_ENV] = str(path)
+            os.environ.pop(dashboard_auth.ENV, None)
+            got = dashboard_auth.consume_launch_secret()
+            assert got == expected, got
+            environ = Path("/proc/self/environ").read_bytes()
+            cmdline = Path("/proc/self/cmdline").read_bytes()
+            assert expected.encode() not in environ, "secret still in /proc environ"
+            assert expected.encode() not in cmdline, "secret still in /proc cmdline"
+            print("ok")
+        ''')
+        with tempfile.TemporaryDirectory() as directory:
+            secret_path = os.path.join(directory, 'dashboard-secret.test')
+            Path = __import__('pathlib').Path
+            Path(secret_path).write_text(secret, encoding='utf-8')
+            root = os.path.dirname(os.path.dirname(__file__))
+            result = subprocess.run(
+                [sys.executable, '-c', script, secret_path],
+                cwd=root, capture_output=True, text=True,
+                env={**os.environ, 'PYTHONPATH': root},
+            )
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertIn('ok', result.stdout)
+
 
 class ContainerAddressTests(unittest.TestCase):
     def run_main(self, *argv):

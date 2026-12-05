@@ -266,12 +266,13 @@ def _blocker_cycle_rows(open_states: list[dict], workspace: str) -> Iterator[dic
     blockers = {task: set(state['blockers']) & states.keys() for task, state in states.items()}
     for members in sorted(map(sorted, _cyclic_components(blockers))):
         component = set(members)
-        links = '\n'.join(f'{task} {blocker}' for task in members for blocker in sorted(blockers[task] & component))
-        key = sha256(links.encode()).hexdigest()[:16]
+        links = [(task, blocker) for task in members for blocker in sorted(blockers[task] & component)]
+        key = sha256('\n'.join(f'{task} {blocker}' for task, blocker in links).encode()).hexdigest()[:16]
+        connections = '; '.join(f'{task} waits on {blocker}' for task, blocker in links)
         task = members[0]
         # Synced dismissal keys use a letters-only prefix before the first colon.
         yield _row('blocker_cycle', f'blockercycle:{key}', task, states[task]['title'],
-                   f"Circular Blocker links involve {', '.join(members)}. Break the circular links to resume work.",
+                   f"Circular Blocker links: {connections}. Break the circular links to resume work.",
                    None, workspace, states[task]['project'])
 
 

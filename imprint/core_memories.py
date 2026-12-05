@@ -248,14 +248,27 @@ def propose_guideline(text: str, kind: str = 'preference', scope: str = EVERYWHE
         return _insert(conn, text, kind, scope, 'proposed', [], origin, 'guideline', covers, amends, conflicts)
 
 
-def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, covers=None) -> dict:
+class Changed(Exception):
+    """A change decided on a version of a core memory that is no longer the
+    one held (ADR 0382). ``current`` is the version held now."""
+
+    def __init__(self, current: dict):
+        super().__init__('It changed after it was shown: read it again before you decide')
+        self.current = current
+
+
+def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, covers=None,
+           version: float | None = None) -> dict:
     """Edit, approve (state ``active``), retire or restore a core memory.
     A guideline an agent or Organize proposed can return to ``proposed``,
     which is how the dashboard undoes an approval or a rejection (ADR 0136);
     one the user wrote never was a proposal, and a record never is one.
     Approving a rewrite retires the guideline it amends, and undoing that
     approval restores it (ADR 0143). Each change is stamped after the last,
-    even within one tick of a coarse clock, so paired devices take it."""
+    even within one tick of a coarse clock, so paired devices take it.
+    ``version`` is the ``updated_at`` the change was decided on: given, the
+    change is made only to that version, and ``Changed`` is raised, with
+    nothing written, once the core memory has changed since (ADR 0382)."""
     changes = {}
     if text is not None:
         changes['text'] = _text(text)
@@ -274,6 +287,8 @@ def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, cove
         if row is None:
             raise KeyError(memory_id)
         record = _record(row)
+        if version is not None and float(version) != float(record['updated_at']):
+            raise Changed(record)
         now = max(time.time(), float(record['updated_at']) + 0.001)
         if record['tier'] == 'record' and changes.get('state') not in (None, *RECORD_STATES):
             raise ValueError('A recorded core memory is kept or retired, never proposed')
@@ -285,13 +300,24 @@ def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, cove
             changes['approved_at'] = now
         changes['updated_at'] = now
         changes['device'] = _device()
-        conn.execute(f'UPDATE core SET {", ".join(f"{key}=?" for key in changes)} WHERE id=?',
-                     [*changes.values(), memory_id])
+        # A versioned change is written only while the row is still the one read.
+        where, keys = (('id=? AND updated_at=?', [memory_id, record['updated_at']]) if version is not None
+                       else ('id=?', [memory_id]))
+        written = conn.execute(f'UPDATE core SET {", ".join(f"{key}=?" for key in changes)} WHERE {where}',
+                               [*changes.values(), *keys])
+        if version is not None and not written.rowcount:
+            current = conn.execute('SELECT * FROM core WHERE id=?', (memory_id,)).fetchone()
+            if current is None:
+                raise KeyError(memory_id)
+            raise Changed(_record(current))
         if record['amends'] and changes.get('state') in ('active', 'proposed') and record['state'] != changes['state']:
             # Approving a rewrite retires what it replaces; undoing that
             # approval brings it back.
             held, to = ('active', 'retired') if changes['state'] == 'active' else ('retired', 'active')
-            amended = conn.execute('SELECT updated_at FROM core WHERE id=? AND state=?', (record['amends'], held)).fetchone()
+            amended = conn.execute('SELECT updated_at, approved_at FROM core WHERE id=? AND state=?',
+                                   (record['amends'], held)).fetchone()
+            if amended is not None and to == 'active' and amended['approved_at'] is None:
+                to = 'proposed'  # never approved here: it waits for the person (ADR 0381)
             if amended is not None and (changes['state'] == 'active' or record['state'] == 'active'):
                 conn.execute('UPDATE core SET state=?, updated_at=?, device=? WHERE id=?',
                              (to, max(now, float(amended['updated_at']) + 0.001), changes['device'], record['amends']))
@@ -458,9 +484,37 @@ def export(ids) -> list[dict]:
         return [_record(row) for row in conn.execute('SELECT * FROM core') if row['id'] in wanted]
 
 
+# Who makes core memories: the person, an agent (``store`` type preference), Organize.
+ORIGINS = ('user', 'agent', 'organize')
+
+
+def _imported_origin(record: dict, approved_at: float | None) -> str:
+    """Who made a version a paired device sent. Every release stamps
+    ``approved_at`` on what the user writes, so ``user`` without that stamp,
+    like no origin or one no release writes, is taken as an agent's (ADR 0381)."""
+    origin = record.get('origin')
+    if origin not in ORIGINS or (origin == 'user' and approved_at is None):
+        return 'agent'
+    return origin
+
+
+def _imported_state(state: str, tier: str, approved_at: float | None) -> str:
+    """The state a received version is kept in: a record is never a
+    proposal, and a guideline is active only with the user's approval
+    stamp, waiting as a proposal without one (ADR 0381)."""
+    if tier == 'record' and state == 'proposed':
+        return 'active'
+    if tier == 'guideline' and state == 'active' and approved_at is None:
+        return 'proposed'
+    return state
+
+
 def import_records(records: list[dict]) -> dict[str, int]:
     """Store records a paired device sent: new ones, and newer versions of
-    held ones. A record that does not validate is skipped."""
+    held ones. A held record keeps its tier, since no change on any device
+    moves one between tiers, and a version is kept only in a state a change
+    here could give it (ADR 0381). A record that does not validate is
+    skipped."""
     stats = {'inserted': 0, 'updated': 0, 'skipped': 0}
     with _db() as conn:
         for record in records:
@@ -468,8 +522,10 @@ def import_records(records: list[dict]) -> dict[str, int]:
                 memory_id = str(record['id'])
                 if not _ID.fullmatch(memory_id) or record.get('state') not in STATES:
                     raise ValueError(memory_id)
-                origin = str(record.get('origin') or 'user')[:32]
-                tier = _tier_of({**record, 'origin': origin})
+                approved_at = None if record.get('approved_at') is None else float(record['approved_at'])
+                origin = _imported_origin(record, approved_at)
+                held = conn.execute('SELECT updated_at, tier FROM core WHERE id=?', (memory_id,)).fetchone()
+                tier = held['tier'] if held is not None else _tier_of({**record, 'origin': origin})
                 amends = str(record.get('amends') or '')
                 if amends and not _ID.fullmatch(amends):
                     raise ValueError(amends)
@@ -478,10 +534,10 @@ def import_records(records: list[dict]) -> dict[str, int]:
                     raise ValueError(memory_id)
                 values = {'id': memory_id, 'text': _text(record.get('text')), 'kind': _kind(record.get('kind')),
                           'scope': _scope(record.get('scope')),
-                          'state': 'active' if tier == 'record' and record['state'] == 'proposed' else record['state'],
+                          'state': _imported_state(record['state'], tier, approved_at),
                           'evidence': json.dumps(_evidence(record.get('evidence'))), 'origin': origin,
                           'created_at': float(record['created_at']), 'updated_at': float(record['updated_at']),
-                          'approved_at': None if record.get('approved_at') is None else float(record['approved_at']),
+                          'approved_at': approved_at,
                           'device': str(record.get('device') or '')[:128], 'tier': tier,
                           'amends': amends if tier == 'guideline' else '',
                           'covers': json.dumps(_covers(covers) if tier == 'guideline' else []),
@@ -489,7 +545,6 @@ def import_records(records: list[dict]) -> dict[str, int]:
             except (KeyError, TypeError, ValueError):
                 stats['skipped'] += 1
                 continue
-            held = conn.execute('SELECT updated_at FROM core WHERE id=?', (memory_id,)).fetchone()
             if held is not None and held['updated_at'] >= values['updated_at']:
                 stats['skipped'] += 1
                 continue

@@ -103,7 +103,7 @@ It is offered only for a Task no running agent holds that is neither a Feature n
 Paired devices exchange what changed about once a minute, so two agents on two devices can claim the same Task in that time: the earlier claim holds, and the other agent is told on its next Imprint reply.
 A claim's lease renewals travel too, so a holder on another device stays live while its session runs.
 When two offline devices give out the same id, the older Task keeps it and the other gets a new one, the same on every device; it lists its former id ([ADR 0218](adr/0218-imprint-renames-a-task-whose-id-another-device-gave-out.md)).
-When concurrent Blocker links from paired devices form cycles, **Needs you** shows a **Blocker cycle** entry for each group of mutually blocked Tasks.
+When concurrent Blocker links from paired devices form cycles, **Needs you** shows a **Blocker cycle** entry for each group of mutually blocked Tasks and lists which Task waits on which Blocker.
 Break the circular links to clear the entry and let the Tasks proceed in the remaining order. Dismissing an entry syncs across paired devices. Adding or removing links outside its cycle leaves the dismissal in place.
 
 Another agent takes over a Stale Task by claiming it, starting from its **handoff** (`tasks(action="handoff")` or `imprint tasks handoff T-…`): the latest checkpoint's progress note and next step, the branch and commit of the newest checkpoint that recorded either, the files touched, and the previous holder's conversation, which `read_source` opens once Imprint has learned it.
@@ -125,14 +125,14 @@ A project whose branch tracks no remote has all its work only here, so its quiet
 
 ### What a claim guarantees
 
-While a claim is live, only its holder, you or Imprint can move the Task, including cancelling it.
-An agent session recorded as having lost its claim must hold the Task again before it can move it ([ADR 0351](adr/0351-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md)).
+While a claim is live, only its holder, you or Imprint can move the Task, including cancelling it; a refusal names that holder.
+Once no claim is live, a session that lost the Task earlier may move it like any other agent — for example reopen Done work or act on a person-assigned Task — because claiming again is not available then ([ADR 0351](adr/0351-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md)).
 This check uses the claims known to the device accepting the change.
 
 A claim is a lease, not a lock, and the Board runs work at least once, not exactly once.
 Two devices can claim a Task within the same minute, and a takeover can overlap a holder that was only slow; the earlier claim holds and the other holder is told to stop, but its work stays on its branch.
 Landing a branch whose work the base already holds changes nothing. The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) has the rest.
-Before a Dispatched client starts, each enabled peer seen in the last ten minutes must complete an outbound Board reconciliation that began after the claim. A known peer pause or local receive-only pairing holds new claims before they are made. A timeout ends the pass and delays the next claim attempt. Dispatcher status shows the reason for the workspace's hold. See [ADR 0352](adr/0352-dispatch-waits-for-outbound-board-delivery.md).
+Before a Dispatched client starts, each enabled peer seen in the last ten minutes must complete an outbound Board reconciliation that began after the claim. A known peer pause, a local receive-only pairing, or a recent peer whose last exchange failed holds new claims before they are made. A timeout ends the pass and delays the next claim attempt. Dispatcher status shows the reason for the workspace's hold only while a role is on. See [ADR 0352](adr/0352-dispatch-waits-for-outbound-board-delivery.md).
 
 ## Dispatched sessions
 

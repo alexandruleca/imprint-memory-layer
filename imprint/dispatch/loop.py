@@ -275,10 +275,22 @@ def cleanup() -> int:
             continue
         try:
             folder = folders.resolve(run['project'], run['workspace'])
-            if folder['ok']:
-                worktrees.remove(folder, run['task'])
-            store.mark_cleaned(run['workspace'], run['task'])
-            removed += 1
+            # Prefer the path recorded at start: after a sync id collision the
+            # public Task id may change while the worktree stays under the old
+            # folder name (ADR 0376 / T-ytc4j). Mark cleaned only when removal
+            # succeeds or the path is already gone, so a busy Windows worktree retries.
+            if run.get('worktree'):
+                deleted = worktrees.remove_recorded(run['worktree'], run['distro'])
+                if deleted or not os.path.exists(worktrees.wsl_native(run, run['worktree'])):
+                    store.mark_cleaned(run['workspace'], run['task'])
+                    if deleted:
+                        removed += 1
+            elif folder['ok']:
+                if worktrees.remove(folder, run['task']):
+                    store.mark_cleaned(run['workspace'], run['task'])
+                    removed += 1
+                elif not os.path.exists(worktrees.location(folder, run['task'])):
+                    store.mark_cleaned(run['workspace'], run['task'])
         except Exception as error:  # in use, or git is unavailable now: next time
             print(f"[imprint] dispatcher could not remove the worktree of {run['task']} yet: {error}",
                   file=sys.stderr, flush=True)
@@ -614,6 +626,8 @@ class Dispatcher:
         for workspace in workspaces:
             base_ci.refresh(workspace)
         for workspace in workspaces:
+            if claimcheck.hold_reason(workspace):
+                continue  # same pre-claim hold as Work/Review (ADR 0352 / T-dam8y)
             pr_only = store.pr_only(workspace)
             for state in deploy.candidates(workspace, pull_requests=True, probe=True):
                 if self._stopping.is_set():

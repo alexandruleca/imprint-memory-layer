@@ -221,7 +221,9 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         'running': [_display_run(r) for r in loop.running_runs() if r.get('workspace') in (workspace, None)],
         'recent': [_display_run(r) for r in store.recent(40) if r.get('workspace') in (workspace, None)][:8],
         'held': guards.held(),
-        'claim_hold': claimcheck.hold_reason(workspace),
+        # Only while a role is on: a backup/receive-only device with roles off
+        # must not show a permanent "claims on hold" amber (T-dam8y).
+        'claim_hold': claimcheck.hold_reason(workspace) if roles else None,
         # Today's starts against the limits the person set in Settings (T-pngn6).
         'limits': {'today': guards.started_today(), 'daily': guards.limit('dispatch.daily_limit'),
                    'concurrency': guards.limit('dispatch.concurrency')},

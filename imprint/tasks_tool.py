@@ -124,12 +124,39 @@ def touch() -> None:
 
 
 def renew_now() -> int:
+    """Renew this session's claim leases; past a Dispatched deadline, stop the run.
+
+    The holder's MCP server renews without the dashboard. When
+    ``IMPRINT_DISPATCH_DEADLINE`` has passed, renewals stop and this process's
+    Dispatched run is requested to stop, so a dead watcher with the dashboard
+    off still ends the session (ADR 0376 / T-ytc4j).
+    """
+    from .tasks import claims as claim_leases
     renewed = tasks.renew(session(), active_at=_activity['at'])
+    if claim_leases.past_dispatch_deadline():
+        _stop_dispatch_run_past_deadline()
     try:
         refresh_prompt_notices()
     except Exception:  # A busy store or a full disk must not stop the renewals.
         pass
     return renewed
+
+
+def _stop_dispatch_run_past_deadline() -> None:
+    """End this process's Dispatched run once its wall-clock limit has passed."""
+    run_id = (os.environ.get('IMPRINT_DISPATCH_RUN') or '').strip()
+    if not run_id:
+        return
+    try:
+        from .dispatch import dispatched, store
+        run = store.get(run_id)
+        if run is None or run.get('ended_at') is not None:
+            return
+        dispatched.request_stop(run_id, reason='reached its session time limit')
+    except (LookupError, ValueError, OSError):
+        pass
+    except Exception:  # A stop failure must not kill the renew thread.
+        pass
 
 
 _renewing: dict = {'thread': None, 'stop': None}

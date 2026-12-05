@@ -50,7 +50,9 @@ KINDS = ('skill', 'persona')
 # written into the client as ``<name>.md``.
 MAIN = {'skill': 'SKILL.md', 'persona': 'PERSONA.md'}
 STATES = ('active', 'disabled', 'retired')
-ORIGINS = ('user', 'adopted', 'client')
+# ``agent`` is what an item from a paired device is kept as when it names
+# no origin this release knows: it is not taken as the user's (ADR 0381).
+ORIGINS = ('user', 'adopted', 'client', 'agent')
 # The origin of a built-in skill: shipped with the release, never stored.
 BUILTIN = 'builtin'
 BUILTINS = Path(__file__).resolve().parent / 'builtin_skills'
@@ -659,7 +661,7 @@ def import_records(records: list[dict]) -> dict[str, int]:
                 values = {'id': item_id, 'kind': kind, 'name': valid['name'], 'description': valid['description'],
                           'files': json.dumps(valid['files'], ensure_ascii=False),
                           'hash': content_hash(kind, valid['files']), 'state': state,
-                          'origin': record.get('origin') if record.get('origin') in ORIGINS else 'user',
+                          'origin': record.get('origin') if record.get('origin') in ORIGINS else 'agent',
                           'device': str(record.get('device') or '')[:128],
                           'created_at': float(record['created_at']), 'updated_at': float(record['updated_at'])}
             except (KeyError, TypeError, ValueError):

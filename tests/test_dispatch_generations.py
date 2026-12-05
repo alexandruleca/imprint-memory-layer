@@ -1,6 +1,7 @@
 """Work a Dispatched session creates is dispatched for one Generation (ADR 0259)."""
 
 import os
+import re
 import unittest
 import uuid
 from unittest.mock import patch
@@ -236,8 +237,10 @@ class CreatingTests(GenerationCase):
         dispatch_session = next(e['session'] for e in tasks.history(self.task) if e['kind'] == 'claimed'
                                 and (e['session'] or '').startswith('dispatch:'))
         stranger = tasks.agent('conversation:not-the-holder', client='claude-code')
+        holder = tasks.get(self.task)['holder']
+        who = holder.get('name') or holder['session']
         with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': dispatch_session.removeprefix('dispatch:')}):
-            with self.assertRaisesRegex(PermissionError, 'held by another session'):
+            with self.assertRaisesRegex(PermissionError, rf'held by {re.escape(who)}'):
                 tasks_tool.change('move', self.task, status='Review', actor=stranger, workspace='default')
         self.assertEqual(tasks.get(self.task)['holder']['session'], worker['session'])
 
