@@ -24,8 +24,10 @@ import (
 )
 
 type relayFrame struct {
-	kind websocket.MessageType
-	data []byte
+	kind         websocket.MessageType
+	data         []byte
+	globalCharge int64 // bytes counted against the shared held budget
+	from         netip.Addr
 }
 
 type relayRoom struct {
@@ -51,7 +53,8 @@ var (
 	relayConnections   int
 	relayAddressCounts = make(map[netip.Addr]int)
 	relayHeldBytes     atomic.Int64
-	relayFrameSlots    = make(chan struct{}, relayConcurrentFrames)
+	heldBudgetMu       sync.Mutex
+	relayAddressHeld   = make(map[netip.Addr]int64)
 
 	// Rooms both machines joined since this relay started: the sessions it
 	// has relayed. Kept in memory like everything else, so a restart resets it.
@@ -77,24 +80,27 @@ const (
 	// Peers cap frames at 64 MiB (imprint/sync_ws.py MAX_FRAME_BYTES); this
 	// leaves room for framing and refuses anything larger.
 	relayMaxMessage = 80 << 20
-	// A peer that stops reading must not hold a forwarded frame forever.
-	relayFrameTimeout = 2 * time.Minute
+	// A peer that stops reading or writing must not hold a transfer forever.
+	// Progress re-arms the deadline every relayThroughputChunk bytes.
+	relayFrameTimeout     = 2 * time.Minute
+	relayThroughputChunk  = 64 << 10
 	// A room still waiting for its second peer after this long is closed.
 	relayUnpairedTTL = time.Hour
-	relayPairedIdle  = 10 * time.Minute
 	// Until both peers are in a room, a peer only opens the handshake. A
 	// peer sending more than this before the other joins is disconnected.
 	relayHeldLimit      = 1 << 20
 	relayHeldFrameLimit = 64
 	relayAllHeldLimit   = 32 << 20
+	// Each waiting room may always hold this much for the key exchange, even
+	// when the shared budget is full. One socket address may not fill the
+	// shared pool alone.
+	relayHeldRoomReserve  = 16 << 10
+	relayHeldAddressShare = 4 << 20
 
 	relayConnectionLimit        = 256
 	relayAddressConnectionLimit = 64
 	relayRoomLimit              = 128
 	relayRoomIDLimit            = 128
-	// This many paired messages may be buffered at once. The existing per-
-	// message limit still applies while they wait for the other peer to read.
-	relayConcurrentFrames = 4
 )
 
 func Relay(args []string, version string) {
@@ -280,13 +286,35 @@ func (room *relayRoom) close() {
 }
 
 func (room *relayRoom) releaseFrames(frames []relayFrame) {
+	if len(frames) == 0 {
+		return
+	}
 	bytes := 0
+	var global int64
+	byAddr := make(map[netip.Addr]int64)
 	for _, frame := range frames {
 		bytes += len(frame.data)
+		global += frame.globalCharge
+		if frame.globalCharge > 0 {
+			byAddr[frame.from] += frame.globalCharge
+		}
 	}
 	room.heldBytes -= bytes
 	room.heldFrames -= len(frames)
-	relayHeldBytes.Add(-int64(bytes))
+	if global != 0 {
+		relayHeldBytes.Add(-global)
+	}
+	if len(byAddr) == 0 {
+		return
+	}
+	heldBudgetMu.Lock()
+	for ip, n := range byAddr {
+		relayAddressHeld[ip] -= n
+		if relayAddressHeld[ip] <= 0 {
+			delete(relayAddressHeld, ip)
+		}
+	}
+	heldBudgetMu.Unlock()
 }
 
 func expireRelayRooms(now time.Time) {
@@ -374,7 +402,7 @@ func relayPeer(w http.ResponseWriter, r *http.Request) {
 	// Deliver what the other peer sent before this one joined, including
 	// frames it sends while that is under way, then receive directly.
 	if room.flushHeld(conn, ready) {
-		for room.relayFrame(conn, role) {
+		for room.relayFrame(conn, role, ip) {
 		}
 	}
 
@@ -440,50 +468,64 @@ func (room *relayRoom) readyPeer(role string) *websocket.Conn {
 	return nil
 }
 
-func (room *relayRoom) relayFrame(conn *websocket.Conn, role string) bool {
+func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Addr) bool {
 	room.mu.Lock()
-	idle := relayUnpairedTTL
-	if room.provider != nil && room.consumer != nil {
-		idle = relayPairedIdle
+	paired := room.provider != nil && room.consumer != nil
+	var wait time.Duration
+	if !paired {
+		wait = relayUnpairedTTL - time.Since(room.created)
+		if wait <= 0 {
+			room.mu.Unlock()
+			return false
+		}
 	}
 	room.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), idle)
+
+	// Paired peers keep their Readers open without a between-message idle:
+	// one side of a one-shot sync only receives for the whole transfer.
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if paired {
+		ctx, cancel = context.WithCancel(context.Background())
+	} else {
+		ctx, cancel = context.WithTimeout(context.Background(), wait)
+	}
 	defer cancel()
+
 	kind, reader, err := conn.Reader(ctx)
 	if err != nil {
 		return false
 	}
-	timer := time.AfterFunc(relayFrameTimeout, cancel)
+
+	timer := time.AfterFunc(relayFrameTimeout, func() {
+		_ = conn.Close(websocket.StatusPolicyViolation, "message transfer timed out")
+	})
 	defer timer.Stop()
+	progress := func() { timer.Reset(relayFrameTimeout) }
+	body := &progressReader{r: reader, onProgress: progress}
 
 	room.mu.Lock()
 	peer := room.readyPeer(role)
-	limit := min(relayHeldLimit-room.heldBytes, int(relayAllHeldLimit-relayHeldBytes.Load()))
-	if room.heldFrames >= relayHeldFrameLimit {
-		limit = -1
-	}
+	limit := room.heldCapacity(ip)
 	room.mu.Unlock()
 	if peer != nil {
-		select {
-		case relayFrameSlots <- struct{}{}:
-			defer func() { <-relayFrameSlots }()
-		case <-ctx.Done():
-			return false
-		}
-		data, err := io.ReadAll(reader) // websocket.SetReadLimit bounds a complete paired message.
+		// No process-wide forward slots: each room reads and writes on its
+		// own, so a stalled peer only delays its room. SetReadLimit still
+		// bounds a complete message before any of it reaches the peer.
+		data, err := io.ReadAll(body)
 		if err != nil {
 			return false
 		}
 		timer.Stop()
-		return writeRelayFrame(peer, relayFrame{kind, data}) == nil
+		return writeRelayFrame(peer, relayFrame{kind: kind, data: data, from: ip}) == nil
 	}
-	data, fits, err := readRelayHeld(reader, limit)
+	data, fits, err := readRelayHeld(body, limit)
 	if err != nil {
 		return false
 	}
 	timer.Stop()
 	if fits {
-		frame := relayFrame{kind, data}
+		frame := relayFrame{kind: kind, data: data, from: ip}
 		room.mu.Lock()
 		if room.closed {
 			room.mu.Unlock()
@@ -503,6 +545,24 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string) bool {
 	return fits
 }
 
+type progressReader struct {
+	r          io.Reader
+	onProgress func()
+	seen       int
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.seen += n
+		if p.seen >= relayThroughputChunk {
+			p.seen = 0
+			p.onProgress()
+		}
+	}
+	return n, err
+}
+
 func readRelayHeld(reader io.Reader, limit int) ([]byte, bool, error) {
 	if limit < 0 {
 		return nil, false, nil
@@ -516,28 +576,88 @@ func readRelayHeld(reader io.Reader, limit int) ([]byte, bool, error) {
 	return data, err == nil, err
 }
 
+// heldCapacity is how many more waiting bytes this room may accept from ip.
+// Call with room.mu held. The room's handshake reserve is always available;
+// bytes above it share the process and per-address budgets.
+func (room *relayRoom) heldCapacity(ip netip.Addr) int {
+	if room.heldFrames >= relayHeldFrameLimit {
+		return -1
+	}
+	roomLeft := relayHeldLimit - room.heldBytes
+	if roomLeft <= 0 {
+		return -1
+	}
+	reserveLeft := relayHeldRoomReserve - room.heldBytes
+	if reserveLeft < 0 {
+		reserveLeft = 0
+	}
+	heldBudgetMu.Lock()
+	addrLeft := int(relayHeldAddressShare - relayAddressHeld[ip])
+	globalLeft := int(relayAllHeldLimit - relayHeldBytes.Load())
+	heldBudgetMu.Unlock()
+	if addrLeft < 0 {
+		addrLeft = 0
+	}
+	if globalLeft < 0 {
+		globalLeft = 0
+	}
+	return min(roomLeft, reserveLeft+min(addrLeft, globalLeft))
+}
+
 func (room *relayRoom) hold(frame relayFrame) bool {
-	if room.heldBytes+len(frame.data) > relayHeldLimit || room.heldFrames >= relayHeldFrameLimit {
+	size := len(frame.data)
+	if room.heldBytes+size > relayHeldLimit || room.heldFrames >= relayHeldFrameLimit {
 		return false
 	}
-	size := int64(len(frame.data))
-	for {
-		used := relayHeldBytes.Load()
-		if used+size > relayAllHeldLimit {
+	var globalCharge int64
+	if room.heldBytes >= relayHeldRoomReserve {
+		globalCharge = int64(size)
+	} else if room.heldBytes+size > relayHeldRoomReserve {
+		globalCharge = int64(room.heldBytes + size - relayHeldRoomReserve)
+	}
+
+	heldBudgetMu.Lock()
+	defer heldBudgetMu.Unlock()
+	if globalCharge > 0 {
+		if relayAddressHeld[frame.from]+globalCharge > relayHeldAddressShare {
 			return false
 		}
-		if relayHeldBytes.CompareAndSwap(used, used+size) {
-			break
+		for {
+			used := relayHeldBytes.Load()
+			if used+globalCharge > relayAllHeldLimit {
+				return false
+			}
+			if relayHeldBytes.CompareAndSwap(used, used+globalCharge) {
+				break
+			}
 		}
+		relayAddressHeld[frame.from] += globalCharge
 	}
+	frame.globalCharge = globalCharge
 	room.held = append(room.held, frame)
-	room.heldBytes += len(frame.data)
+	room.heldBytes += size
 	room.heldFrames++
 	return true
 }
 
 func writeRelayFrame(conn *websocket.Conn, frame relayFrame) error {
-	ctx, cancel := context.WithTimeout(context.Background(), relayFrameTimeout)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	return conn.Write(ctx, frame.kind, frame.data)
+	timer := time.AfterFunc(relayFrameTimeout, cancel)
+	defer timer.Stop()
+	w, err := conn.Writer(ctx, frame.kind)
+	if err != nil {
+		return err
+	}
+	buf := frame.data
+	for len(buf) > 0 {
+		chunk := min(len(buf), relayThroughputChunk)
+		if _, err := w.Write(buf[:chunk]); err != nil {
+			_ = w.Close()
+			return err
+		}
+		timer.Reset(relayFrameTimeout)
+		buf = buf[chunk:]
+	}
+	return w.Close()
 }

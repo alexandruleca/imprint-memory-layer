@@ -127,7 +127,7 @@ The records in force, by area. An amended record is listed with the records that
 
 ### Sync and device provenance
 
-- [ADR 0378](0378-relay-work-is-bounded-by-connection-and-message-limits.md) **Relay work is bounded by connection and message limits.** The relay caps admitted sockets, waiting data and message I/O time.
+- [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) **Relay work is bounded by connection and message limits.** The relay caps admitted sockets, waiting data and message I/O time; paired rooms forward without a process-wide slot pool and without a between-message idle timer.
 
 - [ADR 0016](0016-sync-direction-and-workspace-sharing.md) **Sync direction and workspace sharing.** Per-machine sync direction policies, per-session workspace selection and copy migration for sharing curated workspaces. Amended by [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (implementation details).
 - [ADR 0017](0017-device-provenance-and-local-project-paths.md) **Device provenance and local project paths.** Portable memory origin, current-device context and approved local project-path mappings.
