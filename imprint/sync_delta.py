@@ -484,7 +484,7 @@ async def _receive(channel, workspace: str, keys: dict, cancel: asyncio.Event, r
                    takes: frozenset = frozenset(('memories', 'facts'))):
     from .sync_ws import _check_cancel, _printable, _receive_stream, _store, _temp_buffer
     totals = {dataset: len(keys[dataset]) for dataset in ('memories', 'facts')}
-    stats = {'memories': {'inserted': 0, 'updated': 0, 'skipped': 0}, 'facts': {'inserted': 0, 'skipped': 0}}
+    stats = {'memories': {'inserted': 0, 'updated': 0, 'skipped': 0}, 'facts': {'inserted': 0, 'updated': 0, 'skipped': 0}}
     received = dict.fromkeys(totals, 0)
     seq = 0
     while True:

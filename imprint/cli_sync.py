@@ -271,7 +271,7 @@ def _stats(stats: dict | None) -> str:
     facts = (stats or {}).get("facts", {})
     present = memories.get("skipped", 0) + facts.get("skipped", 0)
     return (f"{memories.get('inserted', 0)} new memories, {memories.get('updated', 0)} retagged,"
-            f" {facts.get('inserted', 0)} new facts ({present} already present)")
+            f" {facts.get('inserted', 0)} new facts, {facts.get('updated', 0)} updated ({present} already present)")
 
 
 def _plan(event: dict) -> str:

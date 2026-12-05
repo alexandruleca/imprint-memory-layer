@@ -85,7 +85,7 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         self.addCleanup(os.unlink, buffer.name)
         stats = sync_ws.process_import_buffer(buffer.name, 'team')
         self.assertEqual(stats['memories'], {'inserted': 3, 'updated': 0, 'skipped': 0})
-        self.assertEqual(stats['facts'], {'inserted': 1, 'skipped': 0})
+        self.assertEqual(stats['facts'], {'inserted': 1, 'updated': 0, 'skipped': 0})
         self.assertEqual(self.count('team'), 3)
         self.assertEqual(kg.count(workspace='team'), 1)
         self.assertEqual(config.get_active_workspace(), 'default')
