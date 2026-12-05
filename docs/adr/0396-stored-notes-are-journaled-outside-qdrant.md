@@ -59,8 +59,19 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
 
 ## Validation
 
-On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment, at `cd3ecf0c`:
+On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment,
+at the merged commit `48b7ea6b`:
 
-- `tests/test_note_journal.py`: store journals a note; a `source_format` chunk is not journaled; delete and scrub drop or replace the mid; restore `--notes --apply` brings notes missing from the index back; a mismatched embedding identity is skipped; wipe's database list includes the notes file.
-- `python -m evals.reliability.run exp5` (191 s): overall **DEGRADED** (damage detected), `stored_memories_lost_for_good` **0** in all seven corruptions, and `stored_memories_present_after_notes_restore` **10** of 10 in each. `payload_truncated`, `id_tracker_garbage` and `collection_config_deleted` needed the documented set-aside of the collection folder before `--notes` could fill an empty one; the others restored without it.
-- Not verified: native Windows and macOS; a full upkeep pass against a large live store.
+- 211 focused Python tests and 9,269 subtests passed, with one skip. They
+  cover redaction before restore, strict sync replacements, write and delete
+  retries, removal of journal bytes, and rebuilding after snapshot scrub.
+- The Go `cmd` suite passed, including a test that runs `wipe --all` against
+  disposable journal files and SQLite sidecars.
+- `python -m evals.reliability.run exp5` finished in 137.4 seconds. It reported
+  **DEGRADED** because it detected index damage. In all seven cases,
+  `stored_memories_lost_for_good` was **0** and
+  `stored_memories_present_after_notes_restore` was **10** of 10.
+  `payload_truncated`, `id_tracker_garbage` and `collection_config_deleted`
+  needed the documented set-aside of the collection folder before
+  `--notes` could fill an empty collection.
+- Native Windows and macOS and upkeep against a large live store remain unverified.
