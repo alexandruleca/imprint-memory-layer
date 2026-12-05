@@ -22,6 +22,7 @@ The desktop app loads each window from the dashboard's own origin as the window'
 **Every dashboard response tells browsers that only the dashboard's own origin may frame it.**
 The API wraps its whole application, the static dashboard and every other middleware included, in `http_security.NoFraming`, an ASGI middleware that adds `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN` to each HTTP response.
 It is added last, so it is the outermost middleware and refusals from the origin, Host and secret checks carry the headers too.
+The server also runs the app wrapped in it, so the error page Starlette writes for an unhandled exception, outside the app's own middleware, carries them as well.
 A response that already has a Content Security Policy keeps it and gains `frame-ancestors 'self'` when it names no `frame-ancestors`; a response that already says where it may be framed keeps that.
 
 **The legacy graph server does the same.**
@@ -45,7 +46,7 @@ A response that already has a Content Security Policy keeps it and gains `frame-
 - A browser refuses to show any dashboard page, API answer or refusal inside a page of another origin, including a page on another port of this machine.
 - The desktop app, the browser extension, voice, wake and the CLI work as before; none of them frames the dashboard from another origin.
 - A dashboard development server on another port (`--dev-origin`, [ADR 0355](0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)) calls the API but does not frame it, so it is unaffected.
-- Responses that Starlette's own error handler writes for an unhandled exception (a plain `Internal Server Error`) are produced outside the middleware and carry no framing headers; they hold no controls.
+- A middleware added to the app after `NoFraming` would sit outside it; a test checks that `NoFraming` stays the outermost.
 
 ## Invalidation conditions
 
@@ -54,7 +55,11 @@ A response that already has a Content Security Policy keeps it and gains `frame-
 
 ## Validation
 
-`tests/test_http_security.py` checks the headers on the API through its ASGI app: `test_no_page_of_another_origin_may_frame_the_dashboard` covers an API route, the root page, and refusals for another Origin, a remote peer and a foreign Host. `test_the_dashboards_pages_are_never_framed_by_another_origin` serves a static page through `NoFraming`, and `test_a_policy_of_its_own_keeps_its_rules_and_gains_the_framing_rule` covers responses that already carry a policy.
+`tests/test_http_security.py` checks the headers on the API through its ASGI app.
+`test_no_page_of_another_origin_may_frame_the_dashboard` covers an API route, a 404 at `/` (the tests serve no static dashboard), and refusals for another Origin, a remote peer and a foreign Host.
+`test_framing_is_refused_outside_every_other_middleware_and_error` checks that `NoFraming` is the outermost middleware, that the secret check's refusal carries the headers, and that the server runs the app wrapped in it.
+`test_the_dashboards_pages_are_never_framed_by_another_origin` serves a static page through `NoFraming`.
+`test_a_policy_of_its_own_keeps_its_rules_and_gains_the_framing_rule` covers responses that already carry a policy.
 The legacy graph server test checks both headers on its page and on a refusal over a real socket.
 The API and legacy graph tests failed on the code before this change.
 The desktop app was not run live against the changed API.

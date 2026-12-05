@@ -2711,8 +2711,10 @@ class DashboardServer(uvicorn.Server):
     """
 
     def __init__(self, host: str = "127.0.0.1", port: int = 8420):
+        # NoFraming outside the app too: the error page Starlette writes for an
+        # unhandled exception comes from outside its middleware (ADR 0356).
         super().__init__(uvicorn.Config(
-            app, host=host, port=port, log_level="info", proxy_headers=False,
+            NoFraming(app), host=host, port=port, log_level="info", proxy_headers=False,
             ws_max_size=2_000_000, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
         ))
         self.restart_requested = False

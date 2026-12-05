@@ -119,6 +119,19 @@ class APIBoundaryTests(unittest.IsolatedAsyncioTestCase):
                              (peer, path, headers))
             self.assertEqual(response.headers.get_list('x-frame-options'), ['SAMEORIGIN'], (peer, path, headers))
 
+    async def test_framing_is_refused_outside_every_other_middleware_and_error(self):
+        from imprint.api import DashboardServer, app
+        from imprint.http_security import NoFraming
+        # Outermost of the app's own middleware, so every refusal carries the headers ...
+        self.assertIs(app.user_middleware[0].cls, NoFraming)
+        response = await self.request(('127.0.0.1', 1234), path='/api/tasks/dispatch/on', method='POST')
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.headers['x-frame-options'], 'SAMEORIGIN')
+        # ... and around the app as served, for the error page of an unhandled exception.
+        server = DashboardServer('127.0.0.1', 8420)
+        self.assertIsInstance(server.config.app, NoFraming)
+        self.assertIs(server.config.app.app, app)
+
     async def test_the_dashboards_pages_are_never_framed_by_another_origin(self):
         import tempfile
         from pathlib import Path
