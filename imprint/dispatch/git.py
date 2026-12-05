@@ -175,12 +175,14 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
     args = isolation.out_of_submodules(args)
     if isolation.needs_drivers_off(args):
         settings, listing = _drivers_off(path, args, timeout)
-        env = {**(env or {}), **settings}
-        args = isolation.pack_programs(args, listing)
+        env = {**(env or {}), **settings, **isolation.lazy_fetch_env(listing)}
+        args = _local_push(path, isolation.pack_programs(args, listing), timeout)
         if deadline is not None:
             timeout = min(timeout, deadline - time.monotonic())
             if timeout <= 0:
                 raise GitError('Local Git time budget expired')
+    else:
+        env = {**(env or {}), **isolation.lazy_fetch_env(None)}
     argv, options = command(path, *args, env=env)
     if stdin is not None:
         options['input'] = stdin.encode('utf-8')
@@ -202,11 +204,13 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str]
     then no command that could run one does. Also returns the settings read."""
     end = time.monotonic() + timeout
 
+    lazy: dict[str, str] = {}
+
     def run_query(*query: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
         left = end - time.monotonic()
         if left <= 0:
             raise GitError(f'git did not answer within {timeout:g} seconds on {path}')
-        argv, options = command(path, *query)
+        argv, options = command(path, *query, env=lazy)
         try:
             return subprocess.run(argv, input=stdin, capture_output=True, timeout=left, check=False, **options)
         except FileNotFoundError:
@@ -223,12 +227,44 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str]
         err = proc.stderr.decode('utf-8', 'replace').strip()
         raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
     listing = proc.stdout
+    lazy.update(isolation.lazy_fetch_env(listing))  # for the reads below, as for the command
     try:
         submodules = isolation.submodules_by_commit_settings(args, listing, read)
         # Inside a WSL distribution command() numbers them from 0 again.
         return isolation.drivers_env(listing, args, os.environ, submodules), listing
     except isolation.UnpassableSetting as error:
         raise GitError(f'{path}: {error}') from None
+
+
+def _local_push(path: str, args: tuple, timeout: float) -> tuple:
+    """``args`` for a push to a repository on this machine (its push URL as
+    git resolves it is a path) with a receive-pack that runs that
+    repository's own hooks and checkout of the pushed branch not at all
+    (ADR 0388)."""
+    if isolation.subcommand(args) != 'push':
+        return args
+    at, remote = isolation.first_positional(args)
+    if remote is None:
+        return args
+    argv, options = command(path, 'remote', 'get-url', '--push', '--', remote)
+    try:
+        proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
+    except FileNotFoundError:
+        raise GitError(f'{argv[0]} is not installed') from None
+    except subprocess.TimeoutExpired:
+        raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+    url = proc.stdout.decode('utf-8', 'surrogateescape').strip() if proc.returncode == 0 else remote
+    if not isolation.is_local_url(url):
+        return args
+    distro, _ = location(path)
+    try:
+        hooks = (isolation.POSIX_NO_HOOKS if distro or not isolation.windows_host()
+                 else str(isolation.no_hooks_folder()))
+    except isolation.HooksFolderNotEmpty as error:
+        raise GitError(str(error)) from None
+    sub = isolation._subcommand_at(args)
+    kept = tuple(arg for arg in args[sub + 1:] if not arg.startswith('--receive-pack'))
+    return (*args[:sub + 1], f'--receive-pack={isolation.local_receive_pack(hooks)}', *kept)
 
 
 def diagnostic(out: str, err: str, fallback: str) -> str:

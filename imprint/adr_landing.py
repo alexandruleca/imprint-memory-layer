@@ -524,10 +524,12 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
             # Counted after this process's own; the Dispatcher's command
             # numbers them from 0 again for git inside a WSL distribution.
             env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})},
-                                                              submodules)}
+                                                              submodules), **git_isolation.lazy_fetch_env(listing)}
             args = git_isolation.pack_programs(args, listing)
         except git_isolation.UnpassableSetting as error:
             raise _error(f'{path}: {error}') from None
+    elif args != git_isolation.DRIVERS_QUERY:
+        env = {**(env or {}), **git_isolation.lazy_fetch_env(None)}
     try:
         argv, options = _command(path, *args, **({'env': env} if env else {}))
     except git_isolation.HooksFolderNotEmpty as error:

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import sys
 from pathlib import Path
 
@@ -29,9 +30,13 @@ WINDOWS_NO_GRAFTS = '/dev/null'  # NUL to Git for Windows: an empty grafts file
 NO_HOOKS_FOLDER = 'git-no-hooks'  # in Imprint's data directory, kept empty
 
 # submodule.recurse: no checkout, reset or merge goes on inside a submodule,
-# whose own settings Imprint never reads (ADR 0387).
+# whose own settings Imprint never reads (ADR 0387). The empty aliases: a
+# remote helper for an allowed transport (file::, ssh::, http::, https::)
+# that git does not ship falls back to an alias of its name, which the
+# repository's settings could define (ADR 0388).
 _ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
-           '-c', 'submodule.recurse=false')
+           '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
+           '-c', 'alias.remote-http=', '-c', 'alias.remote-https=')
 # Reading an empty grafts file still prints git's notice that grafts are deprecated.
 _QUIET_GRAFTS = ('advice.graftFileDeprecated', 'false')
 
@@ -129,12 +134,16 @@ _REPOSITORYS_OWN = ('local', 'worktree')
 GITS_OWN_MERGE = 'git merge-file --marker-size=%L %A %O %B || exit 1'
 # git's -X choices merge-file takes too; git passes none to a merge driver.
 _FAVOR = ('ours', 'theirs')
-# Commands that read refs, objects or settings and never check out, merge or
+# Commands that read refs, commits or settings and never check out, merge or
 # diff file content, nor reach a remote, so no program the settings name runs.
+# They also never fetch a missing object from a promisor remote, whose
+# upload program the repository's settings could name (ADR 0388).
 _SAFE = frozenset({
-    'cat-file', 'check-ref-format', 'commit-tree', 'config', 'count-objects', 'for-each-ref',
-    'merge-base', 'mktree', 'name-rev', 'remote', 'rev-list', 'rev-parse',
+    'check-ref-format', 'config', 'count-objects', 'for-each-ref',
+    'merge-base', 'name-rev', 'remote', 'rev-list', 'rev-parse',
     'show-ref', 'symbolic-ref', 'update-ref', 'var', 'version'})
+# cat-file asking only whether an object is there, its type or size.
+_PRESENCE = ('-e', '-t', '-s')
 # Programs a repository's settings can name for signing a commit: replaced by
 # the person's own (global or system) value, else git's default (ADR 0388).
 # Aliases share a slot.
@@ -143,6 +152,8 @@ _PERSONS_OWN = (
     (re.compile(r'^gpg\.x509\.program$'), 'gpg.x509.program', 'gpgsm'),
     (re.compile(r'^gpg\.ssh\.program$'), 'gpg.ssh.program', 'ssh-keygen'),
     (re.compile(r'^gpg\.ssh\.defaultkeycommand$'), 'gpg.ssh.defaultkeycommand', ''),
+    # Run for an alternate object store's refs in a fetch; ``true`` lists none.
+    (re.compile(r'^core\.alternaterefscommand$'), 'core.alternaterefscommand', 'true'),
 )
 # The program at the other end of a fetch or push, which runs here over a local
 # path: git takes the first remote.<name>.uploadpack or .receivepack it reads,
@@ -207,9 +218,55 @@ def needs_drivers_off(args) -> bool:
     command = subcommand(args)
     if command == 'hash-object' and '--no-filters' in args:
         return False
-    if command == 'cat-file' and any(arg in ('--filters', '--textconv') for arg in args):
-        return True
+    if command == 'cat-file':
+        return not any(arg in _PRESENCE for arg in args) or any(arg in ('--filters', '--textconv') for arg in args)
     return command not in _SAFE
+
+
+def lazy_fetch_env(listing: bytes | None) -> dict[str, str]:
+    """``GIT_NO_LAZY_FETCH`` for a command: always for one that reads no
+    settings first (``listing`` None), and whenever the repository's own
+    settings name the program at the other end of a fetch, which git's own
+    fetch of a missing object would run with no option to replace it."""
+    if listing is None or any(scope in _REPOSITORYS_OWN and key.startswith('remote.') and key.endswith('.uploadpack')
+                              for scope, key, _ in _entries(listing)):
+        return {'GIT_NO_LAZY_FETCH': '1'}
+    return {}
+
+
+def is_local_url(url: str) -> bool:
+    """Whether git reaches ``url`` as a repository on this machine's file
+    system, as git itself decides: ``file://``, or a path with no ``:``
+    before its first ``/`` (``host:path`` is ssh), or a Windows drive."""
+    if url.startswith('file://'):
+        return True
+    if '://' in url or '::' in url:
+        return False
+    if re.match(r'^[A-Za-z]:[\\/]', url):
+        return True
+    colon, slash = url.find(':'), url.find('/')
+    return colon < 0 or 0 <= slash < colon
+
+
+def local_receive_pack(hooks_path: str) -> str:
+    """The receive-pack a push to a repository on this machine runs: that
+    repository's own hooks off, and no update of a branch it has checked
+    out, which would run its filters (ADR 0388)."""
+    return (f'git -c core.hooksPath={shlex.quote(hooks_path)} -c receive.denyCurrentBranch=refuse '
+            'receive-pack')
+
+
+def first_positional(args) -> tuple[int, str] | tuple[None, None]:
+    """The first argument after the subcommand that is not an option, and
+    its index: the remote of a fetch or push."""
+    args = tuple(args)
+    at = _subcommand_at(args)
+    if at is None:
+        return None, None
+    for index in range(at + 1, len(args)):
+        if not args[index].startswith('-'):
+            return index, args[index]
+    return None, None
 
 
 def favor(args) -> str | None:

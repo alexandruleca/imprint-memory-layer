@@ -74,12 +74,13 @@ class DeployCase(LoopCase):
         return _out('-C', str(self.other), 'rev-parse', 'HEAD')
 
     def decline_pushes_to_dev(self):
-        """The remote refuses pushes to dev for a reason deploy cannot retry, and stays readable."""
-        hook = self.bare / 'hooks' / 'pre-receive'
-        hook.write_text('#!/bin/sh\nwhile read old new ref; do\n'
-                        '  [ "$ref" = refs/heads/dev ] && { echo "dev is frozen" >&2; exit 1; }\ndone\nexit 0\n')
-        hook.chmod(0o755)
-        return hook
+        """The remote refuses pushes to dev for a reason deploy cannot retry, and stays readable:
+        its dev is locked. Imprint's push to a repository on this machine runs none of its hooks
+        (ADR 0388), so a hook cannot refuse it. Unlinking the lock lets pushes through again."""
+        lock = self.bare / 'refs' / 'heads' / 'dev.lock'
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text('')
+        return lock
 
     def in_remote_dev(self, commit: str) -> bool:
         return subprocess.run(['git', '--git-dir', str(self.bare), 'merge-base', '--is-ancestor', commit,

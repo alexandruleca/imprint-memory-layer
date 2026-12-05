@@ -388,7 +388,8 @@ class GitWhereTheFolderLivesTests(unittest.TestCase):
         self.assertEqual(argv, ['wsl.exe', '-d', 'Ubuntu-26.04', '--exec', 'env', 'GIT_GRAFT_FILE=/dev/null/no-grafts',
                                 'GIT_ALLOW_PROTOCOL=https:http:ssh:file',
                                 'git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
-                                '-c', 'submodule.recurse=false', '-c', 'core.hooksPath=/dev/null', '-C', '/home/me/code/shop', 'status'])
+                                '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
+                                '-c', 'alias.remote-http=', '-c', 'alias.remote-https=', '-c', 'core.hooksPath=/dev/null', '-C', '/home/me/code/shop', 'status'])
         self.assertEqual(options['env']['WSL_UTF8'], '1')
         self.assertEqual(options['creationflags'], 0x08000000)
 
@@ -396,7 +397,8 @@ class GitWhereTheFolderLivesTests(unittest.TestCase):
         with patch.object(git_isolation, 'windows_host', return_value=False):  # Git for Windows: its own settings
             argv, options = git.command('/home/me/code/shop', 'status')
         self.assertEqual(argv, ['git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
-                                '-c', 'submodule.recurse=false', '-c', 'core.hooksPath=/dev/null', '-C', '/home/me/code/shop', 'status'])
+                                '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
+                                '-c', 'alias.remote-http=', '-c', 'alias.remote-https=', '-c', 'core.hooksPath=/dev/null', '-C', '/home/me/code/shop', 'status'])
         self.assertEqual(options['env']['GIT_GRAFT_FILE'], '/dev/null/no-grafts')
 
     def test_git_failures_raise_with_the_last_line_of_its_error(self):
