@@ -1065,6 +1065,7 @@ async def serve_session(
     _sessions[sid] = cancel
 
     unfinished = False
+    board_delivered = False
     room_id = pairing['room'] if pairing else generate_room_id()
     pin = pairing['secret'] if pairing else generate_pin()
     code = share_code(room_id, pin)
@@ -1180,6 +1181,7 @@ async def serve_session(
                                                             extras=pairing.get("_extras", frozenset())):
                         yield event
                     unfinished = False
+                    board_delivered = pull and 'tasks' in pairing.get('_extras', ())
                     if push:
                         yield {"type": "push_complete", "stats": result.get("received")}
 
@@ -1233,7 +1235,7 @@ async def serve_session(
                 else:
                     await channel.send({"status": 404, "body": "unknown path"})
 
-        yield {"type": "done"}
+        yield {"type": "done", **({'board_delivered': True} if board_delivered else {})}
 
     except asyncio.CancelledError:
         if not cancel.is_set():
@@ -1366,6 +1368,7 @@ async def receive_session(
 
             pull_stats: dict | None = None
             push_stats: dict | None = None
+            board_delivered = False
 
             if pairing and pairing.get("_delta"):
                 # ── Paired: only what each side lacks, in stored chunks ──
@@ -1383,6 +1386,7 @@ async def receive_session(
                                                         storing=pairing.get("_storing", False),
                                                         extras=pairing.get("_extras", frozenset())):
                     yield event
+                board_delivered = plan.push and 'tasks' in pairing.get('_extras', ())
                 if plan.pull:
                     pull_stats = result.get("received")
                     yield {"type": "pull_complete", "stats": pull_stats}
@@ -1446,7 +1450,8 @@ async def receive_session(
                     else:
                         yield {"type": "warning", "message": f"Push not stored by provider (status {_printable(ack.get('status'), 8)}): {_printable(body)}"}
 
-        yield {"type": "done", "pull_stats": pull_stats, "push_stats": push_stats}
+        yield {"type": "done", "pull_stats": pull_stats, "push_stats": push_stats,
+               **({'board_delivered': True} if board_delivered else {})}
 
     except asyncio.CancelledError:
         if not cancel.is_set():

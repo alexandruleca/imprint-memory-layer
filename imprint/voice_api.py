@@ -264,8 +264,8 @@ async def setup_cancel(request: Request):
 @router.post("/sessions")
 async def create_session(request: Request):
     origin = request.headers.get("origin", f"http://{request.headers.get('host', '')}")
-    # Voice requires same-origin even though the general dashboard API allows
-    # other loopback development origins. No extension/container exception.
+    # Voice requires same-origin even where the general dashboard API also
+    # accepts a named development origin (ADR 0355). No extension/container exception.
     if (not request.client or not loopback_address(request.client.host)
             or origin != f"http://{request.headers.get('host', '')}" or not local_origin(origin)):
         raise HTTPException(403, "Voice requires the local dashboard origin")

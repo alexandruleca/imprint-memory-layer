@@ -32,7 +32,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from .. import agent_activity, config, workspace_policy
-from ..cli_conversations import derive_project
+from ..projects import derive_project
 from ..wsl_paths import linux_to_windows, windows_to_linux
 from . import git
 

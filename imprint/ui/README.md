@@ -2,19 +2,14 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
-First, run the development server:
+Start the API with `--dev --dev-origin http://localhost:3000`, since it accepts no other page's origin unless the launcher names it, then run the development server against it:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8420 npm run dev
 ```
 
 Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+[Dashboard development](../../docs/building.md#dashboard-development) has the details.
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 

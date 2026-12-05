@@ -39,6 +39,18 @@ def _observe(
     if not folder['ok']:
         return
     path = folder['path']
+    revision = f'{commit}^{{commit}}'
+    code, out, err = git.result(path, 'cat-file', '--batch-check=%(objectname) %(objecttype)',
+                                stdin=f'{revision}\n')
+    if code or err:
+        return
+    if out == f'{revision} missing':
+        outcome['commit_missing'] = True
+        return
+    commit, _, kind = out.partition(' ')
+    if kind != 'commit' or not guards.is_oid(commit):
+        return
+    outcome['commit'] = commit
 
     def comparison(*args: str) -> tuple[int, str]:
         code, out, err = git.result(path, 'merge-base', *args)
@@ -57,7 +69,6 @@ def _observe(
         remote = next((remote for remote in remote_names if name.startswith(f'{remote}/')), None)
         tracking.append((name[len(remote) + 1:] if remote else name.partition('/')[2], tip))
 
-    commit = git.run(path, 'rev-parse', '--verify', '--end-of-options', f'{commit}^{{commit}}')
     if not (os.environ.get('IMPRINT_DISPATCH_RUN') or actor['session'] in tasks.dispatched_sessions(workspace)):
         # Nowhere to publish: leave pushed unknown instead of warning every time.
         if remote_names:

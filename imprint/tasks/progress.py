@@ -68,7 +68,9 @@ def _working_order(members: list[dict]) -> list[dict]:
     waits = {m['id']: {b for b in m['blockers'] if b in ids} for m in members}
     left, placed, ordered = sorted(members, key=_order), set(), []
     while left:
-        ready = next((m for m in left if waits[m['id']] <= placed), left[0])  # A cycle cannot be stored; just in case.
+        # Concurrent links can form a cycle after sync. Fall back to the Board's
+        # order for a Task in that case so the Feature still displays every Task.
+        ready = next((m for m in left if waits[m['id']] <= placed), left[0])
         ordered.append(ready)
         placed.add(ready['id'])
         left.remove(ready)

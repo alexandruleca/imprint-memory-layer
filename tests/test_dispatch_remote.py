@@ -2,16 +2,18 @@
 
 import os
 import subprocess
+import tempfile
 import threading
 import time
+import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import landing, tasks, workspace_policy
+from imprint import config, landing, tasks, workspace_policy
 from imprint.dispatch import dispatched, folders, git, guards, loop
 
 from test_dispatch_loop import LoopCase
-from test_dispatch_run import _git, end
+from test_dispatch_run import DispatchCase, _git, end, landing_settled
 
 
 def _refs(bare: Path, pattern: str) -> list[str]:
@@ -797,6 +799,37 @@ class FreshBaseTests(RemoteCase):
         self.assertTrue(self.first_checkpoint().endswith(
             f"(start: dev's remote tip, fetched from origin), made from dev at {tip}."))
         self.assertEqual(git.run(str(self.repo), 'branch', '--show-current'), 'task/zz9zz-someone-elses-work')
+
+
+class LandingFixtureLifetimeTests(unittest.TestCase):
+    def test_refresh_finishes_before_the_fixture_environment_is_restored(self):
+        entered, release = threading.Event(), threading.Event()
+        observed = []
+        fixture = DispatchCase()
+
+        def refresh(*args, **kwargs):
+            entered.set()
+            if release.wait(10):
+                observed.append((config.get_data_dir(), fixture.repo.is_dir()))
+
+        def settle():
+            release.set()
+            landing_settled()
+
+        with tempfile.TemporaryDirectory() as outside, \
+             patch.dict(os.environ, {'IMPRINT_DATA_DIR': outside}), \
+             patch('test_dispatch_run.landing_settled', side_effect=settle), \
+             patch.object(landing, '_refresh', side_effect=refresh):
+            try:
+                fixture.setUp()
+                landing._refresh_later('default')
+                self.assertTrue(entered.wait(10), 'the background refresh did not start')
+                fixture.tearDown()
+            finally:
+                self.assertTrue(fixture.doCleanups())
+            self.assertEqual(config.get_data_dir(), Path(outside))
+        self.assertEqual(observed, [(fixture.root / 'data', True)])
+        self.assertFalse(fixture.root.exists())
 
 
 class BlockerBaseTests(RemoteCase):

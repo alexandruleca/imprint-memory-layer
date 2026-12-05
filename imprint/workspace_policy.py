@@ -428,16 +428,43 @@ def exclusions(workspace=None):
                 conn.execute('SELECT kind, path, recursive FROM exclusions WHERE workspace=? ORDER BY kind, path', (ws,))]
 
 
+def exclusion_rules(workspace):
+    """``exclusions`` of a workspace by name, read only: without creating
+    the policy database or waiting for its write lock. Upkeep's due check
+    and sync's listing of snapshots read it often."""
+    path = config.get_data_dir() / 'workspace-policy.sqlite3'
+    if not path.exists():
+        return []
+    conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=10)
+    try:
+        rows = conn.execute('SELECT kind, path, recursive FROM exclusions WHERE workspace=? ORDER BY kind, path',
+                            (workspace,)).fetchall()
+    except sqlite3.OperationalError as error:
+        if 'no such table' not in str(error):
+            raise  # an unreadable policy must not let a purged source leave
+        return []  # another process is creating the database
+    finally:
+        conn.close()
+    return [{'kind': kind, 'path': path, 'recursive': bool(recursive)} for kind, path, recursive in rows]
+
+
 def is_excluded(*, path='', source='', workspace=None, rules=None):
     rules = exclusions(workspace) if rules is None else rules
     return any(matches(path if rule['kind'] == 'path' else source,
                        rule['path'], rule['recursive'], rule['kind']) for rule in rules)
 
 
+def record_excluded(record, rules):
+    """Whether ``rules`` exclude a memory or a snapshot head's provenance
+    with its source. A physical path counts only where it was recorded:
+    another device's path names no file here."""
+    path = record.get('source_path', '') if record.get('source_path_local') is not False else ''
+    return is_excluded(path=path, source=record.get('source', ''), rules=rules)
+
+
 def _check_records(records, rules):
     for record in records:
-        path = record.get('source_path', '') if record.get('source_path_local') is not False else ''
-        if is_excluded(path=path, source=record.get('source', ''), rules=rules):
+        if record_excluded(record, rules):
             raise ValueError(f"Source excluded after purge: {record.get('source', '')}. Restore its workspace exclusion explicitly before importing it again.")
 
 

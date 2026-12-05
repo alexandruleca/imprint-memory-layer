@@ -36,6 +36,7 @@ WAITING_MERGE = 'waiting_for_your_merge'
 CONFLICTS = 'conflicts_with_the_base'
 STACKED = 'stacked'
 NOT_PUSHED = 'not_pushed'
+MISSING_CHECKPOINT = 'missing_checkpoint_commit'
 BASE_CI_RED = 'base_ci_red'
 NO_FOLDER = 'no_folder_or_remote'
 UNKNOWN = 'unknown_here'
@@ -46,6 +47,7 @@ REASON_LABELS = {
     CONFLICTS: 'conflicts with the base',
     STACKED: 'stacked on another Task\'s branch',
     NOT_PUSHED: 'not pushed',
+    MISSING_CHECKPOINT: 'checkpoint commit missing here',
     BASE_CI_RED: 'base CI red',
     NO_FOLDER: 'no folder or remote',
     UNKNOWN: 'unknown here',
@@ -596,6 +598,11 @@ def _landing_of(state: dict, workspace: str, memo: dict, where: dict) -> dict:
         return _pull_request_answer(note, since)
 
     if not work:
+        missing_device = handoff.get('commit_missing_device')
+        if commit and missing_device and missing_device == (actors._device() or tasks.device_name()):  # noqa: SLF001
+            return _answer(landed=False, reason=MISSING_CHECKPOINT, since=since,
+                           action=f"Git could not find {commit[:12]} in this project's repository. "
+                                  "Verify the Task branch's commit with git rev-parse HEAD and correct the checkpoint.")
         # Its commits are not in this copy: whether they were pushed or squashed away, a
         # device that has them says (ADR 0306).
         return _answer(landed=False, reason=UNKNOWN, since=since, unknown=True, action=WORK_NOT_HERE)

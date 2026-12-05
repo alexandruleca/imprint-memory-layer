@@ -174,13 +174,13 @@ class TasksToolTests(unittest.TestCase):
         self.addCleanup(mapping.stop)
         return git
 
-    def _git_checkpoint(self, task, branch, commit):
+    def _git_checkpoint(self, task, branch, commit, *, resolved=None):
         [(failed, reply)] = self.as_session(
             'git-worker', ('task_edit', {'action': 'checkpoint', 'task': task, 'branch': branch,
                                         'commit': commit, 'text': 'Work saved', 'workspace': 'default'}))
         self.assertFalse(failed, reply)
         saved = tasks.get(task, workspace='default')['last_checkpoint']
-        self.assertEqual(saved['commit'], commit)
+        self.assertEqual(saved['commit'], resolved or commit)
         self.assertEqual(saved['text'], 'Work saved')
         return reply, saved
 
@@ -198,7 +198,7 @@ class TasksToolTests(unittest.TestCase):
         commit = git('rev-parse', 'HEAD')
         git('remote', 'add', 'mirror/team', '.')
         git('update-ref', 'refs/remotes/mirror/team/wrong-branch', commit)
-        reply, saved = self._git_checkpoint(task, branch, commit[:10])
+        reply, saved = self._git_checkpoint(task, branch, commit[:10], resolved=commit)
         self.assertIn(f'Warning: not pushed. Push {branch}', reply)
         self.assertIs(saved['pushed'], False)
         self.assertEqual(saved['stacked_on'], [])
@@ -268,21 +268,33 @@ class TasksToolTests(unittest.TestCase):
                 patch('imprint.dispatch.folders._from_sessions', return_value=None):
             reply, saved = self._git_checkpoint(task, branch, 'deadbeef')
         self.assertNotIn('Warning:', reply)
+        self.assertNotIn('commit_missing', saved)
         self.assertNotIn('pushed', saved)
         self.assertNotIn('stacked_on', saved)
+
+    def test_checkpoint_warns_when_a_commit_is_missing_even_in_a_dispatched_run(self):
+        self._checkpoint_repository()
+        task, branch = self._git_checkpoint_task()
+        missing = 'deadbeef' * 5
+        for env in ({}, {'IMPRINT_DISPATCH_RUN': 'dispatch-run'}):
+            with self.subTest(dispatched=bool(env)), patch.dict(os.environ, env):
+                reply, saved = self._git_checkpoint(task, branch, missing)
+                self.assertIn(f'Warning: checkpoint commit {missing} is missing', reply)
+                self.assertIn('git rev-parse HEAD', reply)
+                self.assertIs(saved['commit_missing'], True)
+                self.assertNotIn('pushed', saved)
+        self.assertTrue(tasks.handoff(task, workspace='default')['commit_missing_device'])
 
     def test_checkpoint_keeps_git_outcomes_unknown_on_git_error_or_timeout(self):
         git = self._checkpoint_repository()
         task, branch = self._git_checkpoint_task()
-        reply, saved = self._git_checkpoint(task, branch, 'deadbeef')
-        self.assertNotIn('Warning:', reply)
-        self.assertNotIn('pushed', saved)
         from imprint.dispatch import git as dispatch_git
 
         commit = git('rev-parse', 'HEAD')
         with patch.object(dispatch_git.subprocess, 'run', side_effect=subprocess.TimeoutExpired('git', 3)) as run:
             reply, saved = self._git_checkpoint(task, branch, commit)
         self.assertNotIn('Warning:', reply)
+        self.assertNotIn('commit_missing', saved)
         self.assertNotIn('stacked_on', saved)
         self.assertEqual(run.call_args.args[0][:3], ['git', '--no-replace-objects', '-C'])
         self.assertGreater(run.call_args.kwargs['timeout'], 0)

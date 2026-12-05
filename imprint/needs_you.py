@@ -4,9 +4,9 @@ The dashboard's Needs-you list on Home and the Board: comments agents (or
 Imprint) addressed to the person, Tasks no paired device will review,
 Tasks assigned to the person, follow-ups of follow-ups that dispatched
 work fed (Generation 2, ADRs 0227, 0259), Stale
-Tasks whose work is on another device, Blockers whose commits have yet to
-reach the base, Symptoms such as a recorded Dispatcher switch-off, the
-Mend digest of each ended day (ADR 0315), agents
+Tasks whose work is on another device, Blocker cycles and Blockers whose
+commits have yet to reach the base, Symptoms such as a recorded Dispatcher
+switch-off, the Mend digest of each ended day (ADR 0315), agents
 waiting for the person's answer on the Agents page, and Questions agents
 asked on Tasks, answered right in the list, with those
 Imprint answered by their recommendation, which the person may still
@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import re
 import sys
+from collections.abc import Iterator
+from hashlib import sha256
 
 from . import config, tasks
 
@@ -144,6 +146,7 @@ def _task_rows(workspace: str) -> list[dict]:
     landing_questions = [s for s in states if s['status'] == 'done'
                          and (tasks.pending_question(s) or tasks.assumption(s) or {}).get('landing')]
     found = _question_rows(open_states + landing_questions, workspace)
+    found.extend(_blocker_cycle_rows(open_states, workspace))
     for state in open_states:
         if 'user' in state['assignees']:
             since = _assigned_at(state, workspace)
@@ -214,6 +217,55 @@ def _task_rows(workspace: str) -> list[dict]:
             row['links'] = [{'label': 'Waiting to land', 'url': '/agents/?needs=landing#needs-you'}]
             found.append(row)
     return found
+
+
+def _cyclic_components(blockers: dict[str, set[str]]) -> Iterator[set[str]]:
+    """Find mutually reachable Tasks with iterative Kosaraju traversal."""
+    dependents: dict[str, set[str]] = {task: set() for task in blockers}
+    for task, prerequisites in blockers.items():
+        for prerequisite in prerequisites:
+            dependents[prerequisite].add(task)
+
+    finished, seen = [], set()
+    for task in blockers:
+        visit = [(task, False)]
+        while visit:
+            current, expanded = visit.pop()
+            if expanded:
+                finished.append(current)
+            elif current not in seen:
+                seen.add(current)
+                visit.append((current, True))
+                visit.extend((blocker, False) for blocker in blockers[current] - seen)
+
+    remaining = set(blockers)
+    for task in reversed(finished):
+        if task not in remaining:
+            continue
+        component, pending = {task}, [task]
+        remaining.remove(task)
+        while pending:
+            connected = dependents[pending.pop()] & remaining
+            component.update(connected)
+            remaining.difference_update(connected)
+            pending.extend(connected)
+        if len(component) > 1 or task in blockers[task]:
+            yield component
+
+
+def _blocker_cycle_rows(open_states: list[dict], workspace: str) -> Iterator[dict]:
+    """Show a stable row for each group of Tasks with circular Blocker links."""
+    states = {state['id']: state for state in open_states}
+    blockers = {task: set(state['blockers']) & states.keys() for task, state in states.items()}
+    for members in sorted(map(sorted, _cyclic_components(blockers))):
+        component = set(members)
+        links = '\n'.join(f'{task} {blocker}' for task in members for blocker in sorted(blockers[task] & component))
+        key = sha256(links.encode()).hexdigest()[:16]
+        task = members[0]
+        # Synced dismissal keys use a letters-only prefix before the first colon.
+        yield _row('blocker_cycle', f'blockercycle:{key}', task, states[task]['title'],
+                   f"Circular Blocker links involve {', '.join(members)}. Break the circular links to resume work.",
+                   None, workspace, states[task]['project'])
 
 
 def _blocker_candidates(workspace: str, open_states: list[dict],

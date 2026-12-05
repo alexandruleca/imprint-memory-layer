@@ -9,6 +9,7 @@ description: Before starting a client, the Dispatcher has sync exchange its clai
 - Amended by:
   - [ADR 0225](0225-a-running-dispatched-session-stops-when-it-no-longer-holds-its-claim.md) — its "While the session runs", for claims that end without another claim winning, and its consequence that exactly one of two devices starts its client
   - [ADR 0296](0296-a-work-run-that-reached-review-finishes-even-when-the-task-has-left-it.md) — its "While the session runs": a claim lost mid-run is recorded as lost when finish sees it, even if the periodic check never stopped the session first
+  - [ADR 0352](0352-dispatch-waits-for-outbound-board-delivery.md) — which exchanges confirm delivery and how unconfirmed delivery holds startup
 - Related: [ADR 0209](0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md) (the order that decides between claims), [ADR 0220](0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md) (the Dispatcher), [ADR 0223](0223-dispatched-sessions-work-in-a-worktree-outside-the-project-and-never-push-or-merge.md) (worktrees)
 
 ## Context

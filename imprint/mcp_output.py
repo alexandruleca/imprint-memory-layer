@@ -86,9 +86,12 @@ def match_label(result: dict) -> str:
     return f"sim:{result['similarity']:.3f}" + (f' match:{match}' if match else '')
 
 
-def compact_search(results, query, workspace, offset, limit, max_chars, threshold):
-    """Emit whole result blocks and a continuation that never skips hidden hits."""
+def compact_search(results, query, workspace, offset, limit, max_chars, threshold, notes=()):
+    """Emit whole result blocks and a continuation that never skips hidden hits.
+    ``notes`` are search's own (a semantic channel that was unavailable), one
+    line each under the header."""
     header = f'Workspace: {workspace}. Search evidence; verify live sources before edits.\n'
+    header += ''.join(note + '\n' for note in notes)
     blocks = []
     used, advanced = len(header), 0
     more = len(results) >= limit

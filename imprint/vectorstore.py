@@ -713,14 +713,45 @@ def replace_source(records: list[dict], source: str, project: str,
     )
     # The chunks this device recorded that the new version replaces go on
     # paired devices too; another device's chunks of its own version stay (ADR 0176).
-    _propagate(workspace, _scroll_matching(client, coll, obsolete, ['_mid', 'recorded_device']), 'own')
+    _propagate(workspace, _scroll_matching(client, coll, obsolete, _PROPAGATE_FIELDS), 'own')
     client.delete(collection_name=coll, points_selector=qm.FilterSelector(filter=obsolete), wait=True)
     with _cache_lock:
         _id_caches.pop(coll, None)
     if source_snapshot is not None:
         source_snapshots.publish(source_snapshot, workspace)
+        _drop_stale_heads(client, coll, source, project, workspace)
     _wal_log("replace_source", workspace=workspace, source=source, project=project, count=len(ids))
     return inserted, skipped
+
+
+def _held(client, coll, project: str, source: str) -> int:
+    """How many chunks of ``source`` the collection holds under ``project``;
+    a chunk stored without a project counts as the empty project."""
+    in_project = (qm.FieldCondition(key="project", match=qm.MatchValue(value=project)) if project else
+                  qm.Filter(should=[qm.FieldCondition(key="project", match=qm.MatchValue(value="")),
+                                    qm.IsEmptyCondition(is_empty=qm.PayloadField(key="project"))]))
+    return int(client.count(collection_name=coll, count_filter=qm.Filter(must=[
+        qm.FieldCondition(key="source", match=qm.MatchValue(value=source)), in_project]), exact=True).count)
+
+
+def source_chunk_count(project: str, source: str, workspace: str | None = None) -> int:
+    """How many chunks back the snapshot head of ``source`` in ``project``."""
+    client, coll = _ensure_collection(workspace)
+    return _held(client, coll, project, source)
+
+
+def _drop_stale_heads(client, coll, source: str, project: str, workspace: str) -> None:
+    """Now that ``project`` holds ``source``, remove its heads under other
+    projects that no chunk backs. A move interrupted after it published the
+    rehomed head leaves one (``projects._apply_rules``), and it would have
+    every refresh index the source again. A head whose file is gone from
+    disk keeps its snapshot on purpose (ADR 0196) and stays."""
+    from . import source_snapshots
+    for head in source_snapshots.heads_of(source, workspace):
+        if head["project"] == project or head[source_snapshots.MISSING] is not None:
+            continue
+        if not _held(client, coll, head["project"], source):
+            source_snapshots.discard(head, workspace, forget_associations=False)
 
 
 FILTER_MARK = "privacy_filter"  # The Privacy Filter a sender ran over a synced record (ADR 0122).
@@ -961,12 +992,26 @@ def _build_filter(
     return qm.Filter(must=must)
 
 
+def _unavailable(error: Exception) -> str:
+    """One line saying why the semantic channel is out: the error's first
+    line with credentials redacted, then bounded, never a stack trace.
+    Redacting first keeps a credential that crosses the cut whole for the rules."""
+    from .redaction import apply, rule_spans
+    line = (str(error).strip().splitlines() or [type(error).__name__])[0]
+    reason = apply(line, rule_spans(line))[:200]
+    return f"Semantic channel unavailable: {reason.rstrip('.')}. Results are exact-term matches only."
+
+
 def search(
     query: str, limit: int = 10, offset: int = 0, project: str = "", type: str = "",
     tag_filters: dict | None = None, workspace: str | None = None,
-    mode: str = "hybrid", source: str = "",
+    mode: str = "hybrid", source: str = "", *, notes: list[str] | None = None,
 ) -> list[dict]:
-    """Bounded semantic/lexical search. Similarity is not answer confidence."""
+    """Bounded semantic/lexical search. Similarity is not answer confidence.
+
+    When the query cannot be embedded, hybrid search ranks the lexical
+    channel alone and appends a note saying so to ``notes``; semantic search
+    raises (ADR 0356)."""
     from .retrieval import CANDIDATE_LIMIT, query_terms, fuse
     from . import device
     workspace = workspace or config.get_active_workspace()
@@ -987,9 +1032,17 @@ def search(
     if source:
         conditions.append(qm.FieldCondition(key="source", match=qm.MatchValue(value=source)))
     flt = qm.Filter(must=conditions) if conditions else None
-    vector = embeddings.embed_query(query)
-    hits = client.query_points(collection_name=coll, query=vector, using=config.QDRANT_VECTOR_NAME,
-                               query_filter=flt, limit=CANDIDATE_LIMIT, with_payload=True).points
+    try:
+        vector = embeddings.embed_query(query)
+    except Exception as error:
+        if mode == "semantic":
+            raise
+        vector = None
+        if notes is not None:
+            notes.append(_unavailable(error))
+    hits = [] if vector is None else client.query_points(
+        collection_name=coll, query=vector, using=config.QDRANT_VECTOR_NAME, query_filter=flt,
+        limit=CANDIDATE_LIMIT, with_payload=True).points
 
     def result(point, similarity=0.0):
         payload = point.payload or {}
@@ -1075,18 +1128,25 @@ def _recorded_here(payload: dict) -> bool:
     return isinstance(origin, dict) and bool(here) and origin.get('id') == here
 
 
+# What _propagate reads of each memory deleted: which, who recorded it and
+# when its origin did (ADR 0353).
+_PROPAGATE_FIELDS = ['_mid', 'recorded_device', 'recorded_at', 'timestamp']
+
+
 def _propagate(workspace: str | None, payloads: list[dict], scope: str | None) -> None:
     """Record deletions for paired devices (ADR 0176), before they happen, so
     a failure records one too many rather than one too few: every memory
     (``'all'``, the user's own deletions) or those this device recorded
-    (``'own'``, chunks a newer version of their source replaced)."""
+    (``'own'``, chunks a newer version of their source replaced), each with
+    the time its origin recorded it (ADR 0353)."""
     if not scope:
         return
     if scope not in ('all', 'own'):
         raise ValueError("propagate must be 'all', 'own' or None")
     from . import sync_deletions
-    sync_deletions.record(workspace, [pl['_mid'] for pl in payloads if pl.get('_mid')
-                                      and (scope == 'all' or _recorded_here(pl))])
+    chosen = [pl for pl in payloads if pl.get('_mid') and (scope == 'all' or _recorded_here(pl))]
+    sync_deletions.record(workspace, [pl['_mid'] for pl in chosen],
+                          copies={pl['_mid']: sync_deletions.copy_time(pl) for pl in chosen})
 
 
 def delete(memory_id: str, workspace: str | None = None) -> bool:
@@ -1096,7 +1156,7 @@ def delete(memory_id: str, workspace: str | None = None) -> bool:
     recorded first, and a retry finishes it."""
     client, coll = _ensure_collection(workspace)
     held = client.retrieve(collection_name=coll, ids=[_point_uuid(memory_id)],
-                           with_payload=['source', 'project', '_mid'], with_vectors=False)
+                           with_payload=['source', 'project', *_PROPAGATE_FIELDS], with_vectors=False)
     if not held:
         return False
     _propagate(workspace, [point.payload or {} for point in held], 'all')
@@ -1161,7 +1221,7 @@ def delete_by_source(source: str, workspace: str | None = None, project: str | N
     if project is not None:
         conditions.append(qm.FieldCondition(key="project", match=qm.MatchValue(value=project)))
     if propagate:
-        _propagate(workspace, _scroll_matching(client, coll, qm.Filter(must=conditions), ['_mid', 'recorded_device']),
+        _propagate(workspace, _scroll_matching(client, coll, qm.Filter(must=conditions), _PROPAGATE_FIELDS),
                    propagate)
     _wal_log("delete_by_source", workspace=workspace, source=source)
     client.delete(
@@ -1225,13 +1285,32 @@ def retrieve_payloads(memory_ids: Iterable[str], fields: list[str], workspace: s
             yield rec
 
 
+def _snapshot_heads(workspace: str | None) -> tuple[list[dict], dict[tuple[str, str], str]]:
+    """Every published source snapshot, and its version by (project, source)."""
+    from . import source_snapshots
+    metadata = source_snapshots.list_metadata(workspace)
+    return metadata, {(row['project'], row['source']): row['version'] for row in metadata}
+
+
+def _behind_head(payload: dict, heads: dict[tuple[str, str], str]) -> bool:
+    """Whether a chunk belongs to another version than its source's published
+    snapshot: a replacement stopped before it published or pruned."""
+    return bool(payload.get('source_format')) and \
+        heads.get((payload.get('project', ''), payload.get('source', ''))) != payload.get('source_version')
+
+
+def _unlike_manifest(metadata: list[dict], seen: dict[tuple[str, str], set]) -> set[tuple[str, str]]:
+    """The (project, source) pairs whose snapshot names other chunks than the
+    index holds for them."""
+    return {(meta['project'], meta['source']) for meta in metadata
+            if seen.get((meta['project'], meta['source']), set()) != {row['id'] for row in meta['manifest']}}
+
+
 def get_source_states(workspace: str | None = None) -> dict[str, dict]:
     """Fail visibly if provenance cannot be read; never infer an empty index."""
     states = {}
     fields = ["_mid", "source", "project", "source_hash", "source_size", "source_path", "source_mtime", "source_type", "doc_metadata", "source_device", "source_path_local", "source_relative_path", 'source_version', 'source_format', 'source_profile']
-    from . import source_snapshots
-    metadata = source_snapshots.list_metadata(workspace)
-    heads = {(row['project'], row['source']): row['version'] for row in metadata}
+    metadata, heads = _snapshot_heads(workspace)
     seen = {}
     for payload in _scroll_all(fields, workspace=workspace):
         key = (payload.get('project', ''), payload.get('source', ''))
@@ -1245,12 +1324,12 @@ def get_source_states(workspace: str | None = None) -> dict[str, dict]:
             if (previous and payload.get('source_type') == 'audio'
                     and previous.get('doc_metadata', {}).get('audio_profile') != payload.get('doc_metadata', {}).get('audio_profile')):
                 payload = {**payload, 'source_hash': ''}
-            if payload.get('source_format') and heads.get((payload.get('project', ''), source)) != payload.get('source_version'):
+            if _behind_head(payload, heads):
                 payload = {**payload, 'source_hash': ''}
             states[source] = payload
-    for meta in metadata:
-        if meta['source'] in states and seen.get((meta['project'], meta['source']), set()) != {r['id'] for r in meta['manifest']}:
-            states[meta['source']]['source_hash'] = ''
+    for _, source in _unlike_manifest(metadata, seen):
+        if source in states:
+            states[source]['source_hash'] = ''
     return states
 
 
@@ -1271,9 +1350,7 @@ def get_source_mtimes(workspace: str | None = None, learner_version: int | None 
     memories, 0 when one has none or, given ``learner_version``, when another
     learner version wrote it."""
     out: dict[str, float] = {}
-    from . import source_snapshots
-    metadata = source_snapshots.list_metadata(workspace)
-    heads = {(row['project'], row['source']): row['version'] for row in metadata}
+    metadata, heads = _snapshot_heads(workspace)
     seen = {}
     try:
         for pl in _scroll_all(["_mid", "source", "project", "source_mtime", "learner_version", 'source_version', 'source_format', 'source_profile'], workspace=workspace):
@@ -1284,15 +1361,14 @@ def get_source_mtimes(workspace: str | None = None, learner_version: int | None 
                 m = 0.0
             if source_profile is not None and pl.get('source_profile') != source_profile:
                 m = 0.0
-            if pl.get('source_format') and heads.get((pl.get('project', ''), s)) != pl.get('source_version'):
+            if _behind_head(pl, heads):
                 m = 0.0
             if s:
                 out[s] = min(out.get(s, float("inf")), m or 0.0)
     except Exception:
         pass
-    for meta in metadata:
-        if seen.get((meta['project'], meta['source']), set()) != {r['id'] for r in meta['manifest']}:
-            out[meta['source']] = 0.0
+    for _, source in _unlike_manifest(metadata, seen):
+        out[source] = 0.0
     return out
 
 
@@ -1301,29 +1377,47 @@ def get_url_sources(workspace: str | None = None) -> dict[str, dict]:
 
     Only includes records with source_type == "url" that this device
     recorded: an imported record (from sync) is evidence, not authority to
-    fetch on this machine. Deduplicates on source_url (picks first hit per
-    URL — all chunks of one URL share the same etag/last_modified).
+    fetch on this machine. Deduplicates on source_url (first project per URL).
+
+    A URL whose chunks disagree on etag, last_modified or version, or do not
+    match its published snapshot, was left half replaced: its etag and
+    last_modified are blank, so the next refresh fetches it again and the
+    replacement prunes what is left of the old version.
     """
     from .device import recorded_here
-    out: dict[str, dict] = {}
+    found: dict[tuple[str, str], dict] = {}
+    unfinished = set()
+    seen = {}
     try:
+        metadata, heads = _snapshot_heads(workspace)
         for pl in _scroll_all(
-            ["source", "source_url", "source_type", "etag", "last_modified", "project", "recorded_device"],
+            ["_mid", "source", "source_url", "source_type", "etag", "last_modified", "project", "recorded_device",
+             "source_version", "source_format"],
             workspace=workspace,
         ):
-            if pl.get("source_type") != "url" or not recorded_here(pl):
+            key = (pl.get("project", "") or "", pl.get("source", "") or "")
+            if pl.get("source_type") != "url":
+                continue  # a memory stored under the page's address is not one of its chunks
+            seen.setdefault(key, set()).add(pl.get("_mid"))
+            if not recorded_here(pl):
                 continue
             url = pl.get("source_url") or pl.get("source")
-            if not url or url in out:
+            if not url:
                 continue
-            out[url] = {
-                "etag": pl.get("etag", "") or "",
-                "last_modified": pl.get("last_modified", "") or "",
-                "source": pl.get("source", "") or url,
-                "project": pl.get("project", "") or "",
-            }
+            version = (pl.get("etag", "") or "", pl.get("last_modified", "") or "", pl.get("source_version"))
+            first = found.setdefault(key, {"url": url, "version": version})
+            if first["version"] != version or _behind_head(pl, heads):
+                unfinished.add(key)
+        unfinished |= _unlike_manifest(metadata, seen) & found.keys()
     except Exception:
         pass
+    out: dict[str, dict] = {}
+    for key, first in found.items():
+        if first["url"] in out:
+            continue
+        etag, last_modified, _ = ("", "", None) if key in unfinished else first["version"]
+        out[first["url"]] = {"etag": etag, "last_modified": last_modified,
+                             "source": key[1] or first["url"], "project": key[0]}
     return out
 
 

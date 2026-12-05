@@ -140,13 +140,16 @@ class PairedSyncTests(unittest.TestCase):
             await self.repeat()
             self.assertEqual([(s, w) for s, w, _ in self.imports], [('b', 'from-b'), ('a', 'from-a')])
             self.assertIsNotNone(sync_pairs.pairs()[0]['last_sync'])
-            # When the completed exchange began: a claim made before it has reached the other device (ADR 0224).
+            # Only completed outbound Board reconciliation confirms delivery (ADR 0224).
             self.assertGreaterEqual(sync_pairs.pairs()[0]['last_exchange_began'], began)
+            delivered = sync_pairs.pairs()[0]['last_board_exchange_began']
+            self.assertGreaterEqual(delivered, began)
             self.imports.clear()
             began = time.time()
             await self.repeat()  # unchanged signatures: control only
             self.assertEqual(self.imports, [])
             self.assertGreaterEqual(sync_pairs.pairs()[0]['last_exchange_began'], began)
+            self.assertEqual(sync_pairs.pairs()[0]['last_board_exchange_began'], delivered)
             # A failed import/checkpoint on just one endpoint must make BOTH
             # endpoints retry, rather than one closing an apparently idle room.
             sync_pairs.update(pair['id'], local_digest=None)
@@ -173,6 +176,38 @@ class PairedSyncTests(unittest.TestCase):
                     self.side.reset(token)
             self.scenario(scenario)
 
+    def test_an_older_peer_does_not_keep_receiving_an_end_it_cannot_apply(self):
+        extras_offered = sync_delta.extras_offered
+
+        def capabilities():
+            offered = extras_offered()
+            if self.side.get() == 'b':
+                offered.pop('fact_ends', None)
+            return offered
+
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint)
+            key = '["api", "uses", "redis", 1]'
+            self.manifests['a']['facts'][key] = 2.0
+            self.manifests['b']['facts'][key] = 0.0
+            with patch.object(sync_delta, 'extras_offered', side_effect=capabilities):
+                await self.repeat()
+                self.assertFalse([keys['facts'] for _, keys in self.sent if 'facts' in keys])
+                self.sent.clear()
+                await self.repeat()
+                self.assertEqual(self.sent, [])
+                self.manifests['a']['memories']['c' * 16] = 0.0
+                await self.repeat()
+                self.assertTrue(self.sent)
+                self.assertFalse([keys['facts'] for _, keys in self.sent if 'facts' in keys])
+            # Upgrading changes the digest even though the peer's records
+            # are identical, so the end can move on the very next exchange.
+            self.sent.clear()
+            await self.repeat()
+            self.assertEqual([(side, keys['facts']) for side, keys in self.sent if 'facts' in keys], [('a', [key])])
+
+        self.scenario(scenario)
+
     def test_receive_only_and_declined_push_cannot_widen_on_reconnect(self):
         for direction, decision in (('receive', 'accept'), ('both', 'reject')):
             async def scenario(endpoint, relay):
@@ -181,6 +216,12 @@ class PairedSyncTests(unittest.TestCase):
                 self.imports.clear()
                 await self.repeat()
                 self.assertEqual([(s, w) for s, w, _ in self.imports], [('b', 'from-b')])
+                self.assertIsNotNone(sync_pairs.pairs()[0].get('last_board_exchange_began'))
+                token = self.side.set('b')
+                try:
+                    self.assertIsNone(sync_pairs.pairs()[0].get('last_board_exchange_began'))
+                finally:
+                    self.side.reset(token)
             self.scenario(scenario)
 
     def test_pause_on_either_endpoint_stops_data_and_can_resume(self):
@@ -193,11 +234,14 @@ class PairedSyncTests(unittest.TestCase):
             self.imports.clear()
             await self.repeat()
             self.assertEqual(self.imports, [])
+            self.assertIsNone(sync_pairs.pairs()[0].get('last_board_exchange_began'))
+            self.assertTrue(sync_pairs.pairs()[0]['peer_paused'])
             token = self.side.set('b')
             sync_pairs.set_enabled(pair_id, True)
             self.side.reset(token)
             await self.repeat()
             self.assertEqual(len(self.imports), 2)
+            self.assertFalse(sync_pairs.pairs()[0]['peer_paused'])
         self.scenario(scenario)
 
     def test_forget_requires_confirmation_and_deletes_both_capabilities_after_ack(self):
@@ -648,19 +692,21 @@ class PairedSyncTests(unittest.TestCase):
             self.export.assert_not_called()  # no whole-workspace export
         self.scenario(scenario)
 
-    def deleted_on(self, side, workspace, keys):
+    def deleted_on(self, side, workspace, keys, copies=None):
         from imprint import sync_deletions
         token = self.side.set(side)
         try:
-            sync_deletions.record(workspace, {key: time.time() for key in keys})
+            sync_deletions.record(workspace, {key: time.time() for key in keys}, copies=copies)
         finally:
             self.side.reset(token)
 
-    def applying(self, applied):
+    def applying(self, applied, copies=None):
         from imprint import sync_deletions
 
-        def apply(workspace, requested, local):
+        def apply(workspace, requested, local, sent=None):
             applied.append((self.side.get(), workspace, set(requested['memories'])))
+            if copies is not None:
+                copies.append(sent)
             return {'memories': sorted(requested['memories'])}
         return patch.object(sync_deletions, 'apply', side_effect=apply)
 
@@ -680,6 +726,28 @@ class PairedSyncTests(unittest.TestCase):
             self.assertEqual(dict(self.sent)['b'], {'memories': ['b' * 16]})
             self.assertEqual(self.record('b')['last_result']['deleted'], {'memories': 1})
             self.assertNotIn('deleted', self.record('a')['last_result'])
+        self.scenario(scenario)
+
+    def test_a_deletion_travels_with_when_its_copy_was_recorded_and_without_it_from_an_older_release(self):
+        # ADR 0353: the copy's time goes beside the deletion; a deletion
+        # recorded without one (as an older release records them) goes without.
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint)
+            self.manifests['b']['memories']['c' * 16] = 0.0
+            self.manifests['b']['memories']['d' * 16] = 0.0
+            self.deleted_on('a', 'from-a', ['c' * 16], copies={'c' * 16: 1234.5})
+            self.deleted_on('a', 'from-a', ['d' * 16])
+            applied, copies = [], []
+            with self.applying(applied, copies):
+                await self.repeat()
+            self.assertEqual(applied, [('b', 'from-b', {'c' * 16, 'd' * 16})])
+            self.assertEqual([sent['memories'] for sent in copies], [{'c' * 16: 1234.5}])
+            self.manifests['b']['memories']['e' * 16] = 0.0
+            self.deleted_on('a', 'from-a', ['e' * 16])
+            from imprint import sync_deletions
+            with self.applying(applied, copies), patch.object(sync_deletions, 'copies_of', return_value={}):
+                await self.repeat()
+            self.assertEqual(copies[-1], {})  # no copies frame: compared by time, as before
         self.scenario(scenario)
 
     def test_a_device_that_may_not_send_cannot_make_the_other_delete(self):

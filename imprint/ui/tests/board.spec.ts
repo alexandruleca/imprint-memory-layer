@@ -754,6 +754,16 @@ test('the Dispatcher strip marks a role switch as a temporary stopgap and shows 
   expect(changes[1]).toEqual({ roles: ['work', 'land'] });
 });
 
+test('the Dispatcher strip shows one workspace claim hold', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  await mockDispatch(page, { claim_hold: 'Bedrock paused the pairing, so it cannot receive Board changes' });
+  await page.goto('/agents/#board');
+  const strip = page.getByRole('region', { name: 'Dispatcher', exact: true });
+  await strip.getByRole('button', { name: '1 need a look' }).click();
+  await expect(strip.getByText('Dispatched claims on hold · Bedrock paused the pairing, so it cannot receive Board changes')).toHaveCount(1);
+});
+
 test('the Dispatcher strip shows this device\'s gh calls and the GitHub budget left, and what the gate holds (ADR 0326)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());

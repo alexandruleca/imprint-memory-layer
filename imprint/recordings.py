@@ -227,7 +227,8 @@ def delete(recording_id: str, workspace: str | None = None) -> None:
     """Delete the recording, its transcript and the memories made from it."""
     meta = get(recording_id)
     from . import sync_deletions
-    sync_deletions.record(None, [recording_id], dataset='recordings')  # Its folder goes on paired devices (ADR 0177).
+    # Its folder goes on paired devices (ADR 0177), compared by when it started (ADR 0353).
+    sync_deletions.record(None, [recording_id], dataset='recordings', copies={recording_id: meta.get('started_at')})
     from . import vectorstore as vs
     vs.delete_by_source(SOURCE + recording_id, workspace or meta.get('workspace') or None, propagate='all')
     shutil.rmtree(_folder(recording_id), ignore_errors=True)

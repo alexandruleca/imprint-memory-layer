@@ -39,7 +39,9 @@ It reuses its own existing Task worktree.
 ## What a run leaves alone
 
 When a run starts, Imprint records the project's branches, tags and replace refs, except `task/` and `land/` branches, and the main checkout's HEAD.
-When it ends, however it ends, Imprint compares them, and a comment to you on the Task lists each one that moved, appeared or went, and a changed HEAD.
+When it ends, however it ends, Imprint compares them, and a comment to you on the Task lists each one that moved, appeared or went, and a changed HEAD: the first 50 in a code block, and how many more.
+The run's end is recorded whatever happens to that comment: when the Board refuses it (its Task was deleted meanwhile), the list goes to the dashboard server's log.
+The record leaves the run's row once compared.
 Imprint itself changes none of them during a run, so each listed change is either yours or the session's: check the ones you did not make before you pull, push or commit in that checkout.
 Nothing is put back for you.
 Imprint's own git commands start `git --no-replace-objects`, and each session gets `GIT_NO_REPLACE_OBJECTS=1`, so a review reads, and Deploy merges, the objects the commit ids name.

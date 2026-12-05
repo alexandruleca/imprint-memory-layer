@@ -111,7 +111,7 @@ class TwoDevicesTests(unittest.TestCase):
                     began = time.time()
                     for device in devices:
                         with self._as(device):
-                            sync_pairs.update('pair', last_exchange_began=began)
+                            sync_pairs.update('pair', last_board_exchange_began=began)
                     exchanged = True
             time.sleep(0.1)
         said = {}

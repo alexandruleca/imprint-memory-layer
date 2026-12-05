@@ -73,8 +73,6 @@ QDRANT_NO_SPAWN = _get("qdrant.no_spawn")
 CHUNK_OVERLAP = _get("chunker.overlap")
 CHUNK_SIZE_CODE = _get("chunker.size_code")
 CHUNK_SIZE_PROSE = _get("chunker.size_prose")
-# Legacy alias
-CHUNK_SIZE_CHARS = int(os.environ.get("IMPRINT_CHUNK_SIZE", str(CHUNK_SIZE_PROSE)))
 CHUNK_HARD_MAX = _get("chunker.hard_max")
 
 # ── Hugging Face Hub ───────────────────────────────────────────
