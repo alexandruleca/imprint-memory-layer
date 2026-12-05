@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import httpx
 
-from imprint.http_security import local_origin, local_host, loopback_address
+from imprint.http_security import local_origin, local_host, loopback_address, own_origin
 from emulation import slack
 
 
@@ -24,6 +24,19 @@ class OriginTests(unittest.TestCase):
         for host in ('attacker.example', '127.0.0.1.evil.test', 'localhost/path',
                      'localhost?host=foo', 'user@localhost', '', 'localhost:bad'):
             self.assertFalse(local_host(host), host)
+
+    def test_own_origin_is_the_host_the_request_was_sent_to(self):
+        for host in ('127.0.0.1:8420', 'localhost:8420', '[::1]:8420', 'localhost'):
+            self.assertTrue(own_origin('http://' + host, host), host)
+        for origin, host in (('http://localhost:3000', 'localhost:8420'),
+                             ('http://127.0.0.1:8421', '127.0.0.1:8420'),
+                             ('http://localhost:8420', '127.0.0.1:8420'),
+                             ('https://localhost:8420', 'localhost:8420'),
+                             ('http://localhost:8420/', 'localhost:8420'),
+                             ('http://evil.example:8420', 'evil.example:8420'),
+                             ('null', 'localhost:8420'), ('', '')):
+            self.assertFalse(own_origin(origin, host), (origin, host))
+
     def test_loopback_dashboard_and_dev_server(self):
         for origin in ('http://127.0.0.1:8420', 'http://localhost:3000', 'http://[::1]:8420'):
             self.assertTrue(local_origin(origin), origin)
@@ -36,13 +49,63 @@ class OriginTests(unittest.TestCase):
 
 
 class APIBoundaryTests(unittest.IsolatedAsyncioTestCase):
-    async def request(self, peer, path='/api/ping', headers=None, method='GET'):
+    async def request(self, peer, path='/api/ping', headers=None, method='GET',
+                      base_url='http://127.0.0.1:8420', **kwargs):
         from imprint.api import app
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app, client=peer),
-            base_url='http://127.0.0.1:8420',
+            base_url=base_url,
         ) as client:
-            return await client.request(method, path, headers=headers)
+            return await client.request(method, path, headers=headers, **kwargs)
+
+    async def create_workspace(self, headers, base_url='http://127.0.0.1:8420'):
+        return await self.request(('127.0.0.1', 1234), '/api/workspace/create', headers, 'POST',
+                                  base_url, json={'name': 'scratch'})
+
+    async def test_only_the_dashboards_own_origin_may_call_it(self):
+        # ADR 0355: a page on another port of this machine is another origin.
+        preflight = {'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'content-type'}
+        with patch('imprint.api.config.register_workspace', return_value=True) as create, \
+                patch('imprint.api.config.get_active_workspace', return_value='default'), \
+                patch('imprint.api.config.get_known_workspaces', return_value=['default', 'scratch']):
+            for origin in ('http://localhost:3000', 'http://127.0.0.1:3000', 'http://127.0.0.1:8421',
+                           'http://[::1]:5173', 'http://localhost:8420', 'http://[::1]:8420'):
+                for method in ('GET', 'OPTIONS'):
+                    response = await self.request(('127.0.0.1', 1234), headers={'Origin': origin, **preflight},
+                                                  method=method)
+                    self.assertEqual(response.status_code, 403, (origin, method))
+                    self.assertNotIn('access-control-allow-origin', response.headers, (origin, method))
+                response = await self.create_workspace({'Origin': origin})
+                self.assertEqual(response.status_code, 403, origin)
+                self.assertNotIn('access-control-allow-origin', response.headers, origin)
+            create.assert_not_called()
+
+            # The dashboard itself, at each loopback name, and clients that send no Origin.
+            for base_url in ('http://127.0.0.1:8420', 'http://localhost:8420', 'http://[::1]:8420'):
+                response = await self.create_workspace({'Origin': base_url}, base_url)
+                self.assertEqual(response.status_code, 200, base_url)
+            self.assertEqual((await self.create_workspace({})).status_code, 200)
+            self.assertEqual(create.call_count, 4)
+
+    async def test_a_development_origin_is_allowed_only_when_named(self):
+        from imprint.api import app
+        dev = 'http://localhost:3000'
+        preflight = {'Origin': dev, 'Access-Control-Request-Method': 'POST',
+                     'Access-Control-Request-Headers': 'content-type, x-imprint-dashboard'}
+        with patch.object(app.state, 'dev_origins', frozenset({dev})):
+            response = await self.request(('127.0.0.1', 1234), method='OPTIONS', headers=preflight)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers['access-control-allow-origin'], dev)
+            response = await self.request(('127.0.0.1', 1234), headers={'Origin': dev})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers['access-control-allow-origin'], dev)
+            for origin in ('http://localhost:3001', 'http://127.0.0.1:3000'):
+                response = await self.request(('127.0.0.1', 1234), headers={'Origin': origin})
+                self.assertEqual(response.status_code, 403, origin)
+            # The dashboard's own pages are same-origin and get no CORS grant.
+            response = await self.request(('127.0.0.1', 1234), headers={'Origin': 'http://127.0.0.1:8420'})
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn('access-control-allow-origin', response.headers)
 
     async def test_local_connections_and_browser_boundaries(self):
         for address in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
@@ -80,6 +143,35 @@ class APIBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(config.host, '127.0.0.1')
         self.assertFalse(app.state.container_bind)
 
+    async def test_launcher_names_development_origins_only_with_dev(self):
+        from imprint.api import DashboardServer, app, main
+
+        def launch(*args):
+            with patch('sys.argv', ['imprint.api', '--no-browser', *args]), \
+                    patch('imprint.api.mount_static'), \
+                    patch.object(DashboardServer, 'run') as run:
+                main()
+            run.assert_called_once()
+            return app.state.dev_origins
+
+        with patch.object(app.state, 'dev_origins', frozenset()), \
+                patch.object(app.state, 'server', None):
+            self.assertEqual(launch(), frozenset())
+            self.assertEqual(launch('--dev'), frozenset())
+            self.assertEqual(launch('--dev', '--dev-origin', 'http://localhost:3000/',
+                                    '--dev-origin', 'http://127.0.0.1:3000'),
+                             frozenset({'http://localhost:3000', 'http://127.0.0.1:3000'}))
+            for args in (('--dev-origin', 'http://localhost:3000'),
+                         ('--dev', '--dev-origin', 'https://example.com'),
+                         ('--dev', '--dev-origin', 'http://evil.example:3000'),
+                         ('--dev', '--dev-origin', 'http://localhost:3000/app')):
+                with patch('sys.argv', ['imprint.api', '--no-browser', *args]), \
+                        patch.object(DashboardServer, 'run') as run:
+                    with self.assertRaises(SystemExit) as error:
+                        main()
+                    self.assertEqual(error.exception.code, 2, args)
+                    run.assert_not_called()
+
     async def test_public_launcher_binds_are_rejected(self):
         from imprint.api import DashboardServer, main
         for host in ('0.0.0.0', '::', '192.168.1.2'):
@@ -101,7 +193,9 @@ class LegacyGraphBoundaryTests(unittest.TestCase):
             with patch('imprint.cli_viz.chat_store.create_session') as create:
                 for method in ('GET', 'POST', 'DELETE', 'OPTIONS'):
                     for headers in ({'Host': 'evil.example'}, {'Origin': 'https://evil.example'},
-                                    {'Origin': 'null'}, {'Origin': ''}):
+                                    {'Origin': 'null'}, {'Origin': ''},
+                                    {'Origin': 'http://localhost:3000'},
+                                    {'Origin': f'http://127.0.0.1:{server.server_address[1] + 1}'}):
                         connection = http.client.HTTPConnection(*server.server_address, timeout=slack(10))
                         try:
                             connection.request(method, '/api/chat/sessions', headers=headers)
@@ -111,7 +205,7 @@ class LegacyGraphBoundaryTests(unittest.TestCase):
                 create.assert_not_called()
             connection = http.client.HTTPConnection(*server.server_address, timeout=slack(10))
             try:
-                connection.request('GET', '/')
+                connection.request('GET', '/', headers={'Origin': 'http://127.0.0.1:%d' % server.server_address[1]})
                 response = connection.getresponse()
                 self.assertEqual(response.status, 200)
                 self.assertIsNone(response.getheader('Access-Control-Allow-Origin'))

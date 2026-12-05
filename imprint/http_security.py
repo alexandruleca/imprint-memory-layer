@@ -30,3 +30,9 @@ def local_host(host: str) -> bool:
     if not host or any(character in host for character in '/?#@\\'):
         return False
     return local_origin('http://' + host)
+
+
+def own_origin(origin: str, host: str) -> bool:
+    """True when a browser Origin is the listener's own: http:// and the loopback Host
+    the request was sent to. A page on another port of this machine is another origin (ADR 0355)."""
+    return local_host(host) and origin == 'http://' + host
