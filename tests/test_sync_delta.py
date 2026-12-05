@@ -211,7 +211,9 @@ class ManifestTests(unittest.TestCase):
 
 class SnapshotDeletionTests(unittest.TestCase):
     def test_an_imported_head_whose_chunks_were_deleted_here_is_refused(self):
-        """A peer must not restore a snapshot head for memories deleted here."""
+        """A peer must not restore a snapshot head for memories deleted here,
+        including a differently redacted copy of the same source; a newer
+        re-ingest still publishes."""
         from imprint import sync_deletions
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(config, 'get_data_dir', return_value=Path(directory)):
@@ -221,17 +223,27 @@ class SnapshotDeletionTests(unittest.TestCase):
             snap = source_snapshots.prepare(doc, rows, 'file.txt', 'shop')
             self.assertTrue(source_snapshots.publish(snap, 'default'))
             mid = snap['metadata']['manifest'][0]['id']
+            when = snap['metadata']['updated_at']
             sync_deletions.record('default', [mid])
-            with source_snapshots._db() as conn:
-                conn.execute('DELETE FROM heads')
+            source_snapshots.remove('file.txt', 'shop', 'default')
+            # Same chunk ids.
             peer = source_snapshots.prepare(doc, rows, 'file.txt', 'shop')
-            peer['metadata']['updated_at'] = snap['metadata']['updated_at'] + 10
+            peer['metadata']['updated_at'] = when + 10
             self.assertFalse(source_snapshots.publish(peer, 'default', imported=True))
+            # Differently redacted text → different chunk ids, same source age.
+            other = {'text': 'hello [REDACTED:secret:5]\n', 'kind': 'text', 'metadata': {}}
+            other_rows = [{'content': other['text'], 'source_start': 0, 'source_end': len(other['text']),
+                           'source_prefix': '', 'chunk_index': 0}]
+            alt = source_snapshots.prepare(other, other_rows, 'file.txt', 'shop')
+            alt['metadata']['updated_at'] = when
+            self.assertNotEqual(alt['metadata']['manifest'][0]['id'], mid)
+            self.assertFalse(source_snapshots.publish(alt, 'default', imported=True))
+            # Newer re-ingest after the removal.
             doc2 = {'text': 'hello world!\n', 'kind': 'text', 'metadata': {}}
             rows2 = [{'content': doc2['text'], 'source_start': 0, 'source_end': len(doc2['text']),
                       'source_prefix': '', 'chunk_index': 0}]
             fresh = source_snapshots.prepare(doc2, rows2, 'file.txt', 'shop')
-            fresh['metadata']['updated_at'] = snap['metadata']['updated_at'] + 20
+            fresh['metadata']['updated_at'] = when + 20
             self.assertNotEqual(fresh['metadata']['manifest'][0]['id'], mid)
             self.assertTrue(source_snapshots.publish(fresh, 'default', imported=True))
 
