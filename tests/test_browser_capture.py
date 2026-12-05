@@ -240,6 +240,40 @@ class BrowserAPITests(TemporaryData, unittest.IsolatedAsyncioTestCase):
         with patch.object(app.state, 'container_bind', True):
             self.assertEqual((await self.request('/api/browser/local/status', peer=('172.17.0.1', 80))).status_code, 403)
 
+    async def test_the_extension_reaches_the_capture_api_whatever_site_its_browser_names(self):
+        # ADR 0360: a browser may mark an extension's requests as from another site.
+        # The capture API's own boundary judges them; another site's page gets nothing.
+        prefix = '/api/browser/local/'
+        origin = browser.extension_origin(EXTENSION)
+        for site in ('cross-site', 'same-site', 'none'):
+            with self.subTest(site=site):
+                named = {'X-Imprint-Extension-Id': EXTENSION, 'Sec-Fetch-Site': site}
+                self.assertEqual((await self.request(prefix + 'status', headers=named)).status_code, 200)
+                result = await self.request(prefix + 'captures', method='POST', headers={**named, 'Origin': origin},
+                                            json={**capture(), 'workspace': 'other'})
+                self.assertEqual(result.status_code, 202, result.text)
+                self.assertEqual((await self.request(prefix + 'jobs/' + result.json()['job_id'],
+                                                     headers=named)).status_code, 200)
+                preflight = await self.request(prefix + 'captures', method='OPTIONS', headers={
+                    'Origin': origin, 'Sec-Fetch-Site': site, 'Access-Control-Request-Method': 'POST',
+                    'Access-Control-Request-Headers': 'content-type, x-imprint-extension-id'})
+                self.assertEqual(preflight.status_code, 204)
+                paired = await self.request(headers={**self.headers, 'Sec-Fetch-Site': site})
+                self.assertEqual(paired.status_code, 200, paired.text)
+        with patch.object(queue, 'enqueue') as enqueue:
+            for headers in ({'Sec-Fetch-Site': 'cross-site'},
+                            {'Sec-Fetch-Site': 'same-site', 'Origin': 'http://127.0.0.1:3000'},
+                            {'Sec-Fetch-Site': 'cross-site', 'Origin': 'https://example.com',
+                             'Access-Control-Request-Method': 'POST',
+                             'Access-Control-Request-Headers': 'content-type, x-imprint-extension-id'}):
+                for method, path in (('GET', prefix + 'status'), ('POST', prefix + 'captures'),
+                                     ('OPTIONS', prefix + 'captures'), ('GET', '/api/browser/status')):
+                    result = await self.request(path, method=method, headers=headers,
+                                                **({'json': {**capture(), 'workspace': 'other'}} if method == 'POST' else {}))
+                    self.assertEqual(result.status_code, 403, (method, path, headers))
+                    self.assertEqual(result.json()['detail'], 'Requests from other sites are not allowed')
+            enqueue.assert_not_called()
+
     async def test_binary_upload_is_bounded_and_can_be_retried_without_reuploading(self):
         path = '/api/browser/local/files'
         metadata = {'filename': 'résumé.txt', 'project': 'reading', 'workspace': 'other'}

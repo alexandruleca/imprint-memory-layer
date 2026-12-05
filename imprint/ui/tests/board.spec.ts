@@ -692,6 +692,40 @@ test('the Dispatcher strip is one line whose role toggles switch roles, and open
   await expect(pills.getByRole('button', { name: 'Work', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+/** The strip's status requests, method and address, in order. */
+async function recordDispatchReads(page: Page) {
+  const asked: string[] = [];
+  await page.route(/\/api\/tasks\/dispatch(\/refresh)?(\?.*)?$/, route => {
+    const url = new URL(route.request().url());
+    asked.push(`${route.request().method()} ${url.pathname}${url.search}`);
+    return route.fallback();
+  });
+  return asked;
+}
+
+test('the strip checks the clients with the person\'s POST when it opens (ADR 0360)', async ({ page }) => {
+  await base(page, { mode: 'advanced', tutorials: false });
+  await mockBoard(page, board());
+  await mockDispatch(page);
+  const asked = await recordDispatchReads(page);
+  await page.goto('/agents/#board');
+  await expect(page.getByRole('region', { name: 'Dispatcher', exact: true })).toContainText('12/200 today');
+  expect(asked[0]).toBe('POST /api/tasks/dispatch/refresh');
+  await expect.poll(() => asked.length, { timeout: slack(10_000) }).toBeGreaterThan(1);  // then the strip's poll reads
+  expect(asked.slice(1)).toEqual(asked.slice(1).map(() => 'GET /api/tasks/dispatch'));
+});
+
+test('a page that can only read shows the strip from the clients\' last check (ADR 0360)', async ({ page }) => {
+  await base(page);  // opened without the launch secret
+  await mockBoard(page, board());
+  await mockDispatch(page);
+  const asked = await recordDispatchReads(page);
+  await page.goto('/agents/#board');
+  await expect(page.getByRole('region', { name: 'Dispatcher', exact: true })).toContainText('12/200 today');
+  expect(asked).toEqual(asked.map(() => 'GET /api/tasks/dispatch'));
+  expect(asked.length).toBeGreaterThan(0);
+});
+
 test('a role switch shows at once from its answer while the whole status is slow (ADR 0337)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());

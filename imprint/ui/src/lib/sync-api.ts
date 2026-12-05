@@ -5,11 +5,16 @@ import { API_BASE } from "./api-base";
 
 // ── Snapshot export / import ───────────────────────────────────
 
+/** The export hands over the whole workspace, so the API makes it only for a POST
+ * that carries the launch secret (ADR 0360); the answer is saved from a blob. */
 export async function downloadExport(): Promise<void> {
-  const res = await fetch(`${API_BASE}/api/sync/export/download`);
+  const res = await fetch(`${API_BASE}/api/sync/export/download`, {
+    method: "POST",
+    headers: personHeaders(),
+  });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || `Export failed: ${res.status}`);
+    throw new Error(refusalMessage(res.status, err, `Export failed: ${res.status}`));
   }
   const blob = await res.blob();
   const disposition = res.headers.get("Content-Disposition") || "";

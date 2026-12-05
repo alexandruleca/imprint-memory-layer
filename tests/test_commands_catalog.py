@@ -144,20 +144,27 @@ class WSLProfilesEndpointTests(FakeCLITestCase):
         script = (f'import sys, json\nassert sys.argv[1:] == ["wsl", "list", "--json"], sys.argv\n'
                   f'print(json.dumps({self.LISTING!r}))')
         with self.fake_cli(script), patch.object(commands.sys, 'platform', 'win32'):
-            response = request('GET', '/api/wsl')
+            response = request('POST', '/api/wsl')
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {'supported': True, **self.LISTING})
 
     def test_other_runtimes_say_so_without_probing(self):
         with self.fake_cli('raise SystemExit("probed")'), patch.object(commands.sys, 'platform', 'linux'):
-            response = request('GET', '/api/wsl')
+            response = request('POST', '/api/wsl')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['supported'], False)
+
+    def test_probing_runs_only_as_a_post(self):
+        # Probing can start a stopped distribution, so no GET reaches it (ADR 0360).
+        with patch.object(commands, 'wsl_profiles') as probe, patch.object(commands.sys, 'platform', 'win32'):
+            response = request('GET', '/api/wsl')
+        self.assertIn(response.status_code, (404, 405))
+        probe.assert_not_called()
 
     def test_a_listing_failure_is_reported(self):
         with self.fake_cli('import sys\nprint("Run imprint wsl from the Windows installation")\nsys.exit(1)'), \
                 patch.object(commands.sys, 'platform', 'win32'):
-            response = request('GET', '/api/wsl')
+            response = request('POST', '/api/wsl')
         self.assertEqual(response.status_code, 502)
         self.assertIn('Run imprint wsl from the Windows installation', response.json()['error'])
 

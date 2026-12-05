@@ -162,7 +162,7 @@ def catalog() -> dict:
 
 
 def wsl_profiles() -> dict:
-    """What GET /api/wsl serves: ``imprint wsl list --json`` on a Windows
+    """What POST /api/wsl answers: ``imprint wsl list --json`` on a Windows
     runtime, which probes every distribution and so can start stopped ones.
 
     WSL profiles connect to a Windows installation (ADR 0026); any other

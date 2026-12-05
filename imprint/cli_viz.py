@@ -27,7 +27,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from imprint import config, vectorstore as vs, imprint_graph as kg
 from imprint import topics as _topics
 from imprint import chat as chat_mod, chat_store
-from imprint.http_security import FRAME_HEADERS, local_host, loopback_address, own_origin
+from imprint.http_security import (FRAME_HEADERS, from_another_site, local_host, loopback_address, opens_a_page,
+                                   own_origin)
 from qdrant_client import models as qm
 
 DEFAULT_PORT = 8420
@@ -3468,9 +3469,12 @@ class VizHandler(http.server.BaseHTTPRequestHandler):
             return False
         origin = self.headers.get("Origin")
         host = self.headers.get("Host", "")
-        # Its own page's origin only, as the dashboard API (ADR 0355).
+        # Its own page's origin only, and nothing another site's page sends
+        # but a link to its page, as the dashboard API (ADRs 0355, 0360).
+        another_site = (from_another_site(self.headers)
+                        and not opens_a_page(self.command, urlparse(self.path).path, self.headers))
         if (not loopback_address(self.client_address[0]) or not local_host(host)
-                or (origin is not None and not own_origin(origin, host))):
+                or (origin is not None and not own_origin(origin, host)) or another_site):
             self.send_error(403, "Only local dashboard requests are allowed")
             return False
         return True

@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 
-// Mirrors GET /api/wsl (`imprint wsl list --json` on a Windows runtime) and
+// Mirrors POST /api/wsl (`imprint wsl list --json` on a Windows runtime) and
 // the queued `wsl` commands. The page's code names no target: the section
 // shows whatever targets the CLI's client table reports.
 const listing = (enrolledCursor: boolean) => ({
@@ -29,6 +29,8 @@ async function mockApi(page: Page, wsl: Record<string, unknown> | (() => Record<
   await page.route('**/api/fs/roots', route => route.fulfill({ json: { platform: 'Windows', roots: [], wsl: false } }));
   await page.route('**/api/config', route => route.fulfill({ json: { settings: [] } }));
   await page.route('**/api/wsl', route => {
+    // The API probes only on a POST, which no GET reaches (ADR 0360).
+    if (route.request().method() !== 'POST') return route.fulfill({ status: 405, json: { detail: 'Method Not Allowed' } });
     state.probes++;
     return route.fulfill({ json: typeof wsl === 'function' ? wsl() : wsl });
   });

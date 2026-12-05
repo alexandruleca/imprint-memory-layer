@@ -162,9 +162,20 @@ async def set_autonomy(request: Request):
 
 
 @router.get("/dispatch")
-def dispatch_status(refresh: bool = False):
+def dispatch_status():
     """This device's Dispatcher for the active workspace (ADR 0220): the
-    Board's strip; ``refresh`` checks the clients again (ADR 0222)."""
+    Board's strip, from the clients' last check."""
+    return _dispatch_status(refresh=False)
+
+
+@router.post("/dispatch/refresh")
+def dispatch_refresh():
+    """The strip's status after checking the clients again (ADR 0222), which
+    runs each client, so only as a POST (ADR 0360)."""
+    return _dispatch_status(refresh=True)
+
+
+def _dispatch_status(*, refresh: bool):
     from .dispatch import status
     try:
         return status.status(config.get_active_workspace(), projects=False, refresh=refresh)
