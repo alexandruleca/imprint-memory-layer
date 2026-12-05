@@ -61,7 +61,10 @@ def main():
             page = client.get('/')
             assert page.status_code == 200 and '<html' in page.text
             assert client.get('/api/ping', headers={'Origin': 'https://example.com'}).status_code == 403
-            assert client.get('/api/ping', headers={'Origin': 'http://localhost:8420'}).status_code == 200
+            # The dashboard's own origin is http:// and the Host it was sent to; the same port
+            # under another loopback name is another origin (ADR 0355).
+            assert client.get('/api/ping', headers={'Origin': 'http://localhost:8420'}).status_code == 403
+            assert client.get('/api/ping', headers={'Origin': 'http://127.0.0.1:8420'}).status_code == 200
             print('API health, static dashboard and origin boundary passed')
         if '--with-storage' in sys.argv or '--with-embeddings' in sys.argv:
             from imprint import qdrant_runner
