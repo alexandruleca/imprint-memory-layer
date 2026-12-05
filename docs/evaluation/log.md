@@ -15,9 +15,9 @@ Results that are not yet reproduced or that came out inconclusive say so.
 - [ ] Embedding cache for the 100k corpus (Windows Vulkan GPU)
 - [ ] Lifecycle runs at 0, 1k, 10k and 100k distractors, with latency and resources
 - [ ] Relevance gate: calibrate on the dev split, confirm on the test split
-- [ ] Agent pilot: five tasks, three arms, five repetitions (`evals/agents`)
-- [ ] Reliability fault injection (`evals/reliability`)
-- [ ] CI: fast checks in PR CI, the lifecycle eval on a schedule
+- [x] Agent pilot: five tasks, three arms, five repetitions (`evals/agents`, [agent pilot](agent-pilot.md))
+- [x] Reliability fault injection (`evals/reliability`, [reliability](reliability.md)), with fixes for three data-loss faults
+- [x] CI: the harnesses' unit tests in PR CI, the lifecycle eval weekly against `evals/memory/gates.json`
 - [ ] Scorecard, findings register, roadmap ([scorecard](scorecard.md))
 
 ## Log
@@ -66,3 +66,12 @@ Results that are not yet reproduced or that came out inconclusive say so.
   On the dev split, keep the floors whose answer visibility is at least hybrid's at every size; pick the one with the highest mean nDCG@10 over every size, if it beats hybrid; ties go to the lower floor.
   Adopt it as the default only if, on the test split, the paired nDCG@10 difference over every size has a 95% bootstrap interval above zero and it loses at most one answerable query's answer at any size.
   `python -m evals.memory.fusion RUN_DIR` applies the rule.
+- **Reliability fault injection.** Nine experiments on isolated data folders (`evals/reliability`, [reliability](reliability.md)): ingest killed, Qdrant killed under a running MCP server, Qdrant unable to start, malformed config, a corrupted index, a full disk, concurrent writers, oversized inputs and an interrupted start.
+  Nothing acknowledged was lost to a kill, a full disk or an interrupted start. Three faults lost data or stopped every process: a collection Qdrant did not load was replaced by an empty one, two replacements of one source deleted each other's chunks, and a bad `config.json` either stopped every entry point or was overwritten by the next change.
+  Four of seven index corruptions lost every note stored with `store`; ingested files came back byte for byte from their snapshots in all seven.
+- **Collection Qdrant did not load (c4bb23c0).** With a collection's `config.json` deleted, Qdrant skipped it and the next call created an empty collection over its folder. `_ensure_collection` now refuses, naming the folder and `qdrant.log`.
+- **Concurrent replacement of one source (4c4164f8).** In 6 trials of two simultaneous `ingest_content` calls with one name, 4 failed a caller on a Qdrant 404 and 1 emptied the source while both reported success. Replacements of one source now take turns through a lock file; the same experiment then left one complete version in 6 of 6 trials.
+- **Malformed config (73a5af09).** An unparseable `config.json` read as empty, and the next `config set`, `config reset <key>` or dashboard start rewrote it with only the new key. A wrong type stopped every entry point at import. `config set` accepted `model.dim -5`, `chunker.hard_max 0` (one-character chunks; an ingest never ended) and `qdrant.port 70000`.
+  Changes now refuse to overwrite a file they cannot read; lookups report a bad file or value once and use the next source; those settings have ranges.
+- **Doctor (6b1964ff).** `imprint doctor` lists every setting lookups skip under `config`, and asks for attention below 1 GiB free on the disk holding the data folder: Qdrant refused writes with 2 MiB left.
+- **Reliability, after the fixes.** At 6b1964ff, every malformed-config case warned with its key and file and stored, searched and ingested normally; `config set` refused all five bad values. A collection whose `config.json` was deleted was refused instead of replaced, and putting the file back brought all 10 notes back. A deleted WAL lost no notes in the first pass and all 10 in the second: what it loses depends on what Qdrant had flushed.

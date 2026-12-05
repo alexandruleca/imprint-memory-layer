@@ -1,0 +1,125 @@
+---
+title: Reliability under faults
+description: What happens to stored memories and indexed files when Imprint or Qdrant is killed, Qdrant cannot start, config is malformed, the index is corrupted, the disk fills, writers race or inputs are oversized; measured on isolated data folders, with the fixes that followed.
+---
+
+These experiments ask one question per fault: does Imprint keep what it acknowledged, and does it say clearly what went wrong?
+Each one runs on its own data folder and Qdrant port (17700-17799), never on an installation in use.
+`evals/reliability` holds the harness: `python -m evals.reliability.run [exp1 … exp9]` writes `evals/reliability/results.json`, which stays local because it holds paths and device names.
+Most experiments use fake embeddings, so they measure storage rather than model speed. The ingest-kill and large-input experiments use the real model on the CPU.
+Every run was on Linux (WSL2) on 2026-12-05. The first pass measured the code before the fixes below; the malformed-config, corrupted-index and concurrent-writer experiments ran again after them, at 6b1964ff.
+
+Verdicts: **OK** means nothing acknowledged was lost and any error was clear. **Degraded** means nothing was lost, but the error or the wait was poor. **Fail** means data was lost, or a process could not start.
+Two further findings went to the code and security audit (T-32wn6) and are not described here until their fixes ship.
+
+## Summary
+
+| Fault | Before | After |
+| --- | --- | --- |
+| Ingest killed (SIGKILL, random and three set points) | OK | |
+| Qdrant killed under a running MCP server | Fail: never restarted | Changed on the audit branch (T-32wn6); not remeasured here |
+| Qdrant cannot start | Degraded: 30-122 s per call | Changed on the audit branch; not remeasured here |
+| Malformed `config.json` | Fail | OK, except unknown keys, still ignored silently (73a5af09) |
+| Corrupted index | Fail in 4 of 7 corruptions | Fail in 4 of 7; the missing collection config is now recoverable (c4bb23c0) |
+| Disk full | Degraded: raw Qdrant errors | `imprint doctor` warns below 1 GiB free (6b1964ff); errors unchanged |
+| Two writers at once | Fail for one source | OK (4c4164f8) |
+| Oversized inputs | OK; one 20,000-character note takes 18 s and 3.6 GB on the CPU | |
+| Start interrupted | OK; a stopped lock holder blocks others for 181 s | |
+
+## Ingest killed
+
+A corpus of 35 files (30 one-chunk notes and five 20 KB files, 50 chunks) was ingested with real embeddings and killed with SIGKILL.
+After a kill at a random moment (81 s in, 8 points stored) the index held 8 chunks, no duplicates, and the queue lock was free for the next run.
+Kills at three set points inside one source's replacement (after its chunks are stored, before its snapshot is published, before old chunks are pruned) each left that source marked for repair, and the next `ingest` completed it: 50 points, 50 distinct memories, no duplicates.
+When a changed file was killed before pruning, old and new chunks coexisted (54 points, four positions doubled) and search returned both versions until the next run, which left exactly the new version.
+
+## Qdrant killed under a running MCP server
+
+With the MCP server up, the Qdrant daemon was killed.
+Every tool then failed (`Connection reset by peer`, `Connection refused`) and the server did not start Qdrant again; it answered only after another process did.
+Some read tools reported a missing memory or source instead of an unreachable store.
+The audit branch restarts the daemon and retries once, and makes those reads raise.
+
+## Qdrant cannot start
+
+| Case | Wait per call | Message |
+| --- | ---: | --- |
+| Port held by another HTTP server | 30 s | Not ready within 30 s; names `qdrant.log` |
+| Binary missing, offline | 122 s | `<urlopen error timed out>` |
+| Binary corrupt | 2 s | `Exec format error` with the path |
+| Binary exits at once | 32 s | Not ready within 30 s |
+
+The waits came from polling a child that had already exited and from a download without a deadline; the audit branch changes both.
+
+## Malformed config.json
+
+Each case wrote `config.json` by hand, then imported the package, listed settings, stored, searched and ingested, and started the MCP server.
+
+| config.json | Before | After |
+| --- | --- | --- |
+| Not valid JSON, or a list | Read as empty, silently; the next `config set`, `config reset <key>` or dashboard start rewrote it with only the new key | A warning names the file; defaults apply; changes refuse to overwrite it |
+| `"abc"` or `null` for a number | Every entry point stopped at import, naming neither key nor file | A warning names the key and the file; the default applies |
+| `"maybe"` for a switch | Read as off, silently | A warning names the key; the default applies |
+| `chunker.hard_max` 0 | Every chunk one character; an ingest never ended | Out of range: a warning, and the default applies |
+| `model.dim` -5 | Every Qdrant call failed with a 400 | Out of range: a warning, and the default applies |
+| Misspelled keys | Ignored silently | Unchanged: settings an older release removed are ignored the same way |
+| `config set` with -5, 0 or 70000 | Accepted | Refused with the range |
+
+`imprint doctor` lists everything lookups skip under `config`.
+
+## Corrupted index
+
+Ten notes were stored with `store` and twelve files ingested (18 chunks). Qdrant was stopped cleanly, a copy of the data folder was damaged in one way per case, and Qdrant was started on it.
+
+| Damage | Points readable | Stored notes lost | Re-ingest |
+| --- | ---: | ---: | --- |
+| WAL deleted | 28 of 28, then 18 of 28 | 0, then 10 | Nothing to restore: the files' chunks survived |
+| One segment deleted | 24 of 28, then 28 of 28 | 0 | Restores the files' chunks |
+| Vectors zeroed | 28 of 28 | 0 | Skips unchanged files, so search keeps ranking on zero vectors |
+| Payload file truncated | 0: reads fail with a 500 | 10 | Stops on the same 500 |
+| ID tracker overwritten | Qdrant does not start | 10 | Cannot run |
+| Collection `config.json` deleted | 0 | 10 | Before: Imprint created an empty collection over the folder. After: Imprint refuses, names the folder and `qdrant.log`, and leaves it alone |
+| Storage folder deleted | 0 | 10 | Restores the files' chunks |
+
+Where two figures are given, the two passes differed: what a deleted WAL or segment loses depends on what Qdrant had flushed by then.
+With the collection's `config.json` put back after the fix, Qdrant loaded all 10 notes again.
+`imprint restore` wrote all twelve files back byte for byte in every case, because source snapshots live outside Qdrant.
+Notes stored with `store` live only in Qdrant; a paired device's copy is their only other copy.
+
+## Disk full
+
+The data folder sat on a 400 MiB tmpfs that was then filled.
+No acknowledged write was lost. Every refused write said so, but as Qdrant's raw response (`500 … No space left on device: WAL buffer size exceeds available disk space`), and at zero bytes free `status` and `kg_edit` failed with SQLite's `disk I/O error`.
+Search kept working while the disk was full. Once space was freed, a new process stored, searched and added a fact, and every SQLite database passed `integrity_check`.
+Under a file-size limit (`ulimit -f`), the Qdrant that Imprint started inherited the limit and died on its first large write; the next process without the limit started it again.
+
+## Two writers at once
+
+| Case | Before | After |
+| --- | --- | --- |
+| Two processes store 20 notes each on a cold start (Qdrant not running) | 40 of 40 stored, one daemon, no corrupt WAL lines | |
+| Both store the same 20 notes | Same IDs returned, no duplicates | |
+| The same note four times, with whitespace and type changes | One memory | |
+| Both replace one `ingest_content` source with different text, 6 trials | 4 failed a caller on a Qdrant 404; 1 emptied the source while both reported success | 6 of 6 left one complete version |
+
+Replacements of one source now take turns through a lock file shared by this device's processes; a Qdrant that other devices write to directly is not covered.
+
+## Oversized inputs
+
+The limits hold in-process and over MCP: 20,000 characters for `store`, 4,000 for a query, 1,000,000 for `ingest_content`.
+A 100 MB `ingest_content` argument was refused in 2.4 s, and the server's memory peaked at 532 MiB.
+A 1,000,000-character `ingest_content` stored 203 chunks in 8.6 s with fake embeddings; storing it again under the same name stored none.
+With real embeddings on the CPU, one 20,000-character note took 18 s and the process peaked at 3.6 GB.
+
+## Start interrupted
+
+A starter killed right after it spawned Qdrant left a daemon that the next start adopted in 0.02 s.
+A starter and its daemon killed together, at three moments, left a stale PID file; each next start recovered in 2.5-5.8 s with every note present.
+A process stopped with Ctrl-Z while it held the start lock made every other process wait 181 s and then fail.
+
+## Not covered
+
+- Power loss, or a filesystem without `fsync` guarantees: SIGKILL keeps the page cache.
+- Windows and macOS.
+- Sync while either device fails, and the Board's databases under faults.
+- Corruption of the SQLite databases themselves.
