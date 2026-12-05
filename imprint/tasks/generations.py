@@ -46,9 +46,12 @@ def _compute(conn) -> tuple[dict[str, int], dict[str, str]]:
     for row in rows:
         uid, kind, actor, session = row['task'], row['kind'], row['actor'], row['session']
         data = json.loads(row['data'])
+        # A Dispatched MCP may keep the client's session on the event for
+        # authorization and name Generation via generation_session (ADR 0375).
+        attributed = data.get('generation_session') or session
         if kind == 'created':
             places[uid] = {'status': data.get('status') or 'backlog', 'from': None, 'holder': None}
-            generation[uid] = following(session) if actor == 'agent' and session in worked else 0
+            generation[uid] = following(attributed) if actor == 'agent' and attributed in worked else 0
             continue
         place = places.get(uid)
         if place is None:
@@ -66,7 +69,7 @@ def _compute(conn) -> tuple[dict[str, int], dict[str, str]]:
         elif kind in ('moved', 'released'):
             status = data.get('status') or place['status']
             # Imprint's own release of a Dispatched session's claim counts as that session's (ADR 0227).
-            mover = session if actor == 'agent' else place['holder'] if actor == 'system' else None
+            mover = attributed if actor == 'agent' else place['holder'] if actor == 'system' else None
             if mover in worked:
                 if status not in _IDLE and (place['status'] in _IDLE or place['from'] in _IDLE):
                     generation[uid] = max(generation[uid], following(mover))
