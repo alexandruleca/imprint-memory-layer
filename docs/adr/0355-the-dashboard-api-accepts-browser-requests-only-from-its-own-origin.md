@@ -6,7 +6,7 @@ description: A request that carries an Origin reaches the dashboard API only whe
 - Status: Amended
 - Date: 2026-12-05
 - Amends: [ADR 0004](0004-runtime-dependencies-and-local-boundaries.md) — which browser origins the dashboard API and the legacy graph server accept, and which get CORS
-- Amended by: [ADR 0360](0360-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md) — requests without an Origin: a browser's Sec-Fetch-Site now decides them
+- Amended by: [ADR 0367](0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md) — requests without an Origin: a browser's Sec-Fetch-Site now decides them
 - Related: [ADR 0024](0024-enforce-local-service-boundaries.md) (loopback peers and Host, unchanged), [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) and [ADR 0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md) (the person's actions need the per-launch secret), [ADR 0185](0185-local-chrome-capture.md) (the browser capture API's own boundary), [API](../api.md), [threat model](../threat-model.md)
 
 ## Context

@@ -85,7 +85,7 @@ _OWN_SITE = frozenset({'same-origin', 'none'})
 def from_another_site(headers) -> bool:
     """True when a browser marks the request as made by a page of another site:
     a Sec-Fetch-Site other than `same-origin` or `none`, such as `cross-site` or
-    `same-site`, which it sends with or without an Origin (ADR 0360). Clients
+    `same-site`, which it sends with or without an Origin (ADR 0367). Clients
     other than browsers send no such header."""
     value = headers.get('sec-fetch-site')
     return value is not None and value.strip().lower() not in _OWN_SITE
@@ -93,6 +93,6 @@ def from_another_site(headers) -> bool:
 
 def opens_a_page(method: str, path: str, headers) -> bool:
     """True for a top-level navigation to one of the listener's pages, as a link
-    from elsewhere opens it; an address under /api/ is never a page (ADR 0360)."""
+    from elsewhere opens it; an address under /api/ is never a page (ADR 0367)."""
     return (method in ('GET', 'HEAD') and path != '/api' and not path.startswith('/api/')
             and headers.get('sec-fetch-mode') == 'navigate' and headers.get('sec-fetch-dest') == 'document')

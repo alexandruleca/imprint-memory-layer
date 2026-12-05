@@ -29,7 +29,7 @@ async function mockApi(page: Page, wsl: Record<string, unknown> | (() => Record<
   await page.route('**/api/fs/roots', route => route.fulfill({ json: { platform: 'Windows', roots: [], wsl: false } }));
   await page.route('**/api/config', route => route.fulfill({ json: { settings: [] } }));
   await page.route('**/api/wsl', route => {
-    // The API probes only on a POST, which no GET reaches (ADR 0360).
+    // The API probes only on a POST, which no GET reaches (ADR 0367).
     if (route.request().method() !== 'POST') return route.fulfill({ status: 405, json: { detail: 'Method Not Allowed' } });
     state.probes++;
     return route.fulfill({ json: typeof wsl === 'function' ? wsl() : wsl });

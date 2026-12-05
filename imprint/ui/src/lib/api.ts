@@ -1010,7 +1010,7 @@ export type WslListing =
   | { supported: false; platform: string }
   | { supported: true; targets: { name: string; label: string }[]; distributions: WslDistribution[]; error?: string };
 
-/** Probes every WSL distribution, which can start stopped ones: a POST, which no GET reaches (ADR 0360). */
+/** Probes every WSL distribution, which can start stopped ones: a POST, which no GET reaches (ADR 0367). */
 export async function probeWslProfiles() {
   return fetchAPI<WslListing>("/api/wsl", { method: "POST" });
 }
@@ -1778,7 +1778,7 @@ export function getDispatch() {
   return fetchAPI<DispatchStatus>("/api/tasks/dispatch");
 }
 /** The status after checking the clients again, as the strip does when it first opens: a POST
- * that needs the launch secret, since a check runs each client (ADR 0360). */
+ * that needs the launch secret, since a check runs each client (ADR 0367). */
 export function refreshDispatch() {
   return fetchAPI<DispatchStatus>("/api/tasks/dispatch/refresh", { method: "POST" });
 }

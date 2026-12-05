@@ -1,5 +1,5 @@
 ---
-title: ADR 0360 — The dashboard API refuses other sites' requests and acts on no GET
+title: ADR 0367 — The dashboard API refuses other sites' requests and acts on no GET
 description: The dashboard API refuses every request a browser marks with a Sec-Fetch-Site other than same-origin or none, with or without an Origin, but for a named development origin, the browser extension on the capture API and links that open a dashboard page; and what a GET used to start runs only as a POST, the export download with the dashboard secret.
 ---
 

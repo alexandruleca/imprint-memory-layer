@@ -555,7 +555,7 @@
               "host": ["{{base_url}}"],
               "path": ["api", "sync", "export", "download"]
             },
-            "description": "Create + zip a snapshot of the active workspace and stream it to the client. A POST that needs the dashboard's per-launch secret (ADR 0360)."
+            "description": "Create + zip a snapshot of the active workspace and stream it to the client. A POST that needs the dashboard's per-launch secret (ADR 0367)."
           }
         },
         {

@@ -3470,7 +3470,7 @@ class VizHandler(http.server.BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         host = self.headers.get("Host", "")
         # Its own page's origin only, and nothing another site's page sends
-        # but a link to its page, as the dashboard API (ADRs 0355, 0360).
+        # but a link to its page, as the dashboard API (ADRs 0355, 0367).
         another_site = (from_another_site(self.headers)
                         and not opens_a_page(self.command, urlparse(self.path).path, self.headers))
         if (not loopback_address(self.client_address[0]) or not local_host(host)

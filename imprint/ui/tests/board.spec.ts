@@ -703,7 +703,7 @@ async function recordDispatchReads(page: Page) {
   return asked;
 }
 
-test('the strip checks the clients with the person\'s POST when it opens (ADR 0360)', async ({ page }) => {
+test('the strip checks the clients with the person\'s POST when it opens (ADR 0367)', async ({ page }) => {
   await base(page, { mode: 'advanced', tutorials: false });
   await mockBoard(page, board());
   await mockDispatch(page);
@@ -715,7 +715,7 @@ test('the strip checks the clients with the person\'s POST when it opens (ADR 03
   expect(asked.slice(1)).toEqual(asked.slice(1).map(() => 'GET /api/tasks/dispatch'));
 });
 
-test('a page that can only read shows the strip from the clients\' last check (ADR 0360)', async ({ page }) => {
+test('a page that can only read shows the strip from the clients\' last check (ADR 0367)', async ({ page }) => {
   await base(page);  // opened without the launch secret
   await mockBoard(page, board());
   await mockDispatch(page);

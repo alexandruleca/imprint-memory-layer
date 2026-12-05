@@ -82,7 +82,7 @@ class VoiceBoundaryTests(unittest.TestCase):
             start.assert_not_awaited()
 
     def test_websocket_refuses_what_a_browser_marks_as_from_another_site(self):
-        # ADR 0360: the API's HTTP middleware does not see sockets, so the socket checks Sec-Fetch-Site.
+        # ADR 0367: the API's HTTP middleware does not see sockets, so the socket checks Sec-Fetch-Site.
         own = "http://127.0.0.1:8420"
         with patch.object(voice.sessions.worker, "start", new_callable=AsyncMock) as start:
             for site in ("cross-site", "same-site"):

@@ -158,7 +158,7 @@ class APIBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(framing_headers(own), own)
 
     async def test_requests_a_browser_marks_as_from_another_site_are_refused(self):
-        # ADR 0360: Sec-Fetch-Site refuses them on every route, with or without an Origin.
+        # ADR 0367: Sec-Fetch-Site refuses them on every route, with or without an Origin.
         peer = ('127.0.0.1', 1234)
         refused = "Requests from other sites are not allowed"
         with patch('imprint.api.config.register_workspace', return_value=True) as create, \

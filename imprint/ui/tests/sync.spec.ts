@@ -400,7 +400,7 @@ test('a page without the launch secret says it can only read when pairing is ref
   await expect(panel.getByText(/This page can only read/)).toBeVisible();
 });
 
-test('a snapshot downloads from a POST that carries the launch secret (ADR 0360)', async ({ page }) => {
+test('a snapshot downloads from a POST that carries the launch secret (ADR 0367)', async ({ page }) => {
   const asked: { method: string; secret?: string }[] = [];
   await page.route('**/api/sync/export/download', route => {
     asked.push({ method: route.request().method(), secret: route.request().headers()['x-imprint-dashboard'] });

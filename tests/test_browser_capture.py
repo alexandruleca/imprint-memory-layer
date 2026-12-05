@@ -241,7 +241,7 @@ class BrowserAPITests(TemporaryData, unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.request('/api/browser/local/status', peer=('172.17.0.1', 80))).status_code, 403)
 
     async def test_the_extension_reaches_the_capture_api_whatever_site_its_browser_names(self):
-        # ADR 0360: a browser may mark an extension's requests as from another site.
+        # ADR 0367: a browser may mark an extension's requests as from another site.
         # The capture API's own boundary judges them; another site's page gets nothing.
         prefix = '/api/browser/local/'
         origin = browser.extension_origin(EXTENSION)

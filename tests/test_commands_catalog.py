@@ -155,7 +155,7 @@ class WSLProfilesEndpointTests(FakeCLITestCase):
         self.assertEqual(response.json()['supported'], False)
 
     def test_probing_runs_only_as_a_post(self):
-        # Probing can start a stopped distribution, so no GET reaches it (ADR 0360).
+        # Probing can start a stopped distribution, so no GET reaches it (ADR 0367).
         with patch.object(commands, 'wsl_profiles') as probe, patch.object(commands.sys, 'platform', 'win32'):
             response = request('GET', '/api/wsl')
         self.assertIn(response.status_code, (404, 405))

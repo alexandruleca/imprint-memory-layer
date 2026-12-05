@@ -166,7 +166,7 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(remote_message.status_code, 403)
 
     async def test_the_export_runs_only_as_a_post_that_carries_the_dashboard_secret(self):
-        # ADR 0360: the whole workspace leaves in the answer, so no GET makes it.
+        # ADR 0367: the whole workspace leaves in the answer, so no GET makes it.
         import tempfile
         from imprint import api
         secret = api.app.state.dashboard_secret

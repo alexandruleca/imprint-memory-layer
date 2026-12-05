@@ -36,7 +36,7 @@ _PERSON_ACTIONS = (
     # API makes as the person (the Dispatcher's switch and Ready for pickup
     # among them); the person's core memories, Organize decisions and skills;
     # pairing and sync; settings, but for the desktop app's own ``desktop.*``
-    # keys it writes from the tray; and updates. ADR 0360 adds the export the
+    # keys it writes from the tray; and updates. ADR 0367 adds the export the
     # dashboard downloads, which hands over the whole workspace.
     (_WRITES, re.compile(r"^/api/tasks(/.*)?$")),
     ("POST", re.compile(r"^/api/core(/[^/]+/resolve)?$")),

@@ -69,7 +69,7 @@ def hosted_options(project: str = ""):
 def hosted_models(project: str):
     """The models the client offers where ``project``'s session would run,
     as its own ``models`` command lists them, asked at most hourly: a GET
-    never asks again on request (ADR 0360)."""
+    never asks again on request (ADR 0367)."""
     try:
         place = clients.place(project, config.get_active_workspace())
         return {"models": clients.models(clients.CURSOR, place["distro"])}

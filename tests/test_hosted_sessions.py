@@ -445,7 +445,7 @@ class StopTests(HostedCase):
         session._kill()  # closes its pipes: the process is gone
 
     def test_the_models_route_never_asks_the_client_again_on_request(self):
-        # A GET acts on nothing (ADR 0360): asking the client again can start
+        # A GET acts on nothing (ADR 0367): asking the client again can start
         # a stopped WSL distribution, so the route answers from the hourly list.
         from imprint.api import app
         from dashboard_client import dashboard_client

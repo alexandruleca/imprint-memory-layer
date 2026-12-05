@@ -302,7 +302,7 @@ async def create_session(request: Request):
 
 def check_socket(websocket: WebSocket) -> bool:
     # The API's HTTP middleware does not see WebSockets, so the socket checks
-    # what the browser says itself: the Origin and Sec-Fetch-Site (ADR 0360).
+    # what the browser says itself: the Origin and Sec-Fetch-Site (ADR 0367).
     origin = websocket.headers.get("origin", "")
     return bool(websocket.client and loopback_address(websocket.client.host)
                 and local_host(websocket.headers.get("host", "")) and local_origin(origin)

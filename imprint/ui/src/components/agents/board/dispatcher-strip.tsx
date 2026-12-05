@@ -326,7 +326,7 @@ function Part({ title, count, children }: { title: string; count?: number; child
  */
 export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: string) => void }) {
   // The clients are checked again when the strip first opens, then hourly by the server (ADR 0222).
-  // The check is the person's POST (ADR 0360): a page that can only read shows the last one.
+  // The check is the person's POST (ADR 0367): a page that can only read shows the last one.
   const checked = useRef(false);
   const status = useCached<DispatchStatus>("tasks-dispatch", () => {
     const refresh = !checked.current && canActForPerson();

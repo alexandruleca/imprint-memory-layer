@@ -134,7 +134,7 @@ async def reject_remote_origin(request: Request, call_next):
 
 def _refused_as_another_site(request: Request) -> bool:
     """A request a browser marks as made by a page of another site reaches no
-    route, with or without an Origin (ADR 0360). Three exceptions: the
+    route, with or without an Origin (ADR 0367). Three exceptions: the
     development server `--dev-origin` names (ADR 0355); the browser extension on
     the capture API, whose own boundary then checks its origin and pairing
     (ADR 0185); and a link from elsewhere that opens one of the dashboard's
@@ -2122,7 +2122,7 @@ def api_wsl():
     """WSL distributions, their client profiles and which are enrolled.
 
     Probing can start a stopped distribution, so it is a POST, which no GET
-    reaches (ADR 0360), and the dashboard asks only when the person checks.
+    reaches (ADR 0367), and the dashboard asks only when the person checks.
     Enroll and remove are queued ``wsl`` commands.
     """
     try:
@@ -2270,7 +2270,7 @@ async def api_sync_export_download():
     """Create snapshot bundle, zip it, and stream it as a download.
 
     The whole active workspace leaves in the answer, so this runs only as a
-    POST with the dashboard secret (ADR 0360); the dashboard fetches it and
+    POST with the dashboard secret (ADR 0367); the dashboard fetches it and
     saves the answer."""
     try:
         zip_path, filename = await asyncio.to_thread(_zipped_export)

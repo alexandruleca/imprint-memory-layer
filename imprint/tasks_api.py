@@ -171,7 +171,7 @@ def dispatch_status():
 @router.post("/dispatch/refresh")
 def dispatch_refresh():
     """The strip's status after checking the clients again (ADR 0222), which
-    runs each client, so only as a POST (ADR 0360)."""
+    runs each client, so only as a POST (ADR 0367)."""
     return _dispatch_status(refresh=True)
 
 

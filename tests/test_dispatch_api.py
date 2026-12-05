@@ -59,7 +59,7 @@ class StripTests(DispatchApiCase):
             self.assertEqual(asked.call_count, 4)
 
     def test_only_the_persons_post_checks_the_clients_again(self):
-        # Checking runs each client, so no GET does it (ADR 0360); the strip asks once it opens.
+        # Checking runs each client, so no GET does it (ADR 0367); the strip asks once it opens.
         from fastapi.testclient import TestClient
         from imprint.api import app
         from imprint.dispatch import status
