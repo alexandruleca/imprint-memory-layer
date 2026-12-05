@@ -321,7 +321,7 @@ imprint tasks dispatch repoint-base T-7f3kq <published-tip>  # record the projec
 imprint tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0314)
 ```
 
-Use `repoint-base` for an idle Task in Ready or Review whose recorded base was another Task branch. First port its work onto the project's current remote base and push the Task branch. Give the command the full published commit hash. Imprint verifies the branch history and records a synced checkpoint that supplies the new review and landing base. Update paired Dispatcher devices before resuming the Task there. [ADR 0390](adr/0390-the-person-can-repoint-a-ported-task-to-the-project-base.md)
+Use `repoint-base` for an idle Task in Ready or Review whose recorded base was another Task branch. First port its work onto the project's current remote base and push the Task branch. Give the command the full published commit hash. Imprint verifies the branch history and records a synced checkpoint that supplies the new review and landing base. Update paired Dispatcher devices before resuming the Task there. A device with a divergent local Task branch preserves it and refuses automatic review until its branch includes the verified published tip. [ADR 0390](adr/0390-the-person-can-repoint-a-ported-task-to-the-project-base.md)
 
 Every command takes `--workspace` and `--json`; changes made here are yours. Inside a Dispatched session every command that changes the Board is refused, since it would be recorded as yours; the session uses `task_edit` as itself ([ADR 0346](adr/0346-inside-a-dispatched-session-imprint-tasks-writes-nothing-as-the-person.md)).
 
