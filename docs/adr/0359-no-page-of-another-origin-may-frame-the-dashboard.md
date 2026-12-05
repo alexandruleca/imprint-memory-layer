@@ -1,5 +1,5 @@
 ---
-title: ADR 0356 — No page of another origin may frame the dashboard
+title: ADR 0359 — No page of another origin may frame the dashboard
 description: Every response of the dashboard API and of the legacy graph server carries Content-Security-Policy frame-ancestors 'self' and X-Frame-Options SAMEORIGIN, so browsers show the dashboard only as its own page or inside a page of its own origin.
 ---
 

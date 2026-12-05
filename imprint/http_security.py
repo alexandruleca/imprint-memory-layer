@@ -38,7 +38,7 @@ def own_origin(origin: str, host: str) -> bool:
     return local_host(host) and origin == 'http://' + host
 
 
-# No page of another origin may embed the dashboard in a frame; its own pages may (ADR 0356).
+# No page of another origin may embed the dashboard in a frame; its own pages may (ADR 0359).
 FRAME_ANCESTORS = "frame-ancestors 'self'"
 FRAME_HEADERS = (('Content-Security-Policy', FRAME_ANCESTORS), ('X-Frame-Options', 'SAMEORIGIN'))
 

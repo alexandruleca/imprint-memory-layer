@@ -3474,7 +3474,7 @@ class VizHandler(http.server.BaseHTTPRequestHandler):
         return True
 
     def end_headers(self):
-        # No page of another origin may embed it (ADR 0356).
+        # No page of another origin may embed it (ADR 0359).
         for name, value in FRAME_HEADERS:
             self.send_header(name, value)
         super().end_headers()

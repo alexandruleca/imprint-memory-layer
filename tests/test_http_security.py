@@ -108,7 +108,7 @@ class APIBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('access-control-allow-origin', response.headers)
 
     async def test_no_page_of_another_origin_may_frame_the_dashboard(self):
-        # ADR 0356: every response says so, the person's pages, the API and refusals alike.
+        # ADR 0359: every response says so, the person's pages, the API and refusals alike.
         for peer, path, headers in ((('127.0.0.1', 1234), '/api/ping', {}),
                                     (('127.0.0.1', 1234), '/', {}),
                                     (('127.0.0.1', 1234), '/api/ping', {'Origin': 'http://localhost:3000'}),
@@ -260,7 +260,7 @@ class LegacyGraphBoundaryTests(unittest.TestCase):
                 self.assertEqual(response.status, 200)
                 self.assertIsNone(response.getheader('Access-Control-Allow-Origin'))
                 self.assertIn(b'<html', response.read())
-                # No page of another origin may frame it (ADR 0356), and refusals say so too.
+                # No page of another origin may frame it (ADR 0359), and refusals say so too.
                 self.assertEqual(response.getheader('Content-Security-Policy'), "frame-ancestors 'self'")
                 self.assertEqual(response.getheader('X-Frame-Options'), 'SAMEORIGIN')
             finally:
