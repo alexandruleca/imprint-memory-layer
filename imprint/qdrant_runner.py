@@ -325,6 +325,37 @@ def _unreachable(error: BaseException) -> bool:
     return isinstance(error, httpx.ConnectError)
 
 
+def _dropped(error: BaseException) -> bool:
+    """The connection closed under the request, as it does on a kept-alive
+    connection to a daemon that died since the last call."""
+    import httpx
+    from qdrant_client.http.exceptions import ResponseHandlingException
+    if isinstance(error, ResponseHandlingException):
+        error = error.source
+    return isinstance(error, (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError))
+
+
+class DiskFullError(RuntimeError):
+    """Qdrant refused a write because the disk holding its storage is full."""
+
+
+def _disk_full(error: BaseException) -> bool:
+    from qdrant_client.http.exceptions import UnexpectedResponse
+    return isinstance(error, UnexpectedResponse) and b'No space left on device' in (error.content or b'')
+
+
+def _disk_full_error() -> DiskFullError:
+    storage = folder = _storage_dir()
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    try:
+        free = f'{shutil.disk_usage(folder).free / (1 << 20):.0f} MiB free'
+    except OSError:
+        free = 'free space unknown'
+    return DiskFullError(f'Qdrant refused the write: the disk holding {storage} is full ({free}). '
+                         'Free space on that disk and try again.')
+
+
 class Restarting:
     """A Qdrant client that starts the managed daemon again when it stopped.
 
@@ -332,9 +363,12 @@ class Restarting:
     stopped (killed, `imprint server stop`, a crash) left every later call of
     a running MCP server or dashboard failing until something else started
     it. A call whose connection was refused never reached a server, so it is
-    made again, once, after `ensure_running()`. A daemon stopped on purpose
-    (`imprint server stop`, `imprint wipe`, `imprint disable`) stays down
-    until a command starts it: the call fails instead."""
+    made again, once, after `ensure_running()`. So is a call whose connection
+    dropped when the daemon is no longer running: it never ran, or ran and was
+    cut short, and Imprint's writes by id or filter leave the same state when
+    made twice. A daemon stopped on purpose (`imprint server stop`, `imprint
+    wipe`, `imprint disable`) stays down until a command starts it: the call
+    fails instead. A write refused for a full disk says so, naming the disk."""
 
     def __init__(self, client):
         self._client = client
@@ -348,7 +382,9 @@ class Restarting:
             try:
                 return attribute(*args, **kwargs)
             except Exception as error:
-                if not _unreachable(error):
+                if _disk_full(error):
+                    raise _disk_full_error() from error
+                if not _unreachable(error) and not (_dropped(error) and not is_running()):
                     raise
                 if _stopped_file().exists() and not is_running():
                     raise RuntimeError("Qdrant was stopped on purpose; any Imprint command, such as "

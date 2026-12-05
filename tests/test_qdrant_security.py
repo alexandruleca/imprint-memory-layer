@@ -319,6 +319,47 @@ class RestartingClientTests(unittest.TestCase):
         with patch.object(runner, 'ensure_running') as start:
             self.assertEqual(runner.Restarting(inner).get_collections(), 'listed')
 
+    def dropped(self):
+        import httpx
+        from qdrant_client.http.exceptions import ResponseHandlingException
+        return ResponseHandlingException(httpx.ReadError('[Errno 104] Connection reset by peer'))
+
+    def test_a_connection_the_dead_daemon_dropped_starts_it_and_is_made_once_more(self):
+        # The first call after the daemon died went out on a kept-alive
+        # connection: it is reset rather than refused (docs/evaluation/reliability.md).
+        inner = unittest.mock.Mock()
+        inner.search.side_effect = [self.dropped(), ['hit']]
+        with patch.object(runner, 'ensure_running') as start, patch.object(runner, 'is_running', return_value=False):
+            self.assertEqual(runner.Restarting(inner).search('memories', limit=3), ['hit'])
+        start.assert_called_once_with()
+        self.assertEqual(inner.search.call_count, 2)
+
+    def test_a_connection_a_running_daemon_dropped_is_not_retried(self):
+        inner = unittest.mock.Mock()
+        inner.upsert.side_effect = self.dropped()
+        with patch.object(runner, 'ensure_running') as start, patch.object(runner, 'is_running', return_value=True):
+            with self.assertRaisesRegex(Exception, 'reset by peer'):
+                runner.Restarting(inner).upsert('memories', points=[])
+        start.assert_not_called()
+        self.assertEqual(inner.upsert.call_count, 1)
+
+    def test_a_full_disk_is_named_with_its_free_space_and_not_retried(self):
+        from qdrant_client.http.exceptions import UnexpectedResponse
+        inner = unittest.mock.Mock()
+        inner.upsert.side_effect = UnexpectedResponse(
+            500, 'Internal Server Error',
+            b'{"status":{"error":"Service internal error: No space left on device: '
+            b'WAL buffer size exceeds available disk space"}}', {})
+        with patch.object(runner, 'ensure_running') as start:
+            with self.assertRaises(runner.DiskFullError) as raised:
+                runner.Restarting(inner).upsert('memories', points=[])
+        start.assert_not_called()
+        self.assertEqual(inner.upsert.call_count, 1)
+        message = str(raised.exception)
+        self.assertIn(str(self.data), message)
+        self.assertRegex(message, r'\d+(\.\d+)? [KMG]iB free')
+        self.assertIn('No space left on device', str(raised.exception.__cause__))
+
     def test_other_failures_are_not_retried(self):
         from qdrant_client.http.exceptions import UnexpectedResponse
         for error in (UnexpectedResponse(401, 'Unauthorized', b'', {}), ValueError('bad filter')):
