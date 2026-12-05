@@ -327,12 +327,14 @@ def _git(folder, *args):
                         'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'})
 
 
-def landing_settled(seconds: float = 30) -> None:
+def landing_settled(seconds: float = 60) -> None:
     """Wait until landing's background refresh (ADR 0302) has ended, at most ``seconds``."""
     from imprint import landing
-    end_by = time.time() + seconds
-    while landing._refreshing and time.time() < end_by:
+    end_by = time.monotonic() + seconds
+    while landing._refreshing and time.monotonic() < end_by:
         time.sleep(0.01)
+    if landing._refreshing:
+        raise AssertionError('Landing refresh was still running at fixture teardown')
 
 
 class DispatchCase(unittest.TestCase):
@@ -341,10 +343,6 @@ class DispatchCase(unittest.TestCase):
         folders._running.update(at=0.0, names=None)  # which WSL distributions run: asked afresh in each test
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        # A read can start landing's background refresh (ADR 0302), which runs git in this folder's
-        # project and reads its data. Windows deletes neither while it does (WinError 32 on CI,
-        # 2026-12-03), so the folder goes only once the refresh has ended.
-        self.addCleanup(landing_settled)
         # A read answers landing within landing.READ_BUDGET (1 s) and leaves the rest to that
         # refresh, so on a slow runner a test's read saw an answer the refresh changed moments
         # later (T-xjgr5; Windows and macOS CI, 2026-12-03). These tests' reads answer in full;
@@ -398,6 +396,12 @@ class DispatchCase(unittest.TestCase):
         workspace_policy.map_project('shop', str(self.repo))
         self.task = tasks.create('Add a done file', project='shop', status='ready',
                                  acceptance=['done.txt exists'])['id']
+
+    def tearDown(self):
+        # A Needs-you read may start landing's background Git and database work.
+        # Let it finish while the fixture's environment and files still exist.
+        landing_settled()
+        super().tearDown()
 
     def recorded(self):
         return json.loads(self.record.read_text())
