@@ -15,6 +15,9 @@ Steps, each finite, resumable and safe to repeat:
 - ``timestamps`` (ADR 0200): memories received from a paired device before
   that fix were dated when they arrived; each takes back the time its origin
   device recorded it. Once per workspace.
+- ``origins`` (ADR 0372): memories stored before write-path origin was stamped
+  get an ``origin`` derived from ``source_type`` and ``source``. Once per
+  workspace; does not need a sync history.
 - ``data-files`` (ADR 0195): data files this device indexed, still held as
   record chunks although ingest now keeps them whole, are indexed again from
   disk, one file at a time, as a refresh would. A file in a WSL distribution
@@ -69,6 +72,7 @@ TIMEOUTS_BEFORE_FAILING = 3  # runs in a row the store may time out before a ste
 RETRY_DAYS = 7           # a file a step could not handle is tried again after this
 TOLERANCE = 60.0         # seconds an arrival may follow its origin's record time unrepaired
 TIMESTAMPS_VERSION = 1
+ORIGINS_VERSION = 1
 _PAGE = 1000
 _WRITE = 200             # points per payload write: each rewrites a point Qdrant may have to copy
 _DUE_TTL = 30.0
@@ -642,9 +646,72 @@ def _orphans_run(workspace: str, entry: dict, run: Pass) -> bool:
     return True
 
 
+def _origins_due(workspace: str, entry: dict) -> bool:
+    return int(entry.get('version') or 0) < ORIGINS_VERSION
+
+
+def _origins_run(workspace: str, entry: dict, run: Pass) -> bool:
+    """Stamp ``origin`` on memories that lack it (ADR 0372)."""
+    from qdrant_client import models as qm
+    from . import origin as write_origin, vectorstore as vs
+    client, coll = vs._ensure_collection(workspace)
+    missing = qm.Filter(should=[
+        qm.IsEmptyCondition(is_empty=qm.PayloadField(key='origin')),
+        qm.FieldCondition(key='origin', match=qm.MatchValue(value='')),
+    ])
+    offset = entry.get('cursor')
+    fixed = int(entry.get('fixed') or 0)
+    total = int(client.count(coll, count_filter=missing, exact=False).count or 0)
+    seen = 0
+    while True:
+        if run.halt():
+            entry.update(cursor=offset, fixed=fixed)
+            run.save()
+            return False
+        started = time.monotonic()
+        points, following = client.scroll(
+            coll, scroll_filter=missing, limit=_PAGE, offset=offset,
+            with_payload=['origin', 'source_type', 'source', 'type'],
+            with_vectors=False)
+        by_origin: dict[str, list] = {}
+        for point in points:
+            payload = point.payload or {}
+            if isinstance(payload.get('origin'), str) and payload['origin'] in write_origin.ORIGINS:
+                continue
+            by_origin.setdefault(write_origin.for_write(payload), []).append(point.id)
+        if run.dry_run:
+            fixed += sum(len(ids) for ids in by_origin.values())
+        elif by_origin:
+            client.batch_update_points(
+                coll,
+                [qm.SetPayloadOperation(set_payload=qm.SetPayload(payload={'origin': value}, points=ids))
+                 for value, ids in by_origin.items()],
+                wait=True)
+            fixed += sum(len(ids) for ids in by_origin.values())
+        seen += len(points)
+        run.progress(seen, max(total, seen), 'memories', workspace)
+        offset = following
+        entry.update(cursor=offset, fixed=fixed)
+        run.save()
+        if offset is None:
+            break
+        run.rest(time.monotonic() - started)
+    if run.dry_run:
+        print(f'  would stamp write-path origin on {fixed:,} memories', flush=True)
+        return True
+    if fixed:
+        vs._wal_log('upkeep_origins', workspace=workspace, count=fixed)
+    entry.update(version=ORIGINS_VERSION, cursor=None, fixed=fixed, done_at=time.time())
+    run.save()
+    print(f'  {fixed:,} memories stamped with write-path origin', flush=True)
+    return True
+
+
 STEPS: tuple[Step, ...] = (
     Step('timestamps', 'memories from paired devices dated to when they were first stored',
          _timestamps_due, _timestamps_run),
+    Step('origins', 'write-path origin on memories stored before it was stamped',
+         _origins_due, _origins_run),
     Step('data-files', 'large data files kept whole', _data_due, _data_run),
     Step('search-first', 'whether agents still search Imprint first with the short rules block',
          _search_first_due, _search_first_run, device=True),

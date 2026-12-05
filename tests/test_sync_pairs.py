@@ -21,6 +21,13 @@ from emulation import slack, until
 from dashboard_client import person_headers
 
 
+
+def _trust_as_earlier_releases_did(peer):
+    """The trust list an earlier release kept: removing the pairing still clears it."""
+    path = config.get_data_dir() / 'trusted_devices.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps([{'Fingerprint': peer['fingerprint'], 'Hostname': peer.get('hostname', ''), 'Added': 1}]))
+
 class ReconnectingRelay(Relay):
     async def handler(self, ws):
         room = ws.request.path.lstrip('/').partition('?')[0]
@@ -248,7 +255,7 @@ class PairedSyncTests(unittest.TestCase):
         async def scenario(endpoint, relay):
             await self.initial(endpoint)
             pair = sync_pairs.pairs()[0]
-            sync_ws.save_trusted_device(pair['peer'])
+            _trust_as_earlier_releases_did(pair['peer'])
             with self.assertRaisesRegex(ValueError, 'confirmation'):
                 sync_pairs.forget(pair['id'])
             sync_pairs.forget(pair['id'], confirmed=True)
@@ -342,6 +349,24 @@ class PairedSyncTests(unittest.TestCase):
         sync_pairs.forget(one['id'], confirmed=True)
         self.assertEqual([p['state'] for p in sync_pairs.pairs()], ['forget_pending'] * 2)
 
+    def test_the_approval_route_takes_an_earlier_dashboards_trust_answer_as_accept(self):
+        """ADR 0366: a dashboard page loaded before the upgrade still sends "trust"."""
+        from imprint.api import app
+
+        async def run():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420',
+                                         headers=person_headers(app)) as client:
+                answers = []
+                for decision in ('accept', 'TRUST', 'reject', 'maybe', ''):
+                    with patch.object(sync_ws, 'submit_approval', return_value=True) as submit:
+                        response = await client.post('/api/sync/approve', json={'session_id': 's1', 'decision': decision})
+                    answers.append((decision, response.status_code, [c.args for c in submit.call_args_list]))
+                return answers
+
+        self.assertEqual(asyncio.run(run()), [
+            ('accept', 200, [('s1', 'accept')]), ('TRUST', 200, [('s1', 'trust')]), ('reject', 200, [('s1', 'reject')]),
+            ('maybe', 400, []), ('', 400, [])])
+
     def test_http_controls_validate_confirmation_and_do_not_expose_credentials(self):
         from imprint.api import app
         peer = self.identities['b']
@@ -380,7 +405,7 @@ class PairedSyncTests(unittest.TestCase):
                 await self.repeat()  # checkpoints digests into the records
                 pair = sync_pairs.pairs()[0]
                 self.assertIsNotNone(pair['local_digest'])
-                sync_ws.save_trusted_device(pair['peer'])
+                _trust_as_earlier_releases_did(pair['peer'])
                 if pending:
                     sync_pairs.forget(pair['id'], confirmed=True)
                 for confirmed in (False, 'yes', 1):
@@ -756,9 +781,171 @@ class PairedSyncTests(unittest.TestCase):
             self.manifests['b']['memories']['c' * 16] = 0.0
             self.deleted_on('b', 'from-b', ['a' * 16])
             applied = []
-            with self.applying(applied):
+            with self.applying(applied), self.held_by_a({'a' * 16: time.time() - 60}):
                 await self.repeat()
             self.assertEqual(applied, [])
+        self.scenario(scenario)
+
+    def held_by_a(self, copies):
+        """a holds these memories, recorded at their origin at these times."""
+        return self.held_by({'a': copies})
+
+    def held_by(self, sides):
+        """Each device holds these memories, recorded at their origin at these times."""
+        from imprint import vectorstore as vs
+
+        def retrieve(ids, fields, workspace=None, with_vectors=False):
+            copies = sides[self.side.get()]
+            return [{'_mid': mid, 'recorded_at': copies[mid]} for mid in ids if mid in copies]
+        return patch.object(vs, 'retrieve_payloads', side_effect=retrieve)
+
+    def on(self, side, fn, *args, **kwargs):
+        token = self.side.set(side)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            self.side.reset(token)
+
+    def expecting(self, expected):
+        """Record, per device, the memories each receiving side expects."""
+        receive = sync_delta._receive
+
+        def expect(channel, workspace, keys, *rest):
+            expected.append((self.side.get(), keys['memories']))
+            return receive(channel, workspace, keys, *rest)
+        return patch.object(sync_delta, '_receive', side_effect=expect)
+
+    def test_a_receive_only_device_keeps_its_deletion_and_the_sender_stops_offering_it(self):
+        # T-094b2, ADR 0365: b only receives, so its deletions never reach a.
+        from types import SimpleNamespace
+        from imprint import sync_deletions, vectorstore as vs
+        now = time.time()
+        deleted, newer = 'c' * 16, 'n' * 16
+
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint, direction='receive')
+            self.manifests['b']['memories']['a' * 16] = 0.0  # b holds a's first memory already
+            self.manifests['a']['memories'][deleted] = 0.0
+            self.deleted_on('b', 'from-b', [deleted], copies={deleted: now - 3600})
+            copies = {deleted: now - 3600}
+            expected = []
+            with self.held_by_a(copies), patch.object(vs, 'delete_memories') as delete:
+                self.sent.clear()
+                with self.expecting(expected):
+                    await self.repeat()
+                # b refuses it, so a no longer offers it, and keeps its own copy.
+                self.assertEqual(self.sent, [('a', {})])
+                self.assertEqual(expected, [('b', [])])  # nor does b count on it
+                self.assertEqual(self.on('a', sync_deletions.held, 'from-a'), {})
+                # 181 days later, past the deletion's retention, b still refuses it.
+                self.manifests['a']['memories'][newer] = 0.0
+                self.sent.clear()
+                with patch.object(sync_deletions, 'time', SimpleNamespace(time=lambda: now + 181 * 86400)):
+                    await self.repeat()
+                    self.assertEqual(self.sent, [('a', {'memories': [newer]})])
+                    old = [{'id': deleted, 'recorded_at': now - 3600}]
+                    self.assertEqual(self.on('b', sync_deletions.blocked, 'from-b', old), {deleted})
+                    # Stored again later on a, it is offered and b takes it.
+                    self.manifests['b']['memories'][newer] = 0.0
+                    copies[deleted] = now + 180 * 86400
+                    self.manifests['a']['memories'][deleted] = 1.0
+                    self.sent.clear()
+                    await self.repeat()
+                    self.assertEqual(self.sent, [('a', {'memories': [deleted]})])
+                    again = [{'id': deleted, 'recorded_at': copies[deleted]}]
+                    self.assertEqual(self.on('b', sync_deletions.blocked, 'from-b', again), set())
+            delete.assert_not_called()
+            self.assertNotIn('deleted', self.record('a')['last_result'])
+        self.scenario(scenario)
+
+    def test_a_device_that_sends_keeps_nothing_refused_for_the_pairing(self):
+        # ADR 0365: once it sends, its deletions reach the other device.
+        from imprint import sync_deletions
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint)
+            kept = 'k' * 16
+            self.on('a', sync_deletions.refuse, 'from-a', self.record('a')['id'],
+                    {'memories': {kept: time.time() - 200 * 86400}})
+            self.assertEqual(set(self.on('a', sync_deletions.held, 'from-a', refusals=True)), {kept})
+            self.manifests['b']['memories']['a' * 16] = 0.0
+            await self.repeat()
+            self.assertEqual(self.on('a', sync_deletions.held, 'from-a', refusals=True), {})
+        self.scenario(scenario)
+
+    def refused_long_ago_on_a(self, direction):
+        """a deleted a memory b holds 181 days ago and still refuses it from
+        another device; it syncs with b, sending to it: what b was asked to
+        delete, what it sent, and what a refuses afterwards."""
+        from types import SimpleNamespace
+        from imprint import sync_deletions
+        now = time.time()
+        kept = 'k' * 16
+        outcome = {}
+
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint, direction=direction)
+            self.deleted_on('a', 'from-a', [kept], copies={kept: now - 3600})
+            self.on('a', sync_deletions.refuse, 'from-a', 'another-pairing', {'memories': {kept: now}},
+                    {'memories': {kept: now - 3600}})
+            self.manifests['b']['memories'].update({kept: 0.0, 'a' * 16: 0.0})
+            self.manifests['a']['memories']['b' * 16] = 0.0
+            applied = []
+            self.sent.clear()
+            with self.applying(applied), self.held_by({'a': {}, 'b': {kept: now - 3600}}), \
+                    patch.object(sync_deletions, 'time', SimpleNamespace(time=lambda: now + 181 * 86400)):
+                await self.repeat()
+                outcome.update(applied=applied, sent=dict(self.sent),
+                               blocked=self.on('a', sync_deletions.blocked, 'from-a',
+                                               [{'id': kept, 'recorded_at': now - 3600}]))
+                # Nothing is kept for this pairing, on which a sends: once the
+                # other pairing goes, so does the refusal.
+                self.on('a', sync_deletions.forget_pairs, ['another-pairing'])
+                outcome['kept'] = self.on('a', sync_deletions.held, 'from-a', refusals=True)
+        self.scenario(scenario)
+        return kept, outcome
+
+    def test_a_refusal_past_its_retention_is_not_asked_of_a_device_this_one_only_sends_to(self):
+        # T-094b2 review: b would delete its copy and record the deletion
+        # already expired, then take the memory back from another sender and
+        # be asked to delete it again at every sync.
+        kept, outcome = self.refused_long_ago_on_a('receive')  # b only receives
+        self.assertEqual(outcome['applied'], [])
+        self.assertEqual(outcome['sent'], {'a': {}})
+        self.assertEqual(outcome['blocked'], {kept})
+        self.assertEqual(outcome['kept'], {})
+
+    def test_a_refusal_past_its_retention_is_named_as_refused_to_a_device_that_sends_both_ways(self):
+        # Not deleted there either; that device stops sending it instead.
+        kept, outcome = self.refused_long_ago_on_a('both')
+        self.assertEqual(outcome['applied'], [])
+        self.assertEqual(outcome['sent'], {'a': {}, 'b': {}})
+        self.assertEqual(outcome['blocked'], {kept})
+        self.assertEqual(outcome['kept'], {})
+
+    def test_removing_a_pairing_drops_what_was_kept_for_it(self):
+        from types import SimpleNamespace
+        from imprint import sync_deletions
+        later = SimpleNamespace(time=lambda: time.time() + 181 * 86400)
+
+        def kept_on_b():
+            with patch.object(sync_deletions, 'time', later):
+                return set(self.on('b', sync_deletions.held, 'from-b', refusals=True))
+
+        async def scenario(endpoint, relay):
+            await self.initial(endpoint, direction='receive')  # b only receives
+            kept = 'k' * 16
+            self.manifests['a']['memories'][kept] = 0.0
+            self.deleted_on('b', 'from-b', [kept])
+            with self.held_by_a({kept: time.time() - 60}):
+                await self.repeat()
+            self.on('b', sync_deletions.refuse, 'from-b', 'another-pairing', {'memories': {'o' * 16: 1.0}})
+            self.assertEqual(kept_on_b(), {kept, 'o' * 16})
+            # Pairing the same device again replaces its record, and drops what was kept for it.
+            self.on('b', sync_pairs.save, {**self.record('b'), 'id': 'again'})
+            self.assertEqual(kept_on_b(), {'o' * 16})
+            self.on('b', sync_deletions.refuse, 'from-b', 'again', {'memories': {kept: 1.0}})
+            self.on('b', sync_pairs.remove, 'again', confirmed=True)
+            self.assertEqual(kept_on_b(), {'o' * 16})
         self.scenario(scenario)
 
     def test_an_interrupted_sync_keeps_what_was_stored_and_records_no_sync(self):

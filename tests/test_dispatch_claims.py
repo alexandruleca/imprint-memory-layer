@@ -175,8 +175,14 @@ class BeforeStartingTests(DispatchCase):
         before = {task: tasks.history(task) for task in (self.task, other)}
         store.switch('default', True)
         dispatcher = loop.Dispatcher(interval=0)
-        for fields, reason in (({'direction': 'receive'}, 'receive-only'),
-                               ({'direction': 'both', 'peer_paused': True}, 'paused')):
+        cases = (
+            {'direction': 'receive', 'peer_paused': False, 'last_error': ''},
+            {'direction': 'both', 'peer_paused': True, 'last_error': ''},
+            {'direction': 'both', 'peer_paused': False,
+             'last_error': 'The other device did not store the sync'},
+        )
+        reasons = ('receive-only', 'paused', 'keeps failing')
+        for fields, reason in zip(cases, reasons):
             with self.subTest(reason=reason):
                 sync_pairs.update(pair['id'], **fields)
                 for _ in range(3):
@@ -184,6 +190,41 @@ class BeforeStartingTests(DispatchCase):
                 self.assertEqual({task: tasks.history(task) for task in before}, before)
                 self.assertEqual(store.recent(10), [])
                 self.assertIn(reason, status.status('default', projects=False)['claim_hold'])
+
+    def test_failing_peer_hold_covers_review_and_landing_paths(self):
+        """hold_reason blocks review starts and Land the same way as work (T-dam8y)."""
+        from imprint.dispatch import deploy
+        pair = _pair(seen=30)
+        sync_pairs.update(pair['id'], last_error='Qdrant unreachable on the peer')
+        self.assertIn('keeps failing', claimcheck.hold_reason('default'))
+        store.switch('default', True)
+        store.set_role('default', 'land', True)
+        tasks.move(self.task, 'review', workspace='default')
+        dispatcher = loop.Dispatcher(interval=0)
+        for _ in range(2):
+            self.assertIsNone(dispatcher.dispatch())
+        self.assertEqual(store.recent(5), [])
+        self.assertEqual(tasks.get(self.task)['status'], 'review')
+        # A Done Task that would otherwise be a Land candidate stays untouched.
+        done = tasks.create('Ready to land', project='shop', status='ready', acceptance=['ok'])['id']
+        tasks.move(done, 'done', workspace='default')
+        with patch.object(deploy, 'deploy') as deploy_run:
+            self.assertIsNone(dispatcher.land())
+            deploy_run.assert_not_called()
+        self.assertIn('keeps failing', claimcheck.hold_reason('default'))
+
+    def test_claim_hold_is_hidden_while_dispatcher_roles_are_off(self):
+        pair = _pair(seen=30)
+        sync_pairs.update(pair['id'], direction='receive')
+        self.assertIn('receive-only', claimcheck.hold_reason('default'))
+        store.switch('default', False)
+        report = status.status('default', projects=False)
+        self.assertFalse(report['on'])
+        self.assertEqual(report['roles'], [])
+        self.assertIsNone(report['claim_hold'])
+        from imprint import cli_tasks
+        text = cli_tasks._dispatch_status_text(report)
+        self.assertNotIn('Dispatched claims on hold', text)
 
     def test_unexpected_delivery_failure_ends_the_pass_and_defers_retries(self):
         _pair(seen=30)

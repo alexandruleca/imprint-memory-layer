@@ -108,6 +108,11 @@ func superviseUI(pyArgs []string) {
 		output.Fail("Python venv not found — run 'imprint setup' first")
 	}
 
+	// Hold the secret in this supervisor's memory and hand each Python start a
+	// fresh one-shot file (ADR 0320 / T-qr0ww). Never put the secret itself in
+	// the child's argv or environment.
+	secret := takeDashboardSecret()
+
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	err := superviseServer(func() *exec.Cmd {
@@ -118,9 +123,8 @@ func superviseUI(pyArgs []string) {
 			"PYTHONPATH=" + projectDir,
 			"IMPRINT_DATA_DIR=" + dataDir,
 		}
-		// Launcher-held person-acting secret (ADR 0320); never issued over HTTP.
-		if secret := strings.TrimSpace(os.Getenv("IMPRINT_DASHBOARD_SECRET")); secret != "" {
-			env = append(env, "IMPRINT_DASHBOARD_SECRET="+secret)
+		if secret != "" {
+			env = append(env, "IMPRINT_DASHBOARD_SECRET_FILE="+writeDashboardSecretFile(dataDir, secret))
 		}
 		cmd := runner.CommandWithEnv(venvPython, pyArgs, env...)
 		cmd.Stdout = os.Stdout
@@ -209,7 +213,7 @@ func uiStart(args []string, dashboardSecret string) {
 	// starts it again rather than stopping it.
 	cmd := exec.Command(self, append([]string{"ui", "serve", "--port", strconv.Itoa(port)}, extra...)...)
 	if dashboardSecret != "" {
-		cmd.Env = append(os.Environ(), "IMPRINT_DASHBOARD_SECRET="+dashboardSecret)
+		cmd.Env = append(os.Environ(), "IMPRINT_DASHBOARD_SECRET_FILE="+writeDashboardSecretFile(dataDir, dashboardSecret))
 	}
 	cmd.Stdout = logFH
 	cmd.Stderr = logFH
@@ -525,13 +529,52 @@ func dashboardOpenURL(base, secret string) string {
 	return u.String()
 }
 
+func writeDashboardSecretFile(dataDir, secret string) string {
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		output.Fail("cannot create data dir for the dashboard secret: " + err.Error())
+	}
+	f, err := os.CreateTemp(dataDir, "dashboard-secret.*")
+	if err != nil {
+		output.Fail("cannot create dashboard secret file: " + err.Error())
+	}
+	path := f.Name()
+	if _, err := f.WriteString(secret); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		output.Fail("cannot write dashboard secret file: " + err.Error())
+	}
+	_ = f.Chmod(0o600)
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		output.Fail("cannot close dashboard secret file: " + err.Error())
+	}
+	return path
+}
+
+// takeDashboardSecret reads a one-shot file or legacy env into memory and
+// clears both from this process's environment so children never inherit them.
+func takeDashboardSecret() string {
+	secret := strings.TrimSpace(os.Getenv("IMPRINT_DASHBOARD_SECRET"))
+	_ = os.Unsetenv("IMPRINT_DASHBOARD_SECRET")
+	if path := strings.TrimSpace(os.Getenv("IMPRINT_DASHBOARD_SECRET_FILE")); path != "" {
+		_ = os.Unsetenv("IMPRINT_DASHBOARD_SECRET_FILE")
+		if secret == "" {
+			if body, err := os.ReadFile(path); err == nil {
+				secret = strings.TrimSpace(string(body))
+			}
+		}
+		_ = os.Remove(path)
+	}
+	return secret
+}
+
 func launchElectron(rt desktopRuntime, url, secret string) bool {
 	electronArgs := []string{
 		"--imprint-url=" + url,
 		"--project-dir=" + rt.ProjectDir,
 		"--data-dir=" + rt.DataDir,
 		"--python=" + rt.Python,
-		"--imprint-dashboard-secret=" + secret,
+		"--imprint-dashboard-secret-file=" + writeDashboardSecretFile(rt.DataDir, secret),
 	}
 
 	// 1. Explicit override

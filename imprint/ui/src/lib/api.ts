@@ -86,6 +86,16 @@ function ensureDashboardSecret() {
   const moved = early.__imprintDashboard;
   delete early.__imprintDashboard;
   dashboardSecret = moved !== undefined ? moved || null : takeSecretFromLocation();
+  // Desktop reload that left the fragment off the address: the launcher still
+  // holds the secret and seeds it over IPC (ADR 0368). Browser tabs have no API.
+  if (!dashboardSecret) {
+    try {
+      const seeded = window.electronAPI?.personActingSecret?.();
+      if (typeof seeded === "string" && seeded) dashboardSecret = seeded;
+    } catch {
+      // Preload absent or IPC refused: stay read-only.
+    }
+  }
 }
 
 /** The launch secret's header, for a request made outside ``fetchAPI``. */
@@ -1005,14 +1015,14 @@ export type WslDistribution = {
   clients: { name: string; profile: string; enrolled: boolean }[];
 };
 
-/** GET /api/wsl: `imprint wsl list --json` on a Windows runtime. */
+/** POST /api/wsl: `imprint wsl list --json` on a Windows runtime. */
 export type WslListing =
   | { supported: false; platform: string }
   | { supported: true; targets: { name: string; label: string }[]; distributions: WslDistribution[]; error?: string };
 
-/** Probes every WSL distribution, which can start stopped ones. */
-export async function getWslProfiles() {
-  return fetchAPI<WslListing>("/api/wsl");
+/** Probes every WSL distribution, which can start stopped ones: a POST, which no GET reaches (ADR 0367). */
+export async function probeWslProfiles() {
+  return fetchAPI<WslListing>("/api/wsl", { method: "POST" });
 }
 
 /** What queueing a command returns. `merged`: an identical job was already
@@ -1766,6 +1776,7 @@ export type DispatchStatus = {
     since?: number | null; age?: number; workspace: string; project?: string | null; device?: string | null;
     /** A not-landed Task's reason and what to do about it; the strip groups symptoms alike in both. */
     cause?: string | null; action?: string | null;
+    links?: { label: string; url: string }[];
   }[];
   /** Role switches marked temporary on this device, with what restores them (ADR 0331); an older API omits it. */
   stopgaps?: { role: DispatchRole; previous: "on" | "off"; current: "on" | "off"; until_kind: "tasks" | "commits" | "date";
@@ -1773,9 +1784,14 @@ export type DispatchStatus = {
   /** This device's gh calls and the GitHub budget left (ADR 0326); an older API omits it. */
   github?: GitHubBudget;
 };
-/** ``refresh`` checks the clients again, as the strip does when it first opens. */
-export function getDispatch(refresh = false) {
-  return fetchAPI<DispatchStatus>(`/api/tasks/dispatch${refresh ? "?refresh=true" : ""}`);
+/** The Dispatcher's status, from the clients' last check. */
+export function getDispatch() {
+  return fetchAPI<DispatchStatus>("/api/tasks/dispatch");
+}
+/** The status after checking the clients again, as the strip does when it first opens: a POST
+ * that needs the launch secret, since a check runs each client (ADR 0367). */
+export function refreshDispatch() {
+  return fetchAPI<DispatchStatus>("/api/tasks/dispatch/refresh", { method: "POST" });
 }
 /** What a switch answers: the switch's own state, not the whole status (ADR 0337). An older API
  * answers with the whole status, which holds these too. */

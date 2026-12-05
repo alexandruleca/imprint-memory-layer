@@ -16,7 +16,7 @@ from .source_memory import SPAN_FIELDS
 FIELDS = ['recorded_device', 'recorded_at', 'source_device', 'source_relative_path', 'source_path_local',
           'origin_project']
 TRANSFER_FIELDS = FIELDS + ['source_path', 'source_hash', 'source_size', 'source_type', 'source_url',
-                           'doc_metadata', 'etag', 'last_modified'] + SPAN_FIELDS
+                           'doc_metadata', 'etag', 'last_modified', 'origin'] + SPAN_FIELDS
 UNKNOWN = {'id': '', 'name': 'Unknown origin (legacy)', 'os': ''}
 
 

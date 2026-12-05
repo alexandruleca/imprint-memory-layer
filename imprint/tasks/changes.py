@@ -94,10 +94,15 @@ def _check_blockers(conn: sqlite3.Connection, uid: str, blockers: list[str]) -> 
 
 def create(title: str, *, project: str, description: str = '', status: str = 'backlog', priority: str = 'P2',
            acceptance=(), tags=(), assignees=(), feature: str | None = None, blockers=(), kind: str = 'task',
-           actor: dict | None = None, workspace: str | None = None) -> dict:
+           actor: dict | None = None, workspace: str | None = None,
+           generation_session: str | None = None) -> dict:
     """Put a new Task on the workspace's Board. A Feature (``kind='feature'``)
     groups Tasks and its status follows theirs, so it starts in Backlog
-    whatever its criteria (ADR 0242)."""
+    whatever its criteria (ADR 0242).
+
+    ``generation_session`` attributes Generation to a Dispatched run without
+    rewriting the caller's event session (ADR 0375).
+    """
     actor = _actor(actor)
     title = _text(title, 'title', TITLE_CHARS, required=True)
     project = _project_name(project)
@@ -117,6 +122,8 @@ def create(title: str, *, project: str, description: str = '', status: str = 'ba
             'assignees': _assignees(assignees)}
     if kind == 'feature':
         data['kind'] = kind  # A Task's events stay as earlier releases wrote them.
+    if isinstance(generation_session, str) and generation_session:
+        data['generation_session'] = generation_session
     with _writing(workspace) as conn:
         uid = uuid.uuid4().hex
         if feature:
@@ -197,13 +204,19 @@ def append(task: str, text: str, *, actor: dict | None = None, workspace: str | 
 
 
 def move(task: str, status: str, *, position: float | None = None, actor: dict | None = None,
-         workspace: str | None = None) -> dict:
-    """Move a Task to another status, and optionally to a position in it."""
+         workspace: str | None = None, generation_session: str | None = None) -> dict:
+    """Move a Task to another status, and optionally to a position in it.
+
+    ``generation_session`` attributes Generation to a Dispatched run without
+    rewriting the caller's event session used for holder checks (ADR 0375).
+    """
     status = status_ref(status)
     actor = _actor(actor)
     data = {'status': status}
     if position is not None:
         data['position'] = float(position)
+    if isinstance(generation_session, str) and generation_session:
+        data['generation_session'] = generation_session
 
     def check(conn, uid, state):
         if actor['kind'] == 'agent':
@@ -213,12 +226,16 @@ def move(task: str, status: str, *, position: float | None = None, actor: dict |
                 if holder.get('landing'):
                     raise PermissionError('A landing session hands its result to Land in a checkpoint')
             else:
-                if any(claim['session'] == session for key in ('taken_over', 'lost_claims')
-                       for claim in state.get(key, ())):
-                    raise PermissionError(f"You lost your claim on {state['id']}: claim it again before moving it")
-                if holder and _held(conn, uid):
-                    raise PermissionError(f"{state['id']} is held by another session: only that session, "
-                                          'the person or Imprint can move it while the claim is live')
+                # A live other claim blocks every non-holder, including a session that
+                # lost this Task earlier (ADR 0351 / T-j1q82). Name that holder; do not
+                # tell them to claim again while the claim is live. With no live holder,
+                # a lost session may move like any bystander (Done→Ready, person-assigned).
+                live = _held(conn, uid)
+                if live:
+                    who = live.get('name') or live.get('session') or 'another session'
+                    raise PermissionError(
+                        f"{state['id']} is held by {who}: only that session, "
+                        'the person or Imprint can move it while the claim is live')
         if _is_feature(conn, uid):
             # Only Cancelled is set by hand; a move out of it hands the status back to the Tasks (ADR 0242).
             if status != 'cancelled' and state['status'] != 'cancelled':

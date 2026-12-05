@@ -329,9 +329,7 @@ class ClaimTests(TasksTestCase):
         self.assertEqual(tasks.get(task, workspace='default')['holder'], held['holder'])
 
         tasks.release(task, actor=CODEX, workspace='default')
-        with self.assertRaises(PermissionError):
-            tasks.move(task, 'review', actor=AGENT, workspace='default')
-        tasks.claim(task, actor=AGENT, workspace='default')
+        # No live claim: a session that lost earlier may move like any bystander (T-j1q82).
         self.assertEqual(tasks.move(task, 'review', actor=AGENT, workspace='default')['status'], 'review')
 
     def test_the_person_and_imprint_can_move_a_live_task(self):
@@ -484,9 +482,43 @@ class ClaimTests(TasksTestCase):
         self.assertEqual(state['holder']['name'], 'quill')
         lost = tasks.lost_claims('session-1', workspace='default')
         self.assertEqual([(l['task'], l['to']['name']) for l in lost], [(task, 'quill')])
-        with self.assertRaisesRegex(PermissionError, 'lost your claim'):
+        with self.assertRaisesRegex(PermissionError, r'held by quill') as raised:
             tasks.move(task, 'cancelled', actor=AGENT, workspace='default')
+        self.assertNotIn('claim it again', str(raised.exception))
 
+    def test_a_lost_session_can_reopen_done_when_no_claim_is_live(self):
+        """After a competing claim ends Done, the earlier session may reopen it (T-j1q82)."""
+        task = self.ready()
+        with at(10):
+            tasks.claim(task, actor=AGENT, workspace='default')
+        [created] = [e for e in tasks.history(task, workspace='default') if e['kind'] == 'created']
+        remote = {'id': 'a' * 32, 'task': created['task'], 'kind': 'claimed',
+                  'hlc': f'{int(T0 * 1000) + 5000:013d}.0000',
+                  'device': 'device-b', 'actor': 'agent', 'session': 'session-9', 'agent': 'quill',
+                  'client': 'codex', 'recorded_at': T0 + 5, 'data': {'token_hash': 'y' * 64}}
+        self.assertEqual(tasks.import_events([remote], workspace='default'), 1)
+        self.assertTrue(tasks.lost_claims('session-1', workspace='default'))
+        tasks.move(task, 'done', workspace='default')  # person ends it; no live claim
+        self.assertIsNone(tasks.get(task, workspace='default')['holder'])
+        reopened = tasks.move(task, 'ready', actor=AGENT, workspace='default')
+        self.assertEqual(reopened['status'], 'ready')
+
+    def test_a_lost_session_can_move_a_person_assigned_task_with_no_live_claim(self):
+        task = self.ready()
+        with at(10):
+            tasks.claim(task, actor=AGENT, workspace='default')
+        [created] = [e for e in tasks.history(task, workspace='default') if e['kind'] == 'created']
+        remote = {'id': 'b' * 32, 'task': created['task'], 'kind': 'claimed',
+                  'hlc': f'{int(T0 * 1000) + 5000:013d}.0000',
+                  'device': 'device-b', 'actor': 'agent', 'session': 'session-9', 'agent': 'quill',
+                  'client': 'codex', 'recorded_at': T0 + 5, 'data': {'token_hash': 'z' * 64}}
+        self.assertEqual(tasks.import_events([remote], workspace='default'), 1)
+        tasks.release(task, workspace='default')  # person clears the live claim
+        tasks.assign(task, add=['user'], workspace='default')
+        with self.assertRaisesRegex(PermissionError, 'assigned to the user'):
+            tasks.claim(task, actor=AGENT, workspace='default')
+        moved = tasks.move(task, 'cancelled', actor=AGENT, workspace='default')
+        self.assertEqual(moved['status'], 'cancelled')
 
 
 class NameTests(TasksTestCase):

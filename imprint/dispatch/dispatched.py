@@ -68,7 +68,7 @@ LOG_TAIL = 1500
 # Variables of the process that starts a session that must not reach it: a
 # client's own session markers, the WSL bridge's, and refused ones.
 _DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SSE_PORT',
-                'IMPRINT_CLIENT_SESSION', dashboard_auth.ENV, *runners.REFUSED_ENV)
+                'IMPRINT_CLIENT_SESSION', dashboard_auth.ENV, dashboard_auth.FILE_ENV, *runners.REFUSED_ENV)
 
 
 class ClaimLost(LookupError):
@@ -571,12 +571,16 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
     ]) + '\n'
 
 
-def _env(workspace: str, run_id: str) -> dict:
+def _env(workspace: str, run_id: str, *, minutes: float | None = None) -> dict:
     env = {key: value for key, value in os.environ.items() if key not in _DROPPED_ENV
            and not key.startswith('IMPRINT_WSL_')}
     # The session's Imprint server serves the Task's workspace whatever its folder says (ADR 0072's env pin).
     env['IMPRINT_WORKSPACE'] = workspace
     env['IMPRINT_DISPATCH_RUN'] = run_id
+    # Wall-clock end of the run: the MCP server stops renewing past it when the
+    # watcher is gone (T-ytc4j / ADR 0376).
+    limit = 60 * float(minutes if minutes is not None else guards.limit('dispatch.session_minutes'))
+    env['IMPRINT_DISPATCH_DEADLINE'] = f'{time.time() + limit:.3f}'
     # The session's git reads the objects Imprint merges and pushes, not what a replace ref says (refguard).
     env['GIT_NO_REPLACE_OBJECTS'] = '1'
     return env
@@ -864,6 +868,49 @@ def _state_or_none(task: str, workspace: str) -> dict | None:
         raise
 
 
+def _task_uid_of(task: str, workspace: str) -> str | None:
+    """The Board's stable identity for ``task``, or None when it is gone."""
+    from ..tasks.store import _reading, _uid
+    try:
+        with _reading(workspace) as conn:
+            return _uid(conn, task) if conn is not None else None
+    except LookupError:
+        return None
+
+
+def _state_for_run(run: dict) -> dict | None:
+    """The Task this run was started for, by stable uid when recorded.
+
+    A sync id collision keeps the older Task under the original public id and
+    renames the newer one (ADR 0218). Looking up only ``run['task']`` then
+    finds the other Task; ``task_uid`` keeps this run on the one it started
+    for (ADR 0376). When the public id moved, the run record is updated.
+    """
+    workspace = run.get('workspace') or ''
+    uid = run.get('task_uid') or None
+    state = None
+    try:
+        if uid:
+            state = tasks.get_uid(uid, workspace=workspace)
+        else:
+            state = _state_or_none(run.get('task') or '', workspace)
+    except LookupError:
+        return None
+    except ValueError as error:
+        if str(error).startswith('Unknown workspace'):
+            return None
+        raise
+    if state is None:
+        return None
+    if state['id'] != run.get('task'):
+        try:
+            store.update(run['id'], task=state['id'])
+            run['task'] = state['id']
+        except Exception:
+            pass
+    return state
+
+
 def _our_sessions(task: str, run_id: str, workspace: str) -> set[str]:
     """The Board sessions that hold this run's claim (``claimcheck.holders``).
     Read the Task's state before calling this, never after."""
@@ -1083,13 +1130,18 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if role == 'mend':
         mend_refs = {'symptom': symptom, 'live_holder': bool(live_holder), 'scratch_id': scratch_id,
                      'skip_claim': bool(skip_claim)}
+    # Session roles take a concurrency slot under the same write lock as the
+    # insert, so the CLI and the dashboard loop cannot both pass a check-then-start (T-ytc4j).
+    slot = None if role in ('landing', 'land') or landing else max(0, guards.limit('dispatch.concurrency'))
     run = store.add({'id': run_id, 'workspace': workspace, 'task': state.get('id') or '',
+                     'task_uid': _task_uid_of(state.get('id') or '', workspace),
                      'title': state['title'],
                      'project': state.get('project') or folder.get('project'), 'client': runner.client,
                      'role': 'review' if role == 'shepherd' else role, 'handback': role == 'shepherd',
                      'session': session_of(run_id), 'conversation': conversation, 'started_at': time.time(),
                      'watcher': os.getpid(), 'watcher_started': processes.started(os.getpid()), 'distro': distro,
-                     'refs': json.dumps(landing) if landing else (json.dumps(mend_refs) if mend_refs else None)})
+                     'refs': json.dumps(landing) if landing else (json.dumps(mend_refs) if mend_refs else None)},
+                    concurrency=slot)
     store.rotated(workspace, distro or '', runner.client)  # the next unassigned Task goes to the next client (ADR 0261)
     proc = None
     claimed = {'task': state, 'token': ''}
@@ -1342,16 +1394,17 @@ class Session:
         has finished with it (ADRs 0224, 0225, 0250)."""
         from . import claimcheck, mending
         self.checked = time.monotonic()
-        task, workspace = self.run['task'], self.run['workspace']
+        workspace = self.run['workspace']
         if self.run.get('role') == mending.ROLE:
             refs = mending._refs(self.run)
-            if refs.get('skip_claim') or not task:
+            if refs.get('skip_claim') or not self.run.get('task'):
                 if not mending.holds_claim(self.run):
                     return 'was stopped: its mending reservation ended', True
                 return None
-        state = _state_or_none(task, workspace) if task else None
+        state = _state_for_run(self.run) if self.run.get('task') or self.run.get('task_uid') else None
         if state is None:
             return f'was stopped: {GONE}', True
+        task = state['id']
         verdict, who = claimcheck.standing(task, workspace, session_of(self.run['id']))
         if verdict == claimcheck.LOST:
             self.lost = who
@@ -1423,6 +1476,28 @@ def request_stop(run_id: str, reason: str = 'was stopped by the person') -> dict
     store.update(run_id, stop_reason=reason)
     kill(run['pid'], distro=run.get('distro'), run_id=run_id, identity=run.get('pid_started'))
     return store.get(run_id)
+
+
+def stop_past_deadline() -> list[str]:
+    """Stop unfinished runs whose wall-clock session limit has passed, even
+    when no watcher is alive (T-ytc4j). Returns the run ids stopped."""
+    limit = 60 * float(guards.limit('dispatch.session_minutes'))
+    now = time.time()
+    stopped = []
+    for run in store.unfinished():
+        if (run.get('role') or '') not in store._SESSION_ROLES:
+            continue
+        started = float(run.get('started_at') or 0)
+        if not started or now < started + limit:
+            continue
+        if not alive(run):
+            continue
+        try:
+            request_stop(run['id'], reason='reached its session time limit')
+            stopped.append(run['id'])
+        except (LookupError, ValueError):
+            pass
+    return stopped
 
 
 def scratch_of(run: dict) -> str:
@@ -1569,7 +1644,7 @@ def _lost(run: dict, winner: str, started: bool) -> str:
     text = f"The Dispatched session on this device {detail}."
     if started and run.get('branch'):
         text += f" Its commits, if any, stay on {run['branch']} here."
-    if _state_or_none(run['task'], run['workspace']) is not None:
+    if _state_for_run(run) is not None:
         tasks.comment(run['task'], text, actor=SYSTEM, workspace=run['workspace'])
     return detail
 

@@ -52,14 +52,21 @@ func TestUIOpenLaunchesShellBeforeRuntimeStartup(t *testing.T) {
 					t.Fatalf("missing argument %q in %v", expected, args)
 				}
 			}
-			hasSecret := false
+			hasSecretFile := false
 			for _, a := range args {
-				if strings.HasPrefix(a, "--imprint-dashboard-secret=") && len(a) > len("--imprint-dashboard-secret=") {
-					hasSecret = true
+				if strings.HasPrefix(a, "--imprint-dashboard-secret=") {
+					t.Fatalf("secret must not appear on the command line: %v", args)
+				}
+				if strings.HasPrefix(a, "--imprint-dashboard-secret-file=") && len(a) > len("--imprint-dashboard-secret-file=") {
+					hasSecretFile = true
+					path := strings.TrimPrefix(a, "--imprint-dashboard-secret-file=")
+					if body, err := os.ReadFile(path); err != nil || len(strings.TrimSpace(string(body))) == 0 {
+						t.Fatalf("secret file %s missing or empty: %v", path, err)
+					}
 				}
 			}
-			if !hasSecret {
-				t.Fatalf("missing --imprint-dashboard-secret in %v", args)
+			if !hasSecretFile {
+				t.Fatalf("missing --imprint-dashboard-secret-file in %v", args)
 			}
 			break
 		}

@@ -105,6 +105,10 @@ graph LR
 | Live link | `imprint/live_link.py` | One encrypted relay room per paired device that sends both ways, kept by the dashboard server: a versioned hello, bounded frames, requests with timeouts and the device's Live report every 3 s while the other device watches, only for the workspaces of pairs both devices have on. Nothing stored. See [sync](sync.md#live-link-between-paired-devices) and [ADR 0251](adr/0251-paired-devices-show-each-others-agents-over-a-live-link.md). |
 | Command queue | `imprint/queue.py` + `imprint/queue_lock.py` + `internal/queuelock` | Single-slot FIFO (SQLite at `data/queue.sqlite3`, advisory flock at `data/queue.lock`). Serializes heavy jobs across the Go CLI and the FastAPI dispatcher; cancel sends SIGTERM → SIGKILL (3s) to the subprocess process group. See [queue.md](queue.md) and [ADR 0064](adr/0064-single-slot-command-queue-and-shared-lock.md). |
 
+`imprint/read_api.py` provides evidence reads and formatting for the MCP server, recall, chat and Echo.
+`imprint/server.py` registers MCP tools and owns its session preamble.
+Recall, chat and Echo can use the shared reads without loading FastMCP.
+
 ## Data Flow
 
 ```mermaid

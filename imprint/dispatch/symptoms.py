@@ -83,7 +83,7 @@ def reset() -> None:
 
 def _row(*, kind: str, key: str, title: str, facts: str, since: float | None,
          workspace: str, task: str | None = None, project: str | None = None,
-         device: str | None = None, now: float | None = None, **detail: str | None) -> dict:
+         device: str | None = None, now: float | None = None, **detail: str | list[dict] | None) -> dict:
     """One symptom. ``detail`` holds fields a kind adds, such as a not-landed Task's
     ``cause`` and ``action``, by which the strip groups alike symptoms."""
     at = now if now is not None else time.time()
@@ -191,7 +191,7 @@ def _stopgaps_due(*, now: float, workspace: str) -> list[dict]:
     return found
 
 
-def _not_landed(workspace: str, by_id: dict, *, now: float) -> list[dict]:
+def _not_landed(workspace: str, by_id: dict, *, now: float, show_unknown: bool) -> list[dict]:
     hours = float(_setting('dispatch.mend.not_landed_hours'))
     if hours <= 0:
         return []
@@ -201,21 +201,30 @@ def _not_landed(workspace: str, by_id: dict, *, now: float) -> list[dict]:
         if state.get('kind') == 'feature':
             continue
         answer = by_id.get(state['id'])
-        if not answer or answer.get('landed'):
+        unknown_here = (show_unknown and answer and answer.get('unknown') and answer.get('has_checkout'))
+        if not landing.waits(answer) and not unknown_here:
             continue
         since = answer.get('since') or state.get('status_at') or state.get('updated_at') or now
         if now - since < threshold:
             continue
         reason = landing.label(answer.get('reason'))
         action = answer.get('action') or None
-        facts = (f"Done but not landed for {hours:g}+ hours: {reason}."
-                 + (f" {action}" if action else ''))
+        links = landing.pull_request_links(answer)
+        if unknown_here:
+            facts = f'Landing status is {reason}. {action or ""}'.strip()
+            action = None  # all unknown-here tasks share the last strip group
+        else:
+            merge_action = landing.ACTIONS[landing.WAITING_MERGE]
+            if links and isinstance(action, str) and action.startswith(merge_action):
+                action = merge_action
+            facts = (f'Done but not landed for {hours:g}+ hours: {reason}.'
+                     + (f' {action}' if action else ''))
         found.append(_row(kind=NOT_LANDED,
                           key=f'symptom:not_landed:{state["id"]}:{since:.3f}',
                           title=state['title'], facts=facts.strip(), since=since,
                           workspace=workspace, task=state['id'],
                           project=state.get('project'), now=now,
-                          cause=reason, action=action))
+                          cause=reason, action=action, links=links))
     return found
 
 
@@ -461,7 +470,8 @@ def _releases(workspace: str, *, now: float, ci: str) -> list[dict]:
     return releases.rows(workspace, now=now, row=_row)
 
 
-def compute(workspace: str | None = None, *, now: float | None = None, ci: str = ASK) -> list[dict]:
+def compute(workspace: str | None = None, *, now: float | None = None, ci: str = ASK,
+            show_unknown_landing: bool = False) -> list[dict]:
     """Active symptoms for ``workspace`` on this device, newest first.
 
     Shown whether or not the Mend role is on. Each entry names its Task or
@@ -476,13 +486,13 @@ def compute(workspace: str | None = None, *, now: float | None = None, ci: str =
         *_failures(now=at, workspace=active),
         *_switch_off(now=at, workspace=active),
         *_stopgaps_due(now=at, workspace=active),
-        *_not_landed(active, by_id, now=at),
+        *_not_landed(active, by_id, now=at, show_unknown=show_unknown_landing),
         *_deploy_conflicts(active, by_id, now=at),
         *_ci_failed(active, now=at, ci=ci),
         *_pull_requests(active, now=at, ci=ci),
         *_releases(active, now=at, ci=ci),
     ]
-    found.sort(key=lambda row: -(row['since'] or 0))
+    found.sort(key=lambda row: (row.get('cause') == landing.label(landing.UNKNOWN), -(row['since'] or 0)))
     return found
 
 

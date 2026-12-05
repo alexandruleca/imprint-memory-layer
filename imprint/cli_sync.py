@@ -271,7 +271,7 @@ def _stats(stats: dict | None) -> str:
     facts = (stats or {}).get("facts", {})
     present = memories.get("skipped", 0) + facts.get("skipped", 0)
     return (f"{memories.get('inserted', 0)} new memories, {memories.get('updated', 0)} retagged,"
-            f" {facts.get('inserted', 0)} new facts ({present} already present)")
+            f" {facts.get('inserted', 0)} new facts, {facts.get('updated', 0)} updated ({present} already present)")
 
 
 def _plan(event: dict) -> str:
@@ -343,8 +343,8 @@ async def _approve(peer: dict) -> str:
     print(f"  OS:       {peer.get('os', '')}")
     print(f"  ID:       {peer.get('fingerprint', '')}")
     print()
-    reply = (await _ask("  Accept? [y]es / [n]o / [t]rust & accept: ")).strip().lower()
-    return {"y": "accept", "yes": "accept", "t": "trust", "trust": "trust"}.get(reply, "reject")
+    reply = (await _ask("  Accept? [y]es / [n]o: ")).strip().lower()
+    return {"y": "accept", "yes": "accept"}.get(reply, "reject")
 
 
 async def _render(session, on_event) -> int:
@@ -399,9 +399,7 @@ async def _serve(args) -> int:
         elif kind == "approval_required":
             sync_ws.submit_approval(room["session_id"], await _approve(event))
         elif kind == "auto_accepted":
-            _ok(f"Trusted device connected: {event['hostname']} ({event['fingerprint']})")
-        elif kind == "trusted":
-            _ok("Device added to trusted list")
+            _ok(f"Paired device connected: {event['hostname']} ({event['fingerprint']})")
         elif kind == "peer_connected":
             _ok(f"Peer connected: {event['hostname']} ({event['fingerprint']})")
         elif status == "sending":

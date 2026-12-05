@@ -260,10 +260,29 @@ class FailuresAndSwitchOffTests(BoardCase):
 
 
 class NotLandedTests(BoardCase):
+    def test_unknown_landing_does_not_count_as_a_symptom(self):
+        self._mark_done()
+        old = landing._answer(landed=False, reason=landing.UNKNOWN, unknown=True, since=time.time() - 3 * 3600)
+        with patch.object(landing, 'refresh', return_value={self.task: old}):
+            self.assertEqual([s for s in symptoms.compute('default', show_unknown_landing=True)
+                              if s['kind'] == symptoms.NOT_LANDED], [])
+
+    def test_unknown_landing_with_a_checkout_is_visible_only_in_the_strip(self):
+        self._mark_done()
+        answer = landing._answer(landed=False, reason=landing.UNKNOWN, unknown=True,
+                                 since=time.time() - 3 * 3600, action=landing.STALE_COPY.format(base='origin/dev'))
+        with patch.object(landing, 'refresh', return_value={self.task: {**answer, 'has_checkout': True}}):
+            shown = [s for s in symptoms.compute('default', show_unknown_landing=True)
+                     if s['kind'] == symptoms.NOT_LANDED]
+            self.assertEqual((shown[0]['cause'], shown[0]['action']), ('unknown here', None))
+            self.assertEqual([s for s in symptoms.compute('default') if s['kind'] == symptoms.NOT_LANDED], [])
+
     def test_done_not_landed_past_the_threshold_is_a_symptom(self):
         self._mark_done()
         since = time.time() - 3 * 3600
-        answer = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since)
+        links = [{'label': 'Pull request', 'url': 'https://github.com/example/shop/pull/42'}]
+        answer = landing._answer(landed=False, reason=landing.WAITING_MERGE, since=since, links=links,
+                                 action=f"{landing.ACTIONS[landing.WAITING_MERGE]} Pull request: {links[0]['url']}")
         with patch.object(landing, 'refresh', return_value={self.task: answer}):
             found = [s for s in symptoms.compute('default') if s['kind'] == symptoms.NOT_LANDED]
         self.assertEqual(len(found), 1)
@@ -272,6 +291,7 @@ class NotLandedTests(BoardCase):
         # The strip groups alike symptoms by these: the reason's label and its action.
         self.assertEqual(found[0]['cause'], 'waiting for your merge')
         self.assertEqual(found[0]['action'], landing.ACTIONS[landing.WAITING_MERGE])
+        self.assertEqual(found[0]['links'], links)
 
     def test_landing_clears_the_not_landed_symptom(self):
         self._mark_done()

@@ -455,7 +455,6 @@ export interface SyncEvent {
     | "status"
     | "approval_required"
     | "auto_accepted"
-    | "trusted"
     | "paired"
     | "peer_connected"
     | "confirm_push"
@@ -505,7 +504,8 @@ export interface SyncEvent {
 export interface SyncStats {
   /** `updated`: memories already here whose newer tags replaced ours. */
   memories: { inserted: number; updated?: number; skipped: number };
-  facts: { inserted: number; skipped: number };
+  /** `updated` counts existing facts that received a later end or more redaction. */
+  facts: { inserted: number; updated?: number; skipped: number };
 }
 
 export interface DatasetProgress {

@@ -34,15 +34,17 @@ REMOTE_STOP_PREFIX = 'was stopped by the person from '
 COLUMNS = ('id', 'workspace', 'task', 'title', 'project', 'client', 'role', 'session', 'conversation', 'claim',
            'pid', 'worktree', 'branch', 'base', 'started_at', 'ended_at', 'exit_code', 'outcome', 'detail',
            'watcher', 'stop_reason', 'distro', 'cleaned', 'pid_started', 'watcher_started', 'refs', 'handback',
-           'guard')
+           'guard', 'task_uid')
 # Columns later Tasks of the Dispatcher added to a store that existed before them. ``pid_started``
 # and ``watcher_started`` identify the processes behind ``pid`` and ``watcher`` (processes.started),
 # so a pid the system gave to another process later is never taken for them. ``refs``: where a failed
 # deploy's branch and base stood, or the landing session's plan and validated result, as JSON.
 # ``guard``: the repository's refs as the run started, which it must leave alone (refguard), as JSON,
 # until its end compares them; lists of runs leave it out (``_LISTED``).
+# ``task_uid``: the Board Task's stable identity so a sync id collision that keeps the old public
+# id on another Task cannot retarget this run (ADR 0376 / T-ytc4j).
 _ADDED = {'watcher': 'INTEGER', 'stop_reason': 'TEXT', 'distro': 'TEXT', 'cleaned': 'REAL', 'pid_started': 'TEXT',
-          'watcher_started': 'TEXT', 'refs': 'TEXT', 'handback': 'INTEGER', 'guard': 'TEXT'}
+          'watcher_started': 'TEXT', 'refs': 'TEXT', 'handback': 'INTEGER', 'guard': 'TEXT', 'task_uid': 'TEXT'}
 # The columns a list of runs reads: every one but ``guard``, which only the run's own end needs
 # and which may hold thousands of refs.
 _LISTED = ', '.join(column for column in COLUMNS if column != 'guard')
@@ -481,10 +483,26 @@ def mark_run_cleaned(run_id: str) -> None:
         conn.execute('UPDATE runs SET cleaned = ? WHERE id = ? AND cleaned IS NULL', (time.time(), run_id))
 
 
-def add(run: dict) -> dict:
+# Roles that share dispatch.concurrency (Land and Deploy do not; ADR 0239).
+_SESSION_ROLES = frozenset({'work', 'review', 'refine', 'mend', 'shepherd'})
+
+
+def add(run: dict, *, concurrency: int | None = None) -> dict:
+    """Record a new run. With ``concurrency``, refuse under the same write
+    lock when that many unfinished session runs already exist, so the CLI and
+    the dashboard loop cannot both start past the limit (T-ytc4j)."""
     run = {column: run.get(column) for column in COLUMNS}
     run['started_at'] = run['started_at'] or time.time()
-    with closing(_connect()) as conn, conn:
+    with closing(_connect()) as conn, _write_locked(conn):
+        if concurrency is not None and (run.get('role') or '') in _SESSION_ROLES:
+            held = conn.execute(
+                f"SELECT COUNT(*) FROM runs WHERE ended_at IS NULL AND role IN "
+                f"({','.join('?' * len(_SESSION_ROLES))})", tuple(_SESSION_ROLES)).fetchone()[0]
+            if held >= max(0, concurrency):
+                raise PermissionError(
+                    f'Not started: {concurrency} Dispatched session'
+                    f'{"s" if concurrency != 1 else ""} already run on this device, '
+                    'the limit (dispatch.concurrency)')
         conn.execute(f'INSERT INTO runs ({", ".join(COLUMNS)}) VALUES ({", ".join("?" * len(COLUMNS))})',
                      [run[column] for column in COLUMNS])
     return run

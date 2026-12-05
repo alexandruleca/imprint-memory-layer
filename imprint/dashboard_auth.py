@@ -14,10 +14,15 @@ import hmac
 import os
 import re
 import secrets
+import tempfile
+from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
 HEADER = "X-Imprint-Dashboard"
 ENV = "IMPRINT_DASHBOARD_SECRET"
+# Path to a one-shot 0600 file that holds the secret (ADR 0320 / T-qr0ww). The
+# path may appear in argv or the environment; the secret itself must not.
+FILE_ENV = "IMPRINT_DASHBOARD_SECRET_FILE"
 FRAGMENT = "dashboard"
 
 # Person-acting writes named by T-ew8n2 / ADR 0320 and ADR 0344. Path is matched after the
@@ -36,14 +41,15 @@ _PERSON_ACTIONS = (
     # API makes as the person (the Dispatcher's switch and Ready for pickup
     # among them); the person's core memories, Organize decisions and skills;
     # pairing and sync; settings, but for the desktop app's own ``desktop.*``
-    # keys it writes from the tray; and updates.
+    # keys it writes from the tray; and updates. ADR 0367 adds the export the
+    # dashboard downloads, which hands over the whole workspace.
     (_WRITES, re.compile(r"^/api/tasks(/.*)?$")),
     ("POST", re.compile(r"^/api/core(/[^/]+/resolve)?$")),
     ("PATCH", re.compile(r"^/api/core/[^/]+$")),
     ("POST", re.compile(r"^/api/organize/(decide|undo|reopen)$")),
     ("POST", re.compile(r"^/api/skills(/adopt|/[^/]+/(fork|reset))?$")),
     ("PATCH", re.compile(r"^/api/skills/[^/]+$")),
-    ("POST", re.compile(r"^/api/sync/(serve|receive|approve|cancel|import|import/upload|export)$")),
+    ("POST", re.compile(r"^/api/sync/(serve|receive|approve|cancel|import|import/upload|export|export/download)$")),
     ("POST", re.compile(r"^/api/sync/peers/[^/]+$")),
     (("PUT", "DELETE"), re.compile(r"^/api/config/(?!desktop\.).+$")),
     ("PUT", re.compile(r"^/api/settings/simple/.+$")),
@@ -75,8 +81,48 @@ def new_secret() -> str:
     return secrets.token_urlsafe(32)
 
 
+def write_secret_file(directory: str | Path, secret: str) -> Path:
+    """Write ``secret`` to a new 0600 file under ``directory`` and return its path.
+
+    The launcher passes only this path to the child; the child deletes the file
+    after reading (ADR 0320 / T-qr0ww).
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix='dashboard-secret.', dir=directory)
+    path = Path(name)
+    try:
+        os.write(fd, secret.encode('utf-8'))
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass  # Windows: CreateTemp already restricts the file to this user
+    finally:
+        os.close(fd)
+    return path
+
+
 def consume_launch_secret() -> str:
-    """Take the launcher secret out of the child environment, or mint one."""
+    """Take the launcher secret from a one-shot file or the environment, or mint one.
+
+    Prefer ``IMPRINT_DASHBOARD_SECRET_FILE`` (deleted after read). The plain
+    ``IMPRINT_DASHBOARD_SECRET`` env remains for containers that intentionally
+    pin a secret across restarts ([docker.md](../docs/docker.md)).
+    """
+    path = os.environ.pop(FILE_ENV, "").strip()
+    if path:
+        try:
+            got = Path(path).read_text(encoding='utf-8').strip()
+        except OSError:
+            got = ""
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        # Drop a legacy env secret too so a launcher that set both leaves neither.
+        os.environ.pop(ENV, None)
+        if got:
+            return got
     got = os.environ.pop(ENV, "").strip()
     return got or new_secret()
 

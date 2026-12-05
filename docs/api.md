@@ -98,11 +98,14 @@ what's in memory.
 :::note
 The dashboard API supports loopback access.
 It validates the connection address and Host, and refuses every request that carries an Origin other than the dashboard's own, `http://` followed by the Host the request was sent to: such a request, which includes every browser request with a method other than GET or HEAD from a page on another port of this machine, gets 403 and no CORS grant ([ADR 0355](adr/0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md)).
-Requests without an Origin are not covered: a browser sends none on image loads, page navigations and other GETs that do not ask to read the answer, so GET routes must not change state.
+It also refuses, on every route and with or without an Origin, every request a browser marks with a `Sec-Fetch-Site` other than `same-origin` or `none`, such as `cross-site` or `same-site` ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)).
+Three requests from another site pass: those from a development origin the launcher names, the browser extension's requests to the capture API under `/api/browser/`, which name the extension and which its own checks judge, and a link that opens one of the dashboard's pages (never an address under `/api/`).
+Clients that are not browsers, such as the CLI and `curl`, send no `Sec-Fetch-Site` and are judged by the other checks.
+No GET route changes state or exports data: the export download, the WSL probe and the Dispatcher's client check are POSTs. Two GETs still run a client's program when their hourly answer has expired: `/api/tasks/dispatch` (the clients' check) and `/api/agents/hosted/models`.
 A dashboard development server's origin is accepted only when the API is started with `--dev --dev-origin <origin>` ([building](building.md#dashboard-development)).
 Every response, refusals included, carries `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`, so only a page of the dashboard's own origin may show it in a frame ([ADR 0359](adr/0359-no-page-of-another-origin-may-frame-the-dashboard.md)).
 There is no authenticated remote dashboard mode.
-Routes that act for the person also require the per-launch `X-Imprint-Dashboard` secret that only the desktop app or `imprint ui open` holds and hands to the page out-of-band ([ADR 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)): prompt answers, hosted session start/stop/messages, remote answer/message/stop, every Board write, core memory and Organize decisions, skill changes, pairing and sync, settings other than `desktop.*`, updates, the person's messages to running sessions, and queued commands, new or retried, that change settings, pairing or sync, wipe, migrate or switch workspaces, change WSL profiles or connect clients ([ADR 0344](adr/0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md)); read-only routes need no secret.
+Routes that act for the person also require the per-launch `X-Imprint-Dashboard` secret that only the desktop app or `imprint ui open` holds and hands to the page out-of-band ([ADR 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)): prompt answers, hosted session start/stop/messages, remote answer/message/stop, every Board write, core memory and Organize decisions, skill changes, pairing and sync, settings other than `desktop.*`, updates, the person's messages to running sessions, and queued commands, new or retried, that change settings, pairing or sync, wipe, migrate or switch workspaces, change WSL profiles or connect clients ([ADR 0344](adr/0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md)), and the export download ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)); read-only routes need no secret.
 The desktop app re-attaches the fragment on reload so those writes keep working there; a browser tab that lost it stays readable and says how to reopen ([ADR 0330](adr/0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md)). The WIP `/api/browser/*` router additionally admits an explicitly paired Chrome extension with workspace-bound credentials; it does not change general dashboard access. The supported launcher disables proxy-header interpretation. Container mode explicitly permits NAT peers and relies on host ports published on `127.0.0.1` plus a trusted container network. Host/Origin headers can be forged by a remote HTTP client, so they do not replace network isolation. TLS alone does not add authentication.
 :::
 
@@ -238,6 +241,8 @@ The active workspace's [Tasks](tasks.md) ([ADRs 0208-0212](adr/0208-agents-track
 | GET | `/api/tasks/inbox` | `{workspace, comments, review}`: unread comments agents or the Dispatcher addressed to the user, from every workspace, each naming its `workspace`; Tasks in Review on the active workspace, which `workspace` names. |
 | POST | `/api/tasks/inbox/read` | `{ids, workspace?}`: mark those comments read, in `workspace` (default the active one). |
 | PUT | `/api/tasks/autonomy` | `{value}`: `off`, `stale` or `ready` for this workspace. |
+| GET | `/api/tasks/dispatch` | This device's Dispatcher for the active workspace, as the Board's strip shows it, from the clients' last check ([ADR 0220](adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)). |
+| POST | `/api/tasks/dispatch/refresh` | The same status after checking the clients again, which runs each client's program; the strip asks for it when it opens on a page that holds the secret ([ADR 0222](adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md), [ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)). |
 
 ### Reminders, timers and scheduled jobs
 
@@ -285,7 +290,7 @@ already waiting: `job_id` is that job and nothing new is queued
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/wsl` | WSL distributions and, per WSL target, the client's default-user profile and whether it is enrolled (`imprint wsl list --json`). Probing can start stopped distributions. On a runtime that is not Windows: `{"supported": false, "platform"}` without probing. 502 when the CLI fails. |
+| POST | `/api/wsl` | WSL distributions and, per WSL target, the client's default-user profile and whether it is enrolled (`imprint wsl list --json`). Probing can start stopped distributions, so it is a POST ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)). On a runtime that is not Windows: `{"supported": false, "platform"}` without probing. 502 when the CLI fails. |
 | GET | `/api/commands` | The Commands page catalog (`imprint/commands.py`): each command's label, group, fields and confirmation, plus `clients` from `imprint clients --json`. 502 when the CLI cannot list them. |
 | POST | `/api/commands/{command}` | Enqueue a command. See below for the allowlist. |
 | GET | `/api/queue` | Active + queued + recent jobs, and `background`: background LLM tagging's state, the memories waiting for it and its running or latest run ([queue](queue.md#http-api)). Each job carries `label`, `params` and `workspace`: its name and arguments in the command catalog's words (`commands.describe`). |
@@ -374,12 +379,12 @@ record is gone) or the prompt has ended.
 |---|---|---|
 | POST | `/api/sync/export` | Write a snapshot bundle to a server-side path. |
 | POST | `/api/sync/import` | Restore from a server-side bundle path. |
-| GET | `/api/sync/export/download` | Stream a zipped snapshot to the browser. |
+| POST | `/api/sync/export/download` | Stream a zipped snapshot of the active workspace as a download. Needs the dashboard's secret; the dashboard fetches it and saves the answer ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)). |
 | POST | `/api/sync/import/upload` | Multipart upload of a zip bundle. |
 | POST | `/api/sync/serve` | SSE stream: serve one workspace for live sync. JSON body (all optional): `workspace` (an existing workspace; default: active, captured at start), `direction` = `both` \| `send` \| `receive` (default `both`) and `relay` (host, default: the public relay). Invalid values return 400. A POST with a JSON body so a cross-site page cannot start a session. |
 | POST | `/api/sync/receive` | SSE stream: join a served room. Body: `{"code"}` — the share code the serving side shows, `<room>-<pin>`, on its own or behind `<host>/` or `wss://<host>/` — plus optional `workspace` (default: active; a new name is created when data arrives) and `direction` = `receive` (default) \| `both` \| `send`. A send-only receive needs an existing workspace. |
 | POST | `/api/sync/cancel` | Cancel an active peer-sync session by `session_id`. |
-| POST | `/api/sync/approve` | Resolve a pending sync decision. Body: `{"session_id": "...", "decision": "accept" \| "trust" \| "reject"}`. Serving: answers `approval_required` (`trust` also remembers the device). Joining: answers `confirm_push` (`accept` sends the workspace, anything else skips the push). |
+| POST | `/api/sync/approve` | Resolve a pending sync decision. Body: `{"session_id": "...", "decision": "accept" \| "reject"}`. Serving: answers `approval_required` (`trust`, which dashboards of earlier releases send, accepts that session only). Joining: answers `confirm_push` (`accept` sends the workspace, anything else skips the push). |
 | GET | `/api/desktop-learn/history` | Previously-indexed Claude Desktop / ChatGPT Desktop export zips (SHA-keyed). |
 | POST | `/api/desktop-learn/scan` | One-shot Downloads scan for new desktop-app conversation exports. Body (optional): `{"paths": ["/extra/dir", ...]}`; extra folders must be inside the workspace's approved roots (ADR 0034). Returns the structured scan result used by the dashboard. |
 
@@ -388,7 +393,7 @@ Live peer sync runs the same sessions as `imprint sync` (one implementation,
 status events, `serve` emits `room` (`code`, `target` — what the other
 machine enters: the code, behind the relay address unless it is the default —
 `room_id`, `pin`, `relay`, `workspace` and the `pull`/`push` grant peers
-receive), `approval_required` / `auto_accepted` / `trusted`, `peer_connected`
+receive), `approval_required`, `peer_connected`
 and `refused` (`request`: `pull` \| `push`) when its direction policy turns a
 peer's request down; `receive` emits `session` (`session_id`, `workspace`),
 `peer_connected` (the serving device), `confirm_push` (`workspace` and the
@@ -540,6 +545,7 @@ The [Chrome extension](browser-extension.md) uses credential-free local
 capture routes. Requests require a loopback peer, loopback Host and
 `X-Imprint-Extension-Id: ID`. Submissions require Origin to match
 `chrome-extension://ID`. GETs can omit it. See [ADR 0185](adr/0185-local-chrome-capture.md).
+A request a browser marks as from another site reaches these routes only when it names the extension, by that header or by its Origin ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)).
 
 | Method | Path | Purpose |
 | --- | --- | --- |

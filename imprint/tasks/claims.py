@@ -219,10 +219,28 @@ def release(task: str, *, status: str | None = None, actor: dict | None = None,
     return view.public(view.by_uid[uid])
 
 
+def past_dispatch_deadline() -> bool:
+    """Whether this process's Dispatched session wall-clock limit has passed.
+
+    Set on the client as ``IMPRINT_DISPATCH_DEADLINE`` (ADR 0376 / T-ytc4j).
+    """
+    deadline = os.environ.get('IMPRINT_DISPATCH_DEADLINE')
+    if not deadline:
+        return False
+    try:
+        return time.time() >= float(deadline)
+    except ValueError:
+        return False
+
+
 def renew(session: str, *, pid: int | None = None, active_at: float | None = None) -> int:
     """Renew the lease of every claim ``session`` holds, in every workspace
     of this installation; ``active_at`` is the holder's latest Imprint
-    activity. The holder's Imprint server calls it in the background."""
+    activity. The holder's Imprint server calls it in the background.
+    A Dispatched server past ``IMPRINT_DISPATCH_DEADLINE`` renews nothing
+    (T-ytc4j), so a dead watcher cannot keep the claim alive forever."""
+    if past_dispatch_deadline():
+        return 0
     renewed, now, pid = 0, time.time(), pid or os.getpid()
     for workspace in config.get_known_workspaces():
         with _reading(workspace) as conn:

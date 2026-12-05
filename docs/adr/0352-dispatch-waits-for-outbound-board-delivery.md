@@ -16,7 +16,7 @@ The audit recorded in T-1896z found that the generic exchange timestamp could ad
 
 Record a separate local timestamp for the start of the most recent completed paired exchange that reconciled the Board in the outbound direction. An enabled active peer seen in the last ten minutes confirms a claim only with such an exchange begun at or after the claim was recorded. The Dispatcher requests the exchange at once and waits up to two minutes.
 
-A local receive-only pairing or an authenticated peer pause holds all new claims in the workspace before a Task is claimed. If delivery fails after the claim was made, the run records the reason, releases its claim, and ends the pass. The workspace holds further claims for one claim window before retrying. Dispatcher status gives one reason for the hold. The Dispatcher also checks that the claim still holds after waiting. Task mending reservations use the same delivery check.
+A local receive-only pairing, an authenticated peer pause, or a recent peer whose last exchange failed (`last_error` still set) holds all new claims in the workspace before a Task is claimed, so the Dispatcher does not claim, wait, release and retry on every pass while the peer's handshake keeps refreshing `last_seen`. If delivery fails after the claim was made, the run records the reason, releases its claim, and ends the pass; the workspace then holds further claims for one claim window before retrying. Dispatcher status gives one reason for the hold, and only while a Dispatcher role is on. The Dispatcher also checks that the claim still holds after waiting. Task mending, review and landing paths use the same delivery check.
 
 ## Rejected alternatives
 
@@ -34,4 +34,4 @@ If paired sync starts acknowledging individual Board events, use the claim event
 
 ## Validation
 
-Linux regression tests exercise paused and receive-only exchanges, repeated passes that leave Tasks untouched, bounded retries after unexpected delivery failure, two active Dispatchers and the outgoing timestamp on two-way and one-way paired sync. Native Windows and macOS execution for this change remains unverified.
+Linux regression tests exercise paused and receive-only exchanges, a recent peer with `last_error` that leaves Tasks untouched across repeated passes (including review and landing holds), claim-hold status hidden while roles are off, bounded retries after unexpected delivery failure, two active Dispatchers and the outgoing timestamp on two-way and one-way paired sync. Native Windows and macOS execution for this change remains unverified.

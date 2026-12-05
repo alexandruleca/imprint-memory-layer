@@ -21,9 +21,11 @@ Usage:
 """
 
 import argparse
+import json
 import os
 import sqlite3
 import sys
+from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
@@ -31,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from imprint import chunker, tagger, transcripts, vectorstore as vs
 from imprint.classifier import classify
-from imprint.projects import derive_project
+from imprint.projects import derive_project, worktree_project
 from imprint._cli_signals import install as _install_signals
 
 _install_signals()
@@ -140,10 +142,17 @@ def identify(transcript_path: str) -> tuple[str, str]:
     and Copilot's can be any string its caller chose, so those are keyed by
     the whole id (transcripts.session).
     """
+    cwd = _recorded_cwd(transcript_path)
+    return _transcript_source(transcript_path), derive_project(cwd) if cwd else ""
+
+
+def _transcript_source(transcript_path: str) -> str:
     session = transcripts.session(transcript_path)
-    source = f"conversation/{session or Path(transcript_path).stem[:8]}"
-    cwd = next((cwd for cwd in transcripts.cwds(transcript_path) if isinstance(cwd, str)), "")
-    return source, derive_project(cwd) if cwd else ""
+    return f"conversation/{session or Path(transcript_path).stem[:8]}"
+
+
+def _recorded_cwd(transcript_path: str) -> str:
+    return next((cwd for cwd in transcripts.cwds(transcript_path) if isinstance(cwd, str)), "")
 
 
 def store_transcripts(client: str, root: Path) -> list[Path]:
@@ -184,6 +193,55 @@ def owned(transcript_path: str) -> bool:
         return False
 
 
+def worktree_evidence(stores: list[tuple[str, str]]) -> dict[str, list[str | None]]:
+    """Find worktree assignments in one client path context."""
+    from .wsl_paths import native_path
+
+    targets: dict[str, list[str | None]] = defaultdict(list)
+    for client, directory in stores:
+        root = Path(native_path(directory))
+        try:
+            os.listdir(root)  # distinguish an absent client store from an unreadable one
+        except FileNotFoundError:
+            continue
+        for path in store_transcripts(client, root):
+            transcript = str(path)
+            targets[_transcript_source(transcript)].append(worktree_project(_recorded_cwd(transcript)))
+    return dict(targets)
+
+
+def repair_worktrees(evidence: list[dict[str, list[str | None]]], *, apply: bool = False) -> list[dict]:
+    """Plan or apply source-specific project moves using every registered path context."""
+    from . import projects
+    from .workspace_policy import workspace_name
+
+    workspace = workspace_name()
+    targets: dict[str, set[str | None]] = defaultdict(set)
+    for context in evidence:
+        for source, candidates in context.items():
+            targets[source].update(candidates)
+    if not any(len(candidates) == 1 and next(iter(candidates)) for candidates in targets.values()):
+        return []
+
+    stored: dict[str, set[str]] = defaultdict(set)
+    for row in vs._scroll_all(['source', 'project'], workspace=workspace):
+        if source := row.get('source'):
+            if source in targets:
+                stored[source].add(row.get('project') or '')
+
+    # A source key can be seen in several stores. Leave conflicting evidence alone.
+    grouped: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for source, old_projects in sorted(stored.items()):
+        candidates = targets[source]
+        if len(candidates) != 1 or not (target := next(iter(candidates))):
+            continue
+        for old in old_projects - {target}:
+            grouped[old, target].append(source)
+
+    return [{**projects.move(old, target, sources, workspace=workspace, apply=apply), 'source_keys': sources}
+            for (old, target), sources in sorted(grouped.items())]
+
+
 def learn_auto_memory(root: Path) -> int:
     """Import a Claude Code profile's auto-memory files. Returns files stored.
 
@@ -214,7 +272,7 @@ def learn_auto_memory(root: Path) -> int:
             if not content or is_excluded(path=str(f), source=f"memory/{f.name}"):
                 continue
             vs.store(content=content, project=project, type="decision", source=f"memory/{f.name}",
-                     source_path=str(f.resolve()), source_type="memory")
+                     source_path=str(f.resolve()), source_type="memory", origin="learned")
             stored += 1
     return stored
 
@@ -417,18 +475,41 @@ def main():
     parser.add_argument("--store", nargs=2, action="append", default=[], metavar=("CLIENT", "DIR"),
                         help="client store to learn (claude-code, codex, cursor, copilot, cline or opencode); repeatable")
     parser.add_argument("--transcript", help="index a single transcript")
+    parser.add_argument("--repair-worktrees", action="store_true", help="preview project moves for indexed worktree conversations")
+    parser.add_argument("--apply", action="store_true", help="apply the worktree conversation repair")
+    parser.add_argument("--worktree-evidence", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+
+    if args.apply and not args.repair_worktrees:
+        parser.error("--apply requires --repair-worktrees")
+    if args.transcript and (args.repair_worktrees or args.worktree_evidence):
+        parser.error("worktree repair uses client stores, not --transcript")
 
     if args.transcript:
         stored, skipped = index_transcript(args.transcript)
         print(f"  Stored {stored}, skipped {skipped} exchanges")
         return 0
-    if not args.store:
+    if not args.store and not args.repair_worktrees and not args.worktree_evidence:
         parser.error("give --store or --transcript")
     for client, _ in args.store:
         if client not in CLIENTS:
             parser.error(f"unknown client {client!r}; expected one of {', '.join(CLIENTS)}")
-    return learn([tuple(store) for store in args.store])
+    stores = [tuple(store) for store in args.store]
+    if args.worktree_evidence:
+        try:
+            print(json.dumps(worktree_evidence(stores)))
+        except (OSError, sqlite3.Error, ValueError) as error:
+            parser.exit(2, f"Could not check the client stores: {error}\n")
+        return 0
+    if args.repair_worktrees:
+        try:
+            evidence = [worktree_evidence(stores)] if stores else json.load(sys.stdin)
+            result = repair_worktrees(evidence, apply=args.apply)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            parser.exit(2, f"Worktree conversation repair failed: {error}\n")
+        print(json.dumps({"applied": args.apply, "moves": result}, indent=2))
+        return 0
+    return learn(stores)
 
 
 if __name__ == "__main__":

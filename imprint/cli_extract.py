@@ -148,7 +148,10 @@ def extract(transcript_path: str, project: str = "") -> int:
         return 0
 
     if not project:
-        project = derive_project_from_path(transcript_path)
+        from imprint import transcripts
+        from imprint.projects import derive_project
+        cwd = next((cwd for cwd in transcripts.cwds(transcript_path) if isinstance(cwd, str)), '')
+        project = derive_project(cwd) if cwd else derive_project_from_path(transcript_path)
 
     # Read transcript
     messages = []
@@ -209,6 +212,7 @@ def extract(transcript_path: str, project: str = "") -> int:
             source="auto-extract",
             tags=tags,
             tag_pending=pending,
+            origin="learned",
         )
         stored += 1
 

@@ -124,12 +124,39 @@ def touch() -> None:
 
 
 def renew_now() -> int:
+    """Renew this session's claim leases; past a Dispatched deadline, stop the run.
+
+    The holder's MCP server renews without the dashboard. When
+    ``IMPRINT_DISPATCH_DEADLINE`` has passed, renewals stop and this process's
+    Dispatched run is requested to stop, so a dead watcher with the dashboard
+    off still ends the session (ADR 0376 / T-ytc4j).
+    """
+    from .tasks import claims as claim_leases
     renewed = tasks.renew(session(), active_at=_activity['at'])
+    if claim_leases.past_dispatch_deadline():
+        _stop_dispatch_run_past_deadline()
     try:
         refresh_prompt_notices()
     except Exception:  # A busy store or a full disk must not stop the renewals.
         pass
     return renewed
+
+
+def _stop_dispatch_run_past_deadline() -> None:
+    """End this process's Dispatched run once its wall-clock limit has passed."""
+    run_id = (os.environ.get('IMPRINT_DISPATCH_RUN') or '').strip()
+    if not run_id:
+        return
+    try:
+        from .dispatch import dispatched, store
+        run = store.get(run_id)
+        if run is None or run.get('ended_at') is not None:
+            return
+        dispatched.request_stop(run_id, reason='reached its session time limit')
+    except (LookupError, ValueError, OSError):
+        pass
+    except Exception:  # A stop failure must not kill the renew thread.
+        pass
 
 
 _renewing: dict = {'thread': None, 'stop': None}
@@ -783,12 +810,30 @@ def read(action: str, *, task: str = '', archived: bool = False, workspace: str 
     raise ValueError(f'Unknown action {action!r}')
 
 
+def _dispatch_generation_session(actor: dict, workspace: str = '') -> str | None:
+    """The run's ``dispatch:<id>`` session for Generation when this server was
+    started for a Dispatched run and the client has not taken the claim over
+    yet (ADR 0259 / 0375). The caller's own session stays on the event for
+    authorization; Generation reads this field in replay. After takeover the
+    client's session is already a Dispatched claim, so no override is needed."""
+    run_id = os.environ.get('IMPRINT_DISPATCH_RUN')
+    if not run_id:
+        return None
+    session = actor.get('session')
+    if session and tasks.follow_up_generation(session, workspace or None):
+        return None
+    from .dispatch.dispatched import session_of
+    return session_of(run_id)
+
+
 def _follow_up(actor: dict, workspace: str) -> int:
-    """The Generation of a Task this agent creates now (ADR 0259): 0 for a
-    session that is not Dispatched, else one past the Task it works. A
-    session the Dispatcher started that the Board does not know by its claim
-    yet counts as working on a follow-up."""
-    generation = tasks.follow_up_generation(actor.get('session'), workspace or None)
+    """The Generation of a Task this agent creates or readies now (ADR 0259):
+    0 for a session that is not Dispatched, else one past the Task it works.
+    A server started for a Dispatched run uses that run's Board session even
+    before the client takes the claim over; an unknown run counts as working
+    on a follow-up."""
+    attributed = _dispatch_generation_session(actor, workspace) or actor.get('session')
+    generation = tasks.follow_up_generation(attributed, workspace or None)
     if not generation and os.environ.get('IMPRINT_DISPATCH_RUN'):
         return tasks.LAST_GENERATION
     return generation
@@ -806,7 +851,8 @@ def create(*, title: str, project: str, description: str = '', status: str = '',
                         status=tasks.status_ref(status) if status else 'backlog', priority=priority or 'P2',
                         acceptance=acceptance or (), tags=tags or (), assignees=assignees or (),
                         feature=feature or None, blockers=blockers or (), kind=kind or 'task', actor=actor,
-                        workspace=workspace or None)
+                        workspace=workspace or None,
+                        generation_session=_dispatch_generation_session(actor, workspace))
     made['generation'] = tasks.generation(made['id'], workspace=workspace or None)
     _note_filed(made['id'], workspace)
     return f"{note}Created {made['id']}.\n{detail(made)}"
@@ -877,7 +923,10 @@ def change(action: str, task: str, *, actor: dict, workspace: str = '', title=No
     elif action == 'move':
         if not status:
             raise ValueError('Name the status to move to')
-        state = tasks.move(task, tasks.status_ref(status), position=position, **where)
+        # Generation may follow the Dispatched run via generation_session while
+        # the caller's session stays for holder and permission checks (ADR 0375).
+        state = tasks.move(task, tasks.status_ref(status), position=position,
+                           generation_session=_dispatch_generation_session(actor, workspace), **where)
     elif action == 'cancel':
         state = tasks.move(task, 'cancelled', **where)
     elif action == 'tag':

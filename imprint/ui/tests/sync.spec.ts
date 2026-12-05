@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { slack } from './slack';
 
 const sse = (events: object[]) => events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
@@ -184,7 +185,6 @@ test('serve a chosen workspace send-only, with policy-aware approval and refusal
       { type: 'approval_required', hostname: 'colleague', os: 'linux', fingerprint: 'cafebabe', user: 'bob' },
     ] : [
       { type: 'room', room_id: 'b2c3d4e5', pin: 'Zz9yX8wV', code: 'b2c3d4e5-Zz9yX8wV', target: 'b2c3d4e5-Zz9yX8wV', session_id: 's2', workspace: 'team', pull: true, push: false },
-      { type: 'auto_accepted', hostname: 'colleague', os: 'linux', fingerprint: 'cafebabe', user: 'bob' },
       { type: 'status', status: 'send_complete' },
       { type: 'refused', request: 'push', message: 'provider is serving send-only: pushes are refused' },
       { type: 'done' },
@@ -204,8 +204,18 @@ test('serve a chosen workspace send-only, with policy-aware approval and refusal
   await expect(panel.getByText('Send only — peers can pull, pushes are refused')).toBeVisible();
   await expect(panel.getByText('Anything it pushes is refused.')).toContainText('read workspace “team”');
   expect(bodies[0]).toEqual({ workspace: 'team', direction: 'send', relay: 'sync.example.com' });
+  // Every one-time session is the person's answer: accept or reject, never trust (ADR 0366).
+  await expect(panel.getByRole('button', { name: /Trust/ })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Reject' })).toBeVisible();
+  const approvals: unknown[] = [];
+  await page.route('**/api/sync/approve', async route => {
+    approvals.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, decision: 'accept' } });
+  });
+  await panel.getByRole('button', { name: 'Accept', exact: true }).click();
+  await expect.poll(() => approvals).toEqual([{ session_id: 's1', decision: 'accept' }]);
 
-  // A second session: the peer is trusted and an old client pushes anyway.
+  // A second session, already accepted, where an old client pushes anyway.
   await page.reload();
   await served.click();
   await page.getByRole('option', { name: 'team' }).click();
@@ -234,6 +244,7 @@ test('the share code is one string, with the relay address on a custom relay', a
 
 test('receive one way into a new workspace and show the negotiated plan', async ({ page }) => {
   let body: Record<string, unknown> = {};
+  const received = { ...stats, facts: { inserted: 0, updated: 1, skipped: 0 } };
   await page.route('**/api/sync/receive', async route => {
     body = route.request().postDataJSON();
     await route.fulfill(stream([
@@ -241,8 +252,8 @@ test('receive one way into a new workspace and show the negotiated plan', async 
       { type: 'status', status: 'handshake_ok' },
       { type: 'plan', pull: true, push: false, skipped: ['push skipped (this machine is receive-only)'] },
       { type: 'workspace_created', workspace: 'from-alice' },
-      { type: 'pull_complete', stats },
-      { type: 'done', pull_stats: stats, push_stats: null },
+      { type: 'pull_complete', stats: received },
+      { type: 'done', pull_stats: received, push_stats: null },
     ]));
   });
   await page.goto('/sync/#live');
@@ -271,6 +282,7 @@ test('receive one way into a new workspace and show the negotiated plan', async 
   await expect(panel.getByRole('status')).toContainText('Plan: pull only — push skipped (this machine is receive-only)');
   await expect(panel.getByRole('status')).toContainText('Created workspace “from-alice”.');
   await expect(panel.getByText(/^Pulled:/)).toBeVisible();
+  await expect(panel.getByText('0 facts inserted, 1 updated, 0 skipped')).toBeVisible();
   expect(body).toEqual({ code: 'a1b2c3d4-Ab3xY9Kq', workspace: 'from-alice', direction: 'receive' });
 });
 
@@ -397,4 +409,31 @@ test('a page without the launch secret says it can only read when pairing is ref
   await panel.getByLabel('Code', { exact: true }).fill('a1b2c3d4-Ab3xY9Kq');
   await panel.getByRole('button', { name: 'Connect' }).click();
   await expect(panel.getByText(/This page can only read/)).toBeVisible();
+});
+
+test('a snapshot downloads from a POST that carries the launch secret (ADR 0367)', async ({ page }) => {
+  const asked: { method: string; secret?: string }[] = [];
+  await page.route('**/api/sync/export/download', route => {
+    asked.push({ method: route.request().method(), secret: route.request().headers()['x-imprint-dashboard'] });
+    return route.fulfill({ body: 'PK fixture bundle', headers: {
+      'content-type': 'application/zip', 'content-disposition': 'attachment; filename="imprint-default.zip"' } });
+  });
+  await page.goto('/sync/#snapshots&dashboard=test-dashboard-secret');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download Snapshot' }).click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe('imprint-default.zip');
+  expect(readFileSync(await saved.path(), 'utf8')).toBe('PK fixture bundle');
+  expect(asked).toEqual([{ method: 'POST', secret: 'test-dashboard-secret' }]);
+  await expect(page.getByText('Download started')).toBeVisible();
+});
+
+test('a page without the launch secret says it can only read when the export is refused', async ({ page }) => {
+  await page.route('**/api/sync/export/download', route => route.fulfill({
+    status: 403, json: { detail: "Only the person's dashboard may do this" },
+  }));
+  await page.goto('/sync/#snapshots');
+  const card = page.getByRole('tabpanel', { name: 'Snapshots' });
+  await card.getByRole('button', { name: 'Download Snapshot' }).click();
+  await expect(card.getByText(/This page can only read/)).toBeVisible();
 });

@@ -196,6 +196,16 @@ def get(task: str, workspace: str | None = None) -> dict:
     return view.public(view.by_uid[uid])
 
 
+def get_uid(uid: str, workspace: str | None = None) -> dict:
+    """A Task by its stable Board identity (not the public id, which a sync
+    collision can move to another Task)."""
+    with _reading(workspace) as conn:
+        if conn is None or conn.execute('SELECT 1 FROM tasks WHERE uid = ?', (uid,)).fetchone() is None:
+            raise LookupError(f'No task {uid}')
+        view = _view(conn)
+    return view.public(view.by_uid[uid])
+
+
 def related(task: str, workspace: str | None = None) -> dict[str, dict]:
     """The Tasks one Task links to, by id: its Feature, the Feature's Tasks
     when it is one, the Tasks it waits on and those that wait on it, each

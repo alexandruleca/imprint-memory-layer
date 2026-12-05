@@ -13,6 +13,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import FastAPI
+from starlette.datastructures import Headers
 from starlette.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
@@ -79,6 +80,24 @@ class VoiceBoundaryTests(unittest.TestCase):
                     with self.client.websocket_connect("ws://127.0.0.1:8420/api/voice/stream", headers=headers):
                         pass
             start.assert_not_awaited()
+
+    def test_websocket_refuses_what_a_browser_marks_as_from_another_site(self):
+        # ADR 0367: the API's HTTP middleware does not see sockets, so the socket checks Sec-Fetch-Site.
+        own = "http://127.0.0.1:8420"
+        with patch.object(voice.sessions.worker, "start", new_callable=AsyncMock) as start:
+            for site in ("cross-site", "same-site"):
+                with self.assertRaises(WebSocketDisconnect):
+                    with self.client.websocket_connect("ws://127.0.0.1:8420/api/voice/stream",
+                                                       headers={"Origin": own, "Sec-Fetch-Site": site}):
+                        pass
+            start.assert_not_awaited()
+
+        def socket(**headers):
+            return SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"),
+                                   headers=Headers({"host": "127.0.0.1:8420", "origin": own, **headers}))
+        self.assertTrue(voice.check_socket(socket()))
+        self.assertTrue(voice.check_socket(socket(**{"sec-fetch-site": "same-origin"})))
+        self.assertFalse(voice.check_socket(socket(**{"sec-fetch-site": "cross-site"})))
 
     def test_stream_pins_workspace_acknowledges_history_and_cancels_owned_work(self):
         worker = voice.sessions.worker

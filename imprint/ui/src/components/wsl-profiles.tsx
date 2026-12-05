@@ -16,7 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Spinner } from "@/components/loaders";
-import { getWslProfiles, streamCommand, type WslListing } from "@/lib/api";
+import { probeWslProfiles, streamCommand, type WslListing } from "@/lib/api";
 import { useFollowOutput } from "@/lib/use-follow-output";
 
 type Profile = { distribution: string; target: string; label: string };
@@ -41,7 +41,7 @@ export function WslProfiles() {
   function check() {
     setChecking(true);
     setError("");
-    getWslProfiles()
+    probeWslProfiles()
       .then(setListing)
       .catch((e) => setError(e instanceof Error ? e.message : String(e)))
       .finally(() => setChecking(false));

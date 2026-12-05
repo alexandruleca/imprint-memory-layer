@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from imprint import server
+from imprint import read_api, server
 from fastmcp import Client
 
 
@@ -126,9 +126,9 @@ class MemoryArgumentContractTests(unittest.IsolatedAsyncioTestCase):
     async def test_cursor_id_call_and_canonical_call_read_the_same_bounded_record(self):
         # Exercise MCP validation itself: direct Python calls bypass aliases.
         memory_id = 'b93a69214464b791'
-        with patch.object(server, '_validate_ws', return_value=('chosen', None)) as workspace, \
+        with patch.object(read_api, 'validate_workspace', return_value=('chosen', None)) as workspace, \
                 patch.dict(server._session, {'notice': ''}), \
-                patch.object(server, 'memory_row', side_effect=lambda *a, **kw: {
+                patch.object(read_api, 'memory_row', side_effect=lambda *a, **kw: {
                     'id': memory_id, 'content': 'detail ' * 1500}) as read:
             async with Client(server.mcp) as client:
                 tools = {tool.name: tool for tool in await client.list_tools()}
@@ -148,7 +148,7 @@ class MemoryArgumentContractTests(unittest.IsolatedAsyncioTestCase):
                 workspace.assert_called_with('chosen')
 
     async def test_missing_and_ambiguous_identifiers_fail_before_reading(self):
-        with patch.object(server, 'memory_row') as read, patch.dict(server._session, {'notice': ''}):
+        with patch.object(read_api, 'memory_row') as read, patch.dict(server._session, {'notice': ''}):
             async with Client(server.mcp) as client:
                 for args in ({}, {'memory_id': 'one', 'id': 'two'}):
                     with self.subTest(args=args):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -53,7 +54,8 @@ class RouteMatchTests(unittest.TestCase):
                 ('POST', '/api/skills/abc/reset'), ('POST', '/api/skills/adopt'),
                 ('POST', '/api/sync/serve'), ('POST', '/api/sync/receive'), ('POST', '/api/sync/approve'),
                 ('POST', '/api/sync/cancel'), ('POST', '/api/sync/import'), ('POST', '/api/sync/import/upload'),
-                ('POST', '/api/sync/export'), ('POST', '/api/sync/peers/pair-1'),
+                ('POST', '/api/sync/export'), ('POST', '/api/sync/export/download'),
+                ('POST', '/api/sync/peers/pair-1'),
                 ('PUT', '/api/config/dispatch.deploy_branches'), ('DELETE', '/api/config/tagger.llm_provider'),
                 ('PUT', '/api/settings/simple/privacy'), ('POST', '/api/update'),
                 ('POST', '/api/tasks/T-abc12/move?x=1'), ('POST', '/api/agents/conv-1/messages')):
@@ -82,14 +84,74 @@ class FragmentDeliveryTests(unittest.TestCase):
             self.assertEqual(dashboard_auth.consume_launch_secret(), 'from-launcher')
             self.assertNotIn(dashboard_auth.ENV, os.environ)
 
+    def test_consume_launch_secret_reads_and_deletes_a_one_shot_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = dashboard_auth.write_secret_file(directory, 'from-file')
+            with patch.dict(os.environ, {dashboard_auth.FILE_ENV: str(path)}):
+                self.assertEqual(dashboard_auth.consume_launch_secret(), 'from-file')
+                self.assertNotIn(dashboard_auth.FILE_ENV, os.environ)
+            self.assertFalse(path.exists())
+
+    def test_a_one_shot_file_beats_a_legacy_environment_secret(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = dashboard_auth.write_secret_file(directory, 'from-file')
+            with patch.dict(os.environ, {dashboard_auth.FILE_ENV: str(path),
+                                         dashboard_auth.ENV: 'from-env'}):
+                self.assertEqual(dashboard_auth.consume_launch_secret(), 'from-file')
+                self.assertNotIn(dashboard_auth.ENV, os.environ)
+
     def test_agent_launchers_exclude_an_ambient_dashboard_secret(self):
         from imprint.dispatch import dispatched
         from imprint.hosted import sessions
 
-        with patch.dict(os.environ, {dashboard_auth.ENV: 'from-launcher'}):
+        with patch.dict(os.environ, {dashboard_auth.ENV: 'from-launcher',
+                                     dashboard_auth.FILE_ENV: '/tmp/secret'}):
             for launcher in (dispatched, sessions):
                 with self.subTest(launcher=launcher.__name__):
-                    self.assertNotIn(dashboard_auth.ENV, launcher._env('default', 'run1'))
+                    env = launcher._env('default', 'run1')
+                    self.assertNotIn(dashboard_auth.ENV, env)
+                    self.assertNotIn(dashboard_auth.FILE_ENV, env)
+
+    @unittest.skipUnless(os.name == 'posix' and os.path.exists('/proc/self/environ'),
+                         'Linux /proc process metadata')
+    def test_one_shot_file_keeps_the_secret_out_of_proc_environ_and_cmdline(self):
+        """After consume, the secret is absent from this process's /proc environ
+        and cmdline (ADR 0377 / T-qr0ww). The child reads only a path; the value
+        never appears in argv or ENV (the old residual)."""
+        import subprocess
+        import sys
+        import textwrap
+
+        secret = 'qr0ww-proc-secret-value'
+        # Script source must not contain the secret: it would appear in cmdline.
+        script = textwrap.dedent('''
+            import os, sys
+            from pathlib import Path
+            from imprint import dashboard_auth
+            path = Path(sys.argv[1])
+            expected = path.read_text(encoding="utf-8").strip()
+            os.environ[dashboard_auth.FILE_ENV] = str(path)
+            os.environ.pop(dashboard_auth.ENV, None)
+            got = dashboard_auth.consume_launch_secret()
+            assert got == expected, got
+            environ = Path("/proc/self/environ").read_bytes()
+            cmdline = Path("/proc/self/cmdline").read_bytes()
+            assert expected.encode() not in environ, "secret still in /proc environ"
+            assert expected.encode() not in cmdline, "secret still in /proc cmdline"
+            print("ok")
+        ''')
+        with tempfile.TemporaryDirectory() as directory:
+            secret_path = os.path.join(directory, 'dashboard-secret.test')
+            Path = __import__('pathlib').Path
+            Path(secret_path).write_text(secret, encoding='utf-8')
+            root = os.path.dirname(os.path.dirname(__file__))
+            result = subprocess.run(
+                [sys.executable, '-c', script, secret_path],
+                cwd=root, capture_output=True, text=True,
+                env={**os.environ, 'PYTHONPATH': root},
+            )
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertIn('ok', result.stdout)
 
 
 class ContainerAddressTests(unittest.TestCase):
@@ -163,6 +225,31 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
             json={'text': 'hi'},
         )
         self.assertEqual(remote_message.status_code, 403)
+
+    async def test_the_export_runs_only_as_a_post_that_carries_the_dashboard_secret(self):
+        # ADR 0367: the whole workspace leaves in the answer, so no GET makes it.
+        import tempfile
+        from imprint import api
+        secret = api.app.state.dashboard_secret
+        handle, bundle = tempfile.mkstemp(suffix='.zip')
+        with os.fdopen(handle, 'wb') as out:
+            out.write(b'PK fixture bundle')
+        self.addCleanup(lambda: os.path.exists(bundle) and os.unlink(bundle))
+        path = '/api/sync/export/download'
+        with patch.object(api, '_zipped_export', return_value=(bundle, 'imprint-default.zip')) as export:
+            for headers in ({}, {'Sec-Fetch-Site': 'same-origin'}, {dashboard_auth.HEADER: secret}):
+                response = await self.request('GET', path, headers=headers)
+                self.assertIn(response.status_code, (404, 405), headers)
+            for headers in ({}, {dashboard_auth.HEADER: 'not-the-secret'}):
+                response = await self.request('POST', path, headers=headers)
+                self.assertEqual(response.status_code, 403, headers)
+            export.assert_not_called()
+            response = await self.request('POST', path, headers={dashboard_auth.HEADER: secret})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.content, b'PK fixture bundle')
+        self.assertEqual(response.headers['content-disposition'], 'attachment; filename="imprint-default.zip"')
+        export.assert_called_once()
+        self.assertFalse(os.path.exists(bundle))  # streamed, then removed
 
     async def test_an_agent_cannot_act_as_the_person_on_the_board_or_pair_a_device(self):
         from imprint import tasks

@@ -20,21 +20,48 @@ PART_BYTES = 48 * 1024
 MISSING = 'missing_since'
 
 
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.execute('''CREATE TABLE IF NOT EXISTS heads (
+        workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+        version TEXT NOT NULL, updated_at REAL NOT NULL, metadata TEXT NOT NULL,
+        body BLOB NOT NULL, PRIMARY KEY(workspace, project, source))''')
+    # Heads removed because their memories were deleted here: an import of
+    # the same source at or before that update time is refused, including a
+    # differently redacted copy; a newer re-ingest still publishes (ADR 0374).
+    conn.execute('''CREATE TABLE IF NOT EXISTS removed (
+        workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+        updated_at REAL NOT NULL, PRIMARY KEY(workspace, project, source))''')
+
+
 @contextmanager
-def _db():
+def _db(*, immediate: bool = False):
     directory = config.get_data_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'source-snapshots.sqlite3'
-    conn = sqlite3.connect(path, timeout=30)
+    # immediate=True owns BEGIN IMMEDIATE/COMMIT for publish/remove and other
+    # read-then-write helpers (ADR 0374). Everyone else keeps sqlite3's default
+    # isolation so plain readers stay deferred and do not take the write lock.
+    conn = sqlite3.connect(path, timeout=30, isolation_level=None if immediate else '')
     os.chmod(path, 0o600)
     conn.row_factory = sqlite3.Row
     try:
-        conn.execute('''CREATE TABLE IF NOT EXISTS heads (
-            workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
-            version TEXT NOT NULL, updated_at REAL NOT NULL, metadata TEXT NOT NULL,
-            body BLOB NOT NULL, PRIMARY KEY(workspace, project, source))''')
-        yield conn
-        conn.commit()
+        if immediate:
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                _ensure_schema(conn)
+                yield conn
+                conn.execute('COMMIT')
+            except BaseException:
+                conn.execute('ROLLBACK')
+                raise
+        else:
+            _ensure_schema(conn)
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
     finally:
         conn.close()
 
@@ -118,9 +145,22 @@ def publish(snapshot: dict, workspace=None, *, imported=False):
                 clean = prepare(doc, clean_rows, meta['source'], meta['project'])
                 clean['metadata'].update(updated_at=meta['updated_at'], provenance=meta['provenance'])
                 meta, text = clean['metadata'], clean['text']
+        # Matching chunk ids (including retained refusals) refuse before the
+        # write lock; the removed-source check runs in the same transaction as
+        # the insert below so it cannot race a concurrent remove (ADR 0374).
+        from . import sync_deletions
+        tombstoned = sync_deletions.held(ws, refusals=True)
+        if any(isinstance(row, dict) and row.get('id') in tombstoned for row in meta.get('manifest') or []):
+            return False
     from .workspace_policy import write_guard
     guard_record = {'source': meta['source'], 'project': meta['project'], **meta.get('provenance', {})}
-    with write_guard([guard_record], ws), _db() as conn:
+    with write_guard([guard_record], ws), _db(immediate=True) as conn:
+        if imported:
+            gone = conn.execute(
+                'SELECT updated_at FROM removed WHERE workspace=? AND project=? AND source=?',
+                (ws, meta['project'], meta['source'])).fetchone()
+            if gone is not None and meta['updated_at'] <= gone['updated_at']:
+                return False
         previous = conn.execute('SELECT updated_at FROM heads WHERE workspace=? AND project=? AND source=?',
                                 (ws, meta['project'], meta['source'])).fetchone()
         if imported and previous and previous['updated_at'] > meta['updated_at']:
@@ -130,6 +170,9 @@ def publish(snapshot: dict, workspace=None, *, imported=False):
         conn.execute('INSERT OR REPLACE INTO heads VALUES (?, ?, ?, ?, ?, ?, ?)',
                      (ws, meta['project'], meta['source'], meta['version'], meta['updated_at'],
                       json.dumps(meta, ensure_ascii=False), zlib.compress(text.encode('utf-8'), 6)))
+        # A local or newer peer publish clears the removal for this source.
+        conn.execute('DELETE FROM removed WHERE workspace=? AND project=? AND source=?',
+                     (ws, meta['project'], meta['source']))
     if config._get('associations.enabled'):
         # Classification is derived state. An unavailable helper/index must not
         # turn a durably published source into a failed import.
@@ -385,10 +428,19 @@ def remove(source: str | None = None, project: str | None = None, workspace=None
     for key, value in (('source', source), ('project', project)):
         if value is not None:
             clauses.append(key + '=?'); args.append(value)
-    with _db() as conn:
-        metadata = [json.loads(row['metadata']) for row in conn.execute(
-            'SELECT metadata FROM heads WHERE ' + ' AND '.join(clauses), args)]
+    with _db(immediate=True) as conn:
+        rows = conn.execute(
+            'SELECT metadata, updated_at, project, source FROM heads WHERE ' + ' AND '.join(clauses), args).fetchall()
+        metadata = [json.loads(row['metadata']) for row in rows]
         conn.execute('DELETE FROM heads WHERE ' + ' AND '.join(clauses), args)
+        # Remember each removed head so an import cannot restore it (ADR 0374).
+        # Same IMMEDIATE transaction as the DELETE so the marker matches the row removed.
+        conn.executemany(
+            'INSERT INTO removed(workspace, project, source, updated_at) VALUES (?, ?, ?, ?) '
+            'ON CONFLICT(workspace, project, source) DO UPDATE SET '
+            'updated_at=CASE WHEN excluded.updated_at > removed.updated_at '
+            'THEN excluded.updated_at ELSE removed.updated_at END',
+            [(_workspace(workspace), row['project'], row['source'], row['updated_at']) for row in rows])
     if not preserve_associations:
         from .project_associations import forget
         forget(metadata, workspace)
@@ -438,7 +490,7 @@ def discard(head: dict, workspace=None, *, forget_associations: bool) -> bool:
     also drops its source's project associations, as a purge does; an
     orphan beside a live head of the same source shares them, so keeps them."""
     key = (_workspace(workspace), head['project'], head['source'], head['version'])
-    with _db() as conn:
+    with _db(immediate=True) as conn:
         row = conn.execute('SELECT metadata FROM heads WHERE workspace=? AND project=? AND source=? AND version=?',
                            key).fetchone()
         if row is None:
@@ -486,7 +538,7 @@ def _set_missing(source, project, workspace, when) -> int:
     if project is not None:
         clauses.append('project=?'); args.append(project)
     changed = 0
-    with _db() as conn:
+    with _db(immediate=True) as conn:
         for row in conn.execute('SELECT project, metadata FROM heads WHERE ' + ' AND '.join(clauses), args).fetchall():
             meta = json.loads(row['metadata'])
             if (when is None) == (MISSING not in meta):

@@ -29,7 +29,7 @@ from __future__ import annotations
 from .actors import CLIENTS, USER, agent, client_id, device_name, label
 from .store import STATUSES, PRIORITIES, ID_ALPHABET, ID_LENGTH, task_ref
 from .validation import ASSIGNEES, CRITERIA, QUESTION_CATEGORIES, STATUS_LABELS, TAGS, status_ref
-from .view import ARCHIVE_DAYS, get, listing, board, history, related, claimed_by
+from .view import ARCHIVE_DAYS, get, get_uid, listing, board, history, related, claimed_by
 from .changes import KINDS, create, edit, dispatch_feature, append, move, tag, assign, link, block, unblock, delete
 from .claims import claim, checkpoint, system_checkpoint, release, renew, lost_claims, taken_over, take_unseen, unseen
 from .names import RESERVED_NAMES, choose_name, name_of, ensure_name

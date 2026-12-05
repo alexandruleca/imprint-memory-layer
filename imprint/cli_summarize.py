@@ -308,6 +308,7 @@ def summarize_transcript(
                 type=mem_type,
                 source=source,
                 tags={},
+                origin="model-summary",
             )
             counts[key] += 1
 
@@ -320,6 +321,7 @@ def summarize_transcript(
             type="summary",
             source=source,
             tags={},
+            origin="model-summary",
         )
 
     # Facts → kg

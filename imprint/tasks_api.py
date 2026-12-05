@@ -162,12 +162,28 @@ async def set_autonomy(request: Request):
 
 
 @router.get("/dispatch")
-def dispatch_status(refresh: bool = False):
+def dispatch_status():
     """This device's Dispatcher for the active workspace (ADR 0220): the
-    Board's strip; ``refresh`` checks the clients again (ADR 0222)."""
+    Board's strip, from the clients' last check. Client probes share the
+    2 s budget (ADR 0369)."""
+    return _dispatch_status(refresh=False)
+
+
+@router.post("/dispatch/refresh")
+def dispatch_refresh():
+    """The strip's status after checking the clients again (ADR 0222), which
+    runs each client, so only as a POST (ADR 0367). Client probes share the
+    2 s budget so a first open cannot wait on every CLI (ADR 0369)."""
+    return _dispatch_status(refresh=True)
+
+
+def _dispatch_status(*, refresh: bool):
     from .dispatch import status
     try:
-        return status.status(config.get_active_workspace(), projects=False, refresh=refresh)
+        return status.status(
+            config.get_active_workspace(), projects=False, refresh=refresh,
+            client_check_seconds=status.CLI_CLIENT_CHECK_SECONDS,
+        )
     except (ValueError, LookupError, OSError) as error:
         return _refused(error)
 
