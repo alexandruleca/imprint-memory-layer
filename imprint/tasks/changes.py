@@ -206,14 +206,24 @@ def move(task: str, status: str, *, position: float | None = None, actor: dict |
         data['position'] = float(position)
 
     def check(conn, uid, state):
+        if actor['kind'] == 'agent':
+            session = actor['session']
+            holder = state['holder'] or {}
+            if holder.get('session') == session:
+                if holder.get('landing'):
+                    raise PermissionError('A landing session hands its result to Land in a checkpoint')
+            else:
+                if any(claim['session'] == session for key in ('taken_over', 'lost_claims')
+                       for claim in state.get(key, ())):
+                    raise PermissionError(f"You lost your claim on {state['id']}: claim it again before moving it")
+                if holder and _held(conn, uid):
+                    raise PermissionError(f"{state['id']} is held by another session: only that session, "
+                                          'the person or Imprint can move it while the claim is live')
         if _is_feature(conn, uid):
             # Only Cancelled is set by hand; a move out of it hands the status back to the Tasks (ADR 0242).
             if status != 'cancelled' and state['status'] != 'cancelled':
                 raise ValueError(_following(conn, uid))
             return
-        if actor['kind'] == 'agent' and (state['holder'] or {}).get('landing') \
-                and state['holder']['session'] == actor['session']:
-            raise PermissionError('A landing session hands its result to Land in a checkpoint')
         if status == 'ready' and not state['acceptance']:
             raise ValueError('A task moves to ready only with at least one acceptance criterion')
         if status == 'done' and actor['kind'] == 'agent':

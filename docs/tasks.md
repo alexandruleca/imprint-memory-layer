@@ -86,7 +86,7 @@ An absent field means the check was skipped or its result was unavailable.
 [ADR 0287](adr/0287-agent-checkpoints-record-local-git-observations.md).
 
 When a holder finishes, it moves the Task to **Review** with a checkpoint saying how it verified the work.
-You, or a different agent session that reviewed it, move it to **Done**; the session that did the work cannot, and neither can the session that moved it to Review, even when another session held the claim (a Dispatched worker that never took the Dispatcher's claim over).
+You, or a different agent session that reviewed it, move it to **Done**; the session that did the work and the session that submitted it for Review are excluded.
 Your move to **Done** is an approval to land the Task's branch: with Land on, Imprint merges it, opens a pull request where it may not push, or starts a landing session, the same way it does after a Dispatched review passes ([ADR 0295](adr/0295-the-persons-done-means-land-it.md)).
 Releasing a claim without finishing puts the Task back in Ready (Backlog without acceptance criteria); `imprint tasks release T-…` ends any agent's claim.
 
@@ -120,6 +120,10 @@ A project whose branch tracks no remote has all its work only here, so its quiet
 `imprint tasks autonomy stale` sets a workspace's own choice.
 
 ### What a claim guarantees
+
+While a claim is live, only its holder, you or Imprint can move the Task, including cancelling it.
+An agent session recorded as having lost its claim must hold the Task again before it can move it ([ADR 0351](adr/0351-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md)).
+This check uses the claims known to the device accepting the change.
 
 A claim is a lease, not a lock, and the Board runs work at least once, not exactly once.
 Two devices can claim a Task within the same minute, and a takeover can overlap a holder that was only slow; the earlier claim holds and the other holder is told to stop, but its work stays on its branch.
