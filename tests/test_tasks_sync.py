@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import config, sync_delta, sync_ws, tasks
+from imprint import config, needs_you, sync_delta, sync_ws, tasks
 from imprint.tasks import refinement
 
 GRIM = tasks.agent('conversation:c1', name='grimforge', client='claude-code')
@@ -49,6 +49,40 @@ class TasksSyncTests(unittest.TestCase):
 
     def board(self, workspace):
         return {t['id']: t for t in tasks.listing(archived=True, workspace=workspace)}
+
+    def test_concurrent_blocker_links_show_one_cycle_until_it_is_broken(self):
+        first = tasks.create('First', project='shop', status='ready', acceptance=['Done'])['id']
+        second = tasks.create('Second', project='shop', status='ready', acceptance=['Done'])['id']
+
+        def notices(workspace):
+            return [row for row in needs_you.rows(workspace, live={'agents': []})['rows']
+                    if row['kind'] == 'blocker_cycle']
+
+        self.both()
+        tasks.link(first, add_blockers=[second], workspace='default')
+        tasks.link(second, add_blockers=[first], workspace='peer')
+        self.assertEqual(notices('default'), [])
+        self.assertEqual(notices('peer'), [])
+        self.both()
+        [notice] = notices('default')
+        self.assertIn(first, notice['reason'])
+        self.assertIn(second, notice['reason'])
+        self.both()
+        for workspace in ('default', 'peer'):
+            [current] = notices(workspace)
+            self.assertEqual(current['id'], notice['id'])
+            self.assertEqual(tasks.takeable(workspace=workspace), [])
+
+        tasks.link(first, remove_blockers=[second], workspace='default')
+        self.both()
+        for workspace in ('default', 'peer'):
+            self.assertEqual(notices(workspace), [])
+            self.assertEqual([task['id'] for task in tasks.takeable(workspace=workspace)], [first])
+        tasks.move(first, 'review', workspace='default')
+        tasks.move(first, 'done', workspace='default')
+        self.both()
+        for workspace in ('default', 'peer'):
+            self.assertEqual([task['id'] for task in tasks.takeable(workspace=workspace)], [second])
 
     def test_two_devices_that_both_worked_on_the_board_end_with_the_same_one(self):
         here = tasks.create('Fix the total', project='shop', acceptance=['Tax included'], status='ready', workspace='default')['id']
