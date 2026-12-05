@@ -336,7 +336,7 @@ func installOrtBuild(uv, venvPython, venvPip, projectDir string, build ortBuild)
 	}
 	// Asked before installing, while the build being removed still says
 	// what it brought in.
-	unused := unusedDistributions(venvPython, projectDir, build.Name)
+	unused := unusedDistributions(venvPython, projectDir, "unused", build.Name)
 	if providers, err := ortProviders(venvPython, projectDir); err == nil && len(staleOrtProviders(providers, build.Distribution)) > 0 {
 		freeRuntime()
 	}
@@ -391,8 +391,9 @@ const cpuOrt = "onnxruntime"
 // distributions Imprint no longer uses when build is installed: the other
 // ONNX Runtime builds, what only they need, and libraries an older lock
 // brought in. When it cannot tell, nothing is removed.
-func unusedDistributions(venvPython, projectDir, build string) []string {
-	out, err := runner.RunCaptureEnv(venvPython, []string{"PYTHONPATH=" + projectDir}, "-m", "imprint.onnx_runtime", "unused", build)
+func unusedDistributions(venvPython, projectDir string, query ...string) []string {
+	args := append([]string{"-m", "imprint.onnx_runtime"}, query...)
+	out, err := runner.RunCaptureEnv(venvPython, []string{"PYTHONPATH=" + projectDir}, args...)
 	var names []string
 	if err == nil {
 		err = json.Unmarshal([]byte(lastLine(out)), &names)
@@ -705,6 +706,8 @@ func setupBackend() backendPaths {
 
 	setupStep(3, 4, "installing enabled optional tools")
 	installOptionalTools(uv, venvPython, projectDir, dataDir)
+	retired := unusedDistributions(venvPython, projectDir, "retired")
+	removeDistributions(uv, venvPython, venvPip, retired, nil)
 
 	// Extractor self-check — surfaces config + OCR prereqs clearly.
 	setupStep(4, 4, "checking document extractors")
