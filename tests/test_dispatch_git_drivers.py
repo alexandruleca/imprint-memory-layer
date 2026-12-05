@@ -169,18 +169,10 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(self.programs_run(), [])
 
     def test_a_worktree_is_made_without_a_filter_only_its_branch_includes(self):
-        """A conditional include for work branches defines a filter that the
-        main checkout, on dev, never reads: the new worktree's checkout,
-        on its work branch, would."""
-        (self.root / 'inc.sh').write_text(f'#!/bin/sh\necho inc.sh >> "{self.ran}"\ncat\n')
-        (self.root / 'inc.sh').chmod(0o755)
-        (self.root / 'inc.cfg').write_text(f'[filter "inc"]\n\tsmudge = {self.root / "inc.sh"}\n')
-        sh(self.repo, 'config', 'includeIf.onbranch:work/**.path', str(self.root / 'inc.cfg'))
-        sh(self.repo, 'checkout', '-qb', 'work/inc', 'task')
-        (self.repo / '.gitattributes').write_text('* filter=inc\n')
-        sh(self.repo, 'commit', '-qam', 'inc')
-        sh(self.repo, 'checkout', '-q', 'dev')
-        self.ran.unlink(missing_ok=True)
+        """A conditional include for work branches and linked worktrees
+        defines a filter that the main checkout, on dev, never reads: the
+        new worktree's checkout would."""
+        self.include_for_work_branches()
         # git's own checkout inside a new worktree reads the include: the setup is live.
         git.run(str(self.repo), 'worktree', 'add', '-q', '-b', 'work/control', str(self.root / 'control'), 'work/inc')
         self.assertIn('inc.sh', self.programs_run())
@@ -283,6 +275,139 @@ class DriverTests(unittest.TestCase):
         self.assertIn('GIT_CONFIG_COUNT=1', argv)
         self.assertIn('GIT_CONFIG_KEY_0=merge.p.driver', argv)
         self.assertNotIn('GIT_CONFIG_COUNT=3', argv)
+
+    def include_for_work_branches(self):
+        """``work/inc``: f.txt through a filter only an include for work/*
+        branches defines; the main checkout stays on dev."""
+        (self.root / 'inc.sh').write_text(f'#!/bin/sh\necho inc.sh >> "{self.ran}"\ncat\n')
+        (self.root / 'inc.sh').chmod(0o755)
+        (self.root / 'inc.cfg').write_text(f'[filter "inc"]\n\tsmudge = {self.root / "inc.sh"}\n')
+        sh(self.repo, 'config', 'includeIf.onbranch:work/**.path', str(self.root / 'inc.cfg'))
+        sh(self.repo, 'config', 'includeIf.gitdir:**/worktrees/**.path', str(self.root / 'inc.cfg'))
+        sh(self.repo, 'checkout', '-qb', 'work/inc', 'task')
+        (self.repo / '.gitattributes').write_text('* filter=inc\n')
+        sh(self.repo, 'commit', '-qam', 'inc')
+        sh(self.repo, 'checkout', '-q', 'dev')
+        self.ran.unlink(missing_ok=True)
+
+    def test_the_dispatchers_own_worktrees_are_made_without_it(self):
+        """Through the functions the Dispatcher calls, not only ``add``."""
+        self.include_for_work_branches()
+        sh(self.repo, 'branch', '-m', 'task', 'topic')  # a branch named task leaves no room for task/*
+        commit = sh(self.repo, 'rev-parse', 'work/inc')
+        folder = {'path': str(self.repo), 'repository': str(self.repo), 'project': 'shop', 'subfolder': '',
+                  'branch': 'dev', 'commit': commit}
+        with patch.object(Path, 'home', return_value=self.root / 'home'):
+            made = worktrees.scratch(folder, 'T-abcde')
+            prepared = worktrees.prepare(folder, 'T-abcde', 'title', start=commit, target=commit, base='dev')
+        for path in (made['path'], prepared['path']):
+            self.assertEqual(Path(path, 'f.txt').read_text(), 'b\n')
+        self.assertEqual(self.programs_run(), [])
+
+    def test_only_add_makes_a_worktree(self):
+        """Every worktree Imprint makes goes through ``worktrees.add``."""
+        package = Path(worktrees.__file__).resolve().parents[1]
+        found = [f'{path.relative_to(package)}:{number}' for path in package.rglob('*.py')
+                 for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1)
+                 if "'worktree', 'add'" in line]
+        self.assertEqual(found, ['dispatch/worktrees.py:' + str(next(
+            number for number, line in enumerate(Path(worktrees.__file__).read_text().splitlines(), start=1)
+            if "'worktree', 'add'" in line))])
+
+    def nested_repository(self, folder: Path) -> Path:
+        """A repository committed inside ``folder`` as a gitlink, its own
+        settings defining a filter its .gitattributes picks, with a change
+        its status would read through that filter."""
+        nested = folder / 'nested'
+        sh(folder, 'init', '-q', '-b', 'main', str(nested))
+        (nested / '.gitattributes').write_text('* filter=own\n')
+        (nested / 'g.txt').write_text('1\n')
+        sh(nested, 'add', '-A')
+        sh(nested, 'commit', '-qm', 'nested')
+        sh(nested, 'config', 'filter.own.clean', str(self.root / 'flt.sh'))
+        sh(folder, 'add', 'nested')
+        sh(folder, 'commit', '-qm', 'gitlink')
+        (nested / 'g.txt').write_text('2\n')
+        return nested
+
+    def test_a_nested_repositorys_own_filter_never_runs_in_status_diff_or_merge(self):
+        sh(self.repo, 'checkout', '-q', 'task')
+        self.nested_repository(self.repo)
+        self.ran.unlink(missing_ok=True)
+        sh(self.repo, 'status', '--porcelain')  # git's own status goes inside: the setup is live
+        self.assertIn('flt.sh', self.programs_run())
+        self.ran.unlink()
+        self.assertEqual(git.run(str(self.repo), 'status', '--porcelain', '--untracked-files=normal'), '')
+        git.result(str(self.repo), 'diff', '--name-only', '--diff-filter=U')
+        git.result(str(self.repo), 'merge', '--no-edit', 'dev')
+        git.result(str(self.repo), 'merge', '--abort')
+        adr_landing._git(str(self.repo), 'status', '--porcelain')
+        self.assertEqual(self.programs_run(), [])
+        self.assertEqual(git_isolation.submodules_by_commit(('-c', 'a=b', 'diff', '--ignore-submodules=all')),
+                         ('-c', 'a=b', 'diff', '--ignore-submodules=all'))
+        self.assertEqual(git_isolation.submodules_by_commit(('status', '--porcelain')),
+                         ('status', '--ignore-submodules=dirty', '--porcelain'))
+        self.assertEqual(git_isolation.submodules_by_commit(('merge', 'dev')), ('merge', 'dev'))
+
+    def test_a_submodules_own_filter_never_runs_even_when_the_repository_recurses(self):
+        library = self.root / 'library'
+        sh(self.root, 'init', '-q', '-b', 'main', str(library))
+        (library / '.gitattributes').write_text('* filter=own\n')
+        (library / 'g.txt').write_text('1\n')
+        sh(library, 'add', '-A')
+        sh(library, 'commit', '-qm', 'one')
+        first = sh(library, 'rev-parse', 'HEAD')
+        (library / 'g.txt').write_text('2\n')
+        sh(library, 'commit', '-qam', 'two')
+        sh(self.repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(library), 'lib')
+        sh(self.repo, 'commit', '-qm', 'lib at two')
+        sh(self.repo, 'checkout', '-qb', 'older')
+        sh(self.repo / 'lib', 'checkout', '-q', first)
+        sh(self.repo, 'commit', '-qam', 'lib at one')
+        sh(self.repo, 'checkout', '-q', 'dev')
+        sh(self.repo / 'lib', 'checkout', '-q', 'main')
+        own = sh(self.repo / 'lib', 'rev-parse', '--git-dir')
+        sh(self.repo / 'lib', 'config', 'filter.own.smudge', str(self.root / 'flt.sh'))
+        sh(self.repo, 'config', 'submodule.recurse', 'true')  # as a session could
+        self.ran.unlink(missing_ok=True)
+        git.run(str(self.repo), 'checkout', '-q', 'older')
+        git.result(str(self.repo), 'status', '--porcelain')
+        git.run(str(self.repo), 'checkout', '-q', 'dev')
+        git.run(str(self.repo), 'reset', '-q', '--hard')
+        self.assertEqual(self.programs_run(), [], own)
+        sh(self.repo, 'checkout', '-q', 'older')  # git's own checkout goes inside: the setup is live
+        self.assertIn('flt.sh', self.programs_run())
+
+    def test_git_lfs_runs_only_while_the_repository_names_no_program_for_it(self):
+        bin_folder = self.root / 'bin'
+        bin_folder.mkdir()
+        (bin_folder / 'git-lfs').write_text(f'#!/bin/sh\necho git-lfs >> "{self.ran}"\ncat\n')
+        (bin_folder / 'git-lfs').chmod(0o755)
+        (self.root / 'global').write_text('[filter "lfs"]\n\tclean = git-lfs clean -- %f\n'
+                                          '\tsmudge = git-lfs smudge -- %f\n\trequired = true\n')
+        sh(self.repo, 'checkout', '-qb', 'assets', 'dev')
+        (self.repo / '.gitattributes').write_text('*.bin filter=lfs\n')
+        (self.repo / 'a.bin').write_text('content\n')
+        with patch.dict(os.environ, {'PATH': f'{bin_folder}{os.pathsep}{os.environ["PATH"]}'}):
+            sh(self.repo, 'add', '-A')
+            sh(self.repo, 'commit', '-qm', 'assets')
+            sh(self.repo, 'checkout', '-q', 'dev')
+            self.ran.unlink(missing_ok=True)
+            git.run(str(self.repo), 'checkout', '-q', 'assets')
+            self.assertEqual(self.programs_run(), ['git-lfs'])  # the person's git-lfs, as installed
+            for key in ('lfs.extension.own.clean', 'lfs.customtransfer.own.path'):
+                sh(self.repo, 'checkout', '-q', 'dev')
+                sh(self.repo, 'config', key, str(self.root / 'flt.sh'))
+                self.ran.unlink(missing_ok=True)
+                git.run(str(self.repo), 'checkout', '-q', 'assets')
+                self.assertEqual(self.programs_run(), [], key)
+                sh(self.repo, 'config', '--unset', key)
+        listing = (b'global\0filter.lfs.smudge\ngit-lfs smudge -- %f\0'
+                   b'global\0filter.lfs.process\ngit-lfs filter-process\0'
+                   b'local\0lfs.customtransfer.own.path\n./own\0')
+        self.assertEqual(git_isolation.drivers_off(listing),
+                         [('filter.lfs.smudge', ''), ('filter.lfs.required', 'false'), ('filter.lfs.process', '')])
+        self.assertEqual(git_isolation.drivers_off(listing.replace(b'local\0', b'global\0')), [])
 
 
 if __name__ == '__main__':

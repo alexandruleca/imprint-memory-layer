@@ -28,7 +28,10 @@ POSIX_NO_HOOKS = '/dev/null'  # git finds no hook under a device
 WINDOWS_NO_GRAFTS = '/dev/null'  # NUL to Git for Windows: an empty grafts file
 NO_HOOKS_FOLDER = 'git-no-hooks'  # in Imprint's data directory, kept empty
 
-_ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false')
+# submodule.recurse: no checkout, reset or merge goes on inside a submodule,
+# whose own settings Imprint never reads (ADR 0383).
+_ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
+           '-c', 'submodule.recurse=false')
 # Reading an empty grafts file still prints git's notice that grafts are deprecated.
 _QUIET_GRAFTS = ('advice.graftFileDeprecated', 'false')
 
@@ -102,8 +105,12 @@ DRIVER_KEYS = r'^(merge\..+\.driver|filter\..+\.(clean|smudge|process)|diff\..+\
 # not valid text in its locale.
 DRIVERS_QUERY = ('config', '-z', '--show-scope', '--list')
 _DRIVER = re.compile(DRIVER_KEYS, re.S)
-# What git-lfs itself writes, kept wherever it is set.
+# What git-lfs itself writes, kept wherever it is set, unless the repository's
+# own settings name a program git-lfs would run for it: an extension or a
+# custom transfer.
 _LFS = re.compile(r'^git-lfs (clean|smudge|filter-process)( -- %f)?$')
+_LFS_PROGRAM = re.compile(r'^lfs\.(extension\..+\.(clean|smudge)|customtransfer\..+\.path)$', re.S)
+_REPOSITORYS_OWN = ('local', 'worktree')
 # A replaced merge driver merges as git itself does, with its conflict
 # markers; a file merge-file refuses (a binary one) is an ordinary conflict
 # keeping ours, as git's own merge leaves it.
@@ -118,15 +125,37 @@ _SAFE = frozenset({
     'show-ref', 'symbolic-ref', 'update-ref', 'var', 'version'})
 
 
+def _subcommand_at(args) -> int | None:
+    items = list(args)
+    index = 0
+    while index < len(items):
+        if items[index] in ('-c', '-C', '--git-dir', '--work-tree', '--namespace', '--attr-source'):
+            index += 2
+        elif not items[index].startswith('-'):
+            return index
+        else:
+            index += 1
+    return None
+
+
 def subcommand(args) -> str | None:
     """The git subcommand in ``args``, past leading options such as ``-c``."""
-    items = iter(args)
-    for arg in items:
-        if arg in ('-c', '-C', '--git-dir', '--work-tree', '--namespace', '--attr-source'):
-            next(items, None)
-        elif not arg.startswith('-'):
-            return arg
-    return None
+    at = _subcommand_at(args)
+    return None if at is None else list(args)[at]
+
+
+def submodules_by_commit(args) -> tuple:
+    """``args`` with a status or diff judging each submodule by its commit
+    alone (``--ignore-submodules=dirty``): otherwise git runs a status inside
+    every submodule or nested repository of the worktree, which reads that
+    repository's own settings, never Imprint's query (ADR 0383). A
+    ``.gitmodules`` setting cannot undo the command line's choice."""
+    args = tuple(args)
+    at = _subcommand_at(args)
+    if at is None or args[at] not in ('status', 'diff') or any(
+            arg.startswith('--ignore-submodules') for arg in args[at + 1:]):
+        return args
+    return (*args[:at + 1], '--ignore-submodules=dirty', *args[at + 1:])
 
 
 def needs_drivers_off(args) -> bool:
@@ -166,15 +195,24 @@ def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str
     merges as git does (keeping ``favor``'s side of a conflicting hunk, as
     ``-Xours``/``-Xtheirs`` do), a filter and a diff program are emptied.
     The person's global and system settings, and Imprint's own (``command``
-    scope), stay; a filter git-lfs wrote stays wherever it is set."""
+    scope), stay; a filter git-lfs wrote stays wherever it is set, unless the
+    repository's own settings name an extension or custom transfer program
+    for git-lfs."""
     merge = GITS_OWN_MERGE.replace('merge-file ', f'merge-file --{favor} ', 1) if favor in _FAVOR else GITS_OWN_MERGE
     fields = listing.split(b'\0')
+    entries = [(scope.decode('utf-8', 'replace'), *entry.decode('utf-8', 'surrogateescape').partition('\n')[::2])
+               for scope, entry in zip(fields[::2], fields[1::2])]
+    # git-lfs reads the repository's settings too: when they name a program
+    # for it, its filter is replaced wherever it is set, and git-lfs does not run.
+    lfs_kept = not any(scope in _REPOSITORYS_OWN and _LFS_PROGRAM.match(key) for scope, key, _ in entries)
     off: dict[str, str] = {}
-    for scope, entry in zip(fields[::2], fields[1::2]):
-        key, _, value = entry.decode('utf-8', 'surrogateescape').partition('\n')
-        if scope.decode('utf-8', 'replace') in ('global', 'system', 'command') or not _DRIVER.match(key):
+    for scope, key, value in entries:
+        if not _DRIVER.match(key) or scope == 'command':
             continue
-        if key.startswith('filter.lfs.') and _LFS.match(value.strip()):
+        if key.startswith('filter.lfs.'):
+            if lfs_kept and (scope not in _REPOSITORYS_OWN or _LFS.match(value.strip())):
+                continue
+        elif scope not in _REPOSITORYS_OWN:
             continue
         if key.startswith('merge.'):
             off[key] = merge

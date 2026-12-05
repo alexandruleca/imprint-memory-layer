@@ -33,7 +33,12 @@ git's own checkout in a new worktree runs in a git of its own, which reads the s
 So Imprint makes a worktree without its checkout (`git worktree add --no-checkout`) and checks it out with its own git inside the new worktree (`reset --hard`, as `worktree add` itself does), whose settings it reads there first ([`dispatch/worktrees.py`](../../imprint/dispatch/worktrees.py), `add`).
 A worktree whose checkout fails is removed again.
 
+A submodule, or a repository committed inside the worktree, has settings of its own, which Imprint does not read, so Imprint's git never works inside one:
+- every command runs with `submodule.recurse=false`, so no checkout, reset or merge goes on inside a submodule;
+- a status or diff judges each submodule by its commit alone (`--ignore-submodules=dirty`), so git starts no status inside it, whatever `.gitmodules` says.
+
 - **What stays.** The person's global and system settings stay, and so does a filter whose command is exactly what `git lfs install` writes (`git-lfs clean -- %f`, `git-lfs smudge -- %f`, `git-lfs filter-process`), wherever it is set.
+  git-lfs reads the repository's settings too, so when they name a program for it (`lfs.extension.<name>.clean` or `.smudge`, `lfs.customtransfer.<name>.path`), the git-lfs filter is replaced as well, wherever it is set, and git-lfs does not run.
 - **Which commands.** Every command except those that only read refs, objects or settings (`rev-parse`, `for-each-ref`, `cat-file`, `merge-base`, `fetch`, `push`, `config` and the like, and `hash-object --no-filters`).
 - **Where.** The Dispatcher's and Deploy's git (`dispatch/git.py`, `result`), the worktrees the Dispatcher, Deploy and landing sessions make (`worktrees.add`), and the landing script (`adr_landing.py`).
 - **When the settings cannot be read**, the command does not run.
@@ -53,11 +58,13 @@ A worktree whose checkout fails is removed again.
 
 ## Consequences
 
-- A merge driver, filter or diff program a session adds to the repository's settings does not run in Imprint's own merges, checkouts, worktrees, status checks or diffs, whatever a branch's `.gitattributes` picks.
+- A merge driver, filter or diff program the repository's own settings define when Imprint reads them, before each command, does not run in Imprint's own merges, checkouts, worktrees, status checks or diffs, whatever a branch's `.gitattributes` picks; nor does one a submodule's or nested repository's settings define.
 - A repository that relies on a driver or filter set in its own settings gets git's own merge and no filter in Imprint's worktrees; set it in the person's global settings to have Imprint use it.
 - In a file whose attributes pick a merge driver the repository's settings define, `-X` options other than `ours` and `theirs` (whitespace, diff algorithm, renormalize) do not apply: it may conflict where git's own merge would not, never merge where git's would conflict.
 - On Windows, a repository whose settings define a merge driver, filter or diff program under a name that is not valid UTF-8 gets no Imprint merge, checkout or worktree until that setting is removed; the error names it.
 - Imprint's worktrees are checked out by a second git call, after `worktree add`.
+- A submodule or nested repository whose files changed but whose commit did not counts as unchanged in Imprint's status checks: a Task's worktree holding only such changes is clean to Imprint, and a landing session can finish with them. Imprint's checkouts leave submodules where they are, as git does by default.
+- In a repository whose own settings name a git-lfs extension or custom transfer, Imprint's checkouts and worktrees hold LFS pointer files rather than content.
 - Each command that can run one costs one more git call, to read the settings.
 - **Migration:** none.
 - **Rollback:** an earlier release runs them again.
@@ -80,8 +87,12 @@ On 2026-12-05, in WSL on Linux x64, with git 2.53 and the repository's virtual e
   - a binary file a replaced driver would merge is an ordinary conflict keeping ours, and `-Xours`/`-Xtheirs` keep their side in such a file (`merge-tree` and `merge`);
   - settings the environment already passes still apply; inside a distribution the replacements are numbered from 0;
   - on Windows a name that is not UTF-8 stops the command, in the Dispatcher's git and the landing script;
+  - a filter a nested repository's own settings define runs in neither status, diff nor merge, in the Dispatcher's git or the landing script; nor does a submodule's in a checkout or reset when the repository's settings ask git to recurse;
+  - the person's git-lfs filter runs in Imprint's checkout, and stops running once the repository's settings name an extension or custom transfer program for git-lfs;
+  - the worktrees `scratch` and `prepare` make run no filter a conditional include adds, and no other code in Imprint runs `worktree add`;
   - the person's own global filter still runs;
   - a git-lfs filter and read-only commands are left alone.
 - The behaviour tests fail with the change removed, and the name and clean-merge tests fail on the first version of this change.
 - Each test of the second review's findings fails with its fix reverted: a plain `worktree add`, no `|| exit 1`, no `--ours`/`--theirs`, no Windows check, no renumbering.
+- Each test of the third review's findings fails with its fix reverted: no `submodule.recurse=false`, no `--ignore-submodules=dirty` in either caller, the git-lfs filter always kept, a plain `worktree add` in `scratch` or `prepare`.
 - The Dispatcher, Deploy, landing, worktree, WSL and refguard tests pass.

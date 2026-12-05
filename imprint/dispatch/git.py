@@ -172,6 +172,7 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
     if args and args[0] == 'push':
         args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
+    args = isolation.submodules_by_commit(args)
     if isolation.needs_drivers_off(args):
         env = {**(env or {}), **_drivers_off(path, args, timeout)}
         if deadline is not None:
