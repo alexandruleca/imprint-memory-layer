@@ -365,6 +365,13 @@ def _chat_models() -> tuple[Choice, ...]:
 GPU_LAYERS = (Choice(-1, "All layers"), Choice(0, "None", "CPU only"))
 
 
+def mcp_tool_profile(raw: Any) -> str:
+    value = str(raw).strip().lower()
+    if value not in ('core', 'full'):
+        raise ValueError('expected one of core, full')
+    return value
+
+
 SETTINGS: list[Setting] = [
     # ── Embedding model ───────────────────────────────────────
     Setting("model.name",       "IMPRINT_MODEL_NAME",       EMBEDDING_REPO,  str,   "HuggingFace embedding model repo"),
@@ -508,6 +515,10 @@ SETTINGS: list[Setting] = [
     Setting("summarizer.base_url",      "IMPRINT_SUMMARIZER_BASE_URL",      "",                 str,  "API base URL override"),
     Setting("summarizer.min_messages",  "IMPRINT_SUMMARIZER_MIN_MSGS",      5,                  int,  "Skip sessions with fewer messages"),
     Setting("summarizer.max_input_tokens","IMPRINT_SUMMARIZER_MAX_IN",      5000,               int,  "Estimated transcript token budget before summarizing (local also checks actual context)"),
+
+    Setting("mcp.tools", "IMPRINT_MCP_TOOLS", "full", mcp_tool_profile,
+            "MCP tool profile for new sessions: full (default) or core",
+            choices=(Choice("core", "Core tools"), Choice("full", "Full tool list"))),
 
     # ── Recall (MCP tool: batched reads, optional local model) ─
     # The model is the tagger's provider when it runs on this computer:
@@ -932,6 +943,11 @@ def resolve(key: str) -> tuple[Any, str]:
     if s is None:
         raise KeyError(f"unknown setting: {key}")
     return _resolved(s, read_config())
+
+
+def full_mcp_tools() -> bool:
+    """Whether a new coding-client session uses the full tool profile."""
+    return bool(os.environ.get('IMPRINT_DISPATCH_RUN')) or resolve('mcp.tools')[0] == 'full'
 
 
 def resolve_all() -> list[tuple[str, Any, str, Any, str]]:

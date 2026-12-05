@@ -32,6 +32,10 @@ class Fixture(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop('IMPRINT_UNASSIGNED_WORKSPACE')
+        # The hooks word their workspace question by the session's tool profile
+        # (ADR 0393), so a Dispatched shell or a chosen profile must not leak in.
+        os.environ.pop('IMPRINT_DISPATCH_RUN', None)
+        os.environ.pop('IMPRINT_MCP_TOOLS', None)
         os.environ.pop('IMPRINT_WSL_HOME', None)
         for name in ('alpha', 'beta'):
             config.register_workspace(name)
@@ -505,6 +509,12 @@ class HookTests(Fixture):
         context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
         self.assertIn('Imprint memory is available', context)
         self.assertIn('call use_workspace', context)
+        with patch.dict(os.environ, {'IMPRINT_MCP_TOOLS': 'core'}):
+            core = self.hook('session-start', {'cwd': str(repo), 'source': 'startup'})
+        self.assertEqual(core.returncode, 0, core.stderr)
+        core_context = json.loads(core.stdout)['hookSpecificOutput']['additionalContext']
+        self.assertIn('imprint workspace use', core_context)
+        self.assertNotIn('call use_workspace', core_context)
         policy.use_workspace('beta', repo)
         result = self.hook('copilot-session-start', {'cwd': str(repo)})
         context = json.loads(result.stdout)['additionalContext']

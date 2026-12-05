@@ -351,7 +351,7 @@ def describe(resolution):
         resolution['reason'], f'{resolution["source"]}; nothing assigns this directory')
 
 
-def ask(resolution):
+def ask(resolution, *, workspace_tool=True):
     """What an agent should ask the user about this project's workspace, or ''.
 
     Nothing outside a project, and nothing once a trusted project file or an
@@ -365,21 +365,22 @@ def ask(resolution):
         return ''
     known = config.get_known_workspaces()
     existing = ', '.join(known)
+    change = ('then call use_workspace with their choice.' if workspace_tool else
+              'then ask them to run `imprint workspace use <name>` in this folder and reconnect.')
     if proposal:
         missing = '' if proposal in known else ', which does not exist on this device yet'
         return (f"{resolution['file']} asks for workspace '{proposal}'{missing}. "
                 f"This device has not approved it for this project, so this session uses '{current}'. "
-                f"Ask the user once whether to use '{proposal}' or another workspace ({existing}), "
-                f"then call use_workspace with their choice.")
+                f"Ask the user once whether to use '{proposal}' or another workspace ({existing}), " + change)
     shared = f"; roots of {' and '.join(resolution['tied'])} both cover it" if resolution['tied'] else ''
     return (f"No workspace is assigned to this project ({resolution['project']}{shared}), "
             f"so this session uses '{current}'. Ask the user once which workspace it should use, "
-            f"an existing one ({existing}) or a new name, then call use_workspace with it.")
+            f"an existing one ({existing}) or a new name, " + change)
 
 
-def notice(resolution):
+def notice(resolution, *, workspace_tool=True):
     """The note and question an agent session in this directory gets, or ''."""
-    told = ' '.join(part for part in (resolution['note'], ask(resolution)) if part)
+    told = ' '.join(part for part in (resolution['note'], ask(resolution, workspace_tool=workspace_tool)) if part)
     return f'Imprint: {told}' if told else ''
 
 
