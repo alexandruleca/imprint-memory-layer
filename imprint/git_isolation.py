@@ -352,7 +352,9 @@ def foreign_pack_option(args) -> str | None:
         if arg == '--':
             return None
         name = arg[2:].split('=', 1)[0] if arg.startswith('--') else ''
-        if name and any(option.startswith(name) for option in _PACK_OPTIONS):  # git takes even one letter
+        # git takes even one letter, and a negation (--no-u) undoes the program Imprint names.
+        base = name[3:] if name.startswith('no-') else name
+        if base and any(option.startswith(base) for option in _PACK_OPTIONS):
             return arg
     return None
 
@@ -585,3 +587,13 @@ def config_env(settings: list[tuple[str, str]], environ: dict | None = None) -> 
         added[f'GIT_CONFIG_KEY_{index}'] = key
         added[f'GIT_CONFIG_VALUE_{index}'] = value
     return added
+
+
+def local_upload_pack() -> str:
+    """The upload-pack the project's repository runs when Imprint's merge
+    repository fetches from it by object id (ADR 0395). The repository's
+    settings may be anyone's, so none of the programs they could name for a
+    fetch runs: no lazy fetch of an object it lacks, no alternate refs
+    command, and its variables reach the programs it starts."""
+    return ('GIT_NO_LAZY_FETCH=1 git -c core.alternateRefsCommand=true -c core.unsetenvvars=PERL5LIB '
+            '-c core.fsmonitor=false -c uploadpack.allowAnySHA1InWant=true upload-pack')
