@@ -138,7 +138,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(registry.manifest(), {mine['id']: newer['updated_at'], 'f' * 32: theirs['updated_at']})
 
     def test_an_item_received_without_a_known_origin_is_not_the_users(self):
-        """ADR 0359: only an origin the sender names is kept; without one
+        """ADR 0381: only an origin the sender names is kept; without one
         the item is an agent's."""
         base = {'kind': 'skill', 'state': 'active', 'device': 'device-b', 'created_at': 1.0, 'updated_at': 1.0}
         sent = [{**base, 'id': 'a' * 32, 'files': skill(name='none')},

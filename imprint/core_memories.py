@@ -294,7 +294,7 @@ def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, cove
             amended = conn.execute('SELECT updated_at, approved_at FROM core WHERE id=? AND state=?',
                                    (record['amends'], held)).fetchone()
             if amended is not None and to == 'active' and amended['approved_at'] is None:
-                to = 'proposed'  # never approved here: it waits for the person (ADR 0359)
+                to = 'proposed'  # never approved here: it waits for the person (ADR 0381)
             if amended is not None and (changes['state'] == 'active' or record['state'] == 'active'):
                 conn.execute('UPDATE core SET state=?, updated_at=?, device=? WHERE id=?',
                              (to, max(now, float(amended['updated_at']) + 0.001), changes['device'], record['amends']))
@@ -468,7 +468,7 @@ ORIGINS = ('user', 'agent', 'organize')
 def _imported_origin(record: dict, approved_at: float | None) -> str:
     """Who made a version a paired device sent. Every release stamps
     ``approved_at`` on what the user writes, so ``user`` without that stamp,
-    like no origin or one no release writes, is taken as an agent's (ADR 0359)."""
+    like no origin or one no release writes, is taken as an agent's (ADR 0381)."""
     origin = record.get('origin')
     if origin not in ORIGINS or (origin == 'user' and approved_at is None):
         return 'agent'
@@ -478,7 +478,7 @@ def _imported_origin(record: dict, approved_at: float | None) -> str:
 def _imported_state(state: str, tier: str, approved_at: float | None) -> str:
     """The state a received version is kept in: a record is never a
     proposal, and a guideline is active only with the user's approval
-    stamp, waiting as a proposal without one (ADR 0359)."""
+    stamp, waiting as a proposal without one (ADR 0381)."""
     if tier == 'record' and state == 'proposed':
         return 'active'
     if tier == 'guideline' and state == 'active' and approved_at is None:
@@ -490,7 +490,7 @@ def import_records(records: list[dict]) -> dict[str, int]:
     """Store records a paired device sent: new ones, and newer versions of
     held ones. A held record keeps its tier, since no change on any device
     moves one between tiers, and a version is kept only in a state a change
-    here could give it (ADR 0359). A record that does not validate is
+    here could give it (ADR 0381). A record that does not validate is
     skipped."""
     stats = {'inserted': 0, 'updated': 0, 'skipped': 0}
     with _db() as conn:

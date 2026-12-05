@@ -185,7 +185,7 @@ class CoreMemoryTests(unittest.TestCase):
     def test_records_from_a_device_before_tiers_take_their_tier_from_their_origin(self):
         base = {'kind': 'preference', 'scope': '*', 'evidence': [], 'created_at': 1.0, 'updated_at': 1.0,
                 'approved_at': None, 'device': 'old'}
-        # Every release stamps what the user writes as approved (ADR 0359).
+        # Every release stamps what the user writes as approved (ADR 0381).
         older = [{**base, 'id': 'a' * 32, 'text': 'Written there', 'state': 'active', 'origin': 'user', 'approved_at': 1.0},
                  {**base, 'id': 'b' * 32, 'text': 'Proposed there', 'state': 'proposed', 'origin': 'organize'}]
         newer = [{**base, 'id': 'c' * 32, 'text': 'A rewrite', 'state': 'proposed', 'origin': 'organize',
@@ -199,7 +199,7 @@ class CoreMemoryTests(unittest.TestCase):
 
     def test_an_imported_version_keeps_the_held_tier(self):
         """No change on any device moves a core memory between tiers, so a
-        received version cannot either (ADR 0359)."""
+        received version cannot either (ADR 0381)."""
         held = core_memories.record('Prefers tabs')
         guideline = core_memories.propose_guideline('Keep answers concise', origin='organize')
         later = held['updated_at'] + 10
@@ -242,7 +242,7 @@ class CoreMemoryTests(unittest.TestCase):
     def test_undoing_a_rewrite_brings_back_an_unapproved_guideline_as_a_proposal(self):
         """A guideline that was never approved here (it arrived unstamped and
         was retired by a rewrite) comes back waiting for the person when that
-        rewrite's approval is undone, not active (ADR 0359)."""
+        rewrite's approval is undone, not active (ADR 0381)."""
         base = {'kind': 'preference', 'scope': '*', 'evidence': [], 'created_at': 1.0, 'device': 'device-b',
                 'tier': 'guideline', 'origin': 'organize', 'approved_at': None}
         core_memories.import_records([{**base, 'id': 'a' * 32, 'text': 'Sent active, unstamped', 'state': 'active',

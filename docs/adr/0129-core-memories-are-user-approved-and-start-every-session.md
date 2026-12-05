@@ -8,7 +8,7 @@ description: Core memories are short statements of the user's preferences and st
 - Amended by:
   - [ADR 0136](0136-review-pages-use-paged-tabs-and-decisions-reopen.md) — a proposal an agent or Organize made can return to proposed, which undoes its approval or rejection
   - [ADR 0143](0143-agents-receive-generalised-guidelines-core-memories-are-kept-as-records.md) — sessions receive generalised guidelines the user approved; agents' and Organize's statements are kept as records without approval; the budget is 3,000 estimated tokens
-  - [ADR 0359](0359-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md) — a received version is kept only in a state a change on a device could give it: active only with its approval stamp, and an agent's when it names no origin
+  - [ADR 0381](0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md) — a received version is kept only in a state a change on a device could give it: active only with its approval stamp, and an agent's when it names no origin
 - Related: [ADR 0021](0021-budgeted-mcp-evidence-and-selective-expansion.md), [ADR 0037](0037-learn-every-integrated-client-store.md), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md), [ADR 0067](0067-background-llm-tagging-that-yields-to-every-job.md), [ADR 0116](0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md), [ADR 0130](0130-reorganization-is-proposed-by-a-background-job-and-reviewed.md)
 
 ## Context

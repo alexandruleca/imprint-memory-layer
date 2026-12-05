@@ -51,7 +51,7 @@ KINDS = ('skill', 'persona')
 MAIN = {'skill': 'SKILL.md', 'persona': 'PERSONA.md'}
 STATES = ('active', 'disabled', 'retired')
 # ``agent`` is what an item from a paired device is kept as when it names
-# no origin this release knows: it is not taken as the user's (ADR 0359).
+# no origin this release knows: it is not taken as the user's (ADR 0381).
 ORIGINS = ('user', 'adopted', 'client', 'agent')
 # The origin of a built-in skill: shipped with the release, never stored.
 BUILTIN = 'builtin'

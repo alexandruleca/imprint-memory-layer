@@ -1,5 +1,5 @@
 ---
-title: ADR 0359 — Received core memories keep their tier, and a guideline is active only with its approval
+title: ADR 0381 — Received core memories keep their tier, and a guideline is active only with its approval
 description: A core memory a paired device sends keeps the tier this device holds and becomes an active guideline only with its approval stamp, and a core memory without an origin, or a skill whose origin is missing or unknown, is kept as an agent's, not the person's.
 ---
 
