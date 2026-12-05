@@ -108,6 +108,14 @@ class RefGuardTests(unittest.TestCase):
         self.assertNotIn(moved[refguard.LISTED], text)
         self.assertIn(f'\nand {len(moved) - refguard.LISTED} more\n', text)
 
+    def test_a_changed_head_is_listed_however_many_refs_moved(self):
+        moved = [f'refs/tags/v{n:03d} was created at 0123456789ab' for n in range(60)]
+        moved.append("the main checkout's HEAD changed from refs/heads/main to refs/heads/other")
+        text = refguard.notice(moved, '/code/shop')
+
+        self.assertIn("\n~~~\nthe main checkout's HEAD changed from refs/heads/main to refs/heads/other\n", text)
+        self.assertIn('\nand 11 more\n', text)
+
 
 if __name__ == '__main__':
     unittest.main()

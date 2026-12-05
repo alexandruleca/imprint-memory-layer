@@ -87,6 +87,9 @@ def notice(moved: list[str], path: str) -> str:
     Ref names and the path are shown in code blocks, so nothing in them
     addresses anyone or formats the note. Tildes fence them: git refuses
     ``~`` in a ref name, and no line here is tildes alone."""
+    # What is not a ref (the main checkout's HEAD) first: a long list of refs never hides it.
+    moved = [line for line in moved if not line.startswith('refs/')] + [line for line in moved
+                                                                         if line.startswith('refs/')]
     shown = [line if len(line) <= LINE_CHARS else line[:LINE_CHARS - 1] + '…' for line in moved[:LISTED]]
     if len(moved) > LISTED:
         shown.append(f'and {len(moved) - LISTED} more')

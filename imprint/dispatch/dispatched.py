@@ -1663,9 +1663,12 @@ def _tell_moved_refs(run: dict) -> None:
     try:
         moved = refguard.check(run['guard'])
         text = refguard.notice(moved, json.loads(run['guard'])['path']) if moved else ''
+        if len(moved) > refguard.LISTED:  # the note counts the rest; the log keeps them
+            logging.getLogger(__name__).warning('Dispatched run %s changed these refs: %s', run['id'], moved)
     except (git.GitError, OSError, ValueError, KeyError) as error:
+        # git's reason in a code block, as the refs are: what it quotes addresses no one.
         text = ("Imprint could not check that this Dispatched run left the repository's branches, tags and "
-                f"main checkout HEAD where they were: {error}")
+                f"main checkout HEAD where they were:\n\n~~~\n{str(error).replace('~~~', '~ ~ ~')}\n~~~")
     try:
         if text and run.get('task'):
             try:

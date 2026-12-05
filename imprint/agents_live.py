@@ -909,7 +909,7 @@ def _dispatch_runs(conversations: list[str], boards: list[str]) -> list[dict]:
     try:
         with closing(store._connect()) as conn:
             return [dict(row) for row in conn.execute(
-                f"SELECT * FROM runs WHERE conversation IN ({','.join('?' * len(conversations)) or 'NULL'})"
+                f"SELECT {store._LISTED} FROM runs WHERE conversation IN ({','.join('?' * len(conversations)) or 'NULL'})"
                 f" OR session IN ({','.join('?' * len(boards)) or 'NULL'}) ORDER BY started_at DESC", [*conversations, *boards])]
     except Exception:  # noqa: BLE001 - History shows sessions without their outcome rather than nothing
         return []

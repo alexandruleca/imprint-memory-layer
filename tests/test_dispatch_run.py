@@ -635,6 +635,22 @@ class RefGuardTests(DispatchCase):
         store._ready.clear()
         self.assertIsNone(store.get(run['id'])['guard'])
 
+    def test_no_list_of_runs_reads_a_runs_recorded_refs(self):
+        from imprint import agents_live
+        run = dispatched.run(self.task)
+        recorded = json.dumps({'path': str(self.repo), 'refs': {}, 'head': ''})
+        store.update(run['id'], ended_at=None, guard=recorded)  # as while it is under way
+        self.assertEqual(store.get(run['id'])['guard'], recorded)
+        [running] = [r for r in store.unfinished() if r['id'] == run['id']]
+        self.assertNotIn('guard', running)
+        self.assertNotIn('guard', store.recent(1)[0])
+        self.assertNotIn('guard', store.runs_of(self.task)[0])
+        [shown] = agents_live._dispatch_runs([run['conversation']], [run['session']])
+        self.assertNotIn('guard', shown)
+        store.update(run['id'], ended_at=time.time())
+        self.assertTrue(store.uncleaned({'default'}))
+        self.assertTrue(all('guard' not in r for r in store.uncleaned({'default'})))
+
     def during_end(self, change):
         """``change`` made as the run's end begins, after its session exited: as the session or
         the person would have made it while the run was under way."""
