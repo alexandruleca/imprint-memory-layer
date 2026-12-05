@@ -281,6 +281,26 @@ class WorktreeConversationRepairTests(ProjectStoreTests):
         ])
         self.assertEqual(learner.repair_worktrees(evidence), [])
 
+    def test_unreadable_codex_duplicate_preserves_the_full_source_key(self):
+        from imprint import cli_conversations as learner
+
+        base = Path(self.data.name)
+        session = '019a9876-1234-7654-8123-123456789abc'
+        name = f'rollout-2026-12-05T12-00-00-{session}.jsonl'
+        good, bad = base / 'good', base / 'bad'
+        for root in (good, bad):
+            (root / 'sessions').mkdir(parents=True)
+        cwd = base / '.imprint' / 'worktrees' / 'notes' / 'T-task'
+        (good / 'sessions' / name).write_text(json.dumps({
+            'type': 'session_meta', 'payload': {'id': session, 'cwd': str(cwd)}}))
+        (bad / 'sessions' / name).write_bytes(bytes([255]))
+        key = f'conversation/{session}'
+        vs.store_batch(self.records(['old'], project='old', source=key))
+        evidence = learner.worktree_evidence([('codex', str(good)), ('codex', str(bad))])
+        self.assertEqual(evidence[key], ['notes', ''])
+        self.assertEqual(learner.repair_worktrees([evidence], apply=True), [])
+        self.assertIn(('old', key, 'old'), self.placed())
+
     def test_stop_extraction_uses_the_worktree_conversations_project(self):
         from imprint import cli_conversations as learner, cli_extract, tasks
 

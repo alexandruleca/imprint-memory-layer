@@ -23,6 +23,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import sqlite3
 import sys
 from collections import defaultdict
@@ -33,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from imprint import chunker, tagger, transcripts, vectorstore as vs
 from imprint.classifier import classify
-from imprint.projects import derive_project, worktree_project
+from imprint.projects import derive_project, reuse_worktree_projects, worktree_project
 from imprint._cli_signals import install as _install_signals
 
 _install_signals()
@@ -193,26 +194,41 @@ def owned(transcript_path: str) -> bool:
         return False
 
 
+_ROLLOUT_ID = re.compile(r'^rollout-.*-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$', re.I)
+
+
+def _unreadable_source(client: str, path: Path) -> str:
+    """Recover a source key from the naming convention when no record can be read."""
+    if client == 'codex' and (rollout := _ROLLOUT_ID.fullmatch(path.stem)):
+        session = rollout.group(1)
+    elif client == 'opencode':
+        session = path.stem
+    else:
+        session = path.stem[:8]
+    return f"conversation/{session}"
+
+
 def worktree_evidence(stores: list[tuple[str, str]]) -> dict[str, list[str | None]]:
     """Find worktree assignments in one client path context."""
     from .wsl_paths import native_path
 
     targets: dict[str, list[str | None]] = defaultdict(list)
-    for client, directory in stores:
-        root = Path(native_path(directory))
-        try:
-            os.listdir(root)  # distinguish an absent client store from an unreadable one
-        except FileNotFoundError:
-            continue
-        for path in store_transcripts(client, root):
-            transcript = str(path)
-            source = f"conversation/{path.stem[:8]}"
+    with reuse_worktree_projects():
+        for client, directory in stores:
+            root = Path(native_path(directory))
             try:
-                source = _transcript_source(transcript)
-                project = worktree_project(_recorded_cwd(transcript))
-            except (OSError, ValueError):
-                project = ""  # Keep a readable copy elsewhere from overriding an uncertain source.
-            targets[source].append(project)
+                os.listdir(root)  # distinguish an absent client store from an unreadable one
+            except FileNotFoundError:
+                continue
+            for path in store_transcripts(client, root):
+                transcript = str(path)
+                source = _unreadable_source(client, path)
+                try:
+                    source = _transcript_source(transcript)
+                    project = worktree_project(_recorded_cwd(transcript))
+                except (OSError, ValueError):
+                    project = ""  # Keep a readable copy elsewhere from overriding an uncertain source.
+                targets[source].append(project)
     return dict(targets)
 
 
@@ -429,7 +445,7 @@ def learn(stores: list[tuple[str, str]]) -> int:
     cancelled = False
     completed = 0
     # Reading counts conversations; embedding counts one conversation's chunks.
-    with Task("learn", phase="reading", unit="conversations", total=len(filtered)) as task:
+    with reuse_worktree_projects(), Task("learn", phase="reading", unit="conversations", total=len(filtered)) as task:
         for idx, (path, source, fmtime, stale) in enumerate(filtered):
             where = f"{idx + 1}/{len(filtered)} {source}"
             task.update(idx, total=len(filtered), phase="reading", unit="conversations",
