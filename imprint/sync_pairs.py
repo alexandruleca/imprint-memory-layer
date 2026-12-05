@@ -58,13 +58,22 @@ def _put(conn, record):
 
 
 def save(record):
+    replaced = []
     with _database() as conn:
         conn.execute('BEGIN IMMEDIATE')
         for old in _all(conn):
             if (old['peer']['fingerprint'], old['workspace'], old['remote_workspace']) == (
                     record['peer']['fingerprint'], record['workspace'], record['remote_workspace']):
                 conn.execute('DELETE FROM pairs WHERE id = ?', (old['id'],))
+                replaced.append(old['id'])
         _put(conn, record)
+    _forget_refusals(pair_id for pair_id in replaced if pair_id != record['id'])
+
+
+def _forget_refusals(pair_ids):
+    """What a removed pairing kept refusing goes with it (ADR 0354)."""
+    from . import sync_deletions
+    sync_deletions.forget_pairs(pair_ids)
 
 
 def update(pair_id, **changes):
@@ -203,13 +212,16 @@ def remove_peer(fingerprint):
     # The one removal path, for an acknowledged forget and for remove():
     # records with their room, secret and digests (secure_delete overwrites
     # them), legacy trust and running sessions.
+    removed = []
     with _database() as conn:
         conn.execute('BEGIN IMMEDIATE')
         for record in _all(conn):
             if record['peer']['fingerprint'] == fingerprint:
                 conn.execute('DELETE FROM pairs WHERE id = ?', (record['id'],))
+                removed.append(record['id'])
     _untrust(fingerprint)
     cancel_peer(fingerprint)
+    _forget_refusals(removed)
 
 
 async def exchange(channel, pair, peer, *, provider):

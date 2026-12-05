@@ -156,6 +156,21 @@ class RecordingSyncTests(unittest.TestCase):
         self.assertEqual(gone.get('recordings'), [rid])
         self.assertEqual(self.on('a', recording_sync.import_records, records), {'completed': 0, 'skipped': 3})
 
+    def test_a_recording_a_receive_only_device_refuses_stays_out_past_the_retention(self):
+        # ADR 0354: kept for the pairing while the sender holds the recording.
+        from types import SimpleNamespace
+        rid = self.on('a', self.recorded)
+        records = self.send()[1]
+        self.on('b', recording_sync.import_records, records)
+        self.on('b', recordings.delete, rid)
+        theirs = {'recordings': self.on('a', recording_sync.manifest)}
+        refused = self.on('b', lambda: sync_deletions.doomed('default', {'recordings': {}}, theirs, refusals=True))
+        self.assertEqual(set(refused['recordings']), {rid})
+        self.on('b', sync_deletions.refuse, 'default', 'pair', refused)
+        later = time.time() + 181 * 86400
+        with patch.object(sync_deletions, 'time', SimpleNamespace(time=lambda: later)):
+            self.assertEqual(self.on('b', recording_sync.import_records, records), {'completed': 0, 'skipped': 3})
+
     def test_pieces_travel_as_sync_streams_counted_in_bytes_and_are_stored_on_arrival(self):
         import json
         from imprint import sync_delta, sync_ws

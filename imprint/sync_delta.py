@@ -331,28 +331,37 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
         # deleted, in the direction data may flow. Nothing it lacks is named.
         from . import sync_deletions
         sends, receives = (provider_sends, consumer_sends) if provider else (consumer_sends, provider_sends)
-        # A device that only receives names them as refused instead: the
-        # other device keeps its copies and stops offering them, and this one
-        # keeps those deletions while the other holds them (ADR 0354).
-        refuses = receives and not sends
-        named = await asyncio.to_thread(sync_deletions.doomed, workspace, local, remote) if sends or refuses else {}
+        mine = await asyncio.to_thread(sync_deletions.doomed, workspace, local, remote) if sends else {}
         # Beside them, when each deleted copy was recorded (ADR 0353). An older
         # release reads only ``data``, and sends no ``copies``: its deletions
         # are compared by their time, as before.
-        copies = await asyncio.to_thread(sync_deletions.copies_of, workspace, named) if named else {}
-        mine = named if sends else {}
+        copies = await asyncio.to_thread(sync_deletions.copies_of, workspace, mine) if mine else {}
         message = {'kind': 'deletions', 'data': encode(mine)}
-        if mine and any(copies.values()):
+        if any(copies.values()):
             message['copies'] = encode(copies)
-        # Kept while this device only receives; once it sends, its deletions
-        # reach the other device and nothing is kept for this pairing.
-        await asyncio.to_thread(sync_deletions.refuse, workspace, pair, named if refuses else {},
-                                copies if refuses else {})
-        if refuses and any(named.values()):
+        # What it receives and does not ask the other device to delete, it
+        # names as refused: all its deletions when it only receives, else
+        # those it keeps only as refusals. The other device keeps its copies
+        # and stops offering them (ADR 0354). A deletion kept only as a
+        # refusal never goes in ``data``: a device that applied it would
+        # record it already expired, and take the memory back from another.
+        refused: dict[str, dict[str, float]] = {}
+        if receives:
+            kept = await asyncio.to_thread(sync_deletions.doomed, workspace, local, remote, refusals=True)
+            refused = {dataset: {key: when for key, when in keys.items() if key not in mine.get(dataset, {})}
+                       for dataset, keys in kept.items()}
+        refused_here = await asyncio.to_thread(sync_deletions.copies_of, workspace, refused,
+                                               refusals=True) if refused else {}
+        # Kept for the pairing while this device only receives; once it also
+        # sends, its deletions reach the other device and nothing is kept.
+        refuses = receives and not sends
+        await asyncio.to_thread(sync_deletions.refuse, workspace, pair, refused if refuses else {},
+                                refused_here if refuses else {})
+        if any(refused.values()):
             # An older sender reads neither field and keeps sending them.
-            message['refused'] = encode(named)
-            if any(copies.values()):
-                message['refused_copies'] = encode(copies)
+            message['refused'] = encode(refused)
+            if any(refused_here.values()):
+                message['refused_copies'] = encode(refused_here)
         if provider:
             await channel.send(message)
             frame = await channel.recv(timeout=WAIT)
@@ -365,8 +374,9 @@ async def reconcile(channel, workspace: str, local: dict, *, provider: bool, pro
         refused_copies = decode(frame['refused_copies']) if frame.get('refused_copies') is not None else {}
         # The other device deletes those, or sends them back when its copy is
         # newer; what this one refuses comes only when the other's copy is newer.
+        named = {dataset: {**mine.get(dataset, {}), **refused.get(dataset, {})} for dataset in DATASETS}
         remote = {dataset: {key: version for key, version in remote.get(dataset, {}).items()
-                            if key not in named.get(dataset, {})} for dataset in DATASETS}
+                            if key not in named[dataset]} for dataset in DATASETS}
         if receives and any(theirs.get(dataset) for dataset in sync_deletions.DATASETS):
             try:
                 gone = await asyncio.to_thread(sync_deletions.apply, workspace, theirs, local, their_copies)

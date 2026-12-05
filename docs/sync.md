@@ -220,8 +220,9 @@ compares by the deletion's time alone.
 A device that only receives from another, as a join does by default, cannot make it delete anything.
 It names its deletions to that device as refused instead ([ADR 0354](adr/0354-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md)).
 The sender keeps its copies and stops sending those the refusal covers; a copy it records again later still comes through.
-The receiving device keeps each refused deletion past the 180 days, for as long as the sender holds the memory.
-It drops one when the sender no longer holds the memory, when it holds the memory again itself, or when it starts sending to that device, which its deletions then reach.
+The receiving device keeps each refused deletion past the 180 days, for as long as the sender holds the memory and the pairing lasts.
+It drops one when the sender no longer holds the memory or it holds the memory again itself, and drops them all when the pairing is removed or the device is paired again.
+Past the 180 days it asks no device to delete that memory, since a device that applied the deletion would drop it at once as expired; a device it also receives from is told the memory is refused, and stops sending it.
 A sender on an older release ignores the refusal and keeps sending the memory, which the receiving device keeps out.
 
 | Deleted here by | Deleted on paired devices |
