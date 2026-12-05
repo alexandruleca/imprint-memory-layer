@@ -12,9 +12,9 @@ description: The serving side accepts a one-time sync session only when the pers
 
 A one-time sync starts from a share code. The code's PIN authenticates the session; after the key exchange the serving side shows the joining device's hostname, user, OS and fingerprint and asks whether to accept it ([ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md)).
 
-Until this record, an answer of "trust" also wrote the device's fingerprint to `data/trusted_devices.json`. Every later one-time session whose greeting named a fingerprint on that list was accepted without the question (`serve_session` in `imprint/sync_ws.py`).
+Until this record, an answer of "trust" also wrote the device's fingerprint to `data/trusted_devices.json`, and later one-time sessions from that device were accepted without the question.
 
-A fingerprint is an identifier, not a secret. It is in the provenance of every memory a device stores, and `imprint sync serve` prints it. ADR 0018 already noted that trust "skips the question, never the code". That leaves the question resting on a value that does not prove which device is asking.
+A fingerprint identifies a device; it is not a secret and does not prove which device is asking, so it cannot stand in for the person's answer.
 
 Repeat syncs between the person's own devices no longer need the trust list. [ADR 0020](0020-explicit-pairing-and-automatic-workspace-sync.md) pairs them: both devices approve, and the pairing carries a 256-bit secret of its own.
 

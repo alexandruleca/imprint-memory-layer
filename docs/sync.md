@@ -342,7 +342,7 @@ Prompt options on the serving side:
 - `y` / `yes` — accept this session
 - anything else — reject
 
-The dashboard surfaces the same gate: after the key exchange, the server emits an `approval_required` event with the peer's hostname / user / os / fingerprint, and waits. The UI renders **Accept** / **Reject** buttons that POST `/api/sync/approve` with `{session_id, decision}`; any other decision rejects. `trust`, which dashboards and CLIs of earlier releases send, accepts that session only. A paired session is accepted without asking (emitting `auto_accepted` instead). Earlier releases kept a list of trusted fingerprints in `data/trusted_devices.json`; nothing accepts a session by it any more, and removing a pairing still removes that device from it.
+The dashboard surfaces the same gate: after the key exchange, the server emits an `approval_required` event with the peer's hostname / user / os / fingerprint, and waits. The UI renders **Accept** / **Reject** buttons that POST `/api/sync/approve` with `{session_id, decision}`; any other decision rejects. `trust`, which dashboards and CLIs of earlier releases send, accepts that session only. Sessions between paired devices, which the paired-sync worker runs rather than this stream, are accepted without asking. Earlier releases kept a list of trusted fingerprints in `data/trusted_devices.json`; nothing accepts a session by it any more, and removing a pairing still removes that device from it.
 
 ```bash
 # Use the default public relay

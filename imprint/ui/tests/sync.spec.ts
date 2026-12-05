@@ -184,7 +184,6 @@ test('serve a chosen workspace send-only, with policy-aware approval and refusal
       { type: 'approval_required', hostname: 'colleague', os: 'linux', fingerprint: 'cafebabe', user: 'bob' },
     ] : [
       { type: 'room', room_id: 'b2c3d4e5', pin: 'Zz9yX8wV', code: 'b2c3d4e5-Zz9yX8wV', target: 'b2c3d4e5-Zz9yX8wV', session_id: 's2', workspace: 'team', pull: true, push: false },
-      { type: 'auto_accepted', hostname: 'colleague', os: 'linux', fingerprint: 'cafebabe', user: 'bob' },
       { type: 'status', status: 'send_complete' },
       { type: 'refused', request: 'push', message: 'provider is serving send-only: pushes are refused' },
       { type: 'done' },
@@ -204,8 +203,18 @@ test('serve a chosen workspace send-only, with policy-aware approval and refusal
   await expect(panel.getByText('Send only — peers can pull, pushes are refused')).toBeVisible();
   await expect(panel.getByText('Anything it pushes is refused.')).toContainText('read workspace “team”');
   expect(bodies[0]).toEqual({ workspace: 'team', direction: 'send', relay: 'sync.example.com' });
+  // Every one-time session is the person's answer: accept or reject, never trust (ADR 0360).
+  await expect(panel.getByRole('button', { name: /Trust/ })).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Reject' })).toBeVisible();
+  const approvals: unknown[] = [];
+  await page.route('**/api/sync/approve', async route => {
+    approvals.push(route.request().postDataJSON());
+    await route.fulfill({ json: { ok: true, decision: 'accept' } });
+  });
+  await panel.getByRole('button', { name: 'Accept', exact: true }).click();
+  await expect.poll(() => approvals).toEqual([{ session_id: 's1', decision: 'accept' }]);
 
-  // A second session: the peer is paired and an old client pushes anyway.
+  // A second session, already accepted, where an old client pushes anyway.
   await page.reload();
   await served.click();
   await page.getByRole('option', { name: 'team' }).click();

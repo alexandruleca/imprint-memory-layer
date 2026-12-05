@@ -349,6 +349,24 @@ class PairedSyncTests(unittest.TestCase):
         sync_pairs.forget(one['id'], confirmed=True)
         self.assertEqual([p['state'] for p in sync_pairs.pairs()], ['forget_pending'] * 2)
 
+    def test_the_approval_route_takes_an_earlier_dashboards_trust_answer_as_accept(self):
+        """ADR 0360: a dashboard page loaded before the upgrade still sends "trust"."""
+        from imprint.api import app
+
+        async def run():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420',
+                                         headers=person_headers(app)) as client:
+                answers = []
+                for decision in ('accept', 'TRUST', 'reject', 'maybe', ''):
+                    with patch.object(sync_ws, 'submit_approval', return_value=True) as submit:
+                        response = await client.post('/api/sync/approve', json={'session_id': 's1', 'decision': decision})
+                    answers.append((decision, response.status_code, [c.args for c in submit.call_args_list]))
+                return answers
+
+        self.assertEqual(asyncio.run(run()), [
+            ('accept', 200, [('s1', 'accept')]), ('TRUST', 200, [('s1', 'trust')]), ('reject', 200, [('s1', 'reject')]),
+            ('maybe', 400, []), ('', 400, [])])
+
     def test_http_controls_validate_confirmation_and_do_not_expose_credentials(self):
         from imprint.api import app
         peer = self.identities['b']
