@@ -427,11 +427,16 @@ def store(
     source_path: str = "",
     workspace: str | None = None,
     tag_pending: bool = False,
+    *,
+    origin: str = "agent-store",
 ) -> str:
     """Store a single memory. Returns the 16-hex logical id.
 
     ``tag_pending`` puts the memory on the background LLM tagging backlog
     (ADR 0067); storing paths that defer LLM tagging set it.
+    ``origin`` is the write path (ADR 0372): only Imprint callers set it;
+    MCP/chat keep the default ``agent-store`` and cannot change it through
+    source metadata.
 
     New optional fields for document/URL ingestion:
         source_type: "file" | "url" | "ocr" | "" (legacy)
@@ -457,13 +462,7 @@ def store(
 
     vector = embeddings.embed_document(content)
     from . import device, origin as write_origin
-    draft = {
-        "content": content,
-        "project": project,
-        "type": type,
-        "source": source,
-        "source_type": source_type,
-    }
+    stamped = origin if origin in write_origin.ORIGINS else 'agent-store'
     payload = {
         "_mid": memory_id,
         "content": content,
@@ -482,7 +481,7 @@ def store(
         "chunk_index": chunk_index,
         "source_mtime": source_mtime,
         "timestamp": time.time(),
-        "origin": write_origin.for_write(draft),
+        "origin": stamped,
         **({"tag_pending": True} if tag_pending else {}),
     }
     payload = device.prepare(payload)

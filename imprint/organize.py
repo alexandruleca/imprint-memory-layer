@@ -408,7 +408,7 @@ def write_profile(llm, workspace: str, project: str) -> str | None:
     text = f'Project profile: {project}\n\n{profile}' + (f'\n\nMain topics: {", ".join(topics)}' if topics else '')
     source = PROFILE_SOURCE + project
     vs.delete_by_source(source, workspace, project=project, propagate='own')
-    vs.store(content=text, project=project, type='summary', source=source, workspace=workspace)
+    vs.store(content=text, project=project, type='summary', source=source, workspace=workspace, origin='model-summary')
     with _db() as conn:
         conn.execute('INSERT OR REPLACE INTO profiled VALUES (?,?,?)',
                      (workspace, project, _project_counts(workspace).get(project, 0)))
