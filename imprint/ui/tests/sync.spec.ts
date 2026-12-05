@@ -280,7 +280,8 @@ test('receive one way into a new workspace and show the negotiated plan', async 
   await expect(panel.getByText('Sync Complete')).toBeVisible();
   await expect(panel.getByRole('status')).toContainText('Plan: pull only — push skipped (this machine is receive-only)');
   await expect(panel.getByRole('status')).toContainText('Created workspace “from-alice”.');
-  await expect(panel.getByText(/^Pulled:/)).toContainText('0 facts inserted, 1 updated, 0 skipped');
+  await expect(panel.getByText(/^Pulled:/)).toBeVisible();
+  await expect(panel.getByText('0 facts inserted, 1 updated, 0 skipped')).toBeVisible();
   expect(body).toEqual({ code: 'a1b2c3d4-Ab3xY9Kq', workspace: 'from-alice', direction: 'receive' });
 });
 
