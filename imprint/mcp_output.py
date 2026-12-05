@@ -86,10 +86,65 @@ def match_label(result: dict) -> str:
     return f"sim:{result['similarity']:.3f}" + (f' match:{match}' if match else '')
 
 
+# A page shows each stretch of text once (audit A4): a result whose excerpt
+# is mostly on the page already becomes an "also:" entry under the block
+# that shows it, and still counts toward the continuation.
+FOLD_WINDOW_SHARE = 0.5   # same source: share of its window a shown one covers
+FOLD_TEXT_SHARE = 0.8     # any source: share of its word 5-shingles a shown excerpt holds
+
+
+def _shingles(text: str) -> frozenset:
+    words = re.findall(r'\w+', text.casefold())
+    return frozenset(tuple(words[i:i + 5]) for i in range(max(1, len(words) - 4))) if words else frozenset()
+
+
+class Shown:
+    """The excerpts a page shows, to tell whether another one adds anything."""
+
+    def __init__(self):
+        self._excerpts = []
+
+    @staticmethod
+    def _window(result: dict, start: int, length: int):
+        """Where an excerpt sits in its source, when its chunk records that."""
+        begin = result.get('source_start')
+        if not isinstance(begin, int) or isinstance(begin, bool):
+            return None
+        prefix = len(result.get('source_prefix') or '')
+        return ((result.get('project', ''), result.get('source', '')),
+                begin + max(0, start - prefix), begin + max(0, start + length - prefix))
+
+    def holding(self, result: dict, text: str, start: int) -> int | None:
+        """The index of the shown excerpt that already holds most of this one."""
+        window, words = self._window(result, start, len(text)), _shingles(text)
+        for index, (other, other_words) in enumerate(self._excerpts):
+            if window and other and window[0] == other[0] and window[2] > window[1]:
+                covered = min(window[2], other[2]) - max(window[1], other[1])
+                if covered >= FOLD_WINDOW_SHARE * (window[2] - window[1]):
+                    return index
+            if words and len(words & other_words) >= FOLD_TEXT_SHARE * len(words):
+                return index
+        return None
+
+    def add(self, result: dict, text: str, start: int) -> None:
+        self._excerpts.append((self._window(result, start, len(text)), _shingles(text)))
+
+
+def also_line(folded: list[tuple[str, dict]]) -> str:
+    """The results a block stands for besides its own: label, id and source."""
+    return 'also: ' + ', '.join(f"{label}id:{row.get('id', '')} {str(row.get('source', ''))[:80]}".rstrip()
+                                for label, row in folded)
+
+
+def _also_cost(folded: list) -> int:
+    return len(also_line(folded)) + 1 if folded else 0
+
+
 def compact_search(results, query, workspace, offset, limit, max_chars, threshold):
     """Emit whole result blocks and a continuation that never skips hidden hits."""
     header = f'Workspace: {workspace}. Search evidence; verify live sources before edits.\n'
-    blocks = []
+    blocks = []   # [block, the results folded into it]
+    shown = Shown()
     used, advanced = len(header), 0
     more = len(results) >= limit
     for index, result in enumerate(results):
@@ -101,6 +156,18 @@ def compact_search(results, query, workspace, offset, limit, max_chars, threshol
         path = result.get('path_context') or {}
         meta = memory_meta(result, f"[{offset + index + 1}] id:{rid} {match_label(result)}")
         content = result.get('content', '')
+        if blocks:
+            same = shown.holding(result, *excerpt(content, query, 300)[:2])
+            if same is not None:
+                folded = blocks[same][1]
+                growth = _also_cost(folded + [(f'[{offset + index + 1}] ', result)]) - _also_cost(folded)
+                if used + growth > max_chars - 160:
+                    more = True
+                    break
+                folded.append((f'[{offset + index + 1}] ', result))
+                used += growth
+                advanced = index + 1
+                continue
         width = min(900 if not blocks else 300, max_chars - used - len(' | '.join(meta)) - 300)
         if width < 100:
             if blocks:
@@ -121,13 +188,15 @@ def compact_search(results, query, workspace, offset, limit, max_chars, threshol
         if used + len(block) > max_chars - 160:
             more = True
             break
-        blocks.append(block)
+        blocks.append((block, []))
+        shown.add(result, text, start)
         used += len(block)
         advanced = index + 1
     if not blocks and not more:
         return header + 'No relevant matches. Read the relevant files directly if needed.'
     footer = f'More results may exist: offset={offset + advanced}; use filters or get_memory for selected evidence.' if more else ''
-    return header + ''.join(blocks) + footer
+    return header + ''.join(block[:-1] + also_line(folded) + '\n\n' if folded else block
+                            for block, folded in blocks) + footer
 
 
 def _day(epoch: float) -> str:
