@@ -35,4 +35,5 @@ jobs:
           "$venv" -m pip install psutil
           go build -o "imprint-audit$(if [ "$RUNNER_OS" = Windows ]; then echo .exe; fi)" .
           npm ci --prefix ui-electron
+          node ui-electron/node_modules/electron/install.js
           "$venv" scripts/verify-native-dashboard-metadata.py

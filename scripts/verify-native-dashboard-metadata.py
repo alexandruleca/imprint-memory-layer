@@ -113,6 +113,13 @@ def check(directory, desktop):
             if desktop:
                 inspect(process.pid, secret, 'Electron main', expected)
             print(f'{label}: startup metadata clean, secret accepted, handoff files removed', flush=True)
+        except Exception:
+            for log_name in ('launcher.log', 'imprint_ui.log'):
+                path = directory / log_name
+                if path.exists():
+                    tail = path.read_text(encoding='utf-8', errors='replace')[-4000:]
+                    print(tail.replace(secret, '[redacted]'), flush=True)
+            raise
         finally:
             parent = psutil.Process(process.pid) if process.poll() is None else None
             if parent:
