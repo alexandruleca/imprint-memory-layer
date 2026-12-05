@@ -59,11 +59,11 @@ class StaleHolderTests(QueueCase):
 
     def test_every_queued_job_that_takes_the_lock_is_judged_by_it(self):
         # Python lock takers found in the source. The in-process ones (an MCP
-        # purge, a move, a project decision, a bundle import, recovery's own
+        # purge, a move, a project decision, a bundle import, a restore, recovery's own
         # probe) are never queue rows; every other name is a queue job whose
         # PID may be reused.
         import re
-        in_process = {'purge', 'project-associations', 'sync-import', 'recover'}
+        in_process = {'purge', 'project-associations', 'sync-import', 'restore-notes', 'recover'}
         root = Path(queue.__file__).parent
         names = set()
         for path in root.rglob('*.py'):

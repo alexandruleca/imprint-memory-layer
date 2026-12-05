@@ -10,8 +10,9 @@ import (
 // -shm files, and leaves other workspaces' stores alone.
 func TestRemoveWorkspaceDatabasesTakesOnlyThatWorkspace(t *testing.T) {
 	dir := t.TempDir()
-	mine := []string{"imprint_graph_work.sqlite3", "tasks_work.sqlite3", "tasks_work.sqlite3-wal", "tasks_work.sqlite3-shm"}
-	theirs := []string{"imprint_graph.sqlite3", "tasks.sqlite3", "tasks_workshop.sqlite3"}
+	mine := []string{"imprint_graph_work.sqlite3", "tasks_work.sqlite3", "notes_work.sqlite3",
+		"tasks_work.sqlite3-wal", "tasks_work.sqlite3-shm"}
+	theirs := []string{"imprint_graph.sqlite3", "tasks.sqlite3", "notes.sqlite3", "tasks_workshop.sqlite3"}
 	for _, name := range append(append([]string{}, mine...), theirs...) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
@@ -28,7 +29,7 @@ func TestRemoveWorkspaceDatabasesTakesOnlyThatWorkspace(t *testing.T) {
 			t.Errorf("%s was removed: %v", name, err)
 		}
 	}
-	if got := workspaceDatabases("default"); got[1] != "tasks.sqlite3" {
-		t.Errorf("the default workspace's Board is %q", got[1])
+	if got := workspaceDatabases("default"); got[1] != "tasks.sqlite3" || got[2] != "notes.sqlite3" {
+		t.Errorf("the default workspace's stores are %q", got)
 	}
 }

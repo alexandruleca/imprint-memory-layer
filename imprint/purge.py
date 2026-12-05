@@ -71,6 +71,8 @@ def purge(target, *, workspace=None, kind='path', recursive=False, apply=False):
         # partial failure can be retried using the same physical-path target.
         # A purge is the user's own deletion: paired devices delete these too (ADR 0176).
         vs._propagate(ws, purged, 'all')
+        from . import note_journal
+        note_journal.forget([pl.get('_mid', '') for pl in purged], ws)
         for start in range(0, len(point_ids), 256):
             client.delete(collection_name=collection,
                           points_selector=qm.PointIdsList(points=point_ids[start:start + 256]), wait=True)

@@ -488,6 +488,7 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
     associations = accepted(workspace) if stale else {}
     for start in range(0, len(stale), 256):
         rewritten = []
+        retired = []
         for point in client.retrieve(collection_name=coll, ids=stale[start:start + 256], with_payload=True,
                                      with_vectors=True):
             payload = point.payload or {}
@@ -498,9 +499,14 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
             rewritten.append(qm.PointStruct(id=vs._point_uuid(memory_id), vector=vector, payload={
                 **payload, "_mid": memory_id, "project": placed, "origin_project": origin,
                 "related_projects": sorted(set(associations.get((origin, payload.get('source', '')), [])) - {placed})}))
+            if payload.get('_mid') and payload['_mid'] != memory_id:
+                retired.append(payload['_mid'])
         if not rewritten:
             continue
         vs._persist_points(client, coll, rewritten, workspace)
+        if retired:
+            from . import note_journal
+            note_journal.forget(retired, workspace)
         kept = {point.id for point in rewritten}
         client.delete(collection_name=coll, wait=True, points_selector=qm.PointIdsList(
             points=[point_id for point_id in stale[start:start + 256] if point_id not in kept]))

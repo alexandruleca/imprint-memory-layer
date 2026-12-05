@@ -1,0 +1,186 @@
+"""Per-workspace journal of stored notes outside Qdrant (ADR 0399).
+
+Notes written straight to the collection (no ``source_format`` snapshot) are
+also kept here as their payload JSON. Deletes, scrubs and moves keep the
+journal in step. ``imprint restore --notes`` re-embeds what the collection
+lacks. The journal is local to the device; sync already carries notes as the
+``memories`` dataset.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+from collections.abc import Iterable
+from contextlib import contextmanager
+from pathlib import Path
+
+from . import config
+from .sqlite_wal import enable_wal
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS notes (
+    mid TEXT PRIMARY KEY,
+    payload TEXT NOT NULL,
+    embedding_identity TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
+"""
+
+
+def is_note(payload: dict | None) -> bool:
+    """A note has no top-level ``source_format``; file chunks do (ADR 0081)."""
+    return bool(payload) and 'source_format' not in payload and payload.get('_mid')
+
+
+def notes_db_path(workspace: str | None = None) -> Path:
+    return config.notes_db_path(workspace)
+
+
+def _open(path: Path) -> sqlite3.Connection:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), timeout=10, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    enable_wal(conn, 10)
+    conn.execute('PRAGMA busy_timeout=10000')
+    conn.execute('PRAGMA secure_delete=ON')
+    conn.executescript(_SCHEMA)
+    if path.exists():
+        os.chmod(path, 0o600)
+    return conn
+
+
+@contextmanager
+def _writing(workspace: str | None, *, truncate: bool = False):
+    conn = _open(notes_db_path(workspace))
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        try:
+            yield conn
+        except BaseException:
+            conn.execute('ROLLBACK')
+            raise
+        conn.execute('COMMIT')
+        if truncate and conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]:
+            raise sqlite3.OperationalError('Could not truncate the notes journal WAL; retry the operation')
+    finally:
+        conn.close()
+
+
+@contextmanager
+def _reading(workspace: str | None):
+    path = notes_db_path(workspace)
+    if not path.exists():
+        yield None
+        return
+    conn = _open(path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _rows(payloads: Iterable[dict]):
+    identity = config.embedding_identity()
+    for payload in payloads:
+        if is_note(payload):
+            yield (payload['_mid'], json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                   identity, time.time())
+
+
+_UPSERT = (
+    'INSERT INTO notes(mid, payload, embedding_identity, updated_at) VALUES(?,?,?,?) '
+    'ON CONFLICT(mid) DO UPDATE SET payload=excluded.payload, '
+    'embedding_identity=excluded.embedding_identity, updated_at=excluded.updated_at'
+)
+
+
+def upsert(payloads: Iterable[dict], workspace: str | None = None) -> int:
+    """Record or replace journal rows for note payloads. Returns how many."""
+    rows = list(_rows(payloads))
+    if not rows:
+        return 0
+    with _writing(workspace) as conn:
+        conn.executemany(_UPSERT, rows)
+    return len(rows)
+
+
+def rebuild(payloads: Iterable[dict], workspace: str | None = None) -> None:
+    """Replace the journal with notes from a scrubbed snapshot import."""
+    with _writing(workspace, truncate=True) as conn:
+        conn.execute('DELETE FROM notes')
+        conn.executemany(_UPSERT, _rows(payloads))
+
+
+def unrecorded(mids: Iterable[str], workspace: str | None = None) -> list[str]:
+    """The supplied IDs that have no journal row."""
+    ids = list(dict.fromkeys(mids))
+    if not ids:
+        return []
+    with _reading(workspace) as conn:
+        if conn is None:
+            return ids
+        stored = set()
+        for start in range(0, len(ids), 256):
+            batch = ids[start:start + 256]
+            params = ','.join('?' for _ in batch)
+            stored.update(row[0] for row in conn.execute(f'SELECT mid FROM notes WHERE mid IN ({params})', batch))
+        return [mid for mid in ids if mid not in stored]
+
+
+def forget(mids: list[str], workspace: str | None = None) -> int:
+    """Drop journal rows for the given memory ids. Returns how many removed."""
+    ids = [mid for mid in dict.fromkeys(mids) if mid]
+    if not ids:
+        return 0
+    path = notes_db_path(workspace)
+    if not path.exists():
+        return 0
+    with _writing(workspace, truncate=True) as conn:
+        before = conn.total_changes
+        conn.executemany('DELETE FROM notes WHERE mid=?', [(mid,) for mid in ids])
+        return conn.total_changes - before
+
+
+def patch(mid: str, fields: dict, workspace: str | None = None) -> bool:
+    """Merge ``fields`` into a journaled note's payload. False when absent."""
+    if not mid or not fields:
+        return False
+    path = notes_db_path(workspace)
+    if not path.exists():
+        return False
+    with _writing(workspace) as conn:
+        row = conn.execute('SELECT payload FROM notes WHERE mid=?', (mid,)).fetchone()
+        if row is None:
+            return False
+        payload = json.loads(row['payload'])
+        payload.update(fields)
+        conn.execute(
+            'UPDATE notes SET payload=?, updated_at=? WHERE mid=?',
+            (json.dumps(payload, ensure_ascii=False, sort_keys=True), time.time(), mid))
+    return True
+
+
+def count(workspace: str | None = None) -> int:
+    with _reading(workspace) as conn:
+        if conn is None:
+            return 0
+        return int(conn.execute('SELECT COUNT(*) FROM notes').fetchone()[0])
+
+
+def all_payloads(workspace: str | None = None) -> list[dict]:
+    """Every journaled note as ``{mid, payload, embedding_identity}``."""
+    with _reading(workspace) as conn:
+        if conn is None:
+            return []
+        return [{'mid': row['mid'], 'payload': json.loads(row['payload']),
+                 'embedding_identity': row['embedding_identity']}
+                for row in conn.execute(
+                    'SELECT mid, payload, embedding_identity FROM notes ORDER BY mid')]
+
+
+def missing(workspace: str | None, present_mids: set[str]) -> list[dict]:
+    """Journal rows whose mid is not in ``present_mids``."""
+    return [row for row in all_payloads(workspace) if row['mid'] not in present_mids]
