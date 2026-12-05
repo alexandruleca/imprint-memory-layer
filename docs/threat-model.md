@@ -63,6 +63,7 @@ A memory never gives an agent permission to do anything.
 - Memories are deduplicated by their logical ID.
 - Tags and classifications follow the most recent retag.
 - Deletions win over older copies and are kept for 180 days ([ADR 0176](adr/0176-deletions-reach-paired-devices-that-hold-the-memory.md)).
+  A device that only receives keeps them for as long as the sending device holds the memory, and the sender stops sending it ([ADR 0354](adr/0354-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md)).
 - Board events merge by union, while leases and settings take the newest ([ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md)).
 - Skills take the newest change and keep the replaced one in history.
 - Where a rule says *newest*, it compares the devices' clocks.

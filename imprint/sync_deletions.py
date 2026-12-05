@@ -17,6 +17,12 @@ deletion also records when that copy was recorded at its origin (a memory's
 it carries too, so a deletion made on a device whose clock lags still covers
 them.
 
+A device that receives from another and never sends to it cannot ask it to
+delete anything. It names its deletions to it as refused instead (ADR 0354):
+the other device keeps its copies and stops offering those the refusal
+covers, and this device keeps each refused deletion, without expiry, for as
+long as that device still holds the key.
+
 Which deletions are recorded is decided where they happen: the user's own
 deletions of any memory, and the chunks this device recorded that a newer
 version of their source replaced. Not a file gone from disk, a scrub (it
@@ -66,6 +72,13 @@ def _db():
         conn.execute('CREATE TABLE IF NOT EXISTS deleted_copies (workspace TEXT NOT NULL, dataset TEXT NOT NULL, '
                      'key TEXT NOT NULL, deleted_at REAL NOT NULL, recorded_at REAL NOT NULL, '
                      'PRIMARY KEY (workspace, dataset, key))')
+        # The deletions kept for each pairing whose device sends to this one
+        # and is never told of them, while it holds the key (ADR 0354);
+        # ``recorded_at`` is the copy deleted, where known. A table of its own,
+        # which an older release ignores.
+        conn.execute('CREATE TABLE IF NOT EXISTS refusals (workspace TEXT NOT NULL, dataset TEXT NOT NULL, '
+                     'pair TEXT NOT NULL, key TEXT NOT NULL, deleted_at REAL NOT NULL, recorded_at REAL, '
+                     'PRIMARY KEY (workspace, dataset, pair, key))')
         yield conn
         conn.commit()
     finally:
@@ -120,20 +133,49 @@ def record(workspace: str | None, keys, dataset: str = 'memories', at: float | N
 
 
 def held(workspace: str | None, dataset: str = 'memories') -> dict[str, float]:
-    """The deletions kept for a workspace, by key."""
+    """The deletions kept for a workspace, by key: those within ``RETENTION``
+    and those kept for a sender that still holds them (``refuse``)."""
+    space = _workspace(workspace, dataset)
     with _db() as conn:
-        rows = conn.execute('SELECT key, deleted_at FROM deletions WHERE workspace = ? AND dataset = ? '
-                            'AND deleted_at >= ?', (_workspace(workspace, dataset), dataset, time.time() - RETENTION))
+        rows = conn.execute('SELECT key, max(deleted_at) FROM ('
+                            'SELECT key, deleted_at FROM deletions WHERE workspace = ? AND dataset = ? '
+                            'AND deleted_at >= ? UNION ALL '
+                            'SELECT key, deleted_at FROM refusals WHERE workspace = ? AND dataset = ?) GROUP BY key',
+                            (space, dataset, time.time() - RETENTION, space, dataset))
         return {key: deleted_at for key, deleted_at in rows}
 
 
 def deleted_copies(workspace: str | None, dataset: str = 'memories') -> dict[str, float]:
     """When the latest copy the kept deletions deleted was recorded, by key,
     for the deletions that say so."""
+    space = _workspace(workspace, dataset)
     with _db() as conn:
-        rows = conn.execute('SELECT key, recorded_at FROM deleted_copies WHERE workspace = ? AND dataset = ? '
-                            'AND deleted_at >= ?', (_workspace(workspace, dataset), dataset, time.time() - RETENTION))
+        rows = conn.execute('SELECT key, max(recorded_at) FROM ('
+                            'SELECT key, recorded_at FROM deleted_copies WHERE workspace = ? AND dataset = ? '
+                            'AND deleted_at >= ? UNION ALL '
+                            'SELECT key, recorded_at FROM refusals WHERE workspace = ? AND dataset = ? '
+                            'AND recorded_at IS NOT NULL) GROUP BY key',
+                            (space, dataset, time.time() - RETENTION, space, dataset))
         return {key: recorded_at for key, recorded_at in rows}
+
+
+def refuse(workspace: str | None, pair: str, refused: dict, copies: dict | None = None) -> None:
+    """Keep what this device refuses from the device of ``pair``, which
+    sends to it and is never told of its deletions (ADR 0354): the deletions
+    ``doomed`` named of that device's manifest, with ``copies`` (when each
+    copy deleted was recorded). They are kept without expiry and replace
+    what was kept for ``pair``, so each lasts until a sync of that pairing
+    no longer names it: the other device no longer holds the key, this one
+    holds it again, or its deletions now reach the other device (nothing
+    refused)."""
+    with _db() as conn:
+        for dataset in DATASETS:
+            space = _workspace(workspace, dataset)
+            said = (copies or {}).get(dataset) or {}
+            conn.execute('DELETE FROM refusals WHERE workspace = ? AND dataset = ? AND pair = ?', (space, dataset, pair))
+            conn.executemany('INSERT INTO refusals VALUES (?, ?, ?, ?, ?, ?)',
+                             [(space, dataset, pair, key, float(when), stamp(said.get(key)))
+                              for key, when in ((refused or {}).get(dataset) or {}).items()])
 
 
 def doomed(workspace: str, local: dict, remote: dict) -> dict[str, dict[str, float]]:
@@ -170,24 +212,20 @@ def blocked(workspace: str, records: list[dict]) -> set[str]:
             and covers(deleted[record['id']], copies.get(record['id']), copy_time(record))}
 
 
-def apply(workspace: str, requested: dict, local: dict, copies: dict | None = None) -> dict[str, list[str]]:
-    """Delete what the other device deleted, of what this device holds, when
-    the deletion covers this copy (``covers``; ``copies``: when each copy it
-    deleted was recorded, as the other device sent them); record each
-    deletion so it travels on. Returns the keys deleted, per dataset. Raises
-    :class:`MassDeletion`, deleting nothing, when a request is too large."""
+def _named(requested: dict, local: dict, copies: dict | None) -> tuple[dict, dict]:
+    """Of the deletions another device named, by dataset, those of keys held
+    here with a valid time; and the times it sent of the copies they deleted."""
     asked = {dataset: {key: float(when) for key, when in (requested.get(dataset) or {}).items()
                        if key in local.get(dataset, {}) and type(when) in (int, float)} for dataset in DATASETS}
     said = {dataset: {key: stamp(value) for key, value in ((copies or {}).get(dataset) or {}).items()
                       if key in asked[dataset] and stamp(value) is not None} for dataset in DATASETS}
-    for dataset, keys in asked.items():
-        count = len([key for key in local.get(dataset, {}) if '#' not in key])
-        if len(keys) > max(MASS_MIN, MASS_SHARE * count):
-            raise MassDeletion(len(keys), count)
-    gone: dict[str, list[str]] = {}
-    # When each copy deleted here was recorded: the deletion travels on with
-    # it, so devices beyond compare origin times too.
-    deleted: dict[str, dict[str, float]] = {dataset: {} for dataset in DATASETS}
+    return asked, said
+
+
+def _covered(workspace: str, asked: dict, said: dict) -> dict[str, dict[str, float]]:
+    """The copies held here that the deletions asked cover (``covers``), with
+    when each was recorded at its origin."""
+    found: dict[str, dict[str, float]] = {dataset: {} for dataset in DATASETS}
     if asked['memories']:
         from . import vectorstore as vs
         payloads = vs.retrieve_payloads(list(asked['memories']), ['_mid', 'recorded_at', 'timestamp'], workspace,
@@ -195,23 +233,51 @@ def apply(workspace: str, requested: dict, local: dict, copies: dict | None = No
         for pl in payloads:
             mid = pl.get('_mid')
             if mid in asked['memories'] and covers(asked['memories'][mid], said['memories'].get(mid), copy_time(pl)):
-                deleted['memories'][mid] = copy_time(pl)
-        gone['memories'] = list(deleted['memories'])
-        if gone['memories']:
-            vs.delete_memories(gone['memories'], workspace)
+                found['memories'][mid] = copy_time(pl)
     if asked['recordings']:
-        from . import recording_sync, recordings
-        gone['recordings'] = []
+        from . import recordings
         for rid, when in asked['recordings'].items():
             try:
                 started = float(recordings.get(rid).get('started_at') or 0)
             except (KeyError, TypeError, ValueError):
                 continue
             if covers(when, said['recordings'].get(rid), started):
-                recording_sync.delete_local(rid)
-                gone['recordings'].append(rid)
-                deleted['recordings'][rid] = started
-    for dataset, keys in gone.items():
-        record(workspace, {key: asked[dataset][key] for key in keys}, dataset=dataset,
-               copies={key: max(said[dataset].get(key) or 0.0, deleted[dataset][key]) for key in keys})
-    return {dataset: keys for dataset, keys in gone.items() if keys}
+                found['recordings'][rid] = started
+    return found
+
+
+def apply(workspace: str, requested: dict, local: dict, copies: dict | None = None) -> dict[str, list[str]]:
+    """Delete what the other device deleted, of what this device holds, when
+    the deletion covers this copy (``covers``; ``copies``: when each copy it
+    deleted was recorded, as the other device sent them); record each
+    deletion so it travels on. Returns the keys deleted, per dataset. Raises
+    :class:`MassDeletion`, deleting nothing, when a request is too large."""
+    asked, said = _named(requested, local, copies)
+    for dataset, keys in asked.items():
+        count = len([key for key in local.get(dataset, {}) if '#' not in key])
+        if len(keys) > max(MASS_MIN, MASS_SHARE * count):
+            raise MassDeletion(len(keys), count)
+    # When each copy deleted here was recorded: the deletion travels on with
+    # it, so devices beyond compare origin times too.
+    deleted = _covered(workspace, asked, said)
+    if deleted['memories']:
+        from . import vectorstore as vs
+        vs.delete_memories(list(deleted['memories']), workspace)
+    if deleted['recordings']:
+        from . import recording_sync
+        for rid in deleted['recordings']:
+            recording_sync.delete_local(rid)
+    for dataset, found in deleted.items():
+        record(workspace, {key: asked[dataset][key] for key in found}, dataset=dataset,
+               copies={key: max(said[dataset].get(key) or 0.0, found[key]) for key in found})
+    return {dataset: list(found) for dataset, found in deleted.items() if found}
+
+
+def withheld(workspace: str, refused: dict, local: dict, copies: dict | None = None) -> dict[str, set[str]]:
+    """What not to send a device that refused it (ADR 0354): of the keys it
+    named, by their deletions' times and ``copies``, those held here whose
+    copy the refusal covers. A copy recorded later is still sent. Nothing is
+    deleted or recorded here: on a one-way pairing the receiving device's
+    deletions never change the sender's data."""
+    asked, said = _named(refused, local, copies)
+    return {dataset: set(found) for dataset, found in _covered(workspace, asked, said).items() if found}

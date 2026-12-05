@@ -217,6 +217,13 @@ a deletion stays when the device that stores it again records it no earlier
 than the deletion and later than the copy deleted. A device on an older release
 compares by the deletion's time alone.
 
+A device that only receives from another, as a join does by default, cannot make it delete anything.
+It names its deletions to that device as refused instead ([ADR 0354](adr/0354-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md)).
+The sender keeps its copies and stops sending those the refusal covers; a copy it records again later still comes through.
+The receiving device keeps each refused deletion past the 180 days, for as long as the sender holds the memory.
+It drops one when the sender no longer holds the memory, when it holds the memory again itself, or when it starts sending to that device, which its deletions then reach.
+A sender on an older release ignores the refusal and keeps sending the memory, which the receiving device keeps out.
+
 | Deleted here by | Deleted on paired devices |
 | --- | --- |
 | You: the `delete` tool, deleting a recording, `imprint purge` | Yes, any memory; a deleted recording's folder too, where recordings sync |
