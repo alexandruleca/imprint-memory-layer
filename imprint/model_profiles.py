@@ -6,6 +6,7 @@
 EMBEDDING_REPO = "Qwen/Qwen3-Embedding-0.6B-GGUF"
 EMBEDDING_REVISION = "370f27d7550e0def9b39c1f16d3fbaa13aa67728"
 EMBEDDING_FILE = "Qwen3-Embedding-0.6B-Q8_0.gguf"
+EMBEDDING_DIM = 1024
 EMBEDDING_SHA256 = "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439"
 QUERY_INSTRUCTION = "Retrieve relevant source code, documentation, and engineering decisions for the query"
 HELPER_REPO = "unsloth/Qwen3.5-4B-GGUF"

@@ -22,14 +22,15 @@ import threading
 import time
 import typing
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from pydantic import ConfigDict, ValidationError, create_model
 
 from . import server
 from .config_schema import resolve
-from .mcp_output import compact_search, excerpt, expand_hint, fact_line, memory_meta
+from .mcp_output import Shown, also_line, compact_search, excerpt, expand_hint, fact_line, memory_meta
+from .retrieval import relevant
 
 MAX_STEPS = 8
 MIN_WIDTH = 300       # every shown excerpt, as compact search gives each result after the first
@@ -131,12 +132,13 @@ class Item:
     kind: str     # memory | fact | file
     record: dict
     focus: str    # the query that picks the excerpt window
+    folded: list = field(default_factory=list)  # memory items whose text this one shows
 
 
 def _items(tool: str, args: dict, rows, question: str) -> list[Item]:
     if tool == "search":
         return [Item(row["id"], "memory", row, args["query"]) for row in rows
-                if row["similarity"] >= server.RELEVANCE_THRESHOLD or row.get("lexical_score", 0)]
+                if relevant(row, server.RELEVANCE_THRESHOLD, server.RELEVANCE_LEXICAL_MIN)]
     if tool == "get_memory":
         return [] if "error" in rows else [Item(rows["id"], "memory", rows, question)]
     if tool in ("neighbors", "file_chunks"):
@@ -170,8 +172,26 @@ def _merge(per_step: list[list[Item]]) -> list[Item]:
     return list(merged.values())
 
 
-def _parts(item: Item, number: int) -> tuple[str, str, str]:
-    """(meta line, body, longest expand hint) of one item."""
+def _fold(items: list[Item]) -> list[Item]:
+    """The items, less each memory whose excerpt another memory before it
+    already shows, which goes on that one's "also:" line as compact search
+    folds it."""
+    kept, owners, shown = [], [], Shown()
+    for item in items:
+        if item.kind == "memory":
+            text, start, _ = excerpt(item.record.get("content") or "", item.focus, MIN_WIDTH)
+            same = shown.holding(item.record, text, start)
+            if same is not None:
+                owners[same].folded.append(item)
+                continue
+            shown.add(item.record, text, start)
+            owners.append(item)
+        kept.append(item)
+    return kept
+
+
+def _parts(item: Item, number: int) -> tuple[str, str, str, str]:
+    """(meta line, body, longest expand hint, also line) of one item."""
     record = item.record
     if item.kind == "memory":
         label = f"[{number}] id:{record.get('id', '')}"
@@ -179,9 +199,11 @@ def _parts(item: Item, number: int) -> tuple[str, str, str]:
             label += f" sim:{record['similarity']:.3f}"
         content = record.get("content") or ""
         total = len(content)
-        return " | ".join(memory_meta(record, label)), content, expand_hint(record.get("id", ""), total, total, total)
+        also = also_line([("", folded.record) for folded in item.folded]) if item.folded else ""
+        return (" | ".join(memory_meta(record, label)), content,
+                expand_hint(record.get("id", ""), total, total, total), also)
     if item.kind == "fact":
-        return f"[{number}] " + fact_line(record), "", ""
+        return f"[{number}] " + fact_line(record), "", "", ""
     meta = [f"[{number}] file:{str(record['source'])[:256]}", f"chunks:{record.get('chunk_count', 0)}"]
     if record.get("project"):
         meta.append(f"project:{str(record['project'])[:128]}")
@@ -189,18 +211,18 @@ def _parts(item: Item, number: int) -> tuple[str, str, str]:
     labels = [str(tags[key]) for key in ("lang", "layer", "kind") if tags.get(key)] + list(tags.get("domain") or [])[:3]
     if labels:
         meta.append("#" + " #".join(labels))
-    return " | ".join(meta), record.get("first_chunk_preview") or "", ""
+    return " | ".join(meta), record.get("first_chunk_preview") or "", "", ""
 
 
-def _block(item: Item, parts: tuple[str, str, str], width: int) -> str:
-    meta, body, _ = parts
+def _block(item: Item, parts: tuple[str, str, str, str], width: int) -> str:
+    meta, body, _, also = parts
     if not body:
         return meta + "\n\n"
     text, start, truncated = excerpt(body, item.focus, width)
     block = meta + "\n" + text
     if truncated and item.kind == "memory":
         block += "\n" + expand_hint(item.record.get("id", ""), start, start + len(text), len(body))
-    return block + "\n\n"
+    return block + ("\n" + also if also else "") + "\n\n"
 
 
 def _fit(items: list[Item], budget: int) -> list[str]:
@@ -213,12 +235,12 @@ def _fit(items: list[Item], budget: int) -> list[str]:
 
         def cost(width: int) -> int:
             return sum(len(meta) + 2 + (1 + min(len(body), width) + (1 + len(hint) if len(body) > width else 0)
-                                        if body else 0)
-                       for meta, body, hint in chosen)
+                                        + (1 + len(also) if also else 0) if body else 0)
+                       for meta, body, hint, also in chosen)
 
         if cost(MIN_WIDTH) > budget:
             continue
-        low, high = MIN_WIDTH, max(MIN_WIDTH, *(len(body) for _, body, _ in chosen))
+        low, high = MIN_WIDTH, max(MIN_WIDTH, *(len(body) for _, body, _, _ in chosen))
         while low < high:
             middle = (low + high + 1) // 2
             low, high = (middle, high) if cost(middle) <= budget else (low, middle - 1)
@@ -239,7 +261,7 @@ def _evidence(head: list[str], items: list[Item], max_chars: int) -> tuple[str, 
     blocks = _fit(items, max_chars - len(text))
     if len(blocks) < len(items):
         blocks = _fit(items, max_chars - len(text) - len(_hidden(len(items))))
-    hidden = len(items) - len(blocks)
+    hidden = sum(1 + len(item.folded) for item in items[len(blocks):])
     return text + "".join(blocks) + (_hidden(hidden) if hidden else ""), blocks
 
 
@@ -419,7 +441,7 @@ def _search(question: str, workspace: str, max_chars: int, notes: list[str]) -> 
     found: list[str] = []
     rows = server.search_rows(question, workspace=workspace, notes=found)
     return prefix + compact_search(rows, question, workspace, 0, limit, max_chars - len(prefix),
-                                   server.RELEVANCE_THRESHOLD, notes=found)
+                                   server.RELEVANCE_THRESHOLD, server.RELEVANCE_LEXICAL_MIN, notes=found)
 
 
 def _condensed(head: list[str], answer: str, answered: str, items: list[Item], cited: list[int],
@@ -477,7 +499,7 @@ def run(question: str, plan: list | None, max_chars: int, condense: bool, worksp
         per_step.append(items)
         outcome = f"error: {error[:200]}" if error else f"{len(items) or 'no'} result{'' if len(items) == 1 else 's'}"
         lines.append(f"{number}. {_call(tool, args)} → {outcome}")
-    items = _merge(per_step)
+    items = _fold(_merge(per_step))
     notes.extend(dict.fromkeys(found))  # once, however many search steps gave it
 
     def head(kind: str) -> list[str]:

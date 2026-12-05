@@ -41,8 +41,8 @@ The records in force, by area. An amended record is listed with the records that
 
 ### Storage and retrieval
 
-- [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md) **Source lifecycle and hybrid retrieval.** Content provenance, safe source replacement and bounded hybrid ranking. Amended by [ADR 0110](0110-the-scan-follows-no-links.md) (the scan follows no links), [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) (lexical candidates and verbatim matches) and [ADR 0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) (lexical-only hybrid search without a query vector).
-- [ADR 0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) **Budgeted MCP evidence and selective expansion.** Compact bounded MCP evidence, selective expansion and separately pinned runtime/corpus benchmark provenance.
+- [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md) **Source lifecycle and hybrid retrieval.** Content provenance, safe source replacement and bounded hybrid ranking. Amended by [ADR 0110](0110-the-scan-follows-no-links.md) (the scan follows no links), [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) (lexical candidates and verbatim matches) and [ADR 0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) (lexical-only hybrid search without a query vector), and [ADR 0363](0363-shared-words-alone-give-no-lexical-rank.md) (lexical rank floor 2).
+- [ADR 0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) **Budgeted MCP evidence and selective expansion.** Compact bounded MCP evidence, selective expansion and separately pinned runtime/corpus benchmark provenance Amended by [ADR 0362](0362-a-search-page-shows-each-stretch-of-text-once.md) (fold overlapping excerpts).
 - [ADR 0022](0022-http-client-lifetime-during-model-work.md) **Retain HTTP clients during model work.** Keep HTTP Qdrant clients alive through cold model work; retire the embedded-lock idle timer.
 - [ADR 0036](0036-move-memories-between-projects.md) **Move memories between projects.** Projects place memories their writers named; workspace rules applied at every write keep moves through refresh, learning and sync, without changing source keys. Amended by [ADR 0134](0134-placement-rules-and-organize-proposals-sync.md) (rules travel to paired devices).
 - [ADR 0058](0058-recall-batched-reads-with-optional-local-planning.md) **Recall: batched reads with optional local planning.** One additive read-only `recall` tool runs several read steps concurrently under one budget; without a plan it is `search`; an opt-in local model may add steps and answer with checked citations.
@@ -57,6 +57,9 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0095](0095-audio-files-enter-the-source-ingestion-pipeline.md) **Audio files enter the source ingestion pipeline.** Local audio becomes timestamped neutral-speaker conversations; existing redacted source snapshots provide the workspace-scoped transcript cache.
 - [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) **Exact matches survive a large corpus.** The lexical channel reads the points holding every query term, then each term's points from the rarest up; a query of several terms found verbatim ranks as a third list in the fusion.
 - [ADR 0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) **Hybrid search ranks the lexical channel alone when the query cannot be embedded.** When `embed_query` fails, hybrid search returns exact-term matches with a one-line, redacted "Semantic channel unavailable" note; semantic search still fails.
+- [ADR 0363](0363-shared-words-alone-give-no-lexical-rank.md) **Shared words alone give no lexical rank.** Hybrid search ranks a candidate lexically only above lexical score 2, which an identifier term or the whole query found verbatim reaches and plain shared words do not.
+- [ADR 0364](0364-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md) **A search result is shown only when it is similar enough or an exact match.** Search, full mode and recall show a ranked result when its similarity is at least 0.475 or its lexical score at least 2 on the shipped embedding model; otherwise the page says no relevant matches.
+- [ADR 0362](0362-a-search-page-shows-each-stretch-of-text-once.md) **A search page shows each stretch of text once.** A search or recall result whose excerpt is mostly on the page already becomes an `also:` entry under the block that shows it, and still counts toward the continuation.
 
 ### Workspaces, ingestion and learning
 
@@ -437,7 +440,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0002](0002-build-and-validate-before-publication.md) | 2026-10-23 | Amended by [ADR 0014](0014-main-only-release-packaging.md) | Validate releases before publication |
 | [0003](0003-local-mcp-and-portable-hooks.md) | 2026-10-23 | Accepted | Local MCP and portable hooks |
 | [0004](0004-runtime-dependencies-and-local-boundaries.md) | 2026-10-23 | Amended by [ADR 0007](0007-verified-runtime-and-desktop-baseline.md), [ADR 0355](0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md) | Runtime dependencies and local boundaries |
-| [0005](0005-source-lifecycle-and-hybrid-retrieval.md) | 2026-10-23 | Amended by [ADR 0110](0110-the-scan-follows-no-links.md), [ADR 0172](0172-exact-matches-survive-a-large-corpus.md), [ADR 0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) | Source lifecycle and hybrid retrieval |
+| [0005](0005-source-lifecycle-and-hybrid-retrieval.md) | 2026-10-23 | Amended by [ADR 0110](0110-the-scan-follows-no-links.md), [ADR 0172](0172-exact-matches-survive-a-large-corpus.md), [ADR 0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md), [ADR 0363](0363-shared-words-alone-give-no-lexical-rank.md) | Source lifecycle and hybrid retrieval |
 | [0006](0006-durable-mcp-and-preserved-client-config.md) | 2026-10-23 | Amended by [ADR 0015](0015-workspace-roots-and-source-purge.md), [ADR 0072](0072-projects-name-their-workspace-and-each-device-approves-it.md) | Durable MCP and preserved client configuration |
 | [0007](0007-verified-runtime-and-desktop-baseline.md) | 2026-10-23 | Accepted | Verified runtime and desktop baseline |
 | [0008](0008-dashboard-retrieval-and-accessibility.md) | 2026-10-23 | Amended by [ADR 0039](0039-shadcn-overlays-and-desktop-drag-handles.md), [ADR 0154](0154-the-dashboard-and-desktop-app-follow-a-light-dark-or-system-theme.md) | Dashboard retrieval and accessibility |
@@ -453,7 +456,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0018](0018-single-sync-implementation-and-end-to-end-encryption.md) | 2026-10-23 | Accepted | Single sync implementation and end-to-end encryption |
 | [0019](0019-reproducible-benchmark-evidence.md) | 2026-10-23 | Accepted | Reproducible benchmark evidence |
 | [0020](0020-explicit-pairing-and-automatic-workspace-sync.md) | 2026-10-23 | Amended by [ADR 0073](0073-remove-a-pairing-from-one-device.md), [ADR 0116](0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md), [ADR 0176](0176-deletions-reach-paired-devices-that-hold-the-memory.md) | Explicit pairing and automatic workspace sync |
-| [0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) | 2026-10-23 | Accepted | Budgeted MCP evidence and selective expansion |
+| [0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) | 2026-10-23 | Amended by [ADR 0362](0362-a-search-page-shows-each-stretch-of-text-once.md) | Budgeted MCP evidence and selective expansion |
 | [0022](0022-http-client-lifetime-during-model-work.md) | 2026-10-23 | Accepted | Retain HTTP clients during model work |
 | [0023](0023-update-by-installation-type.md) | 2026-10-23 | Amended by [ADR 0050](0050-registered-dashboard-server-and-supervised-restart.md), [ADR 0128](0128-the-dashboard-follows-the-windows-installer-to-the-end.md), [ADR 0175](0175-releases-install-by-themselves-when-nothing-would-be-interrupted.md) | Update by installation type |
 | [0024](0024-enforce-local-service-boundaries.md) | 2026-10-23 | Accepted | Enforce local service boundaries |
@@ -794,6 +797,9 @@ Every record in number order. *Date* is when the decision was made.
 | [0359](0359-no-page-of-another-origin-may-frame-the-dashboard.md) | 2026-12-05 | Accepted | No page of another origin may frame the dashboard |
 | [0360](0360-remote-claim-leases-are-judged-by-when-this-device-received-them.md) | 2026-12-05 | Accepted | Remote claim leases are judged by when this device received them |
 | [0361](0361-checkpoints-identify-missing-commits.md) | 2026-12-05 | Accepted | Checkpoints identify missing commits |
+| [0362](0362-a-search-page-shows-each-stretch-of-text-once.md) | 2026-12-05 | Accepted | A search page shows each stretch of text once |
+| [0363](0363-shared-words-alone-give-no-lexical-rank.md) | 2026-12-05 | Accepted | Shared words alone give no lexical rank |
+| [0364](0364-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md) | 2026-12-05 | Accepted | A search result is shown only when it is similar enough or an exact match |
 
 ## How to write and maintain ADRs
 
