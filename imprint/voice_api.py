@@ -330,10 +330,9 @@ async def audio_content(encoded: str) -> list:
 
 
 async def memory_prompt(question: str, workspace: str) -> str:
-    # The actual registered MCP implementation, pinned to this session's
-    # workspace. Only retrieval; no model-selected write authority.
-    from . import server
-    evidence = await asyncio.to_thread(server.search, query=question, workspace=workspace,
+    # Search the workspace pinned to this voice session.
+    from . import read_api
+    evidence = await asyncio.to_thread(read_api.search, query=question, workspace=workspace,
                                        detail="compact", max_chars=1600, limit=5)
     return INSTRUCTIONS + await asyncio.to_thread(_guidelines) + _json({"workspace": workspace, "evidence": evidence})
 
