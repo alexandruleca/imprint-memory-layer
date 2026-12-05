@@ -105,6 +105,21 @@ class EncodingTests(unittest.TestCase):
             with self.subTest(vectors=vectors), self.assertRaises(ValueError):
                 self.embedded(self.Model(vectors), ['text'], 3)
 
+    def test_embedding_on_the_cpu_uses_a_512_token_micro_batch(self):
+        # The same vectors on the CPU with about 1 GB less peak memory for a
+        # long input; a GPU keeps the full micro-batch, which its stored
+        # vectors were made with (docs/evaluation/log.md).
+        model = MagicMock()
+        model.tokenize.side_effect = lambda text, add_bos=True: [0] * (2 if add_bos else 1)
+        with patch.object(embeddings, '_model', None), patch.object(embeddings, '_on_gpu', False), \
+                patch.object(embeddings, '_specials', 0), \
+                patch.object(embeddings, 'hf_hub_download', return_value='/models/embedding.gguf'), \
+                patch('imprint.downloads.verify_archive'), \
+                patch('imprint.llama_runtime.load', return_value=(model, False)) as load:
+            self.assertIs(embeddings._load(), model)
+        self.assertEqual(load.call_args.kwargs['n_ubatch'], config.MAX_SEQ_LENGTH)
+        self.assertEqual(load.call_args.kwargs['cpu_options'], {'n_ubatch': min(config.MAX_SEQ_LENGTH, 512)})
+
     def test_embedding_identity_changes_with_encoding_semantics(self):
         original = config.embedding_identity()
         for key, value in [('QUERY_INSTRUCTION', 'another task'), ('MAX_SEQ_LENGTH', 128), ('MODEL_REVISION', 'another revision')]:

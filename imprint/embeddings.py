@@ -40,6 +40,9 @@ def _pooling() -> int:
             "mean": llama_cpp.LLAMA_POOLING_TYPE_MEAN, "last": llama_cpp.LLAMA_POOLING_TYPE_LAST}[mode]
 
 
+CPU_UBATCH = 512  # tokens per micro-batch when embedding on the CPU
+
+
 def _load():
     global _model, _on_gpu, _specials
     with _lock:
@@ -57,9 +60,12 @@ def _load():
             verify_archive(Path(path), profiles.EMBEDDING_SHA256)
         from . import llama_runtime
         length = config.MAX_SEQ_LENGTH
+        # On the CPU a smaller micro-batch gives the same vectors with about
+        # 1 GB less peak memory for a long input; on a GPU it shifts them a
+        # little, so stored vectors keep the full one there (docs/evaluation/log.md).
         model, on_gpu = llama_runtime.load(
             path, 0 if config.DEVICE == "cpu" else -1, embedding=True, pooling_type=_pooling(),
-            n_ctx=length, n_batch=length, n_ubatch=length,
+            n_ctx=length, n_batch=length, n_ubatch=length, cpu_options={"n_ubatch": min(length, CPU_UBATCH)},
             n_threads=config.CPU_THREADS, n_threads_batch=config.CPU_THREADS)
         if config.DEVICE == "gpu" and not on_gpu:
             print("imprint: model.device is gpu, but llama.cpp has no GPU here; embedding on the CPU", file=sys.stderr)

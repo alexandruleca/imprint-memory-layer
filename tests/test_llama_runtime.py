@@ -149,6 +149,21 @@ class LoadTests(unittest.TestCase):
         self.assertIn('model.gguf runs on the CPU', err.getvalue())
         self.assertFalse(model.verbose)
 
+    def test_cpu_options_apply_only_when_the_model_runs_on_the_cpu(self):
+        constructor = MagicMock(side_effect=lambda **options: MagicMock())
+        with patch.object(llama_cpp, 'Llama', constructor):
+            with patch.object(llama_runtime, 'placement', return_value={'n_gpu_layers': -1}):
+                llama_runtime.load('/models/model.gguf', -1, n_ubatch=2048, cpu_options={'n_ubatch': 512})
+            self.assertEqual(constructor.call_args.kwargs['n_ubatch'], 2048)
+            with patch.object(llama_runtime, 'placement', return_value={'n_gpu_layers': 0}):
+                llama_runtime.load('/models/model.gguf', 0, n_ubatch=2048, cpu_options={'n_ubatch': 512})
+            self.assertEqual(constructor.call_args.kwargs['n_ubatch'], 512)
+        fallback = MagicMock(side_effect=[ValueError('Failed to load model from file'), MagicMock()])
+        with patch.object(llama_runtime, 'placement', return_value={'n_gpu_layers': -1}), \
+                patch.object(llama_cpp, 'Llama', fallback), contextlib.redirect_stderr(io.StringIO()):
+            self.assertFalse(llama_runtime.load('/models/model.gguf', -1, n_ubatch=2048, cpu_options={'n_ubatch': 512})[1])
+        self.assertEqual([call.kwargs['n_ubatch'] for call in fallback.call_args_list], [2048, 512])
+
     def test_loading_prints_nothing_unless_it_fails(self):
         def chatty(**options):
             print('Model metadata: {...}\nUsing chat eos_token: <|endoftext|>', file=sys.stderr)
