@@ -1,6 +1,6 @@
 ---
 title: ADR 0355 — The dashboard API accepts browser requests only from its own origin
-description: A browser request reaches the dashboard API only when its Origin is http:// and the loopback Host it was sent to; pages on other ports get neither access nor a CORS grant, and a development server's origin is accepted only when the launcher names it with --dev-origin.
+description: A request that carries an Origin reaches the dashboard API only when that Origin is http:// and the loopback Host it was sent to, so every browser write from another page gets 403 and no CORS grant; GETs a browser sends without an Origin are not covered, and a development server's origin is accepted only when the launcher names it with --dev-origin.
 ---
 
 - Status: Accepted
@@ -57,7 +57,9 @@ The browser capture API keeps its own extension-origin checks, voice and wake ke
 
 ## Consequences
 
-- A page served on another port of this machine gets 403 from the dashboard API before any route runs, and no CORS grant to read its answers.
+- Every request that carries another Origin, which includes every browser request with a method other than GET or HEAD from a page on another port of this machine, gets 403 before any route runs and no CORS grant.
+- The check does not cover requests without an Origin.
+  A browser sends none on image loads, page navigations and other GETs that do not ask to read the answer, so those still reach GET routes, without a CORS grant; GET routes must therefore not change state.
 - Developing the dashboard against a live API needs `--dev-origin` for the development server's origin, as [building](../building.md#dashboard-development) describes.
 - The desktop app, the CLI, the browser extension, voice and Docker's published port work as before.
 - This is a browser boundary, not authentication: a program that sends no Origin is checked by the peer and Host rules alone, and programs running as the same user remain outside the [threat model](../threat-model.md).
