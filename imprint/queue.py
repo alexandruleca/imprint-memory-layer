@@ -612,7 +612,8 @@ def _schedule_sigkill(pgid: int | None, pid: int | None, delay: float = 3.0) -> 
 # Queue commands whose process holds the queue lock while it runs (the Go
 # CLI's acquireOrEnqueue, or queue_lock.acquire in Python).
 LOCKED_COMMANDS = frozenset({"ingest", "refresh", "ingest-url", "refresh-urls", "learn", "retag", "scrub",
-                             "upkeep", "organize", "associate-projects", BACKGROUND})
+                             "upkeep", "organize", "associate-projects", "apply-placements",
+                             "transcribe-recording", "browser-capture", BACKGROUND})
 
 
 def recover_on_startup() -> None:

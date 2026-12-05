@@ -57,6 +57,33 @@ class StaleHolderTests(QueueCase):
         self.assertIsNone(queue_lock.read_holder())
         self.assertEqual(queue._next_queued()['id'], waiting)
 
+    def test_every_queued_job_that_takes_the_lock_is_judged_by_it(self):
+        # Python lock takers found in the source. The in-process ones (an MCP
+        # purge, a move, a project decision, a bundle import, recovery's own
+        # probe) are never queue rows; every other name is a queue job whose
+        # PID may be reused.
+        import re
+        in_process = {'purge', 'project-associations', 'sync-import', 'recover'}
+        root = Path(queue.__file__).parent
+        names = set()
+        for path in root.rglob('*.py'):
+            text = path.read_text(encoding='utf-8')
+            constant = re.search(r"^COMMAND\s*=\s*['\"]([a-z-]+)['\"]", text, re.M)
+            for argument in re.findall(r"queue_lock\.acquire\(\s*([^,)]+)", text):
+                if argument == 'COMMAND' and constant:
+                    names.add(constant.group(1))
+                elif literal := re.fullmatch(r"['\"]([a-z-]+)['\"]", argument.strip()):
+                    names.add(literal.group(1))
+        self.assertIn('transcribe-recording', names)
+        self.assertEqual(names - in_process - queue.LOCKED_COMMANDS, set())
+
+    def test_a_crashed_recording_capture_or_placement_job_no_longer_blocks_the_queue(self):
+        for command in ('transcribe-recording', 'browser-capture', 'apply-placements'):
+            with self.subTest(command=command):
+                crashed = self.running(command, self.unrelated.pid)
+                queue.recover_on_startup()
+                self.assertEqual(queue.get_job(crashed)['status'], 'failed')
+
     def test_a_job_that_holds_the_lock_keeps_running(self):
         fd = queue_lock.acquire('ingest', 'live', block=False)
         self.addCleanup(queue_lock.release, fd)
