@@ -56,3 +56,7 @@ When a query of two or more terms appears verbatim in a candidate's content or s
 - Windows 11, Python 3.13 (the installed runtime's venv), from a native copy: `tests/test_indexing_retrieval.py` adds a storage test (30 memories holding the common terms, a candidate cap of 8, the meeting last by point id and semantically unrelated) and a fusion test; both fail on the previous code and pass with this change. The full suite passes there.
 - Live and read-only, on the 384,885-memory collection: the title query ranks the meeting first, against absent from the first 50 with the installed code; the timings above come from the same runs.
 - Not run: the retrieval benchmark harness (it needs its isolated snapshot, Qdrant and model setup, and its runner uses the POSIX-only `resource` module). Only the verbatim check of its 46 queries against its corpus was made, so the effect of the new candidate order on its scores is unmeasured. Linux and macOS were not run locally; CI covers them.
+- The later batching change kept nDCG@10 and answer visibility identical on all 270 lifecycle
+  comparisons and all 460 paired fixed-benchmark searches matched their ranked sources and scores.
+  Median store time at 100,000 distractors fell 6.9% in the
+  [paired evaluation](../../evals/memory/reports/20261205T202808Z-batch-hybrid/report.md).
