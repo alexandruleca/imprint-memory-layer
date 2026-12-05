@@ -22,7 +22,7 @@ import uuid
 from contextlib import closing
 from datetime import date, datetime
 
-from .. import tasks
+from .. import git_isolation, tasks
 from ..device import current
 from . import store
 
@@ -317,9 +317,9 @@ def installed_tip(*, version: str | None = None, repo: str | None = None) -> str
         return None
     for name in (tag,) if tag.startswith('v') else (tag, f'v{tag}'):
         try:
-            done = subprocess.run(
-                ['git', '--no-replace-objects', '-C', repo, 'rev-parse', '--verify', '--quiet', f'refs/tags/{name}^{{commit}}'],
-                capture_output=True, text=True, timeout=10, check=False)
+            argv, options = git_isolation.native_command(repo, 'rev-parse', '--verify', '--quiet',
+                                                         f'refs/tags/{name}^{{commit}}')
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=10, check=False, **options)
         except (OSError, subprocess.TimeoutExpired):
             return None
         if done.returncode == 0 and done.stdout.strip():
@@ -351,9 +351,8 @@ def _repo_for_ancestry() -> str | None:
 
 def _is_ancestor(commit: str, tip: str, repo: str) -> bool:
     try:
-        done = subprocess.run(
-            ['git', '--no-replace-objects', '-C', repo, 'merge-base', '--is-ancestor', commit, tip],
-            capture_output=True, timeout=10, check=False)
+        argv, options = git_isolation.native_command(repo, 'merge-base', '--is-ancestor', commit, tip)
+        done = subprocess.run(argv, capture_output=True, timeout=10, check=False, **options)
     except (OSError, subprocess.TimeoutExpired):
         return False
     return done.returncode == 0

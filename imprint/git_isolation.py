@@ -1,0 +1,92 @@
+"""How Imprint runs its own git (the Dispatcher's, Deploy's and the landing
+script's): history as the remote has it, and no hook or fsmonitor program
+that the repository's settings name.
+
+A replace ref, a grafts file or a commit-graph file in the repository, which
+a session may write, would otherwise change what Imprint checks out, merges,
+pushes and counts as an ancestor while every commit id stays the reviewed one.
+A hook, or an fsmonitor program, that the repository's settings name may sit
+inside the worktree being merged.
+
+Where nothing can be made: on Linux, macOS and inside WSL, ``/dev/null`` is a
+device, so git finds no file or folder under it. Git for Windows maps only the
+exact string ``/dev/null`` to NUL; a path under it is a folder on the current
+drive that any local user may create. There, git reads its grafts from
+``/dev/null`` itself, which is empty, and looks for hooks in an empty folder
+in Imprint's data directory.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+POSIX_NO_GRAFTS = '/dev/null/no-grafts'  # under a device: no such file, and git says nothing
+POSIX_NO_HOOKS = '/dev/null'  # git finds no hook under a device
+WINDOWS_NO_GRAFTS = '/dev/null'  # NUL to Git for Windows: an empty grafts file
+NO_HOOKS_FOLDER = 'git-no-hooks'  # in Imprint's data directory, kept empty
+
+_ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false')
+# Reading an empty grafts file still prints git's notice that grafts are deprecated.
+_QUIET_GRAFTS = ('advice.graftFileDeprecated', 'false')
+
+
+class HooksFolderNotEmpty(OSError):
+    """The folder Imprint points git's hooks at on Windows holds something:
+    Imprint runs no git there until the person looks at what it holds."""
+
+
+def windows_host() -> bool:
+    return sys.platform == 'win32'
+
+
+def no_hooks_folder() -> Path:
+    """The empty folder git looks for hooks in on Windows, made when missing;
+    HooksFolderNotEmpty when anything was put in it."""
+    from . import config
+    folder = config.get_data_dir() / NO_HOOKS_FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    found = sorted(entry.name for entry in folder.iterdir())
+    if found:
+        raise HooksFolderNotEmpty(f'{folder} must stay empty, and holds {", ".join(found[:5])}: '
+                                  "Imprint runs no git until it is empty again")
+    return folder
+
+
+def prefix(windows: bool | None = None) -> tuple[str, ...]:
+    """git's arguments before ``-C`` for Imprint's own git. ``windows``: run
+    by Git for Windows (default: this process's platform); False for git
+    inside a WSL distribution."""
+    if windows_host() if windows is None else windows:
+        return (*_ALWAYS, '-c', '='.join(_QUIET_GRAFTS), '-c', f'core.hooksPath={no_hooks_folder()}')
+    return (*_ALWAYS, '-c', f'core.hooksPath={POSIX_NO_HOOKS}')
+
+
+def env(windows: bool | None = None) -> dict[str, str]:
+    """The environment Imprint's own git adds to its process's."""
+    windows = windows_host() if windows is None else windows
+    return {'GIT_GRAFT_FILE': WINDOWS_NO_GRAFTS if windows else POSIX_NO_GRAFTS}
+
+
+def session_env(environ: dict[str, str], windows: bool) -> dict[str, str]:
+    """What a Dispatched session's environment gains so its git reads the
+    history Imprint merges: no replace refs and no grafts file. On Windows the
+    notice about the empty grafts file is turned off through git's own
+    environment settings, after any the session already has."""
+    added = {'GIT_NO_REPLACE_OBJECTS': '1', **env(windows)}
+    if windows:
+        try:
+            count = int(environ.get('GIT_CONFIG_COUNT') or 0)
+        except ValueError:
+            count = 0
+        key, value = _QUIET_GRAFTS
+        added.update({'GIT_CONFIG_COUNT': str(count + 1), f'GIT_CONFIG_KEY_{count}': key,
+                      f'GIT_CONFIG_VALUE_{count}': value})
+    return added
+
+
+def native_command(path: str, *args: str, extra: dict | None = None) -> tuple[list[str], dict]:
+    """argv and subprocess options for Imprint's own git in a folder of this
+    machine's own file system."""
+    return [*prefix(), '-C', path, *args], {'env': {**os.environ, **env(), **(extra or {})}}
