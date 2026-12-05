@@ -1,4 +1,5 @@
 import json
+import re
 import unittest
 from unittest.mock import patch
 
@@ -39,115 +40,39 @@ class ResultHeaderTests(unittest.TestCase):
         self.assertIn('path status: local-file-missing', kept)
 
 
-class FoldedEvidenceTests(unittest.TestCase):
-    """A page shows each stretch of text once (audit A4)."""
-
-    def row(self, rid, content, source='src/net/reconnect.py', similarity=.8, **fields):
-        return {'id': rid, 'content': content, 'similarity': similarity, 'project': 'p', 'source': source,
-                'type': 'finding', 'recorded_device': {'id': 'd1', 'name': 'laptop'}, 'path_context': {}, **fields}
-
-    def test_overlapping_chunks_of_one_source_take_one_block(self):
-        # Chunks overlap by a stretch that holds the query's terms: each
-        # excerpt centres on it, so the page showed it four times.
-        text = ''.join(f'line {i} keeps the socket open. ' for i in range(60)) + \
-            'The reconnect loop backs off with jitter; cancellation closes the socket. ' + \
-            ''.join(f'line {i} logs the retry count. ' for i in range(60, 120))
-        middle = text.index('The reconnect loop')
-        rows = [self.row(f'c{n}', text[start:start + 1600], source_start=start, source_end=start + 1600,
-                         chunk_index=n)
-                for n, start in enumerate((max(0, middle - 1500), middle - 1000, middle - 500, middle - 100))]
-        rows.append(self.row('d1', 'Reconnect policy decision: never retry on auth errors.', source='decisions/auth.md'))
-        text = compact_search(rows, 'reconnect backoff cancellation', 'team', 0, 10, 4000, .2)
-        self.assertEqual(text.count('The reconnect loop backs off'), 1, text)
-        self.assertRegex(text, r'also: \[2\] id:c1 src/net/reconnect.py, \[3\] id:c2 src/net/reconnect.py, '
-                               r'\[4\] id:c3 src/net/reconnect.py')
-        self.assertIn('[5] id:d1', text)
-        self.assertNotIn('More results', text)
-
-    def test_an_identical_excerpt_of_another_memory_is_folded(self):
-        same = 'The Dispatcher claims a Task, works in a worktree and never pushes or merges itself. ' * 4
-        rows = [self.row('a', same, source='conversation/f8cc820b'),
-                self.row('b', 'Unrelated note about the dashboard layout and its tabs.', source='notes.md'),
-                self.row('c', same, source='conversation/f8cc820b')]
-        text = compact_search(rows, 'dispatcher worktree', 'team', 0, 5, 4000, .2)
-        self.assertEqual(text.count('never pushes or merges itself. The'), 3, text)  # one block, its 4 repeats
-        self.assertIn('also: [3] id:c conversation/f8cc820b', text)
-        self.assertIn('[2] id:b', text)
-
-    def test_text_that_only_shares_a_little_is_shown(self):
-        rows = [self.row('a', 'Retry the reconnect with backoff, then close the socket on cancellation.'),
-                self.row('b', 'Retry the reconnect with backoff; log every attempt to the audit table with its '
-                              'device, its time and the error the server returned.', source='other.py')]
-        text = compact_search(rows, 'reconnect backoff', 'team', 0, 5, 4000, .2)
-        self.assertIn('[1] id:a', text)
-        self.assertIn('[2] id:b', text)
-        self.assertNotIn('also:', text)
-
-    def test_a_folded_row_counts_toward_the_continuation(self):
-        same = 'background ' * 40 + 'reconnect retry and cancellation ' * 20
-        rows = [self.row(f'm{i}', same, source=f'source-{i}.py') for i in range(4)] + \
-               [self.row(f'n{i}', f'distinct note {i} about reconnect ' + 'filler words ' * 80, source=f'n{i}.md')
-                for i in range(6)]
-        order = [f'm{i}' for i in range(4)] + [f'n{i}' for i in range(6)]
-        for budget in (1200, 2000, 4000, 12000):
-            text = compact_search(rows, 'reconnect cancellation', 'team', 0, 10, budget, .2)
-            self.assertLessEqual(len(text), budget)
-            mentioned = [rid for rid in order if f'id:{rid} ' in text]
-            self.assertEqual(mentioned, order[:len(mentioned)])
-            self.assertIn(f'offset={len(mentioned)}', text)
-            if budget >= 2000:
-                self.assertIn('also: [2] id:m1 source-1.py, [3] id:m2 source-2.py, [4] id:m3 source-3.py', text)
-
-
-class PerSourceLimitTests(unittest.TestCase):
-    """compact_search(per_source=N): a source's results past its N blocks go on
-    its also: line and leave their places to other sources (T-3yxfh)."""
+class OneBlockPerResultTests(unittest.TestCase):
+    """Every result on a page has a block of its own, in rank order, repeated
+    text included; the continuation skips none (ADR 0021; folding, ADR 0362,
+    was removed by T-3yxfh)."""
 
     def row(self, rid, content, source, similarity=.8):
         return {'id': rid, 'content': content, 'similarity': similarity, 'project': 'p', 'source': source,
                 'type': 'finding', 'recorded_device': {'id': 'd1', 'name': 'laptop'}, 'path_context': {}}
 
-    def rows(self):
-        # Three chunks of one conversation, each with its own text, rank first.
-        chat = [self.row(f'a{n}', f'Session part {n}: the reconnect loop was changed to {topic}. ' * 3,
-                         'conversation/aaaa')
-                for n, topic in enumerate(('back off with jitter', 'close on cancel', 'log each retry'))]
-        notes = [self.row(f'n{n}', f'Note {n} on reconnect handling in module {n}. ' * 3, f'notes/{n}.md')
-                 for n in range(5)]
-        return chat + notes
-
-    def test_a_source_past_its_limit_goes_on_its_also_line_and_the_page_reads_on(self):
-        text = compact_search(self.rows(), 'reconnect', 'team', 0, 3, 4000, .2, per_source=1)
-        self.assertIn('[1] id:a0', text)
-        self.assertIn('also: [2] id:a1 conversation/aaaa, [3] id:a2 conversation/aaaa', text)
-        self.assertIn('[4] id:n0', text)
-        self.assertIn('[5] id:n1', text)
-        self.assertNotIn('id:n2', text)
-        self.assertIn('offset=5', text)
-
-    def test_without_a_limit_each_chunk_keeps_its_block(self):
-        text = compact_search(self.rows()[:3], 'reconnect', 'team', 0, 3, 4000, .2)
-        for rid in ('a0', 'a1', 'a2'):
-            self.assertRegex(text, rf'(?m)^\[\d\] id:{rid} ')
+    def test_an_identical_excerpt_of_another_memory_keeps_its_block(self):
+        same = 'The Dispatcher claims a Task, works in a worktree and never pushes or merges itself. ' * 4
+        rows = [self.row('a', same, 'conversation/f8cc820b'),
+                self.row('b', 'Unrelated note about the dispatcher dashboard layout.', 'notes.md'),
+                self.row('c', same, 'conversation/f8cc820b')]
+        text = compact_search(rows, 'dispatcher worktree', 'team', 0, 5, 4000, .2)
+        for number, rid in enumerate('abc', 1):
+            self.assertRegex(text, rf'(?m)^\[{number}\] id:{rid} ')
         self.assertNotIn('also:', text)
 
-    def test_a_limit_of_two_keeps_two_blocks_of_a_source(self):
-        text = compact_search(self.rows(), 'reconnect', 'team', 0, 3, 4000, .2, per_source=2)
-        self.assertRegex(text, r'(?m)^\[1\] id:a0 ')
-        self.assertRegex(text, r'(?m)^\[2\] id:a1 ')
-        self.assertIn('also: [3] id:a2 conversation/aaaa', text)
-        self.assertRegex(text, r'(?m)^\[4\] id:n0 ')
-        self.assertIn('offset=4', text)
-
-    def test_paging_with_a_limit_skips_nothing(self):
-        rows = self.rows()
+    def test_paging_through_repeated_text_skips_nothing(self):
+        same = 'background ' * 40 + 'reconnect retry and cancellation ' * 20
+        rows = [self.row(f'm{i}', same, f'source-{i}.py') for i in range(4)] + \
+               [self.row(f'n{i}', f'distinct note {i} about reconnect ' + 'filler words ' * 80, f'n{i}.md')
+                for i in range(6)]
         order = [row['id'] for row in rows]
         for budget in (1200, 2000, 4000, 12000):
-            text = compact_search(rows, 'reconnect', 'team', 0, 3, budget, .2, per_source=1)
+            text = compact_search(rows, 'reconnect cancellation', 'team', 0, 10, budget, .2)
             self.assertLessEqual(len(text), budget)
-            mentioned = [rid for rid in order if f'id:{rid} ' in text]
-            self.assertEqual(mentioned, order[:len(mentioned)], text)
-            self.assertIn(f'offset={len(mentioned)}', text)
+            shown = [rid for rid in order if f'id:{rid} ' in text]
+            self.assertEqual(shown, order[:len(shown)])
+            self.assertEqual(len(re.findall(r'(?m)^\[\d+\] id:', text)), len(shown), 'one block per result')
+            if len(shown) < len(order):
+                self.assertIn(f'offset={len(shown)}', text)
 
 
 class RelevanceGateTests(unittest.TestCase):
