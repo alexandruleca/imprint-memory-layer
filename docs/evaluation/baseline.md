@@ -57,7 +57,7 @@ Branch coverage over the whole suite (coverage 7.13, `branch = True`, `imprint/`
 | `queue_lock.py` | 72% | 26/36 | |
 | `qdrant_runner.py` | 58% | 32/74 | Daemon start, adoption and recovery paths |
 | `server.py` | 53% | 163/424 | The MCP tools' error and `detail="full"` paths |
-| `chunker.py` | 13% | 0/88 | About 350 of 429 lines have no caller (see findings) |
+| `chunker.py` | 13% | 0/88 | Its chonkie-backed paths have no production caller ([log](log.md)) |
 
 ## Complexity
 
