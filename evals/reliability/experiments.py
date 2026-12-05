@@ -730,6 +730,11 @@ def _exp5_variant(box, base, corpus, variant, what, expected, stored_ids, file_m
                                   if any(w in l for w in ('ERROR', 'WARN', 'panick', 'rror'))][-6:]}
     if start['rc'] == 0:
         case['collections'] = [c['name'] for c in box.http('GET', '/collections')['result']['collections']]
+        # What `imprint doctor` says about the damage, before anything writes.
+        doctor = box.py('from imprint import doctor, qdrant_runner\n'
+                        'emit(check=list(doctor._collections_check(qdrant_runner.client(timeout=10))))',
+                        fake_embed=True, timeout=60)
+        case['doctor_collections'] = ((doctor['records'] or [{}])[0].get('check') or doctor['stderr'][-400:])
         present = set()
         with contextlib.suppress(Exception):
             got = box.http('POST', '/collections/memories/points',

@@ -9,6 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 # Below this, Qdrant soon refuses writes: in the reliability runs it did so
@@ -88,6 +89,49 @@ def _free_space_check() -> tuple[str, bool, str, str]:
             'Free space on that disk: Qdrant refuses writes when it runs out, and nothing more is stored.')
 
 
+# How long doctor reads points before it reports what it read.
+READ_BUDGET_S = 30.0
+
+
+def _collections_check(client) -> tuple[str, bool, str, str]:
+    """Whether Qdrant loaded every collection in the storage Imprint runs it
+    on, and every point's payload reads. Qdrant skips a collection it cannot
+    load, and lists one with a damaged payload file while each read that
+    reaches the damaged segment fails; one point can read while ten others
+    do not (docs/evaluation/reliability.md#corrupted-index)."""
+    from . import qdrant_runner
+    listed = sorted(collection.name for collection in client.get_collections().collections)
+    problems = []
+    folder = qdrant_runner._storage_dir() / 'collections'
+    if not qdrant_runner.DISABLE_SPAWN and folder.is_dir():  # a remote server's storage is elsewhere
+        problems += [f'Qdrant did not load {path.name} (its files are at {path})'
+                     for path in sorted(folder.iterdir()) if path.is_dir() and path.name not in listed]
+    deadline, read, finished = time.monotonic() + READ_BUDGET_S, 0, True
+    for name in listed:
+        offset = None
+        try:
+            while True:
+                points, offset = client.scroll(collection_name=name, limit=1000, offset=offset,
+                                               with_payload=['_mid'], with_vectors=False)
+                read += len(points)
+                if offset is None:
+                    break
+                if time.monotonic() > deadline:
+                    finished = False
+                    break
+        except Exception as error:  # noqa: BLE001 - diagnostics report, never stop
+            line = (str(error).strip().splitlines() or [type(error).__name__])[0][:200]
+            problems.append(f'{name} cannot be read: {line}')
+        if not finished:
+            break
+    action = (f'Check {qdrant_runner._log_file()} for why, and back up {folder} before repairing it. '
+              'Ingested files come back with imprint restore; stored notes have no other copy on this device.')
+    loaded = f'{len(listed)} collection loads' if len(listed) == 1 else f'{len(listed)} collections load'
+    reads = (f'all {read:,} points read' if finished
+             else f'the first {read:,} points read in {READ_BUDGET_S:.0f} s; the rest were not checked')
+    return 'qdrant:collections', not problems, '; '.join(problems) or f'{loaded}, and {reads}', action
+
+
 def report(project_dir: Path, probe_mcp: bool = False) -> dict:
     checks = []
     def check(name, ok, detail, action=''):
@@ -129,6 +173,12 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
         check('qdrant:key', access == 'key', {'key': 'Requires Imprint\'s key', 'open': 'Requires no key',
                                                'refused': 'Refuses Imprint\'s key'}.get(access, 'Did not answer'),
               'Run imprint server stop; the next Imprint command starts Qdrant with its key.')
+    if running:
+        try:
+            check(*_collections_check(qdrant_runner.client(timeout=10)))
+        except Exception as error:  # noqa: BLE001 - diagnostics report, never stop
+            check('qdrant:collections', False, f'Could not list collections: {type(error).__name__}: {error}',
+                  f'Check {qdrant_runner._log_file()}.')
     try:  # Whether agents still search first with the short rules block (ADR 0214).
         from . import search_first
         for row in search_first.comparison():
