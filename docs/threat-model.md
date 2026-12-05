@@ -42,6 +42,9 @@ A memory never gives an agent permission to do anything.
 - **Agents reach Imprint through its MCP tools**, which write as the session.
   The checks for what only the person does run where the change is written ([`tasks/changes.py`](../imprint/tasks/changes.py), [`skills_tool.py`](../imprint/skills_tool.py)), so every path shares them.
 - **Dispatched sessions run in their client's sandbox or per-action check**, never with a bypass flag, in a worktree of their own, with a temp folder of their own.
+  When a run ends, Imprint tells the person on its Task about every change to the repository's branches, tags, replace refs and the main checkout's HEAD outside the Task branches ([ADR 0348](adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md)).
+  Imprint's git and every Dispatched session ignore replace refs, so a review reads the objects Deploy merges ([ADR 0349](adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md)).
+  Deploy merges onto the base it has just fetched and pushes with a lease on it ([ADR 0239](adr/0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md)).
 - **Sync uses established cryptography only.**
   SPAKE2 turns the share code's PIN into a key, HKDF-SHA256 derives a key per direction, and AES-256-GCM seals every frame ([sync](sync.md#end-to-end-encryption)).
   The relay sees sizes and timing, never content.

@@ -36,6 +36,15 @@ If Git marks the conflicting entry prunable and its directory is missing and it 
 It reuses its own existing Task worktree.
 [ADR 0285](../adr/0285-the-dispatcher-passes-over-occupied-task-branches.md).
 
+## What a run leaves alone
+
+When a run starts, Imprint records the project's branches, tags and replace refs, except `task/` and `land/` branches, and the main checkout's HEAD.
+When it ends, however it ends, Imprint compares them, and a comment to you on the Task lists each one that moved, appeared or went, and a changed HEAD.
+Imprint itself changes none of them during a run, so each listed change is either yours or the session's: check the ones you did not make before you pull, push or commit in that checkout.
+Nothing is put back for you.
+Imprint's own git commands start `git --no-replace-objects`, and each session gets `GIT_NO_REPLACE_OBJECTS=1`, so a review reads, and Deploy merges, the objects the commit ids name.
+[ADR 0348](../adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md), [ADR 0349](../adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md).
+
 ## Cleanup
 
 When a workspace is deleted, the Dispatcher checks each finished run's recorded worktree path and asks Git to remove it if reachable.
