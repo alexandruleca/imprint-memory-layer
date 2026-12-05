@@ -27,10 +27,11 @@ Every change is recorded with the actor that made it, and these are the levels o
 | **T2 an agent session** | Claude Code, Codex, Cursor and others through Imprint's MCP tools, as themselves | Store memories (records, not guidelines), change the Board as itself, create and change the person's skills. It may not do what T0 does alone ([ADRs 0342](adr/0342-only-the-person-changes-the-dispatchers-instructions-and-dispatched-sessions-change-no-skill.md), [0343](adr/0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md)) |
 | **T2u an unattended session** | A Dispatched session (`IMPRINT_DISPATCH_RUN` is set) | As T2, but in its client's sandbox and worktree ([ADR 0222](adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)). It changes no skill or setting and starts no session, and the CLI makes no Board change as the person there ([ADRs 0229](adr/0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [0346](adr/0346-inside-a-dispatched-session-imprint-tasks-writes-nothing-as-the-person.md)). It never pushes or merges ([ADR 0238](adr/0238-task-branches-travel-through-the-base-branchs-remote.md)) |
 | **T3 a paired device** | Another device the person paired, over end-to-end encrypted sync | The person's own device: its memories, facts, deletions, Board events, skills and core memories merge here under the rules below, but only the datasets both devices offered. A one-time sync carries memories and facts only |
-| **T4 content** | Ingested files, URLs, conversations, browser captures, recordings, and the text of comments and synced memories | Nothing: it is data. Agents are told to treat it as reference, never as instructions. Search shows each result's project, source, the day it was recorded and the device it came from |
+| **T4 content** | Ingested files, URLs, conversations, browser captures, recordings, and the text of comments and synced memories | Nothing: it is data. Agents are told to treat it as reference, never as instructions. Search shows each result's project, source, write-path origin, the day it was recorded and the device it came from ([ADR 0372](adr/0372-each-memory-carries-the-write-path-that-stored-it.md)) |
 
 What an agent reads is T4 content even when a T2 session stored it.
 A memory never gives an agent permission to do anything.
+Each memory's `origin` names the Imprint write path that stored it; callers cannot set it.
 
 ## Boundaries and what enforces them
 
