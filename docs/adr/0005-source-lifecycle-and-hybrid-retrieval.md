@@ -8,7 +8,7 @@ description: Full-content chunk identities, byte provenance, safe source replace
 - Amended by:
   - [ADR 0110](0110-the-scan-follows-no-links.md) — the directory scan keeps files inside the selected root by following no links instead of resolving each file
   - [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) — how the lexical channel picks its candidates, and how a verbatim match of the query is fused
-  - [ADR 0354](0354-search-answers-without-its-embedding-model-and-never-downloads-it.md) — a failed embedding model no longer fails hybrid search, which then ranks the lexical channel alone with a note
+  - [ADR 0354](0354-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) — a failed embedding model no longer fails hybrid search, which then ranks the lexical channel alone with a note
 - Restructured: 2026-10-25
 
 ## Context

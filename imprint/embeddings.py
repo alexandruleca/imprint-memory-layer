@@ -42,7 +42,7 @@ def _pooling() -> int:
 
 class ModelNotDownloaded(RuntimeError):
     """The embedding model's GGUF is not on this device, and the caller reads
-    only: search never downloads it (ADR 0354)."""
+    only: search never downloads it (ADR 0355)."""
 
 
 def _model_file(download: bool) -> Path:
@@ -55,7 +55,10 @@ def _model_file(download: bool) -> Path:
     if download:
         return Path(hf_hub_download(config.MODEL_NAME, config.MODEL_FILE, revision=config.MODEL_REVISION,
                                     local_dir=model_dir, token=config.hub_token()))
-    # hf_hub_download moves a finished download to this path, and only then.
+    # Where hf_hub_download puts the file. It moves a fresh download here
+    # whole, but copies one the global hub cache holds onto this path in
+    # place, so a reader can meet a partial file for a moment: the default
+    # model then fails its checksum and records nothing (ADR 0356).
     path = model_dir / config.MODEL_FILE
     if not path.is_file():
         raise ModelNotDownloaded(
@@ -144,7 +147,7 @@ _query_cache: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
 
 def embed_query(text: str) -> list[float]:
     """Embed a search query into a dense vector. Search reads only, so a
-    model not downloaded yet raises ModelNotDownloaded (ADR 0354)."""
+    model not downloaded yet raises ModelNotDownloaded (ADR 0355)."""
     query = text[:_PRETRIM_CHARS]
     if config.QUERY_INSTRUCTION:
         query = f"Instruct: {config.QUERY_INSTRUCTION}\nQuery: {query}"

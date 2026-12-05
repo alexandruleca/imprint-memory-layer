@@ -1,4 +1,4 @@
-"""Search without its embedding model (ADR 0354): hybrid search answers from
+"""Search without its embedding model (ADRs 0354, 0355 and 0356): hybrid search answers from
 the lexical channel with a note, read tools never download the GGUF, and a
 verified GGUF is not hashed again by every process."""
 import hashlib
@@ -65,6 +65,16 @@ class SearchWithoutEmbeddingsTests(unittest.TestCase):
         self.assertNotIn('Traceback', note)
         self.assertNotIn('sk-proj-AbCdEf', note)
         self.assertIn('[REDACTED:', note)
+
+    def test_a_credential_crossing_the_notes_length_limit_is_redacted_whole(self):
+        key = 'sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'
+        error = RuntimeError('x' * 170 + ' token=' + key)  # the key starts at 177 and crosses 200
+        notes = []
+        with self.failing(error):
+            vs.search('rotate_refresh_token', workspace='default', notes=notes)
+        note = notes[0]
+        self.assertIn('[REDACTED:', note)
+        self.assertFalse(any(key[start:start + 6] in note for start in range(len(key) - 5)), note)
 
     def test_semantic_search_still_fails(self):
         with self.failing(), self.assertRaises(OSError):

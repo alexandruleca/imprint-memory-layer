@@ -39,7 +39,7 @@ def _identity(path: Path, expected: str) -> dict:
 
 def verify_once(path: Path, expected: str) -> None:
     """``verify_archive``, skipped while a record beside the file says this
-    file, unchanged, already matched ``expected`` (ADR 0355). A missing,
+    file, unchanged, already matched ``expected`` (ADR 0356). A missing,
     unreadable or different record verifies again; only a match writes one."""
     path = Path(path)
     record = _verified_record(path)

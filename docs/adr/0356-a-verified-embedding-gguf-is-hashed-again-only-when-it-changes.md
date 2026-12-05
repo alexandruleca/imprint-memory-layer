@@ -1,12 +1,12 @@
 ---
-title: ADR 0355 — A verified embedding GGUF is hashed again only when it changes
+title: ADR 0356 — A verified embedding GGUF is hashed again only when it changes
 description: The default embedding GGUF's SHA-256 check is recorded beside the file with its path, size, modification time and inode, and a process that finds the record matching the file skips the hash.
 ---
 
 - Status: Accepted
 - Date: 2026-12-05
 - Amends: [ADR 0010](0010-qwen-defaults-and-explicit-reindex.md) — when the default artifact's SHA256 is verified: once per unchanged file instead of at every load
-- Related: [ADR 0354](0354-search-answers-without-its-embedding-model-and-never-downloads-it.md) (search without the model), [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md) (the GGUF this verifies), [embeddings](../embeddings.md)
+- Related: [ADR 0354](0354-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) (hybrid search without the model), [ADR 0355](0355-read-tools-never-download-the-embedding-model.md) (read tools never download the model), [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md) (the GGUF this verifies), [embeddings](../embeddings.md)
 
 ## Context
 
@@ -43,6 +43,8 @@ On the machine this change was made on (AMD Ryzen AI MAX+ 395, Linux under WSL 2
 - A change that keeps size, modification time and inode, an in-place rewrite that sets the time back, passes unverified.
   Writing the GGUF takes the same access as writing its record, so the check still catches corrupt and wrong downloads, not someone who can already write the data directory.
 - A filesystem with coarse timestamps or unstable inode numbers costs a hash, never a pass.
+- huggingface_hub 2.2.0 copies a file its global cache already holds onto the model's path in place, so a process can hash a partial file: it fails the checksum and writes no record, and the next load verifies again.
+  A copy that finishes while the file is hashed changes its size between the two `stat` calls, so no record is written for it either.
 - One more small file sits beside the model.
 
 ## Invalidation conditions

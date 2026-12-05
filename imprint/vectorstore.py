@@ -963,10 +963,11 @@ def _build_filter(
 
 def _unavailable(error: Exception) -> str:
     """One line saying why the semantic channel is out: the error's first
-    line, bounded and with credentials redacted, never a stack trace."""
+    line with credentials redacted, then bounded, never a stack trace.
+    Redacting first keeps a credential that crosses the cut whole for the rules."""
     from .redaction import apply, rule_spans
-    reason = (str(error).strip().splitlines() or [type(error).__name__])[0][:200]
-    reason = apply(reason, rule_spans(reason))
+    line = (str(error).strip().splitlines() or [type(error).__name__])[0]
+    reason = apply(line, rule_spans(line))[:200]
     return f"Semantic channel unavailable: {reason.rstrip('.')}. Results are exact-term matches only."
 
 
