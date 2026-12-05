@@ -1,6 +1,12 @@
+import io
 import os
 from pathlib import Path
+import signal
+import subprocess
+import sys
 import tempfile
+import threading
+import time
 import unittest
 import unittest.mock
 from unittest.mock import patch
@@ -168,9 +174,103 @@ class QdrantKeyTests(unittest.TestCase):
 
     def test_a_refused_key_says_how_to_restart_the_daemon(self):
         with patch.object(runner, 'ensure_running', return_value=('127.0.0.1', 6333)), \
-                patch.object(runner, 'access', return_value='refused'):
+                patch.object(runner, 'access', return_value='refused'), \
+                patch.object(runner, '_recorded_pid', return_value=os.getpid()), \
+                patch.object(runner, '_is_ours', return_value=True):
             with self.assertRaisesRegex(RuntimeError, 'imprint server stop'):
                 runner.client()
+
+    def test_a_refusal_by_another_installation_s_server_says_so(self):
+        # Another data folder's daemon on the port: stopping "the server" here
+        # would not reach it, so the way out is that one or another port.
+        with patch.object(runner, 'ensure_running', return_value=('127.0.0.1', 6333)), \
+                patch.object(runner, 'access', return_value='refused'):
+            with self.assertRaises(RuntimeError) as raised:
+                runner.client()
+        self.assertIn('not the server this data folder', str(raised.exception))
+        self.assertIn('qdrant.port', str(raised.exception))
+        self.assertNotIn('imprint server stop', str(raised.exception))
+
+
+@unittest.skipIf(os.name == 'nt', 'POSIX processes and signals')
+class DaemonLifecycleTests(unittest.TestCase):
+    """stop() signals only the daemon this data folder started, and a start
+    that dies reports why at once."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.data = Path(directory.name)
+        for item in (patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory.name}),
+                     patch.object(runner, 'DISABLE_SPAWN', False), patch.object(runner, 'QDRANT_HOST', '127.0.0.1')):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def child(self, *command):
+        process = subprocess.Popen(list(command) or [sys.executable, '-c', 'import time; time.sleep(60)'])
+        self.addCleanup(process.wait)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        return process
+
+    def script(self, name, body):
+        path = self.data / name
+        path.write_text('#!/bin/sh\n' + body + '\n')
+        path.chmod(0o755)
+        return path
+
+    def test_a_pid_given_to_another_process_since_is_never_signalled(self):
+        other = self.child()
+        (self.data / 'qdrant.pid').write_text(str(other.pid))
+        (self.data / 'qdrant.started').write_text('linux:0')  # the daemon that had it
+        self.assertFalse(runner.stop())
+        time.sleep(.2)
+        self.assertIsNone(other.poll())
+        self.assertFalse((self.data / 'qdrant.pid').exists())
+        self.assertFalse((self.data / 'qdrant.started').exists())
+
+    def test_a_pid_file_from_an_earlier_release_is_signalled_only_for_a_qdrant_program(self):
+        other = self.child()
+        (self.data / 'qdrant.pid').write_text(str(other.pid))  # no start recorded
+        self.assertFalse(runner.stop())
+        time.sleep(.2)
+        self.assertIsNone(other.poll())
+        with patch.object(runner, '_program_name', return_value='qdrant'):
+            self.assertTrue(runner._is_ours(other.pid))
+        with patch.object(runner, '_program_name', return_value='qdrant.exe'):
+            self.assertTrue(runner._is_ours(other.pid))
+        with patch.object(runner, '_program_name', return_value=None):
+            self.assertFalse(runner._is_ours(other.pid))
+
+    def test_stop_ends_the_daemon_this_folder_started(self):
+        daemon = runner._spawn(self.script('qdrant', 'exec sleep 60'))
+        self.addCleanup(lambda: daemon.poll() is None and daemon.kill())
+        reaper = threading.Thread(target=daemon.wait)
+        reaper.start()
+        self.assertTrue((self.data / 'qdrant.started').read_text().strip())
+        self.assertTrue(runner.stop())
+        reaper.join(5)
+        self.assertEqual(daemon.poll(), -signal.SIGTERM)
+        self.assertFalse((self.data / 'qdrant.pid').exists())
+
+    def test_a_daemon_that_exits_while_starting_is_reported_at_once_with_its_log(self):
+        failing = self.script('qdrant', 'echo "Address already in use (os error 98)" >&2; exit 1')
+        started = time.monotonic()
+        with patch.object(runner, 'is_running', return_value=False), \
+                patch.object(runner, '_find_or_download_binary', return_value=failing), \
+                patch.object(runner, '_READY_TIMEOUT_S', 30):
+            with self.assertRaises(RuntimeError) as raised:
+                runner._ensure_running_locked()
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertIn('exited with code 1', str(raised.exception))
+        self.assertIn('Address already in use', str(raised.exception))
+
+    def test_the_binary_download_has_a_deadline_for_the_whole_file(self):
+        target = io.BytesIO()
+        with self.assertRaisesRegex(TimeoutError, 'Downloading Qdrant took longer'):
+            runner._copy_before(io.BytesIO(b'x' * 200_000), target, time.monotonic() - 1)
+        target = io.BytesIO()
+        runner._copy_before(io.BytesIO(b'x' * 200_000), target, time.monotonic() + 60)
+        self.assertEqual(len(target.getvalue()), 200_000)
 
 
 class RestartingClientTests(unittest.TestCase):

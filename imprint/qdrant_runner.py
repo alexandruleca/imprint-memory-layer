@@ -14,7 +14,9 @@ Lifecycle:
 
 The daemon survives the parent process (start_new_session=True). Stops when
 the user runs `imprint stop` or when the OS kills it. PID file at
-data/qdrant.pid lets us restart cleanly without orphaning processes.
+data/qdrant.pid lets us restart cleanly without orphaning processes;
+data/qdrant.started records when that process started, so a PID the system
+gave to another process since is never signalled.
 
 The daemon requires an API key, kept in data/qdrant.key, on every request
 except its health probes; `client()` connects with it (ADR 0345).
@@ -41,6 +43,7 @@ import zipfile
 from pathlib import Path
 
 from . import config
+from . import processes
 from .processes import is_alive
 from .downloads import expected_digest, verify_archive
 from .http_security import loopback_address
@@ -55,6 +58,9 @@ QDRANT_GRPC_PORT = config.QDRANT_GRPC_PORT
 DISABLE_SPAWN = config.QDRANT_NO_SPAWN
 
 _READY_TIMEOUT_S = float(os.environ.get("IMPRINT_QDRANT_READY_TIMEOUT_S", "30"))
+# The whole binary download, not each read: a server that sends a byte a
+# minute would otherwise hold the start lock, and every Imprint process, forever.
+_DOWNLOAD_TIMEOUT_S = 900.0
 # Overrides data/qdrant.key, for a server shared with another data folder.
 KEY_ENV = "IMPRINT_QDRANT_API_KEY"
 
@@ -70,6 +76,74 @@ def _binary_path() -> Path:
 
 def _pid_file() -> Path:
     return config.get_data_dir() / "qdrant.pid"
+
+
+def _started_file() -> Path:
+    return config.get_data_dir() / "qdrant.started"
+
+
+def _recorded_pid() -> int | None:
+    try:
+        return int(_pid_file().read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _is_ours(pid: int) -> bool:
+    """Whether ``pid`` is the daemon this data folder started: the same
+    process when its start was recorded, else (a daemon an earlier release
+    started) a process whose program is Qdrant."""
+    try:
+        identity = _started_file().read_text().strip()
+    except OSError:
+        identity = ""
+    if identity:
+        return processes.same(pid, identity)
+    name = _program_name(pid)
+    return name is not None and name.lower().removesuffix(".exe").startswith("qdrant")
+
+
+def _program_name(pid: int) -> str | None:
+    """The file name of the program ``pid`` runs; None when it cannot be read."""
+    if sys.platform.startswith("linux"):
+        try:
+            return Path(f"/proc/{pid}/comm").read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return None
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                                                      wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+        kernel.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel.CloseHandle.restype = wintypes.BOOL
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return None
+        try:
+            size = wintypes.DWORD(32768)
+            buffer = ctypes.create_unicode_buffer(size.value)
+            if not kernel.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+                return None
+            return Path(buffer.value).name
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        out = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = out.stdout.strip()
+    return Path(text).name if out.returncode == 0 and text else None
+
+
+def _forget_daemon() -> None:
+    _pid_file().unlink(missing_ok=True)
+    _started_file().unlink(missing_ok=True)
 
 
 def _log_file() -> Path:
@@ -215,8 +289,17 @@ def client(timeout: float = 30.0, **options):
     host, port = ensure_running()
     if access() == "refused":
         where = f"{KEY_ENV}" if os.environ.get(KEY_ENV, "").strip() else str(_key_file())
-        hint = ("Run `imprint server stop`; the next Imprint command starts it with this key."
-                if not DISABLE_SPAWN else "Give Imprint the server's key in that file or the variable.")
+        pid = _recorded_pid()
+        if DISABLE_SPAWN:
+            hint = "Give Imprint the server's key in that file or the variable."
+        elif pid is not None and _is_pid_alive(pid) and _is_ours(pid):
+            hint = "Run `imprint server stop`; the next Imprint command starts it with this key."
+        else:
+            # Not the daemon this data folder started: another installation's,
+            # whose data `imprint server stop` here would not reach.
+            hint = (f"It is not the server this data folder ({config.get_data_dir()}) started: "
+                    "stop the other Imprint installation's server, or give this one another port "
+                    "(`imprint config set qdrant.port <port>`).")
         raise RuntimeError(f"Qdrant at {_server_url()} refuses the key in {where}. {hint}")
     options.setdefault("prefer_grpc", False)
     with warnings.catch_warnings():
@@ -264,13 +347,28 @@ class Restarting:
         return call
 
 
-def _wait_until_ready(timeout: float = _READY_TIMEOUT_S) -> bool:
+def _wait_until_ready(timeout: float = _READY_TIMEOUT_S, process: subprocess.Popen | None = None) -> bool:
+    """Whether the server answers within ``timeout``; False at once when
+    ``process``, the daemon just started, exits first."""
     deadline = time.time() + timeout
     while time.time() < deadline:
+        if process is not None and process.poll() is not None:
+            return False
         if is_running():
             return True
         time.sleep(0.25)
     return False
+
+
+def _log_tail(lines: int = 8) -> str:
+    try:
+        with _log_file().open("rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, stream.tell() - 4096))
+            text = stream.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
 
 
 # ── Binary discovery / download ───────────────────────────────
@@ -331,7 +429,7 @@ def _download_binary() -> Path:
         log.info("Downloading Qdrant %s from %s", QDRANT_VERSION, url)
         print(f"  Downloading Qdrant {QDRANT_VERSION} ({asset}) ...", file=sys.stderr)
         with urllib.request.urlopen(url, timeout=120) as resp, archive_path.open("wb") as stream:
-            shutil.copyfileobj(resp, stream)
+            _copy_before(resp, stream, time.monotonic() + _DOWNLOAD_TIMEOUT_S)
         verify_archive(archive_path, checksum)
         if asset.endswith(".tar.gz"):
             with tarfile.open(archive_path, "r:gz") as tar:
@@ -348,6 +446,14 @@ def _download_binary() -> Path:
     return target
 
 
+def _copy_before(source, target, deadline: float) -> None:
+    """Copy ``source`` into ``target``, raising once ``deadline`` (monotonic) passes."""
+    while chunk := source.read(1 << 16):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"Downloading Qdrant took longer than {_DOWNLOAD_TIMEOUT_S:.0f}s")
+        target.write(chunk)
+
+
 # ── Daemon spawn ──────────────────────────────────────────────
 def _validate_managed_host() -> None:
     if QDRANT_HOST != "localhost" and not loopback_address(QDRANT_HOST):
@@ -357,8 +463,8 @@ def _validate_managed_host() -> None:
         )
 
 
-def _spawn(binary: Path) -> int:
-    """Launch qdrant detached from this process. Returns PID."""
+def _spawn(binary: Path) -> subprocess.Popen:
+    """Launch qdrant detached from this process, recording its PID and start."""
     _validate_managed_host()
     storage = _storage_dir()
     snapshots = _snapshots_dir()
@@ -409,9 +515,17 @@ def _spawn(binary: Path) -> int:
     else:
         kwargs["start_new_session"] = True
 
-    proc = subprocess.Popen([str(binary)], **kwargs)
+    try:
+        proc = subprocess.Popen([str(binary)], **kwargs)
+    finally:
+        log_fp.close()  # the daemon holds its own copy
     _pid_file().write_text(str(proc.pid))
-    return proc.pid
+    identity = processes.started(proc.pid)
+    if identity:
+        _started_file().write_text(identity)
+    else:
+        _started_file().unlink(missing_ok=True)
+    return proc
 
 
 def _is_pid_alive(pid: int) -> bool:
@@ -483,39 +597,29 @@ def _ensure_running_locked() -> tuple[str, int]:
         )
 
     # Stale PID file? Clear it before spawning.
-    pid_file = _pid_file()
-    if pid_file.exists():
-        try:
-            old_pid = int(pid_file.read_text().strip())
-            if not _is_pid_alive(old_pid):
-                pid_file.unlink(missing_ok=True)
-        except Exception:
-            pid_file.unlink(missing_ok=True)
+    old_pid = _recorded_pid()
+    if old_pid is None or not _is_pid_alive(old_pid):
+        _forget_daemon()
 
     binary = _find_or_download_binary()
-    _spawn(binary)
+    process = _spawn(binary)
 
-    if not _wait_until_ready():
-        raise RuntimeError(
-            f"Qdrant server failed to become ready within {_READY_TIMEOUT_S}s. "
-            f"Check {_log_file()} for errors."
-        )
+    if not _wait_until_ready(process=process):
+        code = process.poll() if isinstance(process, subprocess.Popen) else None
+        what = (f"Qdrant exited with code {code} while starting" if code is not None
+                else f"Qdrant server failed to become ready within {_READY_TIMEOUT_S}s")
+        tail = _log_tail()
+        raise RuntimeError(f"{what}. Check {_log_file()} for errors." + (f"\n{tail}" if tail else ""))
     return QDRANT_HOST, QDRANT_PORT
 
 
 def stop() -> bool:
-    """Terminate the running daemon if its PID file is valid. Returns True
-    if a process was killed."""
-    pid_file = _pid_file()
-    if not pid_file.exists():
-        return False
-    try:
-        pid = int(pid_file.read_text().strip())
-    except Exception:
-        pid_file.unlink(missing_ok=True)
-        return False
-    if not _is_pid_alive(pid):
-        pid_file.unlink(missing_ok=True)
+    """Terminate the daemon this data folder started, when its PID still
+    names it. Returns True if a process was signalled."""
+    pid = _recorded_pid()
+    if pid is None or not _is_pid_alive(pid) or not _is_ours(pid):
+        # A PID the system gave to another process since is never signalled.
+        _forget_daemon()
         return False
     try:
         os.kill(pid, signal.SIGTERM)
@@ -526,19 +630,13 @@ def stop() -> bool:
         if not _is_pid_alive(pid):
             break
         time.sleep(0.25)
-    pid_file.unlink(missing_ok=True)
+    _forget_daemon()
     return True
 
 
 def status() -> dict:
     running = is_running()
-    pid_file = _pid_file()
-    pid = None
-    if pid_file.exists():
-        try:
-            pid = int(pid_file.read_text().strip())
-        except Exception:
-            pass
+    pid = _recorded_pid()
     return {
         "host": QDRANT_HOST,
         "port": QDRANT_PORT,
