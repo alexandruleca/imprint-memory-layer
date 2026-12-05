@@ -60,4 +60,7 @@ do not modify Git configuration on disk.
   with the overrides. They cover fetch, push, ls-remote, checkout and the
   explicit Git LFS command path through the shared configuration layer. A
   checkout test also checked the settings inherited by a test LFS filter.
-- Native Windows and macOS and a live Git LFS transfer were not exercised.
+- Git LFS 3.7.1 also downloaded and checked out a fixture from an
+  authenticated loopback server using a disposable global helper. The local
+  configuration reset the helper list, and Imprint restored the global helper
+  for the transfer. Native Windows and macOS were not exercised.
