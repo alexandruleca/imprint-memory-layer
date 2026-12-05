@@ -1346,16 +1346,14 @@ def list_sources(
     if layer:
         tag_filters["layer"] = layer
     flt = _build_filter(project=project, tag_filters=tag_filters or None)
-    try:
-        resp = client.facet(
-            collection_name=coll,
-            key="source",
-            facet_filter=flt,
-            limit=limit,
-        )
-        return [(hit.value, hit.count) for hit in resp.hits]
-    except Exception:
-        return []
+    # A failing store raises: an empty list would say nothing is indexed.
+    resp = client.facet(
+        collection_name=coll,
+        key="source",
+        facet_filter=flt,
+        limit=limit,
+    )
+    return [(hit.value, hit.count) for hit in resp.hits]
 
 
 def get_source_summary(

@@ -224,6 +224,21 @@ class NeighborErrorTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'unreachable'):
                 cli_viz.get_neighbors('abc123')
 
+    def test_get_memory_and_list_sources_report_a_failing_store(self):
+        from imprint import cli_viz, vectorstore
+        client = unittest.mock.Mock()
+        client.retrieve.side_effect = RuntimeError('Qdrant is unreachable')
+        client.facet.side_effect = RuntimeError('Qdrant is unreachable')
+        with patch.object(vectorstore, '_ensure_collection', return_value=(client, 'memories')):
+            with self.assertRaisesRegex(RuntimeError, 'unreachable'):
+                cli_viz.get_memory('0123456789abcdef')
+            with self.assertRaisesRegex(RuntimeError, 'unreachable'):
+                vectorstore.list_sources()
+            self.assertEqual(cli_viz.get_memory('not an id!'), {'error': 'not found'})
+            client.retrieve.side_effect = None
+            client.retrieve.return_value = []
+            self.assertEqual(cli_viz.get_memory('0123456789abcdef'), {'error': 'not found'})
+
 
 class QdrantLogTests(unittest.TestCase):
     """qdrant.log stays bounded (ADR 0204)."""
