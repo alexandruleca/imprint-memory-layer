@@ -209,10 +209,11 @@ def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str
     for scope, key, value in entries:
         if not _DRIVER.match(key) or scope == 'command':
             continue
+        runs_lfs = value.strip().startswith(('git lfs ', 'git-lfs '))
         if key.startswith('filter.lfs.'):
             if lfs_kept and (scope not in _REPOSITORYS_OWN or _LFS.match(value.strip())):
                 continue
-        elif scope not in _REPOSITORYS_OWN:
+        elif scope not in _REPOSITORYS_OWN and (lfs_kept or not runs_lfs):
             continue
         if key.startswith('merge.'):
             off[key] = merge
@@ -223,19 +224,77 @@ def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str
     return list(off.items())
 
 
+# Commands that may start a status of their own: a merge saves the worktree's
+# state with ``git stash create``, whose diff honours a submodule's ``ignore``
+# setting and so may run a status inside it.
+_STATUS_OF_ITS_OWN = frozenset({'merge', 'pull', 'rebase', 'stash', 'checkout', 'switch', 'cherry-pick',
+                                'revert', 'am'})
+
+
+class UnreadableSubmodules(ValueError):
+    """The worktree's .gitmodules exists but cannot be read as settings."""
+
+
+def _submodule_names(listing: bytes, scoped: bool = False) -> set[str]:
+    """The submodule names ``git config -z --list`` output mentions
+    (``submodule.<name>.<variable>``), with ``--show-scope``'s fields when
+    ``scoped``."""
+    fields = listing.split(b'\0')
+    entries = fields[1::2] if scoped else fields
+    names = set()
+    for entry in entries:
+        key = entry.decode('utf-8', 'surrogateescape').partition('\n')[0]
+        if key.startswith('submodule.') and key.count('.') >= 2:
+            names.add(key[len('submodule.'):key.rindex('.')])
+    return names
+
+
+def submodules_by_commit_settings(args, listing: bytes, read) -> list[tuple[str, str]]:
+    """For a command that may start a status of its own (a merge's ``git
+    stash create``), ``submodule.<name>.ignore=dirty`` for every submodule
+    name git could look up: those ``listing`` (``DRIVERS_QUERY``'s output)
+    names and those of .gitmodules in the worktree, the index and HEAD. The
+    command's own settings outrank .gitmodules and the repository's, so no
+    status starts inside a submodule, whose settings Imprint never reads
+    (ADR 0383). ``read(*args, stdin=None) -> (code, stdout)`` runs Imprint's
+    git where the command will run. UnreadableSubmodules when a .gitmodules
+    exists but cannot be read."""
+    if subcommand(args) not in _STATUS_OF_ITS_OWN:
+        return []
+    names = _submodule_names(listing, scoped=True)
+    _, found = read('cat-file', '--batch-check', stdin=b':.gitmodules\nHEAD:.gitmodules\n')
+    for blob in sorted({line.split()[0] for line in found.decode('utf-8', 'replace').splitlines()
+                        if line.split()[1:2] == ['blob']}):
+        code, settings = read('config', '-z', '--blob', blob, '--list')
+        if code:
+            raise UnreadableSubmodules(f'.gitmodules ({blob}) cannot be read as settings')
+        names |= _submodule_names(settings)
+    code, top = read('rev-parse', '--show-toplevel')
+    if code == 0:
+        on_disk = top.decode('utf-8', 'surrogateescape').strip() + '/.gitmodules'
+        code, settings = read('config', '-z', '--file', on_disk, '--list')
+        if code == 0:
+            names |= _submodule_names(settings)
+        elif read('hash-object', '--no-filters', '--', on_disk)[0] == 0:  # there, and not settings
+            raise UnreadableSubmodules(f'{on_disk} cannot be read as settings')
+    return [(f'submodule.{name}.ignore', 'dirty') for name in sorted(names)]
+
+
 class UnpassableSetting(ValueError):
     """A repository setting Imprint must replace has a name that is not
     valid UTF-8, which Windows cannot pass to git exactly."""
 
 
-def drivers_env(listing: bytes, args, environ: dict | None = None) -> dict[str, str]:
+def drivers_env(listing: bytes, args, environ: dict | None = None,
+                extra: list[tuple[str, str]] = ()) -> dict[str, str]:
     """git's environment settings that replace the drivers ``listing``
-    (``DRIVERS_QUERY``'s output) names, for running git with ``args``, after
-    the settings ``environ`` already passes. UnpassableSetting on Windows when
-    one has a name that is not valid UTF-8: Windows carries a process's
-    environment and command line as UTF-16, so git there could not be given
-    that name byte for byte, and nothing that could run the driver runs."""
-    settings = drivers_off(listing, favor(args))
+    (``DRIVERS_QUERY``'s output) names, plus ``extra``, for running git with
+    ``args``, after the settings ``environ`` already passes.
+    UnpassableSetting on Windows when one has a name that is not valid UTF-8:
+    Windows carries a process's environment and command line as UTF-16, so
+    git there could not be given that name byte for byte, and nothing that
+    could run the driver runs."""
+    settings = [*drivers_off(listing, favor(args)), *extra]
     if windows_host():
         for key, _ in settings:
             try:

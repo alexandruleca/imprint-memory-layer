@@ -409,6 +409,84 @@ class DriverTests(unittest.TestCase):
                          [('filter.lfs.smudge', ''), ('filter.lfs.required', 'false'), ('filter.lfs.process', '')])
         self.assertEqual(git_isolation.drivers_off(listing.replace(b'local\0', b'global\0')), [])
 
+    def populated_submodule(self) -> Path:
+        """``lib``, a submodule checked out in the main checkout, with its own
+        settings defining a filter its .gitattributes picks and a change its
+        status would clean; ``other`` adds a file, so merging it is a true merge."""
+        library = self.root / 'library'
+        sh(self.root, 'init', '-q', '-b', 'main', str(library))
+        (library / 'g.txt').write_text('1\n')
+        sh(library, 'add', '-A')
+        sh(library, 'commit', '-qm', 'one')
+        sh(self.repo, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(library), 'lib')
+        sh(self.repo, 'commit', '-qm', 'lib')
+        sh(self.repo, 'checkout', '-qb', 'other')
+        (self.repo / 'h.txt').write_text('h\n')
+        sh(self.repo, 'add', 'h.txt')
+        sh(self.repo, 'commit', '-qm', 'other')
+        sh(self.repo, 'checkout', '-q', 'dev')
+        sh(self.repo / 'lib', 'config', 'filter.own.clean', str(self.root / 'flt.sh'))
+        (self.repo / 'lib' / '.gitattributes').write_text('* filter=own\n')
+        (self.repo / 'lib' / 'g.txt').write_text('2\n')
+        return self.repo / 'lib'
+
+    def test_a_merge_starts_no_status_inside_a_submodule_whatever_its_ignore_setting_says(self):
+        """A true merge saves the worktree's state first, and that status
+        honours ``submodule.<name>.ignore``: in .gitmodules as committed, as
+        changed on disk or only in the index, or in the repository's own
+        settings."""
+        self.populated_submodule()
+        start = sh(self.repo, 'rev-parse', 'HEAD')
+
+        def named(name: str) -> None:  # lib under a name of its own, which only this .gitmodules gives
+            (self.repo / '.gitmodules').write_text(f'[submodule "{name}"]\n\tpath = lib\n'
+                                                   f'\turl = {self.root / "library"}\n\tignore = none\n')
+
+        ways = {
+            'committed': lambda: (named('committed'), sh(self.repo, 'commit', '-qam', 'ignore none')),
+            'on disk': lambda: named('on-disk'),
+            'index alone': lambda: (named('indexed'), sh(self.repo, 'commit', '-qam', 'ignore none'),
+                                    (self.repo / '.gitmodules').unlink()),  # git reads the index's then
+            'settings': lambda: sh(self.repo, 'config', 'submodule.lib.ignore', 'none'),
+        }
+        for way, setting in ways.items():
+            for merge in (lambda: git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'other'),
+                          lambda: adr_landing._git(str(self.repo), 'merge', '--no-ff', '--no-edit', 'other')):
+                sh(self.repo, 'reset', '-q', '--hard', start)
+                subprocess.run(['git', '-C', str(self.repo), 'config', '--unset-all', 'submodule.lib.ignore'])
+                setting()
+                self.ran.unlink(missing_ok=True)
+                merge()
+                self.assertEqual(self.programs_run(), [], way)
+                self.assertTrue((self.repo / 'h.txt').exists(), way)
+        sh(self.repo, 'reset', '-q', '--hard', start)
+        sh(self.repo, 'config', 'submodule.lib.ignore', 'none')
+        self.ran.unlink(missing_ok=True)
+        sh(self.repo, 'merge', '--no-ff', '--no-edit', 'other')  # git's own merge goes inside: the setup is live
+        self.assertIn('flt.sh', self.programs_run())
+
+    def test_a_gitmodules_that_cannot_be_read_stops_a_merge(self):
+        self.populated_submodule()
+        (self.repo / '.gitmodules').write_text('[submodule "lib"\n')
+        code, out, err = git.result(str(self.repo), 'status', '--porcelain')  # reads no .gitmodules
+        self.assertEqual(code, 0, err)
+        with self.assertRaises(git.GitError):
+            git.result(str(self.repo), 'merge', '--no-ff', '--no-edit', 'other')
+        with self.assertRaises(adr_landing._error):
+            adr_landing._git(str(self.repo), 'merge', '--no-ff', '--no-edit', 'other')
+        self.assertFalse((self.repo / 'h.txt').exists())
+        self.assertEqual(git_isolation._submodule_names(b'submodule.a.b.c.path\nx\0submodule.s p.ignore\nnone\0'
+                                                        b'core.bare\nfalse\0submodule.recurse\ntrue\0'),
+                         {'a.b.c', 's p'})
+
+    def test_a_git_lfs_merge_driver_goes_with_the_git_lfs_filter(self):
+        listing = (b'global\0merge.lfs.driver\ngit lfs merge-driver --ancestor %O --current %A --other %B\0'
+                   b'global\0filter.lfs.smudge\ngit-lfs smudge -- %f\0')
+        self.assertEqual(git_isolation.drivers_off(listing), [])
+        self.assertEqual(git_isolation.drivers_off(listing + b'local\0lfs.extension.own.smudge\n./own\0'),
+                         [('merge.lfs.driver', git_isolation.GITS_OWN_MERGE), ('filter.lfs.smudge', ''),
+                          ('filter.lfs.required', 'false')])
+
 
 if __name__ == '__main__':
     unittest.main()

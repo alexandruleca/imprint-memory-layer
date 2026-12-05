@@ -195,22 +195,37 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
 def _drivers_off(path: str, args: tuple, timeout: float) -> dict[str, str]:
     """git's environment settings that keep the merge drivers, filters and
     diff programs the repository's own settings define from running when git
-    runs ``args`` (ADR 0383). GitError when they cannot be read, or cannot be
-    passed to git exactly: then no command that could run one does."""
-    argv, options = command(path, *isolation.DRIVERS_QUERY)
-    try:
-        proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
-    except FileNotFoundError:
-        raise GitError(f'{argv[0]} is not installed') from None
-    except subprocess.TimeoutExpired:
-        raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+    runs ``args``, and keep a status it starts out of submodules (ADR 0383).
+    GitError when they cannot be read, or cannot be passed to git exactly:
+    then no command that could run one does."""
+    end = time.monotonic() + timeout
+
+    def run_query(*query: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise GitError(f'git did not answer within {timeout:g} seconds on {path}')
+        argv, options = command(path, *query)
+        try:
+            return subprocess.run(argv, input=stdin, capture_output=True, timeout=left, check=False, **options)
+        except FileNotFoundError:
+            raise GitError(f'{argv[0]} is not installed') from None
+        except subprocess.TimeoutExpired:
+            raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+
+    def read(*query: str, stdin: bytes | None = None) -> tuple[int, bytes]:
+        proc = run_query(*query, stdin=stdin)
+        return proc.returncode, proc.stdout
+
+    proc = run_query(*isolation.DRIVERS_QUERY)
     if proc.returncode not in (0, 1):  # 1: nothing matched
         err = proc.stderr.decode('utf-8', 'replace').strip()
         raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
+    listing = proc.stdout
     try:
+        submodules = isolation.submodules_by_commit_settings(args, listing, read)
         # Inside a WSL distribution command() numbers them from 0 again.
-        return isolation.drivers_env(proc.stdout, args, os.environ)
-    except isolation.UnpassableSetting as error:
+        return isolation.drivers_env(listing, args, os.environ, submodules)
+    except (isolation.UnpassableSetting, isolation.UnreadableSubmodules) as error:
         raise GitError(f'{path}: {error}') from None
 
 

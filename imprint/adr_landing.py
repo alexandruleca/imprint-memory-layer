@@ -515,11 +515,17 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
     if git_isolation.needs_drivers_off(args):
         # No merge driver, filter or diff program the repository's own settings define (ADR 0383).
         _, listing = _git(path, *git_isolation.DRIVERS_QUERY, ok=(0, 1))
+
+        def read(*query: str, stdin: bytes | None = None) -> tuple[int, bytes]:
+            return _git(path, *query, data=stdin, ok=range(256))
+
         try:
+            submodules = git_isolation.submodules_by_commit_settings(args, listing, read)
             # Counted after this process's own; the Dispatcher's command
             # numbers them from 0 again for git inside a WSL distribution.
-            env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})})}
-        except git_isolation.UnpassableSetting as error:
+            env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})},
+                                                              submodules)}
+        except (git_isolation.UnpassableSetting, git_isolation.UnreadableSubmodules) as error:
             raise _error(f'{path}: {error}') from None
     try:
         argv, options = _command(path, *args, **({'env': env} if env else {}))
