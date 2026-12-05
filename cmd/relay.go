@@ -60,7 +60,21 @@ var (
 	// has relayed. Kept in memory like everything else, so a restart resets it.
 	relayedSessions atomic.Int64
 	relayStarted    = time.Now().UTC().Truncate(time.Second)
+
+	// Proxies whose X-Forwarded-For names the client (--trusted-proxy):
+	// admission and the waiting budget count that client, not the proxy.
+	relayTrustedProxies []netip.Prefix
+
+	// A peer that stops reading or writing must not hold a transfer forever.
+	// Progress re-arms the deadline every relayThroughputChunk bytes. Held
+	// in a variable tests can shorten while rooms run (relayFrameTimeout).
+	relayFrameNanos atomic.Int64
 )
+
+func init() { relayFrameNanos.Store(int64(2 * time.Minute)) }
+
+// relayFrameTimeout is how long a transfer may make no progress at either end.
+func relayFrameTimeout() time.Duration { return time.Duration(relayFrameNanos.Load()) }
 
 // What a browser gets from the relay: what this server is, with no scripts
 // or third-party requests unless the operator adds analytics (relayPageFor).
@@ -80,10 +94,9 @@ const (
 	// Peers cap frames at 64 MiB (imprint/sync_ws.py MAX_FRAME_BYTES); this
 	// leaves room for framing and refuses anything larger.
 	relayMaxMessage = 80 << 20
-	// A peer that stops reading or writing must not hold a transfer forever.
-	// Progress re-arms the deadline every relayThroughputChunk bytes.
-	relayFrameTimeout     = 2 * time.Minute
-	relayThroughputChunk  = 64 << 10
+	// A paired room forwards each message in pieces of this size, so a
+	// connection holds one piece, not a whole message.
+	relayThroughputChunk = 64 << 10
 	// A room still waiting for its second peer after this long is closed.
 	relayUnpairedTTL = time.Hour
 	// Until both peers are in a room, a peer only opens the handshake. A
@@ -120,6 +133,13 @@ func Relay(args []string, version string) {
 		if arg == "--privacy-url" && i+1 < len(args) {
 			privacyURL = args[i+1]
 		}
+		if arg == "--trusted-proxy" && i+1 < len(args) {
+			prefixes, err := parseTrustedProxies(args[i+1])
+			if err != nil {
+				output.Fail("--trusted-proxy takes addresses or CIDR ranges, comma-separated: " + err.Error())
+			}
+			relayTrustedProxies = append(relayTrustedProxies, prefixes...)
+		}
 	}
 	if ga4ID != "" && !ga4IDPattern.MatchString(ga4ID) {
 		output.Fail("--ga4-id takes a GA4 measurement ID such as G-XXXXXXXXXX")
@@ -148,6 +168,9 @@ func Relay(args []string, version string) {
 	fmt.Printf("  Unpaired rooms expire after 1 hour\n")
 	if ga4ID != "" {
 		fmt.Printf("  Browser page reports views to Google Analytics %s once a visitor accepts\n", ga4ID)
+	}
+	if len(relayTrustedProxies) > 0 {
+		fmt.Printf("  Counts clients by X-Forwarded-For from %d trusted proxy range(s)\n", len(relayTrustedProxies))
 	}
 	fmt.Println()
 
@@ -255,6 +278,85 @@ func relayAddress(remote string) netip.Addr {
 	return ip.Unmap().WithZone("")
 }
 
+// parseTrustedProxies reads --trusted-proxy: addresses or CIDR ranges,
+// comma-separated. An IPv4-mapped IPv6 range names the IPv4 range, as
+// connections are counted under unmapped addresses.
+func parseTrustedProxies(value string) ([]netip.Prefix, error) {
+	var prefixes []netip.Prefix
+	for _, item := range strings.Split(value, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(item); err == nil {
+			if prefix.Addr().Is4In6() && prefix.Bits() >= 96 {
+				prefix = netip.PrefixFrom(prefix.Addr().Unmap(), prefix.Bits()-96)
+			}
+			prefixes = append(prefixes, prefix.Masked())
+			continue
+		}
+		ip, err := netip.ParseAddr(item)
+		if err != nil {
+			return nil, fmt.Errorf("%q is neither an address nor a CIDR range", item)
+		}
+		ip = ip.Unmap().WithZone("")
+		prefixes = append(prefixes, netip.PrefixFrom(ip, ip.BitLen()))
+	}
+	return prefixes, nil
+}
+
+func relayTrusted(ip netip.Addr) bool {
+	for _, prefix := range relayTrustedProxies {
+		if prefix.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// relayForwardedHops is how many X-Forwarded-For entries, from the right,
+// the relay reads before it stops: more proxies than any deployment chains.
+const relayForwardedHops = 16
+
+// relayClientAddress is the address a connection is counted under. A socket
+// from a trusted proxy is counted under the client its X-Forwarded-For names:
+// the right-most entry that is not itself a trusted proxy, as each proxy
+// appends the address it received from. Without one, or from any other
+// socket, the socket address counts, whatever the header says. The header is
+// read from the right one entry at a time, never split whole.
+func relayClientAddress(r *http.Request) netip.Addr {
+	peer := relayAddress(r.RemoteAddr)
+	if !relayTrusted(peer) {
+		return peer
+	}
+	values := r.Header.Values("X-Forwarded-For")
+	client, read := peer, 0
+	for v := len(values) - 1; v >= 0; v-- {
+		rest := values[v]
+		for {
+			if read == relayForwardedHops {
+				return client
+			}
+			read++
+			comma := strings.LastIndexByte(rest, ',')
+			hop, err := netip.ParseAddr(strings.TrimSpace(rest[comma+1:]))
+			if err != nil {
+				// A hop nobody can parse: count the last proxy that vouched for it.
+				return client
+			}
+			client = hop.Unmap().WithZone("")
+			if !relayTrusted(client) {
+				return client
+			}
+			if comma < 0 {
+				break
+			}
+			rest = rest[:comma]
+		}
+	}
+	return client
+}
+
 func reserveRelayConnection(ip netip.Addr) bool {
 	roomsMu.Lock()
 	defer roomsMu.Unlock()
@@ -351,7 +453,7 @@ func relayPeer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "role must be provider or consumer", 400)
 		return
 	}
-	ip := relayAddress(r.RemoteAddr)
+	ip := relayClientAddress(r)
 	if !reserveRelayConnection(ip) {
 		http.Error(w, "relay connection limit reached", http.StatusTooManyRequests)
 		return
@@ -497,28 +599,21 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 		return false
 	}
 
-	timer := time.AfterFunc(relayFrameTimeout, func() {
+	timer := time.AfterFunc(relayFrameTimeout(), func() {
 		_ = conn.Close(websocket.StatusPolicyViolation, "message transfer timed out")
 	})
 	defer timer.Stop()
-	progress := func() { timer.Reset(relayFrameTimeout) }
+	progress := func() { timer.Reset(relayFrameTimeout()) }
 
 	room.mu.Lock()
 	peer := room.readyPeer(role)
 	limit := room.heldCapacity(ip)
 	room.mu.Unlock()
 	if peer != nil {
-		// No process-wide forward slots: each room reads and writes on its
-		// own, so a stalled peer only delays its room. SetReadLimit still
-		// bounds a complete message before any of it reaches the peer.
-		// Read in fixed chunks so the deadline re-arms every 64 KiB even when
-		// the websocket fills a large buffer in one Read (unlike io.ReadAll).
-		data, err := readRelayBody(reader, progress)
-		if err != nil {
-			return false
-		}
-		timer.Stop()
-		return writeRelayFrame(peer, relayFrame{kind: kind, data: data, from: ip}) == nil
+		// No process-wide forward slots: each room forwards on its own, so a
+		// stalled peer only delays its room. The message streams through in
+		// pieces, so this connection holds one piece, not the message.
+		return forwardRelayMessage(peer, kind, reader, progress)
 	}
 	data, fits, err := readRelayHeld(reader, limit, progress)
 	if err != nil {
@@ -544,6 +639,48 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 		conn.Close(websocket.StatusPolicyViolation, "too much data before the other peer joined")
 	}
 	return fits
+}
+
+// forwardRelayMessage streams one message from reader to peer in
+// relayThroughputChunk pieces. Every piece read or written re-arms both the
+// sender's deadline (progress) and the peer's, so a transfer that moves at
+// either end goes on, and one that moves at neither is cut. A message the
+// relay stops partway, too large or stalled, is never finished: the room's end
+// then sends the peer a close frame inside the message, which every client
+// reads as an error. A sender whose connection ends cleanly between frames
+// reads to the websocket library as the end of its message, so that message
+// is finished as sent; sync's end-to-end seal rejects it.
+func forwardRelayMessage(peer *websocket.Conn, kind websocket.MessageType, reader io.Reader, progress func()) bool {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	timer := time.AfterFunc(relayFrameTimeout(), cancel)
+	defer timer.Stop()
+	moved := func() {
+		progress()
+		timer.Reset(relayFrameTimeout())
+	}
+	w, err := peer.Writer(ctx, kind)
+	if err != nil {
+		return false
+	}
+	chunk := make([]byte, relayThroughputChunk)
+	for {
+		n, err := reader.Read(chunk)
+		if n > 0 {
+			moved()
+			if _, werr := w.Write(chunk[:n]); werr != nil {
+				peer.CloseNow()
+				return false
+			}
+			moved()
+		}
+		if err == io.EOF {
+			return w.Close() == nil
+		}
+		if err != nil {
+			return false
+		}
+	}
 }
 
 // readRelayBody copies a complete websocket message in fixed-size pieces and
@@ -646,7 +783,7 @@ func (room *relayRoom) hold(frame relayFrame) bool {
 func writeRelayFrame(conn *websocket.Conn, frame relayFrame) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	timer := time.AfterFunc(relayFrameTimeout, cancel)
+	timer := time.AfterFunc(relayFrameTimeout(), cancel)
 	defer timer.Stop()
 	w, err := conn.Writer(ctx, frame.kind)
 	if err != nil {
@@ -659,7 +796,7 @@ func writeRelayFrame(conn *websocket.Conn, frame relayFrame) error {
 			_ = w.Close()
 			return err
 		}
-		timer.Reset(relayFrameTimeout)
+		timer.Reset(relayFrameTimeout())
 		buf = buf[chunk:]
 	}
 	return w.Close()

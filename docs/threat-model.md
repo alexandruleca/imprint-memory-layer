@@ -54,7 +54,7 @@ Each memory's `origin` names the Imprint write path that stored it; callers cann
 - **Sync uses established cryptography only.**
   SPAKE2 turns the share code's PIN into a key, HKDF-SHA256 derives a key per direction, and AES-256-GCM seals every frame ([sync](sync.md#end-to-end-encryption)).
   The relay sees sizes and timing, never content.
-  The relay also bounds admitted WebSocket connections, waiting data and message I/O time ([ADR 0383](adr/0383-relay-work-is-bounded-by-connection-and-message-limits.md)).
+  The relay also bounds admitted WebSocket connections, waiting data and message I/O time ([ADR 0383](adr/0383-relay-work-is-bounded-by-connection-and-message-limits.md)), streams paired messages so a connection holds one piece of one, and behind a proxy it trusts counts each client on its own ([ADR 0388](adr/0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md)).
   The serving device approves every one-time session, whatever device it names; paired devices sync without asking ([ADR 0366](adr/0366-every-one-time-sync-waits-for-the-serving-sides-approval.md)).
 - **Redaction runs on every write** and before every model call, and a write fails rather than store less redaction ([ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md)).
 

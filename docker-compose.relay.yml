@@ -6,7 +6,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    command: ["relay", "--port", "8430"]
+    # Only Traefik reaches the relay on its overlay network, so the relay counts
+    # clients by the X-Forwarded-For that Traefik sends from those private ranges.
+    command: ["relay", "--port", "8430", "--trusted-proxy", "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"]
     deploy:
       replicas: 1
       # An update (e.g. a webhook re-pulling :latest) starts the new relay
