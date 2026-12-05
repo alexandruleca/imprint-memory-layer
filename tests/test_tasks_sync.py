@@ -65,8 +65,8 @@ class TasksSyncTests(unittest.TestCase):
         self.assertEqual(self.cycle_notices('peer'), [])
         self.both()
         [notice] = self.cycle_notices('default')
-        self.assertIn(first, notice['reason'])
-        self.assertIn(second, notice['reason'])
+        self.assertIn(f'{first} waits on {second}', notice['reason'])
+        self.assertIn(f'{second} waits on {first}', notice['reason'])
         self.both()
         for workspace in ('default', 'peer'):
             [current] = self.cycle_notices(workspace)
