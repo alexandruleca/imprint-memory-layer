@@ -85,12 +85,18 @@ def unfolded():
         mcp_output.Shown.holding = original
 
 
-def page(rows: list[dict], query: dict, name: str, workspace: str, tokens) -> dict:
+def render(rows: list[dict], query: dict, name: str, workspace: str) -> str:
+    """The compact search page of view ``name`` for one ranking."""
     from imprint import server
     from imprint.mcp_output import compact_search
     limit, max_chars, _ = VIEWS[name]
-    text = compact_search(rows[:limit], query['text'], workspace, 0, limit, max_chars, server.RELEVANCE_THRESHOLD,
+    return compact_search(rows[:limit], query['text'], workspace, 0, limit, max_chars, server.RELEVANCE_THRESHOLD,
                           server.RELEVANCE_LEXICAL_MIN)
+
+
+def page(rows: list[dict], query: dict, name: str, workspace: str, tokens) -> dict:
+    limit = VIEWS[name][0]
+    text = render(rows, query, name, workspace)
     source = {row['id']: row.get('source', '') for row in rows}
     blocks = [source.get(mid, '') for mid in VISIBLE_ID.findall(text)]
     folded = [source.get(mid, '') for mid in FOLDED_ID.findall(text)]

@@ -384,6 +384,26 @@ class ConversationFoldingProbeTests(unittest.TestCase):
         self.assertLess(low, .5)
         self.assertGreater(high, .5)
 
+    def test_each_fold_is_counted_under_its_own_transcript_or_another_one(self):
+        from evals.memory import folding_conversations as probe
+        a, b, c, d = '1' * 16, '2' * 16, '3' * 16, '4' * 16
+        source = {a: 'conversation/aaa', b: 'conversation/aaa', c: 'conversation/bbb', d: 'conversation/ccc'}
+        text = (f'Workspace: default.\n[1] id:{a} sim:0.5 | source:conversation/aaa\nfirst excerpt\n'
+                f'also: [2] id:{b} conversation/aaa, [3] id:{c} conversation/bbb\n\n'
+                f'[4] id:{d} sim:0.4 | source:conversation/ccc\nsecond excerpt\n')
+        folds = probe.folds(text, source)
+        self.assertEqual(folds, [('conversation/aaa', 'conversation/aaa'), ('conversation/aaa', 'conversation/bbb')])
+        turns = {'s-a': [{'role': 'user', 'content': 'one two three four five six'}],
+                 's-b': [{'role': 'user', 'content': 'one two three four five seven'}]}
+        results = [{'view': 'default', 'folds': folds}, {'view': 'default', 'folds': []},
+                   {'view': 'limit10', 'folds': []}, {'view': 'wide', 'folds': []}]
+        kinds = probe.fold_kinds(results, turns, {'conversation/aaa': 's-a', 'conversation/bbb': 's-b'})
+        self.assertEqual({k: kinds['default'][k] for k in ('folds', 'same_transcript', 'other_transcript',
+                                                           'pages_with_same_transcript_folds')},
+                         {'folds': 2, 'same_transcript': 1, 'other_transcript': 1, 'pages_with_same_transcript_folds': 1})
+        self.assertEqual(kinds['default']['other_pairs'], [{'sessions': ['s-a', 's-b'], 'folds': 1, 'common_shingles': 0.3333}])
+        self.assertEqual(kinds['wide']['folds'], 0)
+
 
 class FoldingProbeTests(unittest.TestCase):
     """evals/memory/folding.py: its queries and its count of one page both ways."""

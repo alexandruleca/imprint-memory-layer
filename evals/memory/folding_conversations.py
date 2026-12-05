@@ -12,7 +12,10 @@ question, and renders every page twice from one hybrid ranking, as
 ``evals.memory.folding`` does for docs/.
 
 The store holds the evidence sessions of the sampled questions, so every
-question's answer is in it among the other questions' sessions.
+question's answer is in it among the other questions' sessions. Each fold is
+counted by kind: a chunk under another chunk of its own transcript (the
+overlap folding is for), or under another transcript, named with the two
+LongMemEval sessions and the share of word 5-shingles they have in common.
 
     python -m evals.memory.folding_conversations --run-dir DIR --collect texts.json
     python -m evals.memory.vectors embed texts.json cache-dir --batch 32
@@ -25,11 +28,12 @@ import contextlib
 import json
 import math
 import random
+import re
 import uuid
 from pathlib import Path
 
-from evals.memory.folding import COMPARED, page, summary, table, unfolded
-from evals.memory.harness import REPO, Tokens, isolate, reset_workspace
+from evals.memory.folding import COMPARED, page, render, summary, table, unfolded
+from evals.memory.harness import FOLDED_ID, REPO, VISIBLE_ID, Tokens, isolate, reset_workspace
 
 DATASET = REPO / 'evals' / 'longmemeval' / 'datasets' / 'longmemeval_s.json'
 # The model and Qdrant binary the other evaluations downloaded, shared
@@ -48,15 +52,21 @@ def session_uuid(session_id: str) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f'longmemeval/{session_id}'))
 
 
-def write_transcripts(chosen: list[dict], folder: Path, cwd: Path) -> dict[str, Path]:
-    """Every evidence session of ``chosen`` as a Claude Code transcript in
-    ``folder``, recorded as working in ``cwd``. Returns session id → path."""
+def evidence(chosen: list[dict]) -> dict[str, list[dict]]:
+    """Every evidence session of ``chosen``, once: session id → turns."""
     sessions = {}
     for question in chosen:
         wanted = set(question['answer_session_ids'])
         for sid, turns in zip(question['haystack_session_ids'], question['haystack_sessions']):
             if sid in wanted:
                 sessions[sid] = turns
+    return sessions
+
+
+def write_transcripts(chosen: list[dict], folder: Path, cwd: Path) -> dict[str, Path]:
+    """Every evidence session of ``chosen`` as a Claude Code transcript in
+    ``folder``, recorded as working in ``cwd``. Returns session id → path."""
+    sessions = evidence(chosen)
     folder.mkdir(parents=True, exist_ok=True)
     cwd.mkdir(parents=True, exist_ok=True)
     paths = {}
@@ -102,10 +112,54 @@ def measure(paths: dict[str, Path], asked: list[dict], out) -> tuple[list[dict],
             with unfolded():
                 before = page(rows, query, name, workspace, tokens)
             row = {'query': query['id'], 'kind': query['kind'], 'view': name, 'unfolded': before,
-                   'folded': page(rows, query, name, workspace, tokens)}
+                   'folded': page(rows, query, name, workspace, tokens),
+                   'folds': folds(render(rows, query, name, workspace), {r['id']: r.get('source', '') for r in rows})}
             results.append(row)
             out.write(json.dumps(row) + '\n')
     return results, {'transcripts': len(paths), 'chunks': chunks}
+
+
+def folds(text: str, source: dict[str, str]) -> list[tuple[str, str]]:
+    """(source of the block, source of the result folded under it) for each
+    result an ``also:`` line of the page names."""
+    out, shown = [], None
+    for line in text.splitlines():
+        block = VISIBLE_ID.match(line)
+        if block:
+            shown = block.group(1)
+        elif line.startswith('also: ') and shown:
+            out += [(source.get(shown, ''), source.get(mid, '')) for mid in FOLDED_ID.findall(line)]
+    return out
+
+
+def shingles(turns: list[dict]) -> set:
+    words = re.findall(r'\w+', ' '.join(turn['content'] for turn in turns).casefold())
+    return {tuple(words[i:i + 5]) for i in range(len(words) - 4)}
+
+
+def fold_kinds(results: list[dict], sessions: dict[str, list[dict]], session_of: dict[str, str]) -> dict:
+    """Per view, the folds under a block of the same transcript and under
+    another one; for the latter, each pair of LongMemEval sessions with the
+    share of their word 5-shingles they have in common (Jaccard)."""
+    out = {}
+    for name in COMPARED:
+        rows = [r for r in results if r['view'] == name]
+        pairs: dict[tuple, int] = {}
+        for r in rows:
+            for shown, folded in r['folds']:
+                if shown != folded:
+                    key = tuple(sorted((session_of.get(shown, shown), session_of.get(folded, folded))))
+                    pairs[key] = pairs.get(key, 0) + 1
+        listed = []
+        for (a, b), count in sorted(pairs.items()):
+            x, y = shingles(sessions.get(a, [])), shingles(sessions.get(b, []))
+            listed.append({'sessions': [a, b], 'folds': count,
+                           'common_shingles': round(len(x & y) / len(x | y), 4) if x | y else None})
+        out[name] = {'folds': sum(len(r['folds']) for r in rows),
+                     'same_transcript': sum(shown == folded for r in rows for shown, folded in r['folds']),
+                     'pages_with_same_transcript_folds': sum(any(s == f for s, f in r['folds']) for r in rows),
+                     'other_transcript': sum(pairs.values()), 'other_pairs': listed}
+    return out
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
@@ -155,6 +209,8 @@ def main(argv=None) -> None:
     root = args.data_dir.parent / 'fold-chat-transcripts'
     paths = write_transcripts(chosen, root / 'claude', root / 'longmemeval-chats')
     asked = queries(chosen, paths)
+    from imprint import cli_conversations
+    session_of = {cli_conversations.identify(str(path))[0]: sid for sid, path in paths.items()}
     collected: set = set()
     cache = vectors.Cache.load(*args.cache) if args.cache else None
     context = vectors.collecting(collected) if args.collect else (vectors.cached(cache) if cache else contextlib.nullcontext())
@@ -166,17 +222,24 @@ def main(argv=None) -> None:
         print(f'{len(collected)} texts to embed in {args.collect}')
         return
     shares = changed_share(results)
+    kinds = fold_kinds(results, evidence(chosen), session_of)
     s = summary(results) | {'dataset_sha256': sha256_file(args.dataset), 'questions': len(asked), 'seed': args.seed,
-                            **stored, 'changed_share': shares,
+                            **stored, 'changed_share': shares, 'fold_kinds': kinds,
                             'embeddings': cache.meta if cache else 'live model',
                             'cache_misses': cache.misses if cache else None}
     (args.run_dir / 'summary.json').write_text(json.dumps(s, indent=2))
-    default = shares['default']
+    default, kind = shares['default'], kinds['default']
+    pairs = '\n'.join(f"| {p['sessions'][0]} | {p['sessions'][1]} | {p['folds']} | {p['common_shingles']:.1%} |"
+                      for p in kind['other_pairs'])
     report = (f"LongMemEval-S, {len(asked)} questions (seed {args.seed}), the evidence sessions of all of them learned "
               f"as Claude Code transcripts: {stored['transcripts']} transcripts, {stored['chunks']} chunks; hybrid "
               f"ranking, top 10; embeddings: {'cache, ' + str(cache.misses) + ' misses' if cache else 'live model'}\n\n"
               f"{table(s)}\n\nFolding changed {default['changed']} of {default['pages']} default pages "
-              f"({default['share']:.1%}, 95% interval {default['wilson95'][0]:.1%} to {default['wilson95'][1]:.1%}).\n")
+              f"({default['share']:.1%}, 95% interval {default['wilson95'][0]:.1%} to {default['wilson95'][1]:.1%}).\n\n"
+              f"Default pages held {kind['folds']} folds: {kind['same_transcript']} put a chunk under another chunk "
+              f"of its own transcript, on {kind['pages_with_same_transcript_folds']} pages; {kind['other_transcript']} "
+              f"put one transcript under another:\n\n| session | session | folds | word 5-shingles in common |\n"
+              f"|---|---|---:|---:|\n{pairs}\n")
     (args.run_dir / 'report.md').write_text(report)
     print(report)
 
