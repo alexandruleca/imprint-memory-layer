@@ -1100,6 +1100,8 @@ def kg_edit(
 ) -> str:
     """Add or end a structured fact.
 
+    An end reaches paired devices once both devices support syncing fact ends.
+
     Args:
         op: "add" (default) or "end"
         subject/predicate/object: Required for op=add

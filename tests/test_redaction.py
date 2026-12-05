@@ -582,6 +582,17 @@ class PropagationTests(unittest.TestCase):
     def facts(self, workspace):
         return [(fact["subject"], fact["object"]) for fact in kg.query(active_only=False, workspace=workspace)]
 
+    def test_a_more_redacted_open_copy_preserves_the_held_fact_end(self):
+        self.prepare()
+        [original] = kg.query(workspace='team')
+        kg.invalidate(original['id'], 'team')
+        [ended] = kg.query(active_only=False, workspace='team')
+        redacted = {**original, 'object': R('npm-token', SECRETS['npm-token'])}
+        self.assertTrue(kg.import_fact(redacted, 'team'))
+        self.assertEqual(kg.query(workspace='team'), [])
+        [replaced] = kg.query(active_only=False, workspace='team')
+        self.assertEqual((replaced['object'], replaced['ended']), (redacted['object'], ended['ended']))
+
     def test_one_scrub_reaches_every_device_and_the_strictest_redaction_wins(self):
         from imprint import cli_scrub
         self.prepare()

@@ -248,8 +248,9 @@ async def exchange(channel, pair, peer, *, provider):
     # the other device may still take a while, so wait as long as for data.
     manifest = await asyncio.to_thread(sync_delta.manifest, pair['workspace'])
     from . import tag_backlog
-    snapshot = {'digest': sync_delta.digest(manifest), 'delta': sync_delta.offered(), 'storing': sync_delta.storing_offered(),
-                **sync_delta.extras_offered(),
+    capabilities = sync_delta.extras_offered()
+    snapshot = {'digest': sync_delta.digest(manifest, fact_ends=capabilities.get('fact_ends') is True),
+                'delta': sync_delta.offered(), 'storing': sync_delta.storing_offered(), **capabilities,
                 # Whether this device tags; a peer that does not leaves its memories to it (ADR 0138).
                 'tagging': tag_backlog.deferring(),
                 'last_local_digest': pair.get('local_digest'), 'last_remote_digest': pair.get('remote_digest')}

@@ -3,11 +3,13 @@ import asyncio
 import io
 import json
 import sqlite3
+import tempfile
 import unittest
 from contextlib import contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
-from imprint import core_memories, imprint_graph, source_snapshots, sync_delta, sync_ws, vectorstore
+from imprint import config, core_memories, imprint_graph, source_snapshots, sync_delta, sync_ws, vectorstore
 
 
 def stream_ok(lines):
@@ -126,6 +128,35 @@ class StreamTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_a_fact_end_reaches_the_peer_and_an_open_copy_cannot_reopen_it(self):
+        fact = {'subject': 'api', 'predicate': 'uses', 'object': 'redis', 'valid_from': 1.0}
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(config, 'get_data_dir', return_value=Path(directory)), \
+             patch.object(vectorstore, '_scroll_all', return_value=[]), \
+             patch.object(source_snapshots, 'list_metadata', return_value=[]):
+            try:
+                config.register_workspace('peer')
+                imprint_graph.import_fact(fact, 'default')
+                imprint_graph.import_fact(fact, 'peer')
+                [original] = imprint_graph.query(workspace='default')
+                imprint_graph.invalidate(original['id'], 'default')
+                [ended] = imprint_graph.query(active_only=False, workspace='default')
+                keys = sync_delta.wanted(sync_delta.manifest('default'), sync_delta.manifest('peer'))
+                self.assertEqual(keys['facts'], [sync_delta._fact_key(fact)])
+                chunks = sync_delta.export_chunks('default', keys)
+                for stream in chunks:
+                    buffer = Path(directory) / 'sync.jsonl'
+                    buffer.write_text('\n'.join(stream), encoding='utf-8')
+                    sync_ws.process_import_buffer(str(buffer), 'peer')
+                self.assertEqual(imprint_graph.query(workspace='peer'), [])
+                self.assertFalse(imprint_graph.import_fact(fact, 'peer'))
+                self.assertFalse(imprint_graph.import_fact({**fact, 'ended': ended['ended'] - 1}, 'peer'))
+                self.assertTrue(imprint_graph.import_fact({**fact, 'ended': ended['ended'] + 1}, 'peer'))
+                [received] = imprint_graph.query(active_only=False, workspace='peer')
+                self.assertEqual(received['ended'], ended['ended'] + 1)
+            finally:
+                imprint_graph._close_all()
+
     def test_lists_what_sync_can_change_without_vectors(self):
         def scroll(fields, workspace=None, with_vectors=False):
             self.assertFalse(with_vectors)
@@ -135,8 +166,8 @@ class ManifestTests(unittest.TestCase):
 
         conn = sqlite3.connect(':memory:')
         conn.row_factory = sqlite3.Row
-        conn.execute('CREATE TABLE facts (subject, predicate, object, valid_from)')
-        conn.execute("INSERT INTO facts VALUES ('a', 'knows', 'b', 1)")
+        conn.execute('CREATE TABLE facts (subject, predicate, object, valid_from, ended)')
+        conn.execute("INSERT INTO facts VALUES ('a', 'knows', 'b', 1, NULL)")
 
         @contextmanager
         def connection(workspace):
