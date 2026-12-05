@@ -103,6 +103,13 @@ print(json.dumps({**s, 'mem_total': mem_total, 'by_project': by_project}))`)
 	port, _ := serverStatus["port"].(float64)
 	if running {
 		fmt.Printf("  %s Qdrant server  http://%s:%d  (pid %d)\n", check(true), host, int(port), int(pid))
+		// A daemon an earlier release started requires no key until it restarts (ADR 0345).
+		switch access, _ := serverStatus["access"].(string); access {
+		case "open":
+			fmt.Printf("  %s Qdrant requires no key: run imprint server stop, and the next command starts it with one\n", check(false))
+		case "refused":
+			fmt.Printf("  %s Qdrant refuses Imprint's key: run imprint server stop, and the next command restarts it\n", check(false))
+		}
 	} else {
 		fmt.Printf("  %s Qdrant server  (not running — auto-spawns on next call)\n", check(false))
 	}

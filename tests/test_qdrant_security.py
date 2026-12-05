@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 from imprint import qdrant_runner as runner
@@ -62,6 +63,166 @@ class QdrantBoundaryTests(unittest.TestCase):
             open_url.return_value.__enter__.return_value.status = 200
             self.assertTrue(runner.is_running())
             open_url.assert_called_once_with(f'http://[::1]:{runner.QDRANT_PORT}/readyz', timeout=1.0)
+
+
+class QdrantKeyTests(unittest.TestCase):
+    """The managed daemon requires a key every Imprint client sends (ADR 0345)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.data = Path(directory.name)
+        for item in (patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory.name}),
+                     patch.object(runner, 'DISABLE_SPAWN', False), patch.object(runner, 'QDRANT_HOST', '127.0.0.1')):
+            item.start()
+            self.addCleanup(item.stop)
+        os.environ.pop(runner.KEY_ENV, None)
+
+    def spawned_env(self, inherited=None):
+        with patch.dict(os.environ, inherited or {}), patch.object(runner.subprocess, 'Popen') as spawn:
+            spawn.return_value.pid = 1234
+            runner._spawn(Path('qdrant'))
+        options = spawn.call_args.kwargs
+        options['stdout'].close()
+        return options['env']
+
+    def test_the_daemon_requires_a_key_made_once_and_kept_private(self):
+        env = self.spawned_env({'QDRANT__SERVICE__API_KEY': 'inherited',
+                                'QDRANT__SERVICE__READ_ONLY_API_KEY': 'reader'})
+        key_file = self.data / 'qdrant.key'
+        key = key_file.read_text().strip()
+        self.assertGreaterEqual(len(key), 40)
+        self.assertEqual(env['QDRANT__SERVICE__API_KEY'], key)
+        self.assertNotIn('QDRANT__SERVICE__READ_ONLY_API_KEY', env)
+        if os.name == 'posix':
+            self.assertEqual(key_file.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(runner.api_key(), key)
+        self.assertEqual(runner.headers(), {'api-key': key})
+        self.assertEqual(self.spawned_env()['QDRANT__SERVICE__API_KEY'], key)
+
+    def test_processes_starting_together_share_one_key(self):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(8) as workers:
+            keys = set(workers.map(lambda _: runner.api_key(), range(16)))
+        self.assertEqual(len(keys), 1)
+        self.assertEqual(keys, {(self.data / 'qdrant.key').read_text().strip()})
+
+    def test_the_variable_overrides_the_file(self):
+        (self.data / 'qdrant.key').write_text('from-file\n')
+        with patch.dict(os.environ, {runner.KEY_ENV: ' shared '}):
+            self.assertEqual(runner.api_key(), 'shared')
+        self.assertEqual(runner.api_key(), 'from-file')
+
+    def test_an_external_server_gets_a_key_only_when_given_one(self):
+        with patch.object(runner, 'DISABLE_SPAWN', True):
+            self.assertIsNone(runner.api_key())
+            self.assertEqual(runner.headers(), {})
+            self.assertFalse((self.data / 'qdrant.key').exists())
+            (self.data / 'qdrant.key').write_text('external\n')
+            self.assertEqual(runner.api_key(), 'external')
+
+    def answers(self, *codes):
+        """urlopen answering /collections with each code in turn."""
+        replies = list(codes)
+        seen = []
+
+        def urlopen(request, timeout):
+            seen.append(dict(request.header_items()))
+            code = replies.pop(0)
+            if code is None:
+                raise runner.urllib.error.URLError('refused')
+            if code >= 400:
+                raise runner.urllib.error.HTTPError(request.full_url, code, 'no', {}, None)
+            response = unittest.mock.MagicMock()
+            response.__enter__.return_value.status = code
+            return response
+        return patch.object(runner.urllib.request, 'urlopen', side_effect=urlopen), seen
+
+    def test_access_tells_a_keyed_daemon_from_an_open_one_and_a_refusal(self):
+        key = runner.api_key()
+        for codes, expected in (((200,), 'open'), ((401, 200), 'key'), ((401, 401), 'refused'),
+                                ((None,), 'unknown'), ((401, 500), 'unknown')):
+            opened, seen = self.answers(*codes)
+            with self.subTest(codes=codes), opened:
+                self.assertEqual(runner.access(), expected)
+                self.assertNotIn('Api-key', seen[0])
+                if len(seen) > 1:
+                    self.assertEqual(seen[1]['Api-key'], key)
+
+    def test_clients_send_the_key_over_plain_http_without_a_warning(self):
+        import warnings
+        import qdrant_client
+        with patch.object(runner, 'ensure_running', return_value=('127.0.0.1', 6333)), \
+                patch.object(runner, 'access', return_value='key'), \
+                patch.object(qdrant_client, 'QdrantClient') as made, warnings.catch_warnings():
+            warnings.simplefilter('error')
+            runner.client(timeout=10)
+        options = made.call_args.kwargs
+        self.assertEqual(options['api_key'], runner.api_key())
+        self.assertIs(options['https'], False)
+        self.assertIs(options['prefer_grpc'], False)
+        with patch.object(runner, 'ensure_running', return_value=('127.0.0.1', 6333)), \
+                patch.object(runner, 'access', return_value='key'), warnings.catch_warnings():
+            warnings.simplefilter('error')
+            runner.client(timeout=10).close()
+
+    def test_a_refused_key_says_how_to_restart_the_daemon(self):
+        with patch.object(runner, 'ensure_running', return_value=('127.0.0.1', 6333)), \
+                patch.object(runner, 'access', return_value='refused'):
+            with self.assertRaisesRegex(RuntimeError, 'imprint server stop'):
+                runner.client()
+
+
+class RestartingClientTests(unittest.TestCase):
+    """A process's client starts a stopped daemon again (audit A7)."""
+
+    def refused(self):
+        import httpx
+        from qdrant_client.http.exceptions import ResponseHandlingException
+        return ResponseHandlingException(httpx.ConnectError('Connection refused'))
+
+    def test_a_refused_call_starts_the_daemon_and_is_made_once_more(self):
+        inner = unittest.mock.Mock()
+        inner.search.side_effect = [self.refused(), ['hit']]
+        with patch.object(runner, 'ensure_running') as start:
+            self.assertEqual(runner.Restarting(inner).search('memories', limit=3), ['hit'])
+        start.assert_called_once_with()
+        self.assertEqual(inner.search.call_count, 2)
+        inner.search.assert_called_with('memories', limit=3)
+
+    def test_other_failures_are_not_retried(self):
+        from qdrant_client.http.exceptions import UnexpectedResponse
+        for error in (UnexpectedResponse(401, 'Unauthorized', b'', {}), ValueError('bad filter')):
+            inner = unittest.mock.Mock()
+            inner.search.side_effect = error
+            with self.subTest(error=type(error).__name__), patch.object(runner, 'ensure_running') as start:
+                with self.assertRaises(type(error)):
+                    runner.Restarting(inner).search('memories')
+                start.assert_not_called()
+                self.assertEqual(inner.search.call_count, 1)
+
+    def test_a_daemon_that_stays_down_reports_why(self):
+        inner = unittest.mock.Mock()
+        inner.search.side_effect = self.refused()
+        with patch.object(runner, 'ensure_running', side_effect=RuntimeError('Qdrant failed to become ready')):
+            with self.assertRaisesRegex(RuntimeError, 'failed to become ready'):
+                runner.Restarting(inner).search('memories')
+
+    def test_plain_attributes_pass_through(self):
+        inner = unittest.mock.Mock(spec=['init_options', 'close'])
+        inner.init_options = {'host': '127.0.0.1'}
+        self.assertEqual(runner.Restarting(inner).init_options, {'host': '127.0.0.1'})
+
+
+class NeighborErrorTests(unittest.TestCase):
+    def test_a_failing_store_is_reported_rather_than_no_neighbors(self):
+        from imprint import cli_viz
+        client = unittest.mock.Mock()
+        client.retrieve.side_effect = RuntimeError('Qdrant is unreachable')
+        with patch.object(cli_viz.vs, '_ensure_collection', return_value=(client, 'memories')), \
+                patch.object(cli_viz.vs, 'resolve_point_id', return_value='00000000-0000-0000-0000-000000000001'):
+            with self.assertRaisesRegex(RuntimeError, 'unreachable'):
+                cli_viz.get_neighbors('abc123')
 
 
 class QdrantLogTests(unittest.TestCase):

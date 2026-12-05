@@ -92,6 +92,12 @@ def report(project_dir: Path, probe_mcp: bool = False) -> dict:
     running = qdrant_runner.is_running()
     checks.append({'name': 'qdrant', 'status': 'ok' if running else 'not-running',
                    'detail': 'Ready' if running else 'Not started; search can start the local daemon.', 'action': ''})
+    if running and not qdrant_runner.DISABLE_SPAWN:
+        # A daemon an earlier release started requires no key until it restarts (ADR 0345).
+        access = qdrant_runner.access()
+        check('qdrant:key', access == 'key', {'key': 'Requires Imprint\'s key', 'open': 'Requires no key',
+                                               'refused': 'Refuses Imprint\'s key'}.get(access, 'Did not answer'),
+              'Run imprint server stop; the next Imprint command starts Qdrant with its key.')
     try:  # Whether agents still search first with the short rules block (ADR 0214).
         from . import search_first
         for row in search_first.comparison():

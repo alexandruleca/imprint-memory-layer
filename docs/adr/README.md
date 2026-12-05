@@ -47,6 +47,7 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0036](0036-move-memories-between-projects.md) **Move memories between projects.** Projects place memories their writers named; workspace rules applied at every write keep moves through refresh, learning and sync, without changing source keys. Amended by [ADR 0134](0134-placement-rules-and-organize-proposals-sync.md) (rules travel to paired devices).
 - [ADR 0058](0058-recall-batched-reads-with-optional-local-planning.md) **Recall: batched reads with optional local planning.** One additive read-only `recall` tool runs several read steps concurrently under one budget; without a plan it is `search`; an opt-in local model may add steps and answer with checked citations.
 - [ADR 0063](0063-auto-spawned-local-qdrant-server.md) **Run Qdrant as an auto-spawned local server.** Every Imprint process reaches one Qdrant server on loopback that the first process to need it starts; embedded mode admits one process at a time.
+- [ADR 0345](0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md) **Imprint's Qdrant requires a key every Imprint client sends.** The managed daemon starts with an API key from `data/qdrant.key` (mode `0600`, made on first use; `IMPRINT_QDRANT_API_KEY` overrides it) and every client connects through `qdrant_runner.client()`; a daemon an earlier release started requires none until it is stopped, which `imprint status` and `imprint doctor` point out.
 - [ADR 0204](0204-qdrant-logs-its-own-events-and-its-log-stays-bounded.md) **Qdrant logs its own events, and its log stays bounded.** The daemon logs at `info,actix_web=warn` (no line per request), and `qdrant.log` is cut back to its last megabyte past 10 MB, at start everywhere and on connect on Linux and macOS.
 - [ADR 0065](0065-qdrant-over-lancedb-as-the-vector-store.md) **Qdrant over LanceDB as the vector store.** Memories live in Qdrant, reached through its server API so the auto-spawned local server and a separately run one serve the same code; it replaced LanceDB, which as the owner recalls could not run as a remote server.
 
@@ -760,6 +761,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0342](0342-only-the-person-changes-the-dispatchers-instructions-and-dispatched-sessions-change-no-skill.md) | 2026-12-05 | Accepted | Only the person changes the Dispatcher's instructions, and Dispatched sessions change no skill |
 | [0343](0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md) | 2026-12-05 | Accepted | Only the person clears a Question that waits for them or takes user off a Task |
 | [0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md) | 2026-12-05 | Accepted | The dashboard secret also guards the Board, core memories, skills, sync and settings |
+| [0345](0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md) | 2026-12-05 | Accepted | Imprint's Qdrant requires a key every Imprint client sends |
 
 ## How to write and maintain ADRs
 

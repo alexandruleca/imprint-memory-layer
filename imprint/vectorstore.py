@@ -72,8 +72,7 @@ def _get_client() -> QdrantClient:
     global _client
     if _client is not None:
         return _client
-    host, port = qdrant_runner.ensure_running()
-    _client = QdrantClient(host=host, port=port, prefer_grpc=False, timeout=30.0)
+    _client = qdrant_runner.client(timeout=30.0)
     return _client
 
 

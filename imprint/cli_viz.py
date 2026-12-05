@@ -332,15 +332,13 @@ def get_neighbors(node_id: str, k: int = 10, workspace: str | None = None) -> di
     except ValueError:
         return {"source": node_id, "neighbors": []}
 
-    try:
-        pts = client.retrieve(
-            collection_name=coll,
-            ids=[point_uuid],
-            with_vectors=True,
-            with_payload=["_mid"],
-        )
-    except Exception:
-        return {"source": node_id, "neighbors": []}
+    # A failing store raises: "no neighbors" would tell the caller the id is wrong.
+    pts = client.retrieve(
+        collection_name=coll,
+        ids=[point_uuid],
+        with_vectors=True,
+        with_payload=["_mid"],
+    )
 
     if not pts:
         return {"source": node_id, "neighbors": []}
@@ -349,16 +347,13 @@ def get_neighbors(node_id: str, k: int = 10, workspace: str | None = None) -> di
     if isinstance(vec, dict):
         vec = vec.get(config.QDRANT_VECTOR_NAME)
 
-    try:
-        hits = client.query_points(
-            collection_name=coll,
-            query=vec,
-            using=config.QDRANT_VECTOR_NAME,
-            limit=k + 1,
-            with_payload=["_mid", "content", "project", "type", "source", "tags"],
-        ).points
-    except Exception:
-        return {"source": node_id, "neighbors": []}
+    hits = client.query_points(
+        collection_name=coll,
+        query=vec,
+        using=config.QDRANT_VECTOR_NAME,
+        limit=k + 1,
+        with_payload=["_mid", "content", "project", "type", "source", "tags"],
+    ).points
 
     neighbors = []
     for h in hits:

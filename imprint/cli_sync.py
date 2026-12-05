@@ -206,7 +206,8 @@ def _download_snapshot_http(coll: str, snap_name: str, dest: Path) -> None:
     url = f"http://{host}:{port}/collections/{coll}/snapshots/{snap_name}"
     try:
         import httpx
-        with httpx.stream("GET", url, timeout=300.0) as resp:
+        from . import qdrant_runner
+        with httpx.stream("GET", url, headers=qdrant_runner.headers(), timeout=300.0) as resp:
             resp.raise_for_status()
             with open(dest, "wb") as f:
                 for chunk in resp.iter_bytes(1024 * 1024):

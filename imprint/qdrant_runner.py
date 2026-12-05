@@ -15,6 +15,9 @@ Lifecycle:
 The daemon survives the parent process (start_new_session=True). Stops when
 the user runs `imprint stop` or when the OS kills it. PID file at
 data/qdrant.pid lets us restart cleanly without orphaning processes.
+
+The daemon requires an API key, kept in data/qdrant.key, on every request
+except its health probes; `client()` connects with it (ADR 0345).
 """
 
 from __future__ import annotations
@@ -24,13 +27,16 @@ import logging
 import tempfile
 import os
 import platform
+import secrets
 import shutil
 import signal
 import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
 import urllib.request
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -49,6 +55,8 @@ QDRANT_GRPC_PORT = config.QDRANT_GRPC_PORT
 DISABLE_SPAWN = config.QDRANT_NO_SPAWN
 
 _READY_TIMEOUT_S = float(os.environ.get("IMPRINT_QDRANT_READY_TIMEOUT_S", "30"))
+# Overrides data/qdrant.key, for a server shared with another data folder.
+KEY_ENV = "IMPRINT_QDRANT_API_KEY"
 
 
 def _bin_dir() -> Path:
@@ -111,6 +119,49 @@ def _storage_dir() -> Path:
     return config.get_data_dir() / "qdrant_storage"
 
 
+def _key_file() -> Path:
+    return config.get_data_dir() / "qdrant.key"
+
+
+def _read_key(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def api_key() -> str | None:
+    """The key Imprint's clients send, and its managed daemon requires.
+
+    IMPRINT_QDRANT_API_KEY when set, else data/qdrant.key. The managed
+    daemon's key is made on first use, readable by this user only; for an
+    external server (qdrant.no_spawn) put its key in that file or the
+    variable, or leave both out when it needs none."""
+    configured = os.environ.get(KEY_ENV, "").strip()
+    if configured:
+        return configured
+    path = _key_file()
+    key = _read_key(path)
+    if key or DISABLE_SPAWN:
+        return key or None
+    with _exclusive("qdrant-key.lock", "create Qdrant's key"):
+        key = _read_key(path)
+        if not key:
+            key = secrets.token_urlsafe(32)
+            temporary = path.with_name(f".qdrant.key.{os.getpid()}.tmp")
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(key + "\n")
+            os.replace(temporary, path)
+    return key
+
+
+def headers() -> dict[str, str]:
+    """HTTP headers for a request Imprint makes to Qdrant itself."""
+    key = api_key()
+    return {"api-key": key} if key else {}
+
+
 def _snapshots_dir() -> Path:
     return config.get_data_dir() / "qdrant_snapshots"
 
@@ -129,6 +180,88 @@ def is_running() -> bool:
             return 200 <= resp.status < 300
     except Exception:
         return False
+
+
+def access() -> str:
+    """How the running server treats Imprint: "key" when it requires the key
+    Imprint holds, "open" when it requires none (a daemon an earlier release
+    started, or an external server without one), "refused" when it refuses
+    Imprint's key, "unknown" when it did not answer."""
+    def probe(extra: dict[str, str]) -> int | None:
+        request = urllib.request.Request(f"{_server_url()}/collections", headers=extra)
+        try:
+            with urllib.request.urlopen(request, timeout=2.0) as resp:
+                return resp.status
+        except urllib.error.HTTPError as error:
+            return error.code
+        except OSError:
+            return None
+    bare = probe({})
+    if bare is not None and 200 <= bare < 300:
+        return "open"
+    if bare not in (401, 403):
+        return "unknown"
+    key = headers()
+    answer = probe(key) if key else bare
+    if answer is not None and 200 <= answer < 300:
+        return "key"
+    return "refused" if answer in (401, 403) else "unknown"
+
+
+def client(timeout: float = 30.0, **options):
+    """A client of the running server, started first when it is managed and
+    down, that sends Imprint's key. Raises when the server refuses it."""
+    from qdrant_client import QdrantClient
+    host, port = ensure_running()
+    if access() == "refused":
+        where = f"{KEY_ENV}" if os.environ.get(KEY_ENV, "").strip() else str(_key_file())
+        hint = ("Run `imprint server stop`; the next Imprint command starts it with this key."
+                if not DISABLE_SPAWN else "Give Imprint the server's key in that file or the variable.")
+        raise RuntimeError(f"Qdrant at {_server_url()} refuses the key in {where}. {hint}")
+    options.setdefault("prefer_grpc", False)
+    with warnings.catch_warnings():
+        # Plain HTTP to a loopback daemon is the design: the key keeps other
+        # local programs and web pages out, not eavesdroppers on the wire.
+        warnings.filterwarnings("ignore", message="Api key is used with an insecure connection")
+        made = QdrantClient(host=host, port=port, api_key=api_key(), https=False, timeout=timeout, **options)
+    return Restarting(made)
+
+
+def _unreachable(error: BaseException) -> bool:
+    """The request never reached a server: nothing listened on the port."""
+    import httpx
+    from qdrant_client.http.exceptions import ResponseHandlingException
+    if isinstance(error, ResponseHandlingException):
+        error = error.source
+    return isinstance(error, httpx.ConnectError)
+
+
+class Restarting:
+    """A Qdrant client that starts the managed daemon again when it stopped.
+
+    A process keeps its client for its lifetime; without this, a daemon that
+    stopped (killed, `imprint server stop`, a crash) left every later call of
+    a running MCP server or dashboard failing until something else started
+    it. A call whose connection was refused never reached a server, so it is
+    made again, once, after `ensure_running()`."""
+
+    def __init__(self, client):
+        self._client = client
+
+    def __getattr__(self, name: str):
+        attribute = getattr(self._client, name)
+        if not callable(attribute):
+            return attribute
+
+        def call(*args, **kwargs):
+            try:
+                return attribute(*args, **kwargs)
+            except Exception as error:
+                if not _unreachable(error):
+                    raise
+                ensure_running()
+                return attribute(*args, **kwargs)
+        return call
 
 
 def _wait_until_ready(timeout: float = _READY_TIMEOUT_S) -> bool:
@@ -248,6 +381,10 @@ def _spawn(binary: Path) -> int:
     # Qdrant settings must not open a cluster listener or enable wildcard CORS.
     env["QDRANT__CLUSTER__ENABLED"] = "false"
     env["QDRANT__SERVICE__ENABLE_CORS"] = "false"
+    # Every request but the health probes needs Imprint's key (ADR 0345); an
+    # inherited read-only key would let its holder read every memory.
+    env["QDRANT__SERVICE__API_KEY"] = api_key()
+    env.pop("QDRANT__SERVICE__READ_ONLY_API_KEY", None)
     # Qdrant takes its log filter from QDRANT__LOG_LEVEL, not RUST_LOG. At
     # info, actix logs every HTTP request: 1.26 GB in three days on a device
     # with background tagging. Qdrant's own events stay at info (ADR 0204).
@@ -394,6 +531,7 @@ def stop() -> bool:
 
 
 def status() -> dict:
+    running = is_running()
     pid_file = _pid_file()
     pid = None
     if pid_file.exists():
@@ -404,9 +542,10 @@ def status() -> dict:
     return {
         "host": QDRANT_HOST,
         "port": QDRANT_PORT,
-        "running": is_running(),
+        "running": running,
         "pid": pid,
         "pid_alive": pid is not None and _is_pid_alive(pid),
+        "access": access() if running else None,
         "log": str(_log_file()),
         "storage": str(_storage_dir()),
     }
