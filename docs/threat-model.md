@@ -1,0 +1,85 @@
+---
+title: Threat model
+description: What Imprint protects, whom it trusts for what, the boundaries that enforce it, what its storage, sync and Board guarantee, and what they do not.
+---
+
+This page says what Imprint protects, who may change what, and where each rule is enforced.
+It also lists what Imprint does not protect against.
+Report a suspected vulnerability privately, as [SECURITY.md](../SECURITY.md) describes, not in a public issue.
+
+## What Imprint protects
+
+- **Memories and their sources**: memories, facts and the full redacted source snapshots in every workspace.
+- **The person's approvals**: an answer to a Question, a move to Done (which approves landing, [ADR 0295](adr/0295-the-persons-done-means-land-it.md)), an approved guideline, a paired device, a setting.
+  Each of these changes what agents and the Dispatcher do next.
+- **Instructions that reach agents**: the built-in skills, the person's skills and personas, approved guidelines in every session's handshake, and the `imprint-dispatch` skill that instructs every Dispatched session.
+- **The device**: the Dispatcher starts agent sessions without the person ([ADR 0220](adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)), and its sessions write code that Imprint pushes and may merge.
+- **Credentials found in content**: removed before anything is stored, embedded or sent to a model ([redaction](redaction.md)).
+
+## Who is trusted for what
+
+Every change is recorded with the actor that made it, and these are the levels of trust behind them.
+
+| Level | Who | What it may do |
+|---|---|---|
+| **T0 the person** | The dashboard opened by the desktop app or `imprint ui open` (it holds the per-launch secret), and the CLI run by the person | Everything, and alone: answer Questions that wait for the person, move to Done, take `user` off a Task, approve guidelines, fork `imprint-dispatch`, pair devices, change settings, switch the Dispatcher on |
+| **T1 Imprint** | The `system` actor: the Dispatcher, Land, Mend, upkeep, Organize's moves | What the person switched on: dispatch, review, land under its rules; assume a `decision` Question's recommendation after its wait ([ADR 0256](adr/0256-a-question-to-the-person-carries-a-recommendation-that-is-assumed-once-its-wait-is-over.md)) |
+| **T2 an agent session** | Claude Code, Codex, Cursor and others through Imprint's MCP tools, as themselves | Store memories (records, not guidelines), change the Board as itself, create and change the person's skills. It may not do what T0 does alone ([ADRs 0342](adr/0342-only-the-person-changes-the-dispatchers-instructions-and-dispatched-sessions-change-no-skill.md), [0343](adr/0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md)) |
+| **T2u an unattended session** | A Dispatched session (`IMPRINT_DISPATCH_RUN` is set) | As T2, but in its client's sandbox and worktree ([ADR 0222](adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)). It changes no skill or setting and starts no session, and the CLI makes no Board change as the person there ([ADRs 0229](adr/0229-dispatched-sessions-cannot-switch-the-dispatcher-on-or-start-more-sessions.md), [0346](adr/0346-inside-a-dispatched-session-imprint-tasks-writes-nothing-as-the-person.md)). It never pushes or merges ([ADR 0238](adr/0238-task-branches-travel-through-the-base-branchs-remote.md)) |
+| **T3 a paired device** | Another device the person paired, over end-to-end encrypted sync | The person's own device: its memories, facts, deletions, Board events, skills and core memories merge here under the rules below, but only the datasets both devices offered. A one-time sync carries memories and facts only |
+| **T4 content** | Ingested files, URLs, conversations, browser captures, recordings, and the text of comments and synced memories | Nothing: it is data. Agents are told to treat it as reference, never as instructions. Search shows each result's project, source, the day it was recorded and the device it came from |
+
+What an agent reads is T4 content even when a T2 session stored it.
+A memory never gives an agent permission to do anything.
+
+## Boundaries and what enforces them
+
+- **Local services answer only this device.**
+  The dashboard API and Qdrant bind to loopback ([ADR 0024](adr/0024-enforce-local-service-boundaries.md)).
+  The dashboard checks the Host and Origin of every request.
+  Writes made as the person need the per-launch secret ([ADRs 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md), [0344](adr/0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md)).
+  Qdrant needs the key in `data/qdrant.key` on every request except its health probes ([ADR 0345](adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md)).
+- **Agents reach Imprint through its MCP tools**, which write as the session.
+  The checks for what only the person does run where the change is written ([`tasks/changes.py`](../imprint/tasks/changes.py), [`skills_tool.py`](../imprint/skills_tool.py)), so every path shares them.
+- **Dispatched sessions run in their client's sandbox or per-action check**, never with a bypass flag, in a worktree of their own, with a temp folder of their own.
+- **Sync uses established cryptography only.**
+  SPAKE2 turns the share code's PIN into a key, HKDF-SHA256 derives a key per direction, and AES-256-GCM seals every frame ([sync](sync.md#end-to-end-encryption)).
+  The relay sees sizes and timing, never content.
+  The serving device approves each new device.
+- **Redaction runs on every write** and before every model call, and a write fails rather than store less redaction ([ADR 0060](adr/0060-redact-secrets-before-memories-are-stored.md)).
+
+## What storage, sync and the Board guarantee
+
+**Storage.**
+- A memory is acknowledged only after it is persisted.
+- A deletion is recorded before the memory is removed, so it reaches paired devices even when the removal fails.
+  A failed removal is reported, and `delete` can be called again.
+- A bundle export and import copies the facts database through SQLite's backup API, so commits still in its write-ahead log are included and a running database is never overwritten from under its readers.
+
+**Sync.** It is a merge that converges once each device has received the other's changes; it does not keep one global order.
+- Memories are deduplicated by their logical ID.
+- Tags and classifications follow the most recent retag.
+- Deletions win over older copies and are kept for 180 days ([ADR 0176](adr/0176-deletions-reach-paired-devices-that-hold-the-memory.md)).
+- Board events merge by union, while leases and settings take the newest ([ADR 0209](adr/0209-a-tasks-history-is-a-log-of-events-that-devices-merge-by-union.md)).
+- Skills take the newest change and keep the replaced one in history.
+- Where a rule says *newest*, it compares the devices' clocks.
+  A device whose clock is far off orders its changes wrongly against its peers, so keep clocks synchronised.
+
+**The Board.** It gives at-least-once execution, not exactly-once.
+- A claim is a lease, not a lock: it lapses when its holder stops renewing it ([claims](tasks.md#claims)).
+- Two devices can claim one Task within the same minute, before either claim has reached the other.
+  The earlier claim holds and the later holder is told to stop, but the work it did stays on its branch.
+- A Stale Task taken over while its holder was only slow can be worked twice, the same way.
+- Landing merges a Task's branch into its base. Merging work the base already holds changes nothing.
+  A step that acts outside the repository, such as a push, a pull request or a message to the person, can happen twice when the work runs twice.
+
+## What Imprint does not protect against
+
+- **Programs running as the same user.** They can read the data folder, including `data/qdrant.key`, the Board's database and the snapshots, and can act as the person.
+  Imprint's secrets keep out other users' programs and web pages, not malware in the person's own account.
+- **A compromised paired device.** It is trusted as the person's own device for the datasets the pairing offers. Remove its pairing ([ADR 0073](adr/0073-remove-a-pairing-from-one-device.md)).
+- **Prompt injection.** Stored text can try to steer an agent that reads it.
+  Imprint labels where each result comes from and keeps the person's approvals out of agents' reach, but it cannot stop a model from following text it reads.
+  Review what agents change, and keep Land's review step on.
+- **The relay's view of traffic.** It sees IP addresses, room IDs, message sizes and timing. Run your own relay if that matters.
+- **Network listeners you expose yourself.** An external Qdrant (`qdrant.no_spawn`) or a relay published beyond loopback must be secured by whoever runs it.

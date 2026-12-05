@@ -15,7 +15,7 @@ Start with the [architecture overview](architecture.md), then the subsystems: [i
 
 ## Building and operating
 
-[Building and releases](building.md), [Docker](docker.md) and [nightly security scanning](security-scanning.md).
+[Building and releases](building.md), [Docker](docker.md), the [threat model](threat-model.md) and [nightly security scanning](security-scanning.md).
 
 ## Evidence and measurement
 

@@ -117,6 +117,12 @@ A project whose branch tracks no remote has all its work only here, so its quiet
 `tasks.autonomy` limits this: `ready` (Ready and Stale; the default), `stale` (Stale only) or `off`.
 `imprint tasks autonomy stale` sets a workspace's own choice.
 
+### What a claim guarantees
+
+A claim is a lease, not a lock, and the Board runs work at least once, not exactly once.
+Two devices can claim a Task within the same minute, and a takeover can overlap a holder that was only slow; the earlier claim holds and the other holder is told to stop, but its work stays on its branch.
+Landing a branch whose work the base already holds changes nothing. The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) has the rest.
+
 ## Dispatched sessions
 
 - [Roles](dispatcher/roles.md)
