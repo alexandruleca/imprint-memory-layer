@@ -322,6 +322,8 @@ Setup does not install GPU drivers or ROCm. An AMD GPU on Linux without ROCm, or
 
 An installation from a release that embedded through CUDA loses `onnxruntime-gpu` and the NVIDIA libraries only it brought in on its next update or `imprint setup` (`python -m imprint.onnx_runtime unused` names them), and setup clears them from the install's `uv` cache, whose files the environment shares, so their disk space is freed. `onnx` and `ml-dtypes`, which the old CUDA check installed (about 20 MB), stay. Before it replaces or removes packages, setup restarts the dashboard server and, on Windows, stops Imprint's MCP servers; AI clients reconnect Imprint ([ADR 0084](adr/0084-setup-frees-the-runtime-before-replacing-its-files.md)). The new embedding model also changes the embedding profile: reindex into a new workspace ([embeddings](embeddings.md#rebuild-after-upgrading)).
 
+Setup also removes explicitly retired packages, starting with the former chunking dependencies. It preserves any candidate still named in shipped requirements or used by an installed distribution, including declared extras ([ADR 0384](adr/0384-setup-prunes-explicitly-retired-lock-packages.md)).
+
 ## Run the relay server (Docker)
 
 Prebuilt multi-arch images (`linux/amd64`, `linux/arm64`) are published to GHCR

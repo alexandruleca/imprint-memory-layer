@@ -52,7 +52,8 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0065](0065-qdrant-over-lancedb-as-the-vector-store.md) **Qdrant over LanceDB as the vector store.** Memories live in Qdrant, reached through its server API so the auto-spawned local server and a separately run one serve the same code; it replaced LanceDB, which as the owner recalls could not run as a remote server.
 
 - [ADR 0081](0081-verifiable-redacted-source-snapshots.md) **Verifiable redacted source snapshots.** Complete redacted readable sources, character-span manifests and bounded verified source reads. Amended by [ADR 0196](0196-a-file-gone-from-disk-keeps-its-snapshot.md) (a file gone from disk keeps its snapshot) and [ADR 0354](0354-the-legacy-chonkie-chunking-helpers-are-removed.md) (no legacy Chonkie helpers).
-- [ADR 0354](0354-the-legacy-chonkie-chunking-helpers-are-removed.md) **The legacy Chonkie chunking helpers are removed.** Every chunk comes from the span splitter; `chonkie`, `model2vec` and `tree-sitter-language-pack` leave the base requirements, and setup and `imprint doctor` no longer check for them.
+- [ADR 0354](0354-the-legacy-chonkie-chunking-helpers-are-removed.md) **The legacy Chonkie chunking helpers are removed.** Every chunk comes from the span splitter; `chonkie`, `model2vec` and `tree-sitter-language-pack` leave the base requirements, and setup and `imprint doctor` no longer check for them. Amended by [ADR 0384](0384-setup-prunes-explicitly-retired-lock-packages.md) (unused retired packages leave upgraded runtimes).
+- [ADR 0384](0384-setup-prunes-explicitly-retired-lock-packages.md) **Setup prunes explicitly retired lock packages.** Setup removes release-listed packages after checking shipped requirements and installed dependency metadata.
 
 - [ADR 0095](0095-audio-files-enter-the-source-ingestion-pipeline.md) **Audio files enter the source ingestion pipeline.** Local audio becomes timestamped neutral-speaker conversations; existing redacted source snapshots provide the workspace-scoped transcript cache.
 - [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) **Exact matches survive a large corpus.** The lexical channel reads the points holding every query term, then each term's points from the rarest up; a query of several terms found verbatim ranks as a third list in the fusion.
@@ -809,7 +810,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0351](0351-only-the-live-holder-can-move-a-claimed-task-as-an-agent.md) | 2026-12-05 | Accepted | Only the live holder can move a claimed Task as an agent |
 | [0352](0352-dispatch-waits-for-outbound-board-delivery.md) | 2026-12-05 | Accepted | Dispatch waits for outbound Board delivery |
 | [0353](0353-a-deletion-also-covers-the-copy-it-deleted-by-its-origins-time.md) | 2026-12-05 | Accepted | A deletion also covers the copy it deleted, by its origin's time |
-| [0354](0354-the-legacy-chonkie-chunking-helpers-are-removed.md) | 2026-12-05 | Accepted | The legacy Chonkie chunking helpers are removed |
+| [0354](0354-the-legacy-chonkie-chunking-helpers-are-removed.md) | 2026-12-05 | Amended by [ADR 0384](0384-setup-prunes-explicitly-retired-lock-packages.md) | The legacy Chonkie chunking helpers are removed |
 | [0355](0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md) | 2026-12-05 | Amended by [ADR 0367](0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md) | The dashboard API accepts browser requests only from its own origin |
 | [0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) | 2026-12-05 | Accepted | Hybrid search ranks the lexical channel alone when the query cannot be embedded |
 | [0357](0357-read-tools-never-download-the-embedding-model.md) | 2026-12-05 | Accepted | Read tools never download the embedding model |
@@ -839,6 +840,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0381](0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md) | 2026-12-05 | Accepted | Received core memories keep their tier, and a guideline is active only with its approval |
 | [0382](0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md) | 2026-12-05 | Accepted | A review decision applies only to the version the person was shown |
 | [0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) | 2026-12-05 | Accepted | Relay work is bounded by connection and message limits |
+| [0384](0384-setup-prunes-explicitly-retired-lock-packages.md) | 2026-12-05 | Accepted | Setup prunes explicitly retired lock packages |
 
 ## How to write and maintain ADRs
 

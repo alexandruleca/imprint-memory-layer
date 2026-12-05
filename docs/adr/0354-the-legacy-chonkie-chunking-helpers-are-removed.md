@@ -3,11 +3,12 @@ title: ADR 0354 — The legacy Chonkie chunking helpers are removed
 description: Imprint drops the Chonkie semantic and AST chunking helpers that no code path called, and the chonkie, model2vec and tree-sitter-language-pack packages that only they used; every chunk comes from the span splitter.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
 - Amends:
   - [ADR 0081](0081-verifiable-redacted-source-snapshots.md) — no legacy Chonkie helpers are kept for direct callers
   - [ADR 0033](0033-stored-secret-settings.md) — no Chonkie model2vec fallback downloads outside the stored token
+- Amended by: [ADR 0384](0384-setup-prunes-explicitly-retired-lock-packages.md) — setup removes unused retired packages on upgrades
 - Related: [ADR 0082](0082-retain-readable-conversation-evidence.md) (readable conversation evidence), [ADR 0162](0162-long-tool-events-are-one-chunk-embedded-from-a-reduced-view.md) (long tool output), [chunking](../chunking.md)
 
 ## Context
