@@ -303,6 +303,27 @@ class StorageTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'profile mismatch'):
                 vs.store_batch(self.records(['new content']))
 
+    def test_a_collection_on_disk_that_qdrant_does_not_list_is_never_replaced(self):
+        # Qdrant skips a collection it cannot load (a missing config.json, a
+        # format another version wrote). Creating one of the same name then
+        # replaces its directory, and memories stored with `store` have no
+        # other copy (docs/evaluation/reliability.md).
+        on_disk = Path(self.data_directory.name) / 'qdrant_storage' / 'collections' / config.collection_name()
+        (on_disk / '0' / 'segments').mkdir(parents=True)
+        with patch('imprint.qdrant_runner.DISABLE_SPAWN', False):
+            with self.assertRaises(vs.CollectionUnavailableError) as raised:
+                vs._ensure_collection()
+        self.assertIn('qdrant.log', str(raised.exception))
+        self.assertFalse(self.client.collection_exists(config.collection_name()))
+        self.assertTrue((on_disk / '0' / 'segments').is_dir())
+
+    def test_a_remote_qdrant_creates_collections_whatever_the_local_folder_holds(self):
+        on_disk = Path(self.data_directory.name) / 'qdrant_storage' / 'collections' / config.collection_name()
+        on_disk.mkdir(parents=True)
+        with patch('imprint.qdrant_runner.DISABLE_SPAWN', True):
+            vs._ensure_collection()
+        self.assertTrue(self.client.collection_exists(config.collection_name()))
+
     def test_legacy_nonempty_collection_requires_explicit_rebuild(self):
         self.client.create_collection(config.collection_name(), vectors_config={'dense': models.VectorParams(size=3, distance=models.Distance.COSINE)})
         self.client.upsert(config.collection_name(), [models.PointStruct(id=1, vector={'dense': [1., 0., 0.]})])

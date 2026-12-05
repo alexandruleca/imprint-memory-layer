@@ -59,6 +59,30 @@ class EmbeddingProfileError(ValueError):
         self.collection = collection
 
 
+class CollectionUnavailableError(RuntimeError):
+    """Qdrant does not list a collection whose files are in the storage
+    Imprint runs it on. Qdrant skips a collection it cannot load, and
+    creating one of the same name would replace its directory, so Imprint
+    stops instead (docs/evaluation/reliability.md)."""
+
+    def __init__(self, collection: str, path: Path):
+        super().__init__(
+            f"Qdrant did not load collection {collection!r}, but its files are at {path}. "
+            f"Imprint will not create a new one over them. Check {qdrant_runner._log_file()} "
+            "for why Qdrant skipped it, and back up that folder before repairing it.")
+        self.collection = collection
+        self.path = path
+
+
+def _unloaded_on_disk(collection: str) -> Path | None:
+    """The folder of a collection Qdrant did not list, when it is in the
+    storage of the Qdrant Imprint runs; never for a remote server."""
+    if qdrant_runner.DISABLE_SPAWN:
+        return None
+    path = qdrant_runner._storage_dir() / "collections" / collection
+    return path if path.exists() else None
+
+
 # ── Client + schema ─────────────────────────────────────────────
 def _get_client() -> QdrantClient:
     """Connect to the local Qdrant server. The runner auto-spawns it
@@ -120,6 +144,9 @@ def _ensure_collection(workspace: str | None = None) -> tuple[QdrantClient, str]
 
     with qdrant_runner.creating_collections():
         if coll not in {c.name for c in client.get_collections().collections}:
+            unloaded = _unloaded_on_disk(coll)
+            if unloaded is not None:
+                raise CollectionUnavailableError(coll, unloaded)
             client.create_collection(
                 collection_name=coll,
                 vectors_config={
