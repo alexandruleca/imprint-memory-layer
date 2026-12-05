@@ -209,9 +209,14 @@ class SwitchTests(unittest.TestCase):
             code, out, err = git.result(str(root / 'repo'), 'push', 'origin', 'dev', network=True)
             self.assertEqual(code, 0, out + err)
             self.assertEqual(sh(remote, 'rev-parse', 'dev'), sh(root / 'repo', 'rev-parse', 'dev'))
-            # A name the receive-pack's command line cannot carry exactly: nothing is pushed.
+            # A name the receive-pack's command line cannot carry exactly, and a
+            # hook named after an event: nothing is pushed.
             sh(remote, 'config', 'hook.a=b.command', 'x')
             with self.assertRaisesRegex(git.GitError, 'a=b'):
+                git.result(str(root / 'repo'), 'push', 'origin', 'dev:refs/heads/other', network=True)
+            sh(remote, 'config', '--remove-section', 'hook.a=b')
+            sh(remote, 'config', 'hook.pre-receive.command', 'true')
+            with self.assertRaisesRegex(git.GitError, 'named after a git event'):
                 git.result(str(root / 'repo'), 'push', 'origin', 'dev:refs/heads/other', network=True)
             self.assertEqual(sh(remote, 'rev-parse', '--verify', '--quiet', 'other', check=False), '')
 
