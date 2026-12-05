@@ -309,13 +309,35 @@ class StorageTests(unittest.TestCase):
         # replaces its directory, and memories stored with `store` have no
         # other copy (docs/evaluation/reliability.md).
         on_disk = Path(self.data_directory.name) / 'qdrant_storage' / 'collections' / config.collection_name()
-        (on_disk / '0' / 'segments').mkdir(parents=True)
-        with patch('imprint.qdrant_runner.DISABLE_SPAWN', False):
-            with self.assertRaises(vs.CollectionUnavailableError) as raised:
-                vs._ensure_collection()
-        self.assertIn('qdrant.log', str(raised.exception))
-        self.assertFalse(self.client.collection_exists(config.collection_name()))
-        self.assertTrue((on_disk / '0' / 'segments').is_dir())
+        for written in ('0/wal/open-1', '0/segments/b9ec60cb/segment.json'):
+            with self.subTest(written=written):
+                (on_disk / written).parent.mkdir(parents=True, exist_ok=True)
+                (on_disk / written).write_bytes(b'{}')
+                with patch('imprint.qdrant_runner.DISABLE_SPAWN', False):
+                    with self.assertRaises(vs.CollectionUnavailableError) as raised:
+                        vs._ensure_collection()
+                self.assertIn('qdrant.log', str(raised.exception))
+                self.assertFalse(self.client.collection_exists(config.collection_name()))
+                self.assertTrue((on_disk / written).is_file())
+                shutil.rmtree(on_disk)
+
+    def test_a_collection_whose_creation_was_cut_short_is_set_aside_and_created(self):
+        # Qdrant logs a write in the shard's WAL before acknowledging it, and a
+        # segment holding points has its segment.json. A creation stopped
+        # before either (Qdrant died under a file-size limit) never held a
+        # memory; refusing it would stop every later write.
+        data = Path(self.data_directory.name)
+        on_disk = data / 'qdrant_storage' / 'collections' / config.collection_name()
+        payload = on_disk / '0' / 'segments' / 'b9ec60cb' / 'payload_storage'
+        payload.mkdir(parents=True)
+        (payload / 'tracker.dat').write_bytes(b'\0' * 64)
+        with patch('imprint.qdrant_runner.DISABLE_SPAWN', False), self.assertLogs('imprint', 'WARNING') as logged:
+            vs._ensure_collection()
+        self.assertTrue(self.client.collection_exists(config.collection_name()))
+        self.assertFalse(on_disk.exists())
+        kept = list((data / 'qdrant_set_aside').glob(f'{config.collection_name()}-*/0/segments/b9ec60cb/payload_storage/tracker.dat'))
+        self.assertEqual(len(kept), 1)
+        self.assertIn('qdrant_set_aside', '\n'.join(logged.output))
 
     def test_a_remote_qdrant_creates_collections_whatever_the_local_folder_holds(self):
         on_disk = Path(self.data_directory.name) / 'qdrant_storage' / 'collections' / config.collection_name()

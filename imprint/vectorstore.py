@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 import uuid
@@ -63,7 +64,8 @@ class CollectionUnavailableError(RuntimeError):
     """Qdrant does not list a collection whose files are in the storage
     Imprint runs it on. Qdrant skips a collection it cannot load, and
     creating one of the same name would replace its directory, so Imprint
-    stops instead (docs/evaluation/reliability.md)."""
+    stops instead (docs/evaluation/reliability.md), unless the folder never
+    held a point (``_never_written``)."""
 
     def __init__(self, collection: str, path: Path):
         super().__init__(
@@ -81,6 +83,25 @@ def _unloaded_on_disk(collection: str) -> Path | None:
         return None
     path = qdrant_runner._storage_dir() / "collections" / collection
     return path if path.exists() else None
+
+
+def _never_written(path: Path) -> bool:
+    """Whether a collection folder Qdrant skipped never held a point. Qdrant
+    logs a write in its shard's WAL before acknowledging it, and a segment
+    holding points has its segment.json; a creation cut short (Qdrant died
+    under a file-size limit) leaves neither."""
+    return not any(path.glob("*/wal/*")) and not any(path.glob("*/segments/*/segment.json"))
+
+
+def _set_aside(path: Path) -> Path:
+    """Move a collection folder out of Qdrant's storage, kept for inspection."""
+    target = path.parents[2] / "qdrant_set_aside" / f"{path.name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(path), str(target))
+    logging.getLogger(__name__).warning(
+        "Qdrant skipped collection %r, whose creation stopped before it held anything: "
+        "its folder is now %s, and Imprint creates the collection again", path.name, target)
+    return target
 
 
 # ── Client + schema ─────────────────────────────────────────────
@@ -145,7 +166,9 @@ def _ensure_collection(workspace: str | None = None) -> tuple[QdrantClient, str]
         if coll not in {c.name for c in client.get_collections().collections}:
             unloaded = _unloaded_on_disk(coll)
             if unloaded is not None:
-                raise CollectionUnavailableError(coll, unloaded)
+                if not _never_written(unloaded):
+                    raise CollectionUnavailableError(coll, unloaded)
+                _set_aside(unloaded)
             client.create_collection(
                 collection_name=coll,
                 vectors_config={
