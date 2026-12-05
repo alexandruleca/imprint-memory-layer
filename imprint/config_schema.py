@@ -1002,19 +1002,24 @@ def reset_value(key: str) -> bool:
     reset ends any stopgap on the key."""
     from .dispatch import stopgaps
     stopgaps.refuse_dispatched(f'resetting {key}')
+    cfg = read_config_for_change()
+    # A top-level dotted JSON key is deleted by its literal name, even when
+    # that spelling matches a nested setting path ``_get_nested`` would use.
+    if "." in key and key in cfg:
+        del cfg[key]
+        write_config(cfg)
+        if key in SETTINGS_BY_KEY:
+            stopgaps.resolve_key(stopgaps.KIND_SETTING, key)
+            stopgaps.clear_setting_change(key)
+        return True
     if key not in SETTINGS_BY_KEY:
         # A key config.json holds that is no setting goes the same way.
-        cfg = read_config_for_change()
         if key not in _unknown_keys(cfg):
             raise KeyError(f"unknown setting: {key}")
-        # A top-level dotted key is deleted as its literal name, not as a path.
-        if key in cfg:
-            del cfg[key]
-        elif not _del_nested(cfg, key):
+        if not _del_nested(cfg, key):
             raise KeyError(f"unknown setting: {key}")
         write_config(cfg)
         return True
-    cfg = read_config_for_change()
     removed = _del_nested(cfg, key)
     if removed:
         write_config(cfg)
