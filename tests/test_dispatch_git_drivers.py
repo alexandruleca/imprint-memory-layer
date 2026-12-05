@@ -248,8 +248,10 @@ class DriverTests(unittest.TestCase):
             with self.assertRaises(git_isolation.UnpassableSetting):
                 git_isolation.drivers_env(listing, ('merge', 'dev'))
             self.assertEqual(git_isolation.drivers_env(b'local\0merge.\xc3\xa9.driver\n./d\0', ('merge',)),
-                             {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'merge.\xe9.driver',
-                              'GIT_CONFIG_VALUE_0': git_isolation.GITS_OWN_MERGE})
+                             {'GIT_CONFIG_COUNT': '2', 'GIT_CONFIG_KEY_0': 'merge.\xe9.driver',
+                              'GIT_CONFIG_VALUE_0': git_isolation.GITS_OWN_MERGE,
+                              'GIT_CONFIG_KEY_1': 'credential.helper', 'GIT_CONFIG_VALUE_1': '',
+                              'GIT_SSH_COMMAND': 'ssh', 'GIT_ASKPASS': ''})
         with patch.object(git_isolation, 'windows_host', return_value=True), \
                 patch.object(git, 'command', return_value=(['true'], {})), \
                 patch.object(git.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, listing, b'')):
@@ -390,8 +392,7 @@ class DriverTests(unittest.TestCase):
         settings = self.root / 'lfs-settings'
         (bin_folder / 'git-lfs').write_text(
             f'#!/bin/sh\necho git-lfs >> "{self.ran}"\n'
-            f'git config core.sshCommand > "{settings}"\n'
-            f'git config core.askPass >> "{settings}"\n'
+            f'printf "%s\\n" "$GIT_SSH_COMMAND" "$GIT_ASKPASS" > "{settings}"\n'
             f'git config --get-all credential.helper >> "{settings}"\n'
             'cat\n'
         )

@@ -160,8 +160,6 @@ _PERSONS_OWN = (
     (re.compile(r'^gpg\.ssh\.defaultkeycommand$'), 'gpg.ssh.defaultkeycommand', ''),
     # Run for an alternate object store's refs in a fetch; ``true`` lists none.
     (re.compile(r'^core\.alternaterefscommand$'), 'core.alternaterefscommand', 'true'),
-    (re.compile(r'^core\.sshcommand$'), 'core.sshcommand', 'ssh'),
-    (re.compile(r'^core\.askpass$'), 'core.askpass', ''),
 )
 # The program at the other end of a fetch or push, which runs here over a local
 # path: git takes the first remote.<name>.uploadpack or .receivepack it reads,
@@ -374,17 +372,30 @@ def pack_programs(args, listing: bytes) -> tuple:
 
 
 def _credential_helpers(entries: list[tuple[str, str, str]]) -> list[tuple[str, str]]:
-    """Clear the accumulated helper list and restore the person's entries."""
+    """Clear even helpers added after the read, then restore the person's entries."""
     helpers = [
-        (scope, key, value)
+        (key, value)
         for scope, key, value in entries
-        if key == 'credential.helper' or (key.startswith('credential.') and key.endswith('.helper'))
+        if scope in ('system', 'global')
+        and (key == 'credential.helper' or (key.startswith('credential.') and key.endswith('.helper')))
     ]
-    if not any(scope in _REPOSITORYS_OWN for scope, _, _ in helpers):
-        return []
-    # Git applies these in order, even when keys repeat or have URL subsections.
-    return [('credential.helper', ''), *((key, value) for scope, key, value in helpers
-                                        if scope in ('system', 'global'))]
+    return [('credential.helper', ''), *helpers]
+
+
+NETWORK_PROGRAM_VARS = ('GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_ASKPASS', 'SSH_ASKPASS')
+
+
+def _network_programs(entries: list[tuple[str, str, str]], inherited: dict[str, str]) -> dict[str, str]:
+    """Environment choices outrank even configuration read after our snapshot."""
+    own = {key: value for scope, key, value in entries if scope in ('system', 'global')
+           and key in ('core.sshcommand', 'core.askpass')}
+    ssh = inherited.get('GIT_SSH_COMMAND')
+    if ssh is None:
+        executable = inherited.get('GIT_SSH')
+        ssh = shlex.quote(executable) if executable else 'ssh'
+    askpass = inherited.get('GIT_ASKPASS', inherited.get('SSH_ASKPASS', ''))
+    return {'GIT_SSH_COMMAND': own.get('core.sshcommand', ssh),
+            'GIT_ASKPASS': own.get('core.askpass', askpass)}
 
 
 def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str]]:
@@ -427,7 +438,7 @@ def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str
         for pattern, slot, default in _PERSONS_OWN:
             if scope in _REPOSITORYS_OWN and pattern.match(key):
                 off[key] = persons.get(slot or key, default)
-    return [*off.items(), *_credential_helpers(entries)]
+    return list(off.items())
 
 
 # Commands that may start a status of their own: a merge saves the worktree's
@@ -487,15 +498,18 @@ class UnpassableSetting(ValueError):
 
 
 def drivers_env(listing: bytes, args, environ: dict | None = None,
-                extra: list[tuple[str, str]] = ()) -> dict[str, str]:
+                extra: list[tuple[str, str]] = (), *, inherited_network: dict[str, str] | None = None) -> dict[str, str]:
     """git's environment settings that replace the drivers ``listing``
-    (``DRIVERS_QUERY``'s output) names, plus ``extra``, for running git with
-    ``args``, after the settings ``environ`` already passes.
+    (``DRIVERS_QUERY``'s output) names, plus ``extra`` and the unconditional
+    network program choices. ``inherited_network`` is the environment of the
+    WSL distribution when Git runs there, separate from config numbering.
     UnpassableSetting on Windows when one has a name that is not valid UTF-8:
     Windows carries a process's environment and command line as UTF-16, so
     git there could not be given that name byte for byte, and nothing that
     could run the driver runs."""
-    settings = [*drivers_off(listing, favor(args)), *extra]
+    entries = _entries(listing)
+    settings = [*drivers_off(listing, favor(args)), *extra, *_credential_helpers(entries)]
+    inherited = (environ or {}) if inherited_network is None else inherited_network
     if windows_host():
         for key, _ in settings:
             try:
@@ -505,7 +519,7 @@ def drivers_env(listing: bytes, args, environ: dict | None = None,
                 raise UnpassableSetting(f'the repository setting {shown} has a name that is not UTF-8, which '
                                         "Imprint's git cannot replace on Windows: remove it to let Imprint's "
                                         'git run there') from None
-    return config_env(settings, environ)
+    return {**config_env(settings, environ), **_network_programs(entries, inherited)}
 
 
 def renumbered(env: dict[str, str]) -> dict[str, str]:

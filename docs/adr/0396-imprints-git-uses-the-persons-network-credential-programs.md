@@ -18,13 +18,18 @@ The person may still need a deploy key or a credential helper for one repository
 ## Decision
 
 Imprint's Git commands that can reach a remote, including Git LFS during
-checkout, replace repository and worktree choices for `core.sshCommand`,
-`core.askPass` and credential helpers. For SSH and askpass, use the effective
-system or global value when the person sets one. With neither, use `ssh`
-and an empty askpass setting. When the repository specifies a credential
-helper, reset Git's accumulated helper list and replay system and global
-helper entries in order. Preserve duplicate entries, URL subsections and
-the person's own empty-list resets.
+checkout, set `GIT_SSH_COMMAND` and `GIT_ASKPASS` on every invocation. Use the
+person's effective system or global value when set. Otherwise, SSH uses an
+inherited `GIT_SSH_COMMAND`, the shell-quoted inherited `GIT_SSH`, or `ssh`,
+in that order. Askpass uses an inherited `GIT_ASKPASS`, `SSH_ASKPASS`, or an
+empty value, in that order. For WSL, read the environment in the distribution
+that will run Git.
+
+Every invocation also clears Git's accumulated credential helpers before
+replaying the system and global entries, in order. Preserve duplicate
+entries, URL subsections and the person's own empty-list resets. These
+overrides apply even when the earlier configuration read contains no local
+or worktree program settings.
 
 Read configuration in the actual checkout. Git evaluates the person's
 global `includeIf` rules using the directory it sees there. A per-repository
@@ -57,10 +62,12 @@ do not modify Git configuration on disk.
 - Linux under WSL2, Git 2.53.0. Disposable system, global, repository and
   linked-worktree config files exercised Git's scoped reads and effective
   command settings. The regressions failed on the previous code and passed
-  with the overrides. They cover fetch, push, ls-remote, checkout and the
-  explicit Git LFS command path through the shared configuration layer. A
+  with the overrides. They check the effective settings computed for fetch, push, ls-remote,
+  checkout and the explicit Git LFS command path. A
   checkout test also checked the settings inherited by a test LFS filter.
 - Git LFS 3.7.1 also downloaded and checked out a fixture from an
   authenticated loopback server using a disposable global helper. The local
   configuration reset the helper list, and Imprint restored the global helper
-  for the transfer. Native Windows and macOS were not exercised.
+  for the transfer. A real Git credential lookup preserved the global
+  helper after the local helper list changed between the configuration read
+  and the command. Native Windows and macOS were not exercised.
