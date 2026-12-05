@@ -134,3 +134,9 @@ Results that are not yet reproduced or that came out inconclusive say so.
 - **Dev red at c8c6ea2f.** Ten tests fail on plain origin/dev, so the merge of dev into this branch (36c9081e) is held until dev is green.
   - Nine come from T-emyjx's `origins` upkeep step, reported by deepdelver.
   - One, `test_dispatch_reviews` CleanupTests, has failed since 168341a5 (T-ytc4j), which I traced commit by commit. Reported on the Task.
+- **Folding in the lifecycle runs is not E10's measurement.** Every lifecycle report shows `folded` 0.00 for every size and view. That is not evidence for ADR 0362's invalidation condition (folding changes under 10% of pages on learned conversations):
+  - the dataset's memories enter through `server.store` as single short notes;
+  - the distractors enter through `store_batch` without span fields;
+  - so no page holds two chunks of one source that overlap.
+
+  E10 needs transcripts learned through `cli_conversations.index_transcript` (chunked, with overlap and spans) and questions about them, for example a subset of LongMemEval sessions written as client transcripts. On this machine's CPU, embedding a few hundred sessions takes hours.
