@@ -399,7 +399,6 @@ class WritePathTests(unittest.TestCase):
                       "The key is fine; the deploy fails because the region variable is missing from the job."}]}}]
             transcript.write_text("\n".join(json.dumps(line) for line in lines))
             with patch.object(cli_conversations, "owned", return_value=True), \
-                 patch('imprint.chunker.chunk_prose', side_effect=lambda text: [text]), \
                  patch('imprint.tagger.build_payload_tags', return_value={}):
                 stored, _ = cli_conversations.index_transcript(str(transcript))
         self.assertEqual(stored, 1)
