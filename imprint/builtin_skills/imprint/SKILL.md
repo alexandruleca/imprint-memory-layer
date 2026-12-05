@@ -7,6 +7,8 @@ description: How to use Imprint, the memory this agent shares across sessions, c
 
 Imprint is a local memory server connected to this session. It holds the user's indexed project files, their past conversations from every client they use, the decisions and patterns earlier sessions stored, and facts that change over time. It keeps them per workspace and shares them between the user's paired devices. Its tools carry the server's name: `mcp__imprint__search` in Claude Code, `imprint_search` in OpenCode, `search` on the `imprint` server elsewhere.
 
+New coding-client sessions expose core search, Board, workspace context and skill tools. The person can run `imprint config set mcp.tools full` and reconnect to enable the full tool list. The instructions below that name tools such as `store`, `file_chunks` or `use_workspace` apply when those tools are listed. With core tools, use `read_source` for source evidence. When a project needs a workspace assignment, ask the person to run `imprint workspace use <name>` in the project folder and reconnect.
+
 ## Search first
 
 Before reading files, grepping or guessing, search Imprint with the task's question: `search(query="how uploads retry after a timeout")`. The first search of a session also brings the session's context: the projects in memory and recent decisions and facts.

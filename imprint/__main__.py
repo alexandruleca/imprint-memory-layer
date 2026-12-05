@@ -7,7 +7,8 @@ drop_unexpanded()
 
 # Pin this process's workspace for the session it serves: the directory's
 # workspace (ADR 0072), so another window's switch cannot redirect it.
-from .server import mcp, start_session
+from .server import configure_session_tools, mcp, start_session
+configure_session_tools()
 start_session(os.getcwd())
 
 from .device import current
