@@ -1294,7 +1294,11 @@ except BaseException as e:
         result['cases']['D_start_lock_held_by_stopped_process'] = {
             'setup': 'one process holds data/qdrant-start.lock and is SIGSTOPped (like Ctrl-Z); Qdrant is down',
             'waiter': waiter['records'] or waiter['stderr'][-400:], 'after_holder_killed': after['records'] or after['stderr'][-300:],
-            'verdict': 'DEGRADED' if waiter['records'] and not waiter['records'][0]['ok'] and after['rc'] == 0 else 'FAIL'}
+            # A waiter cannot take a lock a stopped process holds; it should say so at once.
+            'verdict': ('OK' if waiter['records'] and not waiter['records'][0]['ok'] and waiter['records'][0]['s'] < 10
+                        and 'is stopped' in waiter['records'][0]['error'] and after['rc'] == 0
+                        else 'DEGRADED' if waiter['records'] and not waiter['records'][0]['ok'] and after['rc'] == 0
+                        else 'FAIL')}
     finally:
         for h in helpers:
             with contextlib.suppress(Exception):
@@ -1302,7 +1306,7 @@ except BaseException as e:
         result['cleanup'] = [b.cleanup() for b in boxes]
     result['verdict'] = worst(*(c['verdict'] for c in result['cases'].values()))
     result['code_refs'] = ['imprint/qdrant_runner.py:348-359 (stale pid file cleared only when that PID is dead)',
-                           'imprint/qdrant_runner.py:307-328 (_exclusive: 180 s wait, then TimeoutError)']
+                           'imprint/qdrant_runner.py _exclusive (180 s wait; a stopped holder named after about 2 s)']
     return result
 
 

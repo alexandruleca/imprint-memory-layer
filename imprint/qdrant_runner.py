@@ -25,6 +25,7 @@ except its health probes; `client()` connects with it (ADR 0345).
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import tempfile
 import os
@@ -42,7 +43,7 @@ import warnings
 import zipfile
 from pathlib import Path
 
-from . import config
+from . import config, processes
 from . import processes
 from .processes import is_alive
 from .downloads import expected_digest, verify_archive
@@ -603,28 +604,78 @@ def creating_collections():
     return _exclusive("qdrant-collections.lock", "create a Qdrant collection")
 
 
+class LockHolderStopped(TimeoutError):
+    """The process holding one of these locks is suspended (Ctrl-Z): it
+    keeps the lock and does nothing until it is resumed or ends."""
+
+
+# How often a waiter looks at the holder, and how many looks in a row must
+# find it stopped: a holder stopped and resumed at once is waited for.
+_HOLDER_CHECK_S = 1.0
+_STOPPED_LOOKS = 2
+
+
 @contextlib.contextmanager
 def _exclusive(name: str, purpose: str, timeout: float = 180):
     """Hold an exclusive lock on data/<name>. Each holder opens its own
-    descriptor, so the lock also excludes threads of one process."""
+    descriptor, so the lock also excludes threads of one process.
+
+    The holder writes its PID into the file. A waiter that finds that process
+    stopped stops waiting and says how to resume it (LockHolderStopped):
+    otherwise every Imprint process waited the whole timeout behind it and
+    then failed without a reason (docs/evaluation/reliability.md)."""
     from .queue_lock import _lock, _unlock
     path = config.get_data_dir() / name
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     acquired = False
     deadline = time.monotonic() + timeout
+    look, looks = time.monotonic() + _HOLDER_CHECK_S, 0
     try:
         while not acquired:
             acquired = _lock(descriptor, False)
-            if not acquired:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"Timed out waiting for another Imprint process to {purpose}")
-                time.sleep(0.1)
+            if acquired:
+                break
+            now = time.monotonic()
+            if now >= look:
+                look = now + _HOLDER_CHECK_S
+                holder = _holder(path)
+                looks = looks + 1 if holder is not None and processes.stopped(holder) else 0
+                if looks >= _STOPPED_LOOKS:
+                    raise LockHolderStopped(
+                        f"Imprint process {holder} holds the lock to {purpose} but is stopped (suspended, "
+                        f"as Ctrl-Z does). Resume it (fg in its terminal, or kill -CONT {holder}) or end it, "
+                        "then try again.")
+            if now >= deadline:
+                raise TimeoutError(f"Timed out waiting for another Imprint process to {purpose}")
+            time.sleep(0.1)
+        _write_holder(descriptor)
         yield
     finally:
         if acquired:
+            with contextlib.suppress(OSError):
+                os.ftruncate(descriptor, 0)
             _unlock(descriptor)
         os.close(descriptor)
+
+
+def _write_holder(descriptor: int) -> None:
+    """Name this process in a lock file it holds. Windows locks a byte past
+    this text (queue_lock), so waiters can read it."""
+    with contextlib.suppress(OSError):
+        os.ftruncate(descriptor, 0)
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        os.write(descriptor, json.dumps({"pid": os.getpid()}).encode())
+
+
+def _holder(path: Path) -> int | None:
+    """The PID a lock file names, when another process holds it. A thread of
+    this process may hold it, and this process is not stopped."""
+    try:
+        pid = json.loads(path.read_text(encoding="utf-8") or "{}").get("pid")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return pid if isinstance(pid, int) and pid != os.getpid() else None
 
 
 def _ensure_running_locked() -> tuple[str, int]:

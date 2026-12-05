@@ -109,3 +109,24 @@ def same(pid: int | None, identity: str | None) -> bool:
     if sys.platform.startswith('linux') or sys.platform == 'win32':
         return False
     return _ps_start(pid, stable=False) == identity
+
+
+def stopped(pid: int | None) -> bool:
+    """Whether ``pid`` is suspended by job control (Ctrl-Z, SIGSTOP): it
+    keeps its locks and does nothing until it is resumed. A process a
+    debugger holds is not counted. Always False on Windows."""
+    if not isinstance(pid, int) or pid <= 0 or sys.platform == 'win32':
+        return False
+    if sys.platform.startswith('linux'):
+        try:
+            with open(f'/proc/{pid}/stat', encoding='utf-8', errors='replace') as stat:
+                text = stat.read()
+        except OSError:
+            return False
+        return text[text.rfind(')') + 2:].startswith('T')
+    import subprocess
+    try:
+        out = subprocess.run(['ps', '-o', 'stat=', '-p', str(pid)], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return out.returncode == 0 and out.stdout.strip().startswith('T')
