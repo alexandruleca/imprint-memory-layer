@@ -30,6 +30,8 @@ _PERSON_ACTIONS = (
     ("POST", re.compile(r"^/api/agents/remote/[^/]+/[^/]+/actions/(answer|message|stop)$")),
     ("POST", re.compile(r"^/api/agents/hosted$")),
     ("POST", re.compile(r"^/api/agents/hosted/[^/]+/(messages|cancel|stop|reopen)$")),
+    # The person's message to a running session on this device (ADR 0245).
+    ("POST", re.compile(r"^/api/agents/[^/]+/messages$")),
     # ADR 0344 adds what else acts for the person: every Board write, which the
     # API makes as the person (the Dispatcher's switch and Ready for pickup
     # among them); the person's core memories, Organize decisions and skills;
@@ -47,6 +49,26 @@ _PERSON_ACTIONS = (
     ("PUT", re.compile(r"^/api/settings/simple/.+$")),
     ("POST", re.compile(r"^/api/update$")),
 )
+
+
+# Queued commands that act for the person (POST /api/commands/<command>): any
+# other settings command than reading them, any sync command but writing an
+# export, the dashboard's wipe, migrate, workspace and WSL dialogs, and
+# connecting or disconnecting clients. The jobs the CLI queues itself when the
+# lock is busy (cmd/queuelock.go: ingest, refresh, learn, retag, ...) carry no
+# secret and act on nothing only the person decides.
+_PERSON_COMMANDS = frozenset({"wipe", "migrate", "workspace", "wsl", "connect", "disconnect"})
+
+
+def command_acts_for_person(command: str, args: list[str]) -> bool:
+    """Whether the queued ``command`` with its effective ``args`` acts for the person."""
+    if command in _PERSON_COMMANDS:
+        return True
+    if command == "config":
+        return bool(args) and args[0] != "get"
+    if command == "sync":
+        return not args or args[0] != "export"
+    return False
 
 
 def new_secret() -> str:

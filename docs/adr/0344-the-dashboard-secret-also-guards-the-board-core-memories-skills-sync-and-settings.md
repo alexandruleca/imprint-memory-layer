@@ -32,11 +32,16 @@ These writes also require the secret, matched by method and path in [`dashboard_
 - `POST /api/skills`, `PATCH /api/skills/{id}`, `POST /api/skills/{id}/(fork|reset)` and `POST /api/skills/adopt`;
 - `POST /api/sync/(serve|receive|approve|cancel|import|import/upload|export)` and `POST /api/sync/peers/{id}`;
 - `PUT` and `DELETE /api/config/{key}` for every key outside `desktop.*`, and `PUT /api/settings/simple/{item}`;
-- `POST /api/update`.
+- `POST /api/update`;
+- `POST /api/agents/{session}/messages`, the person's message to a running session on this device ([ADR 0245](0245-the-persons-messages-reach-an-agent-session-through-its-inbox-or-its-next-imprint-call.md));
+- `POST /api/commands/{command}` when the queued command acts for the person: any `config` command but `get` and the listing, any `sync` command but `export`, the dialogs' `wipe`, `migrate`, `workspace` and `wsl`, and `connect` and `disconnect`. A queued job runs in the dashboard's environment, so these would otherwise get around the routes above and the refusals inside Dispatched sessions.
 
 The dashboard's sync page now sends the secret too, and says the page can only read when a request was refused for want of it, as other pages do ([ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md)).
 
-Reads stay open, and so do writes that act for nobody or that an agent already makes through MCP: `/api/commands` (the CLI's queue), `/api/skills/apply` (writes what the registry holds), `/api/restart` (the Go CLI's restart of the dashboard server), ingest, purge and workspaces, chat, voice, recordings and the browser extension's routes.
+Reads stay open, and so do writes that act for nobody or that an agent already makes through MCP: the jobs the CLI queues itself on `/api/commands` when the lock is busy (ingest, refresh, learn, retag and the like, which carry no secret), `/api/skills/apply` (writes what the registry holds), `/api/restart` (the Go CLI's restart of the dashboard server), ingest, purge and workspaces, chat, voice, recordings and the browser extension's routes.
+
+A dashboard in a container has no launcher to hand a browser the secret, so it prints the address that carries it when it starts; `IMPRINT_DASHBOARD_SECRET` in its environment sets the secret instead ([Docker](../docker.md)).
+The desktop app hands it to its Echo window as well as the dashboard and Agents windows: Echo's Companion settings are the person's writes.
 
 ## Rejected alternatives
 
@@ -68,4 +73,6 @@ On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment:
 - The 47 test modules that call the dashboard API (839 tests) pass with this change. One exception: 12 errors in `tests/test_browser_capture.py` that occur only when it runs after the others, and that also occur on 088a054b without this change. They come from waking the queue's closed event loop, and are fixed separately.
 - The dashboard's whole Playwright suite (`imprint/ui/tests`, 486 tests) passes. That includes the sync page's two new tests: it sends the secret, and a refused request says the page can only read. TypeScript and ESLint report no errors.
 
-Not verified: the desktop app's tray and the sync page in a running dashboard.
+- A review of the branch found that queued commands, the person's message to a session, Echo's settings and a container's dashboard were left out. `test_queued_commands_that_act_for_the_person_need_the_secret` sends `config set`, `config reset`, `sync forget`, `sync import`, a bare `sync`, `wipe`, `workspace delete`, `migrate`, `wsl remove` and `disconnect` without the secret and gets 403 with nothing queued. Reading settings, an export and the CLI's own jobs are queued. `test_a_container_prints_the_address_that_carries_the_secret` covers the container's address, and `ui-electron/main.test.js` covers Echo's.
+
+Not verified: the desktop app's tray and the sync page in a running dashboard, and a container started from the published image.

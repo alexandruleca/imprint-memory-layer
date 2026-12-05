@@ -2086,6 +2086,16 @@ async def api_run_command(command: str, request: Request):
 
     if command not in commands.ALLOWED:
         return JSONResponse({"error": f"unknown command '{command}'"}, status_code=404)
+    try:
+        effective = job_queue.build_command_args(command, body if isinstance(body, dict) else {})
+    except (TypeError, ValueError) as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    # The same gate as the person's routes (ADRs 0320, 0344): a queued job runs
+    # in the dashboard's environment, so settings, pairing and the dialogs'
+    # destructive commands must not be reachable around it.
+    if dashboard_auth.command_acts_for_person(command, effective) and \
+            not dashboard_auth.authorized(request.headers, app.state.dashboard_secret):
+        return JSONResponse({"detail": "Only the person's dashboard may do this"}, status_code=403)
 
     try:
         submitted = job_queue.submit(command, body)
@@ -2733,6 +2743,11 @@ def main():
 
     url = f"http://{args.host}:{args.port}"
     print(f"\n  \033[0;33m\u2726 Imprint Dashboard at {url}\033[0m")
+    if app.state.container_bind:
+        # No launcher hands a browser the person's secret in a container: this
+        # address carries it, for the published port (ADRs 0320, 0344).
+        mine = dashboard_auth.open_url(f"http://localhost:{args.port}/", app.state.dashboard_secret)
+        print(f"  To act as yourself (settings, the Board, sync), open {mine}")
     print(f"  \033[2mPress Ctrl+C to stop\033[0m\n")
 
     if args.auto_shutdown:

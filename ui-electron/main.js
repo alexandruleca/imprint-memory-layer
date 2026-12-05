@@ -1248,7 +1248,8 @@ async function openCompanion(recover = false, inactive = false) {
   });
   window.webContents.on('render-process-gone', () => window.destroy());
   try {
-    await window.loadURL(`${UI_ORIGIN}/companion/`);
+    // Its Companion settings are the person's writes, as in the dashboard (ADR 0344).
+    await window.loadURL(authorizeURL(`${UI_ORIGIN}/companion/`));
     if (!quitting && !window.isDestroyed()) {
       if (inactive) window.showInactive(); else { window.show(); window.focus(); }
       dockFloatingGroup(); notifyCompanion();

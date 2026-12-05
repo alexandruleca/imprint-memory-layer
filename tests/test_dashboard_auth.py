@@ -56,7 +56,7 @@ class RouteMatchTests(unittest.TestCase):
                 ('POST', '/api/sync/export'), ('POST', '/api/sync/peers/pair-1'),
                 ('PUT', '/api/config/dispatch.deploy_branches'), ('DELETE', '/api/config/tagger.llm_provider'),
                 ('PUT', '/api/settings/simple/privacy'), ('POST', '/api/update'),
-                ('POST', '/api/tasks/T-abc12/move?x=1')):
+                ('POST', '/api/tasks/T-abc12/move?x=1'), ('POST', '/api/agents/conv-1/messages')):
             with self.subTest(method=method, path=path):
                 self.assertTrue(dashboard_auth.person_action(method, path))
         for method, path in (
@@ -64,7 +64,8 @@ class RouteMatchTests(unittest.TestCase):
                 ('GET', '/api/sync/peers'), ('GET', '/api/sync/export/download'), ('GET', '/api/config'),
                 ('POST', '/api/skills/apply'), ('PUT', '/api/config/desktop.floating_orb'),
                 ('GET', '/api/config/desktop.notify_waiting'), ('POST', '/api/commands/ingest'),
-                ('POST', '/api/restart'), ('GET', '/api/settings/simple'), ('POST', '/api/tasksx')):
+                ('POST', '/api/restart'), ('GET', '/api/settings/simple'), ('POST', '/api/tasksx'),
+                ('GET', '/api/agents/conv-1/messages')):
             with self.subTest(method=method, path=path):
                 self.assertFalse(dashboard_auth.person_action(method, path))
 
@@ -89,6 +90,28 @@ class FragmentDeliveryTests(unittest.TestCase):
             for launcher in (dispatched, sessions):
                 with self.subTest(launcher=launcher.__name__):
                     self.assertNotIn(dashboard_auth.ENV, launcher._env('default', 'run1'))
+
+
+class ContainerAddressTests(unittest.TestCase):
+    def run_main(self, *argv):
+        import contextlib
+        import io
+        from imprint import api
+        out = io.StringIO()
+        with patch('sys.argv', ['imprint.api', *argv]), patch.object(api, 'DashboardServer'), \
+                patch.object(api, 'mount_static'), contextlib.redirect_stdout(out):
+            try:
+                api.main()
+            finally:
+                api.app.state.container_bind = False
+        return out.getvalue()
+
+    def test_a_container_prints_the_address_that_carries_the_secret(self):
+        # No launcher hands the browser the secret in a container (ADR 0344).
+        from imprint.api import app
+        printed = self.run_main('--container-bind', '--host', '0.0.0.0', '--port', '8420', '--no-browser')
+        self.assertIn(f'http://localhost:8420/#dashboard={app.state.dashboard_secret}', printed)
+        self.assertNotIn(app.state.dashboard_secret, self.run_main('--no-browser'))
 
 
 class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
@@ -163,6 +186,38 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(response.status_code, 403)
             state = tasks.get(task, workspace='default')
             self.assertEqual((state['status'], state['assignees']), ('backlog', ['user']))
+
+    async def test_queued_commands_that_act_for_the_person_need_the_secret(self):
+        from imprint.api import app
+        secret = app.state.dashboard_secret
+        queued = {'job_id': 'j1', 'merged': False}
+        with patch('imprint.queue.submit', return_value=queued) as submit, \
+                patch('imprint.queue.list_queue', return_value={'active': None, 'queued': []}):
+            for command, body in (
+                    ('config', {'args': ['set', 'dispatch.deploy_branches', 'main']}),
+                    ('config', {'action': 'reset', 'key': 'redact.privacy_filter'}),
+                    ('sync', {'args': ['forget', 'pair-1']}),
+                    ('sync', {'args': ['import', '/tmp/bundle.zip']}),
+                    ('sync', {}),
+                    ('wipe', {'force': True, 'all': True}),
+                    ('workspace', {'action': 'delete', 'name': 'work'}),
+                    ('migrate', {'from': 'a', 'to': 'b'}),
+                    ('wsl', {'action': 'remove', 'distribution': 'Ubuntu'}),
+                    ('disconnect', {'target': 'claude-code'})):
+                with self.subTest(command=command, body=body):
+                    refused = await self.request('POST', f'/api/commands/{command}', json=body)
+                    self.assertEqual(refused.status_code, 403)
+            submit.assert_not_called()
+            # Reading settings, writing an export and the CLI's own queued jobs stay open.
+            for command, body in (('config', {}), ('config', {'args': ['get', 'model.name']}),
+                                  ('sync', {'action': 'export'}), ('ingest', {'args': ['/repo', '--force']}),
+                                  ('retag', {'args': ['--pending']})):
+                with self.subTest(command=command, body=body):
+                    self.assertEqual((await self.request('POST', f'/api/commands/{command}', json=body)).status_code, 200)
+            self.assertEqual(submit.call_count, 5)
+            allowed = await self.request('POST', '/api/commands/config', json={'args': ['set', 'ui.mode', 'simple']},
+                                         headers={dashboard_auth.HEADER: secret})
+            self.assertEqual(allowed.status_code, 200)
 
     async def test_the_dashboard_secret_is_accepted_and_read_only_stays_open(self):
         from imprint.api import app
