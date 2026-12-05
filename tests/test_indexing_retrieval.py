@@ -294,11 +294,8 @@ class StorageTests(unittest.TestCase):
             # one, so its point is ranked at all (an any-term scroll never read it).
             self.assertIn('recording/def', [r['source'] for r in vs.search('rollout ședință', limit=20)])
         # The common term fills what the rare one leaves, up to the limit.
-        with patch.object(client, 'scroll', wraps=client.scroll) as scroll:
-            found = vs._lexical_candidates(client, coll, [], ['rollout', 'launch'], 8)
+        found = vs._lexical_candidates(client, coll, [], ['rollout', 'launch'], 8)
         self.assertEqual([point.id for point in found], [99, 1, 2, 3, 4, 5, 6, 7])
-        self.assertEqual([call.kwargs['limit'] for call in scroll.call_args_list], [8, 8, 7])
-        self.assertEqual(scroll.call_args.kwargs['scroll_filter'].must_not[0].has_id, [99])
 
     def test_full_content_identity_and_repeated_chunks(self):
         prefix = 'A' * 220

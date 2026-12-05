@@ -25,8 +25,6 @@ The lexical channel still reads at most 256 points, now in this order:
 
 Hybrid search batches the vector query and the first lexical read in Qdrant.
 Both the batched lexical read and the fallback reads return points in ID order.
-Each fallback read excludes points already collected and requests only enough
-payloads to fill the remaining slots.
 
 When a query of two or more terms appears verbatim in a candidate's content or source, ignoring case and runs of whitespace, the candidate also ranks in a third list, ordered as the lexical list is, and reciprocal rank fusion sums all three. A single-term query has no third list: the lexical list already is that term. Semantic mode, the filters, the match types and the scores the results expose keep their meaning. MCP `search`, `recall` and the dashboard reach this through the same `vectorstore.search`.
 

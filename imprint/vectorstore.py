@@ -1195,17 +1195,14 @@ def _lexical_candidates(
         for term in terms
     }
     for term in sorted((term for term in terms if counts[term]), key=counts.__getitem__):
-        # Exclude points already held so each returned payload fills a slot.
-        flt = _lexical_filter(conditions, [term])
-        if found:
-            flt.must_not = [qm.HasIdCondition(has_id=list(found))]
         points, _ = client.scroll(
-            collection_name=coll, scroll_filter=flt,
-            limit=limit - len(found), with_payload=True, with_vectors=False,
+            collection_name=coll, scroll_filter=_lexical_filter(conditions, [term]),
+            limit=limit, with_payload=True, with_vectors=False,
         )
-        found.update((point.id, point) for point in points)
-        if len(found) >= limit:
-            break
+        for point in points:
+            found.setdefault(point.id, point)
+            if len(found) >= limit:
+                return list(found.values())
     return list(found.values())
 
 
