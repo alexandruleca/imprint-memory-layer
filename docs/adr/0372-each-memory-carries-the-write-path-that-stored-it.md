@@ -27,6 +27,9 @@ Consumers need a stable, non-spoofable marker of the write path to weigh evidenc
   Trust bands T0–T4 are derived by `origin.trust` at read time and are not stored.
 - **Upkeep backfills.**
   The `origins` step stamps memories that lack a known `origin`, deriving from their existing fields.
+  It is due only where the workspace's write log records a memory write, which it judges without reaching Qdrant, as [ADR 0201](0201-upkeep-brings-what-is-stored-up-to-date-in-the-idle-slot.md) requires.
+  A fresh store has nothing due. A store written to since this release may run the step once, find nothing and settle. A workspace without a collection settles without one being created.
+  Its writes go in requests of at most `_WRITE` points and step aside between them, as the timestamps step's do.
 
 ## Rejected alternatives
 

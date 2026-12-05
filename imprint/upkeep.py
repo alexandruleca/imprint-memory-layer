@@ -180,7 +180,7 @@ class Step:
 
 # ── timestamps (ADR 0200) ─────────────────────────────────────────────
 
-_wal_scan: dict[str, tuple[int, bool]] = {}
+_wal_scan: dict[tuple[str, tuple[bytes, ...]], tuple[int, bool]] = {}
 
 
 def _paired(path) -> bool:
@@ -199,45 +199,56 @@ def _paired(path) -> bool:
         return False
 
 
-def _received(workspace: str) -> bool:
-    """Whether this device may hold memories live sync brought into
-    ``workspace``: it paired with or trusted a device, or the workspace's
-    write log records a sync import. A fresh store has nothing to date back,
-    so it starts no background run for this step. The log is read once per
-    process, then only what was added to it."""
-    data = config.get_data_dir()
-    if _paired(data / 'sync-pairs.sqlite3') or (data / 'trusted_devices.json').exists():
-        return True
+def _logged(workspace: str, markers: tuple[bytes, ...]) -> bool:
+    """Whether ``workspace``'s write log holds any of ``markers``. The log is
+    read once per process, then only what was added to it."""
     path = config.wal_path(workspace)
-    offset, found = _wal_scan.get(str(path), (0, False))
+    key = (str(path), markers)
+    offset, found = _wal_scan.get(key, (0, False))
     if found:
         return True
+    back = max(len(marker) for marker in markers)
     try:
         size = path.stat().st_size
         if size < offset:
             offset = 0  # the log was replaced
-        marker = b'"store_batch_precomputed"'
         with open(path, 'rb') as stream:
-            stream.seek(max(0, offset - len(marker)))
+            stream.seek(max(0, offset - back))
             while not found:
                 block = stream.read(1 << 20)
                 if not block:
                     break
-                found = marker in block
+                found = any(marker in block for marker in markers)
                 if not found and len(block) == 1 << 20:
-                    stream.seek(stream.tell() - len(marker))
+                    stream.seek(stream.tell() - back)
     except OSError:
         return False
-    _wal_scan[str(path)] = (size, found)
+    _wal_scan[key] = (size, found)
     return found
+
+
+def _received(workspace: str) -> bool:
+    """Whether this device may hold memories live sync brought into
+    ``workspace``: it paired with or trusted a device, or the workspace's
+    write log records a sync import. A fresh store has nothing to date back,
+    so it starts no background run for this step."""
+    data = config.get_data_dir()
+    if _paired(data / 'sync-pairs.sqlite3') or (data / 'trusted_devices.json').exists():
+        return True
+    return _logged(workspace, (b'"store_batch_precomputed"',))
+
+
+# Every write that adds memories: store, store_batch, store_batch_precomputed, replace_source.
+_STORE_MARKERS = (b'"op": "store', b'"op": "replace_source"')
 
 
 def _timestamps_due(workspace: str, entry: dict) -> bool:
     return int(entry.get('version') or 0) < TIMESTAMPS_VERSION and _received(workspace)
 
 
-def _writes(changes: dict[float, list], size: int):
-    """The timestamp writes of one page, in requests of at most ``size`` points."""
+def _writes(changes: dict, size: int, key: str = 'timestamp'):
+    """One page's writes of ``key``, a value per list of points, in requests
+    of at most ``size`` points."""
     from qdrant_client import models as qm
     batch, count = [], 0
     for first, ids in changes.items():
@@ -246,7 +257,7 @@ def _writes(changes: dict[float, list], size: int):
             if batch and count + len(part) > size:
                 yield batch, count
                 batch, count = [], 0
-            batch.append(qm.SetPayloadOperation(set_payload=qm.SetPayload(payload={'timestamp': first}, points=part)))
+            batch.append(qm.SetPayloadOperation(set_payload=qm.SetPayload(payload={key: first}, points=part)))
             count += len(part)
     if batch:
         yield batch, count
@@ -647,7 +658,10 @@ def _orphans_run(workspace: str, entry: dict, run: Pass) -> bool:
 
 
 def _origins_due(workspace: str, entry: dict) -> bool:
-    return int(entry.get('version') or 0) < ORIGINS_VERSION
+    """Memories stored before ADR 0372 lack ``origin``. A store whose write
+    log records no write holds none, so a fresh store has nothing due; a
+    store written since may run once, find nothing and settle."""
+    return int(entry.get('version') or 0) < ORIGINS_VERSION and _logged(workspace, _STORE_MARKERS)
 
 
 def _origins_run(workspace: str, entry: dict, run: Pass) -> bool:
@@ -681,13 +695,16 @@ def _origins_run(workspace: str, entry: dict, run: Pass) -> bool:
             by_origin.setdefault(write_origin.for_write(payload), []).append(point.id)
         if run.dry_run:
             fixed += sum(len(ids) for ids in by_origin.values())
-        elif by_origin:
-            client.batch_update_points(
-                coll,
-                [qm.SetPayloadOperation(set_payload=qm.SetPayload(payload={'origin': value}, points=ids))
-                 for value, ids in by_origin.items()],
-                wait=True)
-            fixed += sum(len(ids) for ids in by_origin.values())
+        for number, (operations, count) in enumerate(_writes(by_origin, _WRITE, 'origin') if not run.dry_run else ()):
+            # Between writes it may step aside; the page is read again from its
+            # start, and the points already stamped no longer match.
+            if number and run.halt():
+                entry.update(fixed=fixed)
+                run.save()
+                return False
+            client.batch_update_points(coll, operations, wait=True)
+            fixed += count
+            entry.update(fixed=fixed)
         seen += len(points)
         run.progress(seen, max(total, seen), 'memories', workspace)
         offset = following
@@ -743,6 +760,8 @@ def _settle(name: str, workspace: str, entry: dict) -> None:
     """A workspace without a collection has nothing to bring up to date."""
     if name == 'timestamps':
         entry.update(version=TIMESTAMPS_VERSION, cursor=None, fixed=0, done_at=time.time())
+    elif name == 'origins':
+        entry.update(version=ORIGINS_VERSION, cursor=None, fixed=0, done_at=time.time())
     elif name == ORPHANS:
         entry.update(checked=_orphan_signature(*_orphan_state(workspace)))
     else:

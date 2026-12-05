@@ -267,6 +267,73 @@ class TimestampStepTests(Store):
         self.assertEqual(upkeep.due(fresh=True), [])
 
 
+class OriginStepTests(Store):
+    """Memories stored before write-path origin was stamped get one (ADR 0372)."""
+
+    LEGACY = {  # content: (payload without origin, the origin upkeep derives)
+        'note': ({'type': 'decision'}, 'agent-store'),
+        'chat': ({'source_type': 'conversation', 'source': 'conversation/abc'}, 'learned'),
+        'file': ({'source_type': 'file', 'source': 'app/main.py'}, 'indexed'),
+        'page': ({'source_type': 'url', 'source': 'https://example.com'}, 'agent-ingest'),
+        'profile': ({'source': 'profile/app'}, 'model-summary'),
+    }
+
+    def setUp(self):
+        super().setUp()
+        client, coll = vs._ensure_collection()
+        client.upsert(coll, points=[qm.PointStruct(
+            id=index + 1, vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'content': name, 'project': 'p', **payload})
+            for index, (name, (payload, _)) in enumerate(self.LEGACY.items())] + [qm.PointStruct(
+            id=99, vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'content': 'kept', 'project': 'p', 'origin': 'sync-legacy'})])
+        # Written to by a release before origins were stamped.
+        (self.data / 'wal.jsonl').write_text('{"ts": 1, "op": "store_batch", "count": 6}\n', encoding='utf-8')
+
+    def origins(self):
+        client, coll = vs._ensure_collection()
+        points, _ = client.scroll(coll, limit=100, with_payload=['content', 'origin'])
+        return {p.payload['content']: p.payload.get('origin') for p in points}
+
+    def test_memories_without_an_origin_get_the_one_their_fields_give_once(self):
+        self.assertIn(('default', 'origins'), upkeep.due(fresh=True))
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.origins(), {**{name: derived for name, (_, derived) in self.LEGACY.items()},
+                                          'kept': 'sync-legacy'})
+        self.assertIn('5 memories stamped with write-path origin', out)
+        self.assertEqual((self.ledger('origins')['version'], self.ledger('origins')['fixed']), (1, 5))
+        self.assertNotIn(('default', 'origins'), upkeep.due(fresh=True))
+
+    def test_writes_go_in_small_requests_and_it_steps_aside_between_them(self):
+        writes = []
+        real = self.client.batch_update_points
+
+        def counted(collection, operations, **options):
+            writes.append(sum(len(op.set_payload.points) for op in operations))
+            return real(collection, operations, **options)
+
+        asked = []
+        with patch.object(upkeep, '_WRITE', 2), patch.object(self.client, 'batch_update_points', side_effect=counted):
+            # Asked at the page's start, then before its second write.
+            code, _ = self.run_upkeep(lambda: asked.append(1) or len(asked) == 2)
+            self.assertEqual(code, tag_backlog.YIELDED)
+            self.assertEqual(writes, [2])
+            code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(writes, [2, 2, 1])  # the stamped two no longer match when the page is read again
+        self.assertEqual(self.ledger('origins')['fixed'], 5)
+        self.assertNotIn(None, self.origins().values())
+
+    def test_a_workspace_without_a_collection_is_settled_without_creating_one(self):
+        config.register_workspace('empty')
+        (self.data / 'wal_empty.jsonl').write_text('{"ts": 1, "op": "store", "count": 1}\n', encoding='utf-8')
+        self.assertIn(('empty', 'origins'), upkeep.due(fresh=True))
+        self.run_upkeep()
+        self.assertFalse(self.client.collection_exists(config.collection_name('empty')))
+        self.assertNotIn(('empty', 'origins'), upkeep.due(fresh=True))
+
+
 def records(n):
     return json.dumps([{'id': i, 'room': f'Room {i}', 'polygon': [[i, 0], [i + 1, 0], [i + 1, 1], [i, 1]],
                         'tags': ['floor', 'import', 'fixture']} for i in range(n)], indent=2)
@@ -452,11 +519,13 @@ class BackgroundTests(Store):
         self.assertEqual(upkeep.due(fresh=True), [])
         self.assertEqual(queue._work_total(), 0)
         # An unpaired device that received a share-code sync says so in its write log.
+        # A store written to may hold memories from before origins were
+        # stamped (ADR 0372); dating back still needs a sync import.
         (self.data / 'wal.jsonl').write_text('{"ts": 1, "op": "store", "count": 1}\n', encoding='utf-8')
-        self.assertEqual(upkeep.due(fresh=True), [])
+        self.assertEqual(upkeep.due(fresh=True), [('default', 'origins')])
         with open(self.data / 'wal.jsonl', 'a', encoding='utf-8') as log:
             log.write('{"ts": 2, "op": "store_batch_precomputed", "count": 3}\n')
-        self.assertEqual(upkeep.due(fresh=True), [('default', 'timestamps')])
+        self.assertEqual(upkeep.due(fresh=True), [('default', 'timestamps'), ('default', 'origins')])
 
 
 class BoardProjectStepTests(Store):
