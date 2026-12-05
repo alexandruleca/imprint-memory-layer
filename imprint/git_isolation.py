@@ -6,7 +6,9 @@ A replace ref, a grafts file or a commit-graph file in the repository, which
 a session may write, would otherwise change what Imprint checks out, merges,
 pushes and counts as an ancestor while every commit id stays the reviewed one.
 A hook, or an fsmonitor program, that the repository's settings name may sit
-inside the worktree being merged.
+inside the worktree being merged. Hooks the settings define themselves (git
+2.54 and later) run whatever ``core.hooksPath`` says, so every one is
+switched off by its event and by its name (ADR 0396).
 
 Where nothing can be made: on Linux, macOS and inside WSL, ``/dev/null`` is a
 device, so git finds no file or folder under it. Git for Windows maps only the
@@ -43,6 +45,24 @@ _ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 
 # Reading an empty grafts file still prints git's notice that grafts are deprecated.
 _QUIET_GRAFTS = ('advice.graftFileDeprecated', 'false')
 
+# Every hook event git knows (githooks(5), git 2.56). Since git 2.54 settings
+# can define a hook themselves (hook.<name>.command, run on each
+# hook.<name>.event), which core.hooksPath does not reach; since git 2.55
+# hook.<event>.enabled=false switches off every hook of an event, whoever's
+# settings define it. Older git ignores these keys (ADR 0396).
+HOOK_EVENTS = (
+    'applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-commit', 'pre-merge-commit',
+    'prepare-commit-msg', 'commit-msg', 'post-commit', 'pre-rebase', 'post-checkout', 'post-merge',
+    'pre-push', 'pre-receive', 'update', 'proc-receive', 'post-receive', 'post-update',
+    'reference-transaction', 'push-to-checkout', 'pre-auto-gc', 'post-rewrite', 'sendemail-validate',
+    'fsmonitor-watchman', 'p4-changelist', 'p4-prepare-changelist', 'p4-post-changelist', 'p4-pre-submit',
+    'post-index-change')
+_EVENTS_OFF = tuple(f'hook.{event}.enabled=false' for event in HOOK_EVENTS)
+HOOK_EVENTS_OFF = tuple(arg for setting in _EVENTS_OFF for arg in ('-c', setting))
+# A hook the settings define, by its name: hook.<name>.<variable>, the name
+# kept as written (git compares it case for case).
+_HOOK_NAME = re.compile(r'^hook\.(.+)\.([^.]+)$', re.S)
+
 
 class HooksFolderNotEmpty(OSError):
     """The folder Imprint points git's hooks at on Windows holds something:
@@ -71,8 +91,9 @@ def prefix(windows: bool | None = None) -> tuple[str, ...]:
     by Git for Windows (default: this process's platform); False for git
     inside a WSL distribution."""
     if windows_host() if windows is None else windows:
-        return (*_ALWAYS, '-c', '='.join(_QUIET_GRAFTS), '-c', f'core.hooksPath={no_hooks_folder()}')
-    return (*_ALWAYS, '-c', f'core.hooksPath={POSIX_NO_HOOKS}')
+        return (*_ALWAYS, '-c', '='.join(_QUIET_GRAFTS), '-c', f'core.hooksPath={no_hooks_folder()}',
+                *HOOK_EVENTS_OFF)
+    return (*_ALWAYS, '-c', f'core.hooksPath={POSIX_NO_HOOKS}', *HOOK_EVENTS_OFF)
 
 
 def env(windows: bool | None = None) -> dict[str, str]:
@@ -143,11 +164,13 @@ _FAVOR = ('ours', 'theirs')
 # Commands that read refs, commits or settings and never check out, merge or
 # diff file content, nor reach a remote, so no program the settings name runs.
 # They also never fetch a missing object from a promisor remote, whose
-# upload program the repository's settings could name (ADR 0394).
+# upload program the repository's settings could name (ADR 0394). None
+# writes a ref, which runs the reference-transaction hook (ADR 0396):
+# ``remote`` and ``symbolic-ref`` only in the forms that read (``_writes_ref``).
 _SAFE = frozenset({
     'check-ref-format', 'config', 'count-objects', 'for-each-ref',
     'merge-base', 'name-rev', 'remote', 'rev-list', 'rev-parse',
-    'show-ref', 'symbolic-ref', 'update-ref', 'var', 'version'})
+    'show-ref', 'symbolic-ref', 'var', 'version'})
 # cat-file asking only whether an object is there, its type or size.
 _PRESENCE = ('-e', '-t', '-s')
 # Programs a repository's settings can name for signing a commit: replaced by
@@ -224,9 +247,24 @@ def needs_drivers_off(args) -> bool:
     command = subcommand(args)
     if command == 'hash-object' and '--no-filters' in args:
         return False
+    if command in ('remote', 'symbolic-ref') and _writes_ref(args):
+        return True
     if command == 'cat-file':
         return not any(arg in _PRESENCE for arg in args) or any(arg in ('--filters', '--textconv') for arg in args)
     return command not in _SAFE
+
+
+def _writes_ref(args) -> bool:
+    """Whether a ``remote`` or ``symbolic-ref`` command may write a ref: any
+    ``remote`` but its listing and ``get-url``, a ``symbolic-ref`` that
+    deletes or is given a target."""
+    args = tuple(args)
+    at = _subcommand_at(args) or 0
+    rest = args[at + 1:]
+    positional = [arg for arg in rest if not arg.startswith('-')]
+    if args[at] == 'remote':
+        return bool(positional) and positional[0] != 'get-url'
+    return len(positional) > 1 or any(arg in ('-d', '--delete') for arg in rest)
 
 
 def lazy_fetch_env(listing: bytes | None) -> dict[str, str]:
@@ -263,9 +301,19 @@ def local_receive_pack(hooks_path: str) -> str:
     can name for a receive runs: no hooks, no alternate refs command, no
     fetch of an object it lacks, no gc after the push, and no update of a
     branch it has checked out, which would run its filters (ADR 0394)."""
-    return (f'GIT_NO_LAZY_FETCH=1 git -c core.hooksPath={shlex.quote(hooks_path)} '
+    events_off = ' '.join(f'-c {setting}' for setting in _EVENTS_OFF)
+    return (f'GIT_NO_LAZY_FETCH=1 git -c core.hooksPath={shlex.quote(hooks_path)} {events_off} '
             '-c core.alternateRefsCommand=true -c receive.autogc=false -c core.fsmonitor=false '
             '-c core.unsetenvvars=PERL5LIB -c receive.denyCurrentBranch=refuse receive-pack')
+
+
+def receive_hooks_switchable(version: str) -> bool:
+    """Whether the git that prints ``version`` (``git version``'s output)
+    can switch off every hook of a repository it pushes to on this machine,
+    whose settings Imprint never reads: git 2.54 runs hooks those settings
+    define and can switch them off only by name (ADR 0396)."""
+    match = re.search(r'(\d+)\.(\d+)', version)
+    return not match or (int(match[1]), int(match[2])) != (2, 54)
 
 
 def first_positional(args) -> tuple[int, str] | tuple[None, None]:
@@ -468,16 +516,30 @@ class UnpassableSetting(ValueError):
     valid UTF-8, which Windows cannot pass to git exactly."""
 
 
+def hooks_off(listing: bytes) -> list[tuple[str, str]]:
+    """``hook.<name>.enabled=false`` for every hook name the settings in
+    ``DRIVERS_QUERY``'s output define, in any scope: the person's own too,
+    as no hook folder of theirs runs for Imprint's git either. git 2.54
+    has only this switch; later versions also have ``prefix``'s switch by
+    event, which reaches names a command's settings gain while it runs, such
+    as through an ``includeIf "onbranch:…"`` (ADR 0396)."""
+    names = sorted({match[1] for _, key, _ in _entries(listing)
+                    # A name with nothing but a switch defines no hook: prefix's own switches by event.
+                    if (match := _HOOK_NAME.match(key)) and match[2] != 'enabled'})
+    return [(f'hook.{name}.enabled', 'false') for name in names]
+
+
 def drivers_env(listing: bytes, args, environ: dict | None = None,
                 extra: list[tuple[str, str]] = ()) -> dict[str, str]:
     """git's environment settings that replace the drivers ``listing``
-    (``DRIVERS_QUERY``'s output) names, plus ``extra``, for running git with
-    ``args``, after the settings ``environ`` already passes.
+    (``DRIVERS_QUERY``'s output) names and switch off the hooks it defines
+    (``hooks_off``), plus ``extra``, for running git with ``args``, after
+    the settings ``environ`` already passes.
     UnpassableSetting on Windows when one has a name that is not valid UTF-8:
     Windows carries a process's environment and command line as UTF-16, so
     git there could not be given that name byte for byte, and nothing that
     could run the driver runs."""
-    settings = [*drivers_off(listing, favor(args)), *extra]
+    settings = [*drivers_off(listing, favor(args)), *hooks_off(listing), *extra]
     if windows_host():
         for key, _ in settings:
             try:

@@ -237,7 +237,9 @@ def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str
     receive-pack runs with none of its programs (``local_receive_pack``);
     to none, git may reach no path at all (``NETWORK_PROTOCOLS``), which
     also covers a push to a URL that is not a configured remote. A remote
-    whose push URLs mix the two is refused."""
+    whose push URLs mix the two is refused, and so is a push to paths on
+    this machine with git 2.54, which runs the hooks the target's settings
+    define (ADR 0396)."""
     if isolation.subcommand(args) != 'push':
         return args, {}
     at, remote = isolation.first_positional(args)
@@ -266,9 +268,24 @@ def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str
                  else str(isolation.no_hooks_folder()))
     except isolation.HooksFolderNotEmpty as error:
         raise GitError(str(error)) from None
+    if not isolation.receive_hooks_switchable(_version(path, timeout)):
+        raise GitError(f'{path}: git 2.54 cannot switch off the hooks the settings of {remote} define; '
+                       'Imprint pushes to a repository on this machine with git 2.55 or later')
     sub = isolation._subcommand_at(args)
     kept = tuple(arg for arg in args[sub + 1:] if not arg.startswith('--receive-pack'))
     return (*args[:sub + 1], f'--receive-pack={isolation.local_receive_pack(hooks)}', *kept), {}
+
+
+def _version(path: str, timeout: float) -> str:
+    """``git version``'s output from the git that runs where ``path`` lives."""
+    argv, options = command(path, 'version')
+    try:
+        proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
+    except FileNotFoundError:
+        raise GitError(f'{argv[0]} is not installed') from None
+    except subprocess.TimeoutExpired:
+        raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+    return proc.stdout.decode('utf-8', 'replace')
 
 
 def diagnostic(out: str, err: str, fallback: str) -> str:

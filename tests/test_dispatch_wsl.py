@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import call, patch
 
-from imprint import tasks, workspace_policy
+from imprint import git_isolation, tasks, workspace_policy
 from imprint.dispatch import clients, dispatched, folders, git, runners, store, worktrees, wsl
 
 from test_dispatch_run import DispatchCase
@@ -75,12 +75,14 @@ class WslCommandTests(DispatchCase):
 
         self.assertEqual(len(ran.call_args_list), 2)
         for call, remaining in zip(ran.call_args_list, (2.5, 1.0)):
-            self.assertEqual(call.args[0][:30], ['wsl.exe', '-d', DISTRO, '--exec', 'env',
-                             'GIT_GRAFT_FILE=/dev/null/no-grafts', 'GIT_ALLOW_PROTOCOL=', 'GIT_NO_LAZY_FETCH=1',
-                             'git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
-                             '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
-                                '-c', 'alias.remote-http=', '-c', 'alias.remote-https=',
-                                '-c', 'core.unsetenvvars=PERL5LIB', '-c', 'core.hooksPath=/dev/null', '-C', FOLDER['repository']])
+            expected = ['wsl.exe', '-d', DISTRO, '--exec', 'env',
+                        'GIT_GRAFT_FILE=/dev/null/no-grafts', 'GIT_ALLOW_PROTOCOL=', 'GIT_NO_LAZY_FETCH=1',
+                        'git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
+                        '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
+                        '-c', 'alias.remote-http=', '-c', 'alias.remote-https=',
+                        '-c', 'core.unsetenvvars=PERL5LIB', '-c', 'core.hooksPath=/dev/null',
+                        *git_isolation.HOOK_EVENTS_OFF, '-C', FOLDER['repository']]
+            self.assertEqual(call.args[0][:len(expected)], expected)
             self.assertEqual(call.kwargs['timeout'], remaining)
 
     def test_a_worktree_goes_under_the_distributions_home(self):
