@@ -55,6 +55,12 @@ def local_reads(seconds: float):
         _local_deadline.reset(token)
 
 
+# Imprint's own git reads objects as they are, as the remote has them: a
+# replace ref in the repository would otherwise change what Imprint checks
+# out, merges and pushes while every commit id stays the reviewed one.
+GIT = ('git', '--no-replace-objects')
+
+
 def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
     """The argv and subprocess options that run ``git -C <folder> <args>``
     where the folder lives, with ``env`` added to git's environment."""
@@ -67,11 +73,11 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
         # wsl.exe's own errors in UTF-8 rather than UTF-16; variables reach git inside through env.
         options['env'] = {**os.environ, 'WSL_UTF8': '1'}
         added = [f'{key}={value}' for key, value in (env or {}).items()]
-        return ['wsl.exe', '-d', distro, '--exec', *(['env', *added] if added else []), 'git', '-C', where, *args], \
+        return ['wsl.exe', '-d', distro, '--exec', *(['env', *added] if added else []), *GIT, '-C', where, *args], \
             options
     if env:
         options['env'] = {**os.environ, **env}
-    return ['git', '-C', where, *args], options
+    return [*GIT, '-C', where, *args], options
 
 
 def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> tuple[int, str, str]:

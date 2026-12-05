@@ -354,6 +354,49 @@ class DeployTests(DeployCase):
         parents = _out('--git-dir', str(self.bare), 'rev-list', '--parents', '-n', '1', 'dev').split()[1:]
         self.assertEqual(parents, [fetched[0], handoff['commit']])
 
+    def test_a_base_a_session_forged_locally_or_after_the_fetch_is_never_pushed(self):
+        # A sandbox may let a session write the repository's refs: its own commit on the
+        # person's dev, and on the remote-tracking dev right after Deploy fetched it.
+        handoff = self.passed()
+        forged = _out('-C', str(self.repo), 'commit-tree', 'dev^{tree}', '-p', 'dev', '-m', 'not reviewed')
+        _git(self.repo, 'update-ref', 'refs/heads/dev', forged)
+        real_fetch = git.fetch_branch
+
+        def fetch_then_forge(path, remote, branch):
+            real_fetch(path, remote, branch)
+            if branch == 'dev':
+                _git(self.repo, 'update-ref', 'refs/remotes/origin/dev', forged)
+        with patch.object(git, 'fetch_branch', side_effect=fetch_then_forge):
+            self.assertIsNone(self.dispatcher.land())  # the push's lease names the forged base: refused
+        self.assertFalse(self.in_remote_dev(forged))
+        run = self.dispatcher.land()  # the next pass fetches the real base again
+        self.assertEqual(run['outcome'], 'deployed')
+        self.assertEqual(self.remote('refs/heads/dev'), handoff['commit'])
+        self.assertFalse(self.in_remote_dev(forged))
+
+    def test_a_replace_ref_on_the_reviewed_commit_changes_nothing_deploy_merges(self):
+        handoff = self.passed()
+        moved = self.move_base('ELSEWHERE.md', 'base\n')  # the base moved on: Deploy makes a merge commit
+        reviewed = handoff['commit']
+        # Another commit with the reviewed one's parent and a file nobody reviewed, standing in for it.
+        scratch = self.repo.parent / 'forging'
+        _git(self.repo, 'worktree', 'add', '-q', '--detach', str(scratch), reviewed)
+        (scratch / 'NOT-REVIEWED.md').write_text('x\n', encoding='utf-8')
+        _git(scratch, 'add', 'NOT-REVIEWED.md')
+        _git(scratch, 'commit', '-q', '--amend', '--no-edit')
+        stand_in = _out('-C', str(scratch), 'rev-parse', 'HEAD')
+        _git(self.repo, 'worktree', 'remove', '--force', str(scratch))
+        _git(self.repo, 'replace', reviewed, stand_in)
+
+        run = self.dispatcher.land()
+
+        self.assertEqual(run['outcome'], 'deployed')
+        parents = _out('--git-dir', str(self.bare), 'rev-list', '--parents', '-n', '1', 'dev').split()[1:]
+        self.assertEqual(parents, [moved, reviewed])
+        files = _out('--git-dir', str(self.bare), 'ls-tree', '--name-only', 'dev').split()
+        self.assertIn('ELSEWHERE.md', files)
+        self.assertNotIn('NOT-REVIEWED.md', files)
+
     def test_two_deploying_devices_end_with_one_merge_and_one_note(self):
         self.passed()
         self.dispatcher.land()

@@ -46,8 +46,7 @@ A session's commits go through the reviewed escalation, as its note already says
 - A Dispatched Codex session can no longer change the repository's settings or hooks from its sandbox; a command that tries is refused.
 - Its commits work as before, through the escalation its note asks for.
   Each one is a request that Codex's automatic review answers.
-- Both clients' sandboxes still let a session write other branch refs and the object store.
-  That is tracked on its own Task, since neither changes what runs outside the sandbox.
+- A change a session makes to the repository's other branches, tags or the main checkout's HEAD reaches the person when its run ends ([ADR 0348](0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md)), and replace refs no longer change what Imprint merges ([ADR 0349](0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md)).
 
 ## Invalidation conditions
 

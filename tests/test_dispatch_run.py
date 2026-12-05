@@ -44,6 +44,7 @@ FAKE_CLAUDE = textwrap.dedent('''\
     temp = os.environ.get('TMPDIR')
     open(os.environ['FAKE_RECORD'], 'w').write(json.dumps({{'argv': args, 'prompt': prompt, 'cwd': os.getcwd(),
         'workspace': os.environ.get('IMPRINT_WORKSPACE'), 'run': os.environ.get('IMPRINT_DISPATCH_RUN'),
+        'no_replace': os.environ.get('GIT_NO_REPLACE_OBJECTS'),
         'temp': {{name: os.environ.get(name) for name in ('TMPDIR', 'TMP', 'TEMP')}},
         'temp_writable': bool(temp) and os.path.isdir(temp) and os.access(temp, os.W_OK)}}))
     if temp and os.path.isdir(temp):
@@ -238,6 +239,9 @@ FAKE_CLAUDE = textwrap.dedent('''\
         print(json.dumps({{'type': 'result', 'subtype': 'success', 'result': result}}))
         sys.exit(0)
     print(json.dumps({{'type': 'assistant', 'message': {{'content': [{{'type': 'text', 'text': 'Working on it'}}]}}}}))
+    for command in json.loads(os.environ.get('FAKE_GIT') or '[]'):  # git it runs in its worktree first
+        import subprocess
+        subprocess.run(['git', *command], check=True, capture_output=True)
     if mode == 'review':
         open('done.txt', 'w').write('done')
         tasks.checkpoint(task, 'All criteria hold: done.txt exists', actor=me)
@@ -416,6 +420,7 @@ class DispatchRunTests(DispatchCase):
         self.assertEqual(branch, f'task/{self.task[2:].lower()}-add-a-done-file')
         self.assertEqual(seen['workspace'], 'default')
         self.assertEqual(seen['run'], run['id'])
+        self.assertEqual(seen['no_replace'], '1')  # its git reads objects as Imprint merges them
 
     def test_the_prompt_carries_the_task_the_token_and_the_skill(self):
         dispatched.run(self.task)
@@ -577,6 +582,47 @@ class CommandLineTests(DispatchCase):
             with self.assertRaises(SystemExit) as raised:
                 cli_tasks.main(['dispatch', 'run', self.task, '--json'])
         self.assertEqual(raised.exception.code, 1)
+
+
+class RefGuardTests(DispatchCase):
+    """A run that moves the repository's branches, tags or main checkout HEAD
+    outside the Task branches is reported to the person when it ends."""
+
+    def notes(self):
+        return [e['data']['text'] for e in tasks.history(self.task)
+                if e['kind'] == 'comment' and 'Imprint did not make these changes' in e['data']['text']]
+
+    def test_a_run_that_moves_another_branch_and_the_main_head_is_reported_to_the_person(self):
+        _git(self.repo, 'branch', 'feature')
+        before = subprocess.run(['git', '-C', str(self.repo), 'rev-parse', 'dev'], capture_output=True,
+                                text=True, check=True).stdout.strip()
+        # In a worktree, symbolic-ref changes the worktree's own HEAD: the main checkout's is the common dir's.
+        moves = [['commit', '--allow-empty', '-q', '-m', 'its own work'],
+                 ['update-ref', 'refs/heads/dev', 'HEAD'],
+                 ['branch', '-D', 'feature'],
+                 ['tag', 'v9'],
+                 ['--git-dir', str(self.repo / '.git'), 'symbolic-ref', 'HEAD', 'refs/heads/elsewhere']]
+        with patch.dict(os.environ, {'FAKE_GIT': json.dumps(moves), 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t',
+                                     'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}):
+            run = dispatched.run(self.task)
+
+        self.assertEqual(run['outcome'], 'review', run)
+        [note] = self.notes()
+        self.assertIn(f'refs/heads/dev moved from {before[:12]} to ', note)
+        self.assertIn('refs/heads/feature was deleted', note)
+        self.assertIn('refs/tags/v9 was created', note)
+        self.assertIn("the main checkout's HEAD changed from refs/heads/dev to refs/heads/elsewhere", note)
+        self.assertNotIn('refs/heads/task/', note)  # its own branch moved as it should
+        comment = next(e for e in tasks.history(self.task) if e['kind'] == 'comment' and e['data']['text'] == note)
+        self.assertEqual(comment['data'].get('to'), ['user'])
+
+    def test_a_run_that_commits_only_on_its_own_branch_reports_nothing(self):
+        with patch.dict(os.environ, {'FAKE_MODE': 'commit'}):
+            run = dispatched.run(self.task)
+
+        self.assertEqual(run['outcome'], 'review', run)
+        self.assertEqual(self.notes(), [])
+        self.assertIn('refs/heads/dev', json.loads(store.get(run['id'])['guard'])['refs'])
 
 
 class SkillTests(DispatchCase):

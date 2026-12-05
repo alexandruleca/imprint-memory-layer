@@ -18,6 +18,7 @@ before the run is recorded (ADR 0304).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import signal
@@ -31,7 +32,7 @@ from .. import dashboard_auth, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
 from ..tasks.text import indented, one_line
-from . import folders, git, guards, landing_session, run_temp, runners, store, worktrees
+from . import folders, git, guards, landing_session, refguard, run_temp, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
 # Keep the landing handoff usable with personal copies of an older skill.
@@ -572,6 +573,8 @@ def _env(workspace: str, run_id: str) -> dict:
     # The session's Imprint server serves the Task's workspace whatever its folder says (ADR 0072's env pin).
     env['IMPRINT_WORKSPACE'] = workspace
     env['IMPRINT_DISPATCH_RUN'] = run_id
+    # The session's git reads the objects Imprint merges and pushes, not what a replace ref says (refguard).
+    env['GIT_NO_REPLACE_OBJECTS'] = '1'
     return env
 
 
@@ -1233,6 +1236,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         env.update(own)
         if distro:
             env = wsl.launch_env(env, carry=tuple(own))  # wsl.exe starts the client in its worktree inside the distribution
+        # The refs the session must leave alone, as they stand when it starts: compared when it ends.
+        store.update(run_id, guard=json.dumps(refguard.snapshot(folder['path'])))
         with open(log, 'wb') as output:
             proc = subprocess.Popen(argv, cwd=None if distro else worktree['cwd'], stdin=subprocess.PIPE,
                                     stdout=output, stderr=subprocess.STDOUT, env=env, **_group())
@@ -1636,6 +1641,26 @@ def _finish_landing(run: dict, label: str, exit_code: int | None) -> str | None:
     return None
 
 
+def _tell_moved_refs(run: dict) -> None:
+    """Tell the person on the run's Task when the repository's branches, tags
+    or main checkout HEAD changed while the run was under way, outside the
+    branches Imprint and its sessions work on (refguard)."""
+    if not run.get('guard'):
+        return  # the session never started
+    try:
+        moved = refguard.check(run['guard'])
+        text = refguard.notice(moved, json.loads(run['guard'])['path']) if moved else ''
+    except (git.GitError, ValueError, KeyError) as error:
+        text = ("Imprint could not check that this Dispatched run left the repository's branches, tags and "
+                f"main checkout HEAD where they were: {error}")
+    if not text:
+        return
+    if run.get('task'):
+        tasks.comment(run['task'], text, to=['user'], actor=SYSTEM, workspace=run['workspace'])
+    else:
+        logging.getLogger(__name__).warning('Dispatched run %s: %s', run['id'], text)
+
+
 def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, stopped: bool = False,
            lost: str | None = None, started: bool = True) -> dict:
     """Record how the run ended. A worker whose session moved the Task to
@@ -1660,6 +1685,7 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     workspace, task = run['workspace'], run['task']
     _remove_client_dir(run_id)  # the client has ended, or never started
     _remove_temp(run)
+    _tell_moved_refs(run)
     if run.get('stop_reason'):
         reason, stopped = run['stop_reason'], True
     state = _state_or_none(task, workspace)

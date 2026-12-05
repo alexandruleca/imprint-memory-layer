@@ -371,13 +371,14 @@ class GitWhereTheFolderLivesTests(unittest.TestCase):
              patch.object(git.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True):
             argv, options = git.command('\\\\wsl.localhost\\Ubuntu-26.04\\home\\me\\code\\shop', 'status')
 
-        self.assertEqual(argv, ['wsl.exe', '-d', 'Ubuntu-26.04', '--exec', 'git', '-C', '/home/me/code/shop', 'status'])
+        self.assertEqual(argv, ['wsl.exe', '-d', 'Ubuntu-26.04', '--exec', 'git', '--no-replace-objects', '-C',
+                                '/home/me/code/shop', 'status'])
         self.assertEqual(options['env']['WSL_UTF8'], '1')
         self.assertEqual(options['creationflags'], 0x08000000)
 
     def test_a_native_folder_runs_git_on_it(self):
         argv, _ = git.command('/home/me/code/shop', 'status')
-        self.assertEqual(argv, ['git', '-C', '/home/me/code/shop', 'status'])
+        self.assertEqual(argv, ['git', '--no-replace-objects', '-C', '/home/me/code/shop', 'status'])
 
     def test_git_failures_raise_with_the_last_line_of_its_error(self):
         with tempfile.TemporaryDirectory() as plain, \
