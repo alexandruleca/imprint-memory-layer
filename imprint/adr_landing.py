@@ -9,6 +9,7 @@ the same tree integration without editing the project's checked-out files.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -510,6 +511,22 @@ def _merge_entry_amendments(base: str, ours: str, theirs: str, allowed: set[str]
 
 def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
          env: dict | None = None) -> tuple[int, bytes]:
+    args = git_isolation.submodules_by_commit(args)
+    if git_isolation.needs_drivers_off(args):
+        # No merge driver, filter or diff program the repository's own settings define (ADR 0387).
+        _, listing = _git(path, *git_isolation.DRIVERS_QUERY, ok=(0, 1))
+
+        def read(*query: str, stdin: bytes | None = None) -> tuple[int, bytes]:
+            return _git(path, *query, data=stdin, ok=range(256))
+
+        try:
+            submodules = git_isolation.submodules_by_commit_settings(args, listing, read)
+            # Counted after this process's own; the Dispatcher's command
+            # numbers them from 0 again for git inside a WSL distribution.
+            env = {**(env or {}), **git_isolation.drivers_env(listing, args, {**os.environ, **(env or {})},
+                                                              submodules)}
+        except git_isolation.UnpassableSetting as error:
+            raise _error(f'{path}: {error}') from None
     try:
         argv, options = _command(path, *args, **({'env': env} if env else {}))
     except git_isolation.HooksFolderNotEmpty as error:
@@ -522,7 +539,7 @@ def _git(path: str, *args: str, data: bytes | None = None, ok=(0,),
         raise _error(f'git did not answer within {TIMEOUT:g} seconds on {path}') from None
     if proc.returncode not in ok:
         lines = (proc.stderr or proc.stdout).decode('utf-8', 'replace').strip().splitlines()
-        raise _error(lines[-1] if lines else f'git {args[0]} exited with {proc.returncode}')
+        raise _error(lines[-1] if lines else f'git {git_isolation.subcommand(args)} exited with {proc.returncode}')
     return proc.returncode, proc.stdout
 
 

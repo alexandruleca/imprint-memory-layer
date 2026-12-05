@@ -143,7 +143,7 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
     if distro:
         # wsl.exe's own errors in UTF-8 rather than UTF-16; variables reach git inside through env.
         options['env'] = {**os.environ, 'WSL_UTF8': '1'}
-        added = [f'{key}={value}' for key, value in env.items()]
+        added = [f'{key}={value}' for key, value in isolation.renumbered(env).items()]
         return ['wsl.exe', '-d', distro, '--exec', 'env', *added, *git_args], options
     options['env'] = {**os.environ, **env}
     return git_args, options
@@ -163,7 +163,8 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
     missing or slow. ``network``: a fetch or push, which never prompts for
     credentials."""
     env = _NO_PROMPTS if network else None
-    if (deadline := _local_deadline.get()) is not None:
+    deadline = _local_deadline.get()
+    if deadline is not None:
         timeout = min(timeout, deadline - time.monotonic())
         if timeout <= 0:
             raise GitError('Local Git time budget expired')
@@ -171,6 +172,13 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
     if args and args[0] == 'push':
         args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
+    args = isolation.submodules_by_commit(args)
+    if isolation.needs_drivers_off(args):
+        env = {**(env or {}), **_drivers_off(path, args, timeout)}
+        if deadline is not None:
+            timeout = min(timeout, deadline - time.monotonic())
+            if timeout <= 0:
+                raise GitError('Local Git time budget expired')
     argv, options = command(path, *args, env=env)
     if stdin is not None:
         options['input'] = stdin.encode('utf-8')
@@ -182,6 +190,43 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
         raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
     return (proc.returncode, proc.stdout.decode('utf-8', 'replace').strip(),
             proc.stderr.decode('utf-8', 'replace').strip())
+
+
+def _drivers_off(path: str, args: tuple, timeout: float) -> dict[str, str]:
+    """git's environment settings that keep the merge drivers, filters and
+    diff programs the repository's own settings define from running when git
+    runs ``args``, and keep a status it starts out of submodules (ADR 0387).
+    GitError when they cannot be read, or cannot be passed to git exactly:
+    then no command that could run one does."""
+    end = time.monotonic() + timeout
+
+    def run_query(*query: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise GitError(f'git did not answer within {timeout:g} seconds on {path}')
+        argv, options = command(path, *query)
+        try:
+            return subprocess.run(argv, input=stdin, capture_output=True, timeout=left, check=False, **options)
+        except FileNotFoundError:
+            raise GitError(f'{argv[0]} is not installed') from None
+        except subprocess.TimeoutExpired:
+            raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
+
+    def read(*query: str, stdin: bytes | None = None) -> tuple[int, bytes]:
+        proc = run_query(*query, stdin=stdin)
+        return proc.returncode, proc.stdout
+
+    proc = run_query(*isolation.DRIVERS_QUERY)
+    if proc.returncode not in (0, 1):  # 1: nothing matched
+        err = proc.stderr.decode('utf-8', 'replace').strip()
+        raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
+    listing = proc.stdout
+    try:
+        submodules = isolation.submodules_by_commit_settings(args, listing, read)
+        # Inside a WSL distribution command() numbers them from 0 again.
+        return isolation.drivers_env(listing, args, os.environ, submodules)
+    except isolation.UnpassableSetting as error:
+        raise GitError(f'{path}: {error}') from None
 
 
 def diagnostic(out: str, err: str, fallback: str) -> str:

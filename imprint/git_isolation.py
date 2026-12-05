@@ -1,6 +1,6 @@
 """How Imprint runs its own git (the Dispatcher's, Deploy's and the landing
-script's): history as the remote has it, and no hook or fsmonitor program
-that the repository's settings name.
+script's): history as the remote has it, and no hook, fsmonitor program,
+merge driver, filter or diff program that the repository's settings name.
 
 A replace ref, a grafts file or a commit-graph file in the repository, which
 a session may write, would otherwise change what Imprint checks out, merges,
@@ -19,6 +19,7 @@ in Imprint's data directory.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -27,7 +28,10 @@ POSIX_NO_HOOKS = '/dev/null'  # git finds no hook under a device
 WINDOWS_NO_GRAFTS = '/dev/null'  # NUL to Git for Windows: an empty grafts file
 NO_HOOKS_FOLDER = 'git-no-hooks'  # in Imprint's data directory, kept empty
 
-_ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false')
+# submodule.recurse: no checkout, reset or merge goes on inside a submodule,
+# whose own settings Imprint never reads (ADR 0387).
+_ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
+           '-c', 'submodule.recurse=false')
 # Reading an empty grafts file still prints git's notice that grafts are deprecated.
 _QUIET_GRAFTS = ('advice.graftFileDeprecated', 'false')
 
@@ -90,3 +94,244 @@ def native_command(path: str, *args: str, extra: dict | None = None) -> tuple[li
     """argv and subprocess options for Imprint's own git in a folder of this
     machine's own file system."""
     return [*prefix(), '-C', path, *args], {'env': {**os.environ, **env(), **(extra or {})}}
+
+
+# Programs a repository's settings can name for its content: a merge driver,
+# a clean/smudge filter, a diff program. A Task branch's .gitattributes picks
+# them, so Imprint's own git replaces those the repository's own settings
+# define (ADR 0387); the person's global and system settings stay.
+DRIVER_KEYS = r'^(merge\..+\.driver|filter\..+\.(clean|smudge|process)|diff\..+\.(textconv|command))$'
+# Every setting, filtered here: git's own --get-regexp skips names that are
+# not valid text in its locale.
+DRIVERS_QUERY = ('config', '-z', '--show-scope', '--list')
+_DRIVER = re.compile(DRIVER_KEYS, re.S)
+# What git-lfs itself writes, kept wherever it is set, unless the repository's
+# own settings name a program git-lfs would run for it: an extension or a
+# custom transfer.
+_LFS = re.compile(r'^git-lfs (clean|smudge|filter-process)( -- %f)?$')
+_LFS_PROGRAM = re.compile(r'^lfs\.(extension\..+\.(clean|smudge)|customtransfer\..+\.path)$', re.S)
+_REPOSITORYS_OWN = ('local', 'worktree')
+# A replaced merge driver merges as git itself does, with its conflict
+# markers; a file merge-file refuses (a binary one) is an ordinary conflict
+# keeping ours, as git's own merge leaves it.
+GITS_OWN_MERGE = 'git merge-file --marker-size=%L %A %O %B || exit 1'
+# git's -X choices merge-file takes too; git passes none to a merge driver.
+_FAVOR = ('ours', 'theirs')
+# Commands that read refs, objects or settings and never check out, merge or
+# diff file content, so no driver, filter or diff program runs.
+_SAFE = frozenset({
+    'cat-file', 'check-ref-format', 'commit-tree', 'config', 'count-objects', 'fetch', 'for-each-ref',
+    'ls-remote', 'merge-base', 'mktree', 'name-rev', 'push', 'remote', 'rev-list', 'rev-parse',
+    'show-ref', 'symbolic-ref', 'update-ref', 'var', 'version'})
+
+
+def _subcommand_at(args) -> int | None:
+    items = list(args)
+    index = 0
+    while index < len(items):
+        if items[index] in ('-c', '-C', '--git-dir', '--work-tree', '--namespace', '--attr-source'):
+            index += 2
+        elif not items[index].startswith('-'):
+            return index
+        else:
+            index += 1
+    return None
+
+
+def subcommand(args) -> str | None:
+    """The git subcommand in ``args``, past leading options such as ``-c``."""
+    at = _subcommand_at(args)
+    return None if at is None else list(args)[at]
+
+
+def submodules_by_commit(args) -> tuple:
+    """``args`` with a status or diff judging each submodule by its commit
+    alone (``--ignore-submodules=dirty``): otherwise git runs a status inside
+    every submodule or nested repository of the worktree, which reads that
+    repository's own settings, never Imprint's query (ADR 0387). A
+    ``.gitmodules`` setting cannot undo the command line's choice."""
+    args = tuple(args)
+    at = _subcommand_at(args)
+    if at is None or args[at] not in ('status', 'diff') or any(
+            arg.startswith('--ignore-submodules') for arg in args[at + 1:]):
+        return args
+    return (*args[:at + 1], '--ignore-submodules=dirty', *args[at + 1:])
+
+
+def needs_drivers_off(args) -> bool:
+    """Whether ``args`` may check out, merge or diff file content, and so run
+    a driver, filter or diff program."""
+    command = subcommand(args)
+    if command == 'hash-object' and '--no-filters' in args:
+        return False
+    if command == 'cat-file' and any(arg in ('--filters', '--textconv') for arg in args):
+        return True
+    return command not in _SAFE
+
+
+def favor(args) -> str | None:
+    """The side ``-Xours`` or ``-Xtheirs`` in ``args`` keeps in a conflicting
+    hunk, for the merge that replaces a repository's merge driver."""
+    items = list(args)
+    for index, arg in enumerate(items):
+        following = items[index + 1] if index + 1 < len(items) else None
+        if arg in ('-X', '--strategy-option'):
+            choice = following
+        elif arg.startswith('--strategy-option='):
+            choice = arg.partition('=')[2]
+        elif arg.startswith('-X'):
+            choice = arg[2:]
+        else:
+            continue
+        if choice in _FAVOR:
+            return choice
+    return None
+
+
+def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str]]:
+    """The settings that replace every merge driver, filter and diff program
+    the repository's own settings define, from ``DRIVERS_QUERY``'s output
+    (``scope NUL key LF value NUL``), keys kept byte for byte: a merge driver
+    merges as git does (keeping ``favor``'s side of a conflicting hunk, as
+    ``-Xours``/``-Xtheirs`` do), a filter and a diff program are emptied.
+    The person's global and system settings, and Imprint's own (``command``
+    scope), stay; a filter git-lfs wrote stays wherever it is set, unless the
+    repository's own settings name an extension or custom transfer program
+    for git-lfs."""
+    merge = GITS_OWN_MERGE.replace('merge-file ', f'merge-file --{favor} ', 1) if favor in _FAVOR else GITS_OWN_MERGE
+    fields = listing.split(b'\0')
+    entries = [(scope.decode('utf-8', 'replace'), *entry.decode('utf-8', 'surrogateescape').partition('\n')[::2])
+               for scope, entry in zip(fields[::2], fields[1::2])]
+    # git-lfs reads the repository's settings too: when they name a program
+    # for it, its filter is replaced wherever it is set, and git-lfs does not run.
+    lfs_kept = not any(scope in _REPOSITORYS_OWN and _LFS_PROGRAM.match(key) for scope, key, _ in entries)
+    off: dict[str, str] = {}
+    for scope, key, value in entries:
+        if not _DRIVER.match(key) or scope == 'command':
+            continue
+        runs_lfs = value.strip().startswith(('git lfs ', 'git-lfs '))
+        if key.startswith('filter.lfs.'):
+            if lfs_kept and (scope not in _REPOSITORYS_OWN or _LFS.match(value.strip())):
+                continue
+        elif scope not in _REPOSITORYS_OWN and (lfs_kept or not runs_lfs):
+            continue
+        if key.startswith('merge.'):
+            off[key] = merge
+        else:
+            off[key] = ''
+            if key.startswith('filter.'):
+                off[key.rsplit('.', 1)[0] + '.required'] = 'false'
+    return list(off.items())
+
+
+# Commands that may start a status of their own: a merge saves the worktree's
+# state with ``git stash create``, whose diff honours a submodule's ``ignore``
+# setting and so may run a status inside it.
+_STATUS_OF_ITS_OWN = frozenset({'merge', 'pull', 'rebase', 'stash', 'checkout', 'switch', 'cherry-pick',
+                                'revert', 'am'})
+
+
+def _submodule_names(listing: bytes, scoped: bool = False) -> set[str]:
+    """The submodule names ``git config -z --list`` output mentions
+    (``submodule.<name>.<variable>``), with ``--show-scope``'s fields when
+    ``scoped``."""
+    fields = listing.split(b'\0')
+    entries = fields[1::2] if scoped else fields
+    names = set()
+    for entry in entries:
+        key = entry.decode('utf-8', 'surrogateescape').partition('\n')[0]
+        if key.startswith('submodule.') and key.count('.') >= 2:
+            names.add(key[len('submodule.'):key.rindex('.')])
+    return names
+
+
+def submodules_by_commit_settings(args, listing: bytes, read) -> list[tuple[str, str]]:
+    """For a command that may start a status of its own (a merge's ``git
+    stash create``), ``submodule.<name>.ignore=dirty`` for every submodule
+    name git could look up: those ``listing`` (``DRIVERS_QUERY``'s output)
+    names and those of .gitmodules in the worktree, the index and HEAD. The
+    command's own settings outrank .gitmodules and the repository's, so no
+    status starts inside a submodule, whose settings Imprint never reads
+    (ADR 0387). A .gitmodules git cannot parse gives the names before the
+    line it stops at, as git's own lookup does. ``read(*args, stdin=None) ->
+    (code, stdout)`` runs Imprint's git where the command will run.
+
+    A repository committed inside the worktree without a .gitmodules entry
+    has no name to set: on a worktree with changes to tracked files, git's
+    status of them goes inside it whatever the settings say. Imprint's
+    merges run on clean worktrees (``worktrees.prepare`` checks first;
+    Deploy and landing sessions merge in worktrees they have just made)."""
+    if subcommand(args) not in _STATUS_OF_ITS_OWN:
+        return []
+    names = _submodule_names(listing, scoped=True)
+    _, found = read('cat-file', '--batch-check', stdin=b':.gitmodules\nHEAD:.gitmodules\n')
+    for blob in sorted({line.split()[0] for line in found.decode('utf-8', 'replace').splitlines()
+                        if line.split()[1:2] == ['blob']}):
+        names |= _submodule_names(read('config', '-z', '--blob', blob, '--list')[1])
+    code, top = read('rev-parse', '--show-toplevel')
+    if code == 0:
+        on_disk = top.decode('utf-8', 'surrogateescape').strip() + '/.gitmodules'
+        names |= _submodule_names(read('config', '-z', '--file', on_disk, '--list')[1])
+    return [(f'submodule.{name}.ignore', 'dirty') for name in sorted(names)]
+
+
+class UnpassableSetting(ValueError):
+    """A repository setting Imprint must replace has a name that is not
+    valid UTF-8, which Windows cannot pass to git exactly."""
+
+
+def drivers_env(listing: bytes, args, environ: dict | None = None,
+                extra: list[tuple[str, str]] = ()) -> dict[str, str]:
+    """git's environment settings that replace the drivers ``listing``
+    (``DRIVERS_QUERY``'s output) names, plus ``extra``, for running git with
+    ``args``, after the settings ``environ`` already passes.
+    UnpassableSetting on Windows when one has a name that is not valid UTF-8:
+    Windows carries a process's environment and command line as UTF-16, so
+    git there could not be given that name byte for byte, and nothing that
+    could run the driver runs."""
+    settings = [*drivers_off(listing, favor(args)), *extra]
+    if windows_host():
+        for key, _ in settings:
+            try:
+                key.encode('utf-8')
+            except UnicodeEncodeError:
+                shown = key.encode('utf-8', 'surrogateescape').decode('utf-8', 'backslashreplace')
+                raise UnpassableSetting(f'the repository setting {shown} has a name that is not UTF-8, which '
+                                        "Imprint's git cannot replace on Windows: remove it to let Imprint's "
+                                        'git run there') from None
+    return config_env(settings, environ)
+
+
+def renumbered(env: dict[str, str]) -> dict[str, str]:
+    """``env`` with the environment settings it holds itself numbered from
+    0: for a git that sees ``env`` alone, such as one inside a WSL
+    distribution, where GIT_CONFIG_COUNT counting settings this process's own
+    environment holds would name settings it never receives."""
+    if 'GIT_CONFIG_COUNT' not in env:
+        return env
+    kept = {key: value for key, value in env.items()
+            if key != 'GIT_CONFIG_COUNT' and not key.startswith(('GIT_CONFIG_KEY_', 'GIT_CONFIG_VALUE_'))}
+    try:
+        count = int(env['GIT_CONFIG_COUNT'])
+    except ValueError:
+        count = 0
+    pairs = [(env[f'GIT_CONFIG_KEY_{index}'], env.get(f'GIT_CONFIG_VALUE_{index}', ''))
+             for index in range(count) if f'GIT_CONFIG_KEY_{index}' in env]
+    return {**kept, **(config_env(pairs) or {})}
+
+
+def config_env(settings: list[tuple[str, str]], environ: dict | None = None) -> dict[str, str]:
+    """``settings`` as git's own environment settings (GIT_CONFIG_COUNT,
+    GIT_CONFIG_KEY_n, GIT_CONFIG_VALUE_n), after any ``environ`` already has:
+    they carry any key exactly, which ``-c key=value`` cannot."""
+    if not settings:
+        return {}
+    try:
+        count = int((environ or {}).get('GIT_CONFIG_COUNT') or 0)
+    except ValueError:
+        count = 0
+    added = {'GIT_CONFIG_COUNT': str(count + len(settings))}
+    for index, (key, value) in enumerate(settings, start=count):
+        added[f'GIT_CONFIG_KEY_{index}'] = key
+        added[f'GIT_CONFIG_VALUE_{index}'] = value
+    return added
