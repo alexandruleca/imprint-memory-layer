@@ -418,12 +418,35 @@ class CiFailedTests(BoardCase):
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch('imprint.dispatch.base_ci._remote_head', return_value=self.HEAD), \
+             patch.object(symptoms, '_ci_head', return_value=self.HEAD), \
              patch.object(symptoms.prs, '_gh', side_effect=gh):
             found = [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED]
         self.assertEqual(len(found), 1)
         self.assertEqual(found[0]['title'], 'CI')
         self.assertIn('failed', found[0]['facts'])
+
+    def test_same_github_repository_aliases_use_one_authenticated_head_and_ci_query(self):
+        projects = [{'ok': True, 'path': '/tmp/first', 'project': 'first'},
+                    {'ok': True, 'path': '/tmp/second', 'project': 'second'}]
+        failed = {'conclusion': 'failure', 'workflowDatabaseId': 11, 'headSha': self.HEAD}
+
+        def git_call(path, *args):
+            self.assertEqual(args, ('remote', 'get-url', 'origin'))
+            return 'git@github.com:' + ('ORG/repo' if path.endswith('/first') else 'org/repo') + '.git'
+
+        with patch.object(symptoms.folders, 'open_projects', return_value=projects), \
+                patch.object(symptoms.prs, 'available', return_value=True), \
+                patch.object(symptoms.pr_ci, 'check'), patch.object(symptoms.releases, 'check'), \
+                patch('imprint.dispatch.guards.project_base', return_value='release/dev'), \
+                patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
+                patch('imprint.dispatch.git.run', side_effect=git_call), \
+                patch.object(symptoms.prs, '_gh', side_effect=[self.HEAD, json.dumps([failed])]) as gh:
+            [row] = symptoms._ci_failed('default', now=time.time())
+        self.assertIn('org/repo:release/dev', row['id'])
+        self.assertEqual(gh.call_count, 2)
+        self.assertEqual(gh.call_args_list[0].args, ('api', 'repos/org/repo/branches/release%2Fdev',
+                                                      '--jq', '.commit.sha'))
+        self.assertTrue(all(call.kwargs['optional'] for call in gh.call_args_list))
 
     def test_a_green_ci_run_clears_the_symptom(self):
         project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
@@ -433,7 +456,7 @@ class CiFailedTests(BoardCase):
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch('imprint.dispatch.base_ci._remote_head', return_value=self.HEAD), \
+             patch.object(symptoms, '_ci_head', return_value=self.HEAD), \
              patch.object(symptoms, '_ci_answer', return_value={11: {'conclusion': 'success', 'databaseId': 2}}):
             self.assertEqual(
                 [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED], [])
@@ -494,7 +517,7 @@ class CiInNeedsYouTests(BoardCase):
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch('imprint.dispatch.base_ci._remote_head', return_value='a' * 40), \
+             patch.object(symptoms, '_ci_head', return_value='a' * 40), \
              patch.object(symptoms, '_ci_answer', return_value={11: failed}):
             self.assertTrue([s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED])
         with patch.object(symptoms.prs, '_gh', side_effect=AssertionError('Needs you asked gh')), \

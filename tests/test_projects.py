@@ -293,13 +293,16 @@ class WorktreeConversationRepairTests(ProjectStoreTests):
         cwd = base / '.imprint' / 'worktrees' / 'notes' / 'T-task'
         (good / 'sessions' / name).write_text(json.dumps({
             'type': 'session_meta', 'payload': {'id': session, 'cwd': str(cwd)}}))
-        (bad / 'sessions' / name).write_bytes(bytes([255]))
         key = f'conversation/{session}'
         vs.store_batch(self.records(['old'], project='old', source=key))
-        evidence = learner.worktree_evidence([('codex', str(good)), ('codex', str(bad))])
-        self.assertEqual(evidence[key], ['notes', ''])
-        self.assertEqual(learner.repair_worktrees([evidence], apply=True), [])
-        self.assertIn(('old', key, 'old'), self.placed())
+        for damaged in (bytes([255]), b'{"type": "session_meta", "payload"'):
+            with self.subTest(damaged=damaged):
+                (bad / 'sessions' / name).write_bytes(damaged)
+                evidence = learner.worktree_evidence([('codex', str(good)), ('codex', str(bad))])
+                self.assertEqual(evidence[key], ['notes', ''])
+                self.assertEqual(learner.repair_worktrees([evidence], apply=True), [])
+                self.assertIn(('old', key, 'old'), self.placed())
+
 
     def test_stop_extraction_uses_the_worktree_conversations_project(self):
         from imprint import cli_conversations as learner, cli_extract, tasks

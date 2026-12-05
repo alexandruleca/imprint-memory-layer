@@ -19,6 +19,8 @@ import test_indexing_retrieval as indexing
 from imprint import config, device, imprint_graph as kg, queue, tag_backlog, upkeep
 from imprint import source_snapshots as ss, vectorstore as vs
 
+_write_log = vs._wal_log
+
 A = {'id': 'aaaaaaaa', 'name': 'laptop-A', 'os': 'windows'}
 B = {'id': 'bbbbbbbb', 'name': 'desktop-B', 'os': 'linux'}
 OCTOBER = 1790000000.0   # 2026-09-21
@@ -304,6 +306,58 @@ class OriginStepTests(Store):
         self.assertIn('5 memories stamped with write-path origin', out)
         self.assertEqual((self.ledger('origins')['version'], self.ledger('origins')['fixed']), (1, 5))
         self.assertNotIn(('default', 'origins'), upkeep.due(fresh=True))
+
+    def assert_origins_due_without_store(self, workspace):
+        with patch.object(vs, '_get_client', side_effect=AssertionError('store reached')) as client, \
+                patch.object(vs, '_ensure_collection', side_effect=AssertionError('store reached')) as collection:
+            self.assertIn((workspace, 'origins'), upkeep.due(fresh=True))
+        client.assert_not_called()
+        collection.assert_not_called()
+
+    def test_migrated_workspace_is_due_and_stamped(self):
+        from imprint import cli_migrate
+
+        with patch.object(vs, '_wal_log', wraps=_write_log):
+            cli_migrate.migrate('default', 'migrated', project='p', copy=True, batch_size=2)
+        self.assert_origins_due_without_store('migrated')
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        points, _ = self.client.scroll(config.collection_name('migrated'), limit=100)
+        self.assertEqual({p.payload['content']: p.payload.get('origin') for p in points},
+                         {**{name: derived for name, (_, derived) in self.LEGACY.items()}, 'kept': 'sync-legacy'})
+
+    def test_snapshot_import_without_archive_is_due_and_stamped(self):
+        from imprint import cli_sync
+
+        config.register_workspace('restored')
+        source = self.data / 'bundle'
+        source.mkdir()
+        (source / 'qdrant.snapshot').touch()
+        (source / 'manifest.json').write_text(json.dumps({'embedding_identity': config.embedding_identity()}))
+
+        def recover(*, collection_name, location):
+            self.client.upsert(collection_name, points=[qm.PointStruct(
+                id=1, vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+                payload={'content': 'legacy snapshot note', 'type': 'decision'})])
+
+        with patch.object(self.client, 'recover_snapshot', side_effect=recover), \
+                patch.object(vs, '_wal_log', wraps=_write_log):
+            cli_sync.import_snapshot(source, workspace='restored')
+        self.assert_origins_due_without_store('restored')
+        code, out = self.run_upkeep()
+        self.assertEqual(code, 0, out)
+        [point] = self.client.retrieve(config.collection_name('restored'), [1], with_payload=True)
+        self.assertEqual(point.payload['origin'], 'agent-store')
+
+    def test_snapshot_head_without_a_write_log_can_make_origins_due(self):
+        with ss._db() as conn:
+            conn.execute('INSERT INTO heads VALUES (?, ?, ?, ?, ?, ?, ?)',
+                         ('archived', 'p', 'p/old.txt', 'v1', 1, '{}', b''))
+        config.register_workspace('archived')
+        config.register_workspace('fresh')
+        self.assertFalse(config.wal_path('archived').exists())
+        self.assert_origins_due_without_store('archived')
+        self.assertNotIn(('fresh', 'origins'), upkeep.due(fresh=True))
 
     def test_writes_go_in_small_requests_and_it_steps_aside_between_them(self):
         writes = []
@@ -769,7 +823,7 @@ class OrphanHeadStepTests(Store):
         self.purge(self.notes, kind='source')
         with patch.object(vs, '_get_client', side_effect=AssertionError('store reached')), \
                 patch.object(vs, '_ensure_collection', side_effect=AssertionError('store reached')):
-            self.assertEqual(upkeep.due(fresh=True), [('default', 'orphan-heads')])
+            self.assertEqual(upkeep.due(fresh=True), [('default', 'origins'), ('default', 'orphan-heads')])
 
 
 class CommandTests(unittest.TestCase):

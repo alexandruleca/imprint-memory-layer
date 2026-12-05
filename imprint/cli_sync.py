@@ -163,6 +163,7 @@ def import_snapshot(
             collection_name=coll,
             location=f"file://{snap_file.resolve()}",
         )
+        vectorstore._wal_log('import_snapshot', workspace=workspace)
         from qdrant_client import models as qm
         client.set_payload(collection_name=coll, payload={'source_path_local': False}, points=qm.Filter(), wait=True)
 
