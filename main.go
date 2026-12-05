@@ -142,6 +142,7 @@ Usage:
   imprint profile set <cpu|gpu|auto>   Swap profile (cpu: CPU build; gpu/auto: GPU build when llama.cpp finds a GPU); reinstalls deps via uv
   imprint ingest <path>      Index project source files (directory or single file)
   imprint learn              Index coding-client conversations (incl. WSL profiles) + memory files
+  imprint learn --repair-worktrees [--apply]  Preview or apply worktree conversation project repairs
   imprint ingest-url <url>   Fetch URL(s), extract content, and index (html/pdf/etc)
   imprint refresh <dir>      Re-index only files that changed since last index
   imprint refresh-urls       Re-check stored URLs (ETag/Last-Modified) and re-index changed
