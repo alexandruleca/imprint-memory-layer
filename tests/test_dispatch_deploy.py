@@ -6,8 +6,8 @@ import subprocess
 import time
 from unittest.mock import Mock, patch
 
-from imprint import cli_tasks, config_schema, landing, needs_you, tasks
-from imprint.dispatch import deploy, dispatched, folders, git, guards, prs, status, store
+from imprint import cli_tasks, config, config_schema, landing, needs_you, tasks
+from imprint.dispatch import deploy, dispatched, folders, git, guards, prs, status, store, worktrees
 from imprint.tasks.actors import SYSTEM
 
 from test_adr_landing import name as adr_name, record as adr_record, README as ADR_README, entry, row
@@ -462,6 +462,69 @@ class DeployTests(DeployCase):
         workspace_policy.map_project('shop', str(self.other))
         self.assertIsNone(self.dispatcher.land())
         self.assertEqual(len(self.notes('deployed')), 1)
+
+
+class RepointBaseTests(DeployCase):
+    def setUp(self):
+        super().setUp()
+        self.branch = f'task/{self.task[2:]}-work'
+        self.base = self.move_base('base.txt', 'current base')
+        base_old = _out('-C', str(self.repo), 'rev-parse', 'dev')
+        agent = tasks.agent('dispatch:old', name='old-work', client='codex')
+        tasks.claim(self.task, actor=agent)
+        tasks.checkpoint(self.task, f'Worktree prepared, made from task/prior-work at {base_old}.',
+                         branch=self.branch, commit='a' * 40, actor=agent)
+        tasks.release(self.task, actor=agent)
+        _git(self.repo, 'fetch', '-q', 'origin', 'dev')
+        _git(self.repo, 'checkout', '-qb', self.branch, 'origin/dev')
+        (self.repo / 'task.txt').write_text('ported work')
+        _git(self.repo, 'add', 'task.txt')
+        _git(self.repo, 'commit', '-qm', 'Port the Task to dev')
+        _git(self.repo, 'push', '-q', 'origin', self.branch)
+        _git(self.repo, 'checkout', '-q', 'dev')
+        self.tip = self.remote(f'refs/heads/{self.branch}')
+
+    def test_explicit_repoint_replaces_the_stale_base_and_handoff(self):
+        self.assertEqual(guards.recorded_base(self.task, 'default'), 'task/prior-work')
+        self.assertEqual(cli_tasks.main(['dispatch', 'repoint-base', self.task, self.tip]), 0)
+        self.assertEqual(guards.branch_origin(self.task, 'default'), ('dev', self.base))
+        self.assertEqual(tasks.handoff(self.task)['commit'], self.tip)
+        self.assertEqual(deploy._target(tasks.get(self.task), 'default'), (str(self.repo), 'dev', 'origin'))
+        config.register_workspace('peer')
+        tasks.sync_import([{'type': 'event', **event} for event in tasks.history(self.task)], workspace='peer')
+        self.assertEqual(guards.branch_origin(self.task, 'peer'), ('dev', self.base))
+        self.assertEqual(tasks.handoff(self.task, workspace='peer')['commit'], self.tip)
+        tasks.move(self.task, 'review', actor=tasks.USER)
+        with patch.object(worktrees, 'prepare', wraps=worktrees.prepare) as prepare:
+            self.assertEqual(dispatched.run(self.task, role='review')['outcome'], 'passed')
+        self.assertEqual(prepare.call_args.kwargs['base'], 'dev')
+
+    def test_repoint_refuses_a_moved_tip_or_a_branch_behind_the_base(self):
+        with self.assertRaisesRegex(ValueError, 'published tip'):
+            guards.repoint_base(self.task, 'b' * 40, 'default')
+        self.move_base('later.txt', 'another base update')
+        with self.assertRaisesRegex(ValueError, 'does not contain'):
+            guards.repoint_base(self.task, self.tip, 'default')
+        self.assertEqual(tasks.handoff(self.task)['commit'], 'a' * 40)
+
+    def test_repoint_refuses_an_occupied_task(self):
+        tasks.claim(self.task, actor=tasks.agent('conversation:another', name='another', client='codex'))
+        with self.assertRaisesRegex(PermissionError, 'claim'):
+            guards.repoint_base(self.task, self.tip, 'default')
+
+
+    def test_repoint_refuses_a_checkpoint_that_changes_during_the_fetch(self):
+        fetch = git.fetch_branch
+
+        def concurrent_checkpoint(*args):
+            result = fetch(*args)
+            tasks.system_checkpoint(self.task, 'updated elsewhere', branch=self.branch, commit='c' * 40)
+            return result
+
+        with patch.object(git, 'fetch_branch', side_effect=concurrent_checkpoint):
+            with self.assertRaisesRegex(ValueError, 'changed while'):
+                guards.repoint_base(self.task, self.tip, 'default')
+        self.assertEqual(tasks.handoff(self.task)['commit'], 'c' * 40)
 
 
 class RefusalTests(DeployCase):

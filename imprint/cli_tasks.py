@@ -200,6 +200,10 @@ def _parser() -> argparse.ArgumentParser:
                                       'offers run on your yes (ADR 0332); without a file, show it')
     release.add_argument('project')
     release.add_argument('file', nargs='?', default=None, help='A file in .github/workflows (default release.yml)')
+    repoint = actions.add_parser('repoint-base', parents=[common],
+                                 help="Use the project base for an idle Task whose branch was ported and pushed")
+    repoint.add_argument('task')
+    repoint.add_argument('tip', help='Full commit hash of the ported Task branch on its remote')
     actions.add_parser('status', parents=[common], help='What the Dispatcher does on this device')
     actions.add_parser('stop', parents=[common], help='Stop a running Dispatched session').add_argument('run')
     return parser
@@ -324,6 +328,12 @@ def _dispatch(args, workspace: str | None, as_json: bool) -> None:
         _refuse_inside_dispatched({'refine': 'refine on', 'feature': f'feature {getattr(args, "task", "")} on',
                                    'client': f'client {getattr(args, "role", "")}',
                                    'keep': f'keep {getattr(args, "state", "")}'}.get(action, action))
+    if action == 'repoint-base':
+        if os.environ.get('IMPRINT_DISPATCH_RUN'):
+            raise PermissionError('Only the person can re-point a Task base')
+        state = guards.repoint_base(args.task, args.tip, name)
+        _print(state, as_json, state['last_checkpoint']['text'])
+        return
     if action == 'release-workflow':
         from .dispatch import releases
         name_now = (releases.set_workflow(args.project, args.file, workspace=name) if args.file is not None

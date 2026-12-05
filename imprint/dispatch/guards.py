@@ -99,7 +99,7 @@ def failures_in_a_row() -> int:
 def _handed_back(event: dict) -> bool:
     """The person taken off a Task by themselves, or by Imprint on a Shepherd's verdict (ADR 0271)."""
     return event['kind'] == 'assigned' and 'user' in (event['data'].get('remove') or []) and (
-        event['actor'] == 'user' or (event['actor'] == 'system' and event['data'].get('by') == 'shepherd'))
+        event['actor'] == 'user' or (event.get('actor') == 'system' and event['data'].get('by') == 'shepherd'))
 
 
 def handed_back_at(history: list[dict]) -> float:
@@ -117,7 +117,7 @@ ROUNDS_HANDOFF = 'Dispatched reviews sent this Task back'
 
 
 def shepherd_handbacks(history: list[dict]) -> int:
-    return sum(1 for event in history if _handed_back(event) and event['actor'] == 'system')
+    return sum(1 for event in history if _handed_back(event) and event.get('actor') == 'system')
 
 
 def awaits_shepherd(state: dict, workspace: str | None) -> bool:
@@ -163,7 +163,7 @@ def run_ends(task: str, workspace: str) -> dict[str, dict]:
     for event in history:
         if event['recorded_at'] <= since:
             continue
-        tag = event['data'].get('dispatch') if event['kind'] == 'comment' and event['actor'] == 'system' else None
+        tag = event['data'].get('dispatch') if event['kind'] == 'comment' and event.get('actor') == 'system' else None
         if isinstance(tag, dict) and isinstance(tag.get('run'), str):
             ends[tag['run']] = {'role': tag.get('role'), 'outcome': tag.get('outcome'),
                                 'started': tag.get('started') is True,
@@ -299,14 +299,18 @@ NO_UPSTREAM = 'no upstream'
 _BASE_BRANCH = re.compile(r', (?:made from|base) (\S+) at ([0-9a-f]{7,64})\.$')
 
 
+_REPOINTED_BASE = re.compile(r'^Repointed the Task base to (\S+) at ([0-9a-f]{40,64})\.$')
+
 def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
-    """(branch, commit) the Dispatcher's first checkpoint of the Task names
-    as where its branch started (ADR 0223); None when it did not make it,
-    or the Task is gone."""
+    """The explicit base correction, or the first Dispatcher branch origin (ADR 0223)."""
     try:
         history = tasks.history(task, workspace=workspace)
     except LookupError:
         return None
+    for event in reversed(history):
+        if event['kind'] == 'checkpoint' and event.get('actor') == 'system':
+            if corrected := _REPOINTED_BASE.fullmatch(event['data'].get('text') or ''):
+                return corrected.group(1), corrected.group(2)
     for event in history:
         if event['kind'] == 'checkpoint' and (event['session'] or '').startswith('dispatch:'):
             made = _BASE_BRANCH.search(event['data'].get('text') or '')
@@ -316,16 +320,13 @@ def branch_origin(task: str, workspace: str | None) -> tuple[str, str] | None:
 
 
 def recorded_base(task: str, workspace: str | None) -> str | None:
-    """The branch the Dispatcher made the Task's branch from, as its first
-    checkpoint says (ADR 0223); None when it did not make it."""
+    """The Task’s most recent explicit base, or its original Dispatcher base."""
     made = branch_origin(task, workspace)
     return made[0] if made else None
 
 
 def made_from(task: str, workspace: str | None) -> str | None:
-    """The commit the Dispatcher made the Task's branch from: where the
-    Task's own changes start, even when that was another Task's branch
-    (ADR 0306); None when it did not make it."""
+    """The commit from which the Task’s own changes start (ADR 0306)."""
     made = branch_origin(task, workspace)
     return made[1] if made else None
 
@@ -377,10 +378,56 @@ def project_base(folder: dict, workspace: str | None, *, network: bool = True, l
                      f"no main branch ({', '.join(MAINLINES)}) to start new work from: check one out there")
 
 
-def task_base(state: dict, folder: dict, workspace: str | None) -> str:
-    """The base of a Task's branch: the one its first dispatch made it from,
-    or for a new one the project's base (``project_base``)."""
-    return recorded_base(state['id'], workspace) or project_base(folder, workspace)
+def repoint_base(task: str, expected_tip: str, workspace: str) -> dict:
+    """Record the person's verified move from a Task branch to the project base."""
+    from ..tasks.view import _view
+    from . import folders, git
+
+    if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', expected_tip):
+        raise ValueError('Supply the full hash of the published Task tip')
+    handoff = tasks.handoff(task, workspace=workspace)
+    state = handoff['task']
+    task = state['id']
+
+    def require_idle(current):
+        if current.get('holder') or current.get('stale') or any(
+                run['workspace'] == workspace and run['task'] == task for run in store.unfinished()):
+            raise PermissionError(f'{task} still has a claim or run. Release it before re-pointing its base')
+        if current['kind'] != 'task' or current['status'] not in ('ready', 'review'):
+            raise ValueError(f'{task} must be a Task in Ready or Review')
+
+    require_idle(state)
+    origin = branch_origin(task, workspace)
+    branch = tasks.clean_branch(handoff.get('branch'))
+    if not origin or not is_task_branch(origin[0]) or not branch or branch == origin[0]:
+        raise ValueError(f'{task} needs a recorded Task-branch base and a separate published work branch')
+    folder = folders.resolve(state['project'], workspace)
+    if not folder.get('ok'):
+        raise LookupError(folder['reason'])
+    path = folder['path']
+    base = tasks.clean_branch(project_base(folder, workspace))
+    remote = remote_of(folder, base) if base and not is_task_branch(base) else None
+    if not remote or branch == base:
+        raise ValueError(f"{task}'s project needs a separate base branch that tracks a remote")
+    if git.run(path, 'rev-parse', '--is-shallow-repository') == 'true':
+        raise ValueError('A complete repository is required to verify the Task history')
+    target = git.fetch_branch(path, remote, base) or git.remote_tip(path, remote, base)
+    tip = git.fetch_branch(path, remote, branch) or git.remote_tip(path, remote, branch)
+    if tip != expected_tip or git.remote_tip(path, remote, branch) != expected_tip:
+        raise ValueError(f'{expected_tip} is no longer the published tip of {remote}/{branch}')
+    if not target or not git.is_ancestor(path, target, tip):
+        raise ValueError(f'{remote}/{branch} does not contain the fetched {remote}/{base} base')
+    for prior in git.run(path, 'rev-parse', f'--disambiguate={origin[1]}').splitlines():
+        if git.has_commit(path, prior) and git.is_ancestor(path, prior, tip) and not git.is_ancestor(path, prior, target):
+            raise ValueError(f'{remote}/{branch} still contains work from {origin[0]} outside {remote}/{base}')
+
+    def unchanged(conn, uid, current):
+        require_idle(_view(conn).public(current))
+        if any(current[key] != state[key] for key in ('id', 'project', 'status', 'checkpoints', 'last_checkpoint')):
+            raise ValueError(f'{task} changed while Imprint checked the published branches')
+
+    return tasks.system_checkpoint(task, f'Repointed the Task base to {base} at {target}.',
+                                   branch=branch, commit=tip, workspace=workspace, check=unchanged)
 
 
 def blocker_commits(state: dict, workspace: str | None, known: dict[str, dict] | None = None) -> dict[str, str]:
