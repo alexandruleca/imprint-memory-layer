@@ -1,5 +1,5 @@
 ---
-title: ADR 0388 — Imprint's git uses only its own transports, the person's signing programs and git's own pack programs
+title: ADR 0394 — Imprint's git uses only its own transports, the person's signing programs and git's own pack programs
 description: Imprint's own git reaches remotes only over https, http, ssh and local paths, signs with the person's own signing programs rather than ones the repository's settings name, runs git's own upload-pack and receive-pack at the other end of a fetch or push over a local path, and fetches and pushes in no submodule.
 ---
 

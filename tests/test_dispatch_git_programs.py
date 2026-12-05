@@ -1,6 +1,6 @@
 """Imprint's own git runs no transport, signing program or pack program a
 repository's own settings name, and fetches and pushes in no submodule; the
-person's own settings still apply (ADR 0388)."""
+person's own settings still apply (ADR 0394)."""
 
 import os
 import subprocess

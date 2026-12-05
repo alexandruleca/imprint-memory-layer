@@ -33,7 +33,7 @@ NO_HOOKS_FOLDER = 'git-no-hooks'  # in Imprint's data directory, kept empty
 # whose own settings Imprint never reads (ADR 0387). The empty aliases: a
 # remote helper for an allowed transport (file::, ssh::, http::, https::)
 # that git does not ship falls back to an alias of its name, which the
-# repository's settings could define (ADR 0388).
+# repository's settings could define (ADR 0394).
 # core.unsetenvvars: Git for Windows removes the variables it names before it
 # starts a child git, and a repository naming GIT_CONFIG_PARAMETERS would take
 # these settings away from merges' and fetches' children; git's own default.
@@ -83,10 +83,10 @@ def env(windows: bool | None = None) -> dict[str, str]:
 
 # The transports Imprint's own git may use, whatever a repository's settings
 # allow: never ext:: or fd::, which run a command, nor git://, whose proxy
-# command a repository's settings can name (ADR 0388).
+# command a repository's settings can name (ADR 0394).
 ALLOWED_PROTOCOLS = 'https:http:ssh:file'
 # For a push to no path on this machine: git refuses any URL it resolves to a
-# path by itself, whatever Imprint's reading of the URLs (ADR 0388).
+# path by itself, whatever Imprint's reading of the URLs (ADR 0394).
 NETWORK_PROTOCOLS = 'https:http:ssh'
 
 
@@ -143,7 +143,7 @@ _FAVOR = ('ours', 'theirs')
 # Commands that read refs, commits or settings and never check out, merge or
 # diff file content, nor reach a remote, so no program the settings name runs.
 # They also never fetch a missing object from a promisor remote, whose
-# upload program the repository's settings could name (ADR 0388).
+# upload program the repository's settings could name (ADR 0394).
 _SAFE = frozenset({
     'check-ref-format', 'config', 'count-objects', 'for-each-ref',
     'merge-base', 'name-rev', 'remote', 'rev-list', 'rev-parse',
@@ -151,7 +151,7 @@ _SAFE = frozenset({
 # cat-file asking only whether an object is there, its type or size.
 _PRESENCE = ('-e', '-t', '-s')
 # Programs a repository's settings can name for signing a commit: replaced by
-# the person's own (global or system) value, else git's default (ADR 0388).
+# the person's own (global or system) value, else git's default (ADR 0394).
 # Aliases share a slot.
 _PERSONS_OWN = (
     (re.compile(r'^gpg\.(openpgp\.)?program$'), 'gpg.openpgp.program', 'gpg'),
@@ -163,7 +163,7 @@ _PERSONS_OWN = (
 )
 # The program at the other end of a fetch or push, which runs here over a local
 # path: git takes the first remote.<name>.uploadpack or .receivepack it reads,
-# so only the command line's option outranks the repository's (ADR 0388).
+# so only the command line's option outranks the repository's (ADR 0394).
 _PACK_PROGRAMS = {
     'fetch': ('uploadpack', '--upload-pack', 'git-upload-pack'),
     'pull': ('uploadpack', '--upload-pack', 'git-upload-pack'),
@@ -206,7 +206,7 @@ def out_of_submodules(args) -> tuple:
     """``args`` keeping git out of every submodule or nested repository of
     the worktree, whose own settings Imprint never reads: a status or diff
     judges each by its commit alone (``--ignore-submodules=dirty``; ADR 0387),
-    and a fetch or push goes on in none (ADR 0388). The command line's choice
+    and a fetch or push goes on in none (ADR 0394). The command line's choice
     outranks ``.gitmodules`` and the repository's settings."""
     args = tuple(args)
     at = _subcommand_at(args)
@@ -262,7 +262,7 @@ def local_receive_pack(hooks_path: str) -> str:
     repository's settings may be anyone's, so none of the programs they
     can name for a receive runs: no hooks, no alternate refs command, no
     fetch of an object it lacks, no gc after the push, and no update of a
-    branch it has checked out, which would run its filters (ADR 0388)."""
+    branch it has checked out, which would run its filters (ADR 0394)."""
     return (f'GIT_NO_LAZY_FETCH=1 git -c core.hooksPath={shlex.quote(hooks_path)} '
             '-c core.alternateRefsCommand=true -c receive.autogc=false -c core.fsmonitor=false '
             '-c core.unsetenvvars=PERL5LIB -c receive.denyCurrentBranch=refuse receive-pack')
@@ -285,7 +285,7 @@ def first_positional(args) -> tuple[int, str] | tuple[None, None]:
 
 
 # The options that name the program at the other end of a fetch or push, which
-# git also takes abbreviated; only Imprint itself sets them (ADR 0388).
+# git also takes abbreviated; only Imprint itself sets them (ADR 0394).
 _PACK_OPTIONS = ('upload-pack', 'receive-pack', 'exec')
 _REACHES_REMOTE = frozenset({'fetch', 'pull', 'ls-remote', 'push', 'clone', 'archive'})
 

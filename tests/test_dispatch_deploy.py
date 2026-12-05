@@ -76,7 +76,7 @@ class DeployCase(LoopCase):
     def decline_pushes_to_dev(self):
         """The remote refuses pushes to dev for a reason deploy cannot retry, and stays readable:
         its dev is locked. Imprint's push to a repository on this machine runs none of its hooks
-        (ADR 0388), so a hook cannot refuse it. Unlinking the lock lets pushes through again."""
+        (ADR 0394), so a hook cannot refuse it. Unlinking the lock lets pushes through again."""
         lock = self.bare / 'refs' / 'heads' / 'dev.lock'
         lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_text('')

@@ -241,7 +241,7 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str]
 
 def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str, str]]:
     """``args`` and environment for a push, by where git will send it (ADR
-    0388): every URL of the remote as git rewrites it (``remote get-url
+    0394): every URL of the remote as git rewrites it (``remote get-url
     --push --all``). To paths on this machine alone, the target's
     receive-pack runs with none of its programs (``local_receive_pack``);
     to none, git may reach no path at all (``NETWORK_PROTOCOLS``), which

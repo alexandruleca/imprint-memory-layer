@@ -328,7 +328,7 @@ class RepointHandoffTests(RepairCase):
         self.assertEqual(tasks.handoff(self.task)['commit'], recorded)
 
     def test_a_remote_named_like_an_option_is_refused_and_never_asked(self):
-        """git would read the name as an option to ls-remote (ADR 0388)."""
+        """git would read the name as an option to ls-remote (ADR 0394)."""
         branch, _, recorded = self.unpushed_checkpoint()
         mark = self.root / 'ran'
         _git(self.repo, 'config', f'remote.--u=touch {mark}; false.url', 'x')
