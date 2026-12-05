@@ -286,6 +286,51 @@ class HarnessLatencyTests(unittest.TestCase):
             self.assertEqual(embeddings.embed_query('what timeout fixed the hang?'), [1.0, 0.0])
 
 
+    def test_latency_splits_search_into_the_vector_store_and_fusion(self):
+        # BENCHMARK.md's audit (T-yaqx2) asked for vector store, fusion and
+        # formatting apart. A fake clock makes each stage's share exact.
+        from types import SimpleNamespace
+        from evals.memory import harness
+        from imprint import retrieval
+        clock = [0.0]
+        def spend(seconds):
+            clock[0] += seconds
+        def fuse(*args, **kwargs):
+            spend(.020)
+            return []
+        def rows_for(query, mode, limit):
+            spend(.010)
+            return retrieval.fuse(query['text'], [], []) if mode == 'hybrid' else []
+        def live(text):
+            spend(.150)
+            return [0.0]
+        with patch.object(harness, 'time', SimpleNamespace(perf_counter=lambda: clock[0])), \
+                patch.object(retrieval, 'fuse', fuse), patch.object(harness, 'rows_for', rows_for), \
+                patch.object(harness, 'view', lambda *args: spend(.003)):
+            out = harness.measure_latency({'queries': [{'text': 'q'}]}, 1, live)
+            self.assertIs(retrieval.fuse, fuse, 'the timing wrapper is removed afterwards')
+        hybrid, semantic = out['hybrid'], out['semantic']
+        for stage, expected in (('embed', 150), ('search', 30), ('store', 10), ('fusion', 20), ('format', 3), ('total', 183)):
+            self.assertAlmostEqual(hybrid[stage]['p50'], expected, places=6, msg=stage)
+        self.assertAlmostEqual(semantic['fusion']['p50'], 0, places=6)
+        self.assertAlmostEqual(semantic['store']['p50'], 10, places=6)
+
+    def test_the_report_shows_stages_only_for_runs_that_timed_them(self):
+        from evals.memory import report
+        def timings(*stages):
+            return {stage: {'p50': 1.0, 'p95': 2.0, 'p99': 3.0, 'n': 5} for stage in stages}
+        run = {'config': {}, 'by_size_mode': {}, 'by_view': {}, 'by_family': {}, 'by_split': {}, 'paired': {},
+               'by_session': {}, 'sizes': [
+                   {'size': 100, 'latency': {'hybrid': timings('embed', 'search', 'store', 'fusion', 'format', 'total')}},
+                   {'size': 10, 'latency': {'hybrid': timings('embed', 'search', 'format', 'total')}}]}
+        text = report.markdown(run)
+        self.assertIn('| 100/hybrid | 1.0 | 2.0 | 3.0 | 1.0 | 2.0 | 3.0 | 1.0 | 3.0 |', text)
+        self.assertIn('| 10/hybrid | 1.0 | 1.0 | 2.0 | 3.0 | 1.0 | 2.0 | 3.0 | 5 |', text)
+        self.assertNotIn('| 10/hybrid | 1.0 | 2.0 | 3.0 | 1.0', text, 'a run without the split has no stage row')
+        run['sizes'] = run['sizes'][1:]
+        self.assertNotIn('Search by stage', report.markdown(run))
+
+
 class FoldingProbeTests(unittest.TestCase):
     """evals/memory/folding.py: its queries and its count of one page both ways."""
 

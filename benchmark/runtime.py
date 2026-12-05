@@ -47,10 +47,11 @@ def prepare(state):
             'embeddingIdentity': config.embedding_identity(), 'model': config.MODEL_NAME,
             'modelRevision': config.MODEL_REVISION, 'modelFile': config.MODEL_FILE,
             'dimensions': config.EMBEDDING_DIM, 'sequenceLength': config.MAX_SEQ_LENGTH,
-            'threads': int(os.environ['IMPRINT_ONNX_THREADS']),
+            # What llama.cpp runs with: model.threads, or half the logical CPUs when it is 0.
+            'threads': config.CPU_THREADS, 'device': config.DEVICE,
             'passageWindowChars': 1800, 'passageOverlapChars': 180,
             'tagging': 'disabled; retrieval benchmark uses declared source/project metadata',
-            'dependencies': {name: importlib.metadata.version(name) for name in ('onnxruntime', 'qdrant-client', 'mcp')},
+            'dependencies': {name: importlib.metadata.version(name) for name in ('llama_cpp_python', 'qdrant-client', 'mcp')},
             'peakRssMiB': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 if sys.platform != 'darwin' else 1024**2)}
 
 
@@ -87,6 +88,7 @@ def evaluate(state, dataset, repeats, seed):
         groups[mode] = {'queries': len(first), 'timedSearches': len(subset),
                         'p50Ms': percentile([r['durationMs'] for r in subset], .5),
                         'p95Ms': percentile([r['durationMs'] for r in subset], .95),
+                        'p99Ms': percentile([r['durationMs'] for r in subset], .99),
                         'boundaryPasses': sum(r['boundaryPass'] for r in subset if r['boundaryCase']),
                         'boundaryChecks': sum(r['boundaryCase'] for r in subset),
                         'workspaceIsolationPasses': sum(r['boundaryPass'] for r in subset),

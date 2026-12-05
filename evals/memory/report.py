@@ -160,6 +160,16 @@ def markdown(report: dict) -> str:
             lines.append(f"| {size}/{mode} | {fmt(st['embed']['p50'], 1)} | {fmt(st['search']['p50'], 1)} | {fmt(st['search']['p95'], 1)} | "
                          f"{fmt(st['search']['p99'], 1)} | {fmt(st['total']['p50'], 1)} | {fmt(st['total']['p95'], 1)} | "
                          f"{fmt(st['total']['p99'], 1)} | {st['total']['n']} |")
+        staged = [(size, mode, st) for size, mode, st in lat if 'fusion' in st]
+        if staged:  # runs before the split timed search as one stage
+            lines += ['', 'Search by stage: `store` is Qdrant\'s queries and building rows, `fusion` is lexical scoring '
+                      'and rank fusion (`retrieval.fuse`), `format` is rendering the page.', '',
+                      '| size/mode | store p50 | store p95 | store p99 | fusion p50 | fusion p95 | fusion p99 | format p50 | format p99 |',
+                      '|---|---:|---:|---:|---:|---:|---:|---:|---:|']
+            for size, mode, st in staged:
+                lines.append(f"| {size}/{mode} | " + ' | '.join(fmt(st[stage][q], 1) for stage, q in (
+                    ('store', 'p50'), ('store', 'p95'), ('store', 'p99'), ('fusion', 'p50'), ('fusion', 'p95'),
+                    ('fusion', 'p99'), ('format', 'p50'), ('format', 'p99'))) + ' |')
     lines += ['', 'Latency is milliseconds, warm, serial, at the final corpus state; the query embedding runs on this '
               'host\'s live model. Tokens use the embedding model\'s tokenizer as a proxy for the caller\'s.', '']
     return '\n'.join(lines)

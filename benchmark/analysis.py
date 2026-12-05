@@ -158,6 +158,7 @@ def retrieval_summary(rows):
         groups[mode] = {'queries': len(first), 'timedSearches': len(subset),
                         'p50Ms': percentile([r['durationMs'] for r in subset], .5),
                         'p95Ms': percentile([r['durationMs'] for r in subset], .95),
+                        'p99Ms': percentile([r['durationMs'] for r in subset], .99),
                         'boundaryPasses': sum(r['boundaryPass'] for r in subset if r['boundaryCase']),
                         'boundaryChecks': sum(r['boundaryCase'] for r in subset),
                         'workspaceIsolationPasses': sum(r['boundaryPass'] for r in subset),

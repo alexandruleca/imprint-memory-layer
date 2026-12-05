@@ -222,28 +222,47 @@ def replay(data: dict, size: int, pools: tuple, tokens: Tokens, out, live_query,
 
 def measure_latency(data: dict, repeats: int, live_query) -> dict:
     """Warm latency at the final corpus state: the query embedding on this
-    host's live model, then search and formatting with that vector."""
-    from imprint import embeddings
+    host's live model, then search and formatting with that vector. Search
+    splits into ``fusion`` (``retrieval.fuse``: lexical scoring and rank
+    fusion) and ``store``, the rest: Qdrant's queries and building rows."""
+    from imprint import embeddings, retrieval
     from evals.memory import metrics
-    samples = {mode: {'embed': [], 'search': [], 'format': [], 'total': []} for mode in ('semantic', 'hybrid')}
-    for _ in range(repeats):
-        for query in data['queries']:
-            for mode in ('semantic', 'hybrid'):
-                started = time.perf_counter()
-                vector = live_query(query['text'])
-                embedded = time.perf_counter()
-                original = embeddings.embed_query
-                embeddings.embed_query = lambda text, vector=vector: vector
-                try:
-                    rows = rows_for(query, mode, limit=5)
-                finally:
-                    embeddings.embed_query = original
-                searched = time.perf_counter()
-                view(rows, query, 'default')
-                done = time.perf_counter()
-                for name, value in (('embed', embedded - started), ('search', searched - embedded),
-                                    ('format', done - searched), ('total', done - started)):
-                    samples[mode][name].append(value * 1000)
+    stages = ('embed', 'search', 'store', 'fusion', 'format', 'total')
+    samples = {mode: {stage: [] for stage in stages} for mode in ('semantic', 'hybrid')}
+    fused: list[float] = []
+    fuse = retrieval.fuse
+
+    def timed_fuse(*args, **kwargs):
+        began = time.perf_counter()
+        try:
+            return fuse(*args, **kwargs)
+        finally:
+            fused.append(time.perf_counter() - began)
+    retrieval.fuse = timed_fuse
+    try:
+        for _ in range(repeats):
+            for query in data['queries']:
+                for mode in ('semantic', 'hybrid'):
+                    fused.clear()
+                    started = time.perf_counter()
+                    vector = live_query(query['text'])
+                    embedded = time.perf_counter()
+                    original = embeddings.embed_query
+                    embeddings.embed_query = lambda text, vector=vector: vector
+                    try:
+                        rows = rows_for(query, mode, limit=5)
+                    finally:
+                        embeddings.embed_query = original
+                    searched = time.perf_counter()
+                    view(rows, query, 'default')
+                    done = time.perf_counter()
+                    fusion = sum(fused)
+                    for name, value in (('embed', embedded - started), ('search', searched - embedded),
+                                        ('store', searched - embedded - fusion), ('fusion', fusion),
+                                        ('format', done - searched), ('total', done - started)):
+                        samples[mode][name].append(value * 1000)
+    finally:
+        retrieval.fuse = fuse
     return {mode: {stage: {f'p{int(q * 100)}': metrics.percentile(values, q) for q in (0.5, 0.95, 0.99)}
                    | {'n': len(values)} for stage, values in stages.items()} for mode, stages in samples.items()}
 
