@@ -491,7 +491,7 @@ class TasksSyncTests(unittest.TestCase):
 class PeerClockTests(unittest.TestCase):
     """The Board's clock never moves past a day ahead of this device's for
     an imported event, and every timestamp keeps the digits peers read
-    (ADR 0375); what other devices send is kept as sent."""
+    (ADR 0384); what other devices send is kept as sent."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()

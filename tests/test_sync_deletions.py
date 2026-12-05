@@ -405,7 +405,7 @@ class ImportGuardTests(StoreCase):
 class PeerClockTests(StoreCase):
     """A deletion's time from another device is held to at most a day past
     this device's clock, and a copy counts as recorded at most a day after it
-    was first stored here (ADR 0375); copies' own times stay as their origins
+    was first stored here (ADR 0384); copies' own times stay as their origins
     recorded them, so a deletion still matches the copy it deleted."""
 
     FAR = 4e9  # a clock decades ahead

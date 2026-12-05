@@ -95,7 +95,7 @@ _bounded: set[str] = set()
 
 
 def _bound_kept(conn) -> None:
-    """Hold the deletion times kept before ADR 0375 to the latest a peer may
+    """Hold the deletion times kept before ADR 0384 to the latest a peer may
     send, once a process: a deletion kept from a time far ahead then expires
     as any other. The copies' times stay as their origins recorded them."""
     latest = peer_clock.latest()
@@ -122,7 +122,7 @@ def copy_time(payload: dict) -> float:
 
 def copy_latest(payload: dict, *, received: bool = False) -> float:
     """The latest a copy counts as recorded against a deletion's own time
-    (ADR 0375): a day past when it was first stored here (its ``timestamp``),
+    (ADR 0384): a day past when it was first stored here (its ``timestamp``),
     and never past the latest time a peer may send. A copy just ``received``
     carries the sender's ``timestamp``, so only now's bound holds."""
     latest = peer_clock.latest()
@@ -135,7 +135,7 @@ def copy_latest(payload: dict, *, received: bool = False) -> float:
 def covers(deleted_at: float, deleted_copy: float | None, recorded: float, latest: float = math.inf) -> bool:
     """Whether a deletion covers a copy recorded at ``recorded`` by its
     origin's clock: before the deletion's own time (ADR 0176), with the copy
-    counted at ``latest`` at the most (ADR 0375), or at or before the copy it
+    counted at ``latest`` at the most (ADR 0384), or at or before the copy it
     deleted, when the deletion says which (ADR 0353): both are its origin's
     times, so that match holds whatever that clock said."""
     return min(recorded, latest) < deleted_at or (deleted_copy is not None and recorded <= deleted_copy)
@@ -258,7 +258,7 @@ def blocked(workspace: str, records: list[dict]) -> set[str]:
 
 def _peer_time(value) -> float | None:
     """A deletion's time another device sent, held to the latest a peer's
-    time may be (ADR 0375); None when it is no time."""
+    time may be (ADR 0384); None when it is no time."""
     when = stamp(value)
     return None if when is None else peer_clock.bounded(when)
 
@@ -266,7 +266,7 @@ def _peer_time(value) -> float | None:
 def _named(requested: dict, local: dict, copies: dict | None) -> tuple[dict, dict]:
     """Of the deletions another device named, by dataset, those of keys held
     here with a valid time; and the times it sent of the copies they deleted.
-    A deletion's time is held to the latest a peer's time may be (ADR 0375);
+    A deletion's time is held to the latest a peer's time may be (ADR 0384);
     a copy's time stays as its origin recorded it."""
     asked = {dataset: {key: when for key, value in (requested.get(dataset) or {}).items()
                        if key in local.get(dataset, {}) and (when := _peer_time(value)) is not None}

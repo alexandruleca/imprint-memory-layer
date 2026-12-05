@@ -216,7 +216,7 @@ So a device whose clock lags keeps its deletions. A memory stored again after
 a deletion stays when the device that stores it again records it no earlier
 than the deletion and later than the copy deleted. A device on an older release
 compares by the deletion's time alone.
-A deletion's time from another device is held to at most a day past this device's clock, and a copy counts as recorded at most a day after it was first stored here, so a deletion still expires after its 180 days and a later deletion still reaches every copy; a copy's own time stays as its origin recorded it ([ADR 0375](adr/0375-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
+A deletion's time from another device is held to at most a day past this device's clock, and a copy counts as recorded at most a day after it was first stored here, so a deletion still expires after its 180 days and a later deletion still reaches every copy; a copy's own time stays as its origin recorded it ([ADR 0384](adr/0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
 
 A device that only receives from another, as a join does by default, cannot make it delete anything.
 It names its deletions to that device as refused instead ([ADR 0365](adr/0365-a-device-that-only-receives-keeps-refusing-what-it-deleted-and-its-sender-stops-offering-it.md)).
@@ -384,7 +384,7 @@ Memories merge by logical ID, tags follow the latest retag, deletions win over o
 For knowledge graph facts, the latest end wins and an open copy cannot reopen an ended fact ([ADR 0350](adr/0350-fact-ends-sync-between-capable-peers.md)).
 The CLI and dashboard report an end received for an existing fact as an update.
 Rules that take the newest change compare the devices' clocks.
-Where a time another device sends meets this device's clock it counts as at most a day ahead, and the Board's clock never moves past that bound for an imported event ([ADR 0375](adr/0375-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
+Where a time another device sends meets this device's clock it counts as at most a day ahead, and the Board's clock never moves past that bound for an imported event ([ADR 0384](adr/0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
 The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) lists these guarantees and what a paired device is trusted with.
 
 ## Dashboard

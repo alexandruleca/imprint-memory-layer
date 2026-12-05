@@ -8,7 +8,7 @@ description: Every change to a Task is an immutable event in its log; paired dev
 - Scope: Between paired devices (the delta sync, [ADR 0116](0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md)); a one-shot `imprint sync` session and snapshot files do not carry Tasks.
 - Amended by:
   - [ADR 0218](0218-imprint-renames-a-task-whose-id-another-device-gave-out.md) — how colliding ids are renamed, and where the old id leads
-  - [ADR 0375](0375-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md) — an imported event never moves the Board's clock past a day ahead of this device's, and the clock keeps thirteen digits
+  - [ADR 0384](0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md) — an imported event never moves the Board's clock past a day ahead of this device's, and the clock keeps thirteen digits
 - Related: [ADR 0208](0208-agents-track-work-as-tasks-on-a-board-in-each-workspace.md) (the Board), [ADR 0168](0168-skills-and-personas-are-kept-once-and-synced-to-paired-devices.md) (the newest-wins rule this declines), [ADR 0116](0116-paired-devices-send-only-what-the-other-lacks-in-stored-chunks.md) (the paired exchange), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md) (redaction), [ADR 0210](0210-claims-are-leases-held-by-the-agent-session.md) (claims), [sync](../sync.md)
 
 ## Context

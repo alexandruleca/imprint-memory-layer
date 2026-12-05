@@ -1,5 +1,5 @@
 """How far ahead of this device's clock the times a paired device sends may
-be (ADR 0375).
+be (ADR 0384).
 
 A paired device stamps what it sends with its own clock: when it deleted a
 memory, when it recorded one, when a Board event happened, when a claim was

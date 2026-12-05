@@ -1,5 +1,5 @@
 ---
-title: ADR 0375 — Times a paired device sends are held to a day past this device's clock
+title: ADR 0384 — Times a paired device sends are held to a day past this device's clock
 description: Where a time another device sent meets this device's clock, it counts as at most a day ahead of it. A deletion's own time is held to that bound as it arrives, a copy counts as recorded at most a day after it was first stored here, the Board's clock never moves past the bound for an imported event, and a lease's progress never passes its own stamp. Everything else stays as sent, so deletions still expire, later deletions still reach every copy and every timestamp keeps the digits peers read.
 ---
 

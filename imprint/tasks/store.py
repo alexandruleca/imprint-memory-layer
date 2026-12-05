@@ -170,7 +170,7 @@ def _tick(conn: sqlite3.Connection) -> str:
     row = conn.execute('SELECT wall, counter FROM clock').fetchone()
     wall, counter = (row['wall'], row['counter']) if row else (0, -1)
     if wall > now + _AHEAD_MS:
-        # Past the latest time a peer may send (ADR 0375). A clock this device
+        # Past the latest time a peer may send (ADR 0384). A clock this device
         # set back keeps its order: this device's own clock once read that far,
         # as its events' recorded_at show. One an import moved there before
         # imports were bounded, past anything this device's clock ever read,

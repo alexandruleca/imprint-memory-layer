@@ -35,7 +35,7 @@ _READ_MARK = re.compile(r'[0-9a-f]{32}|dismissed:[a-z]{1,16}:[A-Za-z0-9:._@-]{1,
 def import_events(events: list[dict], workspace: str | None = None) -> int:
     """Keep every event not yet held, recompute the Tasks they touch, and
     move this store's clock past theirs. Returns how many were new. The
-    clock never moves past the latest time a peer may send (ADR 0375): an
+    clock never moves past the latest time a peer may send (ADR 0384): an
     event stamped later is kept as sent, but this device's next timestamps
     do not follow it."""
     stored, touched = 0, set()
@@ -241,7 +241,7 @@ def sync_import(records: list[dict], workspace: str | None = None) -> dict[str, 
                     if stamped is not None and not (math.isfinite(stamped) and stamped <= renewed):
                         stats['skipped'] += 1
                         continue
-                    # Progress made after the renewal's own stamp is no progress (ADR 0375).
+                    # Progress made after the renewal's own stamp is no progress (ADR 0384).
                     if active is not None:
                         active = min(active, stamped if stamped is not None else renewed) if math.isfinite(active) else None
                     # The version stays as sent, so both devices' manifests agree and it is
