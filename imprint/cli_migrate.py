@@ -165,6 +165,14 @@ def migrate(
     verb = "Copied" if copy else "Moved"
 
     moved = 0
+
+    def transfer(points, ids):
+        vectorstore._upsert_chunked(tgt_client, tgt_coll, points)
+        if not moved:
+            vectorstore._wal_log('migrate', workspace=to_workspace)
+        if not copy:
+            src_client.delete(collection_name=src_coll, points_selector=qm.PointIdsList(points=ids))
+
     scanned = 0
     offset = None
     pending_points: list = []
@@ -206,12 +214,7 @@ def migrate(
 
                 if len(pending_points) >= batch_size:
                     if not dry_run:
-                        vectorstore._upsert_chunked(tgt_client, tgt_coll, pending_points)
-                        if not copy:
-                            src_client.delete(
-                                collection_name=src_coll,
-                                points_selector=qm.PointIdsList(points=pending_ids),
-                            )
+                        transfer(pending_points, pending_ids)
                     moved += len(pending_points)
                     pending_points = []
                     pending_ids = []
@@ -223,12 +226,7 @@ def migrate(
         # Flush remaining
         if pending_points:
             if not dry_run:
-                vectorstore._upsert_chunked(tgt_client, tgt_coll, pending_points)
-                if not copy:
-                    src_client.delete(
-                        collection_name=src_coll,
-                        points_selector=qm.PointIdsList(points=pending_ids),
-                    )
+                transfer(pending_points, pending_ids)
             moved += len(pending_points)
         task.update(scanned, total=scanned, stored=moved)
 

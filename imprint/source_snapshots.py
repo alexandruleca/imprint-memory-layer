@@ -332,6 +332,14 @@ def conversation_titles(workspace=None) -> dict[str, str]:
     return titles
 
 
+def has_heads(workspace=None) -> bool:
+    """Whether a workspace has a snapshot head, without opening absent storage."""
+    if not (config.get_data_dir() / 'source-snapshots.sqlite3').exists():
+        return False
+    with _db() as conn:
+        return conn.execute('SELECT 1 FROM heads WHERE workspace=? LIMIT 1', (_workspace(workspace),)).fetchone() is not None
+
+
 def list_metadata(workspace=None):
     if not (config.get_data_dir() / 'source-snapshots.sqlite3').exists():
         return []
