@@ -438,7 +438,36 @@ def exp3_qdrant_unavailable() -> dict:
     return result
 
 
-EXPERIMENTS.update(exp2=exp2_qdrant_killed_under_mcp, exp3=exp3_qdrant_unavailable)
+def exp3b_port_shared_with_other_install() -> dict:
+    """Another Imprint data dir's Qdrant already answers on the configured port."""
+    a = Sandbox('exp3b-owner', 17722)
+    b = Sandbox('exp3b-intruder', 17722)
+    result = {'name': 'exp3b_port_shared_with_other_install', 'cases': {},
+              'setup': 'data dir A starts its Qdrant on port P and stores a note; data dir B (a second install, an eval '
+                       'harness, a test) is configured with the same port',
+              'action': 'B stores, searches and reads status; then A lists what its collection holds'}
+    try:
+        ra = a.py("emit(out=tool('store')(content='Owner A private note about payroll numbers', project='a'))", fake_embed=True)
+        rb = b.py('''
+from imprint import server, qdrant_runner
+emit(store=tool('store')(content='Intruder B note', project='b'))
+emit(status=tool('status')(), search=[r['content'][:40] for r in server.search_rows('payroll numbers', workspace='default')])
+emit(b_storage_dir_exists=os.path.exists(os.path.join(os.environ['IMPRINT_DATA_DIR'], 'qdrant_storage')), qstatus=qdrant_runner.status())
+''', fake_embed=True)
+        rows = a.payloads(fields=('_mid', 'content', 'project')) or []
+        result['cases']['A_second_data_dir_same_port'] = {
+            'owner_store': ra['records'], 'intruder': rb['records'] or rb['stderr'][-500:],
+            'owner_collection_now_holds': [(r.get('project'), (r.get('content') or '')[:30]) for r in rows],
+            'verdict': 'FAIL' if any(r.get('project') == 'b' for r in rows) else 'OK'}
+    finally:
+        result['cleanup'] = [b.cleanup(), a.cleanup()]
+    result['verdict'] = result['cases']['A_second_data_dir_same_port']['verdict']
+    result['code_refs'] = ['imprint/qdrant_runner.py (ensure_running and the per-installation key, ADR 0345)']
+    return result
+
+
+EXPERIMENTS.update(exp2=exp2_qdrant_killed_under_mcp, exp3=exp3_qdrant_unavailable,
+                   exp3b=exp3b_port_shared_with_other_install)
 
 
 # ── 4. malformed configuration ─────────────────────────────────────
@@ -1221,6 +1250,19 @@ def exp9_interrupted_start() -> dict:
         result['cases']['B_starter_and_daemon_killed_mid_start'] = {
             'trials': trials, 'notes_seeded': len(ids),
             'verdict': 'OK' if ok and all(isinstance(t['next_start'], list) and t['next_start'][-1].get('present') == 5 for t in trials) else 'FAIL'}
+
+        # C. A stale qdrant.pid whose PID now belongs to an unrelated process (PID reuse).
+        box = Sandbox('exp9-pid-reuse', 17794); boxes.append(box)
+        victim = subprocess.Popen(['sleep', '600'], start_new_session=True)
+        helpers.append(victim)
+        (box.data / 'qdrant.pid').write_text(str(victim.pid))
+        r = box.py('from imprint import qdrant_runner\nemit(status=qdrant_runner.status())\nemit(stop=qdrant_runner.stop())')
+        time.sleep(0.5)
+        case = {'setup': 'Qdrant not running; data/qdrant.pid names an unrelated live process (`sleep 600` we started)',
+                'records': r['records'], 'victim_returncode': victim.poll(),
+                'victim_killed_by_imprint_stop': victim.poll() == -signal.SIGTERM}
+        case['verdict'] = 'FAIL' if case['victim_killed_by_imprint_stop'] else 'OK'
+        result['cases']['C_stale_pid_reused_then_stop'] = case
 
         # D. A process holding qdrant-start.lock is stopped (Ctrl-Z) mid-start.
         box = Sandbox('exp9-lock-held', 17796); boxes.append(box)
