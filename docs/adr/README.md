@@ -41,7 +41,7 @@ The records in force, by area. An amended record is listed with the records that
 
 ### Storage and retrieval
 
-- [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md) **Source lifecycle and hybrid retrieval.** Content provenance, safe source replacement and bounded hybrid ranking. Amended by [ADR 0110](0110-the-scan-follows-no-links.md) (the scan follows no links) and [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) (lexical candidates and verbatim matches).
+- [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md) **Source lifecycle and hybrid retrieval.** Content provenance, safe source replacement and bounded hybrid ranking. Amended by [ADR 0110](0110-the-scan-follows-no-links.md) (the scan follows no links), [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) (lexical candidates and verbatim matches) and [ADR 0351](0351-shared-words-alone-give-no-lexical-rank.md) (shared words alone give no lexical rank).
 - [ADR 0021](0021-budgeted-mcp-evidence-and-selective-expansion.md) **Budgeted MCP evidence and selective expansion.** Compact bounded MCP evidence, selective expansion and separately pinned runtime/corpus benchmark provenance. Amended by [ADR 0350](0350-a-search-page-shows-each-stretch-of-text-once.md) (a page shows each stretch of text once).
 - [ADR 0022](0022-http-client-lifetime-during-model-work.md) **Retain HTTP clients during model work.** Keep HTTP Qdrant clients alive through cold model work; retire the embedded-lock idle timer.
 - [ADR 0036](0036-move-memories-between-projects.md) **Move memories between projects.** Projects place memories their writers named; workspace rules applied at every write keep moves through refresh, learning and sync, without changing source keys. Amended by [ADR 0134](0134-placement-rules-and-organize-proposals-sync.md) (rules travel to paired devices).
@@ -49,6 +49,8 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0063](0063-auto-spawned-local-qdrant-server.md) **Run Qdrant as an auto-spawned local server.** Every Imprint process reaches one Qdrant server on loopback that the first process to need it starts; embedded mode admits one process at a time.
 - [ADR 0345](0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md) **Imprint's Qdrant requires a key every Imprint client sends.** The managed daemon starts with an API key from `data/qdrant.key` (mode `0600`, made on first use; `IMPRINT_QDRANT_API_KEY` overrides it) and every client connects through `qdrant_runner.client()`; a daemon an earlier release started requires none until it is stopped, which `imprint status` and `imprint doctor` point out.
 - [ADR 0350](0350-a-search-page-shows-each-stretch-of-text-once.md) **A search page shows each stretch of text once.** A search or recall result whose excerpt is mostly on the page already (same source: half its window shown; any source: 80% of its word 5-shingles) becomes an `also:` entry under the block that shows it and still counts toward the continuation.
+- [ADR 0351](0351-shared-words-alone-give-no-lexical-rank.md) **Shared words alone give no lexical rank.** Hybrid search ranks a candidate lexically only above lexical score 2, which an identifier term or the whole query found verbatim reaches and plain shared words do not; chosen by a registered rule on 0 to 100,000 distractors.
+- [ADR 0352](0352-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md) **A search result is shown only when it is similar enough or an exact match.** Search, full mode and recall show a result at similarity 0.475 or lexical score 2, measured on the shipped embedding model; another model keeps 0.2 or any shared word.
 - [ADR 0204](0204-qdrant-logs-its-own-events-and-its-log-stays-bounded.md) **Qdrant logs its own events, and its log stays bounded.** The daemon logs at `info,actix_web=warn` (no line per request), and `qdrant.log` is cut back to its last megabyte past 10 MB, at start everywhere and on connect on Linux and macOS.
 - [ADR 0065](0065-qdrant-over-lancedb-as-the-vector-store.md) **Qdrant over LanceDB as the vector store.** Memories live in Qdrant, reached through its server API so the auto-spawned local server and a separately run one serve the same code; it replaced LanceDB, which as the owner recalls could not run as a remote server.
 
@@ -426,7 +428,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0002](0002-build-and-validate-before-publication.md) | 2026-10-23 | Amended by [ADR 0014](0014-main-only-release-packaging.md) | Validate releases before publication |
 | [0003](0003-local-mcp-and-portable-hooks.md) | 2026-10-23 | Accepted | Local MCP and portable hooks |
 | [0004](0004-runtime-dependencies-and-local-boundaries.md) | 2026-10-23 | Amended by [ADR 0007](0007-verified-runtime-and-desktop-baseline.md) | Runtime dependencies and local boundaries |
-| [0005](0005-source-lifecycle-and-hybrid-retrieval.md) | 2026-10-23 | Amended by [ADR 0110](0110-the-scan-follows-no-links.md), [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) | Source lifecycle and hybrid retrieval |
+| [0005](0005-source-lifecycle-and-hybrid-retrieval.md) | 2026-10-23 | Amended by [ADR 0110](0110-the-scan-follows-no-links.md), [ADR 0172](0172-exact-matches-survive-a-large-corpus.md), [ADR 0351](0351-shared-words-alone-give-no-lexical-rank.md) | Source lifecycle and hybrid retrieval |
 | [0006](0006-durable-mcp-and-preserved-client-config.md) | 2026-10-23 | Amended by [ADR 0015](0015-workspace-roots-and-source-purge.md), [ADR 0072](0072-projects-name-their-workspace-and-each-device-approves-it.md) | Durable MCP and preserved client configuration |
 | [0007](0007-verified-runtime-and-desktop-baseline.md) | 2026-10-23 | Accepted | Verified runtime and desktop baseline |
 | [0008](0008-dashboard-retrieval-and-accessibility.md) | 2026-10-23 | Amended by [ADR 0039](0039-shadcn-overlays-and-desktop-drag-handles.md), [ADR 0154](0154-the-dashboard-and-desktop-app-follow-a-light-dark-or-system-theme.md) | Dashboard retrieval and accessibility |
@@ -772,6 +774,8 @@ Every record in number order. *Date* is when the decision was made.
 | [0348](0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md) | 2026-12-05 | Accepted | Imprint tells the person when a Dispatched run's repository changed outside the Task branches |
 | [0349](0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md) | 2026-12-05 | Accepted | Imprint's git and Dispatched sessions read objects without replace refs |
 | [0350](0350-a-search-page-shows-each-stretch-of-text-once.md) | 2026-12-05 | Accepted | A search page shows each stretch of text once |
+| [0351](0351-shared-words-alone-give-no-lexical-rank.md) | 2026-12-05 | Accepted | Shared words alone give no lexical rank |
+| [0352](0352-a-search-result-is-shown-only-when-it-is-similar-enough-or-an-exact-match.md) | 2026-12-05 | Accepted | A search result is shown only when it is similar enough or an exact match |
 
 ## How to write and maintain ADRs
 

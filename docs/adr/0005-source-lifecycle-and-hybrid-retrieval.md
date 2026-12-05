@@ -8,6 +8,7 @@ description: Full-content chunk identities, byte provenance, safe source replace
 - Amended by:
   - [ADR 0110](0110-the-scan-follows-no-links.md) — the directory scan keeps files inside the selected root by following no links instead of resolving each file
   - [ADR 0172](0172-exact-matches-survive-a-large-corpus.md) — how the lexical channel picks its candidates, and how a verbatim match of the query is fused
+  - [ADR 0351](0351-shared-words-alone-give-no-lexical-rank.md) — a candidate ranks lexically only above lexical score 2
 - Restructured: 2026-10-25
 
 ## Context
