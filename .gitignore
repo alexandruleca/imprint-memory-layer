@@ -40,3 +40,4 @@ evals/longmemeval/datasets/
 evals/longmemeval/.data/
 evals/longmemeval/runs/
 evals/memory/runs/
+evals/agents/runs/
