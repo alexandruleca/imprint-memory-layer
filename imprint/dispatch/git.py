@@ -157,7 +157,7 @@ def _own_hooks(path: str) -> str:
 
 
 def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
-           stdin: str | None = None) -> tuple[int, str, str]:
+           stdin: str | None = None, upload_pack: str | None = None) -> tuple[int, str, str]:
     """git's exit code, standard output and standard error, both stripped,
     for a caller that tells failures apart; GitError only when git is
     missing or slow. ``network``: a fetch or push, which never prompts for
@@ -173,6 +173,9 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
     if args and args[0] == 'push':
         args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
     args = isolation.submodules_by_commit(args)
+    if upload_pack is not None:  # Imprint's own, for its merge repository's fetch (ADR 0389)
+        at = isolation._subcommand_at(args)
+        args = (*args[:at + 1], f'--upload-pack={upload_pack}', *args[at + 1:])
     if isolation.needs_drivers_off(args):
         env = {**(env or {}), **_drivers_off(path, args, timeout)}
         if deadline is not None:
@@ -235,10 +238,13 @@ def diagnostic(out: str, err: str, fallback: str) -> str:
                 next((line for line in out.splitlines() if line.startswith('CONFLICT')), lines[0]))
 
 
-def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False) -> str:
+def run(path: str, *args: str, timeout: float = TIMEOUT, network: bool = False,
+        upload_pack: str | None = None) -> str:
     """git's standard output, stripped; GitError when git is missing, slow or
-    fails. ``network``: a fetch or push, which never prompts for credentials."""
-    code, out, err = result(path, *args, timeout=timeout, network=network)
+    fails. ``network``: a fetch or push, which never prompts for credentials.
+    ``upload_pack``: the program a fetch from a repository on this machine
+    runs there, given by Imprint itself."""
+    code, out, err = result(path, *args, timeout=timeout, network=network, upload_pack=upload_pack)
     if code:
         raise GitError(diagnostic(out, err, f'git exited with {code}'))
     return out
