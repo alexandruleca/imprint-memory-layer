@@ -1092,32 +1092,34 @@ def _propagate(workspace: str | None, payloads: list[dict], scope: str | None) -
 
 def delete(memory_id: str, workspace: str | None = None) -> bool:
     """Delete one memory on the user's request; paired devices delete it too
-    (ADR 0176)."""
+    (ADR 0176). False when no memory has the id. A failure of the store
+    raises, so it is never reported as a missing memory; the deletion is
+    recorded first, and a retry finishes it."""
     client, coll = _ensure_collection(workspace)
-    try:
-        held = client.retrieve(collection_name=coll, ids=[_point_uuid(memory_id)],
-                               with_payload=['source', 'project', '_mid'], with_vectors=False)
-        _propagate(workspace, [point.payload or {} for point in held], 'all')
-        from . import source_snapshots
-        for point in held:
-            payload = point.payload or {}
-            if payload.get('source'):
-                source_snapshots.remove(payload['source'], payload.get('project', ''), workspace)
-                # Removing a chunk invalidates its complete-source snapshot and
-                # associated decisions. Clear memberships on surviving chunks.
-                client.set_payload(coll, {'related_projects': []}, points=qm.Filter(must=[
-                    qm.FieldCondition(key='source', match=qm.MatchValue(value=payload['source'])),
-                    qm.FieldCondition(key='project', match=qm.MatchValue(value=payload.get('project', '')))]))
-        _wal_log("delete", workspace=workspace, id=memory_id)
-        client.delete(
-            collection_name=coll,
-            points_selector=qm.PointIdsList(points=[_point_uuid(memory_id)]),
-        )
-        with _cache_lock:
-            _id_caches.pop(coll, None)
-        return True
-    except Exception:
+    held = client.retrieve(collection_name=coll, ids=[_point_uuid(memory_id)],
+                           with_payload=['source', 'project', '_mid'], with_vectors=False)
+    if not held:
         return False
+    _propagate(workspace, [point.payload or {} for point in held], 'all')
+    from . import source_snapshots
+    for point in held:
+        payload = point.payload or {}
+        if payload.get('source'):
+            source_snapshots.remove(payload['source'], payload.get('project', ''), workspace)
+            # Removing a chunk invalidates its complete-source snapshot and
+            # associated decisions. Clear memberships on surviving chunks.
+            client.set_payload(coll, {'related_projects': []}, points=qm.Filter(must=[
+                qm.FieldCondition(key='source', match=qm.MatchValue(value=payload['source'])),
+                qm.FieldCondition(key='project', match=qm.MatchValue(value=payload.get('project', '')))]))
+    _wal_log("delete", workspace=workspace, id=memory_id)
+    client.delete(
+        collection_name=coll,
+        points_selector=qm.PointIdsList(points=[_point_uuid(memory_id)]),
+        wait=True,
+    )
+    with _cache_lock:
+        _id_caches.pop(coll, None)
+    return True
 
 
 def delete_memories(memory_ids: Iterable[str], workspace: str | None = None) -> int:

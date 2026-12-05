@@ -951,9 +951,12 @@ def delete(memory_id: str, workspace: str = "") -> str:
     ws, err = _validate_ws(workspace)
     if err:
         return err
-    if vs.delete(memory_id, workspace=ws):
-        return f"Deleted {memory_id}"
-    return f"Not found: {memory_id}"
+    try:
+        deleted = vs.delete(memory_id, workspace=ws)
+    except Exception as error:
+        raise RuntimeError(f"Could not delete {memory_id}: {error}. Its deletion is recorded; "
+                           "call delete again once the store answers.") from error
+    return f"Deleted {memory_id}" if deleted else f"Not found: {memory_id}"
 
 
 @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
