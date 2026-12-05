@@ -20,34 +20,48 @@ PART_BYTES = 48 * 1024
 MISSING = 'missing_since'
 
 
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.execute('''CREATE TABLE IF NOT EXISTS heads (
+        workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+        version TEXT NOT NULL, updated_at REAL NOT NULL, metadata TEXT NOT NULL,
+        body BLOB NOT NULL, PRIMARY KEY(workspace, project, source))''')
+    # Heads removed because their memories were deleted here: an import of
+    # the same source at or before that update time is refused, including a
+    # differently redacted copy; a newer re-ingest still publishes (ADR 0374).
+    conn.execute('''CREATE TABLE IF NOT EXISTS removed (
+        workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+        updated_at REAL NOT NULL, PRIMARY KEY(workspace, project, source))''')
+
+
 @contextmanager
 def _db(*, immediate: bool = False):
     directory = config.get_data_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / 'source-snapshots.sqlite3'
-    # isolation_level=None: we own BEGIN/COMMIT so publish and remove can share
-    # one IMMEDIATE write lock for the removed-marker check (ADR 0374).
-    conn = sqlite3.connect(path, timeout=30, isolation_level=None)
+    # immediate=True owns BEGIN IMMEDIATE/COMMIT for publish/remove and other
+    # read-then-write helpers (ADR 0374). Everyone else keeps sqlite3's default
+    # isolation so plain readers stay deferred and do not take the write lock.
+    conn = sqlite3.connect(path, timeout=30, isolation_level=None if immediate else '')
     os.chmod(path, 0o600)
     conn.row_factory = sqlite3.Row
     try:
-        conn.execute('BEGIN IMMEDIATE' if immediate else 'BEGIN')
-        try:
-            conn.execute('''CREATE TABLE IF NOT EXISTS heads (
-                workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
-                version TEXT NOT NULL, updated_at REAL NOT NULL, metadata TEXT NOT NULL,
-                body BLOB NOT NULL, PRIMARY KEY(workspace, project, source))''')
-            # Heads removed because their memories were deleted here: an import of
-            # the same source at or before that update time is refused, including a
-            # differently redacted copy; a newer re-ingest still publishes (ADR 0374).
-            conn.execute('''CREATE TABLE IF NOT EXISTS removed (
-                workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
-                updated_at REAL NOT NULL, PRIMARY KEY(workspace, project, source))''')
-            yield conn
-            conn.execute('COMMIT')
-        except BaseException:
-            conn.execute('ROLLBACK')
-            raise
+        if immediate:
+            conn.execute('BEGIN IMMEDIATE')
+            try:
+                _ensure_schema(conn)
+                yield conn
+                conn.execute('COMMIT')
+            except BaseException:
+                conn.execute('ROLLBACK')
+                raise
+        else:
+            _ensure_schema(conn)
+            try:
+                yield conn
+                conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
     finally:
         conn.close()
 
@@ -476,7 +490,7 @@ def discard(head: dict, workspace=None, *, forget_associations: bool) -> bool:
     also drops its source's project associations, as a purge does; an
     orphan beside a live head of the same source shares them, so keeps them."""
     key = (_workspace(workspace), head['project'], head['source'], head['version'])
-    with _db() as conn:
+    with _db(immediate=True) as conn:
         row = conn.execute('SELECT metadata FROM heads WHERE workspace=? AND project=? AND source=? AND version=?',
                            key).fetchone()
         if row is None:
@@ -524,7 +538,7 @@ def _set_missing(source, project, workspace, when) -> int:
     if project is not None:
         clauses.append('project=?'); args.append(project)
     changed = 0
-    with _db() as conn:
+    with _db(immediate=True) as conn:
         for row in conn.execute('SELECT project, metadata FROM heads WHERE ' + ' AND '.join(clauses), args).fetchall():
             meta = json.loads(row['metadata'])
             if (when is None) == (MISSING not in meta):
