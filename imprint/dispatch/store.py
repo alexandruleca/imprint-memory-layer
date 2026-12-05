@@ -29,6 +29,7 @@ SWITCH_ROLES = ('work', 'review')
 # Roles that start agent sessions and may pin a client of their own (amends ADR 0261).
 # Land and Mend join the strip when those roles exist; Deploy never does (no agent).
 CLIENT_ROLES = ('work', 'review', 'refine', 'land', 'mend')
+DASHBOARD_SHUTDOWN = 'was stopped because the dashboard server stopped'
 REMOTE_STOP_PREFIX = 'was stopped by the person from '
 
 COLUMNS = ('id', 'workspace', 'task', 'title', 'project', 'client', 'role', 'session', 'conversation', 'claim',
@@ -536,6 +537,13 @@ def update(run_id: str, **fields) -> None:
     with closing(_connect()) as conn, conn:
         conn.execute(f'UPDATE runs SET {", ".join(f"{k} = ?" for k in fields)} WHERE id = ?',
                      [*fields.values(), run_id])
+
+
+def stop_watched(watcher: int, identity: str | None, reason: str) -> None:
+    """Preserve the stop reason for unfinished runs watched by this process."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('UPDATE runs SET stop_reason = ? WHERE watcher = ? AND watcher_started IS ? '
+                     'AND ended_at IS NULL AND stop_reason IS NULL', (reason, watcher, identity))
 
 
 def get(run_id: str) -> dict | None:

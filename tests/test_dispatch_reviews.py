@@ -514,6 +514,15 @@ class DecidedReviewThenMovedTests(LoopCase):
                             for c in state['comments']))
         self.assertEqual(guards.failures_in_a_row(), 0)
 
+    def test_a_recorded_shutdown_preserves_a_return_after_the_claim_ended(self):
+        def shutdown_after_move():
+            tasks.move(self.task, 'done', actor=tasks.USER)
+            self.dispatcher.begin_shutdown()
+
+        ended = self._after_decision('return', shutdown_after_move)
+        self.assertEqual(ended['outcome'], 'returned', ended)
+        self.assertEqual(guards.failures_in_a_row(), 0)
+
     def test_a_shutdown_after_a_return_still_records_stopped(self):
         # Dispatcher.stop calls Session.stop without store stop_reason; that
         # explicit stop must stay stopped even when the reviewer already

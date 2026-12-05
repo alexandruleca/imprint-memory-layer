@@ -322,7 +322,14 @@ class Dispatcher:
         self._thread = threading.Thread(target=self._run, name='imprint-dispatcher', daemon=True)
         self._thread.start()
 
-    def stop(self, reason: str = 'was stopped because the dashboard server stopped') -> None:
+    def begin_shutdown(self) -> None:
+        """Stop accepting work and preserve the reason before HTTP requests drain."""
+        self._stopping.set()
+        self._wake.set()
+        pid = os.getpid()
+        store.stop_watched(pid, processes.started(pid), store.DASHBOARD_SHUTDOWN)
+
+    def stop(self, reason: str = store.DASHBOARD_SHUTDOWN) -> None:
         self._stopping.set()
         self._wake.set()
         if self._thread:
@@ -368,7 +375,10 @@ class Dispatcher:
                 if dispatched.alive(run):  # its own process, never one that got its pid later
                     mine = {'watcher': os.getpid(), 'watcher_started': processes.started(os.getpid())}
                     store.update(run['id'], **mine)
-                    self.sessions[run['id']] = dispatched.Session({**run, **mine})
+                    session = dispatched.Session({**run, **mine})
+                    self.sessions[run['id']] = session
+                    if run.get('stop_reason') == store.DASHBOARD_SHUTDOWN:
+                        session.stop(store.DASHBOARD_SHUTDOWN)
                 else:
                     dispatched.finish(run['id'], None, reason='ended while no Dispatcher watched it')
             except Exception as error:
@@ -742,6 +752,11 @@ def start() -> Dispatcher:
         _dispatcher = Dispatcher()
         _dispatcher.start()
     return _dispatcher
+
+
+def begin_shutdown() -> None:
+    if _dispatcher is not None:
+        _dispatcher.begin_shutdown()
 
 
 def stop() -> None:

@@ -1802,18 +1802,19 @@ def finish(run_id: str, exit_code: int | None, *, reason: str | None = None, sto
     _remove_client_dir(run_id)  # the client has ended, or never started
     _remove_temp(run)
     _tell_moved_refs(run)
-    if run.get('stop_reason'):
-        reason, stopped = run['stop_reason'], True
+    stop_reason = run.get('stop_reason')
+    if stop_reason:
+        reason, stopped = stop_reason, True
     state = _state_or_none(task, workspace)
     # An ordinary review's own Done/Ready move is recognised before a claim-loss,
     # claim-ended stop, or session time-limit failure (ADR 0304): another claim,
     # a person move that ends the claim (ENDED), or a timeout while the reviewer
     # is still alive after a return or pass must not erase the decision.
     # Undecided reviews and hand-backs keep loss/stop/timeout. An explicit
-    # request_stop (store stop_reason), and a shutdown or interrupt while this
+    # request_stop (a stored reason other than the shutdown marker), and a shutdown or interrupt while this
     # run still holds the claim (Session.stop with stopped=True, claim HELD),
     # still stop.
-    if (lost or reason) and not run.get('stop_reason'):
+    if (lost or reason) and (not stop_reason or stop_reason == store.DASHBOARD_SHUTDOWN):
         decided_before_stop = (
             review_decision_in_run(run)
             if state is not None and run['role'] == 'review' and not is_handback(run)
