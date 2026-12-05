@@ -72,6 +72,9 @@ A claimed Task is:
   Its claim is released.
   A Stale holder that works again before anyone takes the Task gets its claim back: its next Imprint call renews the lease, and its own `task_edit(action="claim")` renews it at once.
 
+A claim held on another device is timed by this device's clock: its lease from when this device received the latest renewal, and its holder's progress shifted by the gap between that renewal's own stamp and its arrival.
+A peer whose clock runs behind or ahead therefore neither makes a live claim Stale here nor keeps a dead one from turning Stale, and an idle remote holder turns Stalling and Stale here as on its own device ([ADR 0360](adr/0360-remote-claim-leases-are-judged-by-when-this-device-received-them.md)).
+
 The settings `tasks.lease_minutes`, `tasks.stalling_minutes` and `tasks.stale_minutes` change these times ([configuration](configuration.md)).
 
 When an agent names a branch and commit in `task_edit(action="checkpoint")`, Imprint checks Git in the project's folder on this device.
