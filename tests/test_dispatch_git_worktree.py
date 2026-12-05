@@ -51,17 +51,24 @@ class LinkedWorktreeGitTests(unittest.TestCase):
         self.assertEqual(argv[:4], ['git', '--no-replace-objects', '-C', str(self.repo)])
 
     def test_a_link_that_names_another_repository_is_refused(self):
-        (self.worktree / '.git').write_text(f'gitdir: {self.other / ".git"}\n', encoding='utf-8')
+        foreign = Path(self.worktree).parent / 'foreign'
+        sh(self.other, 'worktree', 'add', '-q', '-b', 'task/other-work', str(foreign))
+        (self.worktree / '.git').write_text(
+            (foreign / '.git').read_text(encoding='utf-8'), encoding='utf-8')
 
         with self.assertRaises(git.GitError) as raised:
             git.run(str(self.worktree), 'rev-parse', 'HEAD')
         self.assertIn('does not name this folder', str(raised.exception))
-        # Plain git would follow the rewritten link; Imprint must not.
-        plain = subprocess.run(
-            ['git', '-C', str(self.worktree), 'show', 'HEAD:secret.txt'],
-            capture_output=True, text=True, check=False)
-        self.assertEqual(plain.returncode, 0)
-        self.assertEqual(plain.stdout, 'from-other\n')
+
+    def test_a_submodule_style_git_file_still_uses_minus_c(self):
+        """A .git file that names a full git directory (no worktree gitdir record)
+        keeps git -C, as submodules and separate git dirs do."""
+        (self.worktree / '.git').write_text(f'gitdir: {self.other / ".git"}\n', encoding='utf-8')
+
+        argv, _ = git.command(str(self.worktree), 'rev-parse', 'HEAD')
+        self.assertEqual(argv[:4], ['git', '--no-replace-objects', '-C', str(self.worktree)])
+        self.assertEqual(git.run(str(self.worktree), 'rev-parse', '--show-toplevel'),
+                         str(self.worktree.resolve()))
 
 
 if __name__ == '__main__':
