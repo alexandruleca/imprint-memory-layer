@@ -32,7 +32,8 @@ import re
 import uuid
 from pathlib import Path
 
-from evals.memory.folding import COMPARED, page, render, summary, table, unfolded
+from evals.memory.folding import (COMPARED, ROWS, SHIPPED, normal, page, render, summary, table, unfolded,
+                                  variant_rows, variant_summary, variant_table)
 from evals.memory.harness import FOLDED_ID, REPO, VISIBLE_ID, Tokens, isolate, reset_workspace
 
 DATASET = REPO / 'evals' / 'longmemeval' / 'datasets' / 'longmemeval_s.json'
@@ -85,15 +86,29 @@ def write_transcripts(chosen: list[dict], folder: Path, cwd: Path) -> dict[str, 
     return paths
 
 
+def answer_text(question: dict) -> str | None:
+    """The answer's words when an evidence session holds them verbatim (and
+    they are long enough not to match by chance), else None."""
+    answer = normal(str(question.get('answer', '')))
+    if len(answer) < 4:
+        return None
+    wanted = set(question['answer_session_ids'])
+    for sid, turns in zip(question['haystack_session_ids'], question['haystack_sessions']):
+        if sid in wanted and answer in normal(' '.join(turn['content'] for turn in turns)):
+            return answer
+    return None
+
+
 def queries(chosen: list[dict], paths: dict[str, Path]) -> list[dict]:
     """Each question; its answer is any of its evidence sessions' sources."""
     from imprint import cli_conversations
     return [{'id': q['question_id'], 'kind': q['question_type'], 'text': q['question'],
-             'gold': tuple(cli_conversations.identify(str(paths[sid]))[0] for sid in q['answer_session_ids'])}
+             'gold': tuple(cli_conversations.identify(str(paths[sid]))[0] for sid in q['answer_session_ids']),
+             'answer_text': answer_text(q)}
             for q in chosen]
 
 
-def measure(paths: dict[str, Path], asked: list[dict], out) -> tuple[list[dict], dict]:
+def measure(paths: dict[str, Path], asked: list[dict], out) -> tuple[list[dict], dict, list[dict]]:
     """Learn the transcripts into a fresh workspace, then every query's page both ways."""
     from imprint import cli_conversations, config, server
     workspace = config.get_active_workspace()
@@ -105,9 +120,10 @@ def measure(paths: dict[str, Path], asked: list[dict], out) -> tuple[list[dict],
     if not chunks:
         raise SystemExit('no transcript was learned: check that this workspace may learn the sandbox folder')
     tokens = Tokens()
-    results = []
+    results, variants = [], []
     for query in asked:
-        rows = server.search_rows(query['text'], limit=10, mode='hybrid', workspace=workspace)
+        rows = server.search_rows(query['text'], limit=ROWS, mode='hybrid', workspace=workspace)
+        variants += variant_rows(rows, query, workspace, tokens)
         for name in COMPARED:
             with unfolded():
                 before = page(rows, query, name, workspace, tokens)
@@ -116,7 +132,7 @@ def measure(paths: dict[str, Path], asked: list[dict], out) -> tuple[list[dict],
                    'folds': folds(render(rows, query, name, workspace), {r['id']: r.get('source', '') for r in rows})}
             results.append(row)
             out.write(json.dumps(row) + '\n')
-    return results, {'transcripts': len(paths), 'chunks': chunks}
+    return results, {'transcripts': len(paths), 'chunks': chunks}, variants
 
 
 def folds(text: str, source: dict[str, str]) -> list[tuple[str, str]]:
@@ -216,15 +232,20 @@ def main(argv=None) -> None:
     context = vectors.collecting(collected) if args.collect else (vectors.cached(cache) if cache else contextlib.nullcontext())
     args.run_dir.mkdir(parents=True, exist_ok=True)
     with context, open(args.run_dir / 'results.jsonl', 'w') as out:
-        results, stored = measure(paths, asked, out)
+        results, stored, variants = measure(paths, asked, out)
+    (args.run_dir / 'variants.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in variants))
     if args.collect:
         args.collect.write_text(json.dumps(sorted(collected)))
         print(f'{len(collected)} texts to embed in {args.collect}')
         return
     shares = changed_share(results)
     kinds = fold_kinds(results, evidence(chosen), session_of)
+    rules = variant_summary(variants)
+    multi = variant_summary([r for r in variants if r['kind'] == 'multi-session'])
     s = summary(results) | {'dataset_sha256': sha256_file(args.dataset), 'questions': len(asked), 'seed': args.seed,
                             **stored, 'changed_share': shares, 'fold_kinds': kinds,
+                            'page_rules': rules, 'page_rules_multi_session': multi,
+                            'answer_text_questions': sum(q['answer_text'] is not None for q in asked),
                             'embeddings': cache.meta if cache else 'live model',
                             'cache_misses': cache.misses if cache else None}
     (args.run_dir / 'summary.json').write_text(json.dumps(s, indent=2))
@@ -239,7 +260,11 @@ def main(argv=None) -> None:
               f"Default pages held {kind['folds']} folds: {kind['same_transcript']} put a chunk under another chunk "
               f"of its own transcript, on {kind['pages_with_same_transcript_folds']} pages; {kind['other_transcript']} "
               f"put one transcript under another:\n\n| session | session | folds | word 5-shingles in common |\n"
-              f"|---|---|---:|---:|\n{pairs}\n")
+              f"|---|---|---:|---:|\n{pairs}\n\n"
+              f"Page rules (folding, per-source limit), against the shipped rule `{SHIPPED}`; answer text over the "
+              f"{s['answer_text_questions']} questions whose answer an evidence session holds verbatim:\n\n"
+              f"{variant_table(rules)}\n\nMulti-session questions only "
+              f"({multi['default/fold']['pages']}):\n\n{variant_table(multi, ('default',))}\n")
     (args.run_dir / 'report.md').write_text(report)
     print(report)
 

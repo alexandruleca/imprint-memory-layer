@@ -145,38 +145,50 @@ def _also_cost(folded: list) -> int:
     return len(also_line(folded)) + 1 if folded else 0
 
 
-def compact_search(results, query, workspace, offset, limit, max_chars, threshold, lexical_min=0.0, notes=()):
+def compact_search(results, query, workspace, offset, limit, max_chars, threshold, lexical_min=0.0, notes=(),
+                   per_source=0):
     """Emit whole result blocks and a continuation that never skips hidden hits.
     A result below ``threshold`` and ``lexical_min`` is skipped (retrieval.relevant).
     ``notes`` are search's own (a semantic channel that was unavailable), one
-    line each under the header."""
+    line each under the header.
+    With ``per_source``, a result whose source already has that many blocks
+    goes on the ``also:`` line of that source's last block and takes none of
+    the page's ``limit`` places: the page reads on down ``results``, which the
+    caller fetched past ``limit`` (``page_rows``)."""
     header = f'Workspace: {workspace}. Search evidence; verify live sources before edits.\n'
     header += ''.join(note + '\n' for note in notes)
     blocks = []   # [block, the results folded into it]
     shown = Shown()
-    used, advanced = len(header), 0
+    used, advanced, places = len(header), 0, 0
+    last_block: dict[tuple, int] = {}   # source → index of its last block
+    counts: dict[tuple, int] = {}
     more = len(results) >= limit
     for index, result in enumerate(results):
+        if places >= limit:
+            more = True
+            break
         if not relevant(result, threshold, lexical_min):
-            advanced = index + 1
+            advanced, places = index + 1, places + 1
             continue
         rid = result.get('id', '')
         origin = result.get('recorded_device') or {}
         path = result.get('path_context') or {}
         meta = memory_meta(result, f"[{offset + index + 1}] id:{rid} {match_label(result)}")
         content = result.get('content', '')
-        if blocks:
-            same = shown.holding(result, *excerpt(content, query, 300)[:2])
-            if same is not None:
-                folded = blocks[same][1]
-                growth = _also_cost(folded + [(f'[{offset + index + 1}] ', result)]) - _also_cost(folded)
-                if used + growth > max_chars - 160:
-                    more = True
-                    break
-                folded.append((f'[{offset + index + 1}] ', result))
-                used += growth
-                advanced = index + 1
-                continue
+        key = (result.get('project', ''), result.get('source', ''))
+        capped = bool(per_source) and counts.get(key, 0) >= per_source
+        same = last_block[key] if capped else (
+            shown.holding(result, *excerpt(content, query, 300)[:2]) if blocks else None)
+        if same is not None:
+            folded = blocks[same][1]
+            growth = _also_cost(folded + [(f'[{offset + index + 1}] ', result)]) - _also_cost(folded)
+            if used + growth > max_chars - 160:
+                more = True
+                break
+            folded.append((f'[{offset + index + 1}] ', result))
+            used += growth
+            advanced, places = index + 1, places + (0 if capped else 1)
+            continue
         width = min(900 if not blocks else 300, max_chars - used - len(' | '.join(meta)) - 300)
         if width < 100:
             if blocks:
@@ -199,8 +211,9 @@ def compact_search(results, query, workspace, offset, limit, max_chars, threshol
             break
         blocks.append((block, []))
         shown.add(result, text, start)
+        last_block[key], counts[key] = len(blocks) - 1, counts.get(key, 0) + 1
         used += len(block)
-        advanced = index + 1
+        advanced, places = index + 1, places + 1
     if not blocks:
         # Nothing on this page passed the relevance rule. Results further down
         # rank lower, by less similarity and no lexical rank, so no next page is
