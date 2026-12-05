@@ -504,12 +504,12 @@ def _apply_rules(workspace: str, rules: dict, projects: set[str] | None = None,
         if not rewritten:
             continue
         vs._persist_points(client, coll, rewritten, workspace)
-        kept = {point.id for point in rewritten}
-        client.delete(collection_name=coll, wait=True, points_selector=qm.PointIdsList(
-            points=[point_id for point_id in stale[start:start + 256] if point_id not in kept]))
         if retired:
             from . import note_journal
             note_journal.forget(retired, workspace)
+        kept = {point.id for point in rewritten}
+        client.delete(collection_name=coll, wait=True, points_selector=qm.PointIdsList(
+            points=[point_id for point_id in stale[start:start + 256] if point_id not in kept]))
     if stale:
         with vs._cache_lock:
             vs._id_caches.pop(coll, None)

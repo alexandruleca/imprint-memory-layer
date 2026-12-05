@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from imprint import cli_sync, config, imprint_graph as kg
+from imprint import cli_sync, config, imprint_graph as kg, note_journal
 
 
 class FakeClient:
@@ -20,6 +20,7 @@ class FakeClient:
         self.data = data
         self.recovered = []
         self.deleted = []
+        self.points = []
 
     def create_snapshot(self, collection_name, wait=True):
         path = self.data / 'qdrant_snapshots' / collection_name / 'x.snapshot'
@@ -39,6 +40,9 @@ class FakeClient:
 
     def set_payload(self, **kw):
         pass
+
+    def scroll(self, **kw):
+        return self.points, None
 
 
 def _graph(path: Path, subjects: list[str]) -> None:
@@ -90,6 +94,22 @@ class GraphBundleTests(unittest.TestCase):
                     conn.execute('PRAGMA integrity_check').fetchone()[0])
         finally:
             conn.close()
+
+    def test_import_rebuilds_the_journal_after_scrubbing(self):
+        old = 'a' * 16
+        new = 'b' * 16
+        note_journal.upsert([{'_mid': old, 'content': 'Old note.'}], 'default')
+        note_journal_input = {'_mid': new, 'content': 'Scrubbed note.'}
+
+        def scrub(*args, **kwargs):
+            self.client.points = [
+                SimpleNamespace(payload=note_journal_input),
+                SimpleNamespace(payload={'_mid': 'c' * 16, 'content': 'Source chunk.', 'source_format': 1}),
+            ]
+
+        with patch('imprint.cli_scrub.scrub', side_effect=scrub):
+            cli_sync.import_snapshot(self.bundle(['note']), workspace='default')
+        self.assertEqual([row['payload'] for row in note_journal.all_payloads('default')], [note_journal_input])
 
     def test_an_export_holds_the_facts_still_in_the_wal(self):
         for i in range(20):

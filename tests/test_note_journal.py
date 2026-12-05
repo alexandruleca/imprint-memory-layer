@@ -1,8 +1,9 @@
 """Stored notes are journaled outside Qdrant (ADR 0392)."""
 from __future__ import annotations
 
+import sqlite3
 import unittest
-from pathlib import Path
+from contextlib import closing
 from unittest.mock import patch
 
 from qdrant_client import models as qm
@@ -79,12 +80,89 @@ class NoteJournalTests(indexing.StorageTests):
         self.assertEqual(result['skipped_identity'], 1)
         self.assertEqual(result['restored'], 0)
 
-    def test_wipe_lists_the_notes_database(self):
-        self.assertIn('notes.sqlite3',
-                      [Path(config.notes_db_path()).name, 'notes.sqlite3'])
-        # Go wipe uses workspaceDatabases; the Python path name matches.
-        self.assertEqual(config.notes_db_path('default').name, 'notes.sqlite3')
-        self.assertEqual(config.notes_db_path('share').name, 'notes_share.sqlite3')
+    def test_retry_repairs_the_journal_without_reembedding(self):
+        text = 'Retry preserves the original classification.'
+        with patch.object(note_journal, 'upsert', side_effect=sqlite3.OperationalError('journal unavailable')):
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'journal unavailable'):
+                vs.store(text, project='p', type='decision')
+        with patch('imprint.embeddings.embed_document', side_effect=AssertionError('already embedded')):
+            mid = vs.store(text, project='p', type='bug')
+        row, = note_journal.all_payloads()
+        self.assertEqual((row['mid'], row['payload']['type']), (mid, 'decision'))
+
+    def test_delete_waits_for_the_journal_and_can_be_retried(self):
+        mid = vs.store('Delete only after the journal is clear.', project='p')
+        with patch.object(note_journal, 'forget', side_effect=sqlite3.OperationalError('journal unavailable')):
+            with self.assertRaisesRegex(sqlite3.OperationalError, 'journal unavailable'):
+                vs.delete(mid)
+        self.assertEqual(note_journal.count(), 1)
+        self.assertTrue(vs.delete(mid))
+        self.assertEqual(note_journal.count(), 0)
+
+    def test_stricter_version_retires_the_older_journal_row(self):
+        before = 'Token is retention-fixture-value'
+        after = 'Token is [REDACTED:fixture:23]'
+        with patch('imprint.vectorstore._redacted', side_effect=lambda records, workspace: records):
+            old = vs.store(before, project='p', source='note')
+            new = vs.store(after, project='p', source='note')
+        self.assertNotEqual(old, new)
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [new])
+        self.assertEqual([p['_mid'] for p in vs._scroll_all(['_mid'])], [new])
+
+    def test_synced_stricter_version_retires_the_older_journal_row(self):
+        before = 'Token is retention-fixture-value'
+        after = 'Token is [REDACTED:fixture:23]'
+        old = vs.store(before, project='p', source='note')
+        new = vs._make_id(after, 'p', 'note')
+        received = self.received(new, content=after, project='p', source='note')
+        self.assertEqual(vs.store_batch_precomputed([received]), (1, 0, 0))
+        self.assertNotEqual(old, new)
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [new])
+        self.assertEqual([p['_mid'] for p in vs._scroll_all(['_mid'])], [new])
+
+    def test_restore_redacts_a_legacy_journal_row_before_embedding(self):
+        content = 'Token is retention-fixture-value'
+        mid = vs._make_id(content, 'p', '')
+        note_journal.upsert([{'_mid': mid, 'content': content, 'project': 'p', 'source': ''}])
+        clean = 'Token is [REDACTED:fixture:23]'
+        with patch('imprint.queue_lock.acquire', return_value=3), patch('imprint.queue_lock.release'), \
+                patch('imprint.redaction.redact_all', return_value=[clean]), \
+                patch('imprint.embeddings.embed_documents_batch', return_value=[[1., 0., 0.]]) as embed:
+            self.assertEqual(cli_restore.restore_notes(apply=True)['restored'], 1)
+        embed.assert_called_once_with([clean])
+        row, = note_journal.all_payloads()
+        self.assertEqual(row['payload']['content'], clean)
+        self.assertNotEqual(row['mid'], mid)
+        point, = vs._scroll_all(['_mid', 'content'])
+        self.assertEqual(point, {'_mid': row['mid'], 'content': clean})
+
+    def test_restore_rechecks_the_journal_after_embedding(self):
+        content = 'An old note is removed while recovery is running.'
+        mid = vs._make_id(content, 'p', '')
+        note_journal.upsert([{'_mid': mid, 'content': content, 'project': 'p', 'source': ''}])
+
+        def embed(texts):
+            self.assertEqual(texts, [content])
+            note_journal.forget([mid])
+            return [[1., 0., 0.]]
+
+        with patch('imprint.queue_lock.acquire', return_value=3), patch('imprint.queue_lock.release'), \
+                patch('imprint.embeddings.embed_documents_batch', side_effect=embed):
+            self.assertEqual(cli_restore.restore_notes(apply=True)['restored'], 0)
+        self.assertEqual(list(vs._scroll_all(['_mid'])), [])
+        self.assertEqual(note_journal.count(), 0)
+
+    def test_forget_erases_the_fixture_from_the_database_and_wal(self):
+        content = 'unique journal delete fixture for on-disk verification'
+        mid = vs.store(content, project='p')
+        db = note_journal.notes_db_path()
+        with closing(sqlite3.connect(db)) as kept_open:
+            self.assertTrue(content.encode() in db.read_bytes())
+            self.assertEqual(note_journal.forget([mid]), 1)
+            self.assertEqual(kept_open.execute('SELECT COUNT(*) FROM notes').fetchone()[0], 0)
+            self.assertFalse(content.encode() in db.read_bytes())
+            wal = db.with_name(db.name + '-wal')
+            self.assertTrue(not wal.exists() or wal.stat().st_size == 0)
 
 
 if __name__ == '__main__':

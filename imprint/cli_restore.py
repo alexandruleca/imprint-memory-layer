@@ -303,8 +303,10 @@ def _workspace(args) -> tuple[str, str]:
 def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
     """Re-embed journaled notes the collection lacks (ADR 0392)."""
     from qdrant_client import models as qm
+    from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
     from . import config, embeddings, note_journal, queue_lock, vectorstore
+    from .workspace_policy import write_guard
 
     rows = note_journal.all_payloads(workspace)
     identity = config.embedding_identity()
@@ -324,7 +326,7 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
         result['missing'] = len(missing)
         result['already_present'] = len(candidates) - len(missing)
         result['mids'] = [row['mid'] for row in missing]
-        return missing
+        return missing, present
 
     if not apply:
         try:
@@ -333,9 +335,8 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
             result['error'] = str(error)
             result['missing'] = len(candidates)
             result['mids'] = [row['mid'] for row in candidates]
-        except Exception:
-            result['missing'] = len(candidates)
-            result['mids'] = [row['mid'] for row in candidates]
+        except (ResponseHandlingException, UnexpectedResponse) as error:
+            result['error'] = f'Could not compare the notes journal with Qdrant: {error}'
         return result
 
     fd = queue_lock.acquire('restore-notes', '', block=False)
@@ -350,20 +351,43 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
             result['missing'] = len(candidates)
             result['mids'] = [row['mid'] for row in candidates]
             return result
-        missing = against_collection()
+        missing, present = against_collection()
         if not missing:
             return result
-        vectors = embeddings.embed_documents_batch([row['payload']['content'] for row in missing])
-        if len(vectors) != len(missing):
-            result['error'] = 'Embedding batch returned an incomplete result; nothing was written'
-            return result
-        points = [
-            qm.PointStruct(id=vectorstore._point_uuid(row['mid']),
-                           vector={config.QDRANT_VECTOR_NAME: vector},
-                           payload=row['payload'])
-            for row, vector in zip(missing, vectors)
-        ]
-        vectorstore._persist_points(client, coll, points, workspace)
+        prepared = {}
+        sources = {}
+        superseded = {}
+        clean = vectorstore._redacted([row['payload'] for row in missing], workspace)
+        for row, payload in zip(missing, clean):
+            mid = row['mid']
+            if payload['content'] != row['payload']['content']:
+                replacement = vectorstore.relabeled_id(mid, row['payload'], content=payload['content'])
+                superseded[mid] = replacement
+                mid = replacement
+            if mid not in present:
+                prepared.setdefault(mid, {**payload, '_mid': mid})
+                sources.setdefault(mid, row['mid'])
+        vectors = []
+        if prepared:
+            vectors = embeddings.embed_documents_batch([row['content'] for row in prepared.values()])
+            if len(vectors) != len(prepared):
+                result['error'] = 'Embedding batch returned an incomplete result; nothing was written'
+                return result
+        vectorstore._journal_existing_notes(client, coll, set(superseded.values()) & present, workspace)
+        with write_guard(list(prepared.values()), workspace):
+            # A delete can happen while embeddings are being computed. Check
+            # the journal under the same write guard used for the deletion.
+            removed = set(note_journal.unrecorded(sources.values(), workspace))
+            already = vectorstore._live_existing_ids(client, coll, prepared)
+            points = [
+                qm.PointStruct(id=vectorstore._point_uuid(mid),
+                               vector={config.QDRANT_VECTOR_NAME: vector}, payload=prepared[mid])
+                for mid, vector in zip(prepared, vectors)
+                if sources[mid] not in removed and mid not in already
+            ]
+            vectorstore._upsert_chunked(client, coll, points)
+            note_journal.upsert((point.payload for point in points), workspace)
+            note_journal.forget(list(superseded), workspace)
         result['restored'] = len(points)
         return result
     finally:
@@ -375,8 +399,9 @@ def _report_notes(result: dict) -> str:
     if result.get('error') and not result.get('restored'):
         lines.append(f"  {result['error']}")
     verb = 'Restored' if result['applied'] else 'Would restore'
+    count = result['restored'] if result['applied'] else result['missing']
     lines.append(
-        f"  {verb} {result['missing']} of {result['journaled']} journaled notes"
+        f"  {verb} {count} of {result['journaled']} journaled notes"
         f" ({result['already_present']} already in the collection"
         f", {result['skipped_identity']} skipped for a different embedding identity).")
     if result['applied'] and result['restored']:

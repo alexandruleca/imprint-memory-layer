@@ -13,6 +13,7 @@ import json
 import os
 import sqlite3
 import time
+from collections.abc import Iterable
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -44,6 +45,7 @@ def _open(path: Path) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     enable_wal(conn, 10)
     conn.execute('PRAGMA busy_timeout=10000')
+    conn.execute('PRAGMA secure_delete=ON')
     conn.executescript(_SCHEMA)
     if path.exists():
         os.chmod(path, 0o600)
@@ -51,7 +53,7 @@ def _open(path: Path) -> sqlite3.Connection:
 
 
 @contextmanager
-def _writing(workspace: str | None):
+def _writing(workspace: str | None, *, truncate: bool = False):
     conn = _open(notes_db_path(workspace))
     try:
         conn.execute('BEGIN IMMEDIATE')
@@ -61,6 +63,8 @@ def _writing(workspace: str | None):
             conn.execute('ROLLBACK')
             raise
         conn.execute('COMMIT')
+        if truncate and conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]:
+            raise sqlite3.OperationalError('Could not truncate the notes journal WAL; retry the operation')
     finally:
         conn.close()
 
@@ -78,24 +82,52 @@ def _reading(workspace: str | None):
         conn.close()
 
 
-def upsert(payloads: list[dict], workspace: str | None = None) -> int:
-    """Record or replace journal rows for note payloads. Returns how many."""
+def _rows(payloads: Iterable[dict]):
     identity = config.embedding_identity()
-    rows = []
     for payload in payloads:
-        if not is_note(payload):
-            continue
-        rows.append((payload['_mid'], json.dumps(payload, ensure_ascii=False, sort_keys=True),
-                     identity, time.time()))
+        if is_note(payload):
+            yield (payload['_mid'], json.dumps(payload, ensure_ascii=False, sort_keys=True),
+                   identity, time.time())
+
+
+_UPSERT = (
+    'INSERT INTO notes(mid, payload, embedding_identity, updated_at) VALUES(?,?,?,?) '
+    'ON CONFLICT(mid) DO UPDATE SET payload=excluded.payload, '
+    'embedding_identity=excluded.embedding_identity, updated_at=excluded.updated_at'
+)
+
+
+def upsert(payloads: Iterable[dict], workspace: str | None = None) -> int:
+    """Record or replace journal rows for note payloads. Returns how many."""
+    rows = list(_rows(payloads))
     if not rows:
         return 0
     with _writing(workspace) as conn:
-        conn.executemany(
-            'INSERT INTO notes(mid, payload, embedding_identity, updated_at) VALUES(?,?,?,?) '
-            'ON CONFLICT(mid) DO UPDATE SET payload=excluded.payload, '
-            'embedding_identity=excluded.embedding_identity, updated_at=excluded.updated_at',
-            rows)
+        conn.executemany(_UPSERT, rows)
     return len(rows)
+
+
+def rebuild(payloads: Iterable[dict], workspace: str | None = None) -> None:
+    """Replace the journal with notes from a scrubbed snapshot import."""
+    with _writing(workspace, truncate=True) as conn:
+        conn.execute('DELETE FROM notes')
+        conn.executemany(_UPSERT, _rows(payloads))
+
+
+def unrecorded(mids: Iterable[str], workspace: str | None = None) -> list[str]:
+    """The supplied IDs that have no journal row."""
+    ids = list(dict.fromkeys(mids))
+    if not ids:
+        return []
+    with _reading(workspace) as conn:
+        if conn is None:
+            return ids
+        stored = set()
+        for start in range(0, len(ids), 256):
+            batch = ids[start:start + 256]
+            params = ','.join('?' for _ in batch)
+            stored.update(row[0] for row in conn.execute(f'SELECT mid FROM notes WHERE mid IN ({params})', batch))
+        return [mid for mid in ids if mid not in stored]
 
 
 def forget(mids: list[str], workspace: str | None = None) -> int:
@@ -106,7 +138,7 @@ def forget(mids: list[str], workspace: str | None = None) -> int:
     path = notes_db_path(workspace)
     if not path.exists():
         return 0
-    with _writing(workspace) as conn:
+    with _writing(workspace, truncate=True) as conn:
         before = conn.total_changes
         conn.executemany('DELETE FROM notes WHERE mid=?', [(mid,) for mid in ids])
         return conn.total_changes - before

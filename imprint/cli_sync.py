@@ -166,16 +166,6 @@ def import_snapshot(
         vectorstore._wal_log('import_snapshot', workspace=workspace)
         from qdrant_client import models as qm
         client.set_payload(collection_name=coll, payload={'source_path_local': False}, points=qm.Filter(), wait=True)
-        from . import note_journal
-        journaled, offset = [], None
-        while True:
-            points, offset = client.scroll(collection_name=coll, limit=256, offset=offset,
-                                          with_payload=True, with_vectors=False)
-            journaled.extend(point.payload or {} for point in points)
-            if offset is None:
-                break
-        note_journal.upsert(journaled, workspace)
-
         # Restore SQLite graph DB
         task.update(1, phase="knowledge_graph")
         if graph_file.exists():
@@ -196,6 +186,8 @@ def import_snapshot(
         task.update(3, phase="scrubbing", detail="")
         from .cli_scrub import scrub, summary
         print(summary(scrub(workspace, apply=True, record=record)), file=sys.stderr)
+        from . import note_journal
+        note_journal.rebuild(vectorstore._scroll_all(True, workspace), workspace)
         task.update(4)
         task.finish("Import complete.")
 

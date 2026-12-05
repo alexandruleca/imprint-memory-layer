@@ -153,6 +153,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		"qdrant_snapshots/  (snapshots)",
 		"imprint_graph*     (knowledge graphs)",
 		"tasks*.sqlite3     (Boards of Tasks)",
+		"notes*.sqlite3     (stored note journals)",
 		"wal*.jsonl         (write-ahead logs)",
 		".sessions/         (session state)",
 		"workspace.json     (workspace config)",
@@ -219,13 +220,15 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		}
 	}
 
-	// Remove every workspace's Board (tasks*.sqlite3 and its -wal/-shm)
-	boardMatches, _ := filepath.Glob(filepath.Join(dataDir, "tasks*.sqlite3*"))
-	for _, m := range boardMatches {
-		if err := os.Remove(m); err != nil {
-			output.Warn("failed to remove " + filepath.Base(m) + ": " + err.Error())
-		} else {
-			output.Success("removed " + filepath.Base(m))
+	// Remove Boards and note journals with their SQLite sidecars.
+	for _, pattern := range []string{"tasks*.sqlite3*", "notes*.sqlite3*"} {
+		matches, _ := filepath.Glob(filepath.Join(dataDir, pattern))
+		for _, name := range matches {
+			if err := os.Remove(name); err != nil {
+				output.Warn("failed to remove " + filepath.Base(name) + ": " + err.Error())
+			} else {
+				output.Success("removed " + filepath.Base(name))
+			}
 		}
 	}
 

@@ -61,7 +61,8 @@ Snapshots have a 64 MiB readable-text limit and at most 100,000 manifest entries
 
 Restore reads snapshots and writes outside the data folder, so it runs beside a refresh without the queue lock. See [ADR 0197](adr/0197-restore-writes-indexed-files-back-from-their-snapshots.md).
 
-Stored notes (no `source_format` snapshot) are also kept in a per-workspace SQLite journal beside the Board.
+New stored notes (no `source_format` snapshot) also go into a per-workspace SQLite journal beside the Board.
+Notes that predate the journal still need a backfill (T-dsbs1).
 `imprint restore --notes` re-embeds what the collection lacks; `--apply` takes the ingest lock.
 When a collection folder is damaged so Qdrant cannot serve it, move it under `data/qdrant_set_aside`, then run `--notes` again.
 See [ADR 0392](adr/0392-stored-notes-are-journaled-outside-qdrant.md).

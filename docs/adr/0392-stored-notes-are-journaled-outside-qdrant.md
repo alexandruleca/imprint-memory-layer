@@ -20,12 +20,21 @@ Alex chose a per-workspace journal over scheduled Qdrant collection snapshots (T
 Each workspace keeps a SQLite journal of its stored notes at `data/notes.sqlite3` (or `data/notes_<workspace>.sqlite3`), beside the Board.
 A note is a point whose payload has no top-level `source_format`; file chunks keep using source snapshots (ADR 0081) and are not journaled.
 
-- Every upsert through `_persist_points`, plus migrate and snapshot-import rebuilds, writes the note's full payload (no vector) and the device's embedding identity into the journal in the same step as the collection write.
-- Deletes (`delete`, peer `delete_memories`, `delete_by_source`, purge), retire-on-stricter-redaction, scrub rewrites and project moves drop the old mid after the collection delete; new mids are upserted by the write path.
+- For a write, Qdrant accepts the note before the journal records its payload
+  and embedding identity. If the journal write fails, the operation reports
+  the failure. A repeated store or sync receives the existing Qdrant payload
+  and repairs its journal row without embedding it again.
+- Snapshot import rebuilds the journal from the imported collection after
+  scrub. Journal rows that the snapshot replaced are removed.
+- Delete, scrub and replacement remove old journal rows before deleting the
+  corresponding Qdrant points, so a failed deletion can be retried from the
+  Qdrant metadata. An operation that fails after the journal removal can
+  temporarily leave the old point in Qdrant. SQLite overwrites removed record
+  bytes and truncates its WAL. Failure to truncate is reported for retry.
 - Classification updates (`set_classifications`, sync retag) patch the journaled payload so a restore does not revive stale tags.
 - Wipe and workspace delete remove the journal with the other per-workspace SQLite stores.
 - The journal is local. Sync already carries notes as the `memories` dataset; a peer journals what it receives.
-- `imprint restore --notes` (preview by default; `--apply` takes the ingest lock) re-embeds journal rows the collection lacks whose embedding identity matches this device. It refuses when the collection folder is damaged and unloaded (`CollectionUnavailableError`), and skips rows for a different embedding identity.
+- `imprint restore --notes` (preview by default; `--apply` takes the ingest lock) re-embeds journal rows the collection lacks whose embedding identity matches this device. It applies the current redaction policy before embedding. It refuses when the collection folder is damaged and unloaded (`CollectionUnavailableError`), and skips rows for a different embedding identity.
 
 ## Rejected alternatives
 
@@ -37,7 +46,9 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
 
 - After index damage that leaves or recreates an empty collection, `imprint restore --notes --apply` brings every journaled note back.
 - A deleted or scrubbed note leaves no recoverable journal row; scrub keeps only the most-redacted version (ADR 0060).
-- Disk grows with note payloads (text), not with vectors. File chunks stay on the snapshot path.
+- Notes already present at upgrade are only protected once written or journaled on retry.
+  A resumable backfill is tracked in T-dsbs1.
+- Disk grows with note payload text. File chunks stay on the snapshot path.
 - Operators must run `--notes` separately from file restore; combining them would mix a read-only snapshot write with a Qdrant write under the ingest lock.
 
 ## Invalidation conditions
@@ -50,6 +61,6 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
 
 On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment, at `cd3ecf0c`:
 
-- `tests/test_note_journal.py`: store journals a note; a `source_format` chunk is not journaled; delete and scrub drop or replace the mid; restore `--notes --apply` brings deleted notes back; a mismatched embedding identity is skipped; wipe's database list includes the notes file.
+- `tests/test_note_journal.py`: store journals a note; a `source_format` chunk is not journaled; delete and scrub drop or replace the mid; restore `--notes --apply` brings notes missing from the index back; a mismatched embedding identity is skipped; wipe's database list includes the notes file.
 - `python -m evals.reliability.run exp5` (191 s): overall **DEGRADED** (damage detected), `stored_memories_lost_for_good` **0** in all seven corruptions, and `stored_memories_present_after_notes_restore` **10** of 10 in each. `payload_truncated`, `id_tracker_garbage` and `collection_config_deleted` needed the documented set-aside of the collection folder before `--notes` could fill an empty one; the others restored without it.
 - Not verified: native Windows and macOS; a full upkeep pass against a large live store.
