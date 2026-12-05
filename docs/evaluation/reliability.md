@@ -19,14 +19,14 @@ Two findings went to the audit first and are described below now that its fixes 
 | --- | --- | --- |
 | Ingest killed (SIGKILL, random and three set points) | OK | |
 | Qdrant killed under a running MCP server | Fail: never restarted | OK: the server starts it again and every call succeeds (audit, a312c65b) |
-| Qdrant cannot start | Degraded: 30-122 s per call | Degraded: 0.3-3.3 s, except a missing binary offline, still 122 s (audit) |
+| Qdrant cannot start | Degraded: 30-122 s per call | Degraded: 0.3-3.3 s (audit); a missing binary offline 32 s for the first call, 2 s after it (0b31c2ad) |
 | Another installation's Qdrant on the port | Fail: its notes went into the other installation's collection | OK: refused, with how to fix it (audit) |
-| Malformed `config.json` | Fail | OK, except unknown keys, still ignored silently (73a5af09) |
+| Malformed `config.json` | Fail | OK (73a5af09, f1435933) |
 | Corrupted index | Fail in 4 of 7 corruptions | Fail in 4 of 7; the missing collection config is now recoverable (c4bb23c0) |
 | Disk full | Degraded: raw Qdrant errors | Degraded: refused writes name the disk and its free space (a312c65b); `imprint doctor` warns below 1 GiB free (6b1964ff); SQLite's errors unchanged |
 | Two writers at once | Fail for one source | OK (4c4164f8) |
 | Oversized inputs | OK; one 20,000-character note takes 18 s and 3.6 GB on the CPU | |
-| Start interrupted | Fail: stopping signalled whatever process a stale PID file named; a stopped lock holder blocks others for 181 s | Stale PID: OK (audit); the stopped lock holder: unchanged |
+| Start interrupted | Fail: stopping signalled whatever process a stale PID file named; a stopped lock holder blocks others for 181 s | OK: stale PID (audit); a stopped lock holder is named in 3 s (0b807980) |
 
 ## Ingest killed
 
@@ -54,7 +54,8 @@ A call whose connection dropped is now made again too when the daemon is no long
 | Binary exits at once | 32 s | Not ready within 30 s |
 
 The waits came from polling a child that had already exited and from a download without a deadline.
-With the audit's changes the port held by another server failed in 0.3 s and the binary that exits at once in 3.3 s, each naming `qdrant.log`. The corrupt binary still took 2 s. A missing binary offline still took 122 s per call, because the download has no deadline.
+With the audit's changes the port held by another server failed in 0.3 s and the binary that exits at once in 3.3 s, each naming `qdrant.log`. The corrupt binary still took 2 s. A missing binary offline still took 122 s per call: each call tried the download again, waiting 120 s for an answer.
+Now the download gives up after 30 s without an answer, and for five minutes after a failure calls fail at once with its cause (0b31c2ad): the first call took 32 s and the next ones about 2 s. `imprint server start` still tries the download at once.
 
 ## Another installation's Qdrant on the port
 
@@ -73,7 +74,7 @@ Each case wrote `config.json` by hand, then imported the package, listed setting
 | `"maybe"` for a switch | Read as off, silently | A warning names the key; the default applies |
 | `chunker.hard_max` 0 | Every chunk one character; an ingest never ended | Out of range: a warning, and the default applies |
 | `model.dim` -5 | Every Qdrant call failed with a 400 | Out of range: a warning, and the default applies |
-| Misspelled keys | Ignored silently | Unchanged: settings an older release removed are ignored the same way |
+| Misspelled keys | Ignored silently | Still ignored; `imprint config` and `imprint doctor` name each, with the setting it resembles, and `config reset <key>` removes it (f1435933) |
 | `config set` with -5, 0 or 70000 | Accepted | Refused with the range |
 
 `imprint doctor` lists everything lookups skip under `config`.
@@ -129,7 +130,8 @@ With real embeddings on the CPU, one 20,000-character note took 18 s and the pro
 
 A starter killed right after it spawned Qdrant left a daemon that the next start adopted in 0.02 s.
 A starter and its daemon killed together, at three moments, left a stale PID file; each next start recovered in 2.5-5.8 s with every note present.
-A process stopped with Ctrl-Z while it held the start lock made every other process wait 181 s and then fail; it still does.
+A process stopped with Ctrl-Z while it held the start lock made every other process wait 181 s and then fail with no reason.
+Now the holder writes its PID into the lock file, and a waiter that finds it stopped fails after 3 s, naming it and how to resume it (0b807980). It cannot take the lock: a second Qdrant must not open the same storage.
 With Qdrant not running and `qdrant.pid` naming an unrelated live process (a reused PID), `stop()` signalled that process before the audit; it now leaves it alone and returns False.
 
 ## Not covered
