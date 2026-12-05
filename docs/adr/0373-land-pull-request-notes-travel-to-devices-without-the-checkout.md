@@ -1,5 +1,5 @@
 ---
-title: ADR 0365 — Land pull request notes travel to devices without the checkout
+title: ADR 0373 — Land pull request notes travel to devices without the checkout
 description: A verified Land note supplies the open pull request link on a paired device without a project checkout, and the strip puts inconclusive local checks last.
 ---
 

@@ -23,7 +23,7 @@ A trusted landed answer takes precedence.
 The Dispatcher's **Needs a look** groups open pull requests and shows the link on each Task's chip.
 With a local checkout, **unknown here** appears at the end of the strip and does not count toward the landing total or start Mend.
 Without a local checkout, **unknown here** is shown only on the Task.
-[ADR 0365](../adr/0365-land-pull-request-notes-travel-to-devices-without-the-checkout.md) records these rules.
+[ADR 0373](../adr/0373-land-pull-request-notes-travel-to-devices-without-the-checkout.md) records these rules.
 An open one takes new commits when the Task changes, and Land can merge it once approved where this device may do so.
 Merging it on GitHub lands the Task, with a "Deployed" note naming the pull request and its merge commit.
 Closing it unmerged brings the Task back to you, and your next change to the Task opens a new one.
