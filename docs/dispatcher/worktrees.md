@@ -49,6 +49,7 @@ Imprint's own git runs no hook or fsmonitor program the repository's settings na
 It never works inside a submodule, whose settings are its own: its status checks judge a submodule by its commit.
 Imprint's pushes run with hooks disabled.
 For a checkout configured for Git LFS, Imprint uploads LFS objects directly before publishing the ref ([ADR 0391](../adr/0391-imprint-pushes-with-hooks-off-and-uploads-lfs-itself.md)).
+It uploads nothing, and pushes nothing, while the repository's own settings name the program at the other end of a fetch, which git-lfs's own git would run ([ADR 0394](../adr/0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md)).
 Its fetches and pushes use only https, http, ssh and local paths, sign with your own signing program, and go on in no submodule ([ADR 0394](../adr/0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md)).
 Its SSH command, askpass program and credential helpers come from your
 system and global Git settings, including during Git LFS transfers.

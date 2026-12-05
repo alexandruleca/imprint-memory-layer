@@ -464,7 +464,9 @@ class ProgramTests(unittest.TestCase):
         for args in (('push', f'--exe={evil}', 'origin', 'dev'), ('push', f'--receive={evil}', 'origin', 'dev'),
                      ('fetch', f'--upload={evil}', 'origin'), ('ls-remote', f'--exec={evil}', 'origin'),
                      ('fetch', f'--up={evil}', 'origin'), ('ls-remote', f'--u={evil}', 'origin'),
-                     ('push', f'--e={evil}', 'origin', 'dev')):
+                     ('push', f'--e={evil}', 'origin', 'dev'), ('ls-remote', '--no-u', 'origin'),
+                     ('fetch', '--no-upload-pack', 'origin'), ('push', '--no-receive-pack', 'origin', 'dev'),
+                     ('ls-remote', '--no-exec', 'origin')):
             with self.assertRaises(git.GitError, msg=args):
                 git.result(str(self.repo), *args, network=True)
             with self.assertRaises(adr_landing._error, msg=args):
@@ -473,10 +475,40 @@ class ProgramTests(unittest.TestCase):
         self.assertIsNone(git_isolation.foreign_pack_option(('push', '--recurse-submodules=no', '--quiet', 'origin')))
         self.assertIsNone(git_isolation.foreign_pack_option(('push', '--', '--exec=x')))
         self.assertIsNone(git_isolation.foreign_pack_option(('merge', '--exec=x')))
+        for args in (('fetch', '--no-tags', 'origin'), ('push', '--no-verify', 'origin'),
+                     ('fetch', '--no-recurse-submodules', 'origin'), ('fetch', '--no-write-fetch-head', 'origin')):
+            self.assertIsNone(git_isolation.foreign_pack_option(args), args)
         self.assertEqual(git_isolation.first_positional(('push', '--quiet', '--', '-odd', 'x')), (3, '-odd'))
         for name, ok in (('origin', True), ('https://h/x.git', True), ('--exec=x', False), ('-u', False),
                          ('a b', False), ('', False)):
             self.assertEqual(git_isolation.remote_name_ok(name), ok, name)
+
+    def test_an_lfs_upload_runs_no_pack_program_the_repositorys_settings_name(self):
+        """git-lfs lists the remote's branches with a git of its own before it
+        uploads, which takes the program at the other end from the
+        repository's settings; Imprint then uploads nothing and pushes nothing."""
+        bin_dir = self.root / 'bin'
+        bin_dir.mkdir()
+        lfs = bin_dir / 'git-lfs'  # stands in for git-lfs's push: its ls-remote first
+        lfs.write_text(f'#!/bin/sh\necho git-lfs >> "{self.ran}"\n'
+                       'shift; [ "$1" = "--" ] && shift\ngit ls-remote --heads -q "$1" >/dev/null\n')
+        lfs.chmod(0o755)
+        for key, value in (('filter.lfs.clean', 'git-lfs clean -- %f'), ('filter.lfs.smudge', 'git-lfs smudge -- %f'),
+                           ('filter.lfs.process', 'git-lfs filter-process'), ('filter.lfs.required', 'true')):
+            sh(self.repo, 'config', key, value)
+        with patch.dict(os.environ, {'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}'}):
+            git.push_branch(str(self.repo), 'origin', 'dev')  # no pack program named: uploads, then pushes
+            self.assertEqual(self.programs_run(), ['git-lfs'])
+            self.ran.unlink()
+            sh(self.repo, 'config', 'remote.origin.uploadpack',
+               str(self.program('upload.sh', 'exec git-upload-pack "$@"')))
+            sh(self.repo, 'commit', '-q', '--allow-empty', '-m', 'more')
+            with self.assertRaises(git.GitError):
+                git.push_branch(str(self.repo), 'origin', 'dev')
+            self.assertEqual(self.programs_run(), [])
+            self.assertNotEqual(sh(self.remote, 'rev-parse', 'dev'), sh(self.repo, 'rev-parse', 'dev'))
+            sh(self.repo, 'ls-remote', '--heads', '-q', 'origin')  # git's own: the setup is live
+            self.assertIn('upload.sh', self.programs_run())
 
     def test_every_command_keeps_its_settings_in_its_children_on_windows(self):
         """Git for Windows removes from a child git the variables

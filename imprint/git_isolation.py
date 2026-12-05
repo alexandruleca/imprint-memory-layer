@@ -306,7 +306,9 @@ def foreign_pack_option(args) -> str | None:
         if arg == '--':
             return None
         name = arg[2:].split('=', 1)[0] if arg.startswith('--') else ''
-        if name and any(option.startswith(name) for option in _PACK_OPTIONS):  # git takes even one letter
+        # git takes even one letter, and a negation (--no-u) undoes the program Imprint names.
+        base = name[3:] if name.startswith('no-') else name
+        if base and any(option.startswith(base) for option in _PACK_OPTIONS):
             return arg
     return None
 
