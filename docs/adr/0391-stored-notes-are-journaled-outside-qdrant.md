@@ -1,0 +1,55 @@
+---
+title: ADR 0391 — Stored notes are journaled outside Qdrant
+description: Every note written straight to the collection is also kept in a per-workspace SQLite journal beside the Board; deletes, scrubs and moves keep it in step; imprint restore --notes re-embeds what Qdrant lacks.
+---
+
+- Status: Accepted
+- Date: 2026-12-05
+- Related: [ADR 0081](0081-verifiable-redacted-source-snapshots.md), [ADR 0197](0197-restore-writes-indexed-files-back-from-their-snapshots.md), [ADR 0060](0060-redact-secrets-before-memories-are-stored.md), [docs/evaluation/reliability.md](../evaluation/reliability.md#corrupted-index)
+
+## Context
+
+Notes stored with `store` (and anything else written straight to Qdrant without a `source_format` snapshot) lived only in the collection.
+The corrupted-index experiment (`evals/reliability` exp5) damaged the storage seven ways: four of them lost every stored note, while `imprint restore` brought every ingested file back from source snapshots outside Qdrant.
+A paired device's copy was the notes' only other copy.
+`imprint doctor` can name some of the damage only when it has a record of what should be there.
+Alex chose a per-workspace journal over scheduled Qdrant collection snapshots (T-fsmp5).
+
+## Decision
+
+Each workspace keeps a SQLite journal of its stored notes at `data/notes.sqlite3` (or `data/notes_<workspace>.sqlite3`), beside the Board.
+A note is a point whose payload has no top-level `source_format`; file chunks keep using source snapshots (ADR 0081) and are not journaled.
+
+- Every upsert through `_persist_points`, plus migrate and snapshot-import rebuilds, writes the note's full payload (no vector) and the device's embedding identity into the journal in the same step as the collection write.
+- Deletes (`delete`, peer `delete_memories`, `delete_by_source`, purge), retire-on-stricter-redaction, scrub rewrites and project moves drop the old mid after the collection delete; new mids are upserted by the write path.
+- Classification updates (`set_classifications`, sync retag) patch the journaled payload so a restore does not revive stale tags.
+- Wipe and workspace delete remove the journal with the other per-workspace SQLite stores.
+- The journal is local. Sync already carries notes as the `memories` dataset; a peer journals what it receives.
+- `imprint restore --notes` (preview by default; `--apply` takes the ingest lock) re-embeds journal rows the collection lacks whose embedding identity matches this device. It refuses when the collection folder is damaged and unloaded (`CollectionUnavailableError`), and skips rows for a different embedding identity.
+
+## Rejected alternatives
+
+- **Scheduled Qdrant collection snapshots (last N).** Restore would use Qdrant's snapshot recovery. Notes stored since the last snapshot would be lost, and disk would grow about the collection's size (861 MiB at 100k). Rejected: Alex chose no note lost, and the journal is far smaller than a full collection copy.
+- **Both a journal and collection snapshots.** Extra disk and two restore paths for the same guarantee. Rejected until a measured need appears.
+- **Syncing the journal as its own dataset.** Sync already moves notes; a second copy would need its own delete/scrub rules. Rejected: journal locally after each write, including sync imports.
+
+## Consequences
+
+- After index damage that leaves or recreates an empty collection, `imprint restore --notes --apply` brings every journaled note back.
+- A deleted or scrubbed note leaves no recoverable journal row; scrub keeps only the most-redacted version (ADR 0060).
+- Disk grows with note payloads (text), not with vectors. File chunks stay on the snapshot path.
+- Operators must run `--notes` separately from file restore; combining them would mix a read-only snapshot write with a Qdrant write under the ingest lock.
+
+## Invalidation conditions
+
+- If the journal and the collection diverge in production (notes present in one and not the other after ordinary writes), then the write hooks need a single transactional boundary or a repair command.
+- If embedding identity changes require re-embedding the journal in place, then restore's skip-on-mismatch needs a documented migration.
+- If disk for the journal approaches the collection's size for typical installs, then revisit compression or omitting large optional fields.
+
+## Validation
+
+On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment:
+
+- `tests/test_note_journal.py`: store journals a note; `replace_source` journals none; delete and scrub drop or replace the mid; restore `--notes --apply` brings deleted notes back; a mismatched embedding identity is skipped; wipe's database list includes the notes file.
+- `evals/reliability` exp5 after this change: each of the seven corruptions that can open or recreate the collection restores every stored note via `--notes`; `collection_config_deleted` still refuses until the folder is set aside.
+- Not verified: native Windows and macOS; a full upkeep pass against a large live store.

@@ -74,6 +74,8 @@ def purge(target, *, workspace=None, kind='path', recursive=False, apply=False):
         for start in range(0, len(point_ids), 256):
             client.delete(collection_name=collection,
                           points_selector=qm.PointIdsList(points=point_ids[start:start + 256]), wait=True)
+        from . import note_journal
+        note_journal.forget([pl.get('_mid', '') for pl in purged], ws)
         for metadata in snapshot_matches:
             source_snapshots.remove(metadata['source'], metadata['project'], ws)
         vs._wal_log('purge', workspace=ws, target=target, kind=kind, recursive=recursive, chunks=len(point_ids))

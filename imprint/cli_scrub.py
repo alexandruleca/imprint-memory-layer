@@ -72,6 +72,11 @@ def _rewrite_memories(client, coll: str, found: list[tuple], workspace: str, pro
         kept = {vs._point_uuid(target) for target in targets.values()}
         client.delete(collection_name=coll, wait=True, points_selector=qm.PointIdsList(
             points=[point.id for point in points if point.id not in kept]))
+        from . import note_journal
+        note_journal.forget(
+            [(point.payload or {}).get('_mid', '') for point in points
+             if (point.payload or {}).get('_mid') and (point.payload or {}).get('_mid') != targets[point.id]],
+            workspace)
         if progress:
             progress(min(start + _BATCH, len(found)))
 
