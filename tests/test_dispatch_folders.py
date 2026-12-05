@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import agent_activity, tasks, workspace_policy
+from imprint import agent_activity, git_isolation, tasks, workspace_policy
 from imprint.dispatch import folders, git
 
 
@@ -392,7 +392,8 @@ class GitWhereTheFolderLivesTests(unittest.TestCase):
         self.assertEqual(options['creationflags'], 0x08000000)
 
     def test_a_native_folder_runs_git_on_it(self):
-        argv, options = git.command('/home/me/code/shop', 'status')
+        with patch.object(git_isolation, 'windows_host', return_value=False):  # Git for Windows: its own settings
+            argv, options = git.command('/home/me/code/shop', 'status')
         self.assertEqual(argv, ['git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
                                 '-c', 'core.hooksPath=/dev/null', '-C', '/home/me/code/shop', 'status'])
         self.assertEqual(options['env']['GIT_GRAFT_FILE'], '/dev/null/no-grafts')

@@ -57,7 +57,7 @@ def local_reads(seconds: float):
 
 
 # Imprint's own git reads history as the remote has it and runs no hook or
-# program the repository's settings name (``git_isolation``); a push runs the
+# fsmonitor program the repository's settings name (``git_isolation``); a push runs the
 # repository's own hooks (``result``). git inside a WSL distribution takes the
 # Linux settings, git on Windows its own.
 
@@ -373,7 +373,8 @@ def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
     """Return the base commit and any refresh error. When the fetch fails, the
     commit is the remote's tip as Imprint itself last fetched it here, never
     the remote-tracking ref, which anything that writes the repository's refs
-    can move; GitError when Imprint has fetched none."""
+    can move; NeverFetched when Imprint has fetched none, raised again
+    without a fetch for ``NEVER_FETCHED_RETRY`` after it."""
     remote = upstream_remote(path, base)
     if remote:
         code, ref, _ = result(path, 'config', '--get', f'branch.{base}.merge')
@@ -382,6 +383,7 @@ def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
         branch = ref.removeprefix('refs/heads/')
         ref = f'refs/remotes/{remote}/{branch}'
         if refresh:
+            _still_unfetched(path, remote, branch)
             try:
                 fetched = fetch_branch(path, remote, branch)
             except GitError as error:
@@ -390,7 +392,9 @@ def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
                 return _fetched_before(path, remote, branch, error), str(error)
             tip = run(path, 'rev-parse', '--verify', f'{fetched or ref}^{{commit}}')
             from . import store
-            store.remember_fetched(_repository(path), remote, branch, tip)
+            repository = _repository(path)
+            store.remember_fetched(repository, remote, branch, tip)
+            _never_fetched.pop((repository, remote, branch), None)
             return tip, None
     else:
         # A Task first dispatched from a detached HEAD records that commit as its base.
@@ -412,13 +416,32 @@ class NeverFetched(GitError):
         self.fetch_error = fetch_error
 
 
+# A branch Imprint has never fetched here, whose fetch failed, is not fetched
+# again for this long: every Task of its project is passed over meanwhile
+# with the same error, without a fetch each.
+NEVER_FETCHED_RETRY = 300.0
+_never_fetched: dict[tuple[str, str, str], tuple[float, NeverFetched]] = {}
+
+
 def _fetched_before(path: str, remote: str, branch: str, error: GitError) -> str:
     from . import store
-    tip = store.fetched_tip(_repository(path), remote, branch)
+    repository = _repository(path)
+    tip = store.fetched_tip(repository, remote, branch)
     if tip and has_commit(path, tip):
         return tip
-    raise NeverFetched(f'could not fetch {branch} from {remote} ({error}), '
-                       'and Imprint has not fetched it here before to start from', str(error))
+    never = NeverFetched(f'could not fetch {branch} from {remote} ({error}), '
+                         'and Imprint has not fetched it here before to start from', str(error))
+    _never_fetched[repository, remote, branch] = time.monotonic(), never
+    raise never
+
+
+def _still_unfetched(path: str, remote: str, branch: str) -> None:
+    """Raise the last NeverFetched of this branch again while it is recent."""
+    if not _never_fetched:
+        return
+    held = _never_fetched.get((_repository(path), remote, branch))
+    if held is not None and time.monotonic() - held[0] < NEVER_FETCHED_RETRY:
+        raise NeverFetched(str(held[1]), held[1].fetch_error)
 
 
 def branches(path: str) -> dict:

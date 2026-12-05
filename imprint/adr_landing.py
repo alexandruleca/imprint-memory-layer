@@ -35,7 +35,7 @@ class GitFailed(RuntimeError):
 
 def _plain(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
     """As Imprint's own git: history as the remote has it, and no hook or
-    program the repository's settings name (``git_isolation``)."""
+    fsmonitor program the repository's settings name (``git_isolation``)."""
     return git_isolation.native_command(path, *args, extra=env)
 
 

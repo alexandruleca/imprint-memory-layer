@@ -1,5 +1,5 @@
 """Imprint's own git reads history as the remote has it and runs no hook or
-program a repository's settings name (ADR 0349 and the records that amend it)."""
+fsmonitor program a repository's settings name (ADR 0349 and the records that amend it)."""
 
 import hashlib
 import json
@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from imprint import adr_landing, config, git_isolation, tasks
-from imprint.dispatch import dispatched, folders, git, guards, refguard, store, worktrees, wsl
+from imprint.dispatch import dispatched, folders, git, guards, refguard, status, store, worktrees, wsl
 
 from test_dispatch_deploy import DeployCase, _out
 from test_dispatch_run import _git
@@ -43,6 +43,9 @@ class HistoryTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.repo = self.root / 'repo'
+        data = patch.object(config, 'get_data_dir', return_value=self.root / 'data')  # git-no-hooks, on Windows
+        data.start()
+        self.addCleanup(data.stop)
         env = patch.dict(os.environ, WHO)
         env.start()
         self.addCleanup(env.stop)
@@ -190,7 +193,8 @@ class HistoryTests(unittest.TestCase):
 class SessionEnvironmentTests(unittest.TestCase):
     def test_a_dispatched_session_reads_no_grafts_natively_and_through_wsl(self):
         for distro in (None, 'Ubuntu'):
-            env = dispatched._env('default', 'run-1', distro)
+            with patch.object(git_isolation, 'windows_host', return_value=False):  # Windows: the test below
+                env = dispatched._env('default', 'run-1', distro)
             self.assertEqual(env['GIT_GRAFT_FILE'], git_isolation.POSIX_NO_GRAFTS)
             self.assertEqual(env['GIT_NO_REPLACE_OBJECTS'], '1')
         carried = wsl.launch_env(env)['WSLENV'].split(':')
@@ -263,9 +267,46 @@ class FailedFetchTests(DeployCase):
             tip, error = git.base_tip(folder['path'], 'dev', refresh=True)
         self.assertEqual((tip, error), (_out('--git-dir', str(self.bare), 'rev-parse', 'dev'), None))
 
-    def test_a_start_with_nowhere_to_start_from_is_passed_over_not_failed(self):
+    def test_a_base_never_fetched_here_that_cannot_be_fetched_claims_nothing(self):
         _git(self.repo, 'checkout', '-q', '-b', 'elsewhere')  # its base is not checked out: the fetch is the start
         with patch.object(git, 'fetch_branch', side_effect=git.GitError('the remote did not answer')), \
+                self.assertRaisesRegex(git.NeverFetched, 'did not answer'):
+            dispatched.start(self.task)
+        self.assertEqual(store.recent(1), [])
+        self.assertNotIn('claimed', [event['kind'] for event in tasks.history(self.task)])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+
+    def test_passes_while_the_base_cannot_be_fetched_claim_nothing_and_fetch_it_once(self):
+        _git(self.repo, 'checkout', '-q', '-b', 'elsewhere')
+        others = [tasks.create(f'Other {n}', project='shop', status='ready', acceptance=['ok'])['id'] for n in range(2)]
+        status.set_roles('default', {'work'})
+        store.switch('default', True)
+        fetches = []
+
+        def unreachable(*args, **kwargs):
+            fetches.append(args)
+            raise git.GitError('the remote did not answer')
+
+        with patch.object(git, 'fetch_branch', side_effect=unreachable):
+            for _ in range(3):
+                self.assertIsNone(self.dispatcher.dispatch())
+        self.assertEqual(len(fetches), 1)  # one fetch for the base, not one a Task a pass
+        for task in (self.task, *others):
+            self.assertNotIn('claimed', [event['kind'] for event in tasks.history(task)])
+            self.assertIn('has not fetched it here before', self.dispatcher._pass_over_reasons['default', task][1])
+        self.assertEqual(store.recent(5), [])
+
+        # Once the wait is over the base is fetched again, and a fetch that works starts the work.
+        for key, (at, never) in list(git._never_fetched.items()):
+            git._never_fetched[key] = at - git.NEVER_FETCHED_RETRY, never
+        self.dispatcher.dispatch()
+        self.assertEqual(git._never_fetched, {})
+        self.assertIn('claimed', [event['kind'] for task in (self.task, *others) for event in tasks.history(task)])
+
+    def test_a_base_that_stops_answering_after_the_claim_is_passed_over_not_failed(self):
+        never = git.NeverFetched('could not fetch dev from origin (the remote did not answer), '
+                                 'and Imprint has not fetched it here before to start from', 'the remote did not answer')
+        with patch.object(worktrees, 'prepare', side_effect=never), \
                 self.assertRaisesRegex(dispatched.NowhereToStart, 'did not answer'):
             dispatched.start(self.task)
         [run] = store.recent(1)

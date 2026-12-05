@@ -1,6 +1,6 @@
 """How Imprint runs its own git (the Dispatcher's, Deploy's and the landing
-script's): history as the remote has it, and no hook or program that the
-repository's settings name.
+script's): history as the remote has it, and no hook or fsmonitor program
+that the repository's settings name.
 
 A replace ref, a grafts file or a commit-graph file in the repository, which
 a session may write, would otherwise change what Imprint checks out, merges,

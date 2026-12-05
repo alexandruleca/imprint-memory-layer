@@ -26,7 +26,9 @@ The post-landing review of 2026-12-05 (T-gadrp, T-8ckp8) confirmed it.
   The commit is the one recorded, when the repository holds it, and the run says the base could not be fetched as before.
 - **Without a record, nothing starts from a guess.**
   The base cannot be read, as when git cannot run; a base the main checkout has checked out still starts from the checkout's own commit ([`worktrees.py`](../../imprint/dispatch/worktrees.py)'s `_fresh_base`).
-  A Dispatched start that finds this after its claim is recorded as stopped, not failed, and releases the claim; the Dispatcher passes the Task over, and the remote's trouble counts toward no failure limit ([ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md)).
+  A Dispatched start fetches a base the main checkout does not hold before it claims the Task, so such a base claims nothing: the Dispatcher passes the Task over, and the remote's trouble counts toward no failure limit ([ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md)).
+  After such a failed fetch the base is not fetched again for five minutes (`NEVER_FETCHED_RETRY`); every Task waiting on it is passed over with the same reason meanwhile, without a fetch each.
+  A fetch that begins to fail between the claim and the worktree stops the run as stopped, not failed, and releases the claim.
 
 ## Rejected alternatives
 
@@ -53,6 +55,6 @@ The post-landing review of 2026-12-05 (T-gadrp, T-8ckp8) confirmed it.
 On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment:
 - `tests/test_dispatch_git_history.py`'s `FailedFetchTests`: with the remote-tracking base moved and the fetch failing, `base_tip` returns the tip Imprint fetched and a new Task's worktree starts there; with no fetch of its own it raises; a fetch records the tip under the repository's git folder.
   The first two fail on dev 1339e0a0.
-- The same class: `test_the_tip_is_the_one_the_fetch_wrote_not_the_ref_read_after_it` (the reported tip, also when nothing changed, wins over a ref moved after the fetch), `test_a_git_without_the_fetch_report_reads_the_ref`, and `test_a_start_with_nowhere_to_start_from_is_passed_over_not_failed` (the run is stopped, its claim released, and no failure counted).
+- The same class: `test_the_tip_is_the_one_the_fetch_wrote_not_the_ref_read_after_it` (the reported tip, also when nothing changed, wins over a ref moved after the fetch), `test_a_git_without_the_fetch_report_reads_the_ref`, `test_a_base_never_fetched_here_that_cannot_be_fetched_claims_nothing`, `test_passes_while_the_base_cannot_be_fetched_claim_nothing_and_fetch_it_once` (three passes over three Ready Tasks claim nothing and fetch once; once the wait is over the base is fetched again and the work starts), and `test_a_base_that_stops_answering_after_the_claim_is_passed_over_not_failed` (the run is stopped, its claim released, and no failure counted).
 
 Not verified: native Windows and macOS runtimes.

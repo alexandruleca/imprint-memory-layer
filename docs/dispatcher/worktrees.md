@@ -13,7 +13,7 @@ A Task whose Blockers were checked against the base keeps the commit that check 
 
 Before a work or review session continues a Task branch, Imprint fetches the Task's original base from its upstream when configured, or uses the local branch.
 It merges the base into the Task branch with the repository's Git identity, keeping both parents when new base changes come in.
-If fetching fails, Imprint uses the base's tip as its own last fetch brought it, recorded on this device, never the repository's remote-tracking ref, and says so in the prompt; with no fetch of its own to fall back on, the run does not start, counts as no failure, and the Task is passed over until a fetch works ([ADR 0357](../adr/0357-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md)).
+If fetching fails, Imprint uses the base's tip as its own last fetch brought it, recorded on this device, never the repository's remote-tracking ref, and says so in the prompt; with no fetch of its own to fall back on, the Task is not claimed and is passed over, counting as no failure, and the base is fetched again at most every five minutes until a fetch works ([ADR 0357](../adr/0357-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md)).
 If the worktree has uncommitted edits, the worker preserves them before merging the named base.
 A review with a deferred merge goes back to Ready.
 Imprint leaves conflicts in the worktree and tells the session to finish that merge.

@@ -86,9 +86,11 @@ class Cancelled(Exception):
 
 
 class NowhereToStart(LookupError):
-    """The base could not be fetched, and Imprint has never fetched it on this
-    device to start from: the run is recorded as stopped, not failed, its claim
-    is released, and the Dispatcher passes the Task over until it can fetch."""
+    """The base could not be fetched after the claim, and Imprint has never
+    fetched it on this device to start from: the run is recorded as stopped,
+    not failed, and its claim is released. ``start`` fetches a base this
+    checkout does not hold before claiming, so this is only a fetch that
+    began to fail in between; most such Tasks are passed over unclaimed."""
 
 
 class StartFailed(RuntimeError):
@@ -585,7 +587,7 @@ def _env(workspace: str, run_id: str, distro: str | None = None) -> dict:
     env['IMPRINT_DISPATCH_RUN'] = run_id
     # The session's git reads the objects and history Imprint merges and pushes, not what a replace
     # ref or a grafts file says (refguard): Linux git's settings inside a distribution.
-    env.update(git_isolation.session_env(env, windows=sys.platform == 'win32' and not distro))
+    env.update(git_isolation.session_env(env, windows=git_isolation.windows_host() and not distro))
     return env
 
 
@@ -1029,6 +1031,11 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 fetch=True, project_target=project_target)
             if waiting_on:
                 raise ValueError(f"{state['id']} is waiting for {', '.join(waiting_on)} to reach {base}")
+        elif not landing and base != folder.get('branch') and git.upstream_remote(folder['path'], base):
+            # A base this checkout does not hold starts from its remote tip: fetched
+            # before the claim, so a base Imprint never fetched here claims nothing
+            # while its remote cannot be reached (NeverFetched passes the Task over).
+            target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
     # A Task worked on before continues from its Handoff: on its own task
     # branch, at its last commit when that branch is not here yet (ADR 0223).
     handoff = (tasks.handoff(state['id'], workspace=workspace)

@@ -339,8 +339,10 @@ def landing_settled(seconds: float = 60) -> None:
 
 class DispatchCase(unittest.TestCase):
     def setUp(self):
-        from imprint.dispatch import folders
+        from imprint.dispatch import folders, git
         folders._running.update(at=0.0, names=None)  # which WSL distributions run: asked afresh in each test
+        git._never_fetched.clear()  # a base whose first fetch failed is not fetched again for a while
+        self.addCleanup(git._never_fetched.clear)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         # A read answers landing within landing.READ_BUDGET (1 s) and leaves the rest to that
