@@ -454,7 +454,10 @@ def _ci_failed(workspace: str, *, now: float, ci: str = ASK) -> list[dict]:
         if state and (state.get('failure') or state['verdict'] != 'unavailable'):
             continue  # Land's exact-head verdict owns this destination's CI symptom.
         if run.get('conclusion') in base_ci._FAILURES:
-            failures.setdefault((project, repo, base, run['headSha']), []).append(run)
+            head = run.get('headSha')
+            if not isinstance(head, str) or not head:
+                continue
+            failures.setdefault((project, repo, base, head), []).append(run)
     for (project, repo, base, head), runs in failures.items():
         since = min((stamp for run in runs if (stamp := pr_ci._when(run.get('updatedAt'))) is not None),
                     default=now)
