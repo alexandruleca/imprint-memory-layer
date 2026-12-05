@@ -8,7 +8,9 @@ description: The dashboard API refuses every request a browser marks with a Sec-
 - Amends:
   - [ADR 0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md) — the list of routes that require the per-launch secret: the export download
   - [ADR 0355](0355-the-dashboard-api-accepts-browser-requests-only-from-its-own-origin.md) — requests without an Origin: a browser's Sec-Fetch-Site now decides them
-- Related: [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) (the per-launch secret), [ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) (a page without the secret only reads), [ADR 0185](0185-local-chrome-capture.md) and [ADR 0188](0188-browser-dashboard-handoff.md) (the browser extension's routes and its links into the dashboard), [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) (the strip checks the clients when it opens), [ADR 0359](0359-no-page-of-another-origin-may-frame-the-dashboard.md) (no page of another origin may frame the dashboard), [ADR 0024](0024-enforce-local-service-boundaries.md) (loopback peer and Host, unchanged), [API](../api.md), [threat model](../threat-model.md)
+  - [ADR 0053](0053-connect-clients-without-touching-the-runtime.md) — its `GET /api/wsl`: the WSL probe is a POST
+  - [ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md) — when the clients are checked: the strip asks for a check when it opens only on a page that holds the secret
+- Related: [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) (the per-launch secret), [ADR 0330](0330-desktop-reload-restores-person-acting-browser-tabs-stay-read-only.md) (a page without the secret only reads), [ADR 0185](0185-local-chrome-capture.md) and [ADR 0188](0188-browser-dashboard-handoff.md) (the browser extension's routes and its links into the dashboard), [ADR 0359](0359-no-page-of-another-origin-may-frame-the-dashboard.md) (no page of another origin may frame the dashboard), [ADR 0024](0024-enforce-local-service-boundaries.md) (loopback peer and Host, unchanged), [API](../api.md), [threat model](../threat-model.md)
 
 ## Context
 
@@ -58,7 +60,7 @@ What those GETs started runs only as a POST, which a browser sends from another 
 - `POST /api/wsl` probes the WSL distributions.
   It needs no secret: listing acts for nobody, and enrolling and removing stay the queued `wsl` commands that need it.
 - `POST /api/tasks/dispatch/refresh` checks the clients again and answers with the strip's status.
-  As every write under `/api/tasks`, it needs the secret; `GET /api/tasks/dispatch` reads the last check and ignores `refresh`.
+  As every write under `/api/tasks`, it needs the secret; `GET /api/tasks/dispatch` ignores `refresh` and answers from the last check, which it runs again only when that is over an hour old, as the server does anyway.
   The strip asks for the check when it opens only on a page that holds the secret.
 
 ## Rejected alternatives
@@ -90,7 +92,10 @@ What those GETs started runs only as a POST, which a browser sends from another 
   A page that can only read shows the strip from the server's last check, which still runs every hour ([ADR 0222](0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md)).
 - Under dashboard development, the development server's own fetches carry its Origin and keep working; what its pages load without an Origin, such as a recording's player or a download link, is refused, so try those on the built dashboard ([building](../building.md#dashboard-development)).
 - The desktop app loads every window from the dashboard's own origin and calls the API from its main process without the header, so it is unaffected.
-- Known gap: `GET /api/update?refresh=true` still repeats the release check; it refreshes a cached answer and changes nothing else.
+- `GET /api/agents/hosted/models` ignores `refresh` too: the models a client offers are asked at most once an hour for each place a session would run.
+- Known gaps:
+  - `GET /api/update?refresh=true` still repeats the release check; it refreshes a cached answer and changes nothing else.
+  - `GET /api/tasks/dispatch` and `GET /api/agents/hosted/models` run a client's program when their hourly answer has expired. For a project in WSL that can start its stopped distribution, at most once an hour.
 
 ## Invalidation conditions
 

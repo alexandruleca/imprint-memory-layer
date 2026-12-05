@@ -101,7 +101,7 @@ It validates the connection address and Host, and refuses every request that car
 It also refuses, on every route and with or without an Origin, every request a browser marks with a `Sec-Fetch-Site` other than `same-origin` or `none`, such as `cross-site` or `same-site` ([ADR 0360](adr/0360-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)).
 Three requests from another site pass: those from a development origin the launcher names, the browser extension's requests to the capture API under `/api/browser/`, which name the extension and which its own checks judge, and a link that opens one of the dashboard's pages (never an address under `/api/`).
 Clients that are not browsers, such as the CLI and `curl`, send no `Sec-Fetch-Site` and are judged by the other checks.
-No GET route changes state or exports data: the export download, the WSL probe and the Dispatcher's client check are POSTs.
+No GET route changes state or exports data: the export download, the WSL probe and the Dispatcher's client check are POSTs. Two GETs still run a client's program when their hourly answer has expired: `/api/tasks/dispatch` (the clients' check) and `/api/agents/hosted/models`.
 A dashboard development server's origin is accepted only when the API is started with `--dev --dev-origin <origin>` ([building](building.md#dashboard-development)).
 Every response, refusals included, carries `Content-Security-Policy: frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`, so only a page of the dashboard's own origin may show it in a frame ([ADR 0359](adr/0359-no-page-of-another-origin-may-frame-the-dashboard.md)).
 There is no authenticated remote dashboard mode.
@@ -242,7 +242,7 @@ The active workspace's [Tasks](tasks.md) ([ADRs 0208-0212](adr/0208-agents-track
 | POST | `/api/tasks/inbox/read` | `{ids, workspace?}`: mark those comments read, in `workspace` (default the active one). |
 | PUT | `/api/tasks/autonomy` | `{value}`: `off`, `stale` or `ready` for this workspace. |
 | GET | `/api/tasks/dispatch` | This device's Dispatcher for the active workspace, as the Board's strip shows it, from the clients' last check ([ADR 0220](adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)). |
-| POST | `/api/tasks/dispatch/refresh` | The same status after checking the clients again, which runs each client's program; the strip asks for it when it opens ([ADR 0222](adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md), [ADR 0360](adr/0360-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)). |
+| POST | `/api/tasks/dispatch/refresh` | The same status after checking the clients again, which runs each client's program; the strip asks for it when it opens on a page that holds the secret ([ADR 0222](adr/0222-only-clients-with-a-sandbox-or-a-check-of-each-action-are-dispatched.md), [ADR 0360](adr/0360-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)). |
 
 ### Reminders, timers and scheduled jobs
 

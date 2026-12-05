@@ -66,12 +66,13 @@ def hosted_options(project: str = ""):
 
 
 @router.get("/models")
-def hosted_models(project: str, refresh: bool = False):
+def hosted_models(project: str):
     """The models the client offers where ``project``'s session would run,
-    as its own ``models`` command lists them."""
+    as its own ``models`` command lists them, asked at most hourly: a GET
+    never asks again on request (ADR 0360)."""
     try:
         place = clients.place(project, config.get_active_workspace())
-        return {"models": clients.models(clients.CURSOR, place["distro"], refresh=refresh)}
+        return {"models": clients.models(clients.CURSOR, place["distro"])}
     except LookupError as error:
         return _refused(error)
 

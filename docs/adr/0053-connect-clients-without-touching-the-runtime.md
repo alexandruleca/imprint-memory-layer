@@ -3,8 +3,9 @@ title: ADR 0053 — Connect and disconnect clients without touching the runtime
 description: imprint connect and disconnect register and unregister clients through one client table, so the dashboard's Commands page can rehook and unhook every client and Settings can enroll WSL profiles; enable and disable keep their lifecycle meaning.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-10-25
+- Amended by: [ADR 0360](0360-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md) — its `GET /api/wsl`: the WSL probe is `POST /api/wsl`
 - Related: [ADR 0026](0026-windows-installer-wsl-client-bridge.md), [ADR 0027](0027-symmetric-uninstall-and-branch-sync.md), [ADR 0032](0032-one-onnx-runtime-per-environment.md), [ADR 0035](0035-prebuilt-llama-wheels-and-chat-provisioning.md), [ADR 0049](0049-llama-gpu-offload-through-vulkan-wheels.md), [ADR 0050](0050-registered-dashboard-server-and-supervised-restart.md), [ADR 0052](0052-learn-cursor-conversations-from-their-folder-names.md)
 - Restructured: 2026-10-25
 
