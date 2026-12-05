@@ -980,7 +980,7 @@ def search(
 
     When the query cannot be embedded, hybrid search ranks the lexical
     channel alone and appends a note saying so to ``notes``; semantic search
-    raises (ADR 0354)."""
+    raises (ADR 0356)."""
     from .retrieval import CANDIDATE_LIMIT, query_terms, fuse
     from . import device
     workspace = workspace or config.get_active_workspace()

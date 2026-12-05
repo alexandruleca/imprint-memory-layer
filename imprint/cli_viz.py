@@ -273,7 +273,7 @@ def build_node_page(project: str = "", type_: str = "", domain: str = "",
 def search_nodes(query: str, project: str = "", type_: str = "",
                  domain: str = "", limit: int = 20, mode: str = "hybrid", workspace: str | None = None) -> dict:
     """Semantic search wrapper. ``notes`` says when search ran without its
-    semantic channel (ADR 0354)."""
+    semantic channel (ADR 0356)."""
     tag_filters = {}
     if domain:
         tag_filters["domain"] = [domain]

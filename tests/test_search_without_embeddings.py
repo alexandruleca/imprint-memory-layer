@@ -1,4 +1,4 @@
-"""Search without its embedding model (ADRs 0354, 0355 and 0356): hybrid search answers from
+"""Search without its embedding model (ADRs 0356, 0357 and 0358): hybrid search answers from
 the lexical channel with a note, read tools never download the GGUF, and a
 verified GGUF is not hashed again by every process."""
 import hashlib

@@ -311,7 +311,7 @@ def api_search(
     from .embeddings import ModelNotDownloaded
     try:
         return search_nodes(q, project=project, type_=type, domain=domain, limit=limit, mode=mode, workspace=scope)
-    except ModelNotDownloaded as error:  # semantic mode (ADR 0355); hybrid answers without the model (ADR 0354)
+    except ModelNotDownloaded as error:  # semantic mode (ADR 0357); hybrid answers without the model (ADR 0356)
         return JSONResponse({"detail": str(error)}, status_code=503)
 
 

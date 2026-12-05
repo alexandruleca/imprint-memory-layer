@@ -1,12 +1,12 @@
 ---
-title: ADR 0356 — A verified embedding GGUF is hashed again only when it changes
+title: ADR 0358 — A verified embedding GGUF is hashed again only when it changes
 description: The default embedding GGUF's SHA-256 check is recorded beside the file with its path, size, modification time and inode, and a process that finds the record matching the file skips the hash.
 ---
 
 - Status: Accepted
 - Date: 2026-12-05
 - Amends: [ADR 0010](0010-qwen-defaults-and-explicit-reindex.md) — when the default artifact's SHA256 is verified: once per unchanged file instead of at every load
-- Related: [ADR 0354](0354-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) (hybrid search without the model), [ADR 0355](0355-read-tools-never-download-the-embedding-model.md) (read tools never download the model), [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md) (the GGUF this verifies), [embeddings](../embeddings.md)
+- Related: [ADR 0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) (hybrid search without the model), [ADR 0357](0357-read-tools-never-download-the-embedding-model.md) (read tools never download the model), [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md) (the GGUF this verifies), [embeddings](../embeddings.md)
 
 ## Context
 

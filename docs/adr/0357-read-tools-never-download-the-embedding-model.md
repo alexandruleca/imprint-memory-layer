@@ -1,11 +1,11 @@
 ---
-title: ADR 0355 — Read tools never download the embedding model
+title: ADR 0357 — Read tools never download the embedding model
 description: Search embeds a query only with a GGUF already on the device and otherwise raises ModelNotDownloaded, so no read tool downloads the embedding model; storing, ingest and learning still download it on first use.
 ---
 
 - Status: Accepted
 - Date: 2026-12-05
-- Related: [ADR 0354](0354-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) (hybrid search without the model), [ADR 0356](0356-a-verified-embedding-gguf-is-hashed-again-only-when-it-changes.md) (the model's checksum is verified once per unchanged file), [ADR 0058](0058-recall-batched-reads-with-optional-local-planning.md) (recall downloads no local LLM), [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md) (the 639 MB model downloaded on first use), [embeddings](../embeddings.md)
+- Related: [ADR 0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md) (hybrid search without the model), [ADR 0358](0358-a-verified-embedding-gguf-is-hashed-again-only-when-it-changes.md) (the model's checksum is verified once per unchanged file), [ADR 0058](0058-recall-batched-reads-with-optional-local-planning.md) (recall downloads no local LLM), [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md) (the 639 MB model downloaded on first use), [embeddings](../embeddings.md)
 
 ## Context
 
@@ -22,7 +22,7 @@ No earlier record decided which callers download the model: ADR 0086 states as a
   `embed_query` looks for the file at its place in `data/models/embeddings/<key>/` and never calls the hub client.
   A missing file raises `embeddings.ModelNotDownloaded`, whose message says that storing a memory, `imprint ingest` or `imprint learn` downloads it.
 - **What a read tool does with that error.**
-  Hybrid search answers from its lexical channel with a note ([ADR 0354](0354-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md)); the `search` tool returns `Error: …` in semantic mode, and the dashboard's semantic search answers 503.
+  Hybrid search answers from its lexical channel with a note ([ADR 0356](0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md)); the `search` tool returns `Error: …` in semantic mode, and the dashboard's semantic search answers 503.
 - **Writers still download on first use.**
   Storing, ingest, learning, Organize, scrub and the tagger's label prototypes load the model through `hf_hub_download` as before.
 - `embed_query` is the only embedding call on a read path: `neighbors` reads stored vectors, and the other MCP read tools embed nothing.
@@ -32,7 +32,7 @@ No earlier record decided which callers download the model: ADR 0086 states as a
 - **Ask the hub client for the local file only (`hf_hub_download(..., local_files_only=True)`).**
   When the file is there, huggingface_hub 2.2.0 returns the same `local_dir/<file>` the read path checks, through code that also handles download metadata and remote lookups; checking the path directly is simpler and keeps the read path off the hub client altogether.
   Neither way guarantees a complete file: the hub client moves a fresh download into place whole, but copies a file its global cache already holds onto that path in place (`shutil.copyfile` in `_hf_hub_download_to_local_dir`).
-  A reader that meets such a copy midway fails the default model's checksum and records nothing (ADR 0356); the next search tries again.
+  A reader that meets such a copy midway fails the default model's checksum and records nothing (ADR 0358); the next search tries again.
 - **Download in the read path, as before.**
   A search could block on 639 MB, with no progress or cancellation in an MCP tool call.
 

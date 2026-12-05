@@ -1,12 +1,12 @@
 ---
-title: ADR 0354 — Hybrid search ranks the lexical channel alone when the query cannot be embedded
+title: ADR 0356 — Hybrid search ranks the lexical channel alone when the query cannot be embedded
 description: When the query cannot be embedded, hybrid search ranks the lexical channel alone and says so in a one-line note, and semantic search still fails.
 ---
 
 - Status: Accepted
 - Date: 2026-12-05
 - Amends: [ADR 0005](0005-source-lifecycle-and-hybrid-retrieval.md) — a failed embedding model no longer fails hybrid search
-- Related: [ADR 0355](0355-read-tools-never-download-the-embedding-model.md) (a missing model is one such failure, since read tools never download it), [ADR 0356](0356-a-verified-embedding-gguf-is-hashed-again-only-when-it-changes.md) (the model's checksum is verified once per unchanged file), [ADR 0058](0058-recall-batched-reads-with-optional-local-planning.md) (recall's searches), [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md) (the embedding runtime), [embeddings](../embeddings.md), [indexing and retrieval](../indexing-retrieval.md)
+- Related: [ADR 0357](0357-read-tools-never-download-the-embedding-model.md) (a missing model is one such failure, since read tools never download it), [ADR 0358](0358-a-verified-embedding-gguf-is-hashed-again-only-when-it-changes.md) (the model's checksum is verified once per unchanged file), [ADR 0058](0058-recall-batched-reads-with-optional-local-planning.md) (recall's searches), [ADR 0086](0086-embeddings-run-on-llama-cpp-without-cuda.md) (the embedding runtime), [embeddings](../embeddings.md), [indexing and retrieval](../indexing-retrieval.md)
 
 ## Context
 
