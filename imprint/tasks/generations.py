@@ -48,7 +48,9 @@ def _compute(conn) -> tuple[dict[str, int], dict[str, str]]:
         data = json.loads(row['data'])
         # A Dispatched MCP may keep the client's session on the event for
         # authorization and name Generation via generation_session (ADR 0375).
-        attributed = data.get('generation_session') or session
+        # Sync can carry arbitrary data: only a nonempty string overrides.
+        override = data.get('generation_session')
+        attributed = override if isinstance(override, str) and override else session
         if kind == 'created':
             places[uid] = {'status': data.get('status') or 'backlog', 'from': None, 'holder': None}
             generation[uid] = following(attributed) if actor == 'agent' and attributed in worked else 0
