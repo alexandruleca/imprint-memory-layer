@@ -296,7 +296,7 @@ class ServerTests(unittest.TestCase):
         self.assertIn('cannot become a proposal', refused.json()['error'])
 
     def test_an_approval_applies_only_to_the_version_it_was_decided_on(self):
-        """ADR 0361: a proposal revised after the dashboard showed it is not
+        """ADR 0382: a proposal revised after the dashboard showed it is not
         approved; the answer carries the version held for a new decision."""
         from imprint.api import app
         client = dashboard_client(app)

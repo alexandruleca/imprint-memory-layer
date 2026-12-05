@@ -958,7 +958,7 @@ async def api_change_core_memory(memory_id: str, request: Request):
     """Edit, approve (state ``active``), retire or restore a core memory, or
     return a proposal to ``proposed`` (an undo, ADR 0136). ``updated_at``,
     the version the change was decided on, makes it apply to that version
-    only: 409 with the version held once it has changed (ADR 0361)."""
+    only: 409 with the version held once it has changed (ADR 0382)."""
     from . import core_memories
     try:
         body = await request.json()

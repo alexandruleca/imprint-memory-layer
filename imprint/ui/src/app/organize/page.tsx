@@ -116,7 +116,7 @@ export default function OrganizePage() {
   const reload = useRef<() => void>(() => {});
 
   // The version of each proposal the person chose to move, as the page
-  // showed it: the move names it, so the server moves only that version (ADR 0361).
+  // showed it: the move names it, so the server moves only that version (ADR 0382).
   const shownAt = useRef(new Map<string, number>());
   const engine = useDecisions<OrganizeKind, OrganizeStatus>({
     send: async (kind, keys, keepalive) => {

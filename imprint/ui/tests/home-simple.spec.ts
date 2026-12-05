@@ -137,7 +137,7 @@ test('guideline drafts and contradictions are settled from Home', async ({ page 
   await expect.poll(() => calls.at(-1)).toEqual({ url: '/api/core/new/resolve', body: { keep: 'newer' } });
 });
 
-// ADR 0361: a decision names the version it was made on; one that changed
+// ADR 0382: a decision names the version it was made on; one that changed
 // after it was shown is refused, and the inbox shows the new version.
 const CHANGED = 'It changed after it was shown: read it again before you decide';
 

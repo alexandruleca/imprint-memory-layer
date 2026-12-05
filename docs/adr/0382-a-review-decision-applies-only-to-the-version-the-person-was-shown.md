@@ -1,5 +1,5 @@
 ---
-title: ADR 0361 — A review decision applies only to the version the person was shown
+title: ADR 0382 — A review decision applies only to the version the person was shown
 description: Approving or restoring a core memory and moving a source Organize proposed name the version the dashboard showed; the API applies the decision only to that version and otherwise answers with the version held, which the page shows for a new decision.
 ---
 

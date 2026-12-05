@@ -83,7 +83,7 @@ class OrganizeTests(Fixture):
                          'no pending proposal')
 
     def test_a_move_applies_only_to_the_version_it_was_decided_on(self):
-        """ADR 0361: a proposal revised after the page showed it is not
+        """ADR 0382: a proposal revised after the page showed it is not
         accepted; it stays pending for a new decision."""
         organize.run(use_model=False)
         workspace = organize.review()['workspace']
@@ -107,7 +107,7 @@ class OrganizeTests(Fixture):
         self.assertIn(('note/retries', 'echo-ui'), self.placed())
 
     def test_a_revision_that_arrives_during_the_move_does_not_replace_the_decision(self):
-        """ADR 0361: what is recorded as decided is the version the move
+        """ADR 0382: what is recorded as decided is the version the move
         carried out, not a paired device's revision imported meanwhile."""
         organize.run(use_model=False)
         workspace = organize.review()['workspace']
@@ -557,7 +557,7 @@ class GuidelineTests(unittest.TestCase):
             return [core_memories.record(text) for text in texts]
 
     def test_a_proposal_approved_during_a_pass_keeps_the_text_that_was_approved(self):
-        """ADR 0361: the pass revises only the version of a proposal it read;
+        """ADR 0382: the pass revises only the version of a proposal it read;
         one the person approved meanwhile keeps the text they saw."""
         core_memories.record('Prefers gluten-free recipes')
         core_memories.record('Prefers lactose-free recipes')

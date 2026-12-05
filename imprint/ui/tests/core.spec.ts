@@ -10,7 +10,7 @@ const tokens = (text: string) => Math.ceil((text.length + 3) / 4);
 // Mirrors imprint/api.py's /api/core (ADR 0143): the user writes active
 // guidelines (with the records they generalise in `covers`); PATCH edits,
 // approves, retires, restores, and returns a proposal to proposed (an undo);
-// one that names a version older than the one held is refused (ADR 0361).
+// one that names a version older than the one held is refused (ADR 0382).
 // Approving an amendment retires the guideline it amends; returning it to
 // the proposals restores that one. `used` counts active every-project
 // guidelines only. POST /api/core/{id}/resolve settles a record's open

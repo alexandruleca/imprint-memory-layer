@@ -103,7 +103,7 @@ test('a move names the version shown, and a proposal revised meanwhile waits for
   await page.route('**/api/organize', route => route.fulfill({ json: {
     workspace: 'default', proposals: state.proposals.map(p => ({ ...p, updated_at: versions.get(p.source) })), profiles: [], last_run: null,
   } }));
-  // Mirrors /api/organize/decide (ADR 0361): an item that names an older version is refused and stays pending.
+  // Mirrors /api/organize/decide (ADR 0382): an item that names an older version is refused and stays pending.
   await page.route('**/api/organize/decide', async route => {
     const body = route.request().postDataJSON();
     state.decisions.push(body);

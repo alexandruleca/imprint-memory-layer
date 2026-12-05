@@ -759,7 +759,7 @@ def propose_guidelines(llm, *, should_stop=None) -> dict:
         if base is not None:
             try:
                 # Only the proposal this pass read: one the person approved
-                # meanwhile keeps the text they approved (ADR 0361).
+                # meanwhile keeps the text they approved (ADR 0382).
                 core_memories.update(base['id'], text=text, covers=covers, version=base['updated_at'])
             except core_memories.Changed:
                 continue
@@ -891,7 +891,7 @@ def _pairs(items) -> list[tuple[str, str]]:
 
 
 def _shown(item: dict) -> float | None:
-    """The version of a proposal a decision was made on (ADR 0361): its
+    """The version of a proposal a decision was made on (ADR 0382): its
     ``updated_at`` as the page showed it, or None when not given."""
     version = item.get('updated_at')
     if version is None:
@@ -906,7 +906,7 @@ def decide(workspace: str, items: list[dict], accept: bool) -> dict:
     with a placement rule (ADR 0036); a refused move leaves it pending. An
     item that names the version it was decided on (``updated_at``) is
     decided only while the proposal is still that version; otherwise it
-    fails with the code ``changed`` and stays pending (ADR 0361)."""
+    fails with the code ``changed`` and stays pending (ADR 0382)."""
     from .projects import run_move
     ws = _workspace(workspace)
     pairs = _pairs(items)

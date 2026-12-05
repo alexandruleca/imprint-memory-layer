@@ -21,7 +21,7 @@ import { useNow } from "@/components/home/activity";
  * contradict older ones. Each decision is the same write the Organize and
  * Core memories pages make, and can be undone from its toast. A move or an
  * approval names the version shown; one that changed meanwhile comes back
- * with its new text for a new decision (ADR 0361). */
+ * with its new text for a new decision (ADR 0382). */
 
 const SHOWN = 3;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));

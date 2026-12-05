@@ -250,7 +250,7 @@ def propose_guideline(text: str, kind: str = 'preference', scope: str = EVERYWHE
 
 class Changed(Exception):
     """A change decided on a version of a core memory that is no longer the
-    one held (ADR 0361). ``current`` is the version held now."""
+    one held (ADR 0382). ``current`` is the version held now."""
 
     def __init__(self, current: dict):
         super().__init__('It changed after it was shown: read it again before you decide')
@@ -268,7 +268,7 @@ def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, cove
     even within one tick of a coarse clock, so paired devices take it.
     ``version`` is the ``updated_at`` the change was decided on: given, the
     change is made only to that version, and ``Changed`` is raised, with
-    nothing written, once the core memory has changed since (ADR 0361)."""
+    nothing written, once the core memory has changed since (ADR 0382)."""
     changes = {}
     if text is not None:
         changes['text'] = _text(text)

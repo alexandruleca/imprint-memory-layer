@@ -317,7 +317,7 @@ export default function CoreMemoriesPage() {
 
   // The version of each core memory the person chose to make active, as the
   // page showed it: the write that makes it active names it, so the server
-  // approves or restores only that version (ADR 0361).
+  // approves or restores only that version (ADR 0382).
   const shownAt = useRef(new Map<string, number>());
   const engine = useDecisions<Decision, Decision>({
     send: async (to, ids, keepalive) => {

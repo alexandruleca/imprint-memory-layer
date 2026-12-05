@@ -12,7 +12,7 @@ Report a suspected vulnerability privately, as [SECURITY.md](../SECURITY.md) des
 - **Memories and their sources**: memories, facts and the full redacted source snapshots in every workspace.
 - **The person's approvals**: an answer to a Question, a move to Done (which approves landing, [ADR 0295](adr/0295-the-persons-done-means-land-it.md)), an approved guideline, a paired device, a setting.
   Each of these changes what agents and the Dispatcher do next.
-  Approving a guideline or a move Organize proposed applies only to the version the person was shown ([ADR 0361](adr/0361-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
+  Approving a guideline or a move Organize proposed applies only to the version the person was shown ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
 - **Instructions that reach agents**: the built-in skills, the person's skills and personas, approved guidelines in every session's handshake, and the `imprint-dispatch` skill that instructs every Dispatched session.
 - **The device**: the Dispatcher starts agent sessions without the person ([ADR 0220](adr/0220-a-dispatcher-starts-agent-sessions-for-board-tasks-when-the-person-switches-it-on.md)), and its sessions write code that Imprint pushes and may merge.
 - **Credentials found in content**: removed before anything is stored, embedded or sent to a model ([redaction](redaction.md)).
