@@ -85,6 +85,9 @@ def backup(destination, workspace: str | None = None) -> None:
         target = sqlite3.connect(str(destination))
         try:
             conn.backup(target)
+            # The copy is a file to carry, not a live database: a rollback
+            # journal lets it be read where nothing can be written beside it.
+            target.execute("PRAGMA journal_mode=DELETE")
         finally:
             target.close()
 
@@ -93,7 +96,9 @@ def _open_backup(source) -> sqlite3.Connection:
     """A read-only connection to the graph database at ``source``, after it
     passed SQLite's integrity check and was found to hold the facts table."""
     from pathlib import Path
-    incoming = sqlite3.connect(Path(source).resolve().as_uri() + "?mode=ro", uri=True)
+    # immutable: nothing writes a bundle's copy, so SQLite need create no
+    # -wal or -shm beside it, which a read-only folder would refuse.
+    incoming = sqlite3.connect(Path(source).resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
     try:
         if incoming.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError(f"The graph database in {source} fails SQLite's integrity check")

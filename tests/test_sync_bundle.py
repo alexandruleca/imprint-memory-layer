@@ -103,6 +103,20 @@ class GraphBundleTests(unittest.TestCase):
         finally:
             conn.close()
 
+    @unittest.skipIf(os.name == 'nt' or os.geteuid() == 0, 'POSIX folder permissions as a user')
+    def test_a_bundle_imports_from_a_read_only_folder_and_is_left_as_it_was(self):
+        for i in range(5):
+            kg.add(f'subject{i}', 'uses', f'object{i}')
+        bundle = cli_sync.export_snapshot(output_dir=self.data / 'exports')
+        self.assertEqual((bundle / 'imprint_graph.sqlite3').read_bytes()[18:20], b'\x01\x01')  # not WAL
+        before = sorted(item.name for item in bundle.iterdir())
+        bundle.chmod(0o555)
+        self.addCleanup(bundle.chmod, 0o755)
+        kg.add('local', 'uses', 'it')
+        cli_sync.import_snapshot(bundle)
+        self.assertEqual(self.stored(), ([f'subject{i}' for i in range(5)], 'ok'))
+        self.assertEqual(sorted(item.name for item in bundle.iterdir()), before)
+
     def test_an_export_leaves_no_snapshot_in_qdrants_folder(self):
         kg.add('a', 'uses', 'b')
         bundle = cli_sync.export_snapshot(output_dir=self.data / 'exports')
