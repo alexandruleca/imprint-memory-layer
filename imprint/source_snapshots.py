@@ -33,6 +33,12 @@ def _db():
             workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
             version TEXT NOT NULL, updated_at REAL NOT NULL, metadata TEXT NOT NULL,
             body BLOB NOT NULL, PRIMARY KEY(workspace, project, source))''')
+        # Heads removed because their memories were deleted here: an import of
+        # the same source at or before that update time is refused, including a
+        # differently redacted copy; a newer re-ingest still publishes (ADR 0374).
+        conn.execute('''CREATE TABLE IF NOT EXISTS removed (
+            workspace TEXT NOT NULL, project TEXT NOT NULL, source TEXT NOT NULL,
+            updated_at REAL NOT NULL, PRIMARY KEY(workspace, project, source))''')
         yield conn
         conn.commit()
     finally:
@@ -118,12 +124,20 @@ def publish(snapshot: dict, workspace=None, *, imported=False):
                 clean = prepare(doc, clean_rows, meta['source'], meta['project'])
                 clean['metadata'].update(updated_at=meta['updated_at'], provenance=meta['provenance'])
                 meta, text = clean['metadata'], clean['text']
-        # A head whose chunks were deleted here must not return through sync
-        # (ADR 0176 / T-w8yj4). A newer re-ingest carries new chunk ids.
+        # A head removed here for a deleted memory must not return through sync
+        # (ADR 0176 / 0374): matching chunk ids (including retained refusals),
+        # or the same source at or before the removal's update time (a
+        # differently redacted copy). A newer re-ingest still publishes.
         from . import sync_deletions
-        tombstoned = sync_deletions.held(ws)
+        tombstoned = sync_deletions.held(ws, refusals=True)
         if any(isinstance(row, dict) and row.get('id') in tombstoned for row in meta.get('manifest') or []):
             return False
+        with _db() as conn:
+            gone = conn.execute(
+                'SELECT updated_at FROM removed WHERE workspace=? AND project=? AND source=?',
+                (ws, meta['project'], meta['source'])).fetchone()
+            if gone is not None and meta['updated_at'] <= gone['updated_at']:
+                return False
     from .workspace_policy import write_guard
     guard_record = {'source': meta['source'], 'project': meta['project'], **meta.get('provenance', {})}
     with write_guard([guard_record], ws), _db() as conn:
@@ -136,6 +150,9 @@ def publish(snapshot: dict, workspace=None, *, imported=False):
         conn.execute('INSERT OR REPLACE INTO heads VALUES (?, ?, ?, ?, ?, ?, ?)',
                      (ws, meta['project'], meta['source'], meta['version'], meta['updated_at'],
                       json.dumps(meta, ensure_ascii=False), zlib.compress(text.encode('utf-8'), 6)))
+        # A local or newer peer publish clears the removal for this source.
+        conn.execute('DELETE FROM removed WHERE workspace=? AND project=? AND source=?',
+                     (ws, meta['project'], meta['source']))
     if config._get('associations.enabled'):
         # Classification is derived state. An unavailable helper/index must not
         # turn a durably published source into a failed import.
@@ -392,9 +409,17 @@ def remove(source: str | None = None, project: str | None = None, workspace=None
         if value is not None:
             clauses.append(key + '=?'); args.append(value)
     with _db() as conn:
-        metadata = [json.loads(row['metadata']) for row in conn.execute(
-            'SELECT metadata FROM heads WHERE ' + ' AND '.join(clauses), args)]
+        rows = conn.execute(
+            'SELECT metadata, updated_at, project, source FROM heads WHERE ' + ' AND '.join(clauses), args).fetchall()
+        metadata = [json.loads(row['metadata']) for row in rows]
         conn.execute('DELETE FROM heads WHERE ' + ' AND '.join(clauses), args)
+        # Remember each removed head so an import cannot restore it (ADR 0374).
+        conn.executemany(
+            'INSERT INTO removed(workspace, project, source, updated_at) VALUES (?, ?, ?, ?) '
+            'ON CONFLICT(workspace, project, source) DO UPDATE SET '
+            'updated_at=CASE WHEN excluded.updated_at > removed.updated_at '
+            'THEN excluded.updated_at ELSE removed.updated_at END',
+            [(_workspace(workspace), row['project'], row['source'], row['updated_at']) for row in rows])
     if not preserve_associations:
         from .project_associations import forget
         forget(metadata, workspace)
