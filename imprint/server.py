@@ -414,18 +414,23 @@ def device_context(workspace: str = '') -> str:
 
 
 @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
-def use_workspace(name: Annotated[str, Field(min_length=1, max_length=40)], allow_overlap: bool = False) -> str:
+def use_workspace(name: Annotated[str, Field(min_length=1, max_length=40)], allow_overlap: bool = False,
+                  ctx: Context | None = None) -> str:
     """Make workspace `name` this project's workspace, on the user's choice only.
 
     Call it with the workspace the user picked or confirmed when Imprint asks
     which workspace a project should use, or when the user asks to switch.
     A new name creates the workspace. In a project (a git repository or a
-    folder with .imprint/workspace.json) it approves the project folder as a
-    root of `name`, writes .imprint/workspace.json there and switches this
-    session. Without a project folder (desktop app chats) it switches nothing:
-    pass workspace=`name` on every later call instead. When other workspaces'
-    roots overlap the folder, ask the user to confirm sharing, then call again
-    with allow_overlap=true.
+    folder with .imprint/workspace.json) that this device already approved
+    for `name`, it writes .imprint/workspace.json there and switches this
+    session. A folder not yet approved for `name` needs the person: the reply
+    says they were asked on the dashboard's Needs you list (or can run
+    `imprint workspace use <name>` in the folder); nothing changes until they
+    approve, then call again to switch. Meanwhile pass workspace=`name` on
+    calls meant for it. Without a project folder (desktop app chats) it
+    switches nothing: pass workspace=`name` on every later call instead. When
+    other workspaces' roots overlap the folder, ask the user to confirm
+    sharing, then call again with allow_overlap=true.
     """
     import os
     from . import workspace_policy as policy
@@ -433,18 +438,33 @@ def use_workspace(name: Annotated[str, Field(min_length=1, max_length=40)], allo
     if error:
         return f"Invalid workspace name: {error}"
     project = _session.get('project_dir')
+    current = _session.get('workspace') or config.get_active_workspace()
     if not project:
         created = config.register_workspace(name)
-        current = _session.get('workspace') or config.get_active_workspace()
         return (f"Workspace '{name}' {'was created' if created else 'exists'}. This session has no project folder "
                 f"(a desktop app chat, or a folder that is neither a git repository nor holds "
                 f".imprint/workspace.json), and other conversations may share this server, so its default stays "
                 f"'{current}'. Pass workspace='{name}' on every Imprint call for the rest of this conversation. "
                 f"To assign a folder, run `imprint workspace use {name}` in it.")
     try:
-        result = policy.use_workspace(name, project, allow_overlap=allow_overlap)
+        from . import tasks_tool
+        session = tasks_tool.session()
+    except Exception:  # who asked is a courtesy to the person, never a reason to fail
+        session = None
+    try:
+        result = policy.request_workspace(name, project, allow_overlap=allow_overlap, session=session,
+                                          client=_calling_client(ctx))
     except ValueError as failure:
         return f"Nothing changed: {failure}"
+    if result['pending']:
+        created = f"Workspace '{name}' was created, but nothing else changed yet. " if result['created'] else ''
+        shared = f" Approving shares the folder with {', '.join(result['overlaps'])}." if result['overlaps'] else ''
+        return (f"{created}This device has not approved {result['project']} for workspace '{name}', and only the "
+                f"person approves a new folder. They have been asked on the Imprint dashboard's Needs you list "
+                f"(Approve or Decline); running `imprint workspace use {name}` in that folder approves it too.{shared} "
+                f"Until then no root is added, {result['file']} is not written and this session keeps '{current}'. "
+                f"Tell the user, pass workspace='{name}' on Imprint calls meant for it meanwhile, and once they "
+                f"approve, call use_workspace(name='{name}') again to switch this session.")
     os.environ['IMPRINT_WORKSPACE'] = name
     _session.update(workspace=name, reason='file', source=result['file'], proposal=name, trusted=True, notice='')
     root = f"approved {result['project']} as a root of it, " if result['root_added'] else ''

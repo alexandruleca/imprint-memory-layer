@@ -658,6 +658,33 @@ async def api_workspace_root_change(request: Request):
         return JSONResponse({'error': str(error)}, status_code=400)
 
 
+@app.post('/api/workspace/requests/{request_id}/{decision}')
+async def api_workspace_request_answer(request_id: str, decision: str, request: Request):
+    """The person's answer to an agent's use_workspace request (ADR 0378),
+    from Needs you: ``approve`` runs what ``imprint workspace use`` runs for
+    its folder (``allow_overlap`` confirms the sharing the list showed),
+    ``decline`` forgets it. 404 once it is gone."""
+    from . import workspace_policy as policy
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    body = body if isinstance(body, dict) else {}
+    try:
+        if decision == 'approve':
+            allow_overlap = body.get('allow_overlap', False)
+            if not isinstance(allow_overlap, bool):
+                raise ValueError('allow_overlap must be a boolean confirmation')
+            return await asyncio.to_thread(policy.approve_request, request_id, allow_overlap=allow_overlap)
+        if decision == 'decline':
+            return await asyncio.to_thread(policy.decline_request, request_id)
+        return JSONResponse({'error': 'decision must be approve or decline'}, status_code=404)
+    except LookupError as error:
+        return JSONResponse({'error': str(error)}, status_code=404)
+    except ValueError as error:
+        return JSONResponse({'error': str(error)}, status_code=400)
+
+
 @app.post('/api/sources/purge')
 async def api_sources_purge(request: Request):
     from .purge import run_purge

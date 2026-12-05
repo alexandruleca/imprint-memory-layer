@@ -16,12 +16,16 @@ A device shows **unknown here** rather than a reason when its copy of the reposi
 A device without a checkout can show **waiting for your merge** with the link from Land's latest open pull request note when the link matches the repository recorded on the Board ([ADR 0373](../adr/0373-land-pull-request-notes-travel-to-devices-without-the-checkout.md)).
 Both Home and the Needs-you tab offer **Retry** after a failed request or a 30-second timeout.
 
-- Reason buttons (**All**, **Answers**, **Comments**, **Assigned**, **To review**, **Your move**, **Stale**, **To merge**, **Symptoms**, **Mend digests**, **Dispatcher**, each with its count) filter it; filtered to one reason, each entry holds only that reason.
+- Reason buttons (**All**, **Answers**, **Workspaces**, **Comments**, **Assigned**, **To review**, **Your move**, **Stale**, **To merge**, **Symptoms**, **Mend digests**, **Dispatcher**, each with its count) filter it; filtered to one reason, each entry holds only that reason.
   **Find** searches ids, titles, projects and reasons, and **Project** narrows to one project while the list spans several.
 - An entry's **×** dismisses all its reasons in one call; **Dismiss all N** dismisses everything the filters show after you confirm it.
   **Ready for pickup** hands an entry's task back to agents, as on Home.
 - **Dismiss all N** is one call too, also when the list holds comments from other workspaces.
   It says **Dismissed N entries** only when that call worked; otherwise it shows the error and the entries stay.
+- A **Workspace to approve** entry is an agent's `use_workspace` for a project folder this device has not approved for that workspace ([ADR 0378](../adr/0378-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)).
+  It names the folder, the workspace and the client that asked; **Approve** does what `imprint workspace use` does in the folder, **Approve and share** when other workspaces' roots cover it.
+  **Decline**, or **×**, forgets the request and changes nothing; running `imprint workspace use` in the folder clears it too.
+  Requests are this device's own and are listed whatever workspace is on show.
 - A **Mend digest** sums up one ended day of this device's Mend log: its mendings, repairs performed or refused, its first entries and the Tasks Mend filed ([ADR 0315](../adr/0315-the-person-reads-what-mend-did-in-the-mend-log-and-one-digest-a-day.md)).
   Its title and **Open the Mend log** open the [Mend](mend.md) tab in the advanced dashboard; dismissing it reads it, and it does not come back.
 - The simple dashboard has the tab too.

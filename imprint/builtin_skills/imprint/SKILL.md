@@ -54,7 +54,7 @@ Store when the user accepts a decision or a fix, when you find a bug's root caus
 
 ## Workspaces
 
-Each workspace keeps its own memories, facts and Board, and a session follows its project's workspace. When an Imprint reply asks which workspace a project should use, ask the user once and call `use_workspace(name="…")` with their answer. If it reports that other workspaces share the folder, confirm with the user, then call `use_workspace(name="…", allow_overlap=true)`. In a chat without a project folder, such as a desktop app, pass `workspace="…"` on every Imprint call once the user or the project's instructions name one.
+Each workspace keeps its own memories, facts and Board, and a session follows its project's workspace. When an Imprint reply asks which workspace a project should use, ask the user once and call `use_workspace(name="…")` with their answer. A folder this device has not yet approved for that workspace needs the person: the reply says they were asked on the Imprint dashboard's Needs you list, where they approve or decline it, or that they can run `imprint workspace use <name>` in the folder. Nothing changes until they do. Tell the user, pass `workspace="…"` on Imprint calls meant for that workspace meanwhile, and call `use_workspace(name="…")` again once they approve to switch this session. If it reports that other workspaces share the folder, confirm with the user, then call `use_workspace(name="…", allow_overlap=true)`. In a chat without a project folder, such as a desktop app, pass `workspace="…"` on every Imprint call once the user or the project's instructions name one.
 
 ## More from Imprint
 

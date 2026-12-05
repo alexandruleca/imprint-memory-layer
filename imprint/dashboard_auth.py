@@ -54,6 +54,8 @@ _PERSON_ACTIONS = (
     (("PUT", "DELETE"), re.compile(r"^/api/config/(?!desktop\.).+$")),
     ("PUT", re.compile(r"^/api/settings/simple/.+$")),
     ("POST", re.compile(r"^/api/update$")),
+    # Approving or declining an agent's request to approve a project folder for a workspace (ADR 0378).
+    (_WRITES, re.compile(r"^/api/workspace/requests(/.*)?$")),
 )
 
 

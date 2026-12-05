@@ -216,7 +216,17 @@ imprint workspace use client-acme --allow-overlap   # when another workspace's r
 
 The file goes in the project folder: the nearest folder, from the current directory up, that holds a `.imprint/workspace.json` or is a git repository's root, else the current directory. A `.git` directory without `HEAD`, which git itself passes over, makes no repository root ([ADR 0263](adr/0263-a-git-entry-git-passes-over-makes-no-repository.md)). A home directory or a filesystem root is refused, since a file there would assign everything beneath it. `imprint workspace use` changes neither the active workspace nor any running session; sessions started in the project afterwards use it.
 
-Agents do the same through the `use_workspace` MCP tool. When a session starts in a project no workspace is assigned to, or whose file names a workspace this device has not approved, the session-start hook (Claude Code, Codex, GitHub Copilot) and the first Imprint tool result tell the agent to ask you once: pick an existing workspace, confirm the proposed one or name a new one. The agent then calls `use_workspace`, which creates the workspace if needed, approves the project folder as a root, writes the file and switches the running session without a restart. Until you answer, the session keeps its default, so nothing breaks.
+Agents ask through the `use_workspace` MCP tool. When a session starts in a project no workspace is assigned to, or whose file names a workspace this device has not approved, the session-start hook (Claude Code, Codex, GitHub Copilot) and the first Imprint tool result tell the agent to ask you once: pick an existing workspace, confirm the proposed one or name a new one. The agent then calls `use_workspace` with your answer.
+
+When a root of that workspace already contains the project folder, this device approved it before, so `use_workspace` writes the file and switches the running session without a restart.
+Otherwise approving the folder is yours, not the agent's ([ADR 0378](adr/0378-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)).
+The tool creates the workspace if it is new, adds no root and writes no file, and puts a request on the dashboard's **Needs you** list (Home, the Board and the Agents page's Needs-you tab), then tells the agent so.
+**Approve** there does what `imprint workspace use` does in the folder; it reads **Approve and share** when other workspaces' roots cover the folder, and approving confirms that sharing.
+**Decline**, or dismissing the entry, forgets the request and changes nothing.
+Running `imprint workspace use <name>` in the folder approves it too and clears the request.
+Once you approve, the agent calls `use_workspace` again to switch its session; meanwhile it passes `workspace` on calls meant for that workspace.
+Until then the session keeps its default, so nothing breaks.
+Requests stay on this device, in `data/workspace-policy.sqlite3`, and are never synced.
 
 ### Which workspace a directory uses
 

@@ -2,7 +2,8 @@
 
 Also which workspace a directory belongs to (ADR 0072): a project's
 ``.imprint/workspace.json`` proposes one, and this device's approved roots
-decide whether it is honoured.
+decide whether it is honoured. A new root an agent asks for through
+``use_workspace`` waits as a request until the person approves it (ADR 0378).
 
 Stdlib only: the session-start and Stop hooks resolve a session's workspace
 through it.
@@ -34,6 +35,9 @@ def _db():
         conn.execute('CREATE TABLE IF NOT EXISTS roots (workspace TEXT, path TEXT, PRIMARY KEY(workspace, path))')
         conn.execute('CREATE TABLE IF NOT EXISTS exclusions (workspace TEXT, kind TEXT, path TEXT, recursive INTEGER, PRIMARY KEY(workspace, kind, path))')
         conn.execute('CREATE TABLE IF NOT EXISTS project_roots (workspace TEXT, project TEXT, path TEXT, PRIMARY KEY(workspace, project))')
+        # Agents' use_workspace requests waiting for the person (ADR 0378). Device-local, never synced.
+        conn.execute('CREATE TABLE IF NOT EXISTS use_requests (path TEXT, workspace TEXT, session TEXT, '
+                     'client TEXT, asked_at REAL, PRIMARY KEY(path, workspace))')
         # Placement rules for moved memories (imprint.projects, ADR 0036)
         conn.execute('CREATE TABLE IF NOT EXISTS placements (workspace TEXT, project TEXT, source TEXT, target TEXT, PRIMARY KEY(workspace, project, source))')
         # When each rule last changed, and removed rules as an empty target,
@@ -358,16 +362,8 @@ def notice(resolution):
     return f'Imprint: {told}' if told else ''
 
 
-def use_workspace(name, directory, *, allow_overlap=False):
-    """Assign the project at ``directory`` to workspace ``name`` on this device.
-
-    Creates the workspace if it is new (like the CLI and dashboard), approves
-    ``directory`` as one of its roots unless a root of it already contains
-    the directory, and writes ``directory/.imprint/workspace.json``. Other
-    workspaces' roots that overlap the directory need ``allow_overlap``, as
-    any root does (ADR 0015); then nothing changes before it is confirmed.
-    Git is left alone: committing the file is the user's choice.
-    """
+def _project_directory(name, directory):
+    """``directory`` as a project folder ``name`` may be assigned to, or ValueError."""
     error = config.validate_workspace_name(name) if isinstance(name, str) else 'a workspace name is required'
     if error:
         raise ValueError(f'Invalid workspace name: {error}')
@@ -377,22 +373,151 @@ def use_workspace(name, directory, *, allow_overlap=False):
     if next(_candidates(directory), None) != directory:
         raise ValueError('A filesystem root or home directory cannot be a project: '
                          'a project file there would assign every directory beneath it')
+    return directory
+
+
+def _shared(conn, name, directory, allow_overlap):
+    """Other workspaces whose roots overlap ``directory``; ValueError unless sharing is confirmed."""
+    overlaps = _overlaps(conn, name, directory)
+    if overlaps and not allow_overlap:
+        raise ValueError(f'{client_path(str(directory))} overlaps the roots of workspace(s) {", ".join(overlaps)}. '
+                         f'Ask whether {name!r} should share it; if so, repeat with --allow-overlap '
+                         '(command line) or allow_overlap=true (use_workspace).')
+    return overlaps
+
+
+def _approved(claims, name, directory):
+    """Whether a root of ``name`` on this device already contains ``directory``."""
+    return any(owner == name and contains(root, directory) for owner, root in claims)
+
+
+def use_workspace(name, directory, *, allow_overlap=False):
+    """Assign the project at ``directory`` to workspace ``name`` on this device.
+
+    The person's choice: the CLI's ``imprint workspace use``, and Approve on
+    an agent's request in the dashboard (ADR 0378). Creates the workspace if
+    it is new (like the CLI and dashboard), approves ``directory`` as one of
+    its roots unless a root of it already contains the directory, writes
+    ``directory/.imprint/workspace.json`` and settles an agent's request for
+    the same folder and workspace. Other workspaces' roots that overlap the
+    directory need ``allow_overlap``, as any root does (ADR 0015); then
+    nothing changes before it is confirmed. Git is left alone: committing
+    the file is the user's choice.
+    """
+    directory = _project_directory(name, directory)
     with _db() as conn:
-        claims = _claims(conn)
-        overlaps = _overlaps(conn, name, directory)
-        if overlaps and not allow_overlap:
-            raise ValueError(f'{client_path(str(directory))} overlaps the roots of workspace(s) {", ".join(overlaps)}. '
-                             f'Ask whether {name!r} should share it; if so, repeat with --allow-overlap '
-                             '(command line) or allow_overlap=true (use_workspace).')
-        created = config.register_workspace(name)
-        approved = not any(owner == name and contains(root, directory) for owner, root in claims)
-        if approved:
-            conn.execute('INSERT OR IGNORE INTO roots VALUES (?, ?)', (name, str(directory)))
-        file = directory / PROJECT_FILE
-        file.parent.mkdir(exist_ok=True)
-        file.write_text(json.dumps({'workspace': name}) + '\n', encoding='utf-8')
+        overlaps = _shared(conn, name, directory, allow_overlap)
+        return _assign(conn, name, directory, _claims(conn), overlaps)
+
+
+def _assign(conn, name, directory, claims, overlaps):
+    created = config.register_workspace(name)
+    approved = not _approved(claims, name, directory)
+    if approved:
+        conn.execute('INSERT OR IGNORE INTO roots VALUES (?, ?)', (name, str(directory)))
+    conn.execute('DELETE FROM use_requests WHERE path=? AND workspace=?', (str(directory), name))
+    file = directory / PROJECT_FILE
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(json.dumps({'workspace': name}) + '\n', encoding='utf-8')
     return {'workspace': name, 'created': created, 'project': client_path(str(directory)),
-            'file': client_path(str(file)), 'root_added': approved, 'overlaps': overlaps}
+            'file': client_path(str(file)), 'root_added': approved, 'overlaps': overlaps, 'pending': False}
+
+
+# ── An agent's use_workspace: the person approves a new root (ADR 0378) ──
+
+def request_workspace(name, directory, *, allow_overlap=False, session=None, client=None):
+    """What the ``use_workspace`` MCP tool does for an agent in a project.
+
+    A folder a root of ``name`` already contains is assigned at once, as
+    :func:`use_workspace` does. Any other folder would need a new root, which
+    only the person approves: the workspace is created if new (that approves
+    nothing), and the request is recorded for the dashboard's Needs you,
+    once per folder and workspace, with the asking session and client. No
+    root is added and no file is written (``pending``) until the person
+    approves it there or runs ``imprint workspace use`` in the folder.
+    """
+    import time
+    directory = _project_directory(name, directory)
+    with _db() as conn:
+        overlaps = _shared(conn, name, directory, allow_overlap)
+        claims = _claims(conn)
+        if _approved(claims, name, directory):
+            return _assign(conn, name, directory, claims, overlaps)
+        created = config.register_workspace(name)
+        conn.execute('INSERT INTO use_requests VALUES (?, ?, ?, ?, ?) ON CONFLICT(path, workspace) DO UPDATE SET '
+                     'session=excluded.session, client=excluded.client, asked_at=excluded.asked_at',
+                     (str(directory), name, session or '', client or '', time.time()))
+    return {'workspace': name, 'created': created, 'project': client_path(str(directory)),
+            'file': client_path(str(directory / PROJECT_FILE)), 'root_added': False, 'overlaps': overlaps,
+            'pending': True, 'request': request_id(name, directory)}
+
+
+def request_id(name, directory):
+    """A request's id: its folder and workspace, hashed, so a repeat ask keeps it."""
+    from hashlib import sha256
+    return sha256(f'{name}\n{directory}'.encode()).hexdigest()[:16]
+
+
+def use_requests():
+    """Agents' requests waiting for the person, newest first.
+
+    Read without the policy's write lock, which a long ingest holds, since
+    Needs you reads this every few seconds. A request whose folder a root of
+    its workspace now contains is settled, however it was approved, and is
+    left out. ``overlaps`` are the other workspaces the folder would be
+    shared with if approved now.
+    """
+    path = config.get_data_dir() / 'workspace-policy.sqlite3'
+    if not path.exists():
+        return []
+    conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=10)
+    try:
+        asked = conn.execute('SELECT path, workspace, session, client, asked_at FROM use_requests '
+                             'ORDER BY asked_at DESC').fetchall()
+        claims = _claims(conn) if asked else []
+        found = []
+        for folder, name, session, client, asked_at in asked:
+            directory = Path(folder)
+            if _approved(claims, name, directory):
+                continue
+            found.append({'id': request_id(name, directory), 'workspace': name, 'folder': client_path(folder),
+                          'file': client_path(str(directory / PROJECT_FILE)), 'session': session or None,
+                          'client': client or None, 'asked_at': asked_at,
+                          'overlaps': _overlaps(conn, name, directory)})
+    except sqlite3.OperationalError as error:
+        if 'no such table' not in str(error):
+            raise
+        return []  # an older policy database, or another process is creating it
+    finally:
+        conn.close()
+    return found
+
+
+def _request(conn, request):
+    if not isinstance(request, str) or not request or len(request) > 64:
+        raise ValueError('a request id is a short text')
+    for folder, name in conn.execute('SELECT path, workspace FROM use_requests'):
+        if request_id(name, Path(folder)) == request:
+            return folder, name
+    raise LookupError('No such request: it was approved, declined or settled already.')
+
+
+def approve_request(request, *, allow_overlap=False):
+    """The person approves an agent's request: :func:`use_workspace` for its
+    folder and workspace. ``allow_overlap`` confirms the sharing the
+    dashboard showed. LookupError when it is gone."""
+    with _db() as conn:
+        folder, name = _request(conn, request)
+    return use_workspace(name, folder, allow_overlap=allow_overlap)
+
+
+def decline_request(request):
+    """The person declines an agent's request: it is forgotten and nothing
+    changes. LookupError when it is gone."""
+    with _db() as conn:
+        folder, name = _request(conn, request)
+        conn.execute('DELETE FROM use_requests WHERE path=? AND workspace=?', (folder, name))
+    return {'workspace': name, 'folder': client_path(folder), 'declined': True}
 
 
 def source_key(value):
@@ -497,6 +622,7 @@ def remove_workspace(workspace):
         conn.execute('DELETE FROM exclusions WHERE workspace=?', (workspace,))
         conn.execute('DELETE FROM project_roots WHERE workspace=?', (workspace,))
         conn.execute('DELETE FROM placements WHERE workspace=?', (workspace,))
+        conn.execute('DELETE FROM use_requests WHERE workspace=?', (workspace,))
     # Sessions outside an assigned project fall back to the active workspace.
     if config_schema.resolve('workspace.unassigned') == (workspace, 'config'):
         config_schema.reset_value('workspace.unassigned')
