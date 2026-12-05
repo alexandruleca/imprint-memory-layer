@@ -214,6 +214,15 @@ class CreatingTests(GenerationCase):
         self.assertTrue(guards.waits_for_person(idea, tasks.generations('default')))
         self.assertNotIn(idea, self.candidates())
 
+    def test_after_claim_takeover_the_client_can_still_move_to_review(self):
+        """IMPRINT_DISPATCH_RUN must not rewrite the holder after takeover."""
+        worker = dispatched_on(self.task)
+        dispatch_session = next(e['session'] for e in tasks.history(self.task) if e['kind'] == 'claimed'
+                                and (e['session'] or '').startswith('dispatch:'))
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': dispatch_session.removeprefix('dispatch:')}):
+            tasks_tool.change('move', self.task, status='Review', actor=worker, workspace='default')
+        self.assertEqual(tasks.get(self.task)['status'], 'review')
+
     def test_an_interactive_agents_new_task_can_be_ready(self):
         agent = tasks.agent('conversation:interactive', client='claude-code')
         tasks_tool.create(title='Planned', project='shop', status='Ready', acceptance=['ok'], actor=agent,
