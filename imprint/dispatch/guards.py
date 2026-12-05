@@ -34,15 +34,10 @@ TASK_FAILURES = 2
 
 def limit(key: str) -> int:
     """One of the Dispatcher's limits, read afresh so a change applies on the
-    next pass; its default when the value set is out of its bounds (an
-    earlier release accepted any number), with a warning."""
-    from ..config_schema import SETTINGS_BY_KEY, resolve
-    try:
-        return int(resolve(key)[0])
-    except (ValueError, TypeError) as error:
-        default = int(SETTINGS_BY_KEY[key].default)
-        print(f'[imprint] dispatcher uses {key} = {default}, its default: {error}', file=sys.stderr, flush=True)
-        return default
+    next pass. A value out of its bounds (an earlier release accepted any
+    number) reads as its default, and resolve reports it."""
+    from ..config_schema import resolve
+    return int(resolve(key)[0])
 
 
 _setting = limit

@@ -25,6 +25,8 @@ except its health probes; `client()` connects with it (ADR 0345).
 from __future__ import annotations
 
 import contextlib
+import http.client
+import json
 import logging
 import tempfile
 import os
@@ -42,7 +44,7 @@ import warnings
 import zipfile
 from pathlib import Path
 
-from . import config
+from . import config, processes
 from . import processes
 from .processes import is_alive
 from .downloads import expected_digest, verify_archive
@@ -61,6 +63,11 @@ _READY_TIMEOUT_S = float(os.environ.get("IMPRINT_QDRANT_READY_TIMEOUT_S", "30"))
 # The whole binary download, not each read: a server that sends a byte a
 # minute would otherwise hold the start lock, and every Imprint process, forever.
 _DOWNLOAD_TIMEOUT_S = 900.0
+# Connecting, and each read. Offline behind a proxy that never answers, the
+# earlier 120 s made every call wait two minutes (docs/evaluation/reliability.md).
+_DOWNLOAD_CONNECT_TIMEOUT_S = 30.0
+# After a failed download, calls fail at once for this long, saying why.
+_DOWNLOAD_RETRY_S = 300.0
 # Overrides data/qdrant.key, for a server shared with another data folder.
 KEY_ENV = "IMPRINT_QDRANT_API_KEY"
 
@@ -325,6 +332,41 @@ def _unreachable(error: BaseException) -> bool:
     return isinstance(error, httpx.ConnectError)
 
 
+def _dropped(error: BaseException) -> bool:
+    """The connection closed under the request, as it does on a kept-alive
+    connection to a daemon that died since the last call."""
+    import httpx
+    from qdrant_client.http.exceptions import ResponseHandlingException
+    if isinstance(error, ResponseHandlingException):
+        error = error.source
+    return isinstance(error, (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError))
+
+
+class DiskFullError(RuntimeError):
+    """Qdrant refused a write because the disk holding its storage is full."""
+
+
+def _disk_full(error: BaseException) -> bool:
+    from qdrant_client.http.exceptions import UnexpectedResponse
+    return isinstance(error, UnexpectedResponse) and b'No space left on device' in (error.content or b'')
+
+
+def _disk_full_error() -> DiskFullError:
+    if DISABLE_SPAWN:
+        return DiskFullError(
+            f'Qdrant refused the write: the server at {_server_url()} reported no space left on device. '
+            'Free space on that server and try again.')
+    storage = folder = _storage_dir()
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    try:
+        free = f'{shutil.disk_usage(folder).free / (1 << 20):.0f} MiB free'
+    except OSError:
+        free = 'free space unknown'
+    return DiskFullError(f'Qdrant refused the write: the disk holding {storage} is full ({free}). '
+                         'Free space on that disk and try again.')
+
+
 class Restarting:
     """A Qdrant client that starts the managed daemon again when it stopped.
 
@@ -332,9 +374,12 @@ class Restarting:
     stopped (killed, `imprint server stop`, a crash) left every later call of
     a running MCP server or dashboard failing until something else started
     it. A call whose connection was refused never reached a server, so it is
-    made again, once, after `ensure_running()`. A daemon stopped on purpose
-    (`imprint server stop`, `imprint wipe`, `imprint disable`) stays down
-    until a command starts it: the call fails instead."""
+    made again, once, after `ensure_running()`. So is a call whose connection
+    dropped when the daemon is no longer running: it never ran, or ran and was
+    cut short, and Imprint's writes by id or filter leave the same state when
+    made twice. A daemon stopped on purpose (`imprint server stop`, `imprint
+    wipe`, `imprint disable`) stays down until a command starts it: the call
+    fails instead. A write refused for a full disk says so, naming the disk."""
 
     def __init__(self, client):
         self._client = client
@@ -348,7 +393,9 @@ class Restarting:
             try:
                 return attribute(*args, **kwargs)
             except Exception as error:
-                if not _unreachable(error):
+                if _disk_full(error):
+                    raise _disk_full_error() from error
+                if not _unreachable(error) and not (_dropped(error) and not is_running()):
                     raise
                 if _stopped_file().exists() and not is_running():
                     raise RuntimeError("Qdrant was stopped on purpose; any Imprint command, such as "
@@ -404,12 +451,13 @@ def _platform_asset() -> str:
     raise RuntimeError(f"Unsupported platform for auto-download: {sysname}/{machine}")
 
 
-def _find_or_download_binary() -> Path:
+def _find_or_download_binary(download_now: bool = False) -> Path:
     """Locate qdrant binary. Search order:
     1. IMPRINT_QDRANT_BIN env var (explicit path)
     2. data/qdrant-bin/qdrant (previously downloaded)
     3. `qdrant` on PATH (system install)
-    4. Download pinned version from GitHub releases.
+    4. Download pinned version from GitHub releases, unless a download failed
+       in the last _DOWNLOAD_RETRY_S and ``download_now`` is False.
     """
     env_path = os.environ.get("IMPRINT_QDRANT_BIN")
     if env_path and Path(env_path).is_file():
@@ -423,10 +471,47 @@ def _find_or_download_binary() -> Path:
     if onpath:
         return Path(onpath)
 
+    failure = None if download_now else _recent_download_failure()
+    if failure is not None:
+        again = time.strftime("%H:%M:%S", time.localtime(failure["at"] + _DOWNLOAD_RETRY_S))
+        raise RuntimeError(
+            f"Qdrant is not installed in {_bin_dir()}, and downloading it failed "
+            f"{time.time() - failure['at']:.0f} s ago: {failure['error']}. Imprint tries again from {again}, "
+            f"and `imprint server start` at once. To install it by hand, put the binary at {_binary_path()} or set IMPRINT_QDRANT_BIN to its path.")
     return _download_binary()
 
 
+def _download_failure_file() -> Path:
+    return config.get_data_dir() / "qdrant-download-failed.json"
+
+
+def _recent_download_failure() -> dict | None:
+    """The last failed download, while calls should not try again."""
+    try:
+        failure = json.loads(_download_failure_file().read_text(encoding="utf-8"))
+        at, error = float(failure["at"]), str(failure["error"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    return {"at": at, "error": error} if 0 <= time.time() - at < _DOWNLOAD_RETRY_S else None
+
+
 def _download_binary() -> Path:
+    """Download the pinned Qdrant. A failure is remembered for
+    _DOWNLOAD_RETRY_S, so the calls after it fail at once with its cause
+    instead of each waiting on the network again."""
+    try:
+        target = _fetch_binary()
+    except (OSError, http.client.HTTPException) as error:
+        with contextlib.suppress(OSError):
+            _download_failure_file().write_text(json.dumps({"at": time.time(), "error": str(error)}),
+                                                encoding="utf-8")
+        raise RuntimeError(f"Could not download Qdrant {QDRANT_VERSION}: {error}") from error
+    with contextlib.suppress(OSError):
+        _download_failure_file().unlink()
+    return target
+
+
+def _fetch_binary() -> Path:
     asset = _platform_asset()
     url = f"https://github.com/qdrant/qdrant/releases/download/{QDRANT_VERSION}/{asset}"
     bin_dir = _bin_dir()
@@ -439,7 +524,8 @@ def _download_binary() -> Path:
         archive_path = staging / asset
         log.info("Downloading Qdrant %s from %s", QDRANT_VERSION, url)
         print(f"  Downloading Qdrant {QDRANT_VERSION} ({asset}) ...", file=sys.stderr)
-        with urllib.request.urlopen(url, timeout=120) as resp, archive_path.open("wb") as stream:
+        with urllib.request.urlopen(url, timeout=_DOWNLOAD_CONNECT_TIMEOUT_S) as resp, \
+                archive_path.open("wb") as stream:
             _copy_before(resp, stream, time.monotonic() + _DOWNLOAD_TIMEOUT_S)
         verify_archive(archive_path, checksum)
         if asset.endswith(".tar.gz"):
@@ -545,8 +631,10 @@ def _is_pid_alive(pid: int) -> bool:
 
 
 # ── Public API ────────────────────────────────────────────────
-def ensure_running() -> tuple[str, int]:
-    """Serialize first startup across CLI, API and MCP processes."""
+def ensure_running(download_now: bool = False) -> tuple[str, int]:
+    """Serialize first startup across CLI, API and MCP processes.
+    ``download_now``, for a start the person asked for, downloads a missing
+    binary even shortly after a failed download."""
     if not DISABLE_SPAWN:
         _validate_managed_host()
     if is_running():
@@ -554,7 +642,7 @@ def ensure_running() -> tuple[str, int]:
             _trim_log(running=True)
         return QDRANT_HOST, QDRANT_PORT
     with _exclusive("qdrant-start.lock", "start Qdrant"):
-        return _ensure_running_locked()
+        return _ensure_running_locked(download_now)
 
 
 def creating_collections():
@@ -567,31 +655,81 @@ def creating_collections():
     return _exclusive("qdrant-collections.lock", "create a Qdrant collection")
 
 
+class LockHolderStopped(TimeoutError):
+    """The process holding one of these locks is suspended (Ctrl-Z): it
+    keeps the lock and does nothing until it is resumed or ends."""
+
+
+# How often a waiter looks at the holder, and how many looks in a row must
+# find it stopped: a holder stopped and resumed at once is waited for.
+_HOLDER_CHECK_S = 1.0
+_STOPPED_LOOKS = 2
+
+
 @contextlib.contextmanager
-def _exclusive(name: str, purpose: str):
+def _exclusive(name: str, purpose: str, timeout: float = 180):
     """Hold an exclusive lock on data/<name>. Each holder opens its own
-    descriptor, so the lock also excludes threads of one process."""
+    descriptor, so the lock also excludes threads of one process.
+
+    The holder writes its PID into the file. A waiter that finds that process
+    stopped stops waiting and says how to resume it (LockHolderStopped):
+    otherwise every Imprint process waited the whole timeout behind it and
+    then failed without a reason (docs/evaluation/reliability.md)."""
     from .queue_lock import _lock, _unlock
-    directory = config.get_data_dir()
-    directory.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(directory / name, os.O_RDWR | os.O_CREAT, 0o600)
+    path = config.get_data_dir() / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     acquired = False
-    deadline = time.monotonic() + 180
+    deadline = time.monotonic() + timeout
+    look, looks = time.monotonic() + _HOLDER_CHECK_S, 0
     try:
         while not acquired:
             acquired = _lock(descriptor, False)
-            if not acquired:
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(f"Timed out waiting for another Imprint process to {purpose}")
-                time.sleep(0.1)
+            if acquired:
+                break
+            now = time.monotonic()
+            if now >= look:
+                look = now + _HOLDER_CHECK_S
+                holder = _holder(path)
+                looks = looks + 1 if holder is not None and processes.stopped(holder) else 0
+                if looks >= _STOPPED_LOOKS:
+                    raise LockHolderStopped(
+                        f"Imprint process {holder} holds the lock to {purpose} but is stopped (suspended, "
+                        f"as Ctrl-Z does). Resume it (fg in its terminal, or kill -CONT {holder}) or end it, "
+                        "then try again.")
+            if now >= deadline:
+                raise TimeoutError(f"Timed out waiting for another Imprint process to {purpose}")
+            time.sleep(0.1)
+        _write_holder(descriptor)
         yield
     finally:
         if acquired:
+            with contextlib.suppress(OSError):
+                os.ftruncate(descriptor, 0)
             _unlock(descriptor)
         os.close(descriptor)
 
 
-def _ensure_running_locked() -> tuple[str, int]:
+def _write_holder(descriptor: int) -> None:
+    """Name this process in a lock file it holds. Windows locks a byte past
+    this text (queue_lock), so waiters can read it."""
+    with contextlib.suppress(OSError):
+        os.ftruncate(descriptor, 0)
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        os.write(descriptor, json.dumps({"pid": os.getpid()}).encode())
+
+
+def _holder(path: Path) -> int | None:
+    """The PID a lock file names, when another process holds it. A thread of
+    this process may hold it, and this process is not stopped."""
+    try:
+        pid = json.loads(path.read_text(encoding="utf-8") or "{}").get("pid")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return pid if isinstance(pid, int) and pid != os.getpid() else None
+
+
+def _ensure_running_locked(download_now: bool = False) -> tuple[str, int]:
     """Make sure a Qdrant server is reachable on the configured host:port.
     Spawns one (downloading the binary if needed) when nothing answers.
     Returns (host, port) suitable for QdrantClient(host=..., port=...).
@@ -613,7 +751,7 @@ def _ensure_running_locked() -> tuple[str, int]:
     if old_pid is None or not _is_pid_alive(old_pid):
         _forget_daemon()
 
-    binary = _find_or_download_binary()
+    binary = _find_or_download_binary(download_now)
     process = _spawn(binary)
 
     if not _wait_until_ready(process=process):

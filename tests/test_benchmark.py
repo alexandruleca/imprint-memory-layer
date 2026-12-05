@@ -85,6 +85,43 @@ class BenchmarkStatisticsTests(unittest.TestCase):
         self.assertIsNone(retrieval_metrics(['x'],{},5)['recall'])
         self.assertEqual(retrieval_metrics(['a'],{'a':3,'irrelevant':0},5)['recall'],1)
 
+    def test_every_timed_search_embeds_its_query_and_times_it_apart(self):
+        # The query cache (dda2e954) would turn every repeat after the
+        # first into a lookup; the benchmark times a new question each time.
+        from benchmark import runtime
+        from imprint import embeddings, vectorstore
+        clock = [0.0]
+        model_calls = []
+
+        def model(texts, download=True):
+            clock[0] += .150
+            model_calls.append(texts)
+            import numpy
+            return numpy.zeros((1, 1))
+
+        def search(query, **kwargs):
+            embeddings.embed_query(query)
+            clock[0] += .030
+            return [{'source': 'a.py', 'project': 'imprint'}]
+
+        dataset = [{'id': 'q1', 'family': 'f', 'query': 'where is the lock', 'relevance': {'a.py': 3}}]
+        with patch.object(runtime, 'time', SimpleNamespace(perf_counter=lambda: clock[0])), \
+                patch.object(embeddings, '_embed_raw', model), patch.object(vectorstore, 'search', search), \
+                patch.object(embeddings, 'on_gpu', lambda: False), \
+                patch.dict(embeddings._query_cache, clear=True):
+            served = embeddings.embed_query
+            report = runtime.evaluate({}, dataset, repeats=3, seed=1)
+            self.assertIs(embeddings.embed_query, served, 'the timing wrapper is removed afterwards')
+        self.assertEqual(len(model_calls), 1 + 6, 'the warmup, then every timed search')
+        for row in report['queries']:
+            self.assertAlmostEqual(row['embedMs'], 150)
+            self.assertAlmostEqual(row['durationMs'], 180)
+        hybrid = report['groups']['hybrid']
+        self.assertAlmostEqual(hybrid['rankP99Ms'], 30)
+        self.assertAlmostEqual(hybrid['embedP50Ms'], 150)
+        self.assertEqual(hybrid['timedSearches'], 3)
+        self.assertEqual(report['embedding']['ranOn'], 'cpu')
+
     def test_passages_are_deterministic_bounded_and_keep_long_lines(self):
         text='z'*6000+'\n'+'next line\n'*200
         first=list(passages(text))

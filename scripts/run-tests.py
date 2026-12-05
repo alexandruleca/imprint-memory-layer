@@ -9,7 +9,8 @@ working directory) and runs them one after another, so a module's tests still
 share one process. Each worker's output is printed whole when it ends, folded
 into a group on GitHub Actions; the exit status is 1 when any worker failed.
 A worker still running after ``--timeout`` seconds prints every thread's stack
-and exits.
+and exits. Workers run with the Hugging Face hub offline: a test that would
+download a model fails instead of fetching it, on CI and on a machine without it.
 
     python scripts/run-tests.py [-j N] [-v] [--record] [module ...]
 """
@@ -124,7 +125,7 @@ def main() -> int:
                        '--start-dir', str(start), '--timeout', str(args.timeout), *(['-v'] if args.verbose else []), *group]
             running.append((index, group, log, time.monotonic(),
                             subprocess.Popen(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
-                                             env={**os.environ, 'PYTHONIOENCODING': 'utf-8'})))
+                                             env={**os.environ, 'PYTHONIOENCODING': 'utf-8', 'HF_HUB_OFFLINE': '1'})))
         print(f'{len(modules)} modules in {len(groups)} workers', flush=True)
         totals = {'ran': 0, 'failures': 0, 'errors': 0, 'skipped': 0}
         measured: dict[str, float] = {}

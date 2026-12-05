@@ -1,5 +1,6 @@
 import concurrent.futures
 import os
+import shutil
 import tempfile
 import threading
 import time
@@ -60,6 +61,74 @@ class DiagnosticsTests(unittest.TestCase):
             self.assertEqual(list(Path(directory).iterdir()), [])
             spawn.assert_not_called()
             self.assertIn('not-running', [item['status'] for item in result['checks']])
+
+    def test_doctor_names_unusable_settings_and_low_free_space(self):
+        from imprint import doctor
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory}):
+            (Path(directory) / 'config.json').write_text('{"chunker": {"hard_max": 0}}')
+            name, ok, detail, action = doctor._config_check()
+            self.assertEqual(name, 'config')
+            self.assertFalse(ok)
+            self.assertIn('chunker.hard_max', detail)
+            self.assertIn('imprint config reset', action)
+            (Path(directory) / 'config.json').write_text('{}')
+            self.assertTrue(doctor._config_check()[1])
+            usage = shutil.disk_usage(directory)
+            with patch('shutil.disk_usage', return_value=usage._replace(free=doctor.LOW_FREE_BYTES - 1)):
+                name, ok, detail, _ = doctor._free_space_check()
+            self.assertEqual(name, 'disk')
+            self.assertFalse(ok)
+            self.assertIn(directory, detail)
+            with patch('shutil.disk_usage', return_value=usage._replace(free=doctor.LOW_FREE_BYTES)):
+                self.assertTrue(doctor._free_space_check()[1])
+
+    def test_doctor_names_collections_qdrant_skipped_or_cannot_read(self):
+        # Two of the corruptions in docs/evaluation/reliability.md: Qdrant skips a
+        # collection without its config.json, and lists one with a truncated
+        # payload file while every read of it fails.
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from imprint import doctor
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory}), \
+             patch.object(qdrant_runner, 'DISABLE_SPAWN', False):
+            collections = Path(directory) / 'qdrant_storage' / 'collections'
+            for name in ('memories', 'memories_work', 'memories_old'):
+                (collections / name).mkdir(parents=True)
+            client = Mock()
+            client.get_collections.return_value = SimpleNamespace(
+                collections=[SimpleNamespace(name='memories'), SimpleNamespace(name='memories_work')])
+            damaged = {'memories_work'}
+            def scroll(collection_name, offset=None, **_):
+                # Two pages each; the damage is in a later segment, so the first page reads.
+                if offset is None:
+                    return [object()] * 3, 'page-2'
+                if collection_name in damaged:
+                    raise RuntimeError('Unexpected Response: 500 (Internal Server Error)\nGridstore IO error')
+                return [object()] * 2, None
+            client.scroll.side_effect = scroll
+            name, ok, detail, action = doctor._collections_check(client)
+            self.assertEqual(name, 'qdrant:collections')
+            self.assertFalse(ok)
+            self.assertIn(f"Qdrant did not load memories_old (its files are at {collections / 'memories_old'})", detail)
+            self.assertIn('memories_work cannot be read: Unexpected Response: 500 (Internal Server Error)', detail)
+            self.assertNotIn('Gridstore', detail, 'one line per problem')
+            self.assertIn('qdrant.log', action)
+            for call in client.scroll.call_args_list:
+                self.assertEqual(call.kwargs['with_payload'], ['_mid'], 'reads each payload, keeps the transfer small')
+                self.assertFalse(call.kwargs['with_vectors'])
+            shutil.rmtree(collections / 'memories_old')
+            damaged.clear()
+            name, ok, detail, _ = doctor._collections_check(client)
+            self.assertTrue(ok)
+            self.assertEqual(detail, '2 collections load, and all 10 points read')
+            client.get_collections.return_value = SimpleNamespace(collections=[SimpleNamespace(name='memories')])
+            shutil.rmtree(collections / 'memories_work')
+            self.assertEqual(doctor._collections_check(client)[2], '1 collection loads, and all 5 points read')
+            with patch.object(qdrant_runner, 'DISABLE_SPAWN', True):
+                (collections / 'memories_old').mkdir()
+                self.assertTrue(doctor._collections_check(client)[1], "a remote server's storage is not this folder")
 
     def test_concurrent_qdrant_start_spawns_once(self):
         ready = threading.Event()

@@ -138,22 +138,24 @@ def placement(n_gpu_layers: int) -> dict:
             "device": gpu.device}
 
 
-def load(path: str, n_gpu_layers: int, **options):
+def load(path: str, n_gpu_layers: int, *, cpu_options: dict | None = None, **options):
     """A ``llama_cpp.Llama`` for ``path`` on the chosen GPU, else on the CPU,
     and whether it runs on a GPU. A GPU that cannot hold the model, for
-    example one with too little free memory, leaves it on the CPU."""
+    example one with too little free memory, leaves it on the CPU.
+    ``cpu_options`` replace ``options`` when the model runs on the CPU."""
     import llama_cpp
     from . import _llama_compat
     _llama_compat.apply()
     _quiet_logs()
     place = placement(n_gpu_layers)
+    on_cpu = {**options, **(cpu_options or {})}
+    if not place["n_gpu_layers"]:
+        return _construct(path, **on_cpu, **place), False
     try:
-        return _construct(path, **options, **place), bool(place["n_gpu_layers"])
+        return _construct(path, **options, **place), True
     except Exception as error:
-        if not place["n_gpu_layers"]:
-            raise
         print(f"imprint: {Path(path).name} runs on the CPU; the GPU could not load it ({error})", file=sys.stderr)
-        return _construct(path, **options, n_gpu_layers=0), False
+        return _construct(path, **on_cpu, n_gpu_layers=0), False
 
 
 def _construct(path: str, device: int = 0, **options):

@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 import uuid
@@ -57,6 +58,50 @@ class EmbeddingProfileError(ValueError):
     def __init__(self, collection: str, message: str):
         super().__init__(message)
         self.collection = collection
+
+
+class CollectionUnavailableError(RuntimeError):
+    """Qdrant does not list a collection whose files are in the storage
+    Imprint runs it on. Qdrant skips a collection it cannot load, and
+    creating one of the same name would replace its directory, so Imprint
+    stops instead (docs/evaluation/reliability.md), unless the folder never
+    held a point (``_never_written``)."""
+
+    def __init__(self, collection: str, path: Path):
+        super().__init__(
+            f"Qdrant did not load collection {collection!r}, but its files are at {path}. "
+            f"Imprint will not create a new one over them. Check {qdrant_runner._log_file()} "
+            "for why Qdrant skipped it, and back up that folder before repairing it.")
+        self.collection = collection
+        self.path = path
+
+
+def _unloaded_on_disk(collection: str) -> Path | None:
+    """The folder of a collection Qdrant did not list, when it is in the
+    storage of the Qdrant Imprint runs; never for a remote server."""
+    if qdrant_runner.DISABLE_SPAWN:
+        return None
+    path = qdrant_runner._storage_dir() / "collections" / collection
+    return path if path.exists() else None
+
+
+def _never_written(path: Path) -> bool:
+    """Whether a collection folder Qdrant skipped never held a point. Qdrant
+    logs a write in its shard's WAL before acknowledging it, and a segment
+    holding points has its segment.json; a creation cut short (Qdrant died
+    under a file-size limit) leaves neither."""
+    return not any(path.glob("*/wal/*")) and not any(path.glob("*/segments/*/segment.json"))
+
+
+def _set_aside(path: Path) -> Path:
+    """Move a collection folder out of Qdrant's storage, kept for inspection."""
+    target = path.parents[2] / "qdrant_set_aside" / f"{path.name}-{time.strftime('%Y%m%d-%H%M%S')}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(path), str(target))
+    logging.getLogger(__name__).warning(
+        "Qdrant skipped collection %r, whose creation stopped before it held anything: "
+        "its folder is now %s, and Imprint creates the collection again", path.name, target)
+    return target
 
 
 # ── Client + schema ─────────────────────────────────────────────
@@ -119,6 +164,11 @@ def _ensure_collection(workspace: str | None = None) -> tuple[QdrantClient, str]
 
     with qdrant_runner.creating_collections():
         if coll not in {c.name for c in client.get_collections().collections}:
+            unloaded = _unloaded_on_disk(coll)
+            if unloaded is not None:
+                if not _never_written(unloaded):
+                    raise CollectionUnavailableError(coll, unloaded)
+                _set_aside(unloaded)
             client.create_collection(
                 collection_name=coll,
                 vectors_config={
@@ -660,6 +710,25 @@ def _store_redacted(records: list[dict], workspace: str | None, *, force: bool =
     return inserted, len(records) - inserted
 
 
+# Replacements of one source take turns through one of these lock files.
+# A source hashes to one of them, so two sources share a file only rarely.
+SOURCE_LOCK_FILES = 256
+# A writer waits this long for another's replacement of the same source,
+# which embeds every changed chunk first.
+SOURCE_LOCK_TIMEOUT = 30 * 60
+
+
+def _replacing(workspace: str, project: str, source: str):
+    """Exclusive, across this device's processes and threads, while one
+    source is stored and pruned. Without it two writers that both stored
+    before either pruned deleted each other's chunks (docs/evaluation/reliability.md).
+    A Qdrant that other devices also write to is not covered."""
+    key = hashlib.sha256('\0'.join((workspace, project, source)).encode('utf-8')).digest()
+    number = int.from_bytes(key[:4], 'big') % SOURCE_LOCK_FILES
+    return qdrant_runner._exclusive(f'locks/source-{number:03d}.lock', f'replace the source {source!r}',
+                                    timeout=SOURCE_LOCK_TIMEOUT)
+
+
 def replace_source(records: list[dict], source: str, project: str,
                    workspace: str | None = None, *, force: bool = False, batch_size: int | None = None,
                    progress: Callable[[int, int], None] | None = None) -> tuple[int, int]:
@@ -667,6 +736,8 @@ def replace_source(records: list[dict], source: str, project: str,
 
     Readers can briefly see old and new chunks. This is not a multi-point
     database transaction. Destructive cleanup is scoped to source AND project.
+    Replacements of one source on this device take turns, so the last one
+    leaves its complete version (``_replacing``).
     Chunks already stored keep their embedding and tags. ``batch_size``
     stores the chunks that many at a time, calling ``progress(done, total)``
     after each batch.
@@ -687,49 +758,50 @@ def replace_source(records: list[dict], source: str, project: str,
         from . import source_memory, source_snapshots
         document, records = source_memory.tighten(document, records)
         source_snapshot = source_snapshots.prepare(document, records, source, project)
-    inserted = skipped = 0
-    step = batch_size or len(records)
-    for start in range(0, len(records), step):
-        added, kept = _store_redacted(records[start:start + step], workspace, force=force)
-        inserted, skipped = inserted + added, skipped + kept
-        if progress:
-            progress(min(start + step, len(records)), len(records))
-    client, coll = _ensure_collection(workspace)
-    ids = list({_point_uuid(_make_id(r["content"], project, source, r.get("chunk_index"))) for r in records})
-    # Refresh provenance even when unchanged chunks reused their embeddings.
-    provenance = {key: records[0][key] for key in
-                  ("source_hash", "source_size", "source_path", "source_mtime", "etag", "last_modified",
-                   "source_device", "source_path_local", "source_relative_path")
-                  if key in records[0]}
-    if provenance:
-        client.set_payload(collection_name=coll, payload=provenance, points=ids, wait=True)
-    if source_snapshot is not None:
-        # Existing vectors/classification stay, while their source version and
-        # offsets follow the newly committed complete source.
-        for start in range(0, len(records), 256):
-            operations = [qm.SetPayloadOperation(set_payload=qm.SetPayload(
-                # Logical IDs normalize outer whitespace. Keep the exact
-                # current slice even when a whitespace-only edit reuses its ID.
-                payload={'content': row['content'], **{key: row[key] for key in
-                         (*SPAN_FIELDS, 'doc_metadata', 'source_type', 'related_projects') if key in row}},
-                points=[_point_uuid(_make_id(row['content'], project, source, row.get('chunk_index')))]))
-                for row in records[start:start + 256]]
-            client.batch_update_points(collection_name=coll, update_operations=operations, wait=True)
-    obsolete = qm.Filter(
-        must=[qm.FieldCondition(key="source", match=qm.MatchValue(value=source)),
-              qm.FieldCondition(key="project", match=qm.MatchValue(value=project))],
-        must_not=[qm.HasIdCondition(has_id=ids)],
-    )
-    # The chunks this device recorded that the new version replaces go on
-    # paired devices too; another device's chunks of its own version stay (ADR 0176).
-    _propagate(workspace, _scroll_matching(client, coll, obsolete, _PROPAGATE_FIELDS), 'own')
-    client.delete(collection_name=coll, points_selector=qm.FilterSelector(filter=obsolete), wait=True)
-    with _cache_lock:
-        _id_caches.pop(coll, None)
-    if source_snapshot is not None:
-        source_snapshots.publish(source_snapshot, workspace)
-        _drop_stale_heads(client, coll, source, project, workspace)
-    _wal_log("replace_source", workspace=workspace, source=source, project=project, count=len(ids))
+    with _replacing(workspace, project, source):
+        inserted = skipped = 0
+        step = batch_size or len(records)
+        for start in range(0, len(records), step):
+            added, kept = _store_redacted(records[start:start + step], workspace, force=force)
+            inserted, skipped = inserted + added, skipped + kept
+            if progress:
+                progress(min(start + step, len(records)), len(records))
+        client, coll = _ensure_collection(workspace)
+        ids = list({_point_uuid(_make_id(r["content"], project, source, r.get("chunk_index"))) for r in records})
+        # Refresh provenance even when unchanged chunks reused their embeddings.
+        provenance = {key: records[0][key] for key in
+                      ("source_hash", "source_size", "source_path", "source_mtime", "etag", "last_modified",
+                       "source_device", "source_path_local", "source_relative_path")
+                      if key in records[0]}
+        if provenance:
+            client.set_payload(collection_name=coll, payload=provenance, points=ids, wait=True)
+        if source_snapshot is not None:
+            # Existing vectors/classification stay, while their source version and
+            # offsets follow the newly committed complete source.
+            for start in range(0, len(records), 256):
+                operations = [qm.SetPayloadOperation(set_payload=qm.SetPayload(
+                    # Logical IDs normalize outer whitespace. Keep the exact
+                    # current slice even when a whitespace-only edit reuses its ID.
+                    payload={'content': row['content'], **{key: row[key] for key in
+                             (*SPAN_FIELDS, 'doc_metadata', 'source_type', 'related_projects') if key in row}},
+                    points=[_point_uuid(_make_id(row['content'], project, source, row.get('chunk_index')))]))
+                    for row in records[start:start + 256]]
+                client.batch_update_points(collection_name=coll, update_operations=operations, wait=True)
+        obsolete = qm.Filter(
+            must=[qm.FieldCondition(key="source", match=qm.MatchValue(value=source)),
+                  qm.FieldCondition(key="project", match=qm.MatchValue(value=project))],
+            must_not=[qm.HasIdCondition(has_id=ids)],
+        )
+        # The chunks this device recorded that the new version replaces go on
+        # paired devices too; another device's chunks of its own version stay (ADR 0176).
+        _propagate(workspace, _scroll_matching(client, coll, obsolete, _PROPAGATE_FIELDS), 'own')
+        client.delete(collection_name=coll, points_selector=qm.FilterSelector(filter=obsolete), wait=True)
+        with _cache_lock:
+            _id_caches.pop(coll, None)
+        if source_snapshot is not None:
+            source_snapshots.publish(source_snapshot, workspace)
+            _drop_stale_heads(client, coll, source, project, workspace)
+        _wal_log("replace_source", workspace=workspace, source=source, project=project, count=len(ids))
     return inserted, skipped
 
 

@@ -261,7 +261,7 @@ func wipeEverything(projectDir, dataDir string, force bool) {
 		}
 		output.Info("restarting Qdrant server...")
 		out, err := runner.RunCaptureEnv(venvPython, envVars,
-			"-c", `from imprint import qdrant_runner as q; h,p=q.ensure_running(); print(f"running at {h}:{p}")`)
+			"-c", `from imprint import qdrant_runner as q; h,p=q.ensure_running(download_now=True); print(f"running at {h}:{p}")`)
 		if err != nil {
 			output.Warn("server restart failed: " + err.Error() + "\n" + out)
 		} else {

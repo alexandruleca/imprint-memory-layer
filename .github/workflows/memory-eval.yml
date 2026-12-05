@@ -1,0 +1,74 @@
+name: Memory lifecycle evaluation
+
+# Retrieval quality with the shipped embedding model, on the versioned
+# lifecycle dataset (evals/memory, docs/evaluation/memory-lifecycle.md).
+# PR CI runs the harness's unit tests; this replays the dataset through
+# Imprint's own store and search on a schedule and fails when a quality gate
+# in evals/memory/gates.json is missed. Size 0 needs no distractor download.
+
+on:
+  schedule:
+    # 04:41 Bucharest on Mondays in winter, 05:41 in summer (GitHub cron uses UTC).
+    - cron: '41 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: memory-eval-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  lifecycle:
+    runs-on: [self-hosted, linux, x64]
+    timeout-minutes: 60
+    env:
+      RUN_DIR: ${{ runner.temp }}/memeval-run
+      # Persistent on the self-hosted runner, so the model (hash-checked on
+      # download) and the Qdrant binary are fetched once.
+      EVAL_DATA: ${{ github.workspace }}/../.imprint-eval/memeval-data
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Dependencies baked into the runner
+        id: baked
+        shell: bash
+        run: |
+          if [ -x /opt/imprint-ci/bin/python ]; then
+            echo /opt/imprint-ci/bin >> "$GITHUB_PATH"
+            echo VIRTUAL_ENV=/opt/imprint-ci >> "$GITHUB_ENV"
+            echo venv=true >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.baked.outputs.venv != 'true'
+        with:
+          python-version: '3.12'
+
+      - run: python -m pip install --require-hashes -r requirements/base.lock.txt -r requirements/cpu.lock.txt
+
+      - name: Replay the lifecycle dataset at corpus size 0
+        env:
+          PYTHONPATH: .
+        run: |
+          mkdir -p "$EVAL_DATA"
+          python -m evals.memory.harness run --sizes 0 --latency-repeats 1 \
+            --run-dir "$RUN_DIR" --data-dir "$EVAL_DATA"
+
+      - name: Check quality gates
+        env:
+          PYTHONPATH: .
+        run: python -m evals.memory.harness check "$RUN_DIR"
+
+      - name: Preserve the run
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: memory-lifecycle-run
+          path: ${{ env.RUN_DIR }}
+          retention-days: 30
+          if-no-files-found: error

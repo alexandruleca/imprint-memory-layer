@@ -226,6 +226,8 @@ class StorageTests(unittest.TestCase):
                         patch('imprint.embeddings.embed_documents_batch', side_effect=lambda texts: [[1., 0., 0.] for _ in texts]),
                         patch('imprint.embeddings.embed_document', return_value=[1., 0., 0.]),
                         patch('imprint.embeddings.embed_query', return_value=[1., 0., 0.]),
+                        # Choosing a batch size loads the model (CPU or GPU).
+                        patch('imprint.embeddings.default_batch_size', return_value=1),
                         patch('imprint.tagger.derive_zero_shot', return_value=[]),
                         patch.object(self.client, 'create_payload_index')]
         for item in self.patches:
@@ -302,6 +304,49 @@ class StorageTests(unittest.TestCase):
         with patch.object(config, 'embedding_identity', return_value='different-same-dimension-model'):
             with self.assertRaisesRegex(ValueError, 'profile mismatch'):
                 vs.store_batch(self.records(['new content']))
+
+    def test_a_collection_on_disk_that_qdrant_does_not_list_is_never_replaced(self):
+        # Qdrant skips a collection it cannot load (a missing config.json, a
+        # format another version wrote). Creating one of the same name then
+        # replaces its directory, and memories stored with `store` have no
+        # other copy (docs/evaluation/reliability.md).
+        on_disk = Path(self.data_directory.name) / 'qdrant_storage' / 'collections' / config.collection_name()
+        for written in ('0/wal/open-1', '0/segments/b9ec60cb/segment.json'):
+            with self.subTest(written=written):
+                (on_disk / written).parent.mkdir(parents=True, exist_ok=True)
+                (on_disk / written).write_bytes(b'{}')
+                with patch('imprint.qdrant_runner.DISABLE_SPAWN', False):
+                    with self.assertRaises(vs.CollectionUnavailableError) as raised:
+                        vs._ensure_collection()
+                self.assertIn('qdrant.log', str(raised.exception))
+                self.assertFalse(self.client.collection_exists(config.collection_name()))
+                self.assertTrue((on_disk / written).is_file())
+                shutil.rmtree(on_disk)
+
+    def test_a_collection_whose_creation_was_cut_short_is_set_aside_and_created(self):
+        # Qdrant logs a write in the shard's WAL before acknowledging it, and a
+        # segment holding points has its segment.json. A creation stopped
+        # before either (Qdrant died under a file-size limit) never held a
+        # memory; refusing it would stop every later write.
+        data = Path(self.data_directory.name)
+        on_disk = data / 'qdrant_storage' / 'collections' / config.collection_name()
+        payload = on_disk / '0' / 'segments' / 'b9ec60cb' / 'payload_storage'
+        payload.mkdir(parents=True)
+        (payload / 'tracker.dat').write_bytes(b'\0' * 64)
+        with patch('imprint.qdrant_runner.DISABLE_SPAWN', False), self.assertLogs('imprint', 'WARNING') as logged:
+            vs._ensure_collection()
+        self.assertTrue(self.client.collection_exists(config.collection_name()))
+        self.assertFalse(on_disk.exists())
+        kept = list((data / 'qdrant_set_aside').glob(f'{config.collection_name()}-*/0/segments/b9ec60cb/payload_storage/tracker.dat'))
+        self.assertEqual(len(kept), 1)
+        self.assertIn('qdrant_set_aside', '\n'.join(logged.output))
+
+    def test_a_remote_qdrant_creates_collections_whatever_the_local_folder_holds(self):
+        on_disk = Path(self.data_directory.name) / 'qdrant_storage' / 'collections' / config.collection_name()
+        on_disk.mkdir(parents=True)
+        with patch('imprint.qdrant_runner.DISABLE_SPAWN', True):
+            vs._ensure_collection()
+        self.assertTrue(self.client.collection_exists(config.collection_name()))
 
     def test_legacy_nonempty_collection_requires_explicit_rebuild(self):
         self.client.create_collection(config.collection_name(), vectors_config={'dense': models.VectorParams(size=3, distance=models.Distance.COSINE)})
@@ -407,6 +452,40 @@ class StorageTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'embedding unavailable'):
                 vs.replace_source(self.records(['new content']), 'project/app.py', 'project')
         self.assertEqual(self.contents(), ['old complete content'])
+
+    def test_concurrent_replacements_of_one_source_leave_one_complete_version(self):
+        # Two writers that both store before either prunes each deleted the
+        # other's chunks: the source ended empty or a writer failed on its
+        # own deleted points (docs/evaluation/reliability.md).
+        import threading
+        both_stored = threading.Barrier(2)
+        store = vs._store_redacted
+
+        def store_then_wait(*args, **kwargs):
+            stored = store(*args, **kwargs)
+            try:
+                both_stored.wait(timeout=1)
+            except threading.BrokenBarrierError:
+                pass
+            return stored
+
+        versions = {name: [f'{name} chunk {i}' for i in range(3)] for name in ('first', 'second')}
+        errors = []
+
+        def replace(name):
+            try:
+                vs.replace_source(self.records(versions[name]), 'project/app.py', 'project')
+            except Exception as error:
+                errors.append(error)
+
+        with patch.object(vs, '_store_redacted', side_effect=store_then_wait):
+            writers = [threading.Thread(target=replace, args=(name,)) for name in versions]
+            for writer in writers:
+                writer.start()
+            for writer in writers:
+                writer.join()
+        self.assertEqual(errors, [])
+        self.assertIn(self.contents(), [sorted(chunks) for chunks in versions.values()])
 
     def test_refresh_fetches_again_a_url_an_interrupted_replacement_left_half_new(self):
         # A replacement interrupted after storing the new chunks and before

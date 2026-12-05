@@ -319,6 +319,47 @@ class RestartingClientTests(unittest.TestCase):
         with patch.object(runner, 'ensure_running') as start:
             self.assertEqual(runner.Restarting(inner).get_collections(), 'listed')
 
+    def dropped(self):
+        import httpx
+        from qdrant_client.http.exceptions import ResponseHandlingException
+        return ResponseHandlingException(httpx.ReadError('[Errno 104] Connection reset by peer'))
+
+    def test_a_connection_the_dead_daemon_dropped_starts_it_and_is_made_once_more(self):
+        # The first call after the daemon died went out on a kept-alive
+        # connection: it is reset rather than refused (docs/evaluation/reliability.md).
+        inner = unittest.mock.Mock()
+        inner.search.side_effect = [self.dropped(), ['hit']]
+        with patch.object(runner, 'ensure_running') as start, patch.object(runner, 'is_running', return_value=False):
+            self.assertEqual(runner.Restarting(inner).search('memories', limit=3), ['hit'])
+        start.assert_called_once_with()
+        self.assertEqual(inner.search.call_count, 2)
+
+    def test_a_connection_a_running_daemon_dropped_is_not_retried(self):
+        inner = unittest.mock.Mock()
+        inner.upsert.side_effect = self.dropped()
+        with patch.object(runner, 'ensure_running') as start, patch.object(runner, 'is_running', return_value=True):
+            with self.assertRaisesRegex(Exception, 'reset by peer'):
+                runner.Restarting(inner).upsert('memories', points=[])
+        start.assert_not_called()
+        self.assertEqual(inner.upsert.call_count, 1)
+
+    def test_a_full_disk_is_named_with_its_free_space_and_not_retried(self):
+        from qdrant_client.http.exceptions import UnexpectedResponse
+        inner = unittest.mock.Mock()
+        inner.upsert.side_effect = UnexpectedResponse(
+            500, 'Internal Server Error',
+            b'{"status":{"error":"Service internal error: No space left on device: '
+            b'WAL buffer size exceeds available disk space"}}', {})
+        with patch.object(runner, 'ensure_running') as start:
+            with self.assertRaises(runner.DiskFullError) as raised:
+                runner.Restarting(inner).upsert('memories', points=[])
+        start.assert_not_called()
+        self.assertEqual(inner.upsert.call_count, 1)
+        message = str(raised.exception)
+        self.assertIn(str(self.data), message)
+        self.assertRegex(message, r'\d+(\.\d+)? [KMG]iB free')
+        self.assertIn('No space left on device', str(raised.exception.__cause__))
+
     def test_other_failures_are_not_retried(self):
         from qdrant_client.http.exceptions import UnexpectedResponse
         for error in (UnexpectedResponse(401, 'Unauthorized', b'', {}), ValueError('bad filter')):
@@ -428,3 +469,63 @@ class QdrantLogTests(unittest.TestCase):
                 runner._spawn(Path('qdrant'))
                 spawn.call_args.kwargs['stdout'].close()
             trim.assert_called_with(running=False)
+
+
+class LockHolderTests(unittest.TestCase):
+    """A process waiting for one of Qdrant's locks (start, key, collections)
+    names a holder that is stopped instead of waiting out the timeout behind
+    it; it waits for one that is working (docs/evaluation/reliability.md)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.data = Path(directory.name)
+        environment = patch.dict(os.environ, {'IMPRINT_DATA_DIR': directory.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def holder(self, then):
+        """A process that takes the start lock, says so, then runs ``then``."""
+        code = ('import os, signal, sys, time\n'
+                'from imprint import qdrant_runner\n'
+                'with qdrant_runner._exclusive("qdrant-start.lock", "start Qdrant"):\n'
+                '    print("holding", flush=True)\n'
+                f'    {then}\n')
+        root = str(Path(runner.__file__).parents[1])
+        process = subprocess.Popen([sys.executable, '-c', code], stdout=subprocess.PIPE, text=True,
+                                   env={**os.environ, 'PYTHONPATH': root})
+        self.addCleanup(lambda: process.stdout.close())
+        self.addCleanup(process.wait)
+        self.addCleanup(lambda: process.poll() is None and process.kill())
+        self.assertEqual(process.stdout.readline().strip(), 'holding')
+        return process
+
+    @unittest.skipIf(sys.platform == 'win32', 'job-control stops are POSIX')
+    def test_a_waiter_names_a_stopped_holder_at_once(self):
+        stopped = self.holder('os.kill(os.getpid(), signal.SIGSTOP); time.sleep(60)')
+        started = time.monotonic()
+        with self.assertRaises(runner.LockHolderStopped) as raised:
+            with runner._exclusive('qdrant-start.lock', 'start Qdrant', timeout=60):
+                self.fail('the stopped holder still holds the lock')
+        self.assertLess(time.monotonic() - started, 10)
+        message = str(raised.exception)
+        self.assertIn(f'Imprint process {stopped.pid} holds the lock to start Qdrant but is stopped', message)
+        self.assertIn(f'kill -CONT {stopped.pid}', message)
+        self.assertIsInstance(raised.exception, TimeoutError)
+
+    def test_a_waiter_waits_for_a_holder_that_is_working(self):
+        self.holder('time.sleep(2.5)')
+        started = time.monotonic()
+        with runner._exclusive('qdrant-start.lock', 'start Qdrant', timeout=30):
+            self.assertGreater(time.monotonic() - started, 1.5, 'taken while its holder still held it')
+            self.assertIn(f'"pid": {os.getpid()}', (self.data / 'qdrant-start.lock').read_text())
+        self.assertEqual((self.data / 'qdrant-start.lock').read_text(), '', 'a released lock names no holder')
+
+    def test_a_thread_of_the_holding_process_is_never_taken_for_a_stopped_holder(self):
+        with patch.object(runner.processes, 'stopped', return_value=True) as stopped:
+            with runner._exclusive('qdrant-start.lock', 'start Qdrant'):
+                with self.assertRaises(TimeoutError) as raised:
+                    with runner._exclusive('qdrant-start.lock', 'start Qdrant', timeout=2.5):
+                        pass
+        self.assertNotIsInstance(raised.exception, runner.LockHolderStopped)
+        stopped.assert_not_called()

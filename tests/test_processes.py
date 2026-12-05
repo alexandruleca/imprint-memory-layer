@@ -1,6 +1,8 @@
 import os
+import signal
 import subprocess
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -74,3 +76,39 @@ class ProcIdentityTests(unittest.TestCase):
         with patch.object(processes, '_ps_start') as ps:
             self.assertFalse(processes.same(os.getpid(), 'linux:0'))
         ps.assert_not_called()
+
+
+@unittest.skipIf(sys.platform == 'win32', 'job-control stops are POSIX')
+class StoppedTests(unittest.TestCase):
+    """processes.stopped: a process suspended by Ctrl-Z (SIGSTOP), which
+    holds its locks and does nothing until it is resumed."""
+
+    def wait_for(self, pid, state):
+        deadline = time.monotonic() + slack(5)
+        while processes.stopped(pid) != state and time.monotonic() < deadline:
+            time.sleep(.02)
+        return processes.stopped(pid)
+
+    def test_a_stopped_process_is_stopped_until_it_is_resumed(self):
+        child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        self.assertFalse(processes.stopped(child.pid))
+        os.kill(child.pid, signal.SIGSTOP)
+        self.assertTrue(self.wait_for(child.pid, True))
+        os.kill(child.pid, signal.SIGCONT)
+        self.assertFalse(self.wait_for(child.pid, False))
+
+    def test_no_process_is_not_stopped(self):
+        child = subprocess.Popen([sys.executable, '-c', 'pass'])
+        child.wait()
+        for pid in (None, 0, -1, child.pid):
+            self.assertFalse(processes.stopped(pid))
+
+    def test_without_proc_ps_gives_the_state(self):
+        for stat, expected in (('T+\n', True), ('T\n', True), ('S+\n', False), ('t\n', False), ('', False)):
+            reply = subprocess.CompletedProcess(['ps'], 0 if stat else 1, stdout=stat, stderr='')
+            with patch.object(processes.sys, 'platform', 'darwin'), \
+                    patch('subprocess.run', return_value=reply) as run:
+                self.assertIs(processes.stopped(4242), expected, stat)
+            self.assertEqual(run.call_args.args[0], ['ps', '-o', 'stat=', '-p', '4242'])

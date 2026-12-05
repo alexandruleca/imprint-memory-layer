@@ -65,12 +65,16 @@ The cost interval includes no change: the point estimate does not establish a cl
 
 ## Retrieval on the labeled public corpus
 
-| Mode | Recall@5 | MRR@10 | nDCG@10 | Warm p50 | Warm p95 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| semantic | 0.802 | 0.869 | 0.782 | 107.5 ms | 120.8 ms |
-| hybrid | 0.833 | 0.839 | 0.776 | 151.4 ms | 173.0 ms |
+Measured 2026-12-05 with the embedder Imprint ships: `Qwen3-Embedding-0.6B-Q8_0.gguf` on llama.cpp, CPU, 8 threads. The corpus is `fdea98ae`, 297 passages; the queries are `benchmark/retrieval.json`, 230 timed searches per mode. The host was an AMD Ryzen AI Max+ 395 under WSL2, shared with other work. Evidence: `benchmark/published/retrieval-20261205T145304Z/`.
 
-Distinct gold sources in the first k returned chunks; duplicate source gains are zero.
+| Mode | Recall@5 | MRR@10 | nDCG@10 | Warm p50 | Warm p95 | Warm p99 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| semantic | 0.774 | 0.843 | 0.742 | 235.5 ms | 317.0 ms | 366.7 ms |
+| hybrid | 0.786 | 0.843 | 0.751 | 319.0 ms | 451.6 ms | 537.2 ms |
+
+Distinct gold sources in the first k returned chunks; duplicate source gains are zero. Every timed search embeds its query anew. The embedding is about 193 ms of each p50; ranking is 40 ms (semantic) and 121 ms (hybrid).
+
+The 2026-10-23 run of the task study above measured the retired ONNX embedder on another host: semantic 0.802 / 0.869 / 0.782, hybrid 0.833 / 0.839 / 0.776. Paired per query against it, no quality difference is distinguishable from zero, and its latencies are not comparable with these.
 
 ## Method and limits
 

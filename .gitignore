@@ -39,3 +39,7 @@ imprint/ui/out/
 evals/longmemeval/datasets/
 evals/longmemeval/.data/
 evals/longmemeval/runs/
+evals/memory/runs/
+evals/agents/runs/
+# Raw fault-injection output: local paths and device names (docs/evaluation/reliability.md).
+evals/reliability/results*.json

@@ -40,7 +40,7 @@ func Server(args []string) {
 	switch args[0] {
 	case "start":
 		out, err := runner.RunCaptureEnv(venvPython, envVars,
-			"-c", `from imprint import qdrant_runner as q; h,p=q.ensure_running(); print(f"running at {h}:{p}")`)
+			"-c", `from imprint import qdrant_runner as q; h,p=q.ensure_running(download_now=True); print(f"running at {h}:{p}")`)
 		if err != nil {
 			output.Fail("server start failed: " + err.Error() + "\n" + out)
 		}

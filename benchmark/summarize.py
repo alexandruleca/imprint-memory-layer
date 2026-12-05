@@ -120,10 +120,10 @@ def markdown(report):
             lines.append(f"| {row['prompt']} | {row['pairs']} | {row['offTokens']:,} | {row['onTokens']:,} | {row['pct']} | {row['offCost']} | {row['onCost']} |")
         lines += ['']
     if 'retrieval' in report:
-        lines += ['## Retrieval on the labeled public corpus', '', '| Mode | Recall@5 | MRR@10 | nDCG@10 | Warm p50 | Warm p95 |',
-                  '| --- | ---: | ---: | ---: | ---: | ---: |']
+        lines += ['## Retrieval on the labeled public corpus', '', '| Mode | Recall@5 | MRR@10 | nDCG@10 | Warm p50 | Warm p95 | Warm p99 |',
+                  '| --- | ---: | ---: | ---: | ---: | ---: | ---: |']
         for mode, group in report['retrieval']['groups'].items():
-            lines.append(f"| {mode} | {group['at']['5']['recall']:.3f} | {group['at']['10']['reciprocal_rank']:.3f} | {group['at']['10']['ndcg']:.3f} | {group['p50Ms']:.1f} ms | {group['p95Ms']:.1f} ms |")
+            lines.append(f"| {mode} | {group['at']['5']['recall']:.3f} | {group['at']['10']['reciprocal_rank']:.3f} | {group['at']['10']['ndcg']:.3f} | {group['p50Ms']:.1f} ms | {group['p95Ms']:.1f} ms | " + (f"{group['p99Ms']:.1f} ms" if 'p99Ms' in group else 'not recorded') + " |")
         lines += ['', report['retrieval']['metricUnit'], '']
     lines += ['## Method and limits', ''] + ['- '+value for value in report['methodology'].values()]
     lines += ['', 'See the methodology in `docs/benchmarks.md` and the manifest, sanitized trials and summary alongside this report.', '']

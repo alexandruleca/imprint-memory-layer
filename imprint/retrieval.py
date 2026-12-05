@@ -23,7 +23,6 @@ def relevant(row: dict, similarity_min: float, lexical_min: float = 0.0) -> bool
     return row['similarity'] >= similarity_min or (lexical > 0 and lexical >= lexical_min)
 
 
-
 def query_terms(query: str) -> list[str]:
     words = re.findall(r'[\w]+', query.casefold())
     return list(dict.fromkeys(word for word in words if len(word) >= 2 and word not in STOP_WORDS))[:12]
