@@ -1061,7 +1061,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if role not in READ_ONLY_ROLES:
         if state.get('blocked') or state.get('open_blockers'):
             raise ValueError(f"{state['id']} is blocked or waiting for its Blockers to reach Done")
-        origin = guards.branch_origin(state['id'], workspace)
+        origin = guards.branch_base(state['id'], workspace)
         base = (landing or {}).get('base') or (origin[0] if origin else guards.project_base(folder, workspace))
         commits = guards.blocker_commits(state, workspace)
         if commits:
@@ -1211,7 +1211,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 raise ClaimLost(f"{state['id']}: {who or 'its claim ended'} before the session started")
         _call_off(cancelled)
         if role not in READ_ONLY_ROLES:
-            if guards.branch_origin(state['id'], workspace) != origin:
+            if guards.branch_base(state['id'], workspace) != origin:
                 raise Cancelled('the Task base changed while its claim was being prepared')
             # Sync can bring new Blocker links or a changed Blocker's work while the claim travels.
             current = tasks.get(state['id'], workspace=workspace)
@@ -1227,7 +1227,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                     else worktrees.scratch(folder, scratch_id) if role in READ_ONLY_ROLES  # read only, no branch (ADR 0230)
                     else worktrees.prepare(folder, state['id'], state['title'], start=start_at,
                                            base=base, target=target, refresh_error=refresh_error,
-                                           prior_branch=prior_branch, prior_tip=prior_tip))
+                                           prior_branch=prior_branch, prior_tip=prior_tip,
+                                           **({'required_tip': origin[2]} if origin and origin[2] else {})))
         # The run's own temp folder on disk, gone when the run ends however it ends (ADR 0324).
         tmp_dir = run_temp.make(run_id, distro)
         # The client's own folder beside the .last file, as the client sees it.
