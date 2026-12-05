@@ -1053,3 +1053,51 @@ class ConflictTests(DeployCase):
         self.assertEqual(self.dispatcher.land()['outcome'], 'deployed')
         landing.reset()  # the landing state's cache, as after its few minutes
         self.assertEqual(conflicts(), [])
+
+
+class MergeRepositoryTests(DeployCase):
+    """Land merges in a repository of Imprint's own (ADR 0392)."""
+
+    def test_a_union_attribute_merge_still_lands(self):
+        """The base's .gitattributes are the ones the merge reads, as a merge
+        in a checkout of it did."""
+        (self.repo / '.gitattributes').write_text('NOTES.md merge=union\n')
+        (self.repo / 'NOTES.md').write_text('a\n')
+        _git(self.repo, 'add', '.gitattributes', 'NOTES.md')
+        _git(self.repo, 'commit', '-q', '-m', 'notes are merged by union')
+        _git(self.repo, 'push', '-q', 'origin', 'dev')
+        _git(self.repo, 'fetch', '-q', 'origin')
+        with patch.dict(os.environ, {'FAKE_WRITE': json.dumps({'NOTES.md': 'a\ntask line\n'})}):
+            handoff = self.passed()
+        moved = self.move_base('NOTES.md', 'a\nbase line\n')
+        run = self.dispatcher.land()
+        self.assertEqual((run or {}).get('outcome'), 'deployed', run)
+        self.assertTrue(self.in_remote_dev(handoff['commit']))
+        self.assertTrue(self.in_remote_dev(moved))
+
+    def test_a_reviewed_commit_unreadable_here_never_lands_its_branchs_tip(self):
+        """The reviewed commit's stored object rewritten, and its branch moved
+        to a commit no review saw: Land lands neither."""
+        import zlib
+        handoff = self.passed()
+        reviewed, branch = handoff['commit'], handoff['branch']
+        env = {**os.environ, 'GIT_INDEX_FILE': str(self.root / 'forge.index'), 'GIT_AUTHOR_NAME': 't',
+               'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
+
+        def g(*args, data=None):
+            return subprocess.run(['git', '-C', str(self.repo), *args], env=env, input=data, capture_output=True,
+                                  check=True).stdout.decode().strip()
+
+        g('read-tree', reviewed)
+        blob = g('hash-object', '-w', '--stdin', data=b'not reviewed\n')
+        g('update-index', '--add', '--cacheinfo', f'100644,{blob},NOT-REVIEWED.md')
+        unreviewed = g('commit-tree', g('write-tree'), '-p', g('rev-parse', f'{reviewed}^'), '-m', 'Add a done file')
+        g('update-ref', f'refs/heads/{branch}', unreviewed)
+        stored = self.repo / '.git' / 'objects' / reviewed[:2] / reviewed[2:]
+        body = b'tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\nauthor t <t@t> 1 +0000\ncommitter t <t@t> 1 +0000\n\nx\n'
+        stored.chmod(0o644)
+        stored.write_bytes(zlib.compress(b'commit %d\0' % len(body) + body))
+        self.dispatcher.land()
+        files = _out('--git-dir', str(self.bare), 'ls-tree', '--name-only', 'refs/heads/dev').split()
+        self.assertNotIn('NOT-REVIEWED.md', files)
+        self.assertFalse(self.in_remote_dev(unreviewed))

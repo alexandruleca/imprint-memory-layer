@@ -19,18 +19,20 @@ The remote checks the objects it receives, but a merge's new objects are consist
 ## Decision
 
 - **Where.** Deploy and Land make the merge they push in a bare repository of Imprint's own for each project: `~/.imprint/merge/<project>.git`, beside the Dispatcher's worktrees, or in the home of the WSL distribution the project lives in ([`dispatch/merge_repo.py`](../../imprint/dispatch/merge_repo.py); `deploy._merge_and_push`).
-  - It is made when first needed, never shares objects with the project (no alternates), and is in no session's writable folders.
-  - Something else in its place stops the landing.
+  - It is made when first needed, in the project's object format, never shares objects with the project (no alternates), and is in no session's writable folders.
+  - Something else in its place stops the landing, and so does a project that is a shallow or partial clone, whose history it could not take in, with a note saying so.
+- **What lands.** Only the reviewed commit the Task's Handoff names, a landing session's prepared tip, or an approved pull request's head. When the reviewed commit is not readable here, Land lands nothing: the tip of its branch only answers whether the work already landed, never what to land.
 - **What comes in.** The base tip Deploy has just fetched and the reviewed commit, by id, fetched from the project's repository.
   - Every object passes through `index-pack`, which takes an object's id from its content.
   - An object whose content does not match its id therefore arrives under another id, and the fetch fails for want of the reviewed one.
   - The project's repository serves the fetch with an upload-pack that runs none of the programs its settings could name: no lazy fetch, no alternate refs command, its variables kept for its children (`git_isolation.local_upload_pack`).
 - **The merge.** A fast-forward when the base has not moved. Otherwise the landing script's merge (`adr_landing.land`), or git's own merge through its plumbing (`merge-tree --write-tree`, `commit-tree`) with the identity the project's repository gives its own commits.
+  - The merge reads the base's `.gitattributes` (`attr.tree`), as a merge in a checkout of the base did, so a `merge=union` file still merges.
   - Conflicts are reported by file, as before.
 - **What goes out.** The project's repository fetches the merge back by its id, then pushes it with the same lease on the base as before.
   - Whatever answers that fetch, an object with that id is the merge.
   - The remote checks every object it receives, so an object changed in the shared store between that fetch and the push makes the push fail.
-- **After.** The landing's refs in the merge repository are dropped; its objects stay for the next landing's fetch.
+- **After.** The landing's refs in the merge repository are dropped. The base it took stays under a ref of its own, so the next landing brings only what is new.
 
 ## Rejected alternatives
 
@@ -47,6 +49,7 @@ The remote checks the objects it receives, but a merge's new objects are consist
 - A reviewed object changed in the shared store stops the landing, which fails with git's "missing object" until the store is repaired, rather than shipping the change.
 - The merge repository holds a copy of the objects its landings needed. The first landing of a project copies the history of its base and work once, and later ones only what is new.
 - Decisions Deploy makes before merging still read the project's repository: whether the work is already in, conflicts, stacking. A changed object there can delay or stop a landing, never change what it pushes.
+- A project that is a shallow or partial clone is no longer landed by Imprint; the note says why.
 - Pull-request heads Land prepares are still built in the project's repository. The person sees their diff as pushed before approving, and an approved pull request's merge is made in the merge repository.
 - A client with no OS sandbox writes wherever the person can, the merge repository included.
 - **Migration:** none; the merge repository is made at the first landing.
@@ -65,6 +68,13 @@ On 2026-12-05, in WSL on Linux x64, with git 2.53, `tests/test_dispatch_merge_re
 - a conflict is reported with its files, and the remote's base does not move;
 - something in the merge repository's place stops it, untouched;
 - the project's repository serves the fetch with the upload-pack above;
-- the merge repository is in none of the folders a run may write.
+- the merge repository is in none of the folders a run may write;
+- a later landing brings only what is new;
+- the project serves the fetch through the hardened upload-pack;
+- a shallow or partial project is refused with a note, and a SHA-256 project gets a SHA-256 merge repository.
+
+`tests/test_dispatch_deploy.py` (`MergeRepositoryTests`):
+- a file the base marks `merge=union` still lands;
+- with the reviewed commit's object rewritten and its branch moved to a commit no review saw, Land lands neither.
 
 The rewritten-blob test fails with the merge moved back into the shared store. `tests/test_dispatch_deploy.py` passes unchanged.
