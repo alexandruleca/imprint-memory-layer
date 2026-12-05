@@ -229,7 +229,7 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str]
         submodules = isolation.submodules_by_commit_settings(args, listing, read)
         # Inside a WSL distribution command() numbers them from 0 again.
         return isolation.drivers_env(listing, args, os.environ, submodules), listing
-    except isolation.UnpassableSetting as error:
+    except isolation.SettingsRefused as error:
         raise GitError(f'{path}: {error}') from None
 
 
@@ -240,9 +240,11 @@ def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str
     receive-pack runs with none of its programs (``local_receive_pack``);
     to none, git may reach no path at all (``NETWORK_PROTOCOLS``), which
     also covers a push to a URL that is not a configured remote. A remote
-    whose push URLs mix the two is refused, and so is a push to paths on
-    this machine with git 2.54, which runs the hooks the target's settings
-    define (ADR 0397)."""
+    whose push URLs mix the two is refused. The receive-pack goes into the
+    one repository those paths name, its hooks switched off by every name its
+    settings define (git 2.54 and later) and by every event (git 2.55 and
+    later), and nothing is pushed there when they name a hook after an event
+    (``_receiving_repository``, ADR 0397)."""
     if isolation.subcommand(args) != 'push':
         return args, {}
     at, remote = isolation.first_positional(args)
@@ -271,24 +273,78 @@ def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str
                  else str(isolation.no_hooks_file()))
     except isolation.NoHooksFileReplaced as error:
         raise GitError(str(error)) from None
-    if not isolation.receive_hooks_switchable(_version(path, timeout)):
-        raise GitError(f'{path}: git 2.54 cannot switch off the hooks the settings of {remote} define; '
-                       'Imprint pushes to a repository on this machine with git 2.55 or later')
+    repository, switches = _receiving_repository(path, remote, urls, windows, timeout)
+    receive = isolation.local_receive_pack(hooks, repository, switches)
     sub = isolation._subcommand_at(args)
     kept = tuple(arg for arg in args[sub + 1:] if not arg.startswith('--receive-pack'))
-    return (*args[:sub + 1], f'--receive-pack={isolation.local_receive_pack(hooks)}', *kept), {}
+    return (*args[:sub + 1], f'--receive-pack={receive}', *kept), {}
 
 
-def _version(path: str, timeout: float) -> str:
-    """``git version``'s output from the git that runs where ``path`` lives."""
-    argv, options = command(path, 'version')
+# Where git's receive-pack looks for a repository at a path, in its order.
+_REPOSITORY_AT = ('/.git', '', '.git/.git', '.git')
+
+
+def _receiving_repository(path: str, remote: str, urls: list[str], windows: bool,
+                          timeout: float) -> tuple[str, list[tuple[str, str]]]:
+    """The git folder of the one repository on this machine the push URLs
+    of ``remote`` name, found as receive-pack finds one at a path, and the
+    switches for every hook name its settings define (ADR 0397), which
+    Imprint's own git reads, running no program. GitError for a URL that is
+    no absolute path or names no repository, for URLs naming more than one,
+    for a folder receive-pack would not take as that repository itself, and
+    when its settings name a hook after an event or a hook ``-c`` cannot
+    switch off. ``windows``: Git for Windows runs the push."""
+    found = set()
+    for url in urls:
+        named = isolation.local_repository_path(url, windows)
+        if named is None:
+            raise GitError(f'{path}: {remote} names {url!r}; Imprint pushes to a repository on this machine '
+                           'only by its absolute path')
+        while len(named) > 1 and named.endswith('/'):
+            named = named[:-1]
+        repository = next((folder for suffix in _REPOSITORY_AT
+                           if (folder := _git_dir(path, named + suffix, timeout))), None)
+        if repository is None:
+            raise GitError(f'{path}: {url!r}, a push URL of {remote}, names no repository')
+        found.add(repository)
+    if len(found) != 1:
+        raise GitError(f'{path}: the push URLs of {remote} name {len(found)} repositories on this machine; '
+                       'Imprint pushes to one')
+    repository = found.pop()
+    # receive-pack given the folder takes a repository inside it first; a
+    # path a shell on Windows could rewrite would reach another folder.
+    if isolation.local_repository_path(repository, windows) != repository \
+            or _git_dir(path, repository + '/.git', timeout):
+        raise GitError(f'{path}: {repository}, where {remote} pushes, is not a folder Imprint can name to '
+                       'receive-pack as that repository alone')
+    proc = _read(path, timeout, f'--git-dir={repository}', *isolation.DRIVERS_QUERY)
+    if proc.returncode not in (0, 1):  # 1: nothing matched
+        err = proc.stderr.decode('utf-8', 'replace').strip()
+        raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))
     try:
-        proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
+        return repository, isolation.receive_hooks_off(proc.stdout, windows)
+    except isolation.SettingsRefused as error:
+        raise GitError(f'{path}: {repository}, where {remote} pushes: {error}') from None
+
+
+def _git_dir(path: str, folder: str, timeout: float) -> str | None:
+    """The absolute git folder git opens as the repository at ``folder``
+    (a git folder, or a file naming one); None when it opens none."""
+    proc = _read(path, timeout, f'--git-dir={folder}', 'rev-parse', '--absolute-git-dir')
+    found = proc.stdout.decode('utf-8', 'surrogateescape').strip()
+    return found if proc.returncode == 0 and found else None
+
+
+def _read(path: str, timeout: float, *args: str) -> subprocess.CompletedProcess:
+    """Imprint's git running ``args``, a read that starts no program, where
+    ``path`` lives."""
+    argv, options = command(path, *args, env=isolation.lazy_fetch_env(None))
+    try:
+        return subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
     except FileNotFoundError:
         raise GitError(f'{argv[0]} is not installed') from None
     except subprocess.TimeoutExpired:
         raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
-    return proc.stdout.decode('utf-8', 'replace')
 
 
 def diagnostic(out: str, err: str, fallback: str) -> str:

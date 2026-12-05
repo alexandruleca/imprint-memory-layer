@@ -258,16 +258,16 @@ class ProgramTests(unittest.TestCase):
         sh(self.repo, 'push', '-q', 'origin', 'dev:refs/heads/other')  # git's own push runs it: the setup is live
         self.assertIn('pre-receive', self.programs_run())
         # A one-letter ssh host is no drive letter to git on Linux or macOS: it
-        # stays a network push. Git for Windows reads it as drive G:, a path
-        # here, so the push runs none of that repository's programs.
+        # stays a network push. Git for Windows reads it as a path on drive G:
+        # relative to that drive's current folder, which Imprint pushes to no
+        # repository by (ADR 0397).
         sh(self.repo, 'config', 'remote.origin.pushurl', 'g:org/repo.git')
-        route = git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5)
         if sys.platform == 'win32':
-            hooks = str(git_isolation.no_hooks_file())
-            self.assertEqual(route, (('push', f'--receive-pack={git_isolation.local_receive_pack(hooks)}',
-                                      'origin', 'dev'), {}))
+            with self.assertRaisesRegex(git.GitError, 'absolute path'):
+                git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5)
         else:
-            self.assertEqual(route, (('push', 'origin', 'dev'), {'GIT_ALLOW_PROTOCOL': 'https:http:ssh'}))
+            self.assertEqual(git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5),
+                             (('push', 'origin', 'dev'), {'GIT_ALLOW_PROTOCOL': 'https:http:ssh'}))
         # A remote reached over ssh keeps its own receive-pack, and git may reach no path for it.
         sh(self.repo, 'config', 'remote.origin.pushurl', 'ssh://example.invalid/x')
         self.assertEqual(git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5),
@@ -487,7 +487,7 @@ class ProgramTests(unittest.TestCase):
         self.assertIn('core.unsetenvvars=PERL5LIB', git_isolation.prefix(windows=False))
         with patch.object(git_isolation, 'no_hooks_file', return_value=self.root / 'none'):
             self.assertIn('core.unsetenvvars=PERL5LIB', git_isolation.prefix(windows=True))
-        self.assertIn('-c core.unsetenvvars=PERL5LIB', git_isolation.local_receive_pack('/dev/null'))
+        self.assertIn('-c core.unsetenvvars=PERL5LIB', git_isolation.local_receive_pack('/dev/null', '/srv/x.git'))
 
 
 if __name__ == '__main__':
