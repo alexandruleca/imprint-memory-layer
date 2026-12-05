@@ -37,6 +37,33 @@ class EncodingTests(unittest.TestCase):
             embeddings.embed_document('auth implementation')
             self.assertEqual(run.call_args.args[0], ['auth implementation'])
 
+    def test_a_query_asked_again_is_embedded_once_per_embedding_identity(self):
+        embeddings._query_cache.clear()
+        self.addCleanup(embeddings._query_cache.clear)
+        vectors = iter(np.eye(4, dtype=np.float32)[:, None, :])
+        with patch.object(embeddings, '_embed_raw', side_effect=lambda texts: next(vectors)) as run:
+            first = embeddings.embed_query('How is auth configured?')
+            self.assertEqual(embeddings.embed_query('How is auth configured?'), first)
+            self.assertEqual(run.call_count, 1)
+            self.assertNotEqual(embeddings.embed_query('Where are the tests?'), first)
+            self.assertEqual(run.call_count, 2)
+            with patch.object(config, 'EMBEDDING_DIM', config.EMBEDDING_DIM + 1):  # another identity
+                self.assertNotEqual(embeddings.embed_query('How is auth configured?'), first)
+            self.assertEqual(run.call_count, 3)
+            first.append(9.0)  # a caller's change never reaches the cache
+            self.assertEqual(len(embeddings.embed_query('How is auth configured?')), 4)
+            self.assertEqual(run.call_count, 3)
+
+    def test_the_query_cache_keeps_the_newest_queries(self):
+        embeddings._query_cache.clear()
+        self.addCleanup(embeddings._query_cache.clear)
+        with patch.object(embeddings, '_embed_raw', return_value=np.ones((1, 3), dtype=np.float32)) as run, \
+                patch.object(embeddings, 'QUERY_CACHE_SIZE', 2):
+            for query in ('a', 'b', 'a', 'c', 'a', 'b'):
+                embeddings.embed_query(query)
+        self.assertEqual(len(embeddings._query_cache), 2)
+        self.assertEqual(run.call_count, 4)  # a, b, c, then b again after c pushed it out
+
     class Model:
         """A llama.cpp embedding model whose tokens are characters and whose
         tokenizer appends one end-of-text token."""
