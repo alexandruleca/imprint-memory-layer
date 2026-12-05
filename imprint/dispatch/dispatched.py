@@ -1066,11 +1066,12 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         binary = found['binary']
     if problem := clients.launch_problem(runner, binary, distro):
         raise LookupError(f'{runner.label} is not available{where}: {problem}')
-    base = target = refresh_error = None
+    base = target = refresh_error = origin = None
     if role not in READ_ONLY_ROLES:
         if state.get('blocked') or state.get('open_blockers'):
             raise ValueError(f"{state['id']} is blocked or waiting for its Blockers to reach Done")
-        base = landing['base'] if landing else guards.task_base(state, folder, workspace)
+        origin = guards.branch_origin(state['id'], workspace)
+        base = (landing or {}).get('base') or (origin[0] if origin else guards.project_base(folder, workspace))
         commits = guards.blocker_commits(state, workspace)
         if commits:
             target, refresh_error = git.base_tip(folder['path'], base, refresh=True)
@@ -1097,7 +1098,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     handoff = (tasks.handoff(state['id'], workspace=workspace)
                if state.get('checkpoints') and role not in READ_ONLY_ROLES else None)
     # Where the Task's own commits start, read before this run's checkpoint adds a base of its own (T-z4vek).
-    made = guards.made_from(state['id'], workspace) if role == 'review' else None
+    made = origin[1] if origin and role == 'review' else None
     if landing and (not handoff or not git.has_commit(folder['path'], handoff.get('commit'))):
         raise LookupError(f"{state['id']}: its reviewed work is missing")
     if landing and git.run(folder['path'], 'rev-parse', '--verify', '--end-of-options',
@@ -1219,6 +1220,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 raise ClaimLost(f"{state['id']}: {who or 'its claim ended'} before the session started")
         _call_off(cancelled)
         if role not in READ_ONLY_ROLES:
+            if guards.branch_origin(state['id'], workspace) != origin:
+                raise Cancelled('the Task base changed while its claim was being prepared')
             # Sync can bring new Blocker links or a changed Blocker's work while the claim travels.
             current = tasks.get(state['id'], workspace=workspace)
             if current.get('blocked') or current.get('open_blockers') or \
