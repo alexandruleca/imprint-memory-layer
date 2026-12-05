@@ -43,7 +43,7 @@ graph LR
     subgraph "Storage (data/)"
         QSTORE[qdrant_storage/<br/><small>vectors + payload</small>]
         SQLITE[(SQLite<br/>facts per workspace)]
-        WAL[wal.jsonl<br/><small>WAL per workspace</small>]
+        WAL[wal.jsonl<br/><small>change log per workspace</small>]
         WSCFG[workspace.json<br/><small>active + known</small>]
         PROTO[label_prototypes.npy<br/><small>zero-shot cache</small>]
         QBIN[qdrant-bin/<br/><small>downloaded binary</small>]

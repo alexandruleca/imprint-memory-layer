@@ -102,7 +102,8 @@ Moves preview by default, share the ingestion lock, and apply only to the worksp
 
 ## Workspaces
 
-Workspaces provide isolated memory environments. Each workspace gets its own Qdrant collection, SQLite knowledge graph, [Board](tasks.md) of Tasks, and write-ahead log — complete data isolation on the same Qdrant server.
+Workspaces provide separate memory environments. Each workspace gets its own Qdrant collection, SQLite knowledge graph, [Board](tasks.md) of Tasks, and change log (`wal.jsonl`, which records writes and is never replayed) on the same Qdrant server.
+Workspaces separate storage, not access: an agent connected to Imprint can name any workspace on a call, so they keep projects apart rather than keeping secrets from agents.
 
 ```mermaid
 graph LR
@@ -159,7 +160,7 @@ In the dashboard, the workspace menu at the top right of every page shows the ac
 
 **Data per workspace:**
 
-| Workspace | Collection | SQLite | Board | WAL |
+| Workspace | Collection | SQLite | Board | Change log |
 |---|---|---|---|---|
 | `default` | `memories` | `imprint_graph.sqlite3` | `tasks.sqlite3` | `wal.jsonl` |
 | `research` | `memories_research` | `imprint_graph_research.sqlite3` | `tasks_research.sqlite3` | `wal_research.jsonl` |
