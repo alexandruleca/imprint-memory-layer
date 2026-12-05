@@ -594,6 +594,21 @@ class SkillTests(DispatchCase):
 
         self.assertIn('# You are a forked Dispatched session', self.recorded()['prompt'])
 
+    def test_a_disabled_fork_gives_way_to_the_built_in(self):
+        fork = registry.fork('imprint-dispatch')
+        text = registry.get(fork['id'])['files']['SKILL.md']
+        registry.update(fork['id'], files={'SKILL.md': text.replace('# You are a Dispatched session',
+                                                                    '# You are a forked Dispatched session')})
+        registry.update(fork['id'], state='disabled')
+        self.assertIn('# You are a Dispatched session', dispatched.instructions())
+        self.assertNotIn('forked', dispatched.instructions())
+        registry.update(fork['id'], state='active')
+        self.assertIn('# You are a forked Dispatched session', dispatched.instructions())
+
+    def test_a_disabled_built_in_still_instructs_the_session(self):
+        registry.update(registry.builtin_id('skill', 'imprint-dispatch'), state='disabled')
+        self.assertIn('# You are a Dispatched session', dispatched.instructions())
+
 
 class PromptTests(unittest.TestCase):
     WORKTREE = {'cwd': '/wt', 'branch': 'task/abc12-fix-it', 'base': 'dev', 'base_commit': 'abc1234', 'fresh': True}
@@ -660,13 +675,13 @@ class RunnerTests(unittest.TestCase):
     def test_codex_runs_with_approvals_reviewed_in_its_workspace_write_sandbox(self):
         self.assertEqual(runners.CODEX.argv('codex', self.CONTEXT),
                          ['codex', 'exec', '--approve-for-me', '-C', '/wt',
-                          '-c', 'sandbox_workspace_write.writable_roots=["/repo/.git"]', '--json',
+                          '-c', 'sandbox_workspace_write.writable_roots=[]', '--json',
                           '--output-last-message', '/data/run.last'])
 
     def test_codex_may_use_loopback_behind_its_proxy_where_its_detection_offers_it(self):
         argv = runners.CODEX.argv('codex', {**self.CONTEXT, 'loopback': True})
         self.assertEqual(argv, ['codex', 'exec', '--approve-for-me', '-C', '/wt',
-                                '-c', 'sandbox_workspace_write.writable_roots=["/repo/.git"]',
+                                '-c', 'sandbox_workspace_write.writable_roots=[]',
                                 '--enable', 'network_proxy',
                                 '-c', 'default_permissions="imprint-dispatch"',
                                 '-c', 'permissions.imprint-dispatch.extends=":workspace"',
@@ -909,13 +924,18 @@ class RunnerTests(unittest.TestCase):
             code, output = where()(['sh', '-c', runners.LINUX_PROBE, 'sh', str(root / 'link')])
             self.assertEqual((code, output.splitlines()), (0, ['@probe', true, runners.ELF, '@end']))
 
-    def test_codex_gets_its_git_folder_as_one_toml_string_whatever_the_path(self):
-        for git_dir in ("/home/o'brien/repo/.git", 'C:\\Users\\a "b"\\repo\\.git', '/tmp/ünï/😀/.git'):
-            with self.subTest(git_dir=git_dir):
-                argv = runners.CODEX.argv('codex', {**self.CONTEXT, 'git_dir': git_dir})
+    def test_codex_gets_its_temp_folder_as_one_toml_string_whatever_the_path(self):
+        for tmp_dir in ("/home/o'brien/.imprint/tmp/r1", 'C:\\Users\\a "b"\\tmp\\r1', '/tmp/ünï/😀/r1'):
+            with self.subTest(tmp_dir=tmp_dir):
+                argv = runners.CODEX.argv('codex', {**self.CONTEXT, 'tmp_dir': tmp_dir})
                 key, value = argv[argv.index('-c') + 1].split('=', 1)
                 self.assertEqual(key, 'sandbox_workspace_write.writable_roots')
-                self.assertEqual(tomllib.loads(f'roots = {value}')['roots'], [git_dir])  # Codex parses it as TOML
+                self.assertEqual(tomllib.loads(f'roots = {value}')['roots'], [tmp_dir])  # Codex parses it as TOML
+
+    def test_codex_never_gets_the_repositorys_git_folder_to_write(self):
+        # It holds the settings and hooks git runs outside the sandbox (ADR 0347).
+        argv = runners.CODEX.argv('codex', {**self.CONTEXT, 'tmp_dir': '/home/me/.imprint/tmp/r1'})
+        self.assertFalse(any('/repo/.git' in item for item in argv), argv)
 
     def test_cursor_cli_runs_print_mode_in_its_sandbox_trusting_its_worktree(self):
         argv = runners.CURSOR.argv('cursor-agent', self.CONTEXT)

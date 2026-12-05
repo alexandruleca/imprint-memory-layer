@@ -155,20 +155,20 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(len(chunks), 1)
         frames = [json.loads(line) for line in chunks[0]]
         self.assertEqual(frames[0]['datasets'], {'memories': 0, 'facts': 0, 'registry': 1})
-        self.assertTrue(all(sync_ws._stream_line_ok(frame, index > 0) for index, frame in enumerate(frames)))
+        self.assertTrue(all(sync_ws._stream_line_ok(frame, index > 0, sync_ws.ALL_DATASETS) for index, frame in enumerate(frames)))
         # Received on another device, it is stored and written to its clients.
         registry.update(item['id'], files=skill(body='Changed here'))
         buffer = self.data / 'stream.jsonl'
         buffer.write_text('\n'.join(chunks[0]))
         with patch.object(registry_files, 'apply_quietly') as applied:
-            stats = sync_ws.process_import_buffer(str(buffer), 'ws')
+            stats = sync_ws.process_import_buffer(str(buffer), 'ws', datasets=sync_ws.ALL_DATASETS)
         self.assertEqual(stats['registry'], {'inserted': 0, 'updated': 0, 'skipped': 1})  # The change here is newer.
         applied.assert_not_called()
         registry.update(item['id'], state='retired')
         record = registry.export([item['id']])[0]
         buffer.write_text('\n'.join(sync_delta._stream(registry=[{**record, 'id': '9' * 32, 'state': 'active'}])))
         with patch.object(registry_files, 'apply_quietly') as applied:
-            stats = sync_ws.process_import_buffer(str(buffer), 'ws')
+            stats = sync_ws.process_import_buffer(str(buffer), 'ws', datasets=sync_ws.ALL_DATASETS)
         self.assertEqual(stats['registry'], {'inserted': 1, 'updated': 0, 'skipped': 0})
         applied.assert_called_once()
 

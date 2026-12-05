@@ -38,7 +38,7 @@ class TasksSyncTests(unittest.TestCase):
         for number, stream in enumerate(sync_delta.export_chunks(source, {'tasks': keys['tasks']})):
             buffer = self.data / f'tasks-{number}.jsonl'
             buffer.write_text('\n'.join(stream))
-            got = sync_ws.process_import_buffer(str(buffer), target)
+            got = sync_ws.process_import_buffer(str(buffer), target, datasets=sync_ws.ALL_DATASETS)
             for key, value in got.get('tasks', {}).items():
                 stats[key] = stats.get(key, 0) + value
         return stats
@@ -194,7 +194,7 @@ class TasksSyncTests(unittest.TestCase):
             asyncio.run(run(sync_delta.extras_of({'tasks': True})))
         self.assertEqual([keys['tasks'] for keys in sent], [[], ['e:' + 'a' * 32]])
         self.assertTrue(sync_delta.extras_offered()['tasks'])
-        self.assertTrue(sync_ws._stream_line_ok({'kind': 'meta', 'vectors': True, 'datasets': {'tasks': 1}}, False))
+        self.assertTrue(sync_ws._stream_line_ok({'kind': 'meta', 'vectors': True, 'datasets': {'tasks': 1}}, False, sync_ws.ALL_DATASETS))
         # A peer's manifest without the dataset is a valid one.
         self.assertEqual(sync_delta.decode(sync_delta.encode({'memories': {}}))['tasks'], {})
 

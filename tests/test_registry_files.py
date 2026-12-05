@@ -14,6 +14,7 @@ from unittest.mock import patch
 from imprint import config, registry, registry_files
 
 from tests.test_registry import persona, skill
+from dashboard_client import dashboard_client
 
 
 class RegistryFilesTests(unittest.TestCase):
@@ -642,7 +643,7 @@ class RegistryFilesTests(unittest.TestCase):
     def test_the_dashboard_makes_edits_and_adopts_through_the_api(self):
         from fastapi.testclient import TestClient
         from imprint.api import app
-        client = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        client = dashboard_client(app)
         with patch.object(registry_files, '_clients', return_value=self.clients):
             made = client.post('/api/skills', json={'kind': 'skill', 'name': 'deploy', 'description': 'Deploy it',
                                                     'instructions': 'Run make deploy.'})

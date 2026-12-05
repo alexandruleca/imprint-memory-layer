@@ -369,3 +369,32 @@ test('a running automatic sync shows its stage and counts, then what it moved', 
   await expect(row).toContainText('last sync 3 min ago: received 50,214 memories, 12 facts; sent 4 memories');
   await expect(row).toContainText('up to date, checked 1 min ago');
 });
+
+test('pairing requests carry the launch secret (ADR 0344)', async ({ page }) => {
+  let secret: string | undefined;
+  await page.route('**/api/sync/receive', async route => {
+    secret = route.request().headers()['x-imprint-dashboard'];
+    await route.fulfill(stream([
+      { type: 'session', session_id: 's9', workspace: 'default' },
+      { type: 'done', pull_stats: stats, push_stats: null },
+    ]));
+  });
+  await page.goto('/sync/#live&dashboard=test-dashboard-secret');
+  await page.getByRole('tab', { name: /Receive/ }).click();
+  const panel = page.getByRole('tabpanel', { name: /^(Serve|Receive)$/ });
+  await panel.getByLabel('Code', { exact: true }).fill('a1b2c3d4-Ab3xY9Kq');
+  await panel.getByRole('button', { name: 'Connect' }).click();
+  await expect.poll(() => secret).toBe('test-dashboard-secret');
+});
+
+test('a page without the launch secret says it can only read when pairing is refused', async ({ page }) => {
+  await page.route('**/api/sync/receive', route => route.fulfill({
+    status: 403, json: { detail: "Only the person's dashboard may do this" },
+  }));
+  await page.goto('/sync/#live');
+  await page.getByRole('tab', { name: /Receive/ }).click();
+  const panel = page.getByRole('tabpanel', { name: /^(Serve|Receive)$/ });
+  await panel.getByLabel('Code', { exact: true }).fill('a1b2c3d4-Ab3xY9Kq');
+  await panel.getByRole('button', { name: 'Connect' }).click();
+  await expect(panel.getByText(/This page can only read/)).toBeVisible();
+});

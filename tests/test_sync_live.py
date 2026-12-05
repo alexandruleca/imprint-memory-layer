@@ -80,7 +80,7 @@ class LiveSyncTests(unittest.TestCase):
         self.export = Mock(return_value=EXPORT)
         self.received: list[str] = []
 
-        def importer(path, workspace, on_progress=None):
+        def importer(path, workspace, on_progress=None, datasets=None):
             self.received.append((workspace, Path(path).read_text()))
             if on_progress:
                 on_progress('memories', 1, 1)
@@ -370,6 +370,27 @@ class LiveSyncTests(unittest.TestCase):
         self.assertEqual(consumer[-1], {'type': 'error', 'message': 'Pull failed: unexpected frame in data stream'})
         self.importer.assert_not_called()
 
+    def test_a_one_shot_stream_carrying_device_wide_data_is_refused(self):
+        # Guidelines, skills and the Board travel only between paired devices
+        # that offered them; a share code alone carries memories and facts.
+        for dataset in ('core', 'registry', 'tasks', 'placements', 'recordings'):
+            with self.subTest(dataset=dataset):
+                self.importer.reset_mock()
+                self.export.return_value = [
+                    json.dumps({'kind': 'meta', 'datasets': {'memories': 1, dataset: 1}, 'vectors': True}),
+                    EXPORT[1],
+                    json.dumps({'kind': 'batch', 'dataset': dataset, 'seq': 2, 'records': [{'id': 'x'}]}),
+                    EXPORT[2]]
+                _, consumer, _ = self.sync(provider=SEND)
+                self.assertEqual(consumer[-1], {'type': 'error', 'message': 'Pull failed: unexpected frame in data stream'})
+                self.importer.assert_not_called()
+
+    def test_a_one_shot_push_carrying_device_wide_data_is_refused(self):
+        self.export.return_value = [EXPORT[0], json.dumps({'kind': 'batch', 'dataset': 'core', 'seq': 1,
+                                                           'records': [{'id': 'x'}]}), EXPORT[2]]
+        self.sync(consumer=SEND)
+        self.importer.assert_not_called()
+
     def test_malformed_stream_header_leaves_no_buffer(self):
         buffer = sync_ws.pending_buffer_path()
         self.export.return_value = [json.dumps({'kind': 'meta', 'datasets': {'memories': [1]}, 'vectors': True}),
@@ -519,7 +540,7 @@ class LiveSyncTests(unittest.TestCase):
         if os.name == 'posix':  # Windows files carry no permission bits; the data directory's ACL applies
             self.assertEqual(buffer.stat().st_mode & 0o777, 0o600)
 
-        self.importer.side_effect = lambda path, workspace, on_progress=None: STATS
+        self.importer.side_effect = lambda path, workspace, on_progress=None, datasets=None: STATS
         events = asyncio.run(self.collect(sync_ws.resume_session(pending)))
         self.assertEqual(events[-1], {'type': 'done', 'pull_stats': STATS, 'push_stats': None})
         self.assertFalse(buffer.exists())

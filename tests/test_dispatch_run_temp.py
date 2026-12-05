@@ -119,11 +119,11 @@ class TempFolderTests(DispatchCase):
         self.assertIsNotNone(store.get(run['id'])['ended_at'])
         self.assertFalse(os.path.lexists(folder))
 
-    def test_codex_names_the_folder_beside_the_git_folder_it_may_write(self):
+    def test_codex_names_the_folder_it_may_write(self):
         context = {'session_id': 's', 'cwd': '/wt', 'git_dir': '/repo/.git', 'last_message': '/d/r.last',
                    'tmp_dir': '/home/me/.imprint/tmp/0123456789ab'}
         argv = runners.CODEX.argv('codex', context)
-        self.assertIn('sandbox_workspace_write.writable_roots=["/repo/.git", "/home/me/.imprint/tmp/0123456789ab"]', argv)
+        self.assertIn('sandbox_workspace_write.writable_roots=["/home/me/.imprint/tmp/0123456789ab"]', argv)
         runners.check(argv)
 
 

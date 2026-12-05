@@ -56,6 +56,7 @@ Store cross-project findings with `type: "pattern"`.
 ## Architecture
 
 - **Vector store** runs Qdrant as a shared local daemon via [`qdrant_runner.py`](imprint/qdrant_runner.py).
+  It requires the key in `data/qdrant.key`; make clients with `qdrant_runner.client()` ([ADR 0345](docs/adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md)).
   See [vector storage and daemon startup](docs/architecture.md#concurrency-auto-spawned-local-server).
 
 - **Embeddings** use Qwen3-Embedding-0.6B on llama.cpp via [`embeddings.py`](imprint/embeddings.py).

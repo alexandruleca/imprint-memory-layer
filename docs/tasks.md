@@ -117,6 +117,12 @@ A project whose branch tracks no remote has all its work only here, so its quiet
 `tasks.autonomy` limits this: `ready` (Ready and Stale; the default), `stale` (Stale only) or `off`.
 `imprint tasks autonomy stale` sets a workspace's own choice.
 
+### What a claim guarantees
+
+A claim is a lease, not a lock, and the Board runs work at least once, not exactly once.
+Two devices can claim a Task within the same minute, and a takeover can overlap a holder that was only slow; the earlier claim holds and the other holder is told to stop, but its work stays on its branch.
+Landing a branch whose work the base already holds changes nothing. The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) has the rest.
+
 ## Dispatched sessions
 
 - [Roles](dispatcher/roles.md)
@@ -268,6 +274,7 @@ An answer that differs from an Assumption a session already acted on ends any cl
 For a landing Question on a Done Task, a differing answer ends any active landing claim until a deployment event follows the Question in the Board's event order, even when the devices' wall clocks disagree.
 After such a deployment, the differing answer creates the follow-up Task.
 Every device applies an assumption only to a `decision` Question, whatever an agent or a paired device wrote.
+Only you clear a Question that waits for you: while a Task asks one in another category, an agent's unblock or new block of it is refused, and so is an agent's removal of `user` from a Task's assignees ([ADR 0343](adr/0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md)).
 
 ## From the terminal
 
@@ -294,7 +301,7 @@ imprint tasks dispatch stop 46b07b86f855       # stop a running Dispatched sessi
 imprint tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0314)
 ```
 
-Every command takes `--workspace` and `--json`; changes made here are yours.
+Every command takes `--workspace` and `--json`; changes made here are yours. Inside a Dispatched session every command that changes the Board is refused, since it would be recorded as yours; the session uses `task_edit` as itself ([ADR 0346](adr/0346-inside-a-dispatched-session-imprint-tasks-writes-nothing-as-the-person.md)).
 
 ## For agents
 

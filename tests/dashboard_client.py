@@ -15,3 +15,9 @@ def dashboard_client(app, **kwargs) -> TestClient:
     )
     client.headers[dashboard_auth.HEADER] = app.state.dashboard_secret
     return client
+
+
+def person_headers(app) -> dict:
+    """The header that presents the person-acting secret, for clients built by hand."""
+    from imprint import dashboard_auth
+    return {dashboard_auth.HEADER: app.state.dashboard_secret}

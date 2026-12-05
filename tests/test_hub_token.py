@@ -11,6 +11,7 @@ import httpx
 
 from imprint import config, config_schema, embeddings, local_llm
 from imprint import config_help
+from dashboard_client import person_headers
 
 TOKEN = 'hf_storedtoken0000wxyz'
 
@@ -85,7 +86,7 @@ class HubTokenAPITests(unittest.IsolatedAsyncioTestCase):
     async def request(self, method, path, **kwargs):
         from imprint.api import app
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=('127.0.0.1', 1234)),
-                                     base_url='http://127.0.0.1:8420') as client:
+                                     base_url='http://127.0.0.1:8420', headers=person_headers(app)) as client:
             response = await client.request(method, path, **kwargs)
         self.assertEqual(response.status_code, 200, response.text)
         return response
@@ -124,7 +125,7 @@ class HubTokenAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.request('GET', '/api/config/desktop.floating_orb')).json()['value'], True)
         from imprint.api import app
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=('127.0.0.1', 1234)),
-                                     base_url='http://127.0.0.1:8420') as client:
+                                     base_url='http://127.0.0.1:8420', headers=person_headers(app)) as client:
             self.assertEqual((await client.get('/api/config/no.such.setting')).status_code, 404)
 
 

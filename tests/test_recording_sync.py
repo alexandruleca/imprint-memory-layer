@@ -149,10 +149,10 @@ class RecordingSyncTests(unittest.TestCase):
         received = {}
         for lines in streams:
             frames = [json.loads(line) for line in lines]
-            self.assertTrue(all(sync_ws._stream_line_ok(frame, at > 0) for at, frame in enumerate(frames)))
+            self.assertTrue(all(sync_ws._stream_line_ok(frame, at > 0, sync_ws.ALL_DATASETS) for at, frame in enumerate(frames)))
             buffer = Path(tempfile.mkdtemp()) / 'stream.jsonl'
             buffer.write_text('\n'.join(lines))
-            stats = self.on('b', sync_ws.process_import_buffer, str(buffer), 'default')
+            stats = self.on('b', sync_ws.process_import_buffer, str(buffer), 'default', None, sync_ws.ALL_DATASETS)
             for key, value in stats.get('recordings', {}).items():
                 received[key] = received.get(key, 0) + value
         self.assertEqual(received, {'completed': 1, 'skipped': 0})

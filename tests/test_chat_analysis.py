@@ -9,6 +9,7 @@ from unittest.mock import patch
 from imprint import chat, config_schema
 from imprint.chat_analysis import AnalysisCancelled, SectionAnalysis, WORKER_SYSTEM
 from test_chat_stream import LocalModel, ProviderStream, call_chunk, llama_binding, text_chunk, tool
+from dashboard_client import person_headers
 
 
 def exhaust(generator):
@@ -201,7 +202,7 @@ class WorkerSettingAPITests(unittest.IsolatedAsyncioTestCase):
         from imprint.api import app
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"IMPRINT_DATA_DIR": directory}):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 1234)),
-                                         base_url="http://127.0.0.1:8420") as client:
+                                         base_url="http://127.0.0.1:8420", headers=person_headers(app)) as client:
                 settings = (await client.get("/api/config")).json()["settings"]
                 setting = next(item for item in settings if item["key"] == "chat.analysis_workers")
                 self.assertEqual((setting["value"], setting["default"]), (2, 2))

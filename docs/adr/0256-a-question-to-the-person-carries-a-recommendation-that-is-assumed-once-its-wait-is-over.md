@@ -3,8 +3,9 @@ title: ADR 0256 — A Question to the person carries a recommendation that is as
 description: An agent that needs the person's decision blocks its Task with a Question listing the options and its recommendation; after dispatch.decision_wait_hours without an answer, a plain decision is taken as recommended and recorded as an Assumption, while questions of security, data loss, spending or access always wait.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-29
+- Amended by: [ADR 0343](0343-only-the-person-clears-a-question-that-waits-for-them-or-takes-user-off-a-task.md) — only the person clears a Question in a category that always waits
 - Related: [ADR 0212](0212-agents-talk-through-comments-on-tasks.md) (agents talk through comments), [ADR 0241](0241-a-needs-you-list-shows-what-waits-for-the-person.md) and [ADR 0248](0248-needs-you-shows-one-entry-per-task-on-its-own-tab.md) (the Needs-you list), [ADR 0159](0159-a-reply-can-ask-the-user-and-wait-for-the-answer.md) (a chat reply asks and goes on with its stated assumption after 30 minutes), [ADR 0271](0271-the-shepherd-hands-back-tasks-the-review-round-limit-stopped-unless-they-need-the-person.md) (the Shepherd never hands back a Task whose Question waits for the person)
 
 ## Context

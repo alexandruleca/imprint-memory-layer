@@ -12,6 +12,7 @@ from imprint.dispatch import guards, loop, status
 from imprint.tasks.actors import SYSTEM
 
 from test_dispatch_loop import LoopCase
+from dashboard_client import dashboard_client
 
 
 def dispatched_on(task, client='claude-code'):
@@ -214,7 +215,7 @@ class ShownTests(GenerationCase):
 
     def test_the_dashboards_task_details_carry_its_generation(self):
         from imprint.api import app
-        api = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        api = dashboard_client(app)
         _, follow_up, second = self.chain()
         later = ready('Found later', second)
         self.assertEqual(api.get(f'/api/tasks/{self.task}').json()['task']['generation'], 0)

@@ -43,7 +43,7 @@ graph LR
     subgraph "Storage (data/)"
         QSTORE[qdrant_storage/<br/><small>vectors + payload</small>]
         SQLITE[(SQLite<br/>facts per workspace)]
-        WAL[wal.jsonl<br/><small>WAL per workspace</small>]
+        WAL[wal.jsonl<br/><small>change log per workspace</small>]
         WSCFG[workspace.json<br/><small>active + known</small>]
         PROTO[label_prototypes.npy<br/><small>zero-shot cache</small>]
         QBIN[qdrant-bin/<br/><small>downloaded binary</small>]
@@ -187,10 +187,11 @@ sequenceDiagram
 
 [`qdrant_runner.py`](../imprint/qdrant_runner.py) handles the lifecycle:
 
-- **First call**: downloads the pinned Qdrant binary (v1.17.1: a 28–35 MB download that unpacks to 96 MB on Linux x64 and 83 MB on Windows x64; [ADR 0063](adr/0063-auto-spawned-local-qdrant-server.md) records its measured memory) from GitHub releases into `data/qdrant-bin/`, then `subprocess.Popen([..., start_new_session=True])` so the daemon survives the parent process. Logs to `data/qdrant.log` at `info,actix_web=warn` (Qdrant's own events, not each request); past 10 MB the log keeps its last megabyte in `qdrant.log.1` and starts again, at start everywhere and on connect on Linux and macOS ([ADR 0204](adr/0204-qdrant-logs-its-own-events-and-its-log-stays-bounded.md)). PID written to `data/qdrant.pid`.
+- **First call**: downloads the pinned Qdrant binary (v1.17.1: a 28–35 MB download that unpacks to 96 MB on Linux x64 and 83 MB on Windows x64; [ADR 0063](adr/0063-auto-spawned-local-qdrant-server.md) records its measured memory) from GitHub releases into `data/qdrant-bin/`, then `subprocess.Popen([..., start_new_session=True])` so the daemon survives the parent process. Logs to `data/qdrant.log` at `info,actix_web=warn` (Qdrant's own events, not each request); past 10 MB the log keeps its last megabyte in `qdrant.log.1` and starts again, at start everywhere and on connect on Linux and macOS ([ADR 0204](adr/0204-qdrant-logs-its-own-events-and-its-log-stays-bounded.md)). PID written to `data/qdrant.pid` and the process's start time to `data/qdrant.started`, so `imprint server stop` signals only the daemon this data folder started, never a process that got the PID later. A daemon that exits while starting (its port taken, a bad setting) is reported at once with the last lines of its log, and the binary download fails after 15 minutes in all. A process's client starts the daemon again when it finds it gone (killed or crashed) and makes the call once more; a daemon stopped on purpose (`imprint server stop`, `imprint wipe`, `imprint disable`) stays down, marked by `data/qdrant.stopped`, until a command starts it.
 - **Subsequent calls**: cheap HTTP probe to `/readyz` — returns immediately if alive.
 - **Storage**: `data/qdrant_storage/` (collection data) + `data/qdrant_snapshots/`. Both gitignored.
 - **Network**: managed HTTP/gRPC bind only to loopback; nonlocal auto-spawn settings fail before probing/downloading. Cluster mode and browser CORS are explicitly disabled, including when inherited Qdrant environment settings enable them. See [ADR 0024](adr/0024-enforce-local-service-boundaries.md).
+- **Key**: the managed daemon requires the API key in `data/qdrant.key` (readable by the user alone, made on first use) on every request but its health probes, and every Imprint client sends it through `qdrant_runner.client()`. A daemon an earlier release started requires none until `imprint server stop`; `imprint status` says so. See [ADR 0345](adr/0345-imprints-qdrant-requires-a-key-every-imprint-client-sends.md).
 - **Shutdown**: `imprint server stop` (or `imprint disable`) sends SIGTERM via the PID file.
 
 | Env var | Default | Purpose |
@@ -201,8 +202,9 @@ sequenceDiagram
 | `IMPRINT_QDRANT_VERSION` | `v1.17.1` | Pinned release tag |
 | `IMPRINT_QDRANT_BIN` | (auto) | Override binary path (e.g. system-installed qdrant) |
 | `IMPRINT_QDRANT_NO_SPAWN` | `0` | Set `1` to disable auto-spawn — connect to your own managed server |
+| `IMPRINT_QDRANT_API_KEY` | (from `data/qdrant.key`) | The key Imprint sends and its managed daemon requires; env-only |
 
-**Bring your own server**: set `IMPRINT_QDRANT_NO_SPAWN=1` and point `IMPRINT_QDRANT_HOST` at a separately managed Qdrant. For local Docker, publish `docker run -p 127.0.0.1:6333:6333 qdrant/qdrant`. Remote server isolation, authentication and TLS are the operator's responsibility; changing the client host does not secure that server.
+**Bring your own server**: set `IMPRINT_QDRANT_NO_SPAWN=1` and point `IMPRINT_QDRANT_HOST` at a separately managed Qdrant. For local Docker, publish `docker run -p 127.0.0.1:6333:6333 qdrant/qdrant`. Remote server isolation, authentication and TLS are the operator's responsibility; changing the client host does not secure that server. If it requires an API key, put the key in `data/qdrant.key` or `IMPRINT_QDRANT_API_KEY`.
 
 ## Concurrency: Command Queue
 

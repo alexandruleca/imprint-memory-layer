@@ -206,9 +206,7 @@ func workspaceDelete(projectDir, dataDir, name string) {
 			"-c", fmt.Sprintf(`
 from imprint import qdrant_runner, source_snapshots
 source_snapshots.remove(workspace=%q)
-from qdrant_client import QdrantClient
-h, p = qdrant_runner.ensure_running()
-c = QdrantClient(host=h, port=p, timeout=10)
+c = qdrant_runner.client(timeout=10)
 try:
     c.delete_collection(%q)
     print("deleted")
