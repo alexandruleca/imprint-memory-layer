@@ -71,7 +71,12 @@ def imprint_env() -> dict:
 
 def seed(spec: dict) -> dict:
     """Fresh data dir, one workspace, the memories stored in order through the MCP store tool."""
+    env = {**clean_env(), **imprint_env()}
     if DATA_DIR.exists():
+        # An earlier run's daemon outlives its sessions; wiped from under it, it
+        # would refuse the new folder's key.
+        subprocess.run([sys.executable, '-c', 'from imprint import qdrant_runner; qdrant_runner.stop()'],
+                       cwd=REPO, env=env, check=True, timeout=60)
         shutil.rmtree(DATA_DIR)
     DATA_DIR.mkdir(parents=True)
     models = REPO.parent / 'imprint-memory-layer' / 'evals' / 'longmemeval' / '.data'
@@ -87,9 +92,10 @@ def seed(spec: dict) -> dict:
             '    reply = server.store(m["content"], project=spec["project"], type=m["type"], workspace=%r)\n'
             '    ids[m["key"]] = re.search(r"\\[([0-9a-f]{16})\\]", reply).group(1)\n'
             'print(json.dumps(ids))\n' % WORKSPACE)
-    env = {**clean_env(), **imprint_env()}
     out = subprocess.run([sys.executable, '-c', code, str(HERE / 'tasks.json')], cwd=REPO, env=env,
-                         capture_output=True, text=True, check=True, timeout=900)
+                         capture_output=True, text=True, timeout=900)
+    if out.returncode:
+        raise SystemExit(f'seeding the memories failed:\n{out.stderr[-2000:]}')
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
