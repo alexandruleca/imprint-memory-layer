@@ -42,7 +42,7 @@ from . import commands
 from . import queue as job_queue
 from . import updates
 from . import dashboard_auth
-from .http_security import local_origin, local_host, loopback_address, own_origin
+from .http_security import NoFraming, local_origin, local_host, loopback_address, own_origin
 from .workspace_policy import workspace_name
 from .processes import is_alive
 
@@ -165,6 +165,10 @@ async def invalidate_summaries_after_writes(request: Request, call_next):
         from . import dashboard_summary
         dashboard_summary.invalidate()
     return response
+
+
+# Added last, so it wraps every other middleware: their refusals carry it too (ADR 0356).
+app.add_middleware(NoFraming)
 
 
 def _scheduled_prompt(entry: dict) -> dict:

@@ -107,6 +107,43 @@ class APIBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 200)
             self.assertNotIn('access-control-allow-origin', response.headers)
 
+    async def test_no_page_of_another_origin_may_frame_the_dashboard(self):
+        # ADR 0356: every response says so, the person's pages, the API and refusals alike.
+        for peer, path, headers in ((('127.0.0.1', 1234), '/api/ping', {}),
+                                    (('127.0.0.1', 1234), '/', {}),
+                                    (('127.0.0.1', 1234), '/api/ping', {'Origin': 'http://localhost:3000'}),
+                                    (('203.0.113.1', 1234), '/', {}),
+                                    (('127.0.0.1', 1234), '/api/ping', {'Host': 'evil.example'})):
+            response = await self.request(peer, path=path, headers=headers)
+            self.assertEqual(response.headers.get_list('content-security-policy'), ["frame-ancestors 'self'"],
+                             (peer, path, headers))
+            self.assertEqual(response.headers.get_list('x-frame-options'), ['SAMEORIGIN'], (peer, path, headers))
+
+    async def test_the_dashboards_pages_are_never_framed_by_another_origin(self):
+        import tempfile
+        from pathlib import Path
+        from starlette.applications import Starlette
+        from starlette.staticfiles import StaticFiles
+        from imprint.http_security import NoFraming
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'index.html').write_text('<html>dashboard</html>')
+            pages = Starlette()
+            pages.mount('/', StaticFiles(directory=folder, html=True))
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=NoFraming(pages)),
+                                         base_url='http://127.0.0.1:8420') as client:
+                response = await client.get('/')
+        self.assertIn('dashboard', response.text)
+        self.assertEqual(response.headers['content-security-policy'], "frame-ancestors 'self'")
+        self.assertEqual(response.headers['x-frame-options'], 'SAMEORIGIN')
+
+    def test_a_policy_of_its_own_keeps_its_rules_and_gains_the_framing_rule(self):
+        from imprint.http_security import framing_headers
+        self.assertEqual(framing_headers([(b'Content-Security-Policy', b"default-src 'self';")]),
+                         [(b'Content-Security-Policy', b"default-src 'self'; frame-ancestors 'self'"),
+                          (b'x-frame-options', b'SAMEORIGIN')])
+        own = [(b'content-security-policy', b"frame-ancestors 'none'"), (b'x-frame-options', b'DENY')]
+        self.assertEqual(framing_headers(own), own)
+
     async def test_local_connections_and_browser_boundaries(self):
         for address in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
             self.assertEqual((await self.request((address, 1234))).status_code, 200)
@@ -210,6 +247,17 @@ class LegacyGraphBoundaryTests(unittest.TestCase):
                 self.assertEqual(response.status, 200)
                 self.assertIsNone(response.getheader('Access-Control-Allow-Origin'))
                 self.assertIn(b'<html', response.read())
+                # No page of another origin may frame it (ADR 0356), and refusals say so too.
+                self.assertEqual(response.getheader('Content-Security-Policy'), "frame-ancestors 'self'")
+                self.assertEqual(response.getheader('X-Frame-Options'), 'SAMEORIGIN')
+            finally:
+                connection.close()
+            connection = http.client.HTTPConnection(*server.server_address, timeout=slack(10))
+            try:
+                connection.request('GET', '/', headers={'Origin': 'http://localhost:3000'})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 403)
+                self.assertEqual(response.getheader('X-Frame-Options'), 'SAMEORIGIN')
             finally:
                 connection.close()
         finally:

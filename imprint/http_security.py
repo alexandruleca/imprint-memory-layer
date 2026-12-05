@@ -36,3 +36,42 @@ def own_origin(origin: str, host: str) -> bool:
     """True when a browser Origin is the listener's own: http:// and the loopback Host
     the request was sent to. A page on another port of this machine is another origin (ADR 0355)."""
     return local_host(host) and origin == 'http://' + host
+
+
+# No page of another origin may embed the dashboard in a frame; its own pages may (ADR 0356).
+FRAME_ANCESTORS = "frame-ancestors 'self'"
+FRAME_HEADERS = (('Content-Security-Policy', FRAME_ANCESTORS), ('X-Frame-Options', 'SAMEORIGIN'))
+
+
+def framing_headers(headers: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
+    """``headers`` of an HTTP response with the dashboard's framing rule:
+    added where absent, and ``frame-ancestors`` joined to a policy that has none."""
+    out, present = [], set()
+    for name, value in headers:
+        lower = name.lower()
+        if lower == b'content-security-policy' and b'frame-ancestors' not in value.lower():
+            value = value.rstrip(b'; ') + b'; ' + FRAME_ANCESTORS.encode()
+        present.add(lower)
+        out.append((name, value))
+    return out + [(name.lower().encode(), value.encode()) for name, value in FRAME_HEADERS
+                  if name.lower().encode() not in present]
+
+
+class NoFraming:
+    """ASGI middleware that puts ``framing_headers`` on every HTTP response
+    the app it wraps sends, refusals included."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http':
+            await self.app(scope, receive, send)
+            return
+
+        async def framed(message):
+            if message['type'] == 'http.response.start':
+                message = {**message, 'headers': framing_headers(list(message.get('headers', [])))}
+            await send(message)
+
+        await self.app(scope, receive, framed)
