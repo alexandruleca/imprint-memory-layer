@@ -107,7 +107,7 @@ class BeforeStartingTests(DispatchCase):
             while not (sync_pairs.get(pair['id']) or {}).get('exchange_requested'):
                 time.sleep(0.05)
             time.sleep(0.3)
-            sync_pairs.update(pair['id'], last_exchange_began=time.time())
+            sync_pairs.update(pair['id'], last_board_exchange_began=time.time())
         threading.Thread(target=sync_worker, daemon=True).start()
         with patch.object(claimcheck, 'POLL', 0.05):
             run = dispatched.run(self.task)
@@ -120,7 +120,7 @@ class BeforeStartingTests(DispatchCase):
             while not (sync_pairs.get(pair['id']) or {}).get('exchange_requested'):
                 time.sleep(0.05)
             _earlier_claim(self.task)  # the exchange brings bedrock's earlier claim
-            sync_pairs.update(pair['id'], last_exchange_began=time.time())
+            sync_pairs.update(pair['id'], last_board_exchange_began=time.time())
         threading.Thread(target=sync_worker, daemon=True).start()
         with patch.object(claimcheck, 'POLL', 0.05), self.assertRaises(dispatched.ClaimLost):
             dispatched.run(self.task)
@@ -140,7 +140,34 @@ class BeforeStartingTests(DispatchCase):
         with patch.object(claimcheck, 'POLL', 0.05):
             verdict, _ = claimcheck.confirm(self.task, 'default', 'dispatch:waiting', claimed_at, wait=0.3)
         self.assertLess(time.monotonic() - begun, 2)  # the peer never answered, and the wait still ended
-        self.assertEqual(verdict, claimcheck.HELD)
+        self.assertEqual(verdict, claimcheck.UNCONFIRMED)
+
+    def test_a_paused_peer_or_receive_only_pair_cannot_confirm_a_claim(self):
+        pair = _pair(seen=30)
+        actor = tasks.agent('dispatch:waiting', client='claude-code')
+        tasks.claim(self.task, actor=actor)
+        claimed_at = time.time()
+        for direction in ('both', 'receive'):
+            with self.subTest(direction=direction):
+                # The worker can finish its attempt even though the peer
+                # paused sync or the local pairing cannot send to it.
+                sync_pairs.update(pair['id'], direction=direction, last_exchange_began=time.time())
+                with patch.object(claimcheck, 'POLL', 0.05):
+                    verdict, reason = claimcheck.confirm(self.task, 'default', 'dispatch:waiting',
+                                                         claimed_at, wait=0.1)
+                self.assertEqual(verdict, claimcheck.UNCONFIRMED)
+                self.assertIn('bedrock', reason)
+
+    def test_receive_only_pair_leaves_the_task_ready_and_records_the_reason(self):
+        pair = _pair(seen=30)
+        sync_pairs.update(pair['id'], direction='receive')
+        with self.assertRaisesRegex(dispatched.ClaimUnconfirmed, 'receive-only'):
+            dispatched.run(self.task)
+        self.assertFalse(self.record.exists())
+        self.assertEqual(tasks.get(self.task)['status'], 'ready')
+        run = store.recent(1)[0]
+        self.assertEqual(run['outcome'], 'stopped')
+        self.assertIn('Board delivery to bedrock', run['detail'])
 
     def test_a_claim_the_person_released_while_waiting_starts_nothing(self):
         pair = _pair(seen=30)
@@ -149,7 +176,7 @@ class BeforeStartingTests(DispatchCase):
             while not (sync_pairs.get(pair['id']) or {}).get('exchange_requested'):
                 time.sleep(0.05)
             tasks.release(self.task, actor=tasks.USER)
-            sync_pairs.update(pair['id'], last_exchange_began=time.time())
+            sync_pairs.update(pair['id'], last_board_exchange_began=time.time())
         threading.Thread(target=person, daemon=True).start()
         with patch.object(claimcheck, 'POLL', 0.05), self.assertRaises(dispatched.ClaimLost):
             dispatched.run(self.task)
@@ -165,7 +192,7 @@ class BeforeStartingTests(DispatchCase):
             while not (sync_pairs.get(pair['id']) or {}).get('exchange_requested'):
                 time.sleep(0.05)
             _a_task_of_its_own(self.task)  # the exchange brings a Task that names it as its Feature
-            sync_pairs.update(pair['id'], last_exchange_began=time.time())
+            sync_pairs.update(pair['id'], last_board_exchange_began=time.time())
         threading.Thread(target=sync_worker, daemon=True).start()
         with patch.object(claimcheck, 'POLL', 0.05), self.assertRaises(dispatched.ClaimLost):
             dispatched.run(self.task)

@@ -122,6 +122,7 @@ A project whose branch tracks no remote has all its work only here, so its quiet
 A claim is a lease, not a lock, and the Board runs work at least once, not exactly once.
 Two devices can claim a Task within the same minute, and a takeover can overlap a holder that was only slow; the earlier claim holds and the other holder is told to stop, but its work stays on its branch.
 Landing a branch whose work the base already holds changes nothing. The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) has the rest.
+Before a Dispatched client starts, each enabled peer seen in the last ten minutes must complete an outbound Board reconciliation that began after the claim. A peer that has paused sync, a local receive-only pairing, or a timeout can hold startup. The run records which device could not confirm delivery. See [ADR 0348](adr/0348-dispatch-waits-for-outbound-board-delivery.md).
 
 ## Dispatched sessions
 

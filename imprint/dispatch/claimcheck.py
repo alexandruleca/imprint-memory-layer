@@ -6,8 +6,8 @@ sync exchange at once and waits, at most ``WAIT_SECONDS``, until an
 exchange that began after its claim has completed with every enabled pair
 of the Task's workspace seen in the last ``SEEN_WITHIN`` seconds; a pair
 not seen that recently is not waited for. Then it starts the client only
-if its claim still holds. While the session runs, the Dispatcher checks
-the claim and stops the session itself when it no longer holds it: lost
+if its claim still holds and the exchange confirmed Board delivery. While
+the session runs, the Dispatcher checks the claim and stops it when lost
 to another session's claim, released, or ended by the person (ADR 0225).
 """
 
@@ -32,6 +32,7 @@ def peers(workspace: str, now: float | None = None) -> list[dict]:
 
 
 HELD, LOST, FINISHED, RELEASED, ENDED = 'held', 'lost', 'finished', 'released', 'ended'
+UNCONFIRMED = 'unconfirmed'
 _MOVES = {'review': 'moved the Task to Review', 'done': 'moved the Task to Done', 'cancelled': 'cancelled the Task'}
 
 
@@ -113,22 +114,33 @@ def confirm(task: str, workspace: str, session: str, claimed_at: float, *, on_wa
     """Wait until the claim ``session`` made at ``claimed_at`` has reached
     the paired devices to wait for, then say how it stands (``standing``):
     (HELD, None) when the client may start."""
-    exchange(workspace, claimed_at, on_wait=on_wait, wait=wait)
-    return standing(task, workspace, session)
+    reason = exchange(workspace, claimed_at, on_wait=on_wait, wait=wait)
+    verdict = standing(task, workspace, session)
+    return (UNCONFIRMED, reason) if reason and verdict[0] == HELD else verdict
 
 
-def exchange(workspace: str, claimed_at: float, *, on_wait=None, wait: float = WAIT_SECONDS) -> None:
-    """Give recently seen peers a chance to exchange a newly recorded Board event."""
+def exchange(workspace: str, claimed_at: float, *, on_wait=None, wait: float = WAIT_SECONDS) -> str | None:
+    """Wait for outbound Board reconciliation, returning a reason if it cannot be confirmed."""
     from .. import sync_pairs
-    waiting = peers(workspace)
-    if waiting:
-        sync_pairs.request_exchange([pair['id'] for pair in waiting])
-        deadline = time.monotonic() + wait
-        ids = {pair['id'] for pair in waiting}
-        while time.monotonic() < deadline:
-            fresh = [pair for pair in sync_pairs.pairs() if pair['id'] in ids]
-            if all(float(pair.get('last_exchange_began') or 0) >= claimed_at for pair in fresh):
-                break
-            if on_wait:
-                on_wait()
-            time.sleep(POLL)
+    ids = {pair['id'] for pair in peers(workspace)}
+    if not ids:
+        return None
+    sync_pairs.request_exchange(ids)
+    deadline = time.monotonic() + wait
+    while True:
+        pending = [pair for pair in sync_pairs.pairs() if pair['id'] in ids and pair['enabled']
+                   and pair['state'] == 'active' and float(pair.get('last_board_exchange_began') or 0) < claimed_at]
+        if not pending:
+            return None
+        for pair in pending:
+            name = pair['peer'].get('hostname') or pair['id']
+            if pair['direction'] == 'receive':
+                return f'Board delivery to {name} is unavailable on a receive-only pairing'
+            if float(pair.get('last_exchange_began') or 0) >= claimed_at:
+                return f'sync with {name} ended without confirming Board delivery'
+        if time.monotonic() >= deadline:
+            names = ', '.join(pair['peer'].get('hostname') or pair['id'] for pair in pending)
+            return f'timed out confirming Board delivery to {names}'
+        if on_wait:
+            on_wait()
+        time.sleep(POLL)

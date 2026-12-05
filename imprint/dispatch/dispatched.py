@@ -74,6 +74,10 @@ class ClaimLost(LookupError):
     """Another device's earlier claim on the Task won (ADR 0224)."""
 
 
+class ClaimUnconfirmed(LookupError):
+    """A recent peer did not confirm delivery of the Board claim."""
+
+
 class Cancelled(Exception):
     """The run was called off before its client started, such as when the
     Dispatcher was switched off while its claim travelled (T-2tsmh): the
@@ -1114,7 +1118,9 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             mend_refs['mend_claim'] = reservation['id']
             run['refs'] = json.dumps(mend_refs)
             store.update(run_id, refs=run['refs'])
-            claimcheck.exchange(workspace, time.time(), on_wait=waiting)
+            delivery_problem = claimcheck.exchange(workspace, time.time(), on_wait=waiting)
+            if delivery_problem:
+                raise ClaimUnconfirmed(delivery_problem)
             if not mending.holds_claim(run):
                 store.update(run_id, ended_at=time.time(), outcome='refused',
                              detail='another device claimed the mending first')
@@ -1128,6 +1134,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             if verdict == claimcheck.LOST:
                 finish(run_id, None, lost=who, started=False)
                 raise ClaimLost(f"{state['id']} was claimed first by {who}: no session started")
+            if verdict == claimcheck.UNCONFIRMED:
+                raise ClaimUnconfirmed(who)
             if verdict != claimcheck.HELD:
                 finish(run_id, None, reason=f'was not started: {who or "its claim ended"}', stopped=True, started=False)
                 raise ClaimLost(f"{state['id']}: {who or 'its claim ended'} before the session started")
@@ -1249,7 +1257,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
             pass  # The client ended at once; its log says why.
     except ClaimLost:
         raise
-    except Cancelled as called_off:
+    except (Cancelled, ClaimUnconfirmed) as called_off:
         finish(run_id, None, reason=f'was not started: {called_off}', stopped=True, started=False)
         raise
     except Exception as error:
