@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from imprint import config, vectorstore as vs, imprint_graph as kg
 from imprint import topics as _topics
 from imprint import chat as chat_mod, chat_store
-from imprint.http_security import local_host, loopback_address, own_origin
+from imprint.http_security import FRAME_HEADERS, local_host, loopback_address, own_origin
 from qdrant_client import models as qm
 
 DEFAULT_PORT = 8420
@@ -3474,6 +3474,12 @@ class VizHandler(http.server.BaseHTTPRequestHandler):
             self.send_error(403, "Only local dashboard requests are allowed")
             return False
         return True
+
+    def end_headers(self):
+        # No page of another origin may embed it (ADR 0359).
+        for name, value in FRAME_HEADERS:
+            self.send_header(name, value)
+        super().end_headers()
 
     def do_GET(self):
         parsed = urlparse(self.path)

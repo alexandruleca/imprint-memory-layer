@@ -42,7 +42,7 @@ from . import commands
 from . import queue as job_queue
 from . import updates
 from . import dashboard_auth
-from .http_security import local_origin, local_host, loopback_address, own_origin
+from .http_security import NoFraming, local_origin, local_host, loopback_address, own_origin
 from .workspace_policy import workspace_name
 from .processes import is_alive
 
@@ -165,6 +165,10 @@ async def invalidate_summaries_after_writes(request: Request, call_next):
         from . import dashboard_summary
         dashboard_summary.invalidate()
     return response
+
+
+# Added last, so it wraps every other middleware: their refusals carry it too (ADR 0359).
+app.add_middleware(NoFraming)
 
 
 def _scheduled_prompt(entry: dict) -> dict:
@@ -2711,8 +2715,10 @@ class DashboardServer(uvicorn.Server):
     """
 
     def __init__(self, host: str = "127.0.0.1", port: int = 8420):
+        # NoFraming outside the app too: the error page Starlette writes for an
+        # unhandled exception comes from outside its middleware (ADR 0359).
         super().__init__(uvicorn.Config(
-            app, host=host, port=port, log_level="info", proxy_headers=False,
+            NoFraming(app), host=host, port=port, log_level="info", proxy_headers=False,
             ws_max_size=2_000_000, timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
         ))
         self.restart_requested = False
