@@ -171,13 +171,14 @@ def _tick(conn: sqlite3.Connection) -> str:
     wall, counter = (row['wall'], row['counter']) if row else (0, -1)
     if wall > now + _AHEAD_MS:
         # Past the latest time a peer may send (ADR 0375). A clock this device
-        # set back keeps its order: its own events reach that far. One an import
-        # moved there before imports were bounded goes back to the latest
-        # timestamp within the bound, so peers take what it writes next and it
-        # still sorts after every event held here within the bound.
+        # set back keeps its order: this device's own clock once read that far,
+        # as its events' recorded_at show. One an import moved there before
+        # imports were bounded, past anything this device's clock ever read,
+        # goes back to the latest timestamp within the bound, so peers take what
+        # it writes next and it still sorts after every event held within it.
         from .actors import _device
-        own = _latest_hlc(conn, 'SELECT hlc FROM events WHERE device = ? ORDER BY hlc DESC LIMIT 50', (_device(),))
-        if own is None or own < (wall, counter):
+        reached = conn.execute('SELECT max(recorded_at) AS at FROM events WHERE device = ?', (_device(),)).fetchone()['at']
+        if reached is None or wall > float(reached) * 1000 + _AHEAD_MS:
             bound = f'{now + _AHEAD_MS:013d}.9999'
             within = _latest_hlc(conn, 'SELECT hlc FROM events WHERE hlc <= ? ORDER BY hlc DESC LIMIT 50', (bound,))
             wall, counter = within or (0, -1)

@@ -41,8 +41,8 @@ Times compared only with each other stay as their origin sent them.
 - **Recordings** keep their `started_at` as sent: every device holds the same value for a recording, so a deletion always names it exactly.
 - **Board events** are kept as sent.
   The Board's clock never moves past the bound for an imported event ([`tasks/merge.py`](../../imprint/tasks/merge.py)).
-- **The Board's clock.** It keeps its order when this device's own clock is set back, as before: its own events reach that far.
-  A clock an import moved past the bound before this record, beyond anything this device wrote, goes back to the latest timestamp held here within the bound, so what it writes next still sorts after every event it holds within the bound.
+- **The Board's clock.** It keeps its order when this device's own clock is set back, as before: this device's clock once read that far, as its events' `recorded_at` show.
+  A clock an import moved past the bound before this record, beyond anything this device's own clock ever read, goes back to the latest timestamp held here within the bound, even when this device has written events at the far value since. What it writes next still sorts after every event it holds within the bound.
   A timestamp that would need a fourteenth digit starts again from now, and timestamps not in the thirteen-and-four form are passed over ([`tasks/store.py`](../../imprint/tasks/store.py), `_tick`).
 - **Leases** keep their version as sent, so both devices' manifests agree and a renewal is not sent or taken again.
   A remote lease is live from when it arrived (ADR 0360), so a version far ahead keeps nothing live.
@@ -93,13 +93,13 @@ On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment:
   - a deletion dated far ahead is applied, kept at the bound and expires after its retention;
   - one kept before the bound is lowered once, while the deleted copy's time stays;
   - a refusal dated far ahead is kept at the bound;
-  - a copy stored far ahead of its arrival is reached by a deletion two days later;
+  - a copy stored far ahead of its arrival is reached by a deletion two days later, and a deletion applied from another device reaches a copy stored three days ago that its origin dated decades ahead;
   - a copy from a clock three days ahead, deleted here, is matched on its origin and kept out when sent back.
 - `tests/test_tasks_sync.py`, `PeerClockTests`:
   - an event stamped near the end of the thirteen digits is kept as sent while this clock stays within the bound;
-  - a clock an earlier import moved there starts again after every event held within the bound;
+  - a clock an earlier import moved there starts again after every event held within the bound, also when this device wrote events at the far value since;
   - a clock this device set back keeps its order and never takes a fourteenth digit;
   - timestamps peers cannot read do not stop the clock;
   - a lease versioned far ahead is kept as sent, its progress at its stamp, and is not taken again when offered again.
-- Nine of the ten tests fail on the code before this record. The tenth, the copy from a clock three days ahead, guards the behaviour a first version of this change broke.
+- Eleven of the twelve tests fail on the code before this record. The twelfth, the copy from a clock three days ahead, guards the behaviour a first version of this change broke.
 - The existing deletion, Board, lease and recording tests pass, among them the peer whose clock is set back weeks between runs.

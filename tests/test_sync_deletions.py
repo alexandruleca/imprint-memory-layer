@@ -445,6 +445,19 @@ class PeerClockTests(StoreCase):
         # Without the bound it would count as recorded decades from now.
         self.assertFalse(sync_deletions.covers(two_days, None, sync_deletions.copy_time(stored)))
 
+    def test_a_deletion_from_another_device_reaches_a_copy_stored_long_before_its_time(self):
+        """A copy stored here three days ago whose origin dated it decades
+        ahead counts as recorded a day after it arrived, so a deletion made
+        now reaches it."""
+        mid, = self.store(['stored three days ago, dated decades ahead'])
+        client, coll = vs._ensure_collection()
+        now = time.time()
+        client.set_payload(coll, {'recorded_at': self.FAR, 'timestamp': now - 3 * 86400},
+                           points=[vs._point_uuid(mid)])
+        gone = sync_deletions.apply(self.workspace, {'memories': {mid: now}}, {'memories': {mid: 0.0}})
+        self.assertEqual(gone, {'memories': [mid]})
+        self.assertEqual(self.ids(), [])
+
     def test_a_copy_from_a_clock_days_ahead_is_deleted_on_its_origin_and_kept_out(self):
         """The person deletes here a memory a device whose clock ran three days
         ahead recorded: the deletion carries that copy's own time, so the origin

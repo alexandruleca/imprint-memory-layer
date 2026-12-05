@@ -540,11 +540,22 @@ class PeerClockTests(unittest.TestCase):
 
     def test_a_clock_this_device_set_back_keeps_its_order_and_its_digits(self):
         from imprint.tasks import merge, store
-        with store._writing(None) as conn:  # this device's own last event, at the format's end
-            conn.execute("UPDATE events SET hlc = '9999999999999.9998' WHERE kind = 'created'")
+        with store._writing(None) as conn:  # this device's own clock once read the format's end
+            conn.execute("UPDATE events SET hlc = '9999999999999.9998', recorded_at = 9999999999.999 "
+                         "WHERE kind = 'created'")
             conn.execute('UPDATE clock SET wall = 9999999999999, counter = 9998')
         self.assertEqual(self.clock(), '9999999999999.9999')  # its order kept while the digits last
         self.assertRegex(self.clock(), merge._HLC)  # never 14 digits
+
+    def test_a_clock_an_import_moved_far_ahead_starts_again_even_after_this_device_wrote_past_it(self):
+        from imprint import peer_clock
+        from imprint.tasks import merge, store
+        with store._writing(None) as conn:  # an earlier release followed an import, then wrote its own event there
+            conn.execute("UPDATE events SET hlc = '4000000000000.0001' WHERE kind = 'created'")
+            conn.execute('UPDATE clock SET wall = 4000000000000, counter = 1')
+        stamp = self.clock()
+        self.assertRegex(stamp, merge._HLC)
+        self.assertLessEqual(int(stamp[:13]), peer_clock.latest() * 1000)
 
     def test_timestamps_peers_cannot_read_never_stop_the_clock(self):
         from imprint.tasks import merge, store
