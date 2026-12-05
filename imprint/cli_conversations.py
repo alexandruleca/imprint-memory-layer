@@ -108,7 +108,7 @@ def _build_exchange(user_msgs: list[str], assistant_msgs: list[str], title: str)
 
     Concats ALL assistant messages between user turns (preserves multi-turn
     flow + tool-call narration). No line cap, no code-heavy skip, no
-    truncation — long exchanges are split downstream by chunker.chunk_prose.
+    truncation — long exchanges are split downstream into source spans.
     """
     user_text = _clean_user_text("\n".join(user_msgs))
 

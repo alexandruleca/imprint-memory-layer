@@ -3,8 +3,9 @@ title: ADR 0033 — Stored secret settings
 description: Persist the Hugging Face token as a masked secret setting in config.json, resolved per download with HF_TOKEN taking precedence.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-10-24
+- Amended by: [ADR 0354](0354-the-legacy-chonkie-chunking-helpers-are-removed.md) — no Chonkie model2vec fallback downloads outside the stored token
 - Related: [ADR 0004](0004-runtime-dependencies-and-local-boundaries.md) (model materialization), [ADR 0024](0024-enforce-local-service-boundaries.md) (local service boundaries)
 - Restructured: 2026-10-25
 
