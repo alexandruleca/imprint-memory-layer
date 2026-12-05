@@ -11,8 +11,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
+	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -360,8 +363,22 @@ func TestRelayDisconnectsAPeerSendingTooMuchAlone(t *testing.T) {
 func TestRelayClosesOversizedMessages(t *testing.T) {
 	base := newTestRelay(t)
 	room := nextRoom(t)
-	_ = dialRole(t, base, room, "consumer")
+	consumer := dialRole(t, base, room, "consumer")
+	consumer.SetReadLimit(-1)
 	waitJoined(t, room, "consumer")
+	// The relay streams the message to the consumer as it reads it, then
+	// ends the consumer's connection once the message passes the limit: the
+	// consumer must see an error, never the part it got as a whole message.
+	received := make(chan error, 1)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(20*time.Second))
+		defer cancel()
+		_, reader, err := consumer.Reader(ctx)
+		if err == nil {
+			_, err = io.Copy(io.Discard, reader)
+		}
+		received <- err
+	}()
 
 	// The relay refuses the frame once it has read past the limit, while the
 	// rest is still being sent. A websocket client still writing holds its
@@ -394,6 +411,14 @@ func TestRelayClosesOversizedMessages(t *testing.T) {
 	}
 	if frame[0] != 0x88 || websocket.StatusCode(binary.BigEndian.Uint16(frame[2:])) != websocket.StatusMessageTooBig {
 		t.Fatalf("oversized message not refused with %v: frame % x", websocket.StatusMessageTooBig, frame)
+	}
+	select {
+	case err := <-received:
+		if err == nil {
+			t.Fatal("the consumer received part of an oversized message as a whole message")
+		}
+	case <-time.After(testtime.Slack(20 * time.Second)):
+		t.Fatal("the consumer's connection was not ended after the oversized message")
 	}
 }
 
@@ -626,6 +651,9 @@ func TestRelayKeepsOneWayPairedStreamsOpen(t *testing.T) {
 	if _, _, err := provider.Read(ctx); err != nil {
 		t.Fatal(err)
 	}
+	// The consumer, the silent side, never sends: its connection outlives
+	// the transfer deadline several times over between messages.
+	shortTransferDeadline(t, 150*time.Millisecond)
 	const frames = 12
 	go func() {
 		for i := 0; i < frames; i++ {
@@ -703,5 +731,208 @@ func TestRelayRefusesHeldDataBeyondRoomCapacityBeforeBuffering(t *testing.T) {
 	}
 	if err == nil {
 		t.Fatal("expected refusal after the room's held limit")
+	}
+}
+
+// shortTransferDeadline lets a test cross the per-transfer deadline.
+func shortTransferDeadline(t *testing.T, d time.Duration) {
+	t.Helper()
+	saved := relayFrameTimeout
+	relayFrameTimeout = d
+	t.Cleanup(func() { relayFrameTimeout = saved })
+}
+
+// pairedRoom joins a consumer, then a provider, both ready to forward.
+func pairedRoom(t *testing.T) (provider, consumer *websocket.Conn) {
+	t.Helper()
+	base := newTestRelay(t)
+	room := nextRoom(t)
+	consumer = dialRole(t, base, room, "consumer")
+	consumer.SetReadLimit(-1)
+	waitJoined(t, room, "consumer")
+	provider = dialRole(t, base, room, "provider")
+	provider.SetReadLimit(-1)
+	waitJoined(t, room, "provider")
+	return provider, consumer
+}
+
+// TestRelayStreamsAPairedMessageAsItArrives: a paired room passes each piece
+// on as it arrives, so the relay holds a piece per connection, never the
+// message: the consumer reads the start of a 48 MiB message while the provider
+// has not finished it, and the relay's heap stays far below the message.
+func TestRelayStreamsAPairedMessageAsItArrives(t *testing.T) {
+	provider, consumer := pairedRoom(t)
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(30*time.Second))
+	defer cancel()
+	const sent = 48 << 20
+	piece := make([]byte, relayThroughputChunk)
+	for i := range piece {
+		piece[i] = byte(i % 251)
+	}
+	got := make(chan int64, 1)
+	var receivedSoFar atomic.Int64
+	go func() {
+		_, reader, err := consumer.Reader(ctx)
+		if err != nil {
+			got <- -1
+			return
+		}
+		buf := make([]byte, relayThroughputChunk)
+		for {
+			n, err := reader.Read(buf)
+			receivedSoFar.Add(int64(n))
+			if err != nil {
+				got <- receivedSoFar.Load()
+				return
+			}
+		}
+	}()
+	runtime.GC()
+	var before runtime.MemStats
+	runtime.ReadMemStats(&before)
+	w, err := provider.Writer(ctx, websocket.MessageBinary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for written := 0; written < sent; written += len(piece) {
+		if _, err := w.Write(piece); err != nil {
+			t.Fatalf("provider write after %d bytes: %v", written, err)
+		}
+	}
+	// The message is not finished: the consumer must already have it all but
+	// the last piece, which the provider's client keeps until the message ends.
+	for deadline := time.Now().Add(testtime.Slack(15 * time.Second)); receivedSoFar.Load() < sent-relayThroughputChunk; {
+		if time.Now().After(deadline) {
+			t.Fatalf("the consumer got %d of %d bytes before the message ended: the relay waits for whole messages",
+				receivedSoFar.Load(), sent)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	runtime.GC()
+	var during runtime.MemStats
+	runtime.ReadMemStats(&during)
+	if grown := int64(during.HeapAlloc) - int64(before.HeapAlloc); grown > 8<<20 {
+		t.Fatalf("the heap grew %d bytes with a %d-byte message in flight", grown, sent)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case n := <-got:
+		if n != sent {
+			t.Fatalf("the consumer got %d bytes, want %d", n, sent)
+		}
+	case <-ctx.Done():
+		t.Fatal("the message never ended at the consumer")
+	}
+}
+
+// maskedFrame is a client frame with a zero mask and a payload under 126
+// bytes: first is FIN and the opcode (0x02 binary, 0x00 continuation).
+func maskedFrame(first byte, payload ...byte) []byte {
+	return append([]byte{first, 0x80 | byte(len(payload)), 0, 0, 0, 0}, payload...)
+}
+
+// TestRelayCutsAStalledTransferButNotASlowOne: a message that keeps moving,
+// however slowly, goes on; one that moves at neither end within the deadline
+// is cut, and the consumer sees an error, never a message.
+func TestRelayCutsAStalledTransferButNotASlowOne(t *testing.T) {
+	shortTransferDeadline(t, 300*time.Millisecond)
+	base := newTestRelay(t)
+	room := nextRoom(t)
+	consumer := dialRole(t, base, room, "consumer")
+	waitJoined(t, room, "consumer")
+	provider := rawPeer(t, base, room, "provider")
+	waitJoined(t, room, "provider")
+	ctx, cancel := context.WithTimeout(context.Background(), testtime.Slack(20*time.Second))
+	defer cancel()
+	// Six one-byte pieces, 200 ms apart: 1.2 s in all, with a 300 ms deadline.
+	if _, err := provider.Write(maskedFrame(0x02, 0)); err != nil {
+		t.Fatal(err)
+	}
+	for i := byte(1); i < 6; i++ {
+		time.Sleep(200 * time.Millisecond)
+		first := byte(0x00)
+		if i == 5 {
+			first = 0x80
+		}
+		if _, err := provider.Write(maskedFrame(first, i)); err != nil {
+			t.Fatalf("slow transfer cut after %d pieces: %v", i, err)
+		}
+	}
+	if _, data, err := consumer.Read(ctx); err != nil || !bytes.Equal(data, []byte{0, 1, 2, 3, 4, 5}) {
+		t.Fatalf("slow message: %v, %v", data, err)
+	}
+	// Now a message that starts, then stops.
+	if _, err := provider.Write(maskedFrame(0x02, 's')); err != nil {
+		t.Fatal(err)
+	}
+	if _, data, err := consumer.Read(ctx); err == nil {
+		t.Fatalf("a stalled message reached the consumer as %q", data)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the stalled transfer was never cut")
+	}
+}
+
+func TestRelayCountsClientsBehindATrustedProxy(t *testing.T) {
+	request := func(remote string, forwarded ...string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/room?role=consumer", nil)
+		r.RemoteAddr = remote
+		for _, value := range forwarded {
+			r.Header.Add("X-Forwarded-For", value)
+		}
+		return r
+	}
+	saved := relayTrustedProxies
+	t.Cleanup(func() { relayTrustedProxies = saved })
+	relayTrustedProxies = nil
+	if got := relayClientAddress(request("10.0.0.5:1", "198.51.100.7")); got.String() != "10.0.0.5" {
+		t.Fatalf("with no trusted proxy the header counted: %s", got)
+	}
+	var err error
+	relayTrustedProxies, err = parseTrustedProxies("10.0.0.0/8, 192.0.2.9,::ffff:172.16.0.0/108")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		remote    string
+		forwarded []string
+		want      string
+	}{
+		{"10.0.0.5:1", []string{"198.51.100.7"}, "198.51.100.7"},
+		{"10.0.0.5:1", []string{"203.0.113.1, 198.51.100.7, 192.0.2.9"}, "198.51.100.7"}, // trusted hops skipped
+		{"10.0.0.5:1", []string{"203.0.113.1", "198.51.100.7"}, "198.51.100.7"},          // several headers
+		{"10.0.0.5:1", []string{"not an address"}, "10.0.0.5"},
+		{"10.0.0.5:1", []string{"198.51.100.7, not an address"}, "10.0.0.5"},
+		{"10.0.0.5:1", nil, "10.0.0.5"},
+		{"10.0.0.5:1", []string{"192.0.2.9"}, "192.0.2.9"},           // only proxies: the last one
+		{"203.0.113.23:1", []string{"198.51.100.7"}, "203.0.113.23"}, // untrusted socket: header ignored
+		{"[::ffff:10.1.2.3]:1", []string{"[2001:db8::1]"}, "10.1.2.3"},
+		{"[::ffff:10.1.2.3]:1", []string{"2001:db8::1"}, "2001:db8::1"},
+	} {
+		if got := relayClientAddress(request(c.remote, c.forwarded...)); got.String() != c.want {
+			t.Errorf("%s %q: counted as %s, want %s", c.remote, c.forwarded, got, c.want)
+		}
+	}
+	if _, err := parseTrustedProxies("10.0.0.0/8,nope"); err == nil {
+		t.Fatal("an unparsable proxy range was accepted")
+	}
+	// One client behind the proxy reaches its own limit; another still gets in.
+	full := netip.MustParseAddr("198.51.100.8")
+	for i := 0; i < relayAddressConnectionLimit; i++ {
+		if !reserveRelayConnection(full) {
+			t.Fatalf("could not reserve slot %d", i+1)
+		}
+		t.Cleanup(func() { releaseRelayConnection(full) })
+	}
+	for forwarded, want := range map[string]bool{"198.51.100.8": true, "198.51.100.9": false} {
+		r := request("10.0.0.5:1", forwarded)
+		r.Header.Set("Upgrade", "websocket")
+		response := httptest.NewRecorder()
+		relayHandler(relayPage).ServeHTTP(response, r)
+		if refused := response.Code == http.StatusTooManyRequests; refused != want {
+			t.Errorf("client %s: HTTP %d, refused %v, want %v", forwarded, response.Code, refused, want)
+		}
 	}
 }

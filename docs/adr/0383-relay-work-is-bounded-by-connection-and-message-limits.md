@@ -3,8 +3,9 @@ title: ADR 0383 — Relay work is bounded by connection and message limits
 description: The sync relay limits admitted sockets, room buffers and I/O time while keeping paired and one-shot sync compatible.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-12-05
+- Amended by: [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) — paired messages stream in pieces; clients behind a trusted proxy are counted one by one
 - Related: [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md), [sync](../sync.md), [threat model](../threat-model.md)
 
 ## Context

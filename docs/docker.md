@@ -210,6 +210,12 @@ includes Traefik labels with a `letsencrypt` cert resolver:
 docker stack deploy -c docker-compose.relay.yml imprint
 ```
 
+The relay counts clients by the `X-Forwarded-For` that Traefik sends from the
+overlay network's private ranges (`--trusted-proxy`), so its per-client limits
+apply to each client rather than to Traefik's one address. Keep the relay off
+any published port, and add your CDN's ranges to `--trusted-proxy` if one sits
+in front of Traefik ([sync.md](./sync.md)).
+
 Edit the `Host(...)` rule to match your domain before deploying. Updates start
 the new relay before stopping the old one and roll back if it never turns
 healthy, so an automated redeploy (below) cannot leave the relay down. Rooms

@@ -128,7 +128,8 @@ The records in force, by area. An amended record is listed with the records that
 
 ### Sync and device provenance
 
-- [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) **Relay work is bounded by connection and message limits.** The relay caps admitted sockets, waiting data and message I/O time; paired rooms forward without a process-wide slot pool and without a between-message idle timer.
+- [ADR 0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) **Relay work is bounded by connection and message limits.** The relay caps admitted sockets, waiting data and message I/O time; paired rooms forward without a process-wide slot pool and without a between-message idle timer. Amended by [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) (streamed paired messages, trusted proxies).
+- [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) **The relay streams paired messages and counts clients behind a trusted proxy.** A paired room passes each message on in 64 KiB pieces, so a connection holds one piece; `--trusted-proxy` counts a trusted proxy's connections under the client its X-Forwarded-For names, and the Swarm compose file trusts its overlay network.
 
 - [ADR 0016](0016-sync-direction-and-workspace-sharing.md) **Sync direction and workspace sharing.** Per-machine sync direction policies, per-session workspace selection and copy migration for sharing curated workspaces. Amended by [ADR 0018](0018-single-sync-implementation-and-end-to-end-encryption.md) (implementation details).
 - [ADR 0017](0017-device-provenance-and-local-project-paths.md) **Device provenance and local project paths.** Portable memory origin, current-device context and approved local project-path mappings.
@@ -842,11 +843,12 @@ Every record in number order. *Date* is when the decision was made.
 | [0380](0380-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md) | 2026-12-05 | Accepted | A failed fetch starts work from the tip Imprint last fetched |
 | [0381](0381-received-core-memories-keep-their-tier-and-a-guideline-is-active-only-with-its-approval.md) | 2026-12-05 | Accepted | Received core memories keep their tier, and a guideline is active only with its approval |
 | [0382](0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md) | 2026-12-05 | Accepted | A review decision applies only to the version the person was shown |
-| [0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) | 2026-12-05 | Accepted | Relay work is bounded by connection and message limits |
+| [0383](0383-relay-work-is-bounded-by-connection-and-message-limits.md) | 2026-12-05 | Amended by [ADR 0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) | Relay work is bounded by connection and message limits |
 | [0384](0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md) | 2026-12-05 | Accepted | Times a paired device sends are held to a day past this device's clock |
 | [0385](0385-a-refused-recording-lasts-while-its-pairing-does-and-a-removed-pairings-refusals-are-swept.md) | 2026-12-05 | Accepted | A refused recording lasts while its pairing does, and a removed pairing's refusals are swept |
 | [0386](0386-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md) | 2026-12-05 | Accepted | An agent's use_workspace for an unapproved folder waits for the person |
 | [0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md) | 2026-12-05 | Accepted | Imprint's git runs no merge driver, filter or diff program a repository's own settings define |
+| [0388](0388-the-relay-streams-paired-messages-and-counts-clients-behind-a-trusted-proxy.md) | 2026-12-05 | Accepted | The relay streams paired messages and counts clients behind a trusted proxy |
 
 ## How to write and maintain ADRs
 
