@@ -82,6 +82,55 @@ class OrganizeTests(Fixture):
         self.assertEqual(organize.decide(workspace, [{'origin': 'Desktop', 'source': 'Desktop/call.txt'}], True)['failed'][0]['error'],
                          'no pending proposal')
 
+    def test_a_move_applies_only_to_the_version_it_was_decided_on(self):
+        """ADR 0382: a proposal revised after the page showed it is not
+        accepted; it stays pending for a new decision."""
+        organize.run(use_model=False)
+        workspace = organize.review()['workspace']
+        shown = self.pending()[('', 'note/retries')]
+        with organize._db() as conn:  # Revised in place, as a later pass or a paired device does.
+            conn.execute("UPDATE proposals SET target='echo-ui', updated_at=? WHERE workspace=? AND origin='' AND source='note/retries'",
+                         (shown['updated_at'] + 1, workspace))
+        item = {'origin': '', 'source': 'note/retries'}
+        from imprint.api import app
+        client = dashboard_client(app)
+        refused = client.post('/api/organize/decide', json={'workspace': workspace, 'accept': True,
+                                                            'items': [{**item, 'updated_at': shown['updated_at']}]})
+        self.assertEqual(refused.json(), {'decided': 0, 'failed': [{**item, 'code': 'changed',
+                                          'error': 'It changed after it was shown: read it again before you decide'}]})
+        self.assertIn(('note/retries', ''), self.placed())
+        self.assertEqual(self.pending()[('', 'note/retries')]['target'], 'echo-ui')
+        self.assertEqual(client.post('/api/organize/decide', json={'workspace': workspace, 'accept': True,
+                                                                   'items': [{**item, 'updated_at': 'x'}]}).status_code, 400)
+        result = organize.decide(workspace, [{**item, 'updated_at': shown['updated_at'] + 1}], accept=True)
+        self.assertEqual(result, {'decided': 1, 'failed': []})
+        self.assertIn(('note/retries', 'echo-ui'), self.placed())
+
+    def test_a_revision_that_arrives_during_the_move_does_not_replace_the_decision(self):
+        """ADR 0382: what is recorded as decided is the version the move
+        carried out, not a paired device's revision imported meanwhile."""
+        organize.run(use_model=False)
+        workspace = organize.review()['workspace']
+        shown = self.pending()[('', 'note/retries')]
+        real_move = projects.run_move
+        moved_to = []
+
+        def revised_while_moving(project, target, sources, **options):
+            moved_to.append(target)
+            peer = {**shown, 'target': 'echo-ui', 'evidence': [{'quote': 'a later revision'}],
+                    'updated_at': shown['updated_at'] + 5, 'fingerprint': ''}
+            organize.import_records([peer], workspace)
+            return real_move(project, target, sources, **options)
+
+        with patch.object(projects, 'run_move', side_effect=revised_while_moving):
+            result = organize.decide(workspace, [{'origin': '', 'source': 'note/retries',
+                                                  'updated_at': shown['updated_at']}], accept=True)
+        self.assertEqual(result, {'decided': 1, 'failed': []})
+        held = next(p for p in organize.review()['proposals'] if p['source'] == 'note/retries')
+        self.assertEqual((held['status'], held['target']), ('accepted', shown['target']))
+        self.assertEqual(held['evidence'], shown['evidence'])
+        self.assertEqual(moved_to, [shown['target']])
+
     def test_plain_word_projects_need_more_than_their_name_and_folders_are_catch_alls(self):
         vs.store_batch([
             {'content': 'The client renders invoices.', 'project': 'client', 'source': 'src/client.ts'},
@@ -506,6 +555,27 @@ class GuidelineTests(unittest.TestCase):
         clock = iter(range(1000, 2000))
         with patch('imprint.core_memories.time.time', side_effect=lambda: float(next(clock))):
             return [core_memories.record(text) for text in texts]
+
+    def test_a_proposal_approved_during_a_pass_keeps_the_text_that_was_approved(self):
+        """ADR 0382: the pass revises only the version of a proposal it read;
+        one the person approved meanwhile keeps the text they saw."""
+        core_memories.record('Prefers gluten-free recipes')
+        core_memories.record('Prefers lactose-free recipes')
+        self.answers['draft'] = {'guideline': 'Keep recipes gluten-free and lactose-free.', 'kind': 'preference',
+                                 'covers': [1, 2]}
+        self.run_pass()
+        (shown,) = core_memories.list_all('proposed')
+        core_memories.record('Prefers egg-free recipes')
+
+        def approved_while_asking(prompt):
+            core_memories.update(shown['id'], state='active', version=shown['updated_at'])
+            return {'guideline': 'Keep recipes gluten-free, lactose-free and egg-free.', 'covers': [1]}
+
+        self.answers['rewrite'] = approved_while_asking
+        self.run_pass()
+        held = core_memories.get(shown['id'])
+        self.assertEqual((held['state'], held['text']), ('active', shown['text']))
+        self.assertEqual(core_memories.session_text(None).strip(), f"- {shown['text']}")
 
     def test_alike_records_are_drafted_into_one_guideline_and_looked_at_once(self):
         gluten = core_memories.record('Prefers gluten-free recipes')

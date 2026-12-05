@@ -53,6 +53,7 @@ Nothing is turned off in either, and every address works in both.
   - *Home:* the commands behind **Add to memory** and its fetch-again and link-following options, the Topics and Languages tiles, and **What is in memory**.
     **Needs your review** takes the place of **Needs attention**: a job that did not finish in the last day (**Try again**), up to three sources Organize would move (**Move to …**, **Keep where it is**), up to three guidelines it drafted (**Yes, remember this**, **No, that is wrong**) and up to three contradictions (**Use the newer**, **Keep the earlier**, **Keep both**), each with **Undo** in its toast; more than three link to the full list.
     These are the writes Organize and Core memories make.
+    A move or an approval applies only to the version shown: one that changed meanwhile comes back with its new text, marked as changed, for a new decision ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
   - *The running job,* on Home and in the top bar, is named in plain words ("Reading your AI conversations") without its phase and counts; the top-bar pill opens a panel with its progress and what waits, and links to Queue.
   - *Search:* the memory type and method filters, **Open in graph**, the match type, the content fingerprint and the similarity.
   - *Chat:* a memory lookup is a line saying what was looked up, not a row that expands to the raw result.
@@ -195,6 +196,7 @@ A guideline that arrives active without your approval stamp waits under **Propos
 - **Retired** lists retired and rejected guidelines and records, labelled by layer; restore any.
 - The lists work like Organize's: search, filters, 20 rows a page, select several for bulk actions, and **Undo** in the toast or `z`.
   Undoing an approval or a rejection returns the guideline to the proposals ([ADR 0136](adr/0136-review-pages-use-paged-tabs-and-decisions-reopen.md)); undoing a settlement reopens the conflict and restores what it retired.
+- Approving or restoring applies only to the version on screen: one that changed since, for example a draft Organize revised on a paired device, stays as it was and comes back with its new text and the reason, and **Retry** decides on the new version ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
   `/core/#conflicts`, `#guidelines`, `#proposed`, `#recorded` and `#retired` link to a tab; `1`–`5` switch.
 
 ### Organize
@@ -216,6 +218,7 @@ The page reviews in four tabs ([ADR 0136](adr/0136-review-pages-use-paged-tabs-a
   **Move** or **Keep here** decides one; **Move all** or **Keep all** the project's group; a finished group offers the next.
   Click a row or press Enter for its preview, the whole quote, the project's profile and **Read source**.
   A move is a placement rule, so it holds through refreshes.
+  A move applies only to the proposal as shown: one revised since, by a later pass or a paired device, stays in review with its new evidence and the reason, and **Retry** moves the new version ([ADR 0382](adr/0382-a-review-decision-applies-only-to-the-version-the-person-was-shown.md)).
 - **Moved automatically** lists the sources Organize moved by itself because the evidence was strong: the source names exactly one project's folder, or one distinctive project name at least twice and no other, early in what it says ([ADR 0133](adr/0133-strong-placements-apply-by-themselves.md)).
   **New since you last looked** shows those after the last **Mark all as seen** in this browser.
   **Move back** moves one back and keeps it there; **Move back all** a project's group, after a confirmation.

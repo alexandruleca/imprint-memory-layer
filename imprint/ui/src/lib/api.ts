@@ -143,6 +143,12 @@ export class ApiError extends Error {
   }
 }
 
+/** True when a decision was refused because what it was about changed
+ * after the page showed it (ADR 0382): the page reads it again and asks. */
+export function changedSinceShown(error: unknown): boolean {
+  return error instanceof ApiError && error.body.code === "changed";
+}
+
 // ── Data endpoints ─────────────────────────────────────────────
 
 import type {
@@ -376,8 +382,11 @@ export function getOrganize() {
   return fetchAPI<OrganizeReview>("/api/organize");
 }
 
-export type OrganizeItem = { origin: string; source: string };
-export type OrganizeFailure = OrganizeItem & { error: string };
+/** A proposal by its key; `updated_at`, the version the page showed, makes
+ * a decision apply only to that version (ADR 0382). */
+export type OrganizeItem = { origin: string; source: string; updated_at?: number };
+/** `code` is "changed" when the proposal changed after it was shown. */
+export type OrganizeFailure = OrganizeItem & { error: string; code?: string };
 
 /** `keepalive` lets a write leave while the page unloads. */
 export function decideOrganize(workspace: string, items: OrganizeItem[], accept: boolean, init?: { keepalive?: boolean }) {
@@ -474,8 +483,10 @@ export function resolveCoreConflict(id: string, keep: CoreKeep | "open", init?: 
 /** Edit, approve, retire or restore one; `state: "proposed"` returns a
  * proposal Organize made to the proposals (an undo, ADR 0136). Approving an
  * amendment retires the guideline it amends, and returning it to the
- * proposals restores that one, on the server. */
-export function changeCoreMemory(id: string, change: Partial<Pick<CoreMemory, "text" | "kind" | "scope" | "state">>,
+ * proposals restores that one, on the server. `updated_at`, the version the
+ * page showed, makes the change apply only to that version: once it has
+ * changed, the request fails with `changedSinceShown` true (ADR 0382). */
+export function changeCoreMemory(id: string, change: Partial<Pick<CoreMemory, "text" | "kind" | "scope" | "state" | "updated_at">>,
                                  init?: { keepalive?: boolean }) {
   return fetchAPI<CoreMemory>(`/api/core/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(change), ...init });
 }

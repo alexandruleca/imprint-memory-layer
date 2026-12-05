@@ -981,14 +981,21 @@ async def api_add_core_memory(request: Request):
 @app.patch('/api/core/{memory_id}')
 async def api_change_core_memory(memory_id: str, request: Request):
     """Edit, approve (state ``active``), retire or restore a core memory, or
-    return a proposal to ``proposed`` (an undo, ADR 0136)."""
+    return a proposal to ``proposed`` (an undo, ADR 0136). ``updated_at``,
+    the version the change was decided on, makes it apply to that version
+    only: 409 with the version held once it has changed (ADR 0382)."""
     from . import core_memories
     try:
         body = await request.json()
         if not isinstance(body, dict):
             raise ValueError('A change object is required')
         changes = {key: body[key] for key in ('text', 'kind', 'scope', 'state') if key in body}
-        return await asyncio.to_thread(core_memories.update, memory_id, **changes)
+        version = body.get('updated_at')
+        if version is not None and (type(version) not in (int, float) or version != version):
+            raise ValueError('updated_at is the version the change was decided on, a number')
+        return await asyncio.to_thread(core_memories.update, memory_id, **changes, version=version)
+    except core_memories.Changed as changed:
+        return JSONResponse({'error': str(changed), 'code': 'changed', 'memory': changed.current}, status_code=409)
     except KeyError:
         return JSONResponse({'error': 'core memory not found'}, status_code=404)
     except (ValueError, RuntimeError) as error:

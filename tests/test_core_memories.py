@@ -376,6 +376,44 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(refused.status_code, 400)
         self.assertIn('cannot become a proposal', refused.json()['error'])
 
+    def test_an_approval_applies_only_to_the_version_it_was_decided_on(self):
+        """ADR 0382: a proposal revised after the dashboard showed it is not
+        approved; the answer carries the version held for a new decision."""
+        from imprint.api import app
+        client = dashboard_client(app)
+        shown = core_memories.propose_guideline('Keep recipes gluten-free')
+        revised = core_memories.update(shown['id'], text='Keep recipes gluten-free and dairy-free')
+        refused = client.patch(f"/api/core/{shown['id']}", json={'state': 'active', 'updated_at': shown['updated_at']})
+        self.assertEqual(refused.status_code, 409)
+        self.assertEqual(refused.json()['code'], 'changed')
+        self.assertEqual((refused.json()['memory']['text'], refused.json()['memory']['updated_at']),
+                         ('Keep recipes gluten-free and dairy-free', revised['updated_at']))
+        held = core_memories.get(shown['id'])
+        self.assertEqual((held['state'], held['approved_at'], held['updated_at']), ('proposed', None, revised['updated_at']))
+        self.assertEqual(core_memories.session_text(None), '')
+        approved = client.patch(f"/api/core/{shown['id']}", json={'state': 'active', 'updated_at': revised['updated_at']})
+        self.assertEqual((approved.status_code, approved.json()['state']), (200, 'active'))
+        self.assertEqual(core_memories.session_text(None), '- Keep recipes gluten-free and dairy-free')
+        self.assertEqual(client.patch(f"/api/core/{shown['id']}", json={'state': 'retired', 'updated_at': 'x'}).status_code, 400)
+        self.assertEqual(client.patch(f"/api/core/{'0' * 32}", json={'state': 'active', 'updated_at': 1.0}).status_code, 404)
+
+    def test_a_versioned_change_is_not_written_over_a_change_made_after_it_was_read(self):
+        proposal = core_memories.propose_guideline('Prefers small pull requests')
+
+        def revised_meanwhile():
+            # Runs between update()'s read and its write.
+            with closing(sqlite3.connect(self.data / 'core-memories.sqlite3', timeout=10)) as other, other:
+                other.execute('UPDATE core SET text=?, updated_at=updated_at+1 WHERE id=?',
+                              ('Prefers large pull requests', proposal['id']))
+            return 'device-a'
+
+        with patch.object(core_memories, '_device', side_effect=revised_meanwhile), \
+                self.assertRaises(core_memories.Changed) as raised:
+            core_memories.update(proposal['id'], state='active', version=proposal['updated_at'])
+        self.assertEqual(raised.exception.current['text'], 'Prefers large pull requests')
+        held = core_memories.get(proposal['id'])
+        self.assertEqual((held['state'], held['approved_at']), ('proposed', None))
+
     def test_a_stored_preference_is_recorded_not_given_to_sessions(self):
         from imprint import server
         with patch.object(server.vs, 'store', return_value='abc123'), \
