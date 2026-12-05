@@ -27,7 +27,7 @@ from typing import Any, Callable
 
 from . import tool_formats
 from . import model_profiles
-from .model_profiles import EMBEDDING_REPO, HELPER_REPO, HELPER_FILE
+from .model_profiles import EMBEDDING_DIM, EMBEDDING_REPO, HELPER_REPO, HELPER_FILE
 
 
 @dataclass(frozen=True)
@@ -348,7 +348,7 @@ SETTINGS: list[Setting] = [
     Setting("model.file",       "IMPRINT_MODEL_FILE",       "auto",           str,   "GGUF file in the model repo (auto = the default model's file)", choices=AUTO, custom=True),
     Setting("model.device",     "IMPRINT_DEVICE",           "auto",           str,   "Compute device: auto / cpu / gpu (any GPU llama.cpp can use: Vulkan on Windows and Linux, Metal on macOS)",
             choices=_embedding_devices),
-    Setting("model.dim",        "IMPRINT_EMBEDDING_DIM",    1024,             int,   "Embedding vector dimension (known model defaults inferred unless overridden)"),
+    Setting("model.dim",        "IMPRINT_EMBEDDING_DIM",    EMBEDDING_DIM,    int,   "Embedding vector dimension (known model defaults inferred unless overridden)"),
     Setting("model.seq_length", "IMPRINT_MAX_SEQ_LENGTH",   2048,             int,   "Token cap per embed call"),
     Setting("model.threads",    "IMPRINT_ONNX_THREADS",     0,                int,   "CPU threads for local models (0 = half the logical CPUs)",
             choices=(Choice(0, "Auto", "Half the logical CPUs"),), custom=True),

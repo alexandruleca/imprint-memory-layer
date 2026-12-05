@@ -7,6 +7,21 @@ from collections import Counter
 
 STOP_WORDS = set('a an and are as at be by can do does for from how i in is it of on or should that the this to use was we what when where which with you'.split())
 CANDIDATE_LIMIT = 256
+# A candidate takes a place in the lexical ranking only above this score
+# (ADR 0363). Plain query words alone score under 2 even when all of them
+# match; an identifier term (+2) or the whole query found verbatim (+2) is
+# above it. Below it, a row sharing one word with the query took lexical
+# rank 1 and doubled its fused score.
+LEXICAL_RANK_MIN = 2.0
+
+
+def relevant(row: dict, similarity_min: float, lexical_min: float = 0.0) -> bool:
+    """Whether a ranked row is shown: its similarity is at least
+    ``similarity_min`` or its lexical score at least ``lexical_min``.
+    A ``lexical_min`` of 0 keeps any lexical overlap."""
+    lexical = row.get('lexical_score') or 0
+    return row['similarity'] >= similarity_min or (lexical > 0 and lexical >= lexical_min)
+
 
 
 def query_terms(query: str) -> list[str]:
@@ -54,7 +69,7 @@ def fuse(query: str, semantic: list[dict], lexical: list[dict]) -> list[dict]:
     scored = {mid: _scored(query, terms, row) for mid, row in candidates.items()}
     semantic_rank = {row['id']: rank for rank, row in enumerate(semantic, 1)}
     lexical_order = sorted(candidates.values(), key=lambda row: (-scored[row['id']][0], row['id']))
-    lexical_rank = {row['id']: rank for rank, row in enumerate(lexical_order, 1) if scored[row['id']][0] > 0}
+    lexical_rank = {row['id']: rank for rank, row in enumerate(lexical_order, 1) if scored[row['id']][0] > LEXICAL_RANK_MIN}
     # A query of several terms found verbatim (a title, a quoted phrase) ranks
     # in a list of its own, so rows that are merely in both other lists do not
     # bury it (ADR 0172). A single term is the lexical list already.
