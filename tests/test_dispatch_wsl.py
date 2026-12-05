@@ -32,6 +32,10 @@ class WslCommandTests(DispatchCase):
         env = wsl.launch_env({'IMPRINT_WORKSPACE': 'default', 'IMPRINT_DISPATCH_RUN': 'r', 'WSLENV': 'USERPROFILE/p'})
         self.assertEqual(env['WSLENV'], 'USERPROFILE/p:IMPRINT_WORKSPACE:IMPRINT_DISPATCH_RUN')
 
+    def test_the_sessions_git_setting_crosses_into_the_distribution(self):
+        env = wsl.launch_env({'IMPRINT_WORKSPACE': 'default', 'IMPRINT_DISPATCH_RUN': 'r', 'GIT_NO_REPLACE_OBJECTS': '1'})
+        self.assertEqual(env['WSLENV'], 'IMPRINT_WORKSPACE:IMPRINT_DISPATCH_RUN:GIT_NO_REPLACE_OBJECTS')
+
     def test_a_runners_own_variables_cross_into_the_distribution_as_they_are(self):
         env = wsl.launch_env({'IMPRINT_WORKSPACE': 'default', 'IMPRINT_DISPATCH_RUN': 'r',
                               'CURSOR_CONFIG_DIR': '/mnt/c/data/dispatch/r.client'}, carry=('CURSOR_CONFIG_DIR',))
@@ -71,8 +75,9 @@ class WslCommandTests(DispatchCase):
 
         self.assertEqual(len(ran.call_args_list), 2)
         for call, remaining in zip(ran.call_args_list, (2.5, 1.0)):
-            self.assertEqual(call.args[0][:10], ['wsl.exe', '-d', DISTRO, '--exec', 'env',
-                             'GIT_NO_LAZY_FETCH=1', 'GIT_ALLOW_PROTOCOL=', 'git', '-C', FOLDER['repository']])
+            self.assertEqual(call.args[0][:11], ['wsl.exe', '-d', DISTRO, '--exec', 'env',
+                             'GIT_NO_LAZY_FETCH=1', 'GIT_ALLOW_PROTOCOL=', 'git', '--no-replace-objects', '-C',
+                             FOLDER['repository']])
             self.assertEqual(call.kwargs['timeout'], remaining)
 
     def test_a_worktree_goes_under_the_distributions_home(self):

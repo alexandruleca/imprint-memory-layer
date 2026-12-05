@@ -33,7 +33,8 @@ class GitFailed(RuntimeError):
 
 
 def _plain(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
-    return ['git', '-C', path, *args], {'env': {**os.environ, **env}} if env else {}
+    # As Imprint's own git (dispatch.git.GIT): objects as the remote has them, whatever replace refs say.
+    return ['git', '--no-replace-objects', '-C', path, *args], {'env': {**os.environ, **env}} if env else {}
 
 
 _command, _error = _plain, GitFailed

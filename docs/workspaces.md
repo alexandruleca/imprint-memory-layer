@@ -81,6 +81,17 @@ approve filesystem roots, run ingestion, move prior imports or follow the active
 workspace. Changing the inbox changes future imports; it does not erase sources
 already imported into the previous workspace. See [ADR 0100](adr/0100-explicit-workspace-inbox-for-unassigned-conversations.md).
 
+### Conversations from Dispatcher worktrees
+
+Imprint uses the project directory in a recorded `~/.imprint/worktrees/<project>/<task>` working path, including a subdirectory or a temporary review or landing worktree. This also works after the worktree has been removed. The usual workspace ownership checks still apply.
+
+For a conversation already filed under a repository manifest's name, find its `conversation/<id>` source key on the old project's **Sources** tab. Verify the working directory in the original client transcript before moving that source. For example, after confirming the transcript was recorded under `~/.imprint/worktrees/imprint-memory-layer/`, preview the move and apply it once the preview lists the intended source.
+
+```bash
+imprint move imprint imprint-memory-layer --source 'conversation/<id>'
+imprint move imprint imprint-memory-layer --source 'conversation/<id>' --apply
+```
+
 ## Move memories between projects
 
 A catch-all project such as `Desktop` can be sorted afterwards. On the dashboard's **Projects** page, pick a project, select sources on its **Sources** tab and choose **Move N to…**; **Sources** does the same for sources of one project. Use **Move or merge…** to move the whole project; moving into an existing project merges into it. Either way you review what moves before confirming. From the CLI:

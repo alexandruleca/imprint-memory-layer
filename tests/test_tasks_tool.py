@@ -284,7 +284,7 @@ class TasksToolTests(unittest.TestCase):
             reply, saved = self._git_checkpoint(task, branch, commit)
         self.assertNotIn('Warning:', reply)
         self.assertNotIn('stacked_on', saved)
-        self.assertEqual(run.call_args.args[0][:2], ['git', '-C'])
+        self.assertEqual(run.call_args.args[0][:3], ['git', '--no-replace-objects', '-C'])
         self.assertGreater(run.call_args.kwargs['timeout'], 0)
         self.assertLessEqual(run.call_args.kwargs['timeout'], 3)
         self.assertEqual(run.call_args.kwargs['env']['GIT_ALLOW_PROTOCOL'], '')

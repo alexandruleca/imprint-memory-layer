@@ -22,6 +22,7 @@ Usage:
 
 import argparse
 import os
+import posixpath
 import re
 import sqlite3
 import sys
@@ -56,6 +57,9 @@ LEARNER_VERSION = 3
 # A user's home as it begins a folder name: Linux /home/<user>, macOS
 # /Users/<user>, Windows <drive>:\Users\<user>.
 _HOME_FOLDER = re.compile(r"-home-|-Users-|[A-Za-z]--Users-")
+_DISPATCH_WORKTREE = re.compile(
+    r"^(?:[A-Za-z]:)?/(?:.*/)?\.imprint/worktrees/(?P<project>[A-Za-z0-9_][A-Za-z0-9._-]*)/[^/]+(?:/|$)"
+)
 
 CLIENTS = {"claude-code": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot", "cline": "Cline",
            "opencode": "OpenCode"}
@@ -148,6 +152,11 @@ def derive_project(cwd: str) -> str:
     sessions. A home on macOS (/Users/user/code/imprint) or Windows
     (C:\\Users\\user\\code\\imprint) names projects as a Linux home does.
     """
+    # Work, Review and Land all put their worktrees under the project's
+    # directory. The transcript can arrive after the worktree was removed.
+    worktree = _DISPATCH_WORKTREE.match(posixpath.normpath(cwd.replace('\\', '/')))
+    if worktree:
+        return worktree['project']
     folder = re.sub(r"[^A-Za-z0-9]", "-", cwd)
     if not _HOME_FOLDER.match(folder) or "code-" not in folder:
         # Keep established names stable. For other layouts use approved project
