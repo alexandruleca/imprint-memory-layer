@@ -156,6 +156,20 @@ class ConfigValidationTests(unittest.TestCase):
         self.assertTrue(config_schema.reset_value("modle"))
         self.assertEqual(json.loads(self.path.read_text()), {"collection": "memories"})
 
+    def test_a_top_level_dotted_key_is_unknown_even_when_it_spells_a_setting(self):
+        # Nested settings are nested objects; a literal "qdrant.port" key is ignored.
+        self.write(json.dumps({"qdrant.port": 7000, "collection": "memories"}))
+        found = config_schema.problems()
+        self.assertTrue(any("qdrant.port" in line for line in found), found)
+        self.assertEqual(config_schema.resolve("qdrant.port"), (6333, "default"))
+        self.assertTrue(config_schema.reset_value("qdrant.port"))
+        self.assertEqual(json.loads(self.path.read_text()), {"collection": "memories"})
+
+    def test_reset_removes_a_literal_dotted_unknown_key(self):
+        self.write(json.dumps({"chunker.hardmax": 5, "collection": "memories"}))
+        self.assertTrue(config_schema.reset_value("chunker.hardmax"))
+        self.assertEqual(json.loads(self.path.read_text()), {"collection": "memories"})
+
 
 if __name__ == "__main__":
     unittest.main()

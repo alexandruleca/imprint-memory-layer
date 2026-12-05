@@ -6,10 +6,15 @@ import os
 from pathlib import Path
 import random
 import re
-import resource
 import statistics
 import sys
 import time
+
+
+def _peak_rss_mib() -> float:
+    import resource
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (
+        1024 if sys.platform != 'darwin' else 1024**2)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from benchmark.analysis import retrieval_metrics, retrieval_summary
@@ -53,7 +58,7 @@ def prepare(state):
             'passageWindowChars': 1800, 'passageOverlapChars': 180,
             'tagging': 'disabled; retrieval benchmark uses declared source/project metadata',
             'dependencies': {name: importlib.metadata.version(name) for name in ('llama_cpp_python', 'qdrant-client', 'mcp')},
-            'peakRssMiB': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 if sys.platform != 'darwin' else 1024**2)}
+            'peakRssMiB': _peak_rss_mib()}
 
 
 def evaluate(state, dataset, repeats, seed):
@@ -109,7 +114,7 @@ def evaluate(state, dataset, repeats, seed):
             'limitations': ['Fixed public task suite, not unseen customer workloads.',
                             'Source relevance does not establish generated-answer correctness.',
                             'Warm timings exclude model download and run serially on this host; each search embeds its query anew.'],
-            'peakRssMiB': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 if sys.platform != 'darwin' else 1024**2)}
+            'peakRssMiB': _peak_rss_mib()}
 
 
 # sequential first: recall_plan_matched gets the characters it returned.

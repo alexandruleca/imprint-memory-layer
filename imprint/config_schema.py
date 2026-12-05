@@ -873,10 +873,18 @@ def _resolved(s: Setting, cfg: dict) -> tuple[Any, str]:
 
 def _unknown_keys(cfg: dict, prefix: str = "") -> list[str]:
     """The keys in config.json that are no setting, dotted like settings. A
-    group that holds no setting is one key, not each key under it."""
+    group that holds no setting is one key, not each key under it.
+
+    A top-level JSON key that itself contains a dot (``{"qdrant.port": 7000}``)
+    is a literal key, never a nested setting path: ``_get_nested`` would not
+    read it, so it counts as unknown even when its spelling matches a setting.
+    """
     found = []
     for name, value in cfg.items():
         key = prefix + str(name)
+        if not prefix and "." in str(name):
+            found.append(key)
+            continue
         if key in SETTINGS_BY_KEY:
             continue
         if key in _GROUPS and isinstance(value, dict):
@@ -999,7 +1007,11 @@ def reset_value(key: str) -> bool:
         cfg = read_config_for_change()
         if key not in _unknown_keys(cfg):
             raise KeyError(f"unknown setting: {key}")
-        _del_nested(cfg, key)
+        # A top-level dotted key is deleted as its literal name, not as a path.
+        if key in cfg:
+            del cfg[key]
+        elif not _del_nested(cfg, key):
+            raise KeyError(f"unknown setting: {key}")
         write_config(cfg)
         return True
     cfg = read_config_for_change()

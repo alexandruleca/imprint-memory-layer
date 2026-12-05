@@ -69,7 +69,7 @@ Each case wrote `config.json` by hand, then imported the package, listed setting
 
 | config.json | Before | After |
 | --- | --- | --- |
-| Not valid JSON, or a list | Read as empty, silently; the next `config set`, `config reset <key>` or dashboard start rewrote it with only the new key | A warning names the file; defaults apply; changes refuse to overwrite it |
+| Not valid JSON, or a list | Read as empty, silently; the next `config set` or dashboard start rewrote it with only the new key (`config reset <key>` said "already at default" and wrote nothing) | A warning names the file; defaults apply; changes refuse to overwrite it |
 | `"abc"` or `null` for a number | Every entry point stopped at import, naming neither key nor file | A warning names the key and the file; the default applies |
 | `"maybe"` for a switch | Read as off, silently | A warning names the key; the default applies |
 | `chunker.hard_max` 0 | Every chunk one character; an ingest never ended | Out of range: a warning, and the default applies |

@@ -20,7 +20,6 @@ import datetime as dt
 import json
 import os
 import re
-import resource
 import subprocess
 import sys
 import time
@@ -144,6 +143,8 @@ def view(rows: list[dict], query: dict, name: str) -> str:
 
 
 def qdrant_stats(port: int, data_dir: Path, collections: list[str]) -> dict:
+    import resource
+
     from evals.longmemeval.harness import _owner_of
     stats = {'harness_peak_rss_mib': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024}
     pid = _owner_of(port)

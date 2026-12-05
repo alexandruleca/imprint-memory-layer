@@ -352,6 +352,10 @@ def _disk_full(error: BaseException) -> bool:
 
 
 def _disk_full_error() -> DiskFullError:
+    if DISABLE_SPAWN:
+        return DiskFullError(
+            f'Qdrant refused the write: the server at {_server_url()} reported no space left on device. '
+            'Free space on that server and try again.')
     storage = folder = _storage_dir()
     while not folder.exists() and folder != folder.parent:
         folder = folder.parent
