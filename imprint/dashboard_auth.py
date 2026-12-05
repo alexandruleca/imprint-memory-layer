@@ -54,8 +54,11 @@ _PERSON_ACTIONS = (
     (("PUT", "DELETE"), re.compile(r"^/api/config/(?!desktop\.).+$")),
     ("PUT", re.compile(r"^/api/settings/simple/.+$")),
     ("POST", re.compile(r"^/api/update$")),
-    # Approving or declining an agent's request to approve a project folder for a workspace (ADR 0378).
+    # ADR 0378: approving or declining an agent's request to approve a project
+    # folder for a workspace, and adding, removing or restoring a workspace's
+    # roots, which ADR 0344 had left open while agents approved them through MCP.
     (_WRITES, re.compile(r"^/api/workspace/requests(/.*)?$")),
+    ("POST", re.compile(r"^/api/workspace/roots$")),
 )
 
 

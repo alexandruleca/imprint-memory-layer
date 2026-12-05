@@ -227,6 +227,8 @@ Running `imprint workspace use <name>` in the folder approves it too and clears 
 Once you approve, the agent calls `use_workspace` again to switch its session; meanwhile it passes `workspace` on calls meant for that workspace.
 Until then the session keeps its default, so nothing breaks.
 Requests stay on this device, in `data/workspace-policy.sqlite3`, and are never synced.
+Approve refuses when the folder's path now leads somewhere else than when the agent asked, for example after a link took its name.
+The terminal is your path: `imprint workspace use`, `imprint workspace roots add` and `imprint ingest` approve at once, and an agent that can run shell commands can run them too, as it can any other command.
 
 ### Which workspace a directory uses
 
@@ -272,7 +274,7 @@ Live sync works on one workspace, end-to-end encrypted, and never switches the a
 
 ## Approved roots and sharing
 
-The first ingest binds a directory (a single file binds its parent). Later ingest/refresh targets must stay inside approved roots. Additional roots require explicit approval:
+The first ingest binds a directory (a single file binds its parent): in a terminal, or from the dashboard. A queued or scheduled job the person did not start there gives no workspace its first root ([ADR 0378](adr/0378-an-agents-use-workspace-for-an-unapproved-folder-waits-for-the-person.md)). Later ingest/refresh targets must stay inside approved roots. Additional roots require explicit approval:
 
 ```bash
 imprint workspace roots
@@ -281,7 +283,7 @@ imprint workspace roots add /code/shared --workspace research --allow-overlap
 imprint workspace roots remove /code/my-project --workspace research
 ```
 
-Roots resolve symlinks and use path-component boundaries. An overlap error identifies the other workspaces; `--allow-overlap` explicitly confirms sharing. The dashboard offers the same action with confirmation under **Sources → Roots** for the active workspace, and under **Manage workspaces → Edit** for any workspace. Removing a root retains indexed data. Policy is stored separately in `data/workspace-policy.sqlite3`.
+Roots resolve symlinks and use path-component boundaries. An overlap error identifies the other workspaces; `--allow-overlap` explicitly confirms sharing. The dashboard offers the same action with confirmation under **Sources → Roots** for the active workspace, and under **Manage workspaces → Edit** for any workspace; like its other writes for you, it needs the dashboard opened from the desktop app or `imprint ui open` ([ADR 0320](adr/0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md)). Removing a root retains indexed data. Policy is stored separately in `data/workspace-policy.sqlite3`.
 
 An ingest or refresh started from the dashboard (quick actions, Commands) that the roots would refuse is checked before it is queued. Instead of a job that fails later, the dashboard asks whether to approve the folder as a root of the active workspace and names any other workspace that already has it, so approving confirms that sharing. Once approved, the job is submitted again. Declining queues nothing.
 

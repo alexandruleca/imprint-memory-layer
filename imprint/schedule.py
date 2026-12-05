@@ -502,7 +502,8 @@ def validate_job(payload: Any, workspace: str | None) -> dict:
         body["dir"] = os.path.normpath(os.path.expanduser(folder))
         from .workspace_policy import unapproved_root
         try:
-            refused = unapproved_root(body["dir"], workspace)
+            # A scheduled job is not the person's confirmation of a first root (ADR 0378).
+            refused = unapproved_root(body["dir"], workspace, bind_first=False)
         except ValueError as error:
             raise ScheduleError(f"{body['dir']}: {error}.")
         if refused:

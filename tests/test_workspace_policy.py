@@ -153,7 +153,7 @@ class WorkspacePolicyTests(unittest.TestCase):
         from imprint import queue
         config.switch_workspace('beta')
         with patch.object(queue, '_notify_dispatcher'):
-            job = queue.enqueue('ingest', {'workspace': 'alpha', 'args': [str(self.a)]})
+            job = queue.enqueue('ingest', {'workspace': 'alpha', 'args': [str(self.a)]}, first_root=True)
         self.assertEqual(queue.get_job(job)['body']['_workspace'], 'alpha')
         with self.assertRaises(ValueError):
             queue.enqueue('ingest', {'workspace': 'unknown'})

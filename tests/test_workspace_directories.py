@@ -360,6 +360,24 @@ class SessionTests(Fixture):
         policy.remove_workspace('gamma')
         self.assertEqual(policy.use_requests(), [])
 
+    def test_approval_refuses_a_folder_that_changed_since_the_agent_asked(self):
+        repo, other = self.repo('app'), self.repo('other')
+        with patch.dict(os.environ):
+            server.start_session(str(repo))
+            self.call(('use_workspace', {'name': 'beta'}))
+        [request] = policy.use_requests()
+        # The folder shown is moved away and a link to another folder takes its name.
+        repo.rename(self.home / 'app-moved')
+        try:
+            (self.home / 'app').symlink_to(other, target_is_directory=True)
+        except OSError as error:  # Windows without the right to make links
+            self.skipTest(f'cannot make a link here: {error}')
+        with self.assertRaisesRegex(ValueError, 'changed since the agent asked'):
+            policy.approve_request(request['id'])
+        self.assertEqual(policy.roots('beta'), [])
+        self.assertFalse((other / '.imprint').exists())
+        self.assertEqual([r['id'] for r in policy.use_requests()], [request['id']])  # the person can decline it
+
     def test_declining_forgets_the_request_and_changes_nothing(self):
         repo = self.repo('app')
         with patch.dict(os.environ):
@@ -466,7 +484,9 @@ class SessionTests(Fixture):
             with self.assertRaisesRegex(ValueError, 'alpha'):
                 policy.approve_request(request['id'])
             policy.approve_request(request['id'], allow_overlap=True)
-            (shared,) = self.call(('use_workspace', {'name': 'beta', 'allow_overlap': True}))
+            # The approval confirmed the sharing: the agent's next call switches as the reply said.
+            (shared,) = self.call(('use_workspace', {'name': 'beta'}))
+            self.assertIn("now uses workspace 'beta'", shared.content[0].text)
             self.assertIn('shares this folder with alpha', shared.content[0].text)
             self.assertEqual(os.environ['IMPRINT_WORKSPACE'], 'beta')
 

@@ -61,7 +61,7 @@ class RouteMatchTests(unittest.TestCase):
                 ('POST', '/api/tasks/T-abc12/move?x=1'), ('POST', '/api/agents/conv-1/messages'),
                 # ADR 0378: the person's answer to an agent's request to approve a project folder.
                 ('POST', '/api/workspace/requests/0123abcd/approve'),
-                ('POST', '/api/workspace/requests/0123abcd/decline')):
+                ('POST', '/api/workspace/requests/0123abcd/decline'), ('POST', '/api/workspace/roots')):
             with self.subTest(method=method, path=path):
                 self.assertTrue(dashboard_auth.person_action(method, path))
         for method, path in (
@@ -245,9 +245,26 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
                     response = await self.request('POST', f'/api/workspace/requests/{request}/{decision}',
                                                   headers={'Content-Type': 'application/json'}, json={})
                     self.assertEqual(response.status_code, 403)
+            # Nor approve the folder as a root directly, with or without sharing confirmed.
+            for body in ({'workspace': 'default', 'path': str(repo)},
+                         {'workspace': 'default', 'path': str(repo), 'allow_overlap': True},
+                         {'workspace': 'default', 'path': str(repo), 'action': 'remove'}):
+                with self.subTest(body=body):
+                    response = await self.request('POST', '/api/workspace/roots',
+                                                  headers={'Content-Type': 'application/json'}, json=body)
+                    self.assertEqual(response.status_code, 403)
             self.assertEqual(policy.roots('default'), [])
             self.assertEqual([r['id'] for r in policy.use_requests()], [request])
             self.assertFalse((repo / '.imprint').exists())
+            # The agent's next ask still only waits for the person.
+            self.assertTrue(policy.request_workspace('default', repo)['pending'])
+            # The person's dashboard approves a root as before.
+            from imprint import api
+            approved = await self.request('POST', '/api/workspace/roots',
+                                          headers={dashboard_auth.HEADER: api.app.state.dashboard_secret},
+                                          json={'workspace': 'default', 'path': str(repo)})
+            self.assertEqual(approved.status_code, 200, approved.text)
+            self.assertEqual(policy.roots('default'), [str(repo)])
 
     async def test_the_export_runs_only_as_a_post_that_carries_the_dashboard_secret(self):
         # ADR 0367: the whole workspace leaves in the answer, so no GET makes it.

@@ -1883,7 +1883,7 @@ def api_job_retry(job_id: str, request: Request):
         if refused := _refuse_command_for_person(request, job["command"], args):
             return refused
     try:
-        submitted = job_queue.resubmit(job_id)
+        submitted = job_queue.resubmit(job_id, first_root=_from_person(request))
     except LookupError:
         return JSONResponse({"error": "not found"}, status_code=404)
     except job_queue.NotRetryable as error:
@@ -1891,6 +1891,9 @@ def api_job_retry(job_id: str, request: Request):
     except job_queue.RootNotApproved as error:
         return JSONResponse({'error': str(error), 'code': 'root_not_approved', 'workspace': error.workspace,
                              'root': error.root, 'overlaps': error.overlaps}, status_code=409)
+    except job_queue.FirstRootNotConfirmed as error:
+        return JSONResponse({'error': str(error), 'code': 'first_root_not_confirmed',
+                             'workspace': error.workspace}, status_code=403)
     except ValueError as error:
         return JSONResponse({"error": str(error)}, status_code=400)
     return _queued(submitted)
@@ -2194,14 +2197,23 @@ async def api_run_command(command: str, request: Request):
         return refused
 
     try:
-        submitted = job_queue.submit(command, body)
+        # The person's dashboard may give a workspace its first root, as a terminal does (ADR 0378).
+        submitted = job_queue.submit(command, body, first_root=_from_person(request))
     except job_queue.RootNotApproved as error:
         # The dashboard asks to approve the root, then submits the job again.
         return JSONResponse({'error': str(error), 'code': 'root_not_approved', 'workspace': error.workspace,
                              'root': error.root, 'overlaps': error.overlaps}, status_code=409)
+    except job_queue.FirstRootNotConfirmed as error:
+        return JSONResponse({'error': str(error), 'code': 'first_root_not_confirmed',
+                             'workspace': error.workspace}, status_code=403)
     except ValueError as error:
         return JSONResponse({'error': str(error)}, status_code=400)
     return _queued(submitted)
+
+
+def _from_person(request: Request) -> bool:
+    """Whether the request carries the person's dashboard secret (ADR 0320)."""
+    return dashboard_auth.authorized(request.headers, app.state.dashboard_secret)
 
 
 def _queued(submitted: dict) -> dict:

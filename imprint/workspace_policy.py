@@ -126,13 +126,16 @@ def ingest_root(path):
     return path if path.is_dir() else path.parent
 
 
-def unapproved_root(path, workspace=None):
+def unapproved_root(path, workspace=None, *, bind_first=True):
     """The root ``ensure_ingest_paths([path], workspace)`` would refuse, without binding anything.
 
-    None when that ingest is admitted, including when it would bind the first
-    root of a workspace without roots. Otherwise the directory that admits
-    ``path`` once approved, with the other workspaces whose roots it overlaps:
-    adding it then needs their sharing confirmed (ADR 0015).
+    None when that ingest is admitted, including, with ``bind_first``, when
+    it would bind the first root of a workspace without roots. Otherwise the
+    directory that admits ``path`` once approved, with the other workspaces
+    whose roots it overlaps: adding it then needs their sharing confirmed
+    (ADR 0015). Without ``bind_first`` that first root needs approval too:
+    a job the person did not confirm gives no workspace its first root
+    (ADR 0378).
     """
     ws, path = workspace_name(workspace), canonical(path)
     root = ingest_root(path)
@@ -143,9 +146,27 @@ def unapproved_root(path, workspace=None):
         if not approved and not root.is_dir():
             raise ValueError('Ingest root does not exist')
         overlaps = _overlaps(conn, ws, root)
-        if not approved and not overlaps:
+        if bind_first and not approved and not overlaps:
             return None
         return {'workspace': ws, 'root': str(root), 'overlaps': overlaps}
+
+
+def has_roots(workspace):
+    """Whether ``workspace`` has an approved root on this device, read
+    without the policy's write lock: what decides whether an ingest would
+    bind its first root."""
+    path = config.get_data_dir() / 'workspace-policy.sqlite3'
+    if not path.exists():
+        return False
+    conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=10)
+    try:
+        return conn.execute('SELECT 1 FROM roots WHERE workspace=? LIMIT 1', (workspace,)).fetchone() is not None
+    except sqlite3.OperationalError as error:
+        if 'no such table' not in str(error):
+            raise
+        return False  # another process is creating the database
+    finally:
+        conn.close()
 
 
 def path_allowed(path, workspace=None):
@@ -376,10 +397,12 @@ def _project_directory(name, directory):
     return directory
 
 
-def _shared(conn, name, directory, allow_overlap):
-    """Other workspaces whose roots overlap ``directory``; ValueError unless sharing is confirmed."""
+def _shared(conn, name, directory, allow_overlap, claims):
+    """Other workspaces whose roots overlap ``directory``; ValueError unless
+    sharing is confirmed. A folder a root of ``name`` already contains was
+    confirmed when the later of the overlapping roots was approved."""
     overlaps = _overlaps(conn, name, directory)
-    if overlaps and not allow_overlap:
+    if overlaps and not allow_overlap and not _approved(claims, name, directory):
         raise ValueError(f'{client_path(str(directory))} overlaps the roots of workspace(s) {", ".join(overlaps)}. '
                          f'Ask whether {name!r} should share it; if so, repeat with --allow-overlap '
                          '(command line) or allow_overlap=true (use_workspace).')
@@ -406,8 +429,8 @@ def use_workspace(name, directory, *, allow_overlap=False):
     """
     directory = _project_directory(name, directory)
     with _db() as conn:
-        overlaps = _shared(conn, name, directory, allow_overlap)
-        return _assign(conn, name, directory, _claims(conn), overlaps)
+        claims = _claims(conn)
+        return _assign(conn, name, directory, claims, _shared(conn, name, directory, allow_overlap, claims))
 
 
 def _assign(conn, name, directory, claims, overlaps):
@@ -439,8 +462,8 @@ def request_workspace(name, directory, *, allow_overlap=False, session=None, cli
     import time
     directory = _project_directory(name, directory)
     with _db() as conn:
-        overlaps = _shared(conn, name, directory, allow_overlap)
         claims = _claims(conn)
+        overlaps = _shared(conn, name, directory, allow_overlap, claims)
         if _approved(claims, name, directory):
             return _assign(conn, name, directory, claims, overlaps)
         created = config.register_workspace(name)
@@ -505,9 +528,15 @@ def _request(conn, request):
 def approve_request(request, *, allow_overlap=False):
     """The person approves an agent's request: :func:`use_workspace` for its
     folder and workspace. ``allow_overlap`` confirms the sharing the
-    dashboard showed. LookupError when it is gone."""
+    dashboard showed. LookupError when it is gone; ValueError when the path
+    no longer leads to the folder that was asked for and shown, for example
+    after a link took its place."""
     with _db() as conn:
         folder, name = _request(conn, request)
+    now = canonical(folder)
+    if now != Path(folder):
+        raise ValueError(f'{client_path(folder)} changed since the agent asked: it now leads to '
+                         f'{client_path(str(now))}. Nothing was approved; decline this request and ask again.')
     return use_workspace(name, folder, allow_overlap=allow_overlap)
 
 

@@ -201,13 +201,25 @@ class RootNotApproved(ValueError):
         self.workspace, self.root, self.overlaps = workspace, root, overlaps
 
 
-def enqueue(command: str, body: dict | None) -> str:
+class FirstRootNotConfirmed(ValueError):
+    """An ingest or refresh, named only by its arguments, into a workspace
+    without approved roots, which the person did not confirm: it would give
+    the workspace its first root (ADR 0378)."""
+
+    def __init__(self, workspace: str):
+        super().__init__(f'Workspace {workspace!r} has no approved folder yet, and only the person gives it its first: '
+                         'approve one with imprint workspace roots add <directory> or on the dashboard, '
+                         'or run the command in a terminal.')
+        self.workspace = workspace
+
+
+def enqueue(command: str, body: dict | None, *, first_root: bool = False) -> str:
     """Queue a job and return its ID, which is an identical waiting job's
     when there is one (see ``submit``)."""
-    return submit(command, body)["job_id"]
+    return submit(command, body, first_root=first_root)["job_id"]
 
 
-def submit(command: str, body: dict | None, workspace: str | None = None) -> dict:
+def submit(command: str, body: dict | None, workspace: str | None = None, *, first_root: bool = False) -> dict:
     """Queue a job, or merge it into an identical job that is still waiting.
 
     Returns ``{"job_id", "merged"}``. Identical means the same command, the
@@ -216,18 +228,24 @@ def submit(command: str, body: dict | None, workspace: str | None = None) -> dic
     queues a single follow-up, because the running job may have read its
     inputs before whatever prompted the new request (ADR 0068).
     ``workspace`` overrides the body's and the active workspace (a retry
-    runs in the workspace of the job it repeats).
+    runs in the workspace of the job it repeats). ``first_root``: the person
+    confirmed this job (the dashboard's secret), so an ingest or refresh may
+    give a workspace without approved roots its first root, as a command in
+    a terminal does; without it that root needs approval first (ADR 0378).
     """
     _init_db()
     # Capture the workspace now, rather than when this job eventually runs.
-    from .workspace_policy import unapproved_root, workspace_name
+    from .workspace_policy import has_roots, unapproved_root, workspace_name
     workspace = workspace_name(workspace or (body or {}).get('workspace'))
     # The dashboard names the path in `dir` (see build_command_args). Argv the
-    # CLI passes through is checked when the job runs, as a direct call would be.
+    # CLI passes through is checked when the job runs, as a direct call would be,
+    # but it gives no workspace its first root unless the person confirmed it.
     if command in ("ingest", "refresh") and (body or {}).get("dir"):
-        refused = unapproved_root(body["dir"], workspace)
+        refused = unapproved_root(body["dir"], workspace, bind_first=first_root)
         if refused:
             raise RootNotApproved(**refused)
+    elif command in ("ingest", "refresh") and not first_root and not has_roots(workspace):
+        raise FirstRootNotConfirmed(workspace)
     body = {**(body or {}), "_workspace": workspace}
     key = dedupe_key(command, body)
     with _db_lock, _connect() as conn:
@@ -505,7 +523,7 @@ class NotRetryable(ValueError):
     background work, which resumes by itself."""
 
 
-def resubmit(job_id: str) -> dict:
+def resubmit(job_id: str, *, first_root: bool = False) -> dict:
     """Queue a finished job again: the same command and arguments in the
     workspace it ran in. It goes through ``submit``, so it joins an
     identical waiting job instead of queueing a second one (ADR 0068).
@@ -523,7 +541,8 @@ def resubmit(job_id: str) -> dict:
         with _connect() as conn:
             if conn.execute("SELECT 1 FROM browser_files WHERE digest=?", (body["file_digest"],)).fetchone() is None:
                 raise NotRetryable(BROWSER_FILE_GONE + ".")
-    return {**submit(job["command"], body, workspace=job["body"].get("_workspace")), "retry_of": job_id}
+    return {**submit(job["command"], body, workspace=job["body"].get("_workspace"), first_root=first_root),
+            "retry_of": job_id}
 
 
 def cancel(job_id: str) -> dict:

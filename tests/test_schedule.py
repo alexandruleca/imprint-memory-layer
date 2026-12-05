@@ -294,6 +294,19 @@ class ApiTests(Case):
         self.assertEqual(ok.status_code, 200, ok.text)
         self.assertEqual(ok.json()["payload"], {"command": "refresh-urls"})
 
+    def test_a_scheduled_ingest_gives_no_workspace_its_first_root(self):
+        # ADR 0378: only the person gives a workspace without roots its first folder.
+        from imprint import workspace_policy
+        folder = self.data.parent / "project"
+        folder.mkdir()
+        refused = self.post({"kind": "job", "in": "1h", "payload": {"command": "ingest", "dir": str(folder)}})
+        self.assertEqual(refused.status_code, 400, refused.text)
+        self.assertIn("approve it on the dashboard first", refused.text)
+        self.assertEqual(workspace_policy.roots(), [])
+        workspace_policy.add_root(str(folder))
+        ok = self.post({"kind": "job", "in": "1h", "payload": {"command": "ingest", "dir": str(folder)}})
+        self.assertEqual(ok.status_code, 200, ok.text)
+
     def test_bad_requests_are_refused(self):
         for body in ({"kind": "alarm", "in": "1m", "message": "x"}, {"kind": "reminder", "message": "x"},
                      {"kind": "reminder", "message": "x", "at": "2020-01-01T10:00"},
