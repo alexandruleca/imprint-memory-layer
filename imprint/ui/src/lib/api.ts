@@ -1606,7 +1606,7 @@ export type TaskQuestion = {
   assumed: string | null; assumed_at: number | null; until: number | null;
 };
 export type NeedsYouRow = {
-  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest";
+  kind: "comment" | "assigned" | "review" | "fed" | "stale" | "blocker" | "blocker_cycle" | "merge" | "dispatcher" | "answer" | "question" | "landing" | "symptom" | "digest";
   id: string; task: string | null; title: string; reason: string; since: number | null; workspace: string;
   /** An agent's prompt the row answers (ADR 0249). */
   prompt?: AgentPrompt;

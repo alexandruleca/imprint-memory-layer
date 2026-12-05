@@ -4,9 +4,9 @@ The dashboard's Needs-you list on Home and the Board: comments agents (or
 Imprint) addressed to the person, Tasks no paired device will review,
 Tasks assigned to the person, follow-ups of follow-ups that dispatched
 work fed (Generation 2, ADRs 0227, 0259), Stale
-Tasks whose work is on another device, Blockers whose commits have yet to
-reach the base, Symptoms such as a recorded Dispatcher switch-off, the
-Mend digest of each ended day (ADR 0315), agents
+Tasks whose work is on another device, Blocker cycles and Blockers whose
+commits have yet to reach the base, Symptoms such as a recorded Dispatcher
+switch-off, the Mend digest of each ended day (ADR 0315), agents
 waiting for the person's answer on the Agents page, and Questions agents
 asked on Tasks, answered right in the list, with those
 Imprint answered by their recommendation, which the person may still
@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import re
 import sys
+from graphlib import CycleError, TopologicalSorter
+from hashlib import sha256
 
 from . import config, tasks
 
@@ -144,6 +146,9 @@ def _task_rows(workspace: str) -> list[dict]:
     landing_questions = [s for s in states if s['status'] == 'done'
                          and (tasks.pending_question(s) or tasks.assumption(s) or {}).get('landing')]
     found = _question_rows(open_states + landing_questions, workspace)
+    cycle = _blocker_cycle_row(open_states, workspace)
+    if cycle:
+        found.append(cycle)
     for state in open_states:
         if 'user' in state['assignees']:
             since = _assigned_at(state, workspace)
@@ -214,6 +219,26 @@ def _task_rows(workspace: str) -> list[dict]:
             row['links'] = [{'label': 'Waiting to land', 'url': '/agents/?needs=landing#needs-you'}]
             found.append(row)
     return found
+
+
+def _blocker_cycle_row(open_states: list[dict], workspace: str) -> dict | None:
+    """Show a cycle created by merging concurrent links, with one stable row on every device."""
+    states = {state['id']: state for state in open_states}
+    graph = {task: sorted(blocker for blocker in states[task]['blockers'] if blocker in states)
+             for task in sorted(states)}
+    try:
+        TopologicalSorter(graph).prepare()
+    except CycleError as error:
+        # The sorter's path follows predecessor-to-successor edges. Reverse
+        # it so the person can read each link as "waits on".
+        cycle = list(reversed(error.args[1]))
+        path = ' → '.join(cycle)
+        key = sha256(path.encode()).hexdigest()[:16]
+        task = cycle[0]
+        return _row('blocker_cycle', f'blocker-cycle:{key}', task, states[task]['title'],
+                    f'These Tasks wait on one another ({path}). Remove one Blocker link to resume work.',
+                    None, workspace, states[task]['project'])
+    return None
 
 
 def _blocker_candidates(workspace: str, open_states: list[dict],

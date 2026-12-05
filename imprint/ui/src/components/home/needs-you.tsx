@@ -45,6 +45,7 @@ export const KINDS: Record<Kind, { icon: LucideIcon; label: string; plural: stri
   fed: { icon: Hand, label: "Waiting for your move", plural: "Your move" },
   stale: { icon: Clock, label: "Stale", plural: "Stale" },
   blocker: { icon: Hand, label: "Waiting for a blocker to land", plural: "Blockers" },
+  blocker_cycle: { icon: CircleAlert, label: "Blocker cycle", plural: "Blocker cycles" },
   merge: { icon: GitMerge, label: "Ready to merge", plural: "To merge" },
   landing: { icon: GitMerge, label: "Waiting to land", plural: "Waiting to land" },
   symptom: { icon: Bot, label: "Symptom", plural: "Symptoms" },
