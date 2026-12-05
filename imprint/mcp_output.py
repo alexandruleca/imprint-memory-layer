@@ -41,19 +41,22 @@ def recorded_date(result: dict) -> str:
 
 
 def memory_meta(result: dict, label: str) -> list[str]:
-    """Provenance fields of one memory: label, project/type/source, date, hash, device and path."""
-    origin = result.get('recorded_device') or {}
+    """Provenance fields of one memory: label, project/type/source, write origin,
+    date, hash, device and path (ADR 0372)."""
+    from . import origin as write_origin
+    device = result.get('recorded_device') or {}
     path = result.get('path_context') or {}
     meta = [label]
     for key in ('project', 'type', 'source'):
         if result.get(key):
             meta.append(f'{key}:{str(result[key])[:256]}')
+    meta.append(write_origin.label(result))
     if day := recorded_date(result):
         meta.append('recorded ' + day)
     if result.get('source_hash'):
         meta.append('sha256:' + result['source_hash'][:12])
-    meta.append('recorded on: ' + str(origin.get('name') or 'unknown origin')[:128]
-                + (f" [{origin['id']}]" if origin.get('id') else ''))
+    meta.append('recorded on: ' + str(device.get('name') or 'unknown origin')[:128]
+                + (f" [{device['id']}]" if device.get('id') else ''))
     if (path.get('original_source_path') and not str(result.get('source', '')).startswith('conversation/')
             and path.get('path_status') not in _PATH_UNHELPFUL):
         meta.append('original path (reference): ' + str(path['original_source_path'])[:256])

@@ -456,6 +456,14 @@ def store(
     _wal_log("store", workspace=workspace, id=memory_id, project=project, source=source, type=type)
 
     vector = embeddings.embed_document(content)
+    from . import device, origin as write_origin
+    draft = {
+        "content": content,
+        "project": project,
+        "type": type,
+        "source": source,
+        "source_type": source_type,
+    }
     payload = {
         "_mid": memory_id,
         "content": content,
@@ -474,9 +482,9 @@ def store(
         "chunk_index": chunk_index,
         "source_mtime": source_mtime,
         "timestamp": time.time(),
+        "origin": write_origin.for_write(draft),
         **({"tag_pending": True} if tag_pending else {}),
     }
-    from . import device
     payload = device.prepare(payload)
     _persist_points(client, coll, [
             qm.PointStruct(
@@ -593,6 +601,7 @@ def _store_redacted(records: list[dict], workspace: str | None, *, force: bool =
 
     points: list[qm.PointStruct] = []
     now = time.time()
+    from . import origin as write_origin
     for r, vec in zip(new_records, vectors):
         tags = _normalize_tags(r.get("tags"))
         # If topics are empty and zero-shot is available, fill from vector.
@@ -622,6 +631,7 @@ def _store_redacted(records: list[dict], workspace: str | None, *, force: bool =
             "source_size": r.get("source_size", 0),
             "source_path": r.get("source_path", ""),
             "timestamp": now,
+            "origin": write_origin.for_write(r, imported=imported),
             "llm_tagged": bool(r.get("llm_tagged", False)),
             **({"tag_pending": True} if r.get("tag_pending") else {}),
             **{key: r[key] for key in SPAN_FIELDS if key in r},
@@ -901,6 +911,7 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
 
     points: list[qm.PointStruct] = []
     now = time.time()
+    from . import origin as write_origin
     for r in new_records:
         payload = {
             "_mid": r["_mid"],
@@ -921,6 +932,7 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
             "source_size": r.get("source_size", 0),
             "source_path": r.get("source_path", ""),
             "timestamp": first_stored(r, now),
+            "origin": write_origin.for_write(r, imported=True),
             "llm_tagged": bool(r.get("llm_tagged", False)),
             **({"tagged_at": float(r["tagged_at"])} if r.get("tagged_at") else {}),
             # A peer's memory that waits for LLM tagging waits here too (ADR 0138).
