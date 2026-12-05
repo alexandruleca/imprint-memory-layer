@@ -61,7 +61,7 @@ function formatStats(s: SyncStats | undefined): string {
     parts.push(`${s.memories.inserted} memories inserted, ${s.memories.updated ?? 0} retagged, ${s.memories.skipped} skipped`);
   }
   if (s.facts) {
-    parts.push(`${s.facts.inserted} facts inserted, ${s.facts.skipped} skipped`);
+    parts.push(`${s.facts.inserted} facts inserted, ${s.facts.updated ?? 0} updated, ${s.facts.skipped} skipped`);
   }
   return parts.join(" · ");
 }

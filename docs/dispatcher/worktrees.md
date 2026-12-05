@@ -45,7 +45,8 @@ The record leaves the run's row once compared.
 Imprint itself changes none of them during a run, so each listed change is either yours or the session's: check the ones you did not make before you pull, push or commit in that checkout.
 Nothing is put back for you.
 Imprint's own git commands start `git --no-replace-objects`, and each session gets `GIT_NO_REPLACE_OBJECTS=1`, so a review reads, and Deploy merges, the objects the commit ids name.
-[ADR 0348](../adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md), [ADR 0349](../adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md).
+In a linked worktree, Imprint binds `--git-dir` and `--work-tree` to that worktree's own git directory after checking the link names this folder, so merges and pushes stay in the project's repository.
+[ADR 0348](../adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md), [ADR 0349](../adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [ADR 0371](../adr/0371-imprints-git-in-a-linked-worktree-uses-that-worktrees-own-git-dir.md).
 
 ## Cleanup
 

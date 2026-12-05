@@ -377,7 +377,13 @@ Prebuilt relay images are on GHCR — see the [Docker deployment guide](./docker
 
 ### What sync guarantees
 
-Sync converges: once each device has received the other's changes, both hold the same memories, facts, deletions and Board events for the datasets the pairing offers. It keeps no single global order. Each dataset merges by its own rule (logical ID for memories, latest retag for tags, deletions over older copies, union for Board events, newest for leases, settings and skills), and where the rule is *newest*, it compares the devices' clocks. The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) lists these guarantees, and what a paired device is trusted with.
+Sync converges once each device has received the other's changes for the datasets the pairing offers.
+It keeps no single global order.
+Memories merge by logical ID, tags follow the latest retag, deletions win over older copies, Board events merge by union, and leases, settings and skills take the newest changes.
+For knowledge graph facts, the latest end wins and an open copy cannot reopen an ended fact ([ADR 0350](adr/0350-fact-ends-sync-between-capable-peers.md)).
+The CLI and dashboard report an end received for an existing fact as an update.
+Rules that take the newest change compare the devices' clocks.
+The [threat model](threat-model.md#what-storage-sync-and-the-board-guarantee) lists these guarantees and what a paired device is trusted with.
 
 ## Dashboard
 

@@ -5,6 +5,7 @@ import math
 import sqlite3
 import threading
 import time
+from typing import Literal
 
 from . import config
 from .sqlite_wal import enable_wal
@@ -222,6 +223,11 @@ def _supersedes(newer: tuple, older: tuple) -> bool:
 
 
 def import_fact(record: dict, workspace: str | None = None) -> bool:
+    """Import the fact and report whether it changed the local graph."""
+    return merge_fact(record, workspace) != 'skipped'
+
+
+def merge_fact(record: dict, workspace: str | None = None) -> Literal['inserted', 'updated', 'skipped']:
     """Preserve origin/timestamps, enforce exclusions and redact secrets
     (whatever the sender did, ADR 0060) on imported facts.
 
@@ -243,10 +249,10 @@ def import_fact(record: dict, workspace: str | None = None) -> bool:
         kept = [row['id'] for row, held in versions if held == text or _supersedes(held, text)]
         if kept:
             if ended is None:
-                return False
+                return 'skipped'
             changed = conn.executemany('UPDATE facts SET ended=? WHERE id=? AND (ended IS NULL OR ended<?)',
                                        [(ended, fact_id, ended) for fact_id in kept])
-            return changed.rowcount > 0
+            return 'updated' if changed.rowcount > 0 else 'skipped'
         replaced = [row for row, held in versions if _supersedes(text, held)]
         ends = [row['ended'] for row in replaced if row['ended'] is not None]
         if ended is not None:
@@ -255,7 +261,7 @@ def import_fact(record: dict, workspace: str | None = None) -> bool:
         conn.executemany('DELETE FROM facts WHERE id=?', [(row['id'],) for row in replaced])
         conn.execute('INSERT INTO facts (subject, predicate, object, valid_from, ended, source, recorded_device) VALUES (?, ?, ?, ?, ?, ?, ?)',
                      (*text, when, ended, source, json.dumps(_identity(record.get('recorded_device')))))
-    return True
+    return 'updated' if replaced else 'inserted'
 
 
 def recent(limit: int = 5, workspace: str | None = None) -> list[dict]:

@@ -244,6 +244,7 @@ test('the share code is one string, with the relay address on a custom relay', a
 
 test('receive one way into a new workspace and show the negotiated plan', async ({ page }) => {
   let body: Record<string, unknown> = {};
+  const received = { ...stats, facts: { inserted: 0, updated: 1, skipped: 0 } };
   await page.route('**/api/sync/receive', async route => {
     body = route.request().postDataJSON();
     await route.fulfill(stream([
@@ -251,8 +252,8 @@ test('receive one way into a new workspace and show the negotiated plan', async 
       { type: 'status', status: 'handshake_ok' },
       { type: 'plan', pull: true, push: false, skipped: ['push skipped (this machine is receive-only)'] },
       { type: 'workspace_created', workspace: 'from-alice' },
-      { type: 'pull_complete', stats },
-      { type: 'done', pull_stats: stats, push_stats: null },
+      { type: 'pull_complete', stats: received },
+      { type: 'done', pull_stats: received, push_stats: null },
     ]));
   });
   await page.goto('/sync/#live');
@@ -281,6 +282,7 @@ test('receive one way into a new workspace and show the negotiated plan', async 
   await expect(panel.getByRole('status')).toContainText('Plan: pull only — push skipped (this machine is receive-only)');
   await expect(panel.getByRole('status')).toContainText('Created workspace “from-alice”.');
   await expect(panel.getByText(/^Pulled:/)).toBeVisible();
+  await expect(panel.getByText('0 facts inserted, 1 updated, 0 skipped')).toBeVisible();
   expect(body).toEqual({ code: 'a1b2c3d4-Ab3xY9Kq', workspace: 'from-alice', direction: 'receive' });
 });
 
