@@ -331,6 +331,60 @@ class HarnessLatencyTests(unittest.TestCase):
         self.assertNotIn('Search by stage', report.markdown(run))
 
 
+class ConversationFoldingProbeTests(unittest.TestCase):
+    """evals/memory/folding_conversations.py: its sample, its transcripts and its share of changed pages."""
+
+    def question(self, qid, evidence, kind='multi-session'):
+        sessions = {'s-filler': [{'role': 'user', 'content': 'Unrelated chat about tea.'},
+                                 {'role': 'assistant', 'content': 'Green tea steeps at 80 degrees.'}]}
+        sessions.update({sid: [{'role': 'user', 'content': f'I moved my {sid} plants to the balcony.'},
+                               {'role': 'assistant', 'content': f'Balcony light suits {sid} plants.'}]
+                         for sid in evidence})
+        return {'question_id': qid, 'question_type': kind, 'question': f'Where are my {evidence[0]} plants?',
+                'answer_session_ids': list(evidence), 'haystack_session_ids': list(sessions),
+                'haystack_sessions': list(sessions.values())}
+
+    def test_the_sample_leaves_out_abstentions_and_is_the_same_for_one_seed(self):
+        from evals.memory import folding_conversations as probe
+        questions = [self.question(f'q{n}', [f's{n}']) for n in range(20)] + [self.question('q3_abs', ['s3'])]
+        first = probe.sample(questions, 5, seed=362)
+        self.assertEqual([q['question_id'] for q in first], [q['question_id'] for q in probe.sample(questions, 5, seed=362)])
+        self.assertEqual(len(first), 5)
+        self.assertNotIn('q3_abs', [q['question_id'] for q in probe.sample(questions, 30, seed=1)])
+
+    def test_each_evidence_session_is_learned_as_its_own_conversation_and_answers_its_question(self):
+        import tempfile
+        from pathlib import Path
+        from evals.memory import folding_conversations as probe
+        from imprint import cli_conversations, conversation_source
+        chosen = [self.question('q1', ['fern', 'cactus']), self.question('q2', ['cactus', 'basil'])]
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(cli_conversations, 'derive_project', return_value='longmemeval-chats'):
+            paths = probe.write_transcripts(chosen, Path(root) / 'claude', Path(root) / 'chats')
+            self.assertEqual(sorted(paths), ['basil', 'cactus', 'fern'], 'evidence only, each session once')
+            events = conversation_source.prepare(str(paths['fern']))['events']
+            self.assertEqual([(e['role'], e['kind']) for e in events], [('user', 'message'), ('assistant', 'message')])
+            sources = {sid: cli_conversations.identify(str(path))[0] for sid, path in paths.items()}
+            self.assertEqual(sources['fern'], 'conversation/' + probe.session_uuid('fern')[:8])
+            self.assertEqual(len(set(sources.values())), 3)
+            asked = probe.queries(chosen, paths)
+        self.assertEqual(asked[1]['gold'], (sources['cactus'], sources['basil']))
+        self.assertEqual(asked[0]['text'], 'Where are my fern plants?')
+
+    def test_the_changed_share_counts_the_pages_folding_changed_in_each_view(self):
+        from evals.memory import folding_conversations as probe
+        def row(view, folded):
+            return {'view': view, 'unfolded': {'folded': 0}, 'folded': {'folded': folded}}
+        results = [row('default', 1), row('default', 0), row('default', 0), row('default', 2),
+                   row('limit10', 0), row('wide', 3)]
+        shares = probe.changed_share(results)
+        self.assertEqual((shares['default']['changed'], shares['default']['pages'], shares['default']['share']), (2, 4, .5))
+        self.assertEqual(shares['limit10']['changed'], 0)
+        low, high = shares['default']['wilson95']
+        self.assertLess(low, .5)
+        self.assertGreater(high, .5)
+
+
 class FoldingProbeTests(unittest.TestCase):
     """evals/memory/folding.py: its queries and its count of one page both ways."""
 
