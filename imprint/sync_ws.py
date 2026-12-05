@@ -1178,7 +1178,8 @@ async def serve_session(
                                                             provider_sends=pull, consumer_sends=push,
                                                             cancel=cancel, result=result,
                                                             storing=pairing.get("_storing", False),
-                                                            extras=pairing.get("_extras", frozenset())):
+                                                            extras=pairing.get("_extras", frozenset()),
+                                                            pair=pairing["id"]):
                         yield event
                     unfinished = False
                     board_delivered = pull and 'tasks' in pairing.get('_extras', ())
@@ -1384,7 +1385,8 @@ async def receive_session(
                                                         provider_sends=plan.pull, consumer_sends=plan.push,
                                                         cancel=cancel, result=result,
                                                         storing=pairing.get("_storing", False),
-                                                        extras=pairing.get("_extras", frozenset())):
+                                                        extras=pairing.get("_extras", frozenset()),
+                                                        pair=pairing["id"]):
                     yield event
                 board_delivered = plan.push and 'tasks' in pairing.get('_extras', ())
                 if plan.pull:

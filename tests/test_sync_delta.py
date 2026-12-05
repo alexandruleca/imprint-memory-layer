@@ -37,6 +37,16 @@ class WantedTests(unittest.TestCase):
                                                             'placements': [], 'organize': [], 'backlog': [],
                                                             'registry': [], 'recordings': [], 'tasks': []})
 
+    def test_what_the_other_device_refused_is_left_out_with_its_tagging_note_and_audio(self):
+        # ADR 0365.
+        rid, other = 'r' * 32, 's' * 32
+        keys = {'memories': ['m1', 'm2'], 'backlog': ['m1', 'm2'], 'facts': ['f1'],
+                'recordings': [rid, rid + '#audio', rid + '#part', other, other + '#audio']}
+        self.assertEqual(sync_delta.withhold(keys, {'memories': {'m1'}, 'recordings': {rid}}),
+                         {'memories': ['m2'], 'backlog': ['m2'], 'facts': ['f1'],
+                          'recordings': [other, other + '#audio']})
+        self.assertIs(sync_delta.withhold(keys, {}), keys)
+
     def test_digest_ignores_order_and_follows_versions(self):
         a = {'memories': {'x': 1.0, 'y': 2.0}, 'facts': {}, 'sources': {}}
         b = {'memories': {'y': 2.0, 'x': 1.0}, 'facts': {}, 'sources': {}}
