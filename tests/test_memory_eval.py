@@ -3,7 +3,7 @@ cache (evals/memory). These run in PR CI; the measurement itself is a manual or
 scheduled job because it needs the embedding model."""
 import copy
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
@@ -264,6 +264,26 @@ class HarnessResetTests(unittest.TestCase):
             harness.reset_workspace('mle-work')
         client.delete_collection.assert_called_once_with(collection)
         self.assertNotIn(collection, vs._collections_ready)
+
+
+class HarnessLatencyTests(unittest.TestCase):
+    def test_the_live_query_embedding_runs_the_model_and_leaves_the_served_cache(self):
+        # The replay fills the query cache with the vector the run's cache served;
+        # timing a hit there measured 0.1 ms "embeddings" in every scaled run.
+        from collections import OrderedDict
+        from evals.memory import harness
+        from imprint import embeddings
+        served = lambda texts: np.array([[1.0, 0.0]] * len(texts))
+        model = Mock(side_effect=lambda texts: np.array([[0.0, 1.0]] * len(texts)))
+        with patch.object(embeddings, '_embed_raw', served), patch.object(embeddings, '_query_cache', OrderedDict()):
+            self.assertEqual(embeddings.embed_query('what timeout fixed the hang?'), [1.0, 0.0])
+            cache = embeddings._query_cache
+            live = harness.live_embedder(model)
+            self.assertEqual(live('what timeout fixed the hang?'), [0.0, 1.0])
+            model.assert_called_once()
+            self.assertIs(embeddings._query_cache, cache)
+            self.assertIs(embeddings._embed_raw, served)
+            self.assertEqual(embeddings.embed_query('what timeout fixed the hang?'), [1.0, 0.0])
 
 
 class FoldingProbeTests(unittest.TestCase):

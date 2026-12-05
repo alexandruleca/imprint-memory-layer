@@ -14,6 +14,7 @@ the same ``compact_search`` formatter at each output budget.
 from __future__ import annotations
 
 import argparse
+import collections
 import contextlib
 import datetime as dt
 import json
@@ -250,6 +251,23 @@ def measure_latency(data: dict, repeats: int, live_query) -> dict:
                    | {'n': len(values)} for stage, values in stages.items()} for mode, stages in samples.items()}
 
 
+def live_embedder(raw):
+    """``embed_query`` on ``raw``, this host's model, whatever serves the
+    ranking. The query cache holds the vector the replay was served, so each
+    call gets an empty one: a hit would time a dictionary lookup, and a live
+    vector left in it would serve the next size's ranking."""
+    from imprint import embeddings
+
+    def live(text: str) -> list[float]:
+        served, embeddings._embed_raw = embeddings._embed_raw, raw
+        held, embeddings._query_cache = embeddings._query_cache, collections.OrderedDict()
+        try:
+            return embeddings.embed_query(text)
+        finally:
+            embeddings._embed_raw, embeddings._query_cache = served, held
+    return live
+
+
 def provenance(args) -> dict:
     def git(*a):
         return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True, text=True).stdout.strip()
@@ -286,15 +304,7 @@ def run(args) -> Path:
     (run_dir / 'config.json').write_text(json.dumps(provenance(args), indent=2))
     pools = (corpus.engineering_pool(REPO), corpus.chat_pool(args.chat_dataset))
     tokens = Tokens()
-    original_raw = embeddings._embed_raw
-
-    def live(text):
-        # The query embedding on this host's model, whatever serves the ranking.
-        served, embeddings._embed_raw = embeddings._embed_raw, original_raw
-        try:
-            return embeddings.embed_query(text)
-        finally:
-            embeddings._embed_raw = served
+    live = live_embedder(embeddings._embed_raw)
     collected: set = set()
     cache = vectors.Cache.load(*args.cache) if args.cache else None
     context = vectors.collecting(collected) if args.collect else (vectors.cached(cache) if cache else contextlib.nullcontext())
