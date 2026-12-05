@@ -225,6 +225,14 @@ def _draw_id(conn: sqlite3.Connection) -> str:
 def _uid(conn: sqlite3.Connection | None, ref: str) -> str:
     task_id = task_ref(ref)
     row = conn.execute('SELECT uid FROM tasks WHERE id = ?', (task_id,)).fetchone() if conn else None
+    if row is None and conn is not None:
+        # An id collision on sync renames the Task and keeps the old id in
+        # former_ids (ADR 0218); a Dispatched run that still names the old id
+        # must keep finding it (ADR 0376 / T-ytc4j).
+        row = conn.execute(
+            "SELECT uid FROM tasks WHERE EXISTS ("
+            "SELECT 1 FROM json_each(json_extract(state, '$.former_ids')) WHERE value = ?)",
+            (task_id,)).fetchone()
     if row is None:
         deleted = conn.execute("SELECT 1 FROM events WHERE kind = 'deleted' AND json_extract(data, '$.id') = ?",
                                (task_id,)).fetchone() if conn else None

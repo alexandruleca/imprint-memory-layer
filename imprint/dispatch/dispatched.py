@@ -571,12 +571,16 @@ def prompt(state: dict, *, workspace: str, worktree: dict, token: str, role: str
     ]) + '\n'
 
 
-def _env(workspace: str, run_id: str) -> dict:
+def _env(workspace: str, run_id: str, *, minutes: float | None = None) -> dict:
     env = {key: value for key, value in os.environ.items() if key not in _DROPPED_ENV
            and not key.startswith('IMPRINT_WSL_')}
     # The session's Imprint server serves the Task's workspace whatever its folder says (ADR 0072's env pin).
     env['IMPRINT_WORKSPACE'] = workspace
     env['IMPRINT_DISPATCH_RUN'] = run_id
+    # Wall-clock end of the run: the MCP server stops renewing past it when the
+    # watcher is gone (T-ytc4j / ADR 0376).
+    limit = 60 * float(minutes if minutes is not None else guards.limit('dispatch.session_minutes'))
+    env['IMPRINT_DISPATCH_DEADLINE'] = f'{time.time() + limit:.3f}'
     # The session's git reads the objects Imprint merges and pushes, not what a replace ref says (refguard).
     env['GIT_NO_REPLACE_OBJECTS'] = '1'
     return env
@@ -1083,13 +1087,17 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     if role == 'mend':
         mend_refs = {'symptom': symptom, 'live_holder': bool(live_holder), 'scratch_id': scratch_id,
                      'skip_claim': bool(skip_claim)}
+    # Session roles take a concurrency slot under the same write lock as the
+    # insert, so the CLI and the dashboard loop cannot both pass a check-then-start (T-ytc4j).
+    slot = None if role in ('landing', 'land') or landing else max(0, guards.limit('dispatch.concurrency'))
     run = store.add({'id': run_id, 'workspace': workspace, 'task': state.get('id') or '',
                      'title': state['title'],
                      'project': state.get('project') or folder.get('project'), 'client': runner.client,
                      'role': 'review' if role == 'shepherd' else role, 'handback': role == 'shepherd',
                      'session': session_of(run_id), 'conversation': conversation, 'started_at': time.time(),
                      'watcher': os.getpid(), 'watcher_started': processes.started(os.getpid()), 'distro': distro,
-                     'refs': json.dumps(landing) if landing else (json.dumps(mend_refs) if mend_refs else None)})
+                     'refs': json.dumps(landing) if landing else (json.dumps(mend_refs) if mend_refs else None)},
+                    concurrency=slot)
     store.rotated(workspace, distro or '', runner.client)  # the next unassigned Task goes to the next client (ADR 0261)
     proc = None
     claimed = {'task': state, 'token': ''}
@@ -1423,6 +1431,28 @@ def request_stop(run_id: str, reason: str = 'was stopped by the person') -> dict
     store.update(run_id, stop_reason=reason)
     kill(run['pid'], distro=run.get('distro'), run_id=run_id, identity=run.get('pid_started'))
     return store.get(run_id)
+
+
+def stop_past_deadline() -> list[str]:
+    """Stop unfinished runs whose wall-clock session limit has passed, even
+    when no watcher is alive (T-ytc4j). Returns the run ids stopped."""
+    limit = 60 * float(guards.limit('dispatch.session_minutes'))
+    now = time.time()
+    stopped = []
+    for run in store.unfinished():
+        if (run.get('role') or '') not in store._SESSION_ROLES:
+            continue
+        started = float(run.get('started_at') or 0)
+        if not started or now < started + limit:
+            continue
+        if not alive(run):
+            continue
+        try:
+            request_stop(run['id'], reason='reached its session time limit')
+            stopped.append(run['id'])
+        except (LookupError, ValueError):
+            pass
+    return stopped
 
 
 def scratch_of(run: dict) -> str:
