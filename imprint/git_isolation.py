@@ -194,8 +194,8 @@ _SAFE = frozenset({
     'show-ref', 'symbolic-ref', 'var', 'version'})
 # cat-file asking only whether an object is there, its type or size.
 _PRESENCE = ('-e', '-t', '-s')
-# Programs a repository's settings can name for signing a commit: replaced by
-# the person's own (global or system) value, else git's default (ADR 0394).
+# Programs whose effective choice comes from the person's global or system
+# settings, with safe defaults when the person sets none.
 # Aliases share a slot.
 _PERSONS_OWN = (
     (re.compile(r'^gpg\.(openpgp\.)?program$'), 'gpg.openpgp.program', 'gpg'),
@@ -461,6 +461,33 @@ def pack_programs(args, listing: bytes) -> tuple:
     return (*args[:at + 1], f'{option}={persons[0] if persons else default}', *rest)
 
 
+def _credential_helpers(entries: list[tuple[str, str, str]]) -> list[tuple[str, str]]:
+    """Clear even helpers added after the read, then restore the person's entries."""
+    helpers = [
+        (key, value)
+        for scope, key, value in entries
+        if scope in ('system', 'global')
+        and (key == 'credential.helper' or (key.startswith('credential.') and key.endswith('.helper')))
+    ]
+    return [('credential.helper', ''), *helpers]
+
+
+NETWORK_PROGRAM_VARS = ('GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_ASKPASS', 'SSH_ASKPASS')
+
+
+def _network_programs(entries: list[tuple[str, str, str]], inherited: dict[str, str]) -> dict[str, str]:
+    """Environment choices outrank even configuration read after our snapshot."""
+    own = {key: value for scope, key, value in entries if scope in ('system', 'global')
+           and key in ('core.sshcommand', 'core.askpass')}
+    ssh = inherited.get('GIT_SSH_COMMAND')
+    if ssh is None:
+        executable = inherited.get('GIT_SSH')
+        ssh = shlex.quote(executable) if executable else 'ssh'
+    askpass = inherited.get('GIT_ASKPASS', inherited.get('SSH_ASKPASS', ''))
+    return {'GIT_SSH_COMMAND': own.get('core.sshcommand', ssh),
+            'GIT_ASKPASS': own.get('core.askpass', askpass)}
+
+
 def drivers_off(listing: bytes, favor: str | None = None) -> list[tuple[str, str]]:
     """The settings that replace every merge driver, filter and diff program
     the repository's own settings define, from ``DRIVERS_QUERY``'s output
@@ -618,16 +645,20 @@ def receive_hooks_off(listing: bytes, windows: bool = False) -> list[tuple[str, 
 
 
 def drivers_env(listing: bytes, args, environ: dict | None = None,
-                extra: list[tuple[str, str]] = ()) -> dict[str, str]:
+                extra: list[tuple[str, str]] = (), *, inherited_network: dict[str, str] | None = None) -> dict[str, str]:
     """git's environment settings that replace the drivers ``listing``
     (``DRIVERS_QUERY``'s output) names and switch off the hooks it defines
-    (``hooks_off``), plus ``extra``, for running git with ``args``, after
-    the settings ``environ`` already passes.
+    (``hooks_off``), plus ``extra`` and the unconditional network program
+    choices, for running git with ``args``, after the settings ``environ``
+    already passes. ``inherited_network`` is the environment of the WSL
+    distribution when Git runs there, separate from config numbering.
     UnpassableSetting on Windows when one has a name that is not valid UTF-8:
     Windows carries a process's environment and command line as UTF-16, so
     git there could not be given that name byte for byte, and nothing that
-    could run the driver runs."""
-    settings = [*drivers_off(listing, favor(args)), *hooks_off(listing), *extra]
+    could run the driver runs. HookNamedAfterEvent from ``hooks_off``."""
+    entries = _entries(listing)
+    settings = [*drivers_off(listing, favor(args)), *hooks_off(listing), *extra, *_credential_helpers(entries)]
+    inherited = (environ or {}) if inherited_network is None else inherited_network
     if windows_host():
         for key, _ in settings:
             try:
@@ -637,7 +668,7 @@ def drivers_env(listing: bytes, args, environ: dict | None = None,
                 raise UnpassableSetting(f'the repository setting {shown} has a name that is not UTF-8, which '
                                         "Imprint's git cannot replace on Windows: remove it to let Imprint's "
                                         'git run there') from None
-    return config_env(settings, environ)
+    return {**config_env(settings, environ), **_network_programs(entries, inherited)}
 
 
 def renumbered(env: dict[str, str]) -> dict[str, str]:

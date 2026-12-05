@@ -245,7 +245,7 @@ def drain(
 def _store(client, coll, vs, workspace, point, tags, kind, tagged, logged, on_tagged):
     """Write one memory's classification; returns the updated (tagged, logged)."""
     try:
-        vs.set_classifications(client, coll, [(point.id, tags, kind)])
+        vs.set_classifications(client, coll, [(point.id, tags, kind)], workspace=workspace)
     except Exception:
         # A memory replaced or deleted while it was classified is no longer
         # on the backlog; anything else is a real failure.

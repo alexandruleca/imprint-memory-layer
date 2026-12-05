@@ -20,7 +20,9 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
                 'device_context', 'skills', 'skill_edit'}
         async with Client(server.mcp) as client:
             full = {tool.name for tool in await client.list_tools()}
-        with TemporaryDirectory() as data:
+        # On Windows the last server process can still hold its databases for a
+        # moment after the client closes it; what it leaves is the temp folder's.
+        with TemporaryDirectory(ignore_cleanup_errors=True) as data:
             cwd = Path(data) / 'project'
             (cwd / '.imprint').mkdir(parents=True)
             (cwd / '.imprint' / 'workspace.json').write_text(json.dumps({'workspace': 'team'}))

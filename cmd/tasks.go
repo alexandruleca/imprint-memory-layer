@@ -29,13 +29,18 @@ func Tasks(args []string) {
 }
 
 // workspaceDatabases are a workspace's SQLite stores: its facts (the
-// imprint graph) and its Board of Tasks. Python names them in
-// imprint/config.py (graph_db_path, tasks_db_path).
+// imprint graph), its Board of Tasks, and its journal of stored notes
+// (ADR 0399). Python names them in imprint/config.py (graph_db_path,
+// tasks_db_path, notes_db_path).
 func workspaceDatabases(workspace string) []string {
 	if workspace == "default" {
-		return []string{"imprint_graph.sqlite3", "tasks.sqlite3"}
+		return []string{"imprint_graph.sqlite3", "tasks.sqlite3", "notes.sqlite3"}
 	}
-	return []string{"imprint_graph_" + workspace + ".sqlite3", "tasks_" + workspace + ".sqlite3"}
+	return []string{
+		"imprint_graph_" + workspace + ".sqlite3",
+		"tasks_" + workspace + ".sqlite3",
+		"notes_" + workspace + ".sqlite3",
+	}
 }
 
 // removeWorkspaceDatabases deletes a workspace's SQLite stores with their

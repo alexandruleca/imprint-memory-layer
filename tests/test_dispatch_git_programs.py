@@ -3,6 +3,7 @@ repository's own settings name, and fetches and pushes in no submodule; the
 person's own settings still apply (ADR 0394)."""
 
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,100 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(git.run(str(self.repo), 'ls-remote', 'origin', 'refs/heads/dev', network=True).split()[0],
                          sh(self.repo, 'rev-parse', 'dev'))
         self.assertEqual(git.result(str(self.repo), 'fetch', 'origin', network=True)[0], 0)
+
+    def _network_overrides(self, path, *args):
+        settings, _ = git._drivers_off(str(path), args, 10)
+        argv, options = git.command(str(path), *git_isolation.DRIVERS_QUERY, env=settings)
+        proc = subprocess.run(argv, capture_output=True, check=True, **options)
+        helpers = [(key, value) for scope, key, value in git_isolation._entries(proc.stdout)
+                   if scope == 'command' and key.startswith('credential.')]
+        env = options['env']
+        return env['GIT_SSH_COMMAND'], env['GIT_ASKPASS'], helpers
+
+    def test_network_and_lfs_read_only_persons_program_settings(self):
+        sh(self.repo, 'config', 'extensions.worktreeConfig', 'true')
+        worktree = self.root / 'linked'
+        sh(self.repo, 'worktree', 'add', '--detach', str(worktree), 'dev')
+        gitdir = Path(sh(worktree, 'rev-parse', '--absolute-git-dir')).as_posix()
+        (self.root / 'global').write_text(
+            '[credential]\n\thelper = first\n\thelper = second\n'
+            f'[includeIf "gitdir:{gitdir}"]\n\tpath = deploy-key\n'
+        )
+        (self.root / 'deploy-key').write_text(
+            '[core]\n\tsshCommand = ssh -i person-key\n\taskPass = person-prompt\n'
+            '[credential "https://example.invalid/team"]\n\thelper =\n\thelper = scoped\n'
+        )
+        system = self.root / 'system'
+        system.write_text('[core]\n\tsshCommand = system-ssh\n[credential]\n\thelper = system\n')
+        sh(worktree, 'config', '--local', 'core.sshCommand', 'repository-ssh')
+        sh(worktree, 'config', '--worktree', 'core.askPass', 'worktree-prompt')
+        sh(worktree, 'config', '--local', 'credential.helper', 'repository-helper')
+        sh(worktree, 'config', '--worktree', 'credential.https://example.invalid/team.helper', 'worktree-helper')
+        with patch.dict(os.environ, {
+            'GIT_CONFIG_SYSTEM': str(system), 'GIT_CONFIG_NOSYSTEM': '0',
+            'GIT_SSH_COMMAND': 'inherited-ssh', 'GIT_ASKPASS': 'inherited-prompt',
+        }):
+            for args in (('fetch', 'origin'), ('push', 'origin', 'dev'), ('ls-remote', 'origin'),
+                         ('checkout', 'dev'), ('lfs', 'pull')):
+                with self.subTest(args=args):
+                    self.assertEqual(self._network_overrides(worktree, *args), (
+                        'ssh -i person-key', 'person-prompt', [
+                            ('credential.helper', ''),
+                            ('credential.helper', 'system'),
+                            ('credential.helper', 'first'),
+                            ('credential.helper', 'second'),
+                            ('credential.https://example.invalid/team.helper', ''),
+                            ('credential.https://example.invalid/team.helper', 'scoped'),
+                        ],
+                    ))
+
+    def test_ssh_and_askpass_keep_the_inherited_programs(self):
+        listing = (b'local\0core.sshcommand\nrepository-ssh\0'
+                   b'worktree\0core.askpass\nworktree-prompt\0')
+        environment = {'GIT_SSH': 'C:/Program Files/ssh.exe', 'SSH_ASKPASS': 'ssh-prompt'}
+        kwargs = {'inherited_network': environment}
+        settings = git_isolation.drivers_env(listing, ('fetch', 'origin'), **kwargs)
+        self.assertEqual(settings['GIT_SSH_COMMAND'], "'C:/Program Files/ssh.exe'")
+        self.assertEqual(settings['GIT_ASKPASS'], 'ssh-prompt')
+        self.assertEqual(settings['GIT_CONFIG_VALUE_0'], '')
+
+        environment.update(GIT_SSH_COMMAND='ssh -i inherited-key', GIT_ASKPASS='')
+        settings = git_isolation.drivers_env(listing, ('fetch', 'origin'), **kwargs)
+        self.assertEqual(settings['GIT_SSH_COMMAND'], 'ssh -i inherited-key')
+        self.assertEqual(settings['GIT_ASKPASS'], '')
+
+    def test_network_guards_are_present_without_repository_settings(self):
+        settings = git_isolation.drivers_env(b'', ('fetch', 'origin'))
+        self.assertEqual((settings['GIT_SSH_COMMAND'], settings['GIT_ASKPASS']), ('ssh', ''))
+        self.assertEqual((settings['GIT_CONFIG_KEY_0'], settings['GIT_CONFIG_VALUE_0']),
+                         ('credential.helper', ''))
+
+    def test_credential_fill_keeps_the_persons_helper_after_a_late_local_edit(self):
+        fixture = self.root / 'credential fixture'
+        fixture.write_text('https://fixture:sample@example.invalid/\n', encoding='utf-8')
+        sh(self.repo, 'config', '--global', 'credential.helper', f'store --file={shlex.quote(fixture.as_posix())}')
+        read = git._drivers_off
+
+        def read_then_edit(path, args, timeout):
+            result = read(path, args, timeout)
+            sh(self.repo, 'config', '--local', 'credential.helper', '')
+            return result
+
+        with patch.object(git, '_drivers_off', side_effect=read_then_edit):
+            code, out, err = git.result(str(self.repo), 'credential', 'fill', network=True,
+                                        stdin='protocol=https\nhost=example.invalid\n\n')
+        self.assertEqual(code, 0, err)
+        self.assertIn('username=fixture', out.splitlines())
+        self.assertIn('password=sample', out.splitlines())
+
+    def test_wsl_inherited_programs_are_read_from_that_distribution(self):
+        from imprint.dispatch import wsl
+        reply = 'GIT_SSH=/home/person/key helper\0SSH_ASKPASS=prompt=one\0GIT_ASKPASS=\0'
+        with patch.object(wsl, 'call', return_value=(0, reply, '')) as query:
+            self.assertEqual(git._wsl_network_programs('Fixture', 5), {
+                'GIT_SSH': '/home/person/key helper', 'SSH_ASKPASS': 'prompt=one', 'GIT_ASKPASS': '',
+            })
+        self.assertEqual(query.call_args.args[0], 'Fixture')
 
     def test_a_signing_program_the_repository_names_never_runs(self):
         evil = self.program('evil.sh', 'exit 1')

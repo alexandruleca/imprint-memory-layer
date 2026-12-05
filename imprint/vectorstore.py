@@ -273,7 +273,7 @@ def _stored_versions(client, coll: str, records: list[dict], *, redacted_only: b
     wanted, found, offset = {_position(r) for r in records}, {}, None
     while True:
         points, offset = client.scroll(collection_name=coll, scroll_filter=qm.Filter(must=must), limit=_SCAN_BATCH,
-                                       offset=offset, with_payload=["content", "project", "source", "chunk_index"],
+                                       offset=offset, with_payload=["_mid", "content", "project", "source", "chunk_index"],
                                        with_vectors=False)
         for point in points:
             if _position(point.payload or {}) in wanted:
@@ -315,12 +315,17 @@ def _retire_superseded(client, coll: str, records: list[dict], workspace: str) -
     """Delete the stored versions that stored ``records`` redact further."""
     from .redaction import redacted, supersedes
     records = [r for r in records if redacted(r["content"])]
-    retired = [point.id for position, points in _stored_versions(client, coll, records, redacted_only=False).items()
+    retired = [point for position, points in _stored_versions(client, coll, records, redacted_only=False).items()
                for point in points
                if any(_position(r) == position and supersedes(r["content"], (point.payload or {}).get("content", ""))
                       for r in records)]
     if retired:
-        client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=retired), wait=True)
+        from . import note_journal
+        from .workspace_policy import write_guard
+        with write_guard([], workspace):
+            note_journal.forget([(point.payload or {}).get('_mid', '') for point in retired], workspace)
+            client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=[point.id for point in retired]),
+                          wait=True)
         with _cache_lock:
             _id_caches.pop(coll, None)
         _wal_log("supersede", workspace=workspace, count=len(retired))
@@ -412,6 +417,21 @@ def _live_existing_ids(client, collection: str, memory_ids: Iterable[str]) -> se
     return existing
 
 
+def _journal_existing_notes(client, collection: str, memory_ids: Iterable[str], workspace: str | None) -> None:
+    """Repair a journal write on retry without reconstructing the stored payload."""
+    from . import note_journal
+    from .workspace_policy import write_guard
+    missing = note_journal.unrecorded(memory_ids, workspace)
+    if not missing:
+        return
+    with write_guard([], workspace):
+        for start in range(0, len(missing), 256):
+            points = client.retrieve(collection_name=collection,
+                                     ids=[_point_uuid(mid) for mid in missing[start:start + 256]],
+                                     with_payload=True, with_vectors=False)
+            note_journal.upsert((point.payload or {} for point in points), workspace)
+
+
 def _tagged_at(client, collection: str, memory_ids: Iterable[str]) -> dict[str, float]:
     """The classification stamp of each requested memory that exists (0 when
     it was never tagged after creation)."""
@@ -426,7 +446,8 @@ def _tagged_at(client, collection: str, memory_ids: Iterable[str]) -> dict[str, 
     return stamps
 
 
-def set_classifications(client, collection: str, updates: list[tuple[str, dict, str]]) -> None:
+def set_classifications(client, collection: str, updates: list[tuple[str, dict, str]],
+                        workspace: str | None = None) -> None:
     """Store tags, and an LLM type when there is one, from tagging existing points.
 
     ``tagged_at`` moves past both now and the stamp it replaces, so this
@@ -437,12 +458,16 @@ def set_classifications(client, collection: str, updates: list[tuple[str, dict, 
     if not updates:
         return
     previous = {}
+    mids = {}
     ids = [point_id for point_id, _, _ in updates]
     for start in range(0, len(ids), 256):
         for point in client.retrieve(collection_name=collection, ids=ids[start:start + 256],
-                                     with_payload=["tagged_at"], with_vectors=False):
+                                     with_payload=["_mid", "tagged_at"], with_vectors=False):
             previous[str(point.id)] = float((point.payload or {}).get("tagged_at") or 0)
+            if (point.payload or {}).get('_mid'):
+                mids[str(point.id)] = point.payload['_mid']
     now = time.time()
+    from . import note_journal
     for point_id, tags, kind in updates:
         payload: dict = {"tags": _normalize_tags(tags), "tagged_at": max(now, previous.get(str(point_id), 0.0) + 0.001),
                          "tag_pending": False}
@@ -450,6 +475,9 @@ def set_classifications(client, collection: str, updates: list[tuple[str, dict, 
             payload["type"] = kind
             payload["llm_tagged"] = True
         client.set_payload(collection_name=collection, payload=payload, points=[point_id])
+        mid = mids.get(str(point_id))
+        if mid:
+            note_journal.patch(mid, payload, workspace)
 
 
 def _classification(record: dict) -> dict:
@@ -505,6 +533,7 @@ def store(
     client, coll = _ensure_collection(workspace)
     memory_id = _make_id(content, project, source)
     if memory_id in _live_existing_ids(client, coll, [memory_id]):
+        _journal_existing_notes(client, coll, [memory_id], workspace)
         _retire_superseded(client, coll, [{**note, "content": content}], workspace)
         return memory_id
 
@@ -592,9 +621,12 @@ def _upsert_chunked(client, coll: str, points: list) -> None:
 
 
 def _persist_points(client, coll, points, workspace):
+    from . import note_journal
     from .workspace_policy import write_guard
-    with write_guard([point.payload or {} for point in points], workspace):
+    payloads = [point.payload or {} for point in points]
+    with write_guard(payloads, workspace):
         _upsert_chunked(client, coll, points)
+        note_journal.upsert(payloads, workspace)
 
 
 def store_batch(records: list[dict], workspace: str | None = None, *, force: bool = False, imported: bool = False) -> tuple[int, int]:
@@ -626,14 +658,18 @@ def _store_redacted(records: list[dict], workspace: str | None, *, force: bool =
         for r in records))
 
     new_records = []
+    existing_notes = []
     pending_ids = set()
     for r in records:
         mid = _make_id(r["content"], r.get("project", ""), r.get("source", ""), r.get("chunk_index"))
-        if mid not in existing and mid not in pending_ids:
-            r = {**r, "_mid": mid}
+        if mid in existing:
+            if "source_format" not in r:
+                existing_notes.append(mid)
+        elif mid not in pending_ids:
             pending_ids.add(mid)
-            new_records.append(r)
+            new_records.append({**r, "_mid": mid})
 
+    _journal_existing_notes(client, coll, existing_notes, workspace)
     if not new_records:
         _retire_superseded(client, coll, records, workspace)
         return 0, len(records)
@@ -950,11 +986,14 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
     stamps = _tagged_at(client, coll, (record_id(r) for r in records))
 
     new_records = []
+    existing_notes = []
     retagged: dict[str, dict] = {}
     pending_ids = set()
     for r in records:
         mid = record_id(r)
         if mid in stamps:
+            if "source_format" not in r:
+                existing_notes.append(mid)
             # Last tagged wins; ties keep the local classification.
             if float(r.get("tagged_at") or 0) > stamps[mid]:
                 stamps[mid] = float(r["tagged_at"])
@@ -963,8 +1002,12 @@ def store_batch_precomputed(records: list[dict], workspace: str | None = None) -
             pending_ids.add(mid)
             new_records.append({**r, "_mid": mid})
 
+    from . import note_journal
+    _journal_existing_notes(client, coll, existing_notes, workspace)
     for mid, r in retagged.items():
-        client.set_payload(collection_name=coll, payload=_classification(r), points=[_point_uuid(mid)])
+        fields = _classification(r)
+        client.set_payload(collection_name=coll, payload=fields, points=[_point_uuid(mid)])
+        note_journal.patch(mid, fields, workspace)
     if retagged:
         _wal_log("sync_retag", workspace=workspace, count=len(retagged))
 
@@ -1270,7 +1313,7 @@ def delete(memory_id: str, workspace: str | None = None) -> bool:
     if not held:
         return False
     _propagate(workspace, [point.payload or {} for point in held], 'all')
-    from . import source_snapshots
+    from . import note_journal, source_snapshots
     for point in held:
         payload = point.payload or {}
         if payload.get('source'):
@@ -1280,12 +1323,15 @@ def delete(memory_id: str, workspace: str | None = None) -> bool:
             client.set_payload(coll, {'related_projects': []}, points=qm.Filter(must=[
                 qm.FieldCondition(key='source', match=qm.MatchValue(value=payload['source'])),
                 qm.FieldCondition(key='project', match=qm.MatchValue(value=payload.get('project', '')))]))
-    _wal_log("delete", workspace=workspace, id=memory_id)
-    client.delete(
-        collection_name=coll,
-        points_selector=qm.PointIdsList(points=[_point_uuid(memory_id)]),
-        wait=True,
-    )
+    from .workspace_policy import write_guard
+    with write_guard([], workspace):
+        note_journal.forget([memory_id], workspace)
+        _wal_log("delete", workspace=workspace, id=memory_id)
+        client.delete(
+            collection_name=coll,
+            points_selector=qm.PointIdsList(points=[_point_uuid(memory_id)]),
+            wait=True,
+        )
     with _cache_lock:
         _id_caches.pop(coll, None)
     return True
@@ -1296,7 +1342,8 @@ def delete_memories(memory_ids: Iterable[str], workspace: str | None = None) -> 
     snapshots stop being complete, as with :func:`delete`; no deletion is
     recorded here, the caller records it with its original time."""
     client, coll = _ensure_collection(workspace)
-    ids = [_point_uuid(mid) for mid in dict.fromkeys(memory_ids)]
+    mids = list(dict.fromkeys(memory_ids))
+    ids = [_point_uuid(mid) for mid in mids]
     sources = set()
     for start in range(0, len(ids), 256):
         for point in client.retrieve(collection_name=coll, ids=ids[start:start + 256],
@@ -1304,10 +1351,13 @@ def delete_memories(memory_ids: Iterable[str], workspace: str | None = None) -> 
             payload = point.payload or {}
             if payload.get('source'):
                 sources.add((payload.get('project', ''), payload['source']))
-    _wal_log("delete_synced", workspace=workspace, count=len(ids))
-    for start in range(0, len(ids), 256):
-        client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=ids[start:start + 256]), wait=True)
-    from . import source_snapshots
+    from . import note_journal, source_snapshots
+    from .workspace_policy import write_guard
+    with write_guard([], workspace):
+        note_journal.forget(mids, workspace)
+        _wal_log("delete_synced", workspace=workspace, count=len(ids))
+        for start in range(0, len(ids), 256):
+            client.delete(collection_name=coll, points_selector=qm.PointIdsList(points=ids[start:start + 256]), wait=True)
     for project, source in sources:
         source_snapshots.remove(source, project, workspace)
         client.set_payload(coll, {'related_projects': []}, points=qm.Filter(must=[
@@ -1330,20 +1380,24 @@ def delete_by_source(source: str, workspace: str | None = None, project: str | N
     conditions = [qm.FieldCondition(key="source", match=qm.MatchValue(value=source))]
     if project is not None:
         conditions.append(qm.FieldCondition(key="project", match=qm.MatchValue(value=project)))
-    if propagate:
-        _propagate(workspace, _scroll_matching(client, coll, qm.Filter(must=conditions), _PROPAGATE_FIELDS),
-                   propagate)
-    _wal_log("delete_by_source", workspace=workspace, source=source)
-    client.delete(
-        collection_name=coll,
-        points_selector=qm.FilterSelector(
-            filter=qm.Filter(must=conditions)
-        ), wait=True,
-    )
+    from . import note_journal, source_snapshots
+    from .workspace_policy import write_guard
+    with write_guard([], workspace):
+        payloads = _scroll_matching(client, coll, qm.Filter(must=conditions),
+                                    ['_mid', *_PROPAGATE_FIELDS] if propagate else ['_mid'])
+        if propagate:
+            _propagate(workspace, payloads, propagate)
+        note_journal.forget([pl.get('_mid', '') for pl in payloads], workspace)
+        _wal_log("delete_by_source", workspace=workspace, source=source)
+        client.delete(
+            collection_name=coll,
+            points_selector=qm.FilterSelector(
+                filter=qm.Filter(must=conditions)
+            ), wait=True,
+        )
     # Invalidate id cache for this collection.
     with _cache_lock:
         _id_caches.pop(coll, None)
-    from . import source_snapshots
     if keep_snapshot:
         source_snapshots.mark_missing(source, project, workspace)
     else:
@@ -1352,7 +1406,7 @@ def delete_by_source(source: str, workspace: str | None = None, project: str | N
 
 
 # ── bulk reads ─────────────────────────────────────────────────
-def _scroll_all(fields: list[str], workspace: str | None = None, with_vectors: bool = False) -> Iterable[dict]:
+def _scroll_all(fields: list[str] | bool, workspace: str | None = None, with_vectors: bool = False) -> Iterable[dict]:
     client, coll = _ensure_collection(workspace)
     offset = None
     while True:

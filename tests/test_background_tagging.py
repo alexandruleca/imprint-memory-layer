@@ -231,11 +231,11 @@ class BacklogTests(BacklogCase):
                 vs.delete_by_source('project/notes.md#1', project='project')
             return classification()(content, **kwargs)
 
-        def set_existing(client, coll, updates):
+        def set_existing(client, coll, updates, *, workspace=None):
             # The Qdrant server answers 404 for a point that is gone.
             if not client.retrieve(coll, ids=[updates[0][0]]):
                 raise RuntimeError('Not found: No point with id')
-            return set_classifications(client, coll, updates)
+            return set_classifications(client, coll, updates, workspace=workspace)
 
         set_classifications = vs.set_classifications
         with patch('imprint.tagger.build_payload_tags', side_effect=delete_first), \

@@ -53,6 +53,10 @@ Where settings name a hook after a git event, Imprint's git commits, merges, che
 For a checkout configured for Git LFS, Imprint uploads LFS objects directly before publishing the ref ([ADR 0391](../adr/0391-imprint-pushes-with-hooks-off-and-uploads-lfs-itself.md)).
 It uploads nothing, and pushes nothing, while the repository's own settings name the program at the other end of a fetch, which git-lfs's own git would run ([ADR 0394](../adr/0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md)).
 Its fetches and pushes use only https, http, ssh and local paths, sign with your own signing program, and go on in no submodule ([ADR 0394](../adr/0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md)).
+Its SSH command, askpass program and credential helpers come from your
+system and global Git settings, including during Git LFS transfers.
+For a per-repository deploy key, put its SSH command in a global
+`includeIf "gitdir:…"` include ([ADR 0398](../adr/0398-imprints-git-uses-the-persons-network-credential-programs.md)).
 In a linked worktree, Imprint binds `--git-dir` and `--work-tree` to that worktree's own git directory after checking the link names this folder, so merges and pushes stay in the project's repository.
 [ADR 0348](../adr/0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md), [ADR 0349](../adr/0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md), [ADR 0378](../adr/0378-imprints-git-reads-each-commits-parents-from-the-commit-itself.md), [ADR 0379](../adr/0379-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md), [ADR 0371](../adr/0371-imprints-git-in-a-linked-worktree-uses-that-worktrees-own-git-dir.md).
 
