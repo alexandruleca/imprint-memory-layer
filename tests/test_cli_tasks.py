@@ -47,6 +47,26 @@ class CliTasksTests(unittest.TestCase):
         self.assertEqual(json.loads(self.run_cli('list', '--status', 'Ready', '--json').stdout)[0]['id'], made['id'])
         self.assertEqual(json.loads(self.run_cli('list', '--project', 'elsewhere', '--json').stdout), [])
 
+    def test_a_dispatched_session_reads_the_board_but_writes_nothing_as_the_person(self):
+        made = json.loads(self.run_cli('create', 'Rotate the signing key', '--criterion', 'Old key revoked',
+                                       '--ready', '--json').stdout)
+        task = made['id']
+        self.run_cli('block', task, 'Which key store?', '--option', 'Vault', '--option', 'KMS',
+                     '--recommend', '1', '--category', 'security')
+        before = self.run_cli('history', task, '--json').stdout
+        from unittest.mock import patch
+        with patch.dict(os.environ, {'IMPRINT_DISPATCH_RUN': 'run-1'}):
+            for args in (('answer', task, '--option', '1'), ('unblock', task), ('move', task, 'done'),
+                         ('cancel', task), ('assign', task, '--remove', 'user'), ('comment', task, 'done here'),
+                         ('edit', task, '--title', 'x'), ('create', 'More work'), ('autonomy', 'ready'),
+                         ('inbox', '--read'), ('pickup', task), ('delete', task, '--yes')):
+                done = self.run_cli(*args, ok=False)
+                self.assertEqual(done.returncode, 1, args)
+                self.assertIn('refused inside a Dispatched session', done.stderr, args)
+            for args in (('show', task), ('list',), ('history', task), ('inbox',), ('autonomy',)):
+                self.run_cli(*args)
+        self.assertEqual(self.run_cli('history', task, '--json').stdout, before)
+
     def test_mistakes_exit_nonzero_with_the_reason(self):
         done = self.run_cli('create', 'No criteria', '--ready', ok=False)
         self.assertEqual(done.returncode, 1)

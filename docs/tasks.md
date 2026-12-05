@@ -295,7 +295,7 @@ imprint tasks dispatch stop 46b07b86f855       # stop a running Dispatched sessi
 imprint tasks mend T-7f3kq                     # ask for a mending of it on this device now and wait for its diagnosis; refused in a Dispatched session (ADR 0314)
 ```
 
-Every command takes `--workspace` and `--json`; changes made here are yours.
+Every command takes `--workspace` and `--json`; changes made here are yours. Inside a Dispatched session every command that changes the Board is refused, since it would be recorded as yours; the session uses `task_edit` as itself ([ADR 0346](adr/0346-inside-a-dispatched-session-imprint-tasks-writes-nothing-as-the-person.md)).
 
 ## For agents
 
