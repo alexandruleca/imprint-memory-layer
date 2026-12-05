@@ -12,6 +12,7 @@ from mcp.types import TextContent
 from . import config
 from . import imprint_graph as kg
 from . import vectorstore as vs
+from .embeddings import ModelNotDownloaded
 from .mcp_output import fact_line, missing_label, missing_note, recorded_date
 
 # MCP handshake ``instructions`` — injected into the system prompt by every
@@ -624,7 +625,7 @@ def wake_up(workspace: str = "") -> str:
 def search_rows(query: Annotated[str, Field(min_length=1, max_length=4000)], project: str = "",
                 type: str = "", lang: str = "", layer: str = "", kind: str = "", domain: str = "",
                 limit: int = 5, offset: int = 0, mode: Literal["hybrid", "semantic"] = "hybrid",
-                source: str = "", *, workspace: str) -> list[dict]:
+                source: str = "", *, workspace: str, notes: list[str] | None = None) -> list[dict]:
     if not query.strip():
         raise ValueError("query is required")
     if len(query) > 4000 or mode not in {"hybrid", "semantic"}:
@@ -642,7 +643,7 @@ def search_rows(query: Annotated[str, Field(min_length=1, max_length=4000)], pro
             tag_filters["domain"] = doms
     return vs.search(
         query, limit=max(1, min(limit, 50)), offset=max(0, min(offset, 255)), project=project, type=type,
-        tag_filters=tag_filters or None, workspace=workspace, mode=mode, source=source,
+        tag_filters=tag_filters or None, workspace=workspace, mode=mode, source=source, notes=notes,
     )
 
 
@@ -733,17 +734,18 @@ def search(
 
     if detail not in {'compact', 'full'} or not 1200 <= max_chars <= 12000:
         return 'Error: detail must be compact or full; max_chars must be 1200–12000'
+    notes: list[str] = []
     try:
         results = search_rows(query, project, type, lang, layer, kind, domain, limit, offset, mode, source,
-                              workspace=ws)
-    except ValueError as error:
+                              workspace=ws, notes=notes)
+    except (ValueError, ModelNotDownloaded) as error:
         return f"Error: {error}"
     limit = max(1, min(limit, 50))
     offset = max(0, min(offset, 255))
 
     if detail == 'compact':
         from .mcp_output import compact_search
-        return compact_search(results, query, ws, offset, limit, max_chars, RELEVANCE_THRESHOLD)
+        return compact_search(results, query, ws, offset, limit, max_chars, RELEVANCE_THRESHOLD, notes=notes)
 
     # ── Auto-wake: prepend session context on first search call ──
     # It takes at most half of the budget, so the results always have room.
@@ -756,6 +758,7 @@ def search(
             context = context[:room - len(cut)] + cut
         prefix = context + "\n\n---\n\n"
         _woken_workspaces.add(ws)
+    prefix += "".join(note + "\n\n" for note in notes)
 
     if not results:
         return prefix + "No results. Try reading the relevant files directly."

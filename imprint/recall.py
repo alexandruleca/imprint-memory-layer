@@ -108,12 +108,14 @@ def _call(tool: str, args: dict) -> str:
     return f"{tool}({shown})"
 
 
-def _execute(steps: list[tuple[str, dict]], workspace: str) -> list[tuple[object, str]]:
-    """Run every step concurrently: (rows, "") or (None, error) per step."""
+def _execute(steps: list[tuple[str, dict]], workspace: str, notes: list[str]) -> list[tuple[object, str]]:
+    """Run every step concurrently: (rows, "") or (None, error) per step.
+    Search steps add their notes to ``notes``."""
     def run(step):
         tool, args = step
+        extra = {"notes": notes} if tool == "search" else {}
         try:
-            return READS[tool](**args, workspace=workspace), ""
+            return READS[tool](**args, **extra, workspace=workspace), ""
         except Exception as error:  # one failed read must not hide the others
             return None, str(error) or type(error).__name__
 
@@ -414,9 +416,10 @@ def _search(question: str, workspace: str, max_chars: int, notes: list[str]) -> 
     """Exactly the search tool's compact response for the question."""
     prefix = "".join(note + "\n" for note in notes)
     limit = ARGUMENTS["search"].model_fields["limit"].default
-    rows = server.search_rows(question, workspace=workspace)
+    found: list[str] = []
+    rows = server.search_rows(question, workspace=workspace, notes=found)
     return prefix + compact_search(rows, question, workspace, 0, limit, max_chars - len(prefix),
-                                   server.RELEVANCE_THRESHOLD)
+                                   server.RELEVANCE_THRESHOLD, notes=found)
 
 
 def _condensed(head: list[str], answer: str, answered: str, items: list[Item], cited: list[int],
@@ -468,13 +471,14 @@ def run(question: str, plan: list | None, max_chars: int, condense: bool, worksp
         if invalid:
             notes.append(f"Ignored {invalid} invalid step(s) the local model proposed.")
 
-    lines, per_step = [], []
-    for number, ((tool, args), (rows, error)) in enumerate(zip(steps, _execute(steps, workspace)), 1):
+    lines, per_step, found = [], [], []
+    for number, ((tool, args), (rows, error)) in enumerate(zip(steps, _execute(steps, workspace, found)), 1):
         items = [] if error else _items(tool, args, rows, question)
         per_step.append(items)
         outcome = f"error: {error[:200]}" if error else f"{len(items) or 'no'} result{'' if len(items) == 1 else 's'}"
         lines.append(f"{number}. {_call(tool, args)} → {outcome}")
     items = _merge(per_step)
+    notes.extend(dict.fromkeys(found))  # once, however many search steps gave it
 
     def head(kind: str) -> list[str]:
         return [f"Workspace: {workspace}. {kind}", *notes, f"Plan{planned_by}:", *lines]

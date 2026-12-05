@@ -992,12 +992,26 @@ def _build_filter(
     return qm.Filter(must=must)
 
 
+def _unavailable(error: Exception) -> str:
+    """One line saying why the semantic channel is out: the error's first
+    line with credentials redacted, then bounded, never a stack trace.
+    Redacting first keeps a credential that crosses the cut whole for the rules."""
+    from .redaction import apply, rule_spans
+    line = (str(error).strip().splitlines() or [type(error).__name__])[0]
+    reason = apply(line, rule_spans(line))[:200]
+    return f"Semantic channel unavailable: {reason.rstrip('.')}. Results are exact-term matches only."
+
+
 def search(
     query: str, limit: int = 10, offset: int = 0, project: str = "", type: str = "",
     tag_filters: dict | None = None, workspace: str | None = None,
-    mode: str = "hybrid", source: str = "",
+    mode: str = "hybrid", source: str = "", *, notes: list[str] | None = None,
 ) -> list[dict]:
-    """Bounded semantic/lexical search. Similarity is not answer confidence."""
+    """Bounded semantic/lexical search. Similarity is not answer confidence.
+
+    When the query cannot be embedded, hybrid search ranks the lexical
+    channel alone and appends a note saying so to ``notes``; semantic search
+    raises (ADR 0356)."""
     from .retrieval import CANDIDATE_LIMIT, query_terms, fuse
     from . import device
     workspace = workspace or config.get_active_workspace()
@@ -1018,9 +1032,17 @@ def search(
     if source:
         conditions.append(qm.FieldCondition(key="source", match=qm.MatchValue(value=source)))
     flt = qm.Filter(must=conditions) if conditions else None
-    vector = embeddings.embed_query(query)
-    hits = client.query_points(collection_name=coll, query=vector, using=config.QDRANT_VECTOR_NAME,
-                               query_filter=flt, limit=CANDIDATE_LIMIT, with_payload=True).points
+    try:
+        vector = embeddings.embed_query(query)
+    except Exception as error:
+        if mode == "semantic":
+            raise
+        vector = None
+        if notes is not None:
+            notes.append(_unavailable(error))
+    hits = [] if vector is None else client.query_points(
+        collection_name=coll, query=vector, using=config.QDRANT_VECTOR_NAME, query_filter=flt,
+        limit=CANDIDATE_LIMIT, with_payload=True).points
 
     def result(point, similarity=0.0):
         payload = point.payload or {}

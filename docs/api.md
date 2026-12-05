@@ -167,7 +167,7 @@ Dashboard statistics, summary, overview and graph requests against a collection 
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/api/search` | Hybrid search. Filters: `q` (1–4,000 chars), `project`, `type`, `limit` (1–50), `mode` (`hybrid`/`semantic`). |
+| GET | `/api/search` | Hybrid search. Filters: `q` (1–4,000 chars), `project`, `type`, `limit` (1–50), `mode` (`hybrid`/`semantic`). Returns `nodes` and `notes`: when the query cannot be embedded, hybrid search returns exact-term matches with a `Semantic channel unavailable` note, and semantic search without the downloaded model answers 503 ([ADR 0356](adr/0356-hybrid-search-ranks-the-lexical-channel-alone-when-the-query-cannot-be-embedded.md), [ADR 0357](adr/0357-read-tools-never-download-the-embedding-model.md)). |
 | GET | `/api/neighbors` | KNN over embeddings. `?id=<memory_id>&k=10`. |
 | GET | `/api/memory/{id}` | Full payload for a single memory. |
 | GET | `/api/nodes` | Graph node list (positions + clusters) for visualization. |
