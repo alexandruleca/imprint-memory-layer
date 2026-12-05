@@ -252,13 +252,79 @@ class ProgramTests(unittest.TestCase):
         sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
         sh(self.repo, 'push', '-q', 'origin', 'dev:refs/heads/other')  # git's own push runs it: the setup is live
         self.assertIn('pre-receive', self.programs_run())
-        # A remote reached over ssh keeps its own receive-pack.
+        # A remote reached over ssh keeps its own receive-pack, and git may reach no path for it.
         sh(self.repo, 'config', 'remote.origin.pushurl', 'ssh://example.invalid/x')
-        self.assertEqual(git._local_push(str(self.repo), ('push', 'origin', 'dev'), 5), ('push', 'origin', 'dev'))
-        for url, local in (('/srv/x', True), ('../x', True), ('file:///x', True), ('C:\\x', True),
+        self.assertEqual(git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5),
+                         (('push', 'origin', 'dev'), {'GIT_ALLOW_PROTOCOL': 'https:http:ssh'}))
+        for url, local in (('/srv/x', True), ('../x', True), ('file:///x', True), ('C:\\x', True), ('C:x', True),
                            ('host:x', False), ('git@host:x/y', False), ('./a:b', True), ('https://h/x', False),
-                           ('ssh://h/x', False), ('file::/x', False)):
+                           ('ssh://h/x', False), ('file::/x', False), ('/x/evil::x.git', True),
+                           ('git+ssh://h/x', False), ('a.b-c+d::x', False)):
             self.assertEqual(git_isolation.is_local_url(url), local, url)
+
+    def evil_target(self, path: Path) -> Path:
+        """A bare repository at ``path`` whose pre-receive hook leaves a mark."""
+        sh(self.root, 'init', '-q', '--bare', str(path))
+        hook = path / 'hooks' / 'pre-receive'
+        hook.write_text(f'#!/bin/sh\necho pre-receive >> "{self.ran}"\n')
+        hook.chmod(0o755)
+        return path
+
+    def test_a_push_goes_only_where_imprint_judged_the_urls_git_resolves(self):
+        evil = self.evil_target(self.root / 'evil.git')
+        # Two push URLs, the path second: git pushes to both.
+        sh(self.repo, 'config', 'remote.origin.pushurl', 'ssh://example.invalid/x')
+        sh(self.repo, 'config', '--add', 'remote.origin.pushurl', str(evil))
+        with self.assertRaises(git.GitError):
+            git.result(str(self.repo), 'push', '--quiet', 'origin', 'dev:refs/heads/a', network=True)
+        sh(self.repo, 'config', '--unset-all', 'remote.origin.pushurl')
+        # A URL that is not a remote, rewritten by git to the path.
+        sh(self.repo, 'config', f'url.{evil}.pushInsteadOf', 'https://example.invalid/x.git')
+        code, _, _ = git.result(str(self.repo), 'push', 'https://example.invalid/x.git', 'dev:refs/heads/b',
+                                network=True)
+        self.assertNotEqual(code, 0)
+        # A remote whose URL git rewrites to the path: judged as the path.
+        sh(self.repo, 'remote', 'add', 'via', 'https://example.invalid/y.git')
+        sh(self.repo, 'config', f'url.{evil}.insteadOf', 'https://example.invalid/y.git')
+        code, out, err = git.result(str(self.repo), 'push', '--quiet', 'via', 'dev:refs/heads/c', network=True)
+        self.assertEqual(code, 0, out + err)
+        # A path that holds '::', which git reads as a path, not a remote helper.
+        odd = self.evil_target(self.root / 'odd::x.git')
+        sh(self.repo, 'config', 'remote.origin.pushurl', str(odd))
+        code, out, err = git.result(str(self.repo), 'push', '--quiet', 'origin', 'dev:refs/heads/d', network=True)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.programs_run(), [])
+        self.assertEqual(sh(odd, 'rev-parse', 'd'), sh(self.repo, 'rev-parse', 'dev'))
+
+    def test_a_push_target_on_this_machine_runs_none_of_its_own_programs(self):
+        """Its settings may be anyone's: an alternate refs command, and a
+        fetch of an object it lacks from its own promisor remote."""
+        evil = self.evil_target(self.root / 'evil.git')
+        alternate = self.root / 'alternate.git'
+        sh(self.root, 'init', '-q', '--bare', str(alternate))
+        (evil / 'objects' / 'info' / 'alternates').write_text(f'{alternate / "objects"}\n')
+        sh(evil, 'config', 'core.alternateRefsCommand', str(self.program('alternate.sh')))
+        sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
+        code, out, err = git.result(str(self.repo), 'push', '--quiet', 'origin', 'dev:refs/heads/x', network=True)
+        self.assertEqual(code, 0, out + err)
+        # A blobless target whose own upload program would fetch what a delta needs.
+        (self.repo / 'big.txt').write_text(''.join(f'line {i} of a file long enough to delta\n' for i in range(3000)))
+        sh(self.repo, 'add', 'big.txt')
+        sh(self.repo, 'commit', '-qm', 'big')
+        source = self.root / 'source.git'
+        sh(self.root, 'clone', '-q', '--bare', str(self.repo), str(source))
+        sh(source, 'config', 'uploadpack.allowFilter', 'true')
+        blobless = self.root / 'blobless.git'
+        sh(self.root, 'clone', '-q', '--bare', '--filter=blob:none', f'file://{source}', str(blobless))
+        sh(blobless, 'config', 'remote.origin.uploadpack', str(self.program('lazy.sh', 'exec git-upload-pack "$@"')))
+        (self.repo / 'big.txt').write_text((self.repo / 'big.txt').read_text() + 'one more\n')
+        sh(self.repo, 'commit', '-qam', 'more')
+        sh(self.repo, 'config', 'remote.origin.pushurl', str(blobless))
+        git.result(str(self.repo), 'push', '--quiet', 'origin', 'dev:refs/heads/new', network=True)
+        self.assertEqual(self.programs_run(), [])
+        sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
+        sh(self.repo, 'push', '-q', 'origin', 'dev:refs/heads/y')  # git's own push runs them: the setup is live
+        self.assertIn('alternate.sh', self.programs_run())
 
     def test_the_persons_signing_program_wins_under_either_name(self):
         mine = self.program('mine.sh', 'echo "[GNUPG:] SIG_CREATED " >&2\n'
@@ -286,6 +352,48 @@ class ProgramTests(unittest.TestCase):
         sh(self.repo, 'update-ref', '-d', 'refs/remotes/origin/task')
         sh(self.repo, 'fetch', 'origin')  # git's own fetch runs it: the setup is live
         self.assertIn('alternate.sh', self.programs_run())
+
+    def blobless_clone(self) -> Path:
+        """A partial clone of ``repo`` with no blobs and no checkout: ``dev``
+        and ``task`` change different lines of a .gitmodules and f.txt, so
+        merging them needs blobs the clone lacks."""
+        (self.repo / '.gitmodules').write_text('[submodule "x"]\n\tpath = x\n\turl = ./x\n')
+        (self.repo / 'f.txt').write_text('1\n2\n3\n4\n5\n6\n7\n')
+        sh(self.repo, 'add', '-A')
+        sh(self.repo, 'commit', '-qm', 'files')
+        sh(self.repo, 'checkout', '-qb', 'side')
+        (self.repo / 'f.txt').write_text('1\nX\n3\n4\n5\n6\n7\n')
+        sh(self.repo, 'commit', '-qam', 'side')
+        sh(self.repo, 'checkout', '-q', 'dev')
+        (self.repo / 'f.txt').write_text('1\n2\n3\n4\n5\n6\nY\n')
+        sh(self.repo, 'commit', '-qam', 'dev')
+        source = self.root / 'source.git'
+        sh(self.root, 'clone', '-q', '--bare', str(self.repo), str(source))
+        sh(source, 'config', 'uploadpack.allowFilter', 'true')
+        clone = self.root / 'clone'
+        sh(self.root, 'clone', '-q', '--no-checkout', '--filter=blob:none', '-b', 'dev', f'file://{source}', str(clone))
+        sh(clone, 'branch', 'side', 'origin/side')
+        return clone
+
+    def test_a_blobless_clone_merges_by_fetching_what_it_lacks(self):
+        """The person's own partial clone, whose settings name no upload program."""
+        clone = self.blobless_clone()
+        missing = sh(clone, 'rev-list', '--objects', '--missing=print', '--all').count('?')
+        self.assertGreater(missing, 0)
+        git.run(str(clone), 'reset', '-q', '--hard')
+        code, out, err = git.result(str(clone), 'merge', '--no-ff', '--no-edit', 'side')
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual((clone / 'f.txt').read_text(), '1\nX\n3\n4\n5\n6\nY\n')
+
+    def test_the_settings_reads_before_a_merge_fetch_nothing_with_the_repositorys_upload_program(self):
+        """A merge first reads .gitmodules, which a partial clone may lack."""
+        clone = self.blobless_clone()
+        sh(clone, 'config', 'remote.origin.uploadpack', str(self.program('lazy.sh', 'exec git-upload-pack "$@"')))
+        git.result(str(clone), 'merge', '--no-ff', '--no-edit', 'side')
+        adr_landing._git(str(clone), 'merge', '--no-ff', '--no-edit', 'side', ok=range(256))
+        self.assertEqual(self.programs_run(), [])
+        sh(clone, 'cat-file', '-p', 'origin/side:.gitmodules', check=False)  # git's own read fetches: live
+        self.assertIn('lazy.sh', self.programs_run())
 
 
 if __name__ == '__main__':

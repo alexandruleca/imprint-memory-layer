@@ -82,6 +82,9 @@ def env(windows: bool | None = None) -> dict[str, str]:
 # allow: never ext:: or fd::, which run a command, nor git://, whose proxy
 # command a repository's settings can name (ADR 0388).
 ALLOWED_PROTOCOLS = 'https:http:ssh:file'
+# For a push to no path on this machine: git refuses any URL it resolves to a
+# path by itself, whatever Imprint's reading of the URLs (ADR 0388).
+NETWORK_PROTOCOLS = 'https:http:ssh'
 
 
 def own_env(windows: bool | None = None) -> dict[str, str]:
@@ -236,24 +239,29 @@ def lazy_fetch_env(listing: bytes | None) -> dict[str, str]:
 
 def is_local_url(url: str) -> bool:
     """Whether git reaches ``url`` as a repository on this machine's file
-    system, as git itself decides: ``file://``, or a path with no ``:``
-    before its first ``/`` (``host:path`` is ssh), or a Windows drive."""
+    system, as git itself decides: ``file://``, a Windows drive (with or
+    without a slash after it), or a path with no ``:`` before its first
+    ``/`` (``host:path`` is ssh). ``<scheme>::`` names a remote helper and
+    ``<scheme>://`` a transport, whatever follows."""
     if url.startswith('file://'):
         return True
-    if '://' in url or '::' in url:
+    if re.match(r'^[A-Za-z][A-Za-z0-9+.-]*::', url) or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*://', url):
         return False
-    if re.match(r'^[A-Za-z]:[\\/]', url):
+    if re.match(r'^[A-Za-z]:', url):
         return True
     colon, slash = url.find(':'), url.find('/')
     return colon < 0 or 0 <= slash < colon
 
 
 def local_receive_pack(hooks_path: str) -> str:
-    """The receive-pack a push to a repository on this machine runs: that
-    repository's own hooks off, and no update of a branch it has checked
-    out, which would run its filters (ADR 0388)."""
-    return (f'git -c core.hooksPath={shlex.quote(hooks_path)} -c receive.denyCurrentBranch=refuse '
-            'receive-pack')
+    """The receive-pack a push to a repository on this machine runs. That
+    repository's settings may be anyone's, so none of the programs they
+    can name for a receive runs: no hooks, no alternate refs command, no
+    fetch of an object it lacks, no gc after the push, and no update of a
+    branch it has checked out, which would run its filters (ADR 0388)."""
+    return (f'GIT_NO_LAZY_FETCH=1 git -c core.hooksPath={shlex.quote(hooks_path)} '
+            '-c core.alternateRefsCommand=true -c receive.autogc=false -c core.fsmonitor=false '
+            '-c receive.denyCurrentBranch=refuse receive-pack')
 
 
 def first_positional(args) -> tuple[int, str] | tuple[None, None]:

@@ -175,8 +175,8 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
     args = isolation.out_of_submodules(args)
     if isolation.needs_drivers_off(args):
         settings, listing = _drivers_off(path, args, timeout)
-        env = {**(env or {}), **settings, **isolation.lazy_fetch_env(listing)}
-        args = _local_push(path, isolation.pack_programs(args, listing), timeout)
+        args, route = _push_route(path, isolation.pack_programs(args, listing), timeout)
+        env = {**(env or {}), **settings, **isolation.lazy_fetch_env(listing), **route}
         if deadline is not None:
             timeout = min(timeout, deadline - time.monotonic())
             if timeout <= 0:
@@ -236,26 +236,35 @@ def _drivers_off(path: str, args: tuple, timeout: float) -> tuple[dict[str, str]
         raise GitError(f'{path}: {error}') from None
 
 
-def _local_push(path: str, args: tuple, timeout: float) -> tuple:
-    """``args`` for a push to a repository on this machine (its push URL as
-    git resolves it is a path) with a receive-pack that runs that
-    repository's own hooks and checkout of the pushed branch not at all
-    (ADR 0388)."""
+def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str, str]]:
+    """``args`` and environment for a push, by where git will send it (ADR
+    0388): every URL of the remote as git rewrites it (``remote get-url
+    --push --all``). To paths on this machine alone, the target's
+    receive-pack runs with none of its programs (``local_receive_pack``);
+    to none, git may reach no path at all (``NETWORK_PROTOCOLS``), which
+    also covers a push to a URL that is not a configured remote. A remote
+    whose push URLs mix the two is refused."""
     if isolation.subcommand(args) != 'push':
-        return args
+        return args, {}
     at, remote = isolation.first_positional(args)
+    network = {'GIT_ALLOW_PROTOCOL': isolation.NETWORK_PROTOCOLS}
     if remote is None:
-        return args
-    argv, options = command(path, 'remote', 'get-url', '--push', '--', remote)
+        return args, network
+    argv, options = command(path, 'remote', 'get-url', '--push', '--all', '--', remote)
     try:
         proc = subprocess.run(argv, capture_output=True, timeout=timeout, check=False, **options)
     except FileNotFoundError:
         raise GitError(f'{argv[0]} is not installed') from None
     except subprocess.TimeoutExpired:
         raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
-    url = proc.stdout.decode('utf-8', 'surrogateescape').strip() if proc.returncode == 0 else remote
-    if not isolation.is_local_url(url):
-        return args
+    urls = [url for url in proc.stdout.decode('utf-8', 'surrogateescape').splitlines() if url] \
+        if proc.returncode == 0 else []
+    local = [isolation.is_local_url(url) for url in urls]
+    if not any(local):
+        return args, network
+    if not all(local):
+        raise GitError(f'{path}: the push URLs of {remote} mix paths on this machine and remote servers; '
+                       "Imprint pushes to one or the other")
     distro, _ = location(path)
     try:
         hooks = (isolation.POSIX_NO_HOOKS if distro or not isolation.windows_host()
@@ -264,7 +273,7 @@ def _local_push(path: str, args: tuple, timeout: float) -> tuple:
         raise GitError(str(error)) from None
     sub = isolation._subcommand_at(args)
     kept = tuple(arg for arg in args[sub + 1:] if not arg.startswith('--receive-pack'))
-    return (*args[:sub + 1], f'--receive-pack={isolation.local_receive_pack(hooks)}', *kept)
+    return (*args[:sub + 1], f'--receive-pack={isolation.local_receive_pack(hooks)}', *kept), {}
 
 
 def diagnostic(out: str, err: str, fallback: str) -> str:
