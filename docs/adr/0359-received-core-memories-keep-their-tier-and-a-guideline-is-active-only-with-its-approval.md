@@ -44,7 +44,8 @@ A guideline approved on any release therefore arrives with `approved_at`, and an
   A core memory not held here takes the tier it was sent with, or, from a release before tiers, the tier its origin gives.
 - **A guideline is active only with its approval stamp.** A guideline that arrives active without `approved_at` is kept as a proposal, which the person approves or rejects on the Core memories page.
   Records are kept as before: no session receives them, and one sent as a proposal is kept active.
-- **No origin is not the person's.** A core memory with no origin is kept as `agent`'s, and so is one that names `user` without `approved_at`.
+- **No origin is not the person's.** A core memory with no origin, or one no release writes (anything but `user`, `agent` and `organize`), is kept as `agent`'s, and so is one that names `user` without `approved_at`.
+- **Undoing a rewrite brings back only what was approved.** When the person undoes the approval of a rewrite, the guideline it replaced comes back active only if it carries an approval stamp; one that never had one comes back as a proposal.
   From a release before tiers such a version becomes a record.
 
 `registry.import_records` keeps a skill or persona with a missing or unknown origin as `agent`, a new origin in the registry's vocabulary (`ORIGINS`); it gates nothing, and the Skills page shows it as written in Imprint, as it shows `user` and `client`.
@@ -68,7 +69,7 @@ The paired import in [`sync_ws.py`](../../imprint/sync_ws.py) is the only caller
   Until then the two devices hold it in different states with the same `updated_at`, and neither sends it again.
 - A record cannot become a guideline through sync, and a guideline cannot become a record.
 - Devices on earlier releases still import as before.
-  They keep an item sent with the origin `agent` as `user`, by their own rule; nothing sends `agent` for an item yet.
+  They keep a skill or persona sent with the origin `agent` as `user`, by their own rule, as they kept one with no origin before; a device on this release sends `agent` for an item it received without an origin.
 - A record that names `user` with a stamp keeps that origin; it reaches no session, and no release makes one.
 
 ## Invalidation conditions

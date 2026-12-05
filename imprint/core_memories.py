@@ -291,7 +291,10 @@ def update(memory_id: str, *, text=None, kind=None, scope=None, state=None, cove
             # Approving a rewrite retires what it replaces; undoing that
             # approval brings it back.
             held, to = ('active', 'retired') if changes['state'] == 'active' else ('retired', 'active')
-            amended = conn.execute('SELECT updated_at FROM core WHERE id=? AND state=?', (record['amends'], held)).fetchone()
+            amended = conn.execute('SELECT updated_at, approved_at FROM core WHERE id=? AND state=?',
+                                   (record['amends'], held)).fetchone()
+            if amended is not None and to == 'active' and amended['approved_at'] is None:
+                to = 'proposed'  # never approved here: it waits for the person (ADR 0359)
             if amended is not None and (changes['state'] == 'active' or record['state'] == 'active'):
                 conn.execute('UPDATE core SET state=?, updated_at=?, device=? WHERE id=?',
                              (to, max(now, float(amended['updated_at']) + 0.001), changes['device'], record['amends']))
@@ -458,12 +461,18 @@ def export(ids) -> list[dict]:
         return [_record(row) for row in conn.execute('SELECT * FROM core') if row['id'] in wanted]
 
 
+# Who makes core memories: the person, an agent (``store`` type preference), Organize.
+ORIGINS = ('user', 'agent', 'organize')
+
+
 def _imported_origin(record: dict, approved_at: float | None) -> str:
     """Who made a version a paired device sent. Every release stamps
     ``approved_at`` on what the user writes, so ``user`` without that stamp,
-    like no origin at all, is taken as an agent's (ADR 0359)."""
-    origin = str(record.get('origin') or 'agent')[:32]
-    return 'agent' if origin == 'user' and approved_at is None else origin
+    like no origin or one no release writes, is taken as an agent's (ADR 0359)."""
+    origin = record.get('origin')
+    if origin not in ORIGINS or (origin == 'user' and approved_at is None):
+        return 'agent'
+    return origin
 
 
 def _imported_state(state: str, tier: str, approved_at: float | None) -> str:

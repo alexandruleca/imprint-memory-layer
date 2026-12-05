@@ -239,16 +239,42 @@ class CoreMemoryTests(unittest.TestCase):
         self.assertEqual(sorted(core_memories.session_text(None).splitlines()),
                          ['- Claimed as written', '- Never stamped', '- Written there'])
 
+    def test_undoing_a_rewrite_brings_back_an_unapproved_guideline_as_a_proposal(self):
+        """A guideline that was never approved here (it arrived unstamped and
+        was retired by a rewrite) comes back waiting for the person when that
+        rewrite's approval is undone, not active (ADR 0359)."""
+        base = {'kind': 'preference', 'scope': '*', 'evidence': [], 'created_at': 1.0, 'device': 'device-b',
+                'tier': 'guideline', 'origin': 'organize', 'approved_at': None}
+        core_memories.import_records([{**base, 'id': 'a' * 32, 'text': 'Sent active, unstamped', 'state': 'active',
+                                       'updated_at': 2.0}])
+        self.assertEqual(core_memories.get('a' * 32)['state'], 'proposed')
+        # On the paired device a rewrite of it is approved, which retires it there; both arrive.
+        core_memories.import_records([
+            {**base, 'id': 'a' * 32, 'text': 'Sent active, unstamped', 'state': 'retired', 'updated_at': 3.0},
+            {**base, 'id': 'b' * 32, 'text': 'Its rewrite', 'state': 'active', 'amends': 'a' * 32,
+             'approved_at': 3.0, 'updated_at': 3.0}])
+        core_memories.update('b' * 32, state='proposed')  # the person undoes the rewrite's approval here
+        self.assertEqual(core_memories.get('a' * 32)['state'], 'proposed')
+        self.assertEqual(core_memories.session_text(None), '')
+        # An approved guideline still comes back active.
+        kept = core_memories.add('Commit only when asked')
+        rewrite = core_memories.propose_guideline('Commit only when the person asks', amends=kept['id'])
+        core_memories.update(rewrite['id'], state='active')
+        self.assertEqual(core_memories.get(kept['id'])['state'], 'retired')
+        core_memories.update(rewrite['id'], state='proposed')
+        self.assertEqual(core_memories.get(kept['id'])['state'], 'active')
+
     def test_an_imported_version_without_an_origin_is_an_agents(self):
         base = {'kind': 'preference', 'scope': '*', 'evidence': [], 'created_at': 1.0, 'updated_at': 1.0,
                 'device': 'device-b', 'state': 'active'}
         sent = [{**base, 'id': 'a' * 32, 'text': 'No origin, no tier', 'approved_at': 1.0},
                 {**base, 'id': 'b' * 32, 'text': 'No origin, a guideline', 'tier': 'guideline', 'approved_at': None},
-                {**base, 'id': 'c' * 32, 'text': 'Written there, unstamped', 'origin': 'user', 'approved_at': None}]
-        self.assertEqual(core_memories.import_records(sent), {'inserted': 3, 'updated': 0, 'skipped': 0})
+                {**base, 'id': 'c' * 32, 'text': 'Written there, unstamped', 'origin': 'user', 'approved_at': None},
+                {**base, 'id': 'd' * 32, 'text': 'No release writes this origin', 'origin': 'root', 'approved_at': 1.0}]
+        self.assertEqual(core_memories.import_records(sent), {'inserted': 4, 'updated': 0, 'skipped': 0})
         got = {r['id'][0]: (r['origin'], r['tier'], r['state']) for r in core_memories.list_all()}
         self.assertEqual(got, {'a': ('agent', 'record', 'active'), 'b': ('agent', 'guideline', 'proposed'),
-                               'c': ('agent', 'record', 'active')})
+                               'c': ('agent', 'record', 'active'), 'd': ('agent', 'record', 'active')})
         self.assertEqual(core_memories.session_text(None), '')
 
     def test_core_memories_go_only_to_a_peer_that_tells_the_tiers_apart(self):
