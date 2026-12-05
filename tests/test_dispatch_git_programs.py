@@ -256,11 +256,14 @@ class ProgramTests(unittest.TestCase):
         sh(self.repo, 'config', 'remote.origin.pushurl', 'ssh://example.invalid/x')
         self.assertEqual(git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5),
                          (('push', 'origin', 'dev'), {'GIT_ALLOW_PROTOCOL': 'https:http:ssh'}))
-        for url, local in (('/srv/x', True), ('../x', True), ('file:///x', True), ('C:\\x', True), ('C:x', True),
-                           ('host:x', False), ('git@host:x/y', False), ('./a:b', True), ('https://h/x', False),
-                           ('ssh://h/x', False), ('file::/x', False), ('/x/evil::x.git', True),
+        for url, local in (('/srv/x', True), ('../x', True), ('file:///x', True), ('C:\\x', False), ('C:x', False),
+                           ('g:org/repo.git', False), ('host:x', False), ('git@host:x/y', False), ('./a:b', True),
+                           ('https://h/x', False), ('ssh://h/x', False), ('file::/x', False), ('/x/evil::x.git', True),
                            ('git+ssh://h/x', False), ('a.b-c+d::x', False)):
             self.assertEqual(git_isolation.is_local_url(url), local, url)
+        for url, local in (('C:\\x', True), ('C:x', True), ('C:/x', True), ('g:org/repo.git', True),
+                           ('host:x', False), ('\\\\server\\share\\x', True)):
+            self.assertEqual(git_isolation.is_local_url(url, windows=True), local, url)
 
     def evil_target(self, path: Path) -> Path:
         """A bare repository at ``path`` whose pre-receive hook leaves a mark."""
@@ -394,6 +397,38 @@ class ProgramTests(unittest.TestCase):
         self.assertEqual(self.programs_run(), [])
         sh(clone, 'cat-file', '-p', 'origin/side:.gitmodules', check=False)  # git's own read fetches: live
         self.assertIn('lazy.sh', self.programs_run())
+
+    def test_a_remote_named_like_an_option_is_never_passed_as_one(self):
+        """A remote's name, or any argument, read from the repository's
+        settings can not name the program at the other end of a fetch or push."""
+        evil = self.program('evil.sh', 'exit 1')
+        sh(self.repo, 'config', 'branch.dev.remote', f'--exec={evil}')
+        self.assertIsNone(git.upstream_remote(str(self.repo), 'dev'))
+        self.assertIsNone(git.listed_remote({'heads': {'dev': ('', f'--exec={evil}', '')}}, 'dev'))
+        for args in (('push', f'--exe={evil}', 'origin', 'dev'), ('push', f'--receive={evil}', 'origin', 'dev'),
+                     ('fetch', f'--upload={evil}', 'origin'), ('ls-remote', f'--exec={evil}', 'origin'),
+                     ('fetch', f'--up={evil}', 'origin')):
+            with self.assertRaises(git.GitError, msg=args):
+                git.result(str(self.repo), *args, network=True)
+            with self.assertRaises(adr_landing._error, msg=args):
+                adr_landing._git(str(self.repo), *args)
+        self.assertEqual(self.programs_run(), [])
+        self.assertIsNone(git_isolation.foreign_pack_option(('push', '--recurse-submodules=no', '--quiet', 'origin')))
+        self.assertIsNone(git_isolation.foreign_pack_option(('push', '--', '--exec=x')))
+        self.assertIsNone(git_isolation.foreign_pack_option(('merge', '--exec=x')))
+        self.assertEqual(git_isolation.first_positional(('push', '--quiet', '--', '-odd', 'x')), (3, '-odd'))
+        for name, ok in (('origin', True), ('https://h/x.git', True), ('--exec=x', False), ('-u', False),
+                         ('a b', False), ('', False)):
+            self.assertEqual(git_isolation.remote_name_ok(name), ok, name)
+
+    def test_every_command_keeps_its_settings_in_its_children_on_windows(self):
+        """Git for Windows removes from a child git the variables
+        core.unsetenvvars names, which a repository could set to those that
+        carry Imprint's settings."""
+        self.assertIn('core.unsetenvvars=PERL5LIB', git_isolation.prefix(windows=False))
+        with patch.object(git_isolation, 'no_hooks_folder', return_value=self.root / 'none'):
+            self.assertIn('core.unsetenvvars=PERL5LIB', git_isolation.prefix(windows=True))
+        self.assertIn('-c core.unsetenvvars=PERL5LIB', git_isolation.local_receive_pack('/dev/null'))
 
 
 if __name__ == '__main__':

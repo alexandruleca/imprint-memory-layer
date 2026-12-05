@@ -170,6 +170,9 @@ def result(path: str, *args: str, timeout: float = TIMEOUT, network: bool = Fals
             raise GitError('Local Git time budget expired')
         # A partial clone may otherwise fetch missing objects during a read.
         env = {'GIT_NO_LAZY_FETCH': '1', 'GIT_ALLOW_PROTOCOL': ''}
+    if (foreign := isolation.foreign_pack_option(args)) is not None:
+        raise GitError(f'{path}: refusing {foreign!r}: only Imprint names the program at the other end '
+                       'of a fetch or push')
     if args and args[0] == 'push':
         args = ('-c', f'core.hooksPath={_own_hooks(path)}', *args)
     args = isolation.out_of_submodules(args)
@@ -259,13 +262,14 @@ def _push_route(path: str, args: tuple, timeout: float) -> tuple[tuple, dict[str
         raise GitError(f'git did not answer within {timeout:g} seconds on {path}') from None
     urls = [url for url in proc.stdout.decode('utf-8', 'surrogateescape').splitlines() if url] \
         if proc.returncode == 0 else []
-    local = [isolation.is_local_url(url) for url in urls]
+    distro, _ = location(path)
+    windows = isolation.windows_host() and not distro  # Git for Windows reads a drive letter
+    local = [isolation.is_local_url(url, windows) for url in urls]
     if not any(local):
         return args, network
     if not all(local):
         raise GitError(f'{path}: the push URLs of {remote} mix paths on this machine and remote servers; '
                        "Imprint pushes to one or the other")
-    distro, _ = location(path)
     try:
         hooks = (isolation.POSIX_NO_HOOKS if distro or not isolation.windows_host()
                  else str(isolation.no_hooks_folder()))
@@ -309,7 +313,7 @@ def upstream_remote(path: str, branch: str | None) -> str | None:
         remote = run(path, 'config', '--get', f'branch.{branch}.remote')
     except GitError:
         return None
-    return remote if remote and remote != '.' else None
+    return remote if remote and remote != '.' and isolation.remote_name_ok(remote) else None
 
 
 def push_branch(path: str, remote: str, branch: str) -> None:
@@ -629,7 +633,7 @@ def branches(path: str) -> dict:
 def listed_remote(listing: dict, branch: str | None) -> str | None:
     """``upstream_remote`` for a local branch, read from a ``branches`` listing."""
     remote = listing['heads'].get(branch or '', ('', '', ''))[1]
-    return remote if remote and remote != '.' else None
+    return remote if remote and remote != '.' and isolation.remote_name_ok(remote) else None
 
 
 def upstream_ref(listing: dict, base: str) -> str | None:

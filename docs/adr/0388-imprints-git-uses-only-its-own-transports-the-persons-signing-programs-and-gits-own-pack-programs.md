@@ -32,10 +32,12 @@ A repository's settings can name other programs that git runs:
   - Commands that read no settings first (refs, commits, presence checks such as `cat-file -e`) run with `GIT_NO_LAZY_FETCH=1`.
   - Commands that read contents (`cat-file` of an object, `mktree`, `commit-tree`) now read the settings first, like merges.
   - Any command whose repository's own settings name an upload program runs with `GIT_NO_LAZY_FETCH=1` (`lazy_fetch_env`).
-- **Where a push goes.** Before a push, Imprint asks git for every URL it will push to, as its `insteadOf` and `pushInsteadOf` settings rewrite them (`git remote get-url --push --all`; `_push_route`). It reads them as git does: `<scheme>::` is a remote helper, a Windows drive needs no slash, and a `::` elsewhere is part of a path.
+- **Where a push goes.** Before a push, Imprint asks git for every URL it will push to, as its `insteadOf` and `pushInsteadOf` settings rewrite them (`git remote get-url --push --all`; `_push_route`). It reads them as git does: `<scheme>::` is a remote helper, a drive letter is a path only to Git for Windows and needs no slash there, and a `::` elsewhere is part of a path.
   - **No path among them.** The push runs with `GIT_ALLOW_PROTOCOL=https:http:ssh`, so git refuses any path it resolves by itself. The same holds for a push to a URL that is not a configured remote.
   - **Paths only.** The target repository's settings may be anyone's, so its receive-pack runs with none of the programs they can name (`local_receive_pack`): no hooks, no alternate refs command, no lazy fetch, no gc after the push, and no update of a branch it has checked out, which would run its filters.
   - **Paths and servers mixed.** The push is refused.
+- **Options only Imprint gives.** A fetch, `ls-remote` or push given `--upload-pack`, `--receive-pack` or `--exec`, in full or abbreviated as git allows, by any caller is refused before Imprint adds its own (`foreign_pack_option`). A remote's name read from the repository's settings that starts with `-` or holds whitespace counts as no remote (`remote_name_ok`), so it can never reach git as an option.
+- **Settings children keep.** Every command, and a local push target's receive-pack, runs with `core.unsetenvvars` at git's default, so a repository cannot have Git for Windows remove the variables that carry Imprint's settings from the child processes of its merges, fetches and receives.
 - **Alternate object stores.** A `core.alternateRefsCommand` the repository's own settings name is replaced by the person's own, or by `true`, which lists no refs.
 - **Submodules.** A fetch runs with `--no-recurse-submodules` and a push with `--recurse-submodules=no` (`out_of_submodules`), besides every command's `submodule.recurse=false` ([ADR 0387](0387-imprints-git-runs-no-merge-driver-filter-or-diff-program-a-repositorys-own-settings-define.md)).
 - **When.** Fetch, push and `ls-remote` now read the repository's settings first, as commands that check out, merge or diff already do, and in the same call.
@@ -84,6 +86,8 @@ On 2026-12-05, in WSL on Linux x64, with git 2.53 and the repository's virtual e
   - a push reaches no path through a second push URL, a URL that is not a remote rewritten by `pushInsteadOf`, or a path holding `::`, and a remote rewritten to a path by `insteadOf` is pushed as a path;
   - a push target on this machine runs neither its alternate refs command nor its own lazy fetch;
   - a person's blobless clone still merges, fetching what it lacks, and the settings reads before a merge fetch nothing with the repository's upload program;
+  - a remote named like an option is no remote, and every abbreviation of the pack-program options is refused, in either caller;
+  - every command and a local target's receive-pack keep `core.unsetenvvars` at git's default;
   - the person's signing program wins over the repository's under either name;
   - a `core.alternateRefsCommand` the repository names runs in no fetch;
   - the settings, options and environment each command gets.
@@ -97,5 +101,6 @@ On 2026-12-05, in WSL on Linux x64, with git 2.53 and the repository's virtual e
   - only the first push URL read, mixed URLs allowed, no protocol list for network pushes, or `::` read as a helper anywhere;
   - the target's alternate refs command kept, or its lazy fetch allowed;
   - lazy fetching always off, or allowed in the settings reads;
+  - a remote's name taken unchecked, pack-program options taken from callers in either caller, abbreviations allowed, the drive rule applied off Windows, or `core.unsetenvvars` left to the repository;
   - the alternate refs command kept. Recursion into a submodule needs both of its guards removed to fail, as each is enough alone.
 - The Dispatcher, Deploy, landing, worktree, WSL and folder tests pass.

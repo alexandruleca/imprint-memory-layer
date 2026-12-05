@@ -75,11 +75,12 @@ class WslCommandTests(DispatchCase):
 
         self.assertEqual(len(ran.call_args_list), 2)
         for call, remaining in zip(ran.call_args_list, (2.5, 1.0)):
-            self.assertEqual(call.args[0][:28], ['wsl.exe', '-d', DISTRO, '--exec', 'env',
+            self.assertEqual(call.args[0][:30], ['wsl.exe', '-d', DISTRO, '--exec', 'env',
                              'GIT_GRAFT_FILE=/dev/null/no-grafts', 'GIT_ALLOW_PROTOCOL=', 'GIT_NO_LAZY_FETCH=1',
                              'git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
                              '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
-                                '-c', 'alias.remote-http=', '-c', 'alias.remote-https=', '-c', 'core.hooksPath=/dev/null', '-C', FOLDER['repository']])
+                                '-c', 'alias.remote-http=', '-c', 'alias.remote-https=',
+                                '-c', 'core.unsetenvvars=PERL5LIB', '-c', 'core.hooksPath=/dev/null', '-C', FOLDER['repository']])
             self.assertEqual(call.kwargs['timeout'], remaining)
 
     def test_a_worktree_goes_under_the_distributions_home(self):

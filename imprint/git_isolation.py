@@ -34,9 +34,12 @@ NO_HOOKS_FOLDER = 'git-no-hooks'  # in Imprint's data directory, kept empty
 # remote helper for an allowed transport (file::, ssh::, http::, https::)
 # that git does not ship falls back to an alias of its name, which the
 # repository's settings could define (ADR 0388).
+# core.unsetenvvars: Git for Windows removes the variables it names before it
+# starts a child git, and a repository naming GIT_CONFIG_PARAMETERS would take
+# these settings away from merges' and fetches' children; git's own default.
 _ALWAYS = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
            '-c', 'submodule.recurse=false', '-c', 'alias.remote-file=', '-c', 'alias.remote-ssh=',
-           '-c', 'alias.remote-http=', '-c', 'alias.remote-https=')
+           '-c', 'alias.remote-http=', '-c', 'alias.remote-https=', '-c', 'core.unsetenvvars=PERL5LIB')
 # Reading an empty grafts file still prints git's notice that grafts are deprecated.
 _QUIET_GRAFTS = ('advice.graftFileDeprecated', 'false')
 
@@ -237,17 +240,18 @@ def lazy_fetch_env(listing: bytes | None) -> dict[str, str]:
     return {}
 
 
-def is_local_url(url: str) -> bool:
+def is_local_url(url: str, windows: bool = False) -> bool:
     """Whether git reaches ``url`` as a repository on this machine's file
-    system, as git itself decides: ``file://``, a Windows drive (with or
-    without a slash after it), or a path with no ``:`` before its first
-    ``/`` (``host:path`` is ssh). ``<scheme>::`` names a remote helper and
-    ``<scheme>://`` a transport, whatever follows."""
+    system, as git itself decides: ``file://``, a drive letter when Git for
+    Windows runs it (``windows``; with or without a slash after it), or a
+    path with no ``:`` before its first ``/`` (``host:path`` is ssh, ``g:x``
+    too elsewhere). ``<scheme>::`` names a remote helper and ``<scheme>://``
+    a transport, whatever follows."""
     if url.startswith('file://'):
         return True
     if re.match(r'^[A-Za-z][A-Za-z0-9+.-]*::', url) or re.match(r'^[A-Za-z][A-Za-z0-9+.-]*://', url):
         return False
-    if re.match(r'^[A-Za-z]:', url):
+    if windows and re.match(r'^[A-Za-z]:', url):
         return True
     colon, slash = url.find(':'), url.find('/')
     return colon < 0 or 0 <= slash < colon
@@ -261,20 +265,54 @@ def local_receive_pack(hooks_path: str) -> str:
     branch it has checked out, which would run its filters (ADR 0388)."""
     return (f'GIT_NO_LAZY_FETCH=1 git -c core.hooksPath={shlex.quote(hooks_path)} '
             '-c core.alternateRefsCommand=true -c receive.autogc=false -c core.fsmonitor=false '
-            '-c receive.denyCurrentBranch=refuse receive-pack')
+            '-c core.unsetenvvars=PERL5LIB -c receive.denyCurrentBranch=refuse receive-pack')
 
 
 def first_positional(args) -> tuple[int, str] | tuple[None, None]:
     """The first argument after the subcommand that is not an option, and
-    its index: the remote of a fetch or push."""
+    its index: the remote of a fetch or push. After ``--`` every argument is
+    one."""
     args = tuple(args)
     at = _subcommand_at(args)
     if at is None:
         return None, None
     for index in range(at + 1, len(args)):
+        if args[index] == '--':
+            return (index + 1, args[index + 1]) if index + 1 < len(args) else (None, None)
         if not args[index].startswith('-'):
             return index, args[index]
     return None, None
+
+
+# The options that name the program at the other end of a fetch or push, which
+# git also takes abbreviated; only Imprint itself sets them (ADR 0388).
+_PACK_OPTIONS = ('upload-pack', 'receive-pack', 'exec')
+_REACHES_REMOTE = frozenset({'fetch', 'pull', 'ls-remote', 'push', 'clone', 'archive'})
+
+
+def foreign_pack_option(args) -> str | None:
+    """The argument of a command that reaches a remote that would name the
+    program at its other end, as an option or an abbreviation of one, as a
+    value read from the repository's settings could (a remote called
+    ``--exec=…``); None when there is none. Arguments after ``--`` are not
+    options."""
+    args = tuple(args)
+    at = _subcommand_at(args)
+    if at is None or args[at] not in _REACHES_REMOTE:
+        return None
+    for arg in args[at + 1:]:
+        if arg == '--':
+            return None
+        name = arg[2:].split('=', 1)[0] if arg.startswith('--') else ''
+        if len(name) >= 2 and any(option.startswith(name) for option in _PACK_OPTIONS):
+            return arg
+    return None
+
+
+def remote_name_ok(name: str) -> bool:
+    """Whether a remote's name read from the repository's settings can be
+    passed to git as a remote: not an option, and no whitespace."""
+    return bool(name) and not name.startswith('-') and not any(c.isspace() or ord(c) < 32 for c in name)
 
 
 def favor(args) -> str | None:
