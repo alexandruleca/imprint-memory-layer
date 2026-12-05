@@ -25,7 +25,7 @@ class MCPToolProfileTests(unittest.IsolatedAsyncioTestCase):
             (cwd / '.imprint').mkdir(parents=True)
             (cwd / '.imprint' / 'workspace.json').write_text(json.dumps({'workspace': 'team'}))
             data = str(Path(data) / 'data')
-            # The default is full (ADR 0391); core is the person's choice, and
+            # The default is full (ADR 0393); core is the person's choice, and
             # a Dispatched session stays full even when core is chosen.
             for profile in ('default', 'core', 'dispatched'):
                 with self.subTest(profile=profile):

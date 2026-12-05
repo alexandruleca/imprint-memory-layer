@@ -1,5 +1,5 @@
 ---
-title: ADR 0391 — Coding-client MCP sessions can use a core tool profile
+title: ADR 0393 — Coding-client MCP sessions can use a core tool profile
 description: A core MCP tool profile advertises ten compact tool schemas when the person chooses it; the full list stays the default until desktop apps and every hint fit core.
 ---
 

@@ -33,7 +33,7 @@ class Fixture(unittest.TestCase):
         self.addCleanup(env.stop)
         os.environ.pop('IMPRINT_UNASSIGNED_WORKSPACE')
         # The hooks word their workspace question by the session's tool profile
-        # (ADR 0391), so a Dispatched shell or a chosen profile must not leak in.
+        # (ADR 0393), so a Dispatched shell or a chosen profile must not leak in.
         os.environ.pop('IMPRINT_DISPATCH_RUN', None)
         os.environ.pop('IMPRINT_MCP_TOOLS', None)
         os.environ.pop('IMPRINT_WSL_HOME', None)
