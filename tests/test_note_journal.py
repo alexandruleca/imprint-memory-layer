@@ -1,4 +1,4 @@
-"""Stored notes are journaled outside Qdrant (ADR 0396)."""
+"""Stored notes are journaled outside Qdrant (ADR 0399)."""
 from __future__ import annotations
 
 import sqlite3

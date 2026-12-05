@@ -1,5 +1,5 @@
 """``imprint restore``: write indexed files back from their snapshots (ADR 0197),
-or re-embed stored notes from the per-workspace journal (ADR 0396).
+or re-embed stored notes from the per-workspace journal (ADR 0399).
 
 Every indexed file keeps one redacted full-text snapshot (ADR 0081), also
 for a while after the file is gone from disk (ADR 0196). This writes those
@@ -10,7 +10,7 @@ snapshots back as files. A preview, the default, says what it would write;
   were, or under ``--to <out>`` at the same paths relative to ``<dir>``.
 - ``--project NAME --to <out>``: every file of the project, indexed on any
   device, under ``<out>`` at its path within the project.
-- ``--notes``: re-embed journaled notes the collection lacks (ADR 0396).
+- ``--notes``: re-embed journaled notes the collection lacks (ADR 0399).
 
 Only files the destination lacks are written. ``--all`` also compares the
 ones that exist: identical ones are unchanged, different ones are replaced
@@ -301,7 +301,7 @@ def _workspace(args) -> tuple[str, str]:
 
 
 def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
-    """Re-embed journaled notes the collection lacks (ADR 0396)."""
+    """Re-embed journaled notes the collection lacks (ADR 0399)."""
     from qdrant_client import models as qm
     from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
@@ -423,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
                         help='Also compare files that exist; with --overwrite, replace those that differ')
     parser.add_argument('--overwrite', action='store_true', help='Replace existing files that differ (with --all)')
     parser.add_argument('--notes', action='store_true',
-                        help='Re-embed journaled notes the collection lacks (ADR 0396)')
+                        help='Re-embed journaled notes the collection lacks (ADR 0399)')
     parser.add_argument('--apply', action='store_true', help='Write; otherwise only preview')
     parser.add_argument('--workspace', help="Workspace to read (default: the folder's, else the active one)")
     args = parser.parse_args(argv)

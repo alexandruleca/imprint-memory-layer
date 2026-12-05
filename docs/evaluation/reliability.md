@@ -22,7 +22,7 @@ Two findings went to the audit first and are described below now that its fixes 
 | Qdrant cannot start | Degraded: 30-122 s per call | Degraded: 0.3-3.3 s (audit); a missing binary offline 32 s for the first call, 2 s after it (0b31c2ad) |
 | Another installation's Qdrant on the port | Fail: its notes went into the other installation's collection | OK: refused, with how to fix it (audit) |
 | Malformed `config.json` | Fail | OK (73a5af09, f1435933) |
-| Corrupted index | Fail in 4 of 7 corruptions | Journaled notes recovered in all seven cases (ADR 0396); notes from before the upgrade still need backfill (T-dsbs1). File chunks restore from snapshots. |
+| Corrupted index | Fail in 4 of 7 corruptions | Journaled notes recovered in all seven cases (ADR 0399); notes from before the upgrade still need backfill (T-dsbs1). File chunks restore from snapshots. |
 | Disk full | Degraded: raw Qdrant errors | Degraded: refused writes name the disk and its free space (a312c65b); `imprint doctor` warns below 1 GiB free (6b1964ff); SQLite's errors unchanged |
 | Two writers at once | Fail for one source | OK (4c4164f8) |
 | Oversized inputs | OK; one 20,000-character note takes 18 s and 3.6 GB on the CPU | |
@@ -96,7 +96,7 @@ Ten notes were stored with `store` and twelve files ingested (18 chunks). Qdrant
 Where two figures are given, the two passes differed: what a deleted WAL or segment loses depends on what Qdrant had flushed by then.
 With the collection's `config.json` put back after the fix, Qdrant loaded all 10 notes again.
 `imprint restore` wrote all twelve files back byte for byte in every case, because source snapshots live outside Qdrant.
-ADR 0396 keeps new note writes in a per-workspace SQLite journal beside the Board.
+ADR 0399 keeps new note writes in a per-workspace SQLite journal beside the Board.
 Notes that predate the journal still need a backfill (T-dsbs1).
 `imprint restore --notes --apply` re-embeds what the collection lacks.
 When the collection folder is damaged so Qdrant cannot serve it (truncated payload, overwritten ID tracker, missing `config.json`), the documented recovery is to move that folder under `data/qdrant_set_aside`, let Imprint create an empty collection, then run `--notes` again: all ten notes return.
