@@ -1,0 +1,36 @@
+---
+title: ADR 0348 — Dispatch waits for outbound Board delivery
+description: A paired exchange confirms a Dispatched claim when outbound Board reconciliation completes after the claim was recorded.
+---
+
+- Status: Accepted
+- Date: 2026-12-05
+- Amends: [ADR 0224](0224-a-dispatched-session-starts-only-after-its-claim-has-reached-the-paired-devices.md) — which exchanges confirm delivery and how unconfirmed delivery holds startup
+- Related: [Dispatcher sessions](../dispatcher/sessions.md), [the Board](../tasks.md)
+
+## Context
+
+The audit recorded in T-1896z found that the generic exchange timestamp could advance after a paused peer answered the control handshake or a receive-only exchange completed. In either case the local claim could still be absent on the peer when the Dispatcher started the client. Before the fix, the regression returned a held verdict for both cases.
+
+## Decision
+
+Record a separate local timestamp for the start of the most recent completed paired exchange that reconciled the Board in the outbound direction. An enabled active peer seen in the last ten minutes confirms a claim only with such an exchange begun at or after the claim was recorded. The Dispatcher requests the exchange at once and waits up to two minutes.
+
+A local receive-only pairing, a completed exchange without the outbound Board phase, and a timeout hold startup. The run records the reason and releases its claim. The Dispatcher also checks that the claim still holds after waiting. Task mending reservations use the same delivery check.
+
+## Rejected alternatives
+
+- Keep using the generic exchange timestamp and filter local receive-only pairings. A remote pause can still advance that timestamp, as can a remote direction or protocol that prevents outbound Board reconciliation.
+- Treat a timeout as a successful claim check. The peer may still hold an earlier claim that the local device has yet to receive.
+
+## Consequences
+
+The timestamp is stored in this device's pairing record. Paired devices use their existing reconciliation protocol. Until a recent peer can receive Board records again or ages out of the wait window, an unconfirmed run can be retried without starting its client. The Dispatcher cannot confirm delivery through an older peer that does not exchange the Board.
+
+## Invalidation conditions
+
+If paired sync starts acknowledging individual Board events, use the claim event's acknowledgement in place of the exchange timestamp. If routinely unreachable peers cause repeated holds during normal operation, revisit the recent-peer window using measured exchange delays.
+
+## Validation
+
+Linux regression tests exercise paused and receive-only exchanges, a held start with a recorded reason, two active Dispatchers and the outgoing timestamp on two-way and one-way paired sync. Native Windows and macOS execution for this change remains unverified.
