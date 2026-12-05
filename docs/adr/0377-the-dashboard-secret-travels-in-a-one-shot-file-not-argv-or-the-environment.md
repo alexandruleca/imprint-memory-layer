@@ -5,7 +5,9 @@ description: Launchers hand the person-acting secret to the dashboard and the de
 
 - Status: Accepted
 - Date: 2026-12-05
-- Amends: [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) — launcher hand-off channel; [ADR 0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md) — same hand-off for every person-acting route that secret guards
+- Amends:
+  - [ADR 0320](0320-only-the-persons-dashboard-may-act-for-the-person-on-the-api.md) — launcher hand-off channel
+  - [ADR 0344](0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md) — same hand-off for every person-acting route that secret guards
 - Related: [docker.md](../docker.md)
 
 ## Context
