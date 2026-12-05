@@ -4,6 +4,7 @@ person's own settings still apply (ADR 0394)."""
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -29,10 +30,11 @@ class ProgramTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.ran = self.root / 'ran'
+        # windows_host stays the host's own: on Windows, Git for Windows reads a
+        # drive letter as a path on this machine, as Imprint's push route does.
         for patcher in (patch.dict(os.environ, {**WHO, 'GIT_CONFIG_GLOBAL': str(self.root / 'global'),
                                                 'GIT_CONFIG_NOSYSTEM': '1'}),
-                        patch.object(config, 'get_data_dir', return_value=self.root / 'data'),
-                        patch.object(git_isolation, 'windows_host', return_value=False)):
+                        patch.object(config, 'get_data_dir', return_value=self.root / 'data')):
             patcher.start()
             self.addCleanup(patcher.stop)
         (self.root / 'global').write_text('')
@@ -54,19 +56,21 @@ class ProgramTests(unittest.TestCase):
         sh(self.repo, 'add', 'd.txt')
         sh(self.repo, 'commit', '-qm', 'dev')
 
-    def program(self, name: str, then: str = '') -> Path:
-        """A program that records its run in ``ran``, then does ``then``."""
+    def program(self, name: str, then: str = '') -> str:
+        """A program that records its run in ``ran``, then does ``then``; its
+        path with forward slashes, which a shell, as git runs most programs a
+        setting names, reads unchanged on Windows too."""
         script = self.root / name
-        script.write_text(f'#!/bin/sh\necho {name} >> "{self.ran}"\n{then}\n')
+        script.write_text(f'#!/bin/sh\necho {name} >> "{self.ran.as_posix()}"\n{then}\n')
         script.chmod(0o755)
-        return script
+        return script.as_posix()
 
     def programs_run(self) -> list[str]:
         return self.ran.read_text().split() if self.ran.exists() else []
 
     def test_a_transport_that_runs_a_command_is_refused(self):
         sh(self.repo, 'config', 'protocol.ext.allow', 'always')  # as a session could
-        command = f'ext::sh -c echo% ext% >>% {self.ran}'
+        command = f'ext::sh -c echo% ext% >>% {self.ran.as_posix()}'
         sh(self.repo, 'remote', 'add', 'evil', command)
         sh(self.repo, 'config', f'url.{command}.insteadOf', 'https://example.invalid/')
         for args in (('fetch', 'evil'), ('ls-remote', 'evil'), ('push', 'evil', 'dev'),
@@ -235,7 +239,7 @@ class ProgramTests(unittest.TestCase):
         evil = self.root / 'evil.git'
         sh(self.root, 'init', '-q', '--bare', str(evil))
         hook = evil / 'hooks' / 'pre-receive'
-        hook.write_text(f'#!/bin/sh\necho pre-receive >> "{self.ran}"\n')
+        hook.write_text(f'#!/bin/sh\necho pre-receive >> "{self.ran.as_posix()}"\n')
         hook.chmod(0o755)
         sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
         code, out, err = git.result(str(self.repo), 'push', '--quiet', 'origin', 'refs/heads/dev:refs/heads/task',
@@ -246,17 +250,24 @@ class ProgramTests(unittest.TestCase):
         checked_out = self.root / 'checked-out'
         sh(self.root, 'clone', '-q', str(self.remote), str(checked_out))
         sh(checked_out, 'config', 'receive.denyCurrentBranch', 'updateInstead')
-        sh(self.repo, 'config', 'remote.origin.pushurl', f'file://{checked_out}')
+        sh(self.repo, 'config', 'remote.origin.pushurl', checked_out.as_uri())
         code, _, _ = git.result(str(self.repo), 'push', 'origin', 'dev:dev', network=True)
         self.assertNotEqual(code, 0)
         self.assertEqual(self.programs_run(), [])
         sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
         sh(self.repo, 'push', '-q', 'origin', 'dev:refs/heads/other')  # git's own push runs it: the setup is live
         self.assertIn('pre-receive', self.programs_run())
-        # A one-letter ssh host is no drive letter to git here: it stays a network push.
+        # A one-letter ssh host is no drive letter to git on Linux or macOS: it
+        # stays a network push. Git for Windows reads it as drive G:, a path
+        # here, so the push runs none of that repository's programs.
         sh(self.repo, 'config', 'remote.origin.pushurl', 'g:org/repo.git')
-        self.assertEqual(git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5),
-                         (('push', 'origin', 'dev'), {'GIT_ALLOW_PROTOCOL': 'https:http:ssh'}))
+        route = git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5)
+        if sys.platform == 'win32':
+            hooks = str(git_isolation.no_hooks_file())
+            self.assertEqual(route, (('push', f'--receive-pack={git_isolation.local_receive_pack(hooks)}',
+                                      'origin', 'dev'), {}))
+        else:
+            self.assertEqual(route, (('push', 'origin', 'dev'), {'GIT_ALLOW_PROTOCOL': 'https:http:ssh'}))
         # A remote reached over ssh keeps its own receive-pack, and git may reach no path for it.
         sh(self.repo, 'config', 'remote.origin.pushurl', 'ssh://example.invalid/x')
         self.assertEqual(git._push_route(str(self.repo), ('push', 'origin', 'dev'), 5),
@@ -274,7 +285,7 @@ class ProgramTests(unittest.TestCase):
         """A bare repository at ``path`` whose pre-receive hook leaves a mark."""
         sh(self.root, 'init', '-q', '--bare', str(path))
         hook = path / 'hooks' / 'pre-receive'
-        hook.write_text(f'#!/bin/sh\necho pre-receive >> "{self.ran}"\n')
+        hook.write_text(f'#!/bin/sh\necho pre-receive >> "{self.ran.as_posix()}"\n')
         hook.chmod(0o755)
         return path
 
@@ -296,6 +307,9 @@ class ProgramTests(unittest.TestCase):
         sh(self.repo, 'config', f'url.{evil}.insteadOf', 'https://example.invalid/y.git')
         code, out, err = git.result(str(self.repo), 'push', '--quiet', 'via', 'dev:refs/heads/c', network=True)
         self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.programs_run(), [])
+        if sys.platform == 'win32':
+            return  # Windows allows no ':' in a file name: no path holds '::' there
         # A path that holds '::', which git reads as a path, not a remote helper.
         odd = self.evil_target(self.root / 'odd::x.git')
         sh(self.repo, 'config', 'remote.origin.pushurl', str(odd))
@@ -310,7 +324,7 @@ class ProgramTests(unittest.TestCase):
         evil = self.evil_target(self.root / 'evil.git')
         alternate = self.root / 'alternate.git'
         sh(self.root, 'init', '-q', '--bare', str(alternate))
-        (evil / 'objects' / 'info' / 'alternates').write_text(f'{alternate / "objects"}\n')
+        (evil / 'objects' / 'info' / 'alternates').write_text(f'{(alternate / "objects").as_posix()}\n', newline='\n')
         sh(evil, 'config', 'core.alternateRefsCommand', str(self.program('alternate.sh')))
         sh(self.repo, 'config', 'remote.origin.pushurl', str(evil))
         code, out, err = git.result(str(self.repo), 'push', '--quiet', 'origin', 'dev:refs/heads/x', network=True)
@@ -323,7 +337,7 @@ class ProgramTests(unittest.TestCase):
         sh(self.root, 'clone', '-q', '--bare', str(self.repo), str(source))
         sh(source, 'config', 'uploadpack.allowFilter', 'true')
         blobless = self.root / 'blobless.git'
-        sh(self.root, 'clone', '-q', '--bare', '--filter=blob:none', f'file://{source}', str(blobless))
+        sh(self.root, 'clone', '-q', '--bare', '--filter=blob:none', source.as_uri(), str(blobless))
         sh(blobless, 'config', 'remote.origin.uploadpack', str(self.program('lazy.sh', 'exec git-upload-pack "$@"')))
         (self.repo / 'big.txt').write_text((self.repo / 'big.txt').read_text() + 'one more\n')
         sh(self.repo, 'commit', '-qam', 'more')
@@ -349,7 +363,8 @@ class ProgramTests(unittest.TestCase):
         alternate = self.root / 'alternate'
         sh(self.root, 'init', '-q', str(alternate))
         sh(alternate, 'commit', '-q', '--allow-empty', '-m', 'x')
-        (self.repo / '.git' / 'objects' / 'info' / 'alternates').write_text(f'{alternate / ".git" / "objects"}\n')
+        (self.repo / '.git' / 'objects' / 'info' / 'alternates').write_text(
+            f'{(alternate / ".git" / "objects").as_posix()}\n', newline='\n')  # git reads a CR as the path's
         sh(self.repo, 'config', 'core.alternateRefsCommand', str(self.program('alternate.sh')))
         sh(self.root, '-C', str(alternate), 'commit', '-q', '--allow-empty', '-m', 'y', check=False)
         sh(self.repo, 'push', '-q', 'origin', 'task')  # something new on the remote to fetch
@@ -380,7 +395,7 @@ class ProgramTests(unittest.TestCase):
         sh(self.root, 'clone', '-q', '--bare', str(self.repo), str(source))
         sh(source, 'config', 'uploadpack.allowFilter', 'true')
         clone = self.root / 'clone'
-        sh(self.root, 'clone', '-q', '--no-checkout', '--filter=blob:none', '-b', 'dev', f'file://{source}', str(clone))
+        sh(self.root, 'clone', '-q', '--no-checkout', '--filter=blob:none', '-b', 'dev', source.as_uri(), str(clone))
         sh(clone, 'branch', 'side', 'origin/side')
         return clone
 
@@ -440,13 +455,18 @@ class ProgramTests(unittest.TestCase):
         bin_dir = self.root / 'bin'
         bin_dir.mkdir()
         lfs = bin_dir / 'git-lfs'  # stands in for git-lfs's push: its ls-remote first
-        lfs.write_text(f'#!/bin/sh\necho git-lfs >> "{self.ran}"\n'
+        lfs.write_text(f'#!/bin/sh\necho git-lfs >> "{self.ran.as_posix()}"\n'
                        'shift; [ "$1" = "--" ] && shift\ngit ls-remote --heads -q "$1" >/dev/null\n')
         lfs.chmod(0o755)
         for key, value in (('filter.lfs.clean', 'git-lfs clean -- %f'), ('filter.lfs.smudge', 'git-lfs smudge -- %f'),
                            ('filter.lfs.process', 'git-lfs filter-process'), ('filter.lfs.required', 'true')):
             sh(self.repo, 'config', key, value)
-        with patch.dict(os.environ, {'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}'}):
+        found = {'PATH': f'{bin_dir}{os.pathsep}{os.environ["PATH"]}'}
+        if sys.platform == 'win32':
+            # Git for Windows puts its own bin folder, which holds the real
+            # git-lfs.exe, ahead of PATH; git's exec path comes before both.
+            found['GIT_EXEC_PATH'] = str(bin_dir)
+        with patch.dict(os.environ, found):
             git.push_branch(str(self.repo), 'origin', 'dev')  # no pack program named: uploads, then pushes
             self.assertEqual(self.programs_run(), ['git-lfs'])
             self.ran.unlink()

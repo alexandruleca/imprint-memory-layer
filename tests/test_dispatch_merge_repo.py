@@ -25,7 +25,8 @@ def sh(folder, *args, check=True):
 
 class MergeRepoTests(unittest.TestCase):
     """``repo`` pushes to the bare ``remote.git``. ``task`` changes line 2 of
-    f.txt and ``dev`` line 7, so landing ``task`` needs a content merge."""
+    f.txt and ``dev`` line 7, so landing ``task`` needs a content merge. f.txt
+    has LF line ends on every host, as the rewritten blob of ``poison`` has."""
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -33,11 +34,13 @@ class MergeRepoTests(unittest.TestCase):
         self.root = Path(temp.name)
         self.home = self.root / 'home'
         self.home.mkdir()
+        # windows_host stays the host's own: on Windows, Git for Windows reads
+        # the remote's drive letter as a path on this machine, as Imprint's
+        # push route does.
         for patcher in (patch.dict(os.environ, {**WHO, 'HOME': str(self.home), 'USERPROFILE': str(self.home),
                                                 'GIT_CONFIG_GLOBAL': str(self.root / 'global'),
                                                 'GIT_CONFIG_NOSYSTEM': '1'}),
-                        patch.object(config, 'get_data_dir', return_value=self.root / 'data'),
-                        patch.object(git_isolation, 'windows_host', return_value=False)):
+                        patch.object(config, 'get_data_dir', return_value=self.root / 'data')):
             patcher.start()
             self.addCleanup(patcher.stop)
         (self.root / 'global').write_text('')
@@ -45,17 +48,17 @@ class MergeRepoTests(unittest.TestCase):
         sh(self.root, 'init', '-q', '--bare', '-b', 'dev', str(self.remote))
         self.repo = self.root / 'repo'
         sh(self.root, 'init', '-q', '-b', 'dev', str(self.repo))
-        (self.repo / 'f.txt').write_text('1\n2\n3\n4\n5\n6\n7\n')
+        (self.repo / 'f.txt').write_text('1\n2\n3\n4\n5\n6\n7\n', newline='\n')
         sh(self.repo, 'add', 'f.txt')
         sh(self.repo, 'commit', '-qm', 'base')
         sh(self.repo, 'remote', 'add', 'origin', str(self.remote))
         sh(self.repo, 'checkout', '-qb', 'task/abcde-work')
-        (self.repo / 'f.txt').write_text('1\nreviewed\n3\n4\n5\n6\n7\n')
+        (self.repo / 'f.txt').write_text('1\nreviewed\n3\n4\n5\n6\n7\n', newline='\n')
         sh(self.repo, 'commit', '-qam', 'task')
         self.work = sh(self.repo, 'rev-parse', 'HEAD')
         sh(self.repo, 'push', '-q', 'origin', 'task/abcde-work')  # as a Task reaching Review is
         sh(self.repo, 'checkout', '-q', 'dev')
-        (self.repo / 'f.txt').write_text('1\n2\n3\n4\n5\n6\nbase moved\n')
+        (self.repo / 'f.txt').write_text('1\n2\n3\n4\n5\n6\nbase moved\n', newline='\n')
         sh(self.repo, 'commit', '-qam', 'dev moves on')
         sh(self.repo, 'push', '-q', 'origin', 'dev')
         sh(self.repo, 'fetch', '-q', 'origin')
@@ -109,7 +112,7 @@ class MergeRepoTests(unittest.TestCase):
 
     def test_a_conflict_is_reported_with_its_files(self):
         sh(self.repo, 'checkout', '-q', 'dev')
-        (self.repo / 'f.txt').write_text('1\nother\n3\n4\n5\n6\nbase moved\n')
+        (self.repo / 'f.txt').write_text('1\nother\n3\n4\n5\n6\nbase moved\n', newline='\n')
         sh(self.repo, 'commit', '-qam', 'dev changes line 2 too')
         sh(self.repo, 'push', '-q', 'origin', 'dev')
         sh(self.repo, 'fetch', '-q', 'origin')
