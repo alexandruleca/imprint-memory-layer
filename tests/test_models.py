@@ -41,7 +41,7 @@ class EncodingTests(unittest.TestCase):
         embeddings._query_cache.clear()
         self.addCleanup(embeddings._query_cache.clear)
         vectors = iter(np.eye(4, dtype=np.float32)[:, None, :])
-        with patch.object(embeddings, '_embed_raw', side_effect=lambda texts: next(vectors)) as run:
+        with patch.object(embeddings, '_embed_raw', side_effect=lambda texts, **_: next(vectors)) as run:
             first = embeddings.embed_query('How is auth configured?')
             self.assertEqual(embeddings.embed_query('How is auth configured?'), first)
             self.assertEqual(run.call_count, 1)

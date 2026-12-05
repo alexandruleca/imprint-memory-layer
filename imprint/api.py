@@ -308,7 +308,11 @@ def api_search(
         scope = workspace_name(workspace) if workspace else None
     except ValueError as error:
         return JSONResponse({"detail": str(error)}, status_code=400)
-    return search_nodes(q, project=project, type_=type, domain=domain, limit=limit, mode=mode, workspace=scope)
+    from .embeddings import ModelNotDownloaded
+    try:
+        return search_nodes(q, project=project, type_=type, domain=domain, limit=limit, mode=mode, workspace=scope)
+    except ModelNotDownloaded as error:  # semantic mode; hybrid answers without the model (ADR 0354)
+        return JSONResponse({"detail": str(error)}, status_code=503)
 
 
 @app.get("/api/neighbors")
