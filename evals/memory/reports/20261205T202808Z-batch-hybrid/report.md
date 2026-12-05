@@ -1,7 +1,7 @@
 # Hybrid search candidate reads (T-ef54f)
 
 Before is `9bb12287722ab3a288c5a7553b6df366d38b390f`.
-After is `0240e3cf2e345bf163ebb88d07cb7b8e7c9801fb`.
+After is `38692380c0531ab3ffaac6ce918f42856f785e15`.
 
 The lifecycle harness replayed 12 sessions at each of 0, 10,000 and 100,000
 distractors in the work workspace. Both implementations ran each query against the
@@ -26,18 +26,19 @@ Times are in milliseconds. Each stage cell shows p50 / p95 / p99.
 
 | Distractors | Mode | Store | Fusion | Format | Searches |
 | ---: | --- | ---: | ---: | ---: | ---: |
-| 0 | Semantic control | 13.92 / 17.49 / 24.74 | 0.00 / 0.00 / 0.00 | 0.27 / 0.71 / 0.95 | 270 |
-| 0 | Hybrid before | 53.98 / 100.27 / 143.47 | 1.42 / 2.22 / 2.84 | 0.26 / 0.72 / 0.95 | 270 |
-| 0 | Hybrid after | 51.04 / 98.23 / 130.76 | 1.45 / 2.16 / 2.65 | 0.27 / 0.68 / 0.97 | 270 |
-| 10,000 | Semantic control | 36.97 / 61.76 / 68.51 | 0.00 / 0.00 / 0.00 | 0.53 / 1.92 / 2.59 | 270 |
-| 10,000 | Hybrid before | 124.38 / 228.58 / 375.95 | 40.65 / 75.40 / 89.80 | 0.54 / 2.21 / 3.44 | 270 |
-| 10,000 | Hybrid after | 118.88 / 310.84 / 469.38 | 42.21 / 76.36 / 91.99 | 0.54 / 1.85 / 4.20 | 270 |
-| 100,000 | Semantic control | 38.85 / 63.84 / 250.75 | 0.00 / 0.00 / 0.00 | 0.80 / 2.92 / 6.01 | 270 |
-| 100,000 | Hybrid before | 120.89 / 274.93 / 466.42 | 43.22 / 76.72 / 86.32 | 0.89 / 2.94 / 5.93 | 270 |
-| 100,000 | Hybrid after | 112.48 / 201.18 / 452.90 | 43.79 / 75.12 / 102.49 | 0.90 / 2.89 / 5.41 | 270 |
+| 0 | Semantic control | 9.23 / 11.91 / 13.34 | 0.00 / 0.00 / 0.00 | 0.19 / 0.52 / 0.73 | 270 |
+| 0 | Hybrid before | 35.87 / 62.43 / 77.05 | 0.93 / 1.42 / 1.86 | 0.20 / 0.47 / 0.61 | 270 |
+| 0 | Hybrid after | 34.49 / 62.61 / 70.84 | 0.93 / 1.46 / 1.87 | 0.20 / 0.48 / 0.69 | 270 |
+| 10,000 | Semantic control | 25.02 / 32.30 / 189.65 | 0.00 / 0.00 / 0.00 | 0.33 / 1.01 / 1.53 | 270 |
+| 10,000 | Hybrid before | 82.67 / 163.57 / 298.55 | 24.99 / 33.57 / 38.01 | 0.35 / 1.09 / 1.84 | 270 |
+| 10,000 | Hybrid after | 80.64 / 123.00 / 254.02 | 24.96 / 33.36 / 41.18 | 0.36 / 0.98 / 1.88 | 270 |
+| 100,000 | Semantic control | 28.87 / 36.25 / 194.11 | 0.00 / 0.00 / 0.00 | 0.61 / 1.69 / 3.30 | 270 |
+| 100,000 | Hybrid before | 88.86 / 134.78 / 308.33 | 30.05 / 40.75 / 45.13 | 0.62 / 1.83 / 3.44 | 270 |
+| 100,000 | Hybrid after | 87.48 / 136.20 / 295.92 | 29.99 / 40.64 / 50.63 | 0.64 / 2.01 / 3.29 | 270 |
 
-At 100,000 distractors, hybrid store p50 moved from 120.89 ms to 112.48 ms (-6.9%).
-At 10,000 distractors, store p95 rose from 228.58 ms to 310.84 ms in this run.
+At 100,000 distractors, hybrid store p50 fell from 88.86 ms to 87.48 ms (1.6%).
+Store p95 rose from 134.78 ms to 136.20 ms and p99 fell from 308.33 ms to
+295.92 ms in this run.
 
 ## Lifecycle retrieval quality
 
@@ -45,7 +46,7 @@ At 10,000 distractors, store p95 rose from 228.58 ms to 310.84 ms in this run.
 | ---: | ---: | ---: | ---: |
 | 0 | 0.9732 → 0.9732 | 1.0000 → 1.0000 | 0 |
 | 10,000 | 0.9651 → 0.9651 | 1.0000 → 1.0000 | 0 |
-| 100,000 | 0.9293 → 0.9293 | 0.9512 → 0.9512 | 0 |
+| 100,000 | 0.9536 → 0.9536 | 0.9756 → 0.9756 | 0 |
 
 ## Fixed retrieval benchmark
 
@@ -57,6 +58,20 @@ queries in each search mode. The comparison pairs each query, mode and repeat.
 | semantic | 230 | 0 | 0 |
 | hybrid | 230 | 0 | 0 |
 
-Focused regression tests cover two Qdrant calls for a one-term hybrid search
-and the exact read limits and exclusion filter when filling the lexical
-candidate list. Both exercise search through the Qdrant Python client.
+## Why the per-term scroll stays unchanged
+
+The first candidate (`0240e3cf`) excluded previously collected point IDs and limited
+each fallback scroll to the remaining slots. That raised the 10,000-distractor
+store p95 from 109.33 to 207.65 ms on a fresh replay with five paired repeats.
+A separate ablation ran five repeats against the same final collection, with
+450 samples per variant. All ranked rows matched.
+
+| Variant | Store p50 (ms) | Store p95 (ms) | Store p99 (ms) |
+| --- | ---: | ---: | ---: |
+| Before | 78.09 | 121.55 | 258.48 |
+| Batched first read | 76.51 | 119.70 | 247.07 |
+| Batched first read plus capped fallback payloads | 70.91 | 190.09 | 251.00 |
+
+The final version keeps the batched first read and the existing per-term
+scroll. Focused tests pin the two Qdrant calls for a one-term hybrid search
+and the exact candidate order when rare terms fill the lexical list.
