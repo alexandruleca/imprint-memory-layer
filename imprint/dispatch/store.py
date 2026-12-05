@@ -538,6 +538,13 @@ def update(run_id: str, **fields) -> None:
                      [*fields.values(), run_id])
 
 
+def stop_watched(watcher: int, identity: str | None, reason: str) -> None:
+    """Preserve the stop reason for unfinished runs watched by this process."""
+    with closing(_connect()) as conn, conn:
+        conn.execute('UPDATE runs SET stop_reason = ? WHERE watcher = ? AND watcher_started IS ? '
+                     'AND ended_at IS NULL AND stop_reason IS NULL', (reason, watcher, identity))
+
+
 def get(run_id: str) -> dict | None:
     with closing(_connect()) as conn:
         row = conn.execute('SELECT * FROM runs WHERE id = ?', (run_id,)).fetchone()

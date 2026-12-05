@@ -2777,6 +2777,11 @@ class DashboardServer(uvicorn.Server):
         except (OSError, ValueError):
             pass  # Already removed, or another server registered since.
         _shutdown_event.set()  # Unblock streaming responses.
+        from .dispatch import loop as dispatch_loop
+        try:
+            await asyncio.to_thread(dispatch_loop.begin_shutdown)
+        except Exception as error:
+            print(f'[imprint] dispatcher could not record dashboard shutdown: {error}', file=sys.stderr, flush=True)
         await super().shutdown(sockets)
 
     def restart(self):
