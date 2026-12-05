@@ -12,7 +12,7 @@ from mcp.types import TextContent
 from . import config
 from . import imprint_graph as kg
 from . import vectorstore as vs
-from .mcp_output import fact_line, missing_label, missing_note
+from .mcp_output import fact_line, missing_label, missing_note, recorded_date
 
 # MCP handshake ``instructions`` — injected into the system prompt by every
 # client that honors it (Claude Desktop, Claude Code, Cursor, etc.). This is
@@ -793,6 +793,8 @@ def search(
             meta.append(r["project"])
         if r["source"]:
             meta.append(r["source"])
+        if day := recorded_date(r):
+            meta.append('recorded ' + day)
         origin = r.get('recorded_device') or {}
         meta.append('recorded on: ' + (origin.get('name') or 'unknown origin') + (f" [{origin['id']}]" if origin.get('id') else ''))
         path_info = r.get('path_context') or {}
