@@ -369,18 +369,21 @@ class CiFailedTests(BoardCase):
         project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
         run = {
             'conclusion': 'failure', 'url': 'https://github.com/o/r/actions/runs/1',
-            'databaseId': 1, 'displayTitle': 'CI', 'workflowName': 'ci',
+            'databaseId': 1, 'displayTitle': 'CI', 'workflowName': 'CI', 'workflowDatabaseId': 11,
             'updatedAt': '2026-12-01T04:00:00Z',
         }
+        unrelated = {'conclusion': 'success', 'databaseId': 2, 'workflowName': 'Free runners for CI',
+                     'workflowDatabaseId': 22}
         with patch.object(symptoms.folders, 'open_projects', return_value=[project]), \
              patch.object(symptoms.prs, 'available', return_value=True), \
              patch.object(symptoms.prs, 'github_repo', return_value='o/r'), \
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch.object(symptoms, '_ci_answer', return_value=run):
+             patch.object(symptoms.prs, '_gh', return_value=json.dumps([unrelated, run])):
             found = [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED]
         self.assertEqual(len(found), 1)
+        self.assertEqual(found[0]['title'], 'CI')
         self.assertIn('failed', found[0]['facts'])
 
     def test_a_green_ci_run_clears_the_symptom(self):
@@ -391,23 +394,25 @@ class CiFailedTests(BoardCase):
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch.object(symptoms, '_ci_answer', return_value={'conclusion': 'success', 'databaseId': 2}):
+             patch.object(symptoms, '_ci_answer', return_value={11: {'conclusion': 'success', 'databaseId': 2}}):
             self.assertEqual(
                 [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED], [])
 
-    def test_a_cancelled_ci_run_is_no_answer(self):
-        """A cancelled conclusion is not the base's state (T-xw650 / ADR 0294)."""
-        project = {'ok': True, 'path': '/tmp/repo', 'project': 'shop', 'branch': 'dev'}
-        with patch.object(symptoms.folders, 'open_projects', return_value=[project]), \
-             patch.object(symptoms.prs, 'available', return_value=True), \
-             patch.object(symptoms.prs, 'github_repo', return_value='o/r'), \
-             patch('imprint.dispatch.guards.project_base', return_value='dev'), \
-             patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
-             patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch.object(symptoms, '_ci_answer',
-                          return_value={'conclusion': 'cancelled', 'databaseId': 5}):
-            self.assertEqual(
-                [s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED], [])
+    def test_cancelled_and_skipped_runs_neither_create_nor_clear_a_ci_answer(self):
+        failed = {'conclusion': 'failure', 'databaseId': 3, 'workflowDatabaseId': 11}
+        cancelled = {**failed, 'conclusion': 'cancelled', 'databaseId': 4}
+        skipped = {**failed, 'conclusion': 'skipped', 'databaseId': 5}
+        succeeded = {**failed, 'conclusion': 'success', 'databaseId': 6}
+        with patch.object(symptoms.prs, 'available', return_value=True), \
+             patch.object(symptoms.prs, '_gh') as gh:
+            gh.return_value = json.dumps([skipped, cancelled])
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev'), {})
+            gh.return_value = json.dumps([skipped, cancelled, failed])
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', refresh=True), {11: failed})
+            gh.return_value = json.dumps([skipped, cancelled])
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', refresh=True), {11: failed})
+            gh.return_value = json.dumps([succeeded, skipped, cancelled, failed])
+            self.assertEqual(symptoms._ci_answer('o/r', 'dev', refresh=True), {11: succeeded})
 
 
 class CiInNeedsYouTests(BoardCase):
@@ -425,7 +430,7 @@ class CiInNeedsYouTests(BoardCase):
              patch('imprint.dispatch.guards.project_base', return_value='dev'), \
              patch('imprint.dispatch.guards.remote_of', return_value='origin'), \
              patch('imprint.dispatch.git.run', return_value='git@github.com:o/r.git'), \
-             patch.object(symptoms, '_ci_answer', return_value=failed):
+             patch.object(symptoms, '_ci_answer', return_value={11: failed}):
             self.assertTrue([s for s in symptoms.compute('default') if s['kind'] == symptoms.CI_FAILED])
         with patch.object(symptoms.prs, '_gh', side_effect=AssertionError('Needs you asked gh')), \
              patch.object(symptoms.folders, 'open_projects', side_effect=AssertionError('Needs you read projects')):

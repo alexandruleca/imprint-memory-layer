@@ -53,8 +53,9 @@ DEFAULTS = {
 }
 
 CI_TTL = 300.0  # seconds a finished-base CI answer is kept
-_ci_cache: dict[tuple[str, str], tuple[float, dict | None]] = {}
-# workspace -> (when, [(project, repo, base, latest finished run)]): what the last check that
+CI_RUN_LIMIT = 50
+_ci_cache: dict[tuple[str, str], tuple[float, dict[int, dict]]] = {}
+# workspace -> (when, [(project, repo, base, latest decided run per workflow)]): what the last check that
 # asked found, which Needs you reads without asking GitHub or git itself (ADR 0299).
 _ci_found: dict[str, tuple[float, list[tuple[str | None, str, str, dict]]]] = {}
 _ci_checking: set[str] = set()  # workspaces whose check runs in the background now
@@ -278,31 +279,45 @@ def _deploy_conflicts(workspace: str, by_id: dict, *, now: float) -> list[dict]:
     return found
 
 
-def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict | None:
-    """The latest finished workflow run on ``branch``, or None when unknown."""
+def _ci_answer(repo: str, branch: str, *, refresh: bool = False) -> dict[int, dict]:
+    """The latest success or failure on the branch, keyed by workflow ID."""
     key = (repo, branch)
     held = _ci_cache.get(key)
     if not refresh and held and time.monotonic() - held[0] < CI_TTL:
         return held[1]
     if not prs.available():
-        _ci_cache[key] = (time.monotonic(), None)
-        return None
+        _ci_cache[key] = (time.monotonic(), {})
+        return {}
     try:
         raw = prs._gh(  # noqa: SLF001 — shared gh runner
             'run', 'list', '--repo', repo, '--branch', branch,
-            '--status', 'completed', '--limit', '1',
-            '--json', 'conclusion,url,databaseId,displayTitle,headBranch,updatedAt,workflowName',
+            '--status', 'completed', '--limit', str(CI_RUN_LIMIT),
+            '--json', 'conclusion,url,databaseId,displayTitle,headBranch,updatedAt,workflowName,workflowDatabaseId',
             optional=True)
         listed = json.loads(raw or '[]')
+        if not isinstance(listed, list) or any(not isinstance(run, dict) for run in listed):
+            raise ValueError('unexpected GitHub CI response')
     except github.Deferred:
         # The gate holds optional polling and says so once (ADR 0326): keep the last answer.
-        _ci_cache[key] = (time.monotonic(), held[1] if held else None)
-        return held[1] if held else None
+        answer = held[1] if held else {}
+        _ci_cache[key] = (time.monotonic(), answer)
+        return answer
     except (prs.GitHubError, ValueError, TypeError) as error:
         print(f'[imprint] mend could not read CI for {repo}@{branch}: {error}', file=sys.stderr, flush=True)
-        _ci_cache[key] = (time.monotonic(), None)
-        return None
-    answer = listed[0] if listed else None
+        _ci_cache[key] = (time.monotonic(), {})
+        return {}
+    answer, undecided = {}, set()
+    for run in listed:  # GitHub lists runs newest first.
+        workflow = run.get('workflowDatabaseId')
+        if not isinstance(workflow, int):
+            continue
+        if run.get('conclusion') in ('success', 'failure'):
+            answer.setdefault(workflow, run)
+        else:
+            undecided.add(workflow)
+    if held:
+        for workflow in undecided.intersection(held[1]):
+            answer.setdefault(workflow, held[1][workflow])
     _ci_cache[key] = (time.monotonic(), answer)
     return answer
 
@@ -374,9 +389,7 @@ def _check_ci(workspace: str) -> list[tuple[str | None, str, str, dict]]:
         if not repo or (repo.lower(), base) in land or (repo, base) in seen:
             continue
         seen.add((repo, base))
-        run = _ci_answer(repo, base)
-        if run:
-            found.append((project.get('project'), repo, base, run))
+        found.extend((project.get('project'), repo, base, run) for run in _ci_answer(repo, base).values())
     _ci_found[workspace] = (time.monotonic(), found)
     return found
 
@@ -416,7 +429,7 @@ def _ci_failed(workspace: str, *, now: float, ci: str = ASK) -> list[dict]:
             since = now
         title = run.get('workflowName') or run.get('displayTitle') or f'{repo} CI'
         detail = f" ({run['displayTitle']})" if run.get('displayTitle') else ''
-        facts = f"The latest finished CI run on {base} failed{detail}."
+        facts = f"The latest decided run of {title} on {base} failed{detail}."
         if run.get('url'):
             facts = f"{facts} {run['url']}"
         run_id = run.get('databaseId') or int(since)
