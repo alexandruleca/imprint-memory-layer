@@ -58,6 +58,24 @@ class StripTests(DispatchApiCase):
                 folders.distributions('default')
             self.assertEqual(asked.call_count, 4)
 
+    def test_only_the_persons_post_checks_the_clients_again(self):
+        # Checking runs each client, so no GET does it (ADR 0367); the strip asks once it opens.
+        from fastapi.testclient import TestClient
+        from imprint.api import app
+        from imprint.dispatch import status
+        # Without the app's startup, as dashboard_client: no Dispatcher thread runs.
+        anyone = TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        with patch.object(status, 'status', wraps=status.status) as shown:
+            self.assertEqual(self.api.get('/api/tasks/dispatch?refresh=true').status_code, 200)
+            self.assertEqual(shown.call_args.kwargs['refresh'], False)
+            self.assertEqual(anyone.post('/api/tasks/dispatch/refresh').status_code, 403)
+            self.assertEqual(shown.call_count, 1)
+            response = self.api.post('/api/tasks/dispatch/refresh')
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(shown.call_args.kwargs['refresh'], True)
+        self.assertEqual((response.json()['workspace'], [s['id'] for s in response.json()['next']]),
+                         ('default', [self.task]))
+
     def test_switching_on_the_board_is_switching_on_the_device(self):
         with patch.object(loop, 'poke') as poke:
             response = self.api.put('/api/tasks/dispatch', json={'on': True})

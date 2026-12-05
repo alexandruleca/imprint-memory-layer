@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { slack } from './slack';
 
 const sse = (events: object[]) => events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
@@ -406,4 +407,31 @@ test('a page without the launch secret says it can only read when pairing is ref
   await panel.getByLabel('Code', { exact: true }).fill('a1b2c3d4-Ab3xY9Kq');
   await panel.getByRole('button', { name: 'Connect' }).click();
   await expect(panel.getByText(/This page can only read/)).toBeVisible();
+});
+
+test('a snapshot downloads from a POST that carries the launch secret (ADR 0367)', async ({ page }) => {
+  const asked: { method: string; secret?: string }[] = [];
+  await page.route('**/api/sync/export/download', route => {
+    asked.push({ method: route.request().method(), secret: route.request().headers()['x-imprint-dashboard'] });
+    return route.fulfill({ body: 'PK fixture bundle', headers: {
+      'content-type': 'application/zip', 'content-disposition': 'attachment; filename="imprint-default.zip"' } });
+  });
+  await page.goto('/sync/#snapshots&dashboard=test-dashboard-secret');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download Snapshot' }).click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toBe('imprint-default.zip');
+  expect(readFileSync(await saved.path(), 'utf8')).toBe('PK fixture bundle');
+  expect(asked).toEqual([{ method: 'POST', secret: 'test-dashboard-secret' }]);
+  await expect(page.getByText('Download started')).toBeVisible();
+});
+
+test('a page without the launch secret says it can only read when the export is refused', async ({ page }) => {
+  await page.route('**/api/sync/export/download', route => route.fulfill({
+    status: 403, json: { detail: "Only the person's dashboard may do this" },
+  }));
+  await page.goto('/sync/#snapshots');
+  const card = page.getByRole('tabpanel', { name: 'Snapshots' });
+  await card.getByRole('button', { name: 'Download Snapshot' }).click();
+  await expect(card.getByText(/This page can only read/)).toBeVisible();
 });

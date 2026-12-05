@@ -15,7 +15,10 @@ import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Timestamp } from "@/components/timestamp";
 import { GitHubUsage } from "@/components/agents/board/github-usage";
-import { getDispatch, setConfigValue, setDispatch, stopDispatched, type DispatchRole, type DispatchRun, type DispatchStatus } from "@/lib/api";
+import {
+  canActForPerson, getDispatch, refreshDispatch, setConfigValue, setDispatch, stopDispatched,
+  type DispatchRole, type DispatchRun, type DispatchStatus,
+} from "@/lib/api";
 import { useCached } from "@/lib/use-cached";
 import { cn } from "@/lib/utils";
 
@@ -323,11 +326,12 @@ function Part({ title, count, children }: { title: string; count?: number; child
  */
 export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: string) => void }) {
   // The clients are checked again when the strip first opens, then hourly by the server (ADR 0222).
+  // The check is the person's POST (ADR 0367): a page that can only read shows the last one.
   const checked = useRef(false);
   const status = useCached<DispatchStatus>("tasks-dispatch", () => {
-    const refresh = !checked.current;
+    const refresh = !checked.current && canActForPerson();
     checked.current = true;
-    return getDispatch(refresh);
+    return refresh ? refreshDispatch() : getDispatch();
   }, { refreshInterval: 5000 });
   const [saving, setSaving] = useState(false);
   // A role switch the person marks temporary: a stopgap with what restores it (ADR 0331).

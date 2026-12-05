@@ -108,6 +108,7 @@ cd imprint/ui && NEXT_PUBLIC_API_URL=http://127.0.0.1:8420 npm run dev
 Open the exact origin you named, here `http://localhost:3000`.
 `--dev-origin` may be repeated and requires `--dev`; no setting or environment variable turns it on.
 Voice and wake still require the API's own origin, so try them on the built dashboard (`make dashboard-build`, then the API without `--dev`).
+The API refuses what the development server's pages load without an Origin, such as a recording's player or a download link, as it refuses any other site's ([ADR 0367](adr/0367-the-dashboard-api-refuses-other-sites-requests-and-acts-on-no-get.md)); try those on the built dashboard too.
 
 ## Release workflow
 

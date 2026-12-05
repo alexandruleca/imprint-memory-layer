@@ -157,6 +157,57 @@ class APIBoundaryTests(unittest.IsolatedAsyncioTestCase):
         own = [(b'content-security-policy', b"frame-ancestors 'none'"), (b'x-frame-options', b'DENY')]
         self.assertEqual(framing_headers(own), own)
 
+    async def test_requests_a_browser_marks_as_from_another_site_are_refused(self):
+        # ADR 0367: Sec-Fetch-Site refuses them on every route, with or without an Origin.
+        peer = ('127.0.0.1', 1234)
+        refused = "Requests from other sites are not allowed"
+        with patch('imprint.api.config.register_workspace', return_value=True) as create, \
+                patch('imprint.api.config.get_active_workspace', return_value='default'), \
+                patch('imprint.api.config.get_known_workspaces', return_value=['default', 'scratch']):
+            for site in ('cross-site', 'same-site', 'Cross-Site', 'unexpected'):
+                for method, path in (('GET', '/api/ping'), ('GET', '/api/sync/peers'), ('GET', '/docs'),
+                                     ('HEAD', '/api/ping'), ('OPTIONS', '/api/ping')):
+                    response = await self.request(peer, path, {'Sec-Fetch-Site': site}, method)
+                    self.assertEqual(response.status_code, 403, (site, method, path))
+                    if method != 'HEAD':
+                        self.assertEqual(response.json()['detail'], refused, (site, method, path))
+                for headers in ({'Sec-Fetch-Site': site}, {'Sec-Fetch-Site': site, 'Origin': 'http://127.0.0.1:8420'}):
+                    response = await self.create_workspace(headers)
+                    self.assertEqual(response.status_code, 403, headers)
+            create.assert_not_called()
+
+            # The dashboard's own pages, what the person opens, and clients that send no such header.
+            for headers in ({'Sec-Fetch-Site': 'same-origin', 'Origin': 'http://127.0.0.1:8420'},
+                            {'Sec-Fetch-Site': 'same-origin'}, {'Sec-Fetch-Site': 'none'}, {}):
+                self.assertEqual((await self.request(peer, headers=headers)).status_code, 200, headers)
+                self.assertEqual((await self.create_workspace(headers)).status_code, 200, headers)
+            self.assertEqual(create.call_count, 4)
+
+    async def test_a_link_from_another_site_opens_a_page_but_no_api_route(self):
+        navigation = {'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document'}
+        response = await self.request(('127.0.0.1', 1234), '/docs', navigation)
+        self.assertEqual(response.status_code, 200)
+        for method, path, change in (('GET', '/api/ping', {}), ('GET', '/api', {}), ('POST', '/docs', {}),
+                                     ('GET', '/docs', {'Sec-Fetch-Site': 'same-site', 'Sec-Fetch-Dest': 'iframe'}),
+                                     ('GET', '/docs', {'Sec-Fetch-Mode': 'no-cors', 'Sec-Fetch-Dest': 'image'})):
+            response = await self.request(('127.0.0.1', 1234), path, {**navigation, **change}, method)
+            self.assertEqual(response.status_code, 403, (method, path, change))
+
+    async def test_the_named_development_origin_is_not_refused_as_another_site(self):
+        from imprint.api import app
+        dev = 'http://localhost:3000'
+        with patch.object(app.state, 'dev_origins', frozenset({dev})):
+            for site in ('cross-site', 'same-site'):
+                response = await self.request(('127.0.0.1', 1234), headers={'Origin': dev, 'Sec-Fetch-Site': site})
+                self.assertEqual(response.status_code, 200, site)
+                self.assertEqual(response.headers['access-control-allow-origin'], dev)
+                # What it loads without an Origin is another site's request like any other.
+                response = await self.request(('127.0.0.1', 1234), headers={'Sec-Fetch-Site': site})
+                self.assertEqual(response.status_code, 403, site)
+                response = await self.request(('127.0.0.1', 1234),
+                                              headers={'Origin': 'http://localhost:3001', 'Sec-Fetch-Site': site})
+                self.assertEqual(response.status_code, 403, site)
+
     async def test_local_connections_and_browser_boundaries(self):
         for address in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
             self.assertEqual((await self.request((address, 1234))).status_code, 200)
@@ -245,34 +296,33 @@ class LegacyGraphBoundaryTests(unittest.TestCase):
                     for headers in ({'Host': 'evil.example'}, {'Origin': 'https://evil.example'},
                                     {'Origin': 'null'}, {'Origin': ''},
                                     {'Origin': 'http://localhost:3000'},
-                                    {'Origin': f'http://127.0.0.1:{server.server_address[1] + 1}'}):
+                                    {'Origin': f'http://127.0.0.1:{server.server_address[1] + 1}'},
+                                    {'Sec-Fetch-Site': 'cross-site'}, {'Sec-Fetch-Site': 'same-site'}):
                         connection = http.client.HTTPConnection(*server.server_address, timeout=slack(10))
                         try:
                             connection.request(method, '/api/chat/sessions', headers=headers)
-                            self.assertEqual(connection.getresponse().status, 403)
+                            self.assertEqual(connection.getresponse().status, 403, (method, headers))
                         finally:
                             connection.close()
                 create.assert_not_called()
-            connection = http.client.HTTPConnection(*server.server_address, timeout=slack(10))
-            try:
-                connection.request('GET', '/', headers={'Origin': 'http://127.0.0.1:%d' % server.server_address[1]})
-                response = connection.getresponse()
-                self.assertEqual(response.status, 200)
-                self.assertIsNone(response.getheader('Access-Control-Allow-Origin'))
-                self.assertIn(b'<html', response.read())
-                # No page of another origin may frame it (ADR 0359), and refusals say so too.
-                self.assertEqual(response.getheader('Content-Security-Policy'), "frame-ancestors 'self'")
-                self.assertEqual(response.getheader('X-Frame-Options'), 'SAMEORIGIN')
-            finally:
-                connection.close()
-            connection = http.client.HTTPConnection(*server.server_address, timeout=slack(10))
-            try:
-                connection.request('GET', '/', headers={'Origin': 'http://localhost:3000'})
-                response = connection.getresponse()
-                self.assertEqual(response.status, 403)
-                self.assertEqual(response.getheader('X-Frame-Options'), 'SAMEORIGIN')
-            finally:
-                connection.close()
+            own = 'http://127.0.0.1:%d' % server.server_address[1]
+            link = {'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document'}
+            for headers, status in (({'Origin': own}, 200), ({'Sec-Fetch-Site': 'same-origin'}, 200), (link, 200),
+                                    ({**link, 'Sec-Fetch-Dest': 'iframe'}, 403),
+                                    ({'Origin': 'http://localhost:3000'}, 403)):
+                connection = http.client.HTTPConnection(*server.server_address, timeout=slack(10))
+                try:
+                    connection.request('GET', '/', headers=headers)
+                    response = connection.getresponse()
+                    self.assertEqual(response.status, status, headers)
+                    # No page of another origin may frame it (ADR 0359), and refusals say so too.
+                    self.assertEqual(response.getheader('X-Frame-Options'), 'SAMEORIGIN')
+                    if status == 200:
+                        self.assertIsNone(response.getheader('Access-Control-Allow-Origin'))
+                        self.assertIn(b'<html', response.read())
+                        self.assertEqual(response.getheader('Content-Security-Policy'), "frame-ancestors 'self'")
+                finally:
+                    connection.close()
         finally:
             server.shutdown()
             server.server_close()

@@ -444,6 +444,18 @@ class StopTests(HostedCase):
         self.assertEqual(hosted.sweep(), [])
         session._kill()  # closes its pipes: the process is gone
 
+    def test_the_models_route_never_asks_the_client_again_on_request(self):
+        # A GET acts on nothing (ADR 0367): asking the client again can start
+        # a stopped WSL distribution, so the route answers from the hourly list.
+        from imprint.api import app
+        from dashboard_client import dashboard_client
+        api = dashboard_client(app)
+        with patch.object(clients, 'models', return_value=[{'id': 'auto', 'name': 'Auto', 'current': True}]) as asked:
+            response = api.get('/api/agents/hosted/models', params={'project': 'shop', 'refresh': 'true'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['models'][0]['id'], 'auto')
+        self.assertFalse(asked.call_args.kwargs.get('refresh', False))
+
     def test_the_cap_limits_running_sessions_and_the_api_says_so(self):
         from imprint.api import app
         from dashboard_client import dashboard_client

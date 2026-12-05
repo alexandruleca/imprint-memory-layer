@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 import httpx
 
 from . import config, config_schema, lfm_audio as lfm, voice_runtime, voice_setup, wake
-from .http_security import local_host, local_origin, loopback_address
+from .http_security import from_another_site, local_host, local_origin, loopback_address
 from .voice_memory import INSTRUCTIONS, VoiceMemoryError, _json
 
 router = APIRouter(prefix="/api/voice")
@@ -301,10 +301,13 @@ async def create_session(request: Request):
 
 
 def check_socket(websocket: WebSocket) -> bool:
+    # The API's HTTP middleware does not see WebSockets, so the socket checks
+    # what the browser says itself: the Origin and Sec-Fetch-Site (ADR 0367).
     origin = websocket.headers.get("origin", "")
     return bool(websocket.client and loopback_address(websocket.client.host)
                 and local_host(websocket.headers.get("host", "")) and local_origin(origin)
-                and origin == f"http://{websocket.headers.get('host', '')}")
+                and origin == f"http://{websocket.headers.get('host', '')}"
+                and not from_another_site(websocket.headers))
 
 
 async def audio_content(encoded: str) -> list:

@@ -53,7 +53,8 @@ class RouteMatchTests(unittest.TestCase):
                 ('POST', '/api/skills/abc/reset'), ('POST', '/api/skills/adopt'),
                 ('POST', '/api/sync/serve'), ('POST', '/api/sync/receive'), ('POST', '/api/sync/approve'),
                 ('POST', '/api/sync/cancel'), ('POST', '/api/sync/import'), ('POST', '/api/sync/import/upload'),
-                ('POST', '/api/sync/export'), ('POST', '/api/sync/peers/pair-1'),
+                ('POST', '/api/sync/export'), ('POST', '/api/sync/export/download'),
+                ('POST', '/api/sync/peers/pair-1'),
                 ('PUT', '/api/config/dispatch.deploy_branches'), ('DELETE', '/api/config/tagger.llm_provider'),
                 ('PUT', '/api/settings/simple/privacy'), ('POST', '/api/update'),
                 ('POST', '/api/tasks/T-abc12/move?x=1'), ('POST', '/api/agents/conv-1/messages')):
@@ -163,6 +164,31 @@ class PersonActingBoundaryTests(unittest.IsolatedAsyncioTestCase):
             json={'text': 'hi'},
         )
         self.assertEqual(remote_message.status_code, 403)
+
+    async def test_the_export_runs_only_as_a_post_that_carries_the_dashboard_secret(self):
+        # ADR 0367: the whole workspace leaves in the answer, so no GET makes it.
+        import tempfile
+        from imprint import api
+        secret = api.app.state.dashboard_secret
+        handle, bundle = tempfile.mkstemp(suffix='.zip')
+        with os.fdopen(handle, 'wb') as out:
+            out.write(b'PK fixture bundle')
+        self.addCleanup(lambda: os.path.exists(bundle) and os.unlink(bundle))
+        path = '/api/sync/export/download'
+        with patch.object(api, '_zipped_export', return_value=(bundle, 'imprint-default.zip')) as export:
+            for headers in ({}, {'Sec-Fetch-Site': 'same-origin'}, {dashboard_auth.HEADER: secret}):
+                response = await self.request('GET', path, headers=headers)
+                self.assertIn(response.status_code, (404, 405), headers)
+            for headers in ({}, {dashboard_auth.HEADER: 'not-the-secret'}):
+                response = await self.request('POST', path, headers=headers)
+                self.assertEqual(response.status_code, 403, headers)
+            export.assert_not_called()
+            response = await self.request('POST', path, headers={dashboard_auth.HEADER: secret})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.content, b'PK fixture bundle')
+        self.assertEqual(response.headers['content-disposition'], 'attachment; filename="imprint-default.zip"')
+        export.assert_called_once()
+        self.assertFalse(os.path.exists(bundle))  # streamed, then removed
 
     async def test_an_agent_cannot_act_as_the_person_on_the_board_or_pair_a_device(self):
         from imprint import tasks

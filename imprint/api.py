@@ -42,7 +42,8 @@ from . import commands
 from . import queue as job_queue
 from . import updates
 from . import dashboard_auth
-from .http_security import NoFraming, local_origin, local_host, loopback_address, own_origin
+from .http_security import (NoFraming, from_another_site, local_origin, local_host, loopback_address,
+                            opens_a_page, own_origin)
 from .workspace_policy import workspace_name
 from .processes import is_alive
 
@@ -115,6 +116,8 @@ async def reject_remote_origin(request: Request, call_next):
     # malicious website from submitting requests to the local command API.
     if not local_host(request.headers.get("host", "")):
         return JSONResponse({"detail": "The dashboard requires a loopback host"}, status_code=403)
+    if _refused_as_another_site(request):
+        return JSONResponse({"detail": "Requests from other sites are not allowed"}, status_code=403)
     if request.url.path.startswith('/api/browser/'):
         from .browser_api import boundary
         return await boundary(request, call_next)
@@ -127,6 +130,28 @@ async def reject_remote_origin(request: Request, call_next):
                                    or origin in app.state.dev_origins):
         return JSONResponse({"detail": "Only the dashboard's own origin is allowed"}, status_code=403)
     return await call_next(request)
+
+
+def _refused_as_another_site(request: Request) -> bool:
+    """A request a browser marks as made by a page of another site reaches no
+    route, with or without an Origin (ADR 0367). Three exceptions: the
+    development server `--dev-origin` names (ADR 0355); the browser extension on
+    the capture API, whose own boundary then checks its origin and pairing
+    (ADR 0185); and a link from elsewhere that opens one of the dashboard's
+    pages, never an /api/ address."""
+    if not from_another_site(request.headers):
+        return False
+    origin = request.headers.get("origin")
+    if origin is not None and origin in app.state.dev_origins:
+        return False
+    path = request.url.path
+    if path.startswith('/api/browser/'):
+        # Only an extension sends either: a browser gives a page neither an
+        # extension's Origin nor this header without a preflight.
+        from .browser_capture import ORIGIN_SCHEMES
+        return not (request.headers.get('x-imprint-extension-id') is not None
+                    or (origin or '').startswith(ORIGIN_SCHEMES))
+    return not opens_a_page(request.method, path, request.headers)
 
 
 @app.middleware("http")
@@ -2092,13 +2117,13 @@ def api_commands():
         return JSONResponse({"error": f"Could not list clients: {error}"}, status_code=502)
 
 
-@app.get("/api/wsl")
+@app.post("/api/wsl")
 def api_wsl():
     """WSL distributions, their client profiles and which are enrolled.
 
-    Probing can start a stopped distribution, so the dashboard asks only when
-    its WSL section is opened or refreshed. Enroll and remove are queued
-    ``wsl`` commands.
+    Probing can start a stopped distribution, so it is a POST, which no GET
+    reaches (ADR 0367), and the dashboard asks only when the person checks.
+    Enroll and remove are queued ``wsl`` commands.
     """
     try:
         return commands.wsl_profiles()
@@ -2240,9 +2265,13 @@ def _zipped_export() -> tuple[str, str]:
         shutil.rmtree(workdir, ignore_errors=True)
 
 
-@app.get("/api/sync/export/download")
+@app.post("/api/sync/export/download")
 async def api_sync_export_download():
-    """Create snapshot bundle, zip it, and stream as browser download."""
+    """Create snapshot bundle, zip it, and stream it as a download.
+
+    The whole active workspace leaves in the answer, so this runs only as a
+    POST with the dashboard secret (ADR 0367); the dashboard fetches it and
+    saves the answer."""
     try:
         zip_path, filename = await asyncio.to_thread(_zipped_export)
     except Exception as e:

@@ -17,6 +17,12 @@
       "value": "default",
       "type": "string",
       "description": "Active workspace name. Used by endpoints that accept a ?workspace= filter."
+    },
+    {
+      "key": "dashboard_secret",
+      "value": "",
+      "type": "string",
+      "description": "The dashboard's per-launch secret (X-Imprint-Dashboard), for routes that act for the person; see docs/api.md."
     }
   ],
   "item": [
@@ -542,14 +548,14 @@
         {
           "name": "Download snapshot (browser)",
           "request": {
-            "method": "GET",
-            "header": [],
+            "method": "POST",
+            "header": [{ "key": "X-Imprint-Dashboard", "value": "{{dashboard_secret}}" }],
             "url": {
               "raw": "{{base_url}}/api/sync/export/download",
               "host": ["{{base_url}}"],
               "path": ["api", "sync", "export", "download"]
             },
-            "description": "Create + zip snapshot and stream to client."
+            "description": "Create + zip a snapshot of the active workspace and stream it to the client. A POST that needs the dashboard's per-launch secret (ADR 0367)."
           }
         },
         {
