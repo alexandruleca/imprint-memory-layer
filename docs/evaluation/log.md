@@ -125,3 +125,12 @@ Results that are not yet reproduced or that came out inconclusive say so.
   - **Hybrid at 100,000.** The total was 281/427/544 ms (p50/p95/p99). Ranking takes 114 ms at the median: Qdrant 85 ms (p99 305), fusion 27 ms (p99 54), formatting 0.6 ms.
   - **Growth with size.** Fusion was 1 ms with no distractors and 22 to 27 ms from 10,000 up, once the lexical channel fills its 256 candidates.
   - **Host.** Load was 2.3 at the start and 10 at the end.
+- **Tests without the model (90636d6c, E9).** I hid the worktree's `data/models` and ran the suite offline, with the hub off and HTTP(S) through a dead proxy.
+  - **Before.** 26 failures: dev's 10 red tests plus 16 more. Fifteen of the 16 loaded the embedding model: 13 in `test_learn_stores`, and one each in `test_project_associations` and `test_redaction`. The sixteenth, a desktop-server restart test, timed out under load and passed alone, online and offline, in 8 to 12 s of its 15 s limit.
+  - **Cause.** All fifteen reached `cli_conversations.index_transcript`, which asks `default_batch_size()` for a progress step. That loads the model to learn whether it runs on a GPU, although each fixture stubbed every other embedding call. CI run 47288714967 shows five requests to the Hugging Face hub from these tests.
+  - **Fix.** The three fixtures stub it, and `scripts/run-tests.py` starts its workers with `HF_HUB_OFFLINE=1`.
+  - **After, the same offline run.** Only dev's 10 failures remain.
+  - **The guard works.** With one stub removed and the network on, the runner failed those tests in under a second instead of fetching the model.
+- **Dev red at c8c6ea2f.** Ten tests fail on plain origin/dev, so the merge of dev into this branch (36c9081e) is held until dev is green.
+  - Nine come from T-emyjx's `origins` upkeep step, reported by deepdelver.
+  - One, `test_dispatch_reviews` CleanupTests, has failed since 168341a5 (T-ytc4j), which I traced commit by commit. Reported on the Task.

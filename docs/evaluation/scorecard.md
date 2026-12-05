@@ -34,7 +34,7 @@ Every category uses the same anchors.
 | Reliability | 6 | Fault injection on isolated data folders (9 experiments). After the fixes, Qdrant killed under a running server, another installation on the port, malformed config, two writers and a stale PID file are all OK. A process stopped while it holds the start lock is named in 3 s. Qdrant that cannot start fails in 0.3 to 3.3 s, and offline without its binary in 32 s once, then at once. | Windows and macOS runs; corruption without loss (E1) |
 | Observability | 5 | `imprint status`, `imprint doctor` (settings it skipped, unknown keys, free disk under 1 GiB, collections Qdrant skipped or cannot read), Qdrant's bounded log, the Agents page and the Dispatcher's run logs. Errors now name the full disk, the unloaded collection, the other installation and a stopped lock holder. There are no metrics, traces or alerts, and search does not record its latency in use. | Search and ingest timings recorded in use; a health endpoint a monitor can read |
 | Maintainability | 5 | 350 ADRs whose structure and index are checked by tests. Average cyclomatic complexity is 6.2, but 67 functions exceed 30; the Dispatcher's `start` is 181. The read API lives in the MCP adapter (T-jk0vx). The chunker's Chonkie paths have no production caller (T-5w7fz). | The Dispatcher's largest functions split; the read API out of `server.py` |
-| Test quality | 6 | The suite runs in 2.4 minutes on 8 workers. Retrieval quality now has a versioned dataset, PR-CI unit tests for its scoring, and weekly gates. Coverage is uneven: 29% of test functions are the Dispatcher's, while the chunker has 13%. Fifteen tests need the embedding model and fail offline. | Coverage of the error paths named above; the model-dependent tests marked, or given a stand-in model |
+| Test quality | 6 | The suite runs in 2.4 minutes on 8 workers. Retrieval quality now has a versioned dataset, PR-CI unit tests for its scoring, and weekly gates. Coverage is uneven: 29% of test functions are the Dispatcher's, while the chunker has 13%. The suite runs offline without the model: workers cannot reach the model hub (F14). | Coverage of the error paths named above |
 | Installation and upgrade | 5 | Not exercised by this evaluation. CI builds and smoke-tests the runtime with a real Qdrant on three operating systems; Python dependencies are hash-locked; `imprint update` installs the way the install was set up (ADR 0023). | An upgrade from the previous release with data, tested in CI |
 | Documentation accuracy | 6 | Tests keep the ADR index, its statuses and its links consistent. Drift found: `BENCHMARK.md` reported latency from the retired ONNX embedder; its retrieval section now cites a GGUF run with p99 (T-yaqx2), though the site's evidence page still shows the ONNX run. The chunker's documented Chonkie paths are unreachable, and pages linked to this folder's lifecycle page before it existed. | Published numbers regenerated from the harnesses; a link check over docs/ |
 | Operational readiness | 4 | A personal tool. No objectives, alerts or runbook for a failed Qdrant. Files can be restored (`imprint restore`); notes cannot. Recovery from a corrupted index means losing notes unless a paired device holds them. | A backup and restore runbook; a stated service objective for search latency |
@@ -63,7 +63,7 @@ Ordered by priority. Audit findings with security impact stay on the Board until
 | E6 | P2 | Cosine similarity cannot tell "answers this" from "about this project", so no similarity gate abstains in-domain | [log](log.md) | Measured; see the lifecycle page |
 | E7 | P3 | A missing Qdrant binary offline takes 122 s to fail; the download has no deadline | [reliability](reliability.md#qdrant-cannot-start) | Fixed: F12 |
 | E8 | P3 | Unknown keys in `config.json` are ignored silently | [reliability](reliability.md) | Fixed: F10 |
-| E9 | P3 | Fifteen tests need the embedding model and fail offline | [log](log.md) | Open |
+| E9 | P3 | Fifteen tests need the embedding model and fail offline | [log](log.md) | Fixed: F14 |
 | E10 | P3 | Same-source blocks take 25% of a documentation search page with mostly different text; whether other sources would serve agents better is untested | [ADR 0362](../adr/0362-a-search-page-shows-each-stretch-of-text-once.md) | Open |
 | F1 | Fixed | Qdrant killed under a running server was never restarted; the first call after a restart failed | a312c65b, audit | Fixed |
 | F2 | Fixed | A collection Qdrant did not load was replaced by an empty one; one cut short at creation was refused forever | c4bb23c0, ac6fcf27 | Fixed |
@@ -78,6 +78,7 @@ Ordered by priority. Audit findings with security impact stay on the Board until
 | F11 | Fixed | A process stopped while it held Qdrant's start lock made every other process wait 181 s, then fail without a reason; now they fail in 3 s naming it | 0b807980 | Fixed |
 | F12 | Fixed | Offline without Qdrant's binary, every call waited 122 s for the download; now the first waits 32 s and the next ones fail at once for five minutes, naming the cause | 0b31c2ad | Fixed |
 | F13 | Fixed | `imprint doctor` said Qdrant was ready over a collection it had skipped or could not read | 2e4a7d08 | Fixed |
+| F14 | Fixed | Fifteen tests loaded the embedding model to choose a batch size, so they failed offline and reached the model hub on CI; the runner now keeps workers offline | 90636d6c | Fixed |
 
 ## What memory costs, and when it pays
 
@@ -97,6 +98,5 @@ Running Imprint locally costs CPU, memory and disk rather than money. At 100,000
 2. **Fix the open audit findings** (E2), then run fault experiments between two devices. Needed for R3.
 3. **Cut what every request carries** (E3): measure trimmed tool descriptions and deferred schemas with the agent pilot.
 4. **Retrieval**: questions with rare plain words in the lifecycle dataset, the open risk of ADR 0363's floor; replaced decisions marked so they rank below their replacements; the same evaluation on a store of learned conversations.
-5. **Mark or stub the model-dependent tests** (E9).
-6. **Measure folding on learned conversations**, then test a per-source limit (E10).
-7. **Split the Dispatcher's largest functions** and move the read API out of the MCP adapter, so the code agents run unattended is the easiest to change.
+5. **Measure folding on learned conversations**, then test a per-source limit (E10).
+6. **Split the Dispatcher's largest functions** and move the read API out of the MCP adapter, so the code agents run unattended is the easiest to change.
