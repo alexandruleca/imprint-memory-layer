@@ -386,14 +386,14 @@ class GitWhereTheFolderLivesTests(unittest.TestCase):
 
         # Inside the distribution too, Imprint's git reads history as the remote has it and runs no hook.
         self.assertEqual(argv, ['wsl.exe', '-d', 'Ubuntu-26.04', '--exec', 'env', 'GIT_GRAFT_FILE=/dev/null/no-grafts',
-                                'git', '--no-replace-objects', '-c', 'core.commitGraph=false',
+                                'git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
                                 '-c', 'core.hooksPath=/dev/null', '-C', '/home/me/code/shop', 'status'])
         self.assertEqual(options['env']['WSL_UTF8'], '1')
         self.assertEqual(options['creationflags'], 0x08000000)
 
     def test_a_native_folder_runs_git_on_it(self):
         argv, options = git.command('/home/me/code/shop', 'status')
-        self.assertEqual(argv, ['git', '--no-replace-objects', '-c', 'core.commitGraph=false',
+        self.assertEqual(argv, ['git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', 'core.fsmonitor=false',
                                 '-c', 'core.hooksPath=/dev/null', '-C', '/home/me/code/shop', 'status'])
         self.assertEqual(options['env']['GIT_GRAFT_FILE'], '/dev/null/no-grafts')
 

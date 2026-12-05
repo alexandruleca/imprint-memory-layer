@@ -21,10 +21,12 @@ The post-landing review of 2026-12-05 (T-gadrp, T-8ckp8) confirmed it.
 
 - **Imprint records what its own fetch brought.**
   After each successful fetch of a base, the base's tip goes into the Dispatcher's store on this device (`fetched_tips` in `data/dispatch.sqlite3`), keyed by the repository's git folder, which its checkout and worktrees share, the remote and the branch.
+  The tip is the one the fetch itself reports writing (`git fetch --porcelain`, git 2.41 and later), not the ref read afterwards; an older git, which has no such report, gives the ref.
 - **A failed fetch falls back to that record.**
   The commit is the one recorded, when the repository holds it, and the run says the base could not be fetched as before.
 - **Without a record, nothing starts from a guess.**
   The base cannot be read, as when git cannot run; a base the main checkout has checked out still starts from the checkout's own commit ([`worktrees.py`](../../imprint/dispatch/worktrees.py)'s `_fresh_base`).
+  A Dispatched start that finds this after its claim is recorded as stopped, not failed, and releases the claim; the Dispatcher passes the Task over, and the remote's trouble counts toward no failure limit ([ADR 0228](0228-a-dispatched-session-that-fails-to-start-ends-the-pass-and-counts-toward-switching-off.md)).
 
 ## Rejected alternatives
 
@@ -51,5 +53,6 @@ The post-landing review of 2026-12-05 (T-gadrp, T-8ckp8) confirmed it.
 On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment:
 - `tests/test_dispatch_git_history.py`'s `FailedFetchTests`: with the remote-tracking base moved and the fetch failing, `base_tip` returns the tip Imprint fetched and a new Task's worktree starts there; with no fetch of its own it raises; a fetch records the tip under the repository's git folder.
   The first two fail on dev 1339e0a0.
+- The same class: `test_the_tip_is_the_one_the_fetch_wrote_not_the_ref_read_after_it` (the reported tip, also when nothing changed, wins over a ref moved after the fetch), `test_a_git_without_the_fetch_report_reads_the_ref`, and `test_a_start_with_nowhere_to_start_from_is_passed_over_not_failed` (the run is stopped, its claim released, and no failure counted).
 
 Not verified: native Windows and macOS runtimes.

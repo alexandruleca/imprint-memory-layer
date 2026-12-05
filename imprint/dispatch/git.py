@@ -16,6 +16,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from .. import git_isolation as isolation
 from ..wsl_paths import windows_to_linux
 
 TIMEOUT = 30
@@ -55,24 +56,21 @@ def local_reads(seconds: float):
         _local_deadline.reset(token)
 
 
-# Imprint's own git reads history as the remote has it: objects as they are,
-# and each commit's parents from the commit itself. A replace ref, a grafts
-# file or a commit-graph file in the repository, which a session may write,
-# would otherwise change what Imprint checks out, merges, pushes and counts
-# as an ancestor while every commit id stays the reviewed one. It runs no hook
-# the repository's settings name either (a relative hooks path is inside the
-# worktree being merged); a push runs the repository's own hooks (``result``).
-NO_GRAFTS = '/dev/null/no-grafts'  # a path that cannot exist: git reads no grafts file, and says nothing
-NO_HOOKS = '/dev/null'  # git finds no hook in it
-GIT = ('git', '--no-replace-objects', '-c', 'core.commitGraph=false', '-c', f'core.hooksPath={NO_HOOKS}')
-ENV = {'GIT_GRAFT_FILE': NO_GRAFTS}
+# Imprint's own git reads history as the remote has it and runs no hook or
+# program the repository's settings name (``git_isolation``); a push runs the
+# repository's own hooks (``result``). git inside a WSL distribution takes the
+# Linux settings, git on Windows its own.
 
 
 def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], dict]:
     """The argv and subprocess options that run ``git -C <folder> <args>``
     where the folder lives, with ``env`` added to git's environment."""
     distro, where = location(path)
-    env = {**ENV, **(env or {})}
+    try:
+        isolated = isolation.prefix(windows=False if distro else None)
+    except isolation.HooksFolderNotEmpty as error:
+        raise GitError(str(error)) from None
+    env = {**isolation.env(windows=False if distro else None), **(env or {})}
     options: dict = {}
     if sys.platform == 'win32':
         # Output is captured; the windowless desktop service must not open a console (ADR 0026).
@@ -81,15 +79,15 @@ def command(path: str, *args: str, env: dict | None = None) -> tuple[list[str], 
         # wsl.exe's own errors in UTF-8 rather than UTF-16; variables reach git inside through env.
         options['env'] = {**os.environ, 'WSL_UTF8': '1'}
         added = [f'{key}={value}' for key, value in env.items()]
-        return ['wsl.exe', '-d', distro, '--exec', 'env', *added, *GIT, '-C', where, *args], options
+        return ['wsl.exe', '-d', distro, '--exec', 'env', *added, *isolated, '-C', where, *args], options
     options['env'] = {**os.environ, **env}
-    return [*GIT, '-C', where, *args], options
+    return [*isolated, '-C', where, *args], options
 
 
 def _own_hooks(path: str) -> str:
     """The repository's own hooks folder, in its git folder: where ``git lfs
-    install`` puts its pre-push hook, and where no Dispatched session may
-    write (ADR 0347), unlike a hooks path the repository's settings name."""
+    install`` puts its pre-push hook, rather than a hooks path the
+    repository's settings name, which may be inside the worktree being pushed."""
     return run(path, 'rev-parse', '--path-format=absolute', '--git-common-dir') + '/hooks'
 
 
@@ -169,11 +167,24 @@ def remote_tip(path: str, remote: str, branch: str) -> str | None:
     return out.split()[0] if out.strip() else ''
 
 
-def fetch_branch(path: str, remote: str, branch: str) -> None:
+def fetch_branch(path: str, remote: str, branch: str) -> str | None:
     """Fetch ``branch`` from ``remote`` into its remote-tracking ref, so its
-    commits are here (ADR 0238)."""
-    run(path, 'fetch', '--quiet', '--no-tags', remote, f'+refs/heads/{branch}:refs/remotes/{remote}/{branch}',
-        timeout=NETWORK_TIMEOUT, network=True)
+    commits are here (ADR 0238). Returns the commit the fetch itself wrote to
+    that ref, as git reports it, rather than the ref read afterwards, which
+    anything writing the repository's refs could move meanwhile; None from a
+    git older than 2.41, which has no report to read."""
+    tracking = f'refs/remotes/{remote}/{branch}'
+    refspec = f'+refs/heads/{branch}:{tracking}'
+    code, out, err = result(path, 'fetch', '--porcelain', '--verbose', '--no-tags', remote, refspec,
+                            timeout=NETWORK_TIMEOUT, network=True)
+    if code == 129 and 'porcelain' in err:  # git before 2.41
+        run(path, 'fetch', '--quiet', '--no-tags', remote, refspec, timeout=NETWORK_TIMEOUT, network=True)
+        return None
+    if code:
+        raise GitError(diagnostic(out, err, f'git exited with {code}'))
+    # "<flag> <old> <new> <ref>", the flag a space for a fast-forward.
+    reported = [line.split() for line in out.splitlines() if line.endswith(f' {tracking}')]
+    return next((fields[-2] for fields in reported if len(fields) >= 3 and fields[0] != '!'), None)
 
 
 def is_ancestor(path: str, older: str, newer: str) -> bool:
@@ -372,12 +383,12 @@ def base_tip(path: str, base: str, *, refresh: bool) -> tuple[str, str | None]:
         ref = f'refs/remotes/{remote}/{branch}'
         if refresh:
             try:
-                fetch_branch(path, remote, branch)
+                fetched = fetch_branch(path, remote, branch)
             except GitError as error:
                 logging.getLogger(__name__).warning("Could not refresh %s/%s in %s: %s",
                                                     remote, branch, path, error)
                 return _fetched_before(path, remote, branch, error), str(error)
-            tip = run(path, 'rev-parse', '--verify', f'{ref}^{{commit}}')
+            tip = run(path, 'rev-parse', '--verify', f'{fetched or ref}^{{commit}}')
             from . import store
             store.remember_fetched(_repository(path), remote, branch, tip)
             return tip, None

@@ -8,7 +8,7 @@ description: Every git command of the Dispatcher, Deploy and Land reads no graft
 - Amends:
   - [ADR 0349](0349-imprints-git-and-dispatched-sessions-read-objects-without-replace-refs.md) — grafts and commit-graph files join replace refs among what Imprint's git ignores
   - [ADR 0348](0348-imprint-tells-the-person-when-a-dispatched-runs-repository-changed-outside-the-task-branches.md) — the repository's grafts file is recorded and compared with its refs
-- Related: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy), [ADR 0356](0356-imprints-git-runs-no-hook-a-repositorys-settings-name.md) (hooks), [ADR 0357](0357-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md) (a failed fetch)
+- Related: [ADR 0239](0239-the-dispatcher-deploys-tasks-a-dispatched-review-passed.md) (Deploy), [ADR 0356](0356-imprints-git-runs-no-hook-or-fsmonitor-program-a-repositorys-settings-name.md) (hooks), [ADR 0357](0357-a-failed-fetch-starts-work-from-the-tip-imprint-last-fetched.md) (a failed fetch)
 
 ## Context
 
@@ -23,10 +23,14 @@ The post-landing review of 2026-12-05 (T-gadrp, T-8ckp8) checked git 2.53: a gra
 ## Decision
 
 - **Imprint's git reads parents from the commits.**
-  Every command run through the Dispatcher's git helper ([`dispatch/git.py`](../../imprint/dispatch/git.py)'s `GIT` and `ENV`) starts `git --no-replace-objects -c core.commitGraph=false` and runs with `GIT_GRAFT_FILE` naming a path that cannot exist, natively and inside a WSL distribution.
-  So do the ADR landing merge's command line ([`adr_landing.py`](../../imprint/adr_landing.py), kept equal by a test) and the stopgaps' ancestry checks.
+  Every command run through the Dispatcher's git helper ([`dispatch/git.py`](../../imprint/dispatch/git.py)) starts `git --no-replace-objects -c core.commitGraph=false`, and runs with `GIT_GRAFT_FILE` naming no grafts file ([`git_isolation.py`](../../imprint/git_isolation.py)).
+  On Linux, macOS and inside a WSL distribution that is `/dev/null/no-grafts`: nothing can be made under a device.
+  Git for Windows maps only the exact string `/dev/null` to its NUL device, so a path under it would be a folder on the current drive that any local user may create.
+  On Windows the variable is `/dev/null` itself, which git reads as an empty grafts file, with git's notice about grafts files turned off (`advice.graftFileDeprecated=false`).
+  The ADR landing merge's command line ([`adr_landing.py`](../../imprint/adr_landing.py)) and the stopgaps' ancestry checks use the same settings.
 - **Dispatched sessions read no grafts file.**
-  Their environment gets the same `GIT_GRAFT_FILE`, carried into a WSL distribution through `WSLENV`, beside `GIT_NO_REPLACE_OBJECTS`.
+  Their environment gets `GIT_GRAFT_FILE` as above, for the system their client runs on, beside `GIT_NO_REPLACE_OBJECTS`.
+  A WSL distribution's Linux value is carried into it through `WSLENV`, never back to Windows; a session on Windows has the notice turned off through git's `GIT_CONFIG_COUNT` variables, after any of its own.
 - **A grafts file a run leaves reaches the person.**
   The record a run starts with holds a digest of the repository's grafts file, and its end names one that was created, changed or deleted.
 - **Deploy keeps its lease.**
@@ -37,8 +41,6 @@ The post-landing review of 2026-12-05 (T-gadrp, T-8ckp8) checked git 2.53: a gra
 - **Push without force and let the remote check fast-forwards.**
   Only a remote that refuses non-fast-forward updates checks them; any other takes what the client sends.
   Without the lease, a remote-tracking base moved after Deploy's fetch to a commit of a session's own, on top of the real base, would be pushed as a fast-forward (`test_a_base_a_session_forged_locally_or_after_the_fetch_is_never_pushed`).
-- **Check every commit object between the base and the update against its id before pushing.**
-  git 2.53 already refuses a commit it parses whose stored object does not match its id, so Deploy takes such a commit as missing (`test_a_changed_commit_object_never_makes_deploy_rewind_the_remote_base`).
 - **Delete the grafts or commit-graph file.**
   They may be the person's own; Imprint's git ignoring them is enough, and the person is told of a grafts file a run wrote.
 - **Name commit-graph changes to the person.**
@@ -60,6 +62,7 @@ The post-landing review of 2026-12-05 (T-gadrp, T-8ckp8) checked git 2.53: a gra
 On 2026-12-05, in WSL on Linux x64, with the repository's virtual environment and git 2.53:
 - `tests/test_dispatch_deploy.py`'s `test_a_graft_never_makes_deploy_rewind_the_remote_base`: a grafts file saying the reviewed commit descends from a base another copy moved leaves that copy's commit on the remote; it fails without `GIT_GRAFT_FILE`.
 - `tests/test_dispatch_git_history.py`: the grafts file and a commit-graph file with a rewritten parent change no ancestry or `rev-list` Imprint reads, while plain git follows both; the landing script's git matches; sessions get the variable natively and through `WSLENV`; refguard names a grafts file created, changed and deleted. Each fails on dev 1339e0a0.
+- `tests/test_dispatch_git_history.py`'s `test_git_for_windows_settings_read_no_grafts_and_say_nothing`: the settings used on Windows, run by Linux git, which reads `/dev/null` as Git for Windows reads NUL, ignore a grafts file and print nothing; `test_a_session_on_windows_reads_its_grafts_from_nul_and_keeps_its_own_git_settings` covers a session's variables.
 - `tests/test_dispatch_folders.py` and `tests/test_dispatch_wsl.py`: the command lines, natively and in a distribution.
 
-Not verified: native Windows and macOS runtimes.
+Not verified: native Windows and macOS runtimes, and Git for Windows' reading of `/dev/null`, which follows its documented mapping to NUL.

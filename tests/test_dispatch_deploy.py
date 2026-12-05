@@ -395,7 +395,8 @@ class DeployTests(DeployCase):
         moved = self.move_base('ELSEWHERE.md', 'base\n')
         reviewed = handoff['commit']
         # The reviewed commit's stored object rewritten to name the moved base as a parent: git
-        # hashes a commit it parses (git 2.53), so Deploy takes it as missing and pushes nothing.
+        # checks the object of a commit it is handed against its id (git 2.53), so Deploy takes
+        # the reviewed commit as missing and pushes nothing.
         body = subprocess.run(['git', '-C', str(self.repo), 'cat-file', 'commit', reviewed], capture_output=True,
                               check=True).stdout
         tree, rest = body.split(b'\n', 1)

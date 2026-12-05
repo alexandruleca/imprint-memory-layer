@@ -1,5 +1,5 @@
-"""Imprint's own git reads history as the remote has it and runs no hook a
-repository's settings name (ADR 0349 and the record that amends it)."""
+"""Imprint's own git reads history as the remote has it and runs no hook or
+program a repository's settings name (ADR 0349 and the records that amend it)."""
 
 import hashlib
 import json
@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from imprint import adr_landing, tasks
-from imprint.dispatch import dispatched, folders, git, refguard, store, worktrees, wsl
+from imprint import adr_landing, config, git_isolation, tasks
+from imprint.dispatch import dispatched, folders, git, guards, refguard, store, worktrees, wsl
 
 from test_dispatch_deploy import DeployCase, _out
 from test_dispatch_run import _git
@@ -76,11 +76,60 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(git.run(str(self.repo), 'rev-list', self.c).split(), [self.c, self.a])
 
     def test_the_landing_scripts_git_reads_history_and_runs_hooks_as_imprints_does(self):
-        self.assertEqual(adr_landing.GIT, git.GIT)
-        self.assertEqual(adr_landing.ENV, git.ENV)
         argv, options = adr_landing._plain(str(self.repo), 'status')
-        self.assertEqual(argv[:len(git.GIT)], list(git.GIT))
-        self.assertEqual(options['env']['GIT_GRAFT_FILE'], git.NO_GRAFTS)
+        ours, our_options = git.command(str(self.repo), 'status')
+        self.assertEqual(argv, ours)
+        self.assertEqual(options['env']['GIT_GRAFT_FILE'], our_options['env']['GIT_GRAFT_FILE'])
+        self.assertIn('core.fsmonitor=false', argv)
+
+    def test_git_for_windows_settings_read_no_grafts_and_say_nothing(self):
+        # Git for Windows reads /dev/null as NUL: an empty grafts file, as Linux git reads it.
+        data = self.root / 'data'
+        (self.repo / '.git' / 'info').mkdir(exist_ok=True)
+        (self.repo / '.git' / 'info' / 'grafts').write_text(f'{self.c} {self.a} {self.b}\n')
+        with patch.object(config, 'get_data_dir', return_value=data):
+            argv = [*git_isolation.prefix(windows=True), '-C', str(self.repo)]
+            environ = {**os.environ, **git_isolation.env(windows=True)}
+        self.assertEqual(environ['GIT_GRAFT_FILE'], '/dev/null')
+        self.assertIn(f'core.hooksPath={data / git_isolation.NO_HOOKS_FOLDER}', argv)
+        self.assertEqual(list((data / git_isolation.NO_HOOKS_FOLDER).iterdir()), [])
+        listed = subprocess.run([*argv, 'rev-list', self.c], capture_output=True, text=True, env=environ)
+        self.assertEqual((listed.stdout.split(), listed.stderr), ([self.c, self.a], ''))
+        ancestor = subprocess.run([*argv, 'merge-base', '--is-ancestor', self.b, self.c], env=environ)
+        self.assertEqual(ancestor.returncode, 1)
+
+    def test_on_windows_a_hooks_folder_that_is_not_empty_stops_imprints_git(self):
+        data = self.root / 'data'
+        marks = self.hooks('post-checkout')
+        planted = data / git_isolation.NO_HOOKS_FOLDER / 'post-checkout'
+        planted.parent.mkdir(parents=True)
+        planted.write_text(f'#!/bin/sh\ntouch "{(marks / "planted").as_posix()}"\n', newline='\n')
+        planted.chmod(0o755)
+        with patch.object(config, 'get_data_dir', return_value=data), \
+                patch.object(git_isolation, 'windows_host', return_value=True), \
+                self.assertRaisesRegex(git.GitError, 'must stay empty, and holds post-checkout'):
+            git.run(str(self.repo), 'checkout', '-q', '--detach', self.b)
+        self.assertEqual(list(marks.iterdir()), [])
+        with patch.object(config, 'get_data_dir', return_value=data), \
+                patch.object(adr_landing, '_command', adr_landing._plain), \
+                patch.object(adr_landing, '_error', adr_landing.GitFailed), \
+                patch.object(git_isolation, 'windows_host', return_value=True), \
+                self.assertRaisesRegex(adr_landing.GitFailed, 'must stay empty'):
+            adr_landing._git(str(self.repo), 'status')
+
+    def test_a_fsmonitor_the_repositorys_settings_name_never_runs(self):
+        marks = self.root / 'marks'
+        marks.mkdir()
+        monitor = self.repo / 'monitor.sh'
+        monitor.write_text(f'#!/bin/sh\ntouch "{(marks / "ran").as_posix()}"\nexit 1\n', newline='\n')
+        monitor.chmod(0o755)
+        _git(self.repo, 'config', 'core.fsmonitor', str(monitor))
+        subprocess.run(['git', '-C', str(self.repo), 'status', '--short'], capture_output=True)
+        self.assertTrue((marks / 'ran').exists())  # plain git runs it
+        (marks / 'ran').unlink()
+
+        git.run(str(self.repo), 'status', '--short')
+        self.assertEqual(list(marks.iterdir()), [])
 
     def hooks(self, *names: str) -> Path:
         """A hook for each of ``names`` in the repository's own hooks folder and in a
@@ -140,12 +189,20 @@ class HistoryTests(unittest.TestCase):
 
 class SessionEnvironmentTests(unittest.TestCase):
     def test_a_dispatched_session_reads_no_grafts_natively_and_through_wsl(self):
-        env = dispatched._env('default', 'run-1')
-        self.assertEqual(env['GIT_GRAFT_FILE'], git.NO_GRAFTS)
-        self.assertEqual(env['GIT_NO_REPLACE_OBJECTS'], '1')
+        for distro in (None, 'Ubuntu'):
+            env = dispatched._env('default', 'run-1', distro)
+            self.assertEqual(env['GIT_GRAFT_FILE'], git_isolation.POSIX_NO_GRAFTS)
+            self.assertEqual(env['GIT_NO_REPLACE_OBJECTS'], '1')
         carried = wsl.launch_env(env)['WSLENV'].split(':')
-        self.assertIn('GIT_GRAFT_FILE', carried)
+        self.assertIn('GIT_GRAFT_FILE/u', carried)  # into the distribution, never back to Windows
         self.assertIn('GIT_NO_REPLACE_OBJECTS', carried)
+
+    def test_a_session_on_windows_reads_its_grafts_from_nul_and_keeps_its_own_git_settings(self):
+        added = git_isolation.session_env({'GIT_CONFIG_COUNT': '2'}, windows=True)
+        self.assertEqual(added, {'GIT_NO_REPLACE_OBJECTS': '1', 'GIT_GRAFT_FILE': '/dev/null', 'GIT_CONFIG_COUNT': '3',
+                                 'GIT_CONFIG_KEY_2': 'advice.graftFileDeprecated', 'GIT_CONFIG_VALUE_2': 'false'})
+        self.assertEqual(git_isolation.session_env({}, windows=False),
+                         {'GIT_NO_REPLACE_OBJECTS': '1', 'GIT_GRAFT_FILE': git_isolation.POSIX_NO_GRAFTS})
 
 
 class FailedFetchTests(DeployCase):
@@ -180,6 +237,42 @@ class FailedFetchTests(DeployCase):
                 self.assertRaisesRegex(git.GitError, 'has not fetched it here before') as raised:
             git.base_tip(folder['path'], 'dev', refresh=True)
         self.assertEqual(raised.exception.fetch_error, 'the remote did not answer')
+
+    def test_the_tip_is_the_one_the_fetch_wrote_not_the_ref_read_after_it(self):
+        folder = folders.resolve('shop', 'default')
+        fetched = git.fetch_branch(folder['path'], 'origin', 'dev')
+        self.assertEqual(fetched, _out('--git-dir', str(self.bare), 'rev-parse', 'dev'))
+        self.assertEqual(git.fetch_branch(folder['path'], 'origin', 'dev'), fetched)  # up to date: still reported
+        forged = self.forge_remote_tracking_dev()
+        with patch.object(git, 'fetch_branch', return_value=fetched):  # the ref moves between the fetch and the read
+            tip, error = git.base_tip(folder['path'], 'dev', refresh=True)
+        self.assertEqual((tip, error), (fetched, None))
+        self.assertNotEqual(tip, forged)
+
+    def test_a_git_without_the_fetch_report_reads_the_ref(self):
+        folder = folders.resolve('shop', 'default')
+        real = git.result
+
+        def without_porcelain(path, *args, **options):
+            if args[:2] == ('fetch', '--porcelain'):
+                return 129, '', "error: unknown option `porcelain'"
+            return real(path, *args, **options)
+
+        with patch.object(git, 'result', side_effect=without_porcelain):
+            self.assertIsNone(git.fetch_branch(folder['path'], 'origin', 'dev'))
+            tip, error = git.base_tip(folder['path'], 'dev', refresh=True)
+        self.assertEqual((tip, error), (_out('--git-dir', str(self.bare), 'rev-parse', 'dev'), None))
+
+    def test_a_start_with_nowhere_to_start_from_is_passed_over_not_failed(self):
+        _git(self.repo, 'checkout', '-q', '-b', 'elsewhere')  # its base is not checked out: the fetch is the start
+        with patch.object(git, 'fetch_branch', side_effect=git.GitError('the remote did not answer')), \
+                self.assertRaisesRegex(dispatched.NowhereToStart, 'did not answer'):
+            dispatched.start(self.task)
+        [run] = store.recent(1)
+        self.assertEqual(run['outcome'], 'stopped')
+        self.assertIsNone(run['pid'])
+        self.assertEqual(guards.failures_in_a_row(), 0)
+        self.assertIsNone(tasks.get(self.task)['holder'])
 
     def test_a_fetch_records_the_tip_for_the_repository_its_worktrees_share(self):
         folder = folders.resolve('shop', 'default')

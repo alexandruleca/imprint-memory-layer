@@ -25,6 +25,8 @@ from ..wsl_paths import linux_to_windows
 TIMEOUT = 30
 # The variables Dispatched sessions get, carried into the distribution and back to Windows.
 CARRIED = ('IMPRINT_WORKSPACE', 'IMPRINT_DISPATCH_RUN', 'GIT_NO_REPLACE_OBJECTS', 'GIT_GRAFT_FILE')
+# Carried into the distribution only: a Linux path that names another file on Windows (git_isolation).
+INTO_ONLY = frozenset({'GIT_GRAFT_FILE'})
 # The variable that marks a run's processes, whatever group they end up in; hosted sessions have their own (ADR 0278).
 MARKER = 'IMPRINT_DISPATCH_RUN'
 
@@ -159,7 +161,7 @@ def launch_env(env: dict, carry: tuple[str, ...] = ()) -> dict:
     names = [part for part in env.get('WSLENV', '').split(':') if part]
     for name in (*CARRIED, *carry):
         if name in env and name not in {n.split('/')[0] for n in names}:
-            names.append(name)
+            names.append(f'{name}/u' if name in INTO_ONLY else name)
     return {**env, 'WSLENV': ':'.join(names)}
 
 
