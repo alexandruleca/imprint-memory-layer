@@ -594,6 +594,21 @@ class SkillTests(DispatchCase):
 
         self.assertIn('# You are a forked Dispatched session', self.recorded()['prompt'])
 
+    def test_a_disabled_fork_gives_way_to_the_built_in(self):
+        fork = registry.fork('imprint-dispatch')
+        text = registry.get(fork['id'])['files']['SKILL.md']
+        registry.update(fork['id'], files={'SKILL.md': text.replace('# You are a Dispatched session',
+                                                                    '# You are a forked Dispatched session')})
+        registry.update(fork['id'], state='disabled')
+        self.assertIn('# You are a Dispatched session', dispatched.instructions())
+        self.assertNotIn('forked', dispatched.instructions())
+        registry.update(fork['id'], state='active')
+        self.assertIn('# You are a forked Dispatched session', dispatched.instructions())
+
+    def test_a_disabled_built_in_still_instructs_the_session(self):
+        registry.update(registry.builtin_id('skill', 'imprint-dispatch'), state='disabled')
+        self.assertIn('# You are a Dispatched session', dispatched.instructions())
+
 
 class PromptTests(unittest.TestCase):
     WORKTREE = {'cwd': '/wt', 'branch': 'task/abc12-fix-it', 'base': 'dev', 'base_commit': 'abc1234', 'fresh': True}

@@ -65,11 +65,11 @@ def main():
             print('API health, static dashboard and origin boundary passed')
         if '--with-storage' in sys.argv or '--with-embeddings' in sys.argv:
             from imprint import qdrant_runner
-            from qdrant_client import QdrantClient, models
+            from qdrant_client import models
             try:
-                qdrant_runner.ensure_running()
                 # The client's default 5 s read timeout fails a fresh Qdrant on a busy CI host.
-                store = QdrantClient(host='127.0.0.1', port=int(os.environ['IMPRINT_QDRANT_PORT']), timeout=60)
+                store = qdrant_runner.client(timeout=60)
+                assert qdrant_runner.access() == 'key', qdrant_runner.access()
                 store.create_collection('smoke', vectors_config=models.VectorParams(size=3, distance=models.Distance.COSINE))
                 store.upsert('smoke', points=[models.PointStruct(id=1, vector=[1., 0., 0.], payload={'text': 'smoke'})], wait=True)
                 assert store.retrieve('smoke', ids=[1])[0].payload['text'] == 'smoke'

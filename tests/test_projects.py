@@ -160,7 +160,7 @@ class MoveTests(ProjectStoreTests):
     def sync(self, source, target):
         buffer = Path(self.data.name) / 'sync-buffer.jsonl'
         buffer.write_text('\n'.join(sync_ws.stream_export_lines(source)))
-        sync_ws.process_import_buffer(str(buffer), target)
+        sync_ws.process_import_buffer(str(buffer), target, datasets=sync_ws.ALL_DATASETS)
 
     def test_merging_a_project_keeps_note_ids_and_places_later_writes(self):
         note = 'A decision about the scanned forms'

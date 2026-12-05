@@ -30,6 +30,7 @@ import uuid
 from .. import dashboard_auth, processes, tasks
 from ..tasks import refinement
 from ..tasks.actors import SYSTEM
+from ..tasks.text import indented, one_line
 from . import folders, git, guards, landing_session, run_temp, runners, store, worktrees
 
 DISPATCH = 'dispatch:'
@@ -110,9 +111,15 @@ def read_only(run: dict) -> bool:
 
 
 def instructions() -> str:
-    """The text of ``imprint-dispatch``: the person's fork when there is one, else the built-in."""
+    """The text of ``imprint-dispatch``: the person's fork while it is active,
+    else the built-in. A disabled fork no longer speaks for the person (ADR
+    0342); a disabled built-in only leaves the clients' folders, and the
+    Dispatcher still needs its instructions."""
     from .. import registry
-    text = registry.find(SKILL, 'skill')['files']['SKILL.md']
+    held = registry.find(SKILL, 'skill')
+    if held['origin'] != registry.BUILTIN and held['state'] != 'active':
+        held = registry.get(registry.builtin_id('skill', SKILL))
+    text = held['files']['SKILL.md']
     if text.startswith('---'):
         end = text.find('\n---', 3)
         if end != -1:
@@ -120,15 +127,9 @@ def instructions() -> str:
     return text.strip()
 
 
-# Line breaks and other control characters, which Board text could use to
-# start a line of the prompt's own header (T-8a38x).
-_BREAKS = re.compile(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]+')
-
-
-def _line(text) -> str:
-    """Board text kept on its one line of the prompt: a title cannot add a
-    token, role or Task line."""
-    return _BREAKS.sub(' ', str(text)).strip()
+# Board text kept on its one line of the prompt (a title cannot add a token,
+# role or Task line), or indented under its bullet (T-8a38x).
+_line, _block = one_line, indented
 
 
 def _start_reason(worktree: dict) -> str:
@@ -144,13 +145,6 @@ def _start_reason(worktree: dict) -> str:
 def _fallback(worktree: dict) -> str:
     """What a run whose base fetch failed uses instead, as the prompt names it."""
     return "the project folder's commit" if worktree.get('base_source') == 'folder' else 'cached base'
-
-
-def _block(text) -> str:
-    """Board text that may span lines, kept under its bullet: each further
-    line is indented, so none of it starts a line of the prompt's own."""
-    lines = [_BREAKS.sub(' ', line).rstrip() for line in str(text).strip().splitlines()]
-    return '\n'.join([lines[0], *(f'  {line}' if line else '' for line in lines[1:])]) if lines else ''
 
 
 def persons_comments(task: str, workspace: str) -> list[str]:

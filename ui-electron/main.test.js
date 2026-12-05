@@ -1232,6 +1232,17 @@ test('the owned service credential reaches new and existing Agents windows with 
   assert.equal(agents.url, `${ORIGIN}/agents/?window=agents&needs=1#dashboard=${secret}`);
 });
 
+test('Echo gets the person-acting secret too: its Companion settings are the person\'s writes (ADR 0344)', async () => {
+  const secret = 'from-launcher';
+  const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`] });
+  await settle();
+  const dashboard = h.windows[1];
+  dashboard.url = `${ORIGIN}/voice/`;
+  h.emit('voice-open-companion', dashboard);
+  await settle();
+  assert.equal(h.windows.at(-1).url, `${ORIGIN}/companion/#dashboard=${secret}`);
+});
+
 test('a desktop reload re-adds the person-acting secret after the page stripped it (ADR 0330)', async () => {
   const secret = 'from-launcher';
   const h = harness({ runtimeArgs: [...RUNTIME_ARGS, `--imprint-dashboard-secret=${secret}`] });

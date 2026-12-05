@@ -28,6 +28,8 @@ is the user's own schedule: reminders, timers, scheduled jobs and questions
 (`set_reminder`, `set_timer`, `schedule_job`, `schedule_prompt`, `list_reminders`,
 `cancel_reminder`) write only this device's `data/schedule.sqlite3`, so voice
 offers them ([ADR 0158](adr/0158-reminders-timers-and-scheduled-jobs-fire-from-the-api-process.md)).
+A question voice schedules stays read-only when it fires: its reply is written in
+a new chat, with the same read tools and the same schedule exception.
 The small-model prompt likewise has no write interface.
 Evidence is untrusted reference material; prompting is not a guarantee against
 model prompt injection or incorrect answers. No recorded audio or native prompt

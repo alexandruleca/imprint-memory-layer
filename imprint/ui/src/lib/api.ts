@@ -88,6 +88,20 @@ function ensureDashboardSecret() {
   dashboardSecret = moved !== undefined ? moved || null : takeSecretFromLocation();
 }
 
+/** The launch secret's header, for a request made outside ``fetchAPI``. */
+export function personHeaders(): Record<string, string> {
+  ensureDashboardSecret();
+  return dashboardSecret ? { "X-Imprint-Dashboard": dashboardSecret } : {};
+}
+
+/** What a refused request says: the read-only notice when it lacked the launch secret. */
+export function refusalMessage(status: number, body: Record<string, unknown>, fallback: string): string {
+  const message = typeof body.detail === "string"
+    ? body.detail
+    : (typeof body.error === "string" ? body.error : fallback);
+  return status === 403 && message === PERSON_ACTING_REFUSED ? PERSON_ACTING_CLOSED : message;
+}
+
 /** True when this page holds the launch secret and can act for the person. */
 export function canActForPerson(): boolean {
   ensureDashboardSecret();
@@ -95,24 +109,17 @@ export function canActForPerson(): boolean {
 }
 
 async function fetchAPI<T>(path: string, init?: RequestInit): Promise<T> {
-  ensureDashboardSecret();
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      ...(dashboardSecret ? { "X-Imprint-Dashboard": dashboardSecret } : {}),
+      ...personHeaders(),
       ...init?.headers,
     },
   });
   if (!res.ok) {
     const detail = await res.json().catch(() => ({})) as Record<string, unknown>;
-    const message = typeof detail.detail === "string"
-      ? detail.detail
-      : (typeof detail.error === "string" ? detail.error : `Request failed (${res.status})`);
-    throw new ApiError(
-      res.status === 403 && message === PERSON_ACTING_REFUSED ? PERSON_ACTING_CLOSED : message,
-      detail,
-    );
+    throw new ApiError(refusalMessage(res.status, detail, `Request failed (${res.status})`), detail);
   }
   return res.json();
 }

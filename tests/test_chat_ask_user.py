@@ -16,6 +16,7 @@ from imprint import voice_api as voice
 from imprint.chat_research import ResearchBudget
 from test_chat_stream import LocalModel, call_chunk, llama_binding, remote_provider, text_chunk, tool
 import test_voice  # its harness, not its tests
+from dashboard_client import dashboard_client
 
 QUESTION = {"question": "Which project?", "options": ["Imprint", "Billing"]}
 
@@ -206,7 +207,7 @@ class ChatAnswerApiTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.addCleanup(chat_store._close_all)
-        self.client = TestClient(api.app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 1234))
+        self.client = dashboard_client(api.app)
         self.sid = chat_store.create_session()
         question = {**QUESTION, 'allow_other': False}
         self.provider, patches = remote_provider(

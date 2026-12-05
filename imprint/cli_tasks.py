@@ -295,6 +295,25 @@ def _refuse_inside_dispatched(action: str) -> None:
                               'person switches the Dispatcher on or starts Dispatched sessions')
 
 
+# The commands that change the Board. The CLI writes them as the person.
+_WRITES = frozenset({'create', 'delete', 'edit', 'append', 'move', 'cancel', 'tag', 'assign', 'link', 'block',
+                     'answer', 'comment', 'release', 'pickup', 'unblock'})
+
+
+def _refuse_person_inside_dispatched(args) -> None:
+    """Inside a Dispatched session nobody is the person: the CLI's writes,
+    which the Board records as the person's (an answer, a move to Done that
+    Land merges, taking user off a Task), are refused there. The session
+    changes the Board as itself through task_edit (ADR 0346)."""
+    if not os.environ.get('IMPRINT_DISPATCH_RUN'):
+        return
+    command = args.command
+    if (command in _WRITES or (command == 'autonomy' and args.value)
+            or (command == 'inbox' and getattr(args, 'read', False))):
+        raise PermissionError(f'`imprint tasks {command}` is refused inside a Dispatched session: the CLI acts as '
+                              'the person. Change the Board as your session with the task_edit tool')
+
+
 def _dispatch(args, workspace: str | None, as_json: bool) -> None:
     from .dispatch import dispatched, guards, loop, status as dispatch_status
     from .workspace_policy import workspace_name
@@ -434,6 +453,7 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
     if command == 'mend':
         _mend(args, workspace, as_json)
         return
+    _refuse_person_inside_dispatched(args)
     user = {'actor': tasks.USER, 'workspace': workspace}
     if command == 'board':
         found = _filters(args) if args.command else {}
@@ -535,10 +555,6 @@ def _run(args, workspace: str | None, as_json: bool) -> None:
     elif command == 'release':
         state = tasks.release(args.task, **user)
     elif command == 'pickup':
-        if os.environ.get('IMPRINT_DISPATCH_RUN'):
-            # Its hand-back would restart the counts that hand a Task to the person (ADR 0266).
-            raise PermissionError('`imprint tasks pickup` is refused inside a Dispatched session: only the person '
-                                  'hands a Task back to agents')
         done = tasks.ready_for_pickup(args.task, **user)
         state, read = done['task'], done['read']
         said = f" {read} comment{'s' if read != 1 else ''} to you marked read." if read else ''

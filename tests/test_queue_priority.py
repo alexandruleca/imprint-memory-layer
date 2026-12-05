@@ -18,6 +18,7 @@ import httpx
 
 from imprint import config, queue, queue_lock, tag_backlog
 from emulation import slack
+from dashboard_client import person_headers
 
 REPO = Path(__file__).resolve().parents[1]
 # How a stopped process exits: by SIGTERM on Unix, with code 15 on Windows,
@@ -164,7 +165,7 @@ class BackgroundSchedulingTests(QueueCase):
         self.run_background('cancelled')
 
         async def calls():
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420') as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420', headers=person_headers(app)) as client:
                 before = (await client.get('/api/queue')).json()
                 resumed = (await client.post('/api/queue/background/resume')).json()
                 return before, resumed
@@ -180,7 +181,7 @@ class BackgroundSchedulingTests(QueueCase):
         self.run_background('failed')
 
         async def put():
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420') as client:
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://127.0.0.1:8420', headers=person_headers(app)) as client:
                 return await client.put('/api/config/tagger.llm', json={'value': 'true'})
 
         self.assertEqual(asyncio.run(put()).status_code, 200)

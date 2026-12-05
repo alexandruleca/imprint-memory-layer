@@ -12,7 +12,7 @@ from mcp.types import TextContent
 from . import config
 from . import imprint_graph as kg
 from . import vectorstore as vs
-from .mcp_output import fact_line, missing_label, missing_note
+from .mcp_output import fact_line, missing_label, missing_note, recorded_date
 
 # MCP handshake ``instructions`` — injected into the system prompt by every
 # client that honors it (Claude Desktop, Claude Code, Cursor, etc.). This is
@@ -746,9 +746,15 @@ def search(
         return compact_search(results, query, ws, offset, limit, max_chars, RELEVANCE_THRESHOLD)
 
     # ── Auto-wake: prepend session context on first search call ──
+    # It takes at most half of the budget, so the results always have room.
     prefix = ""
     if ws not in _woken_workspaces:
-        prefix = wake_up(workspace=ws) + "\n\n---\n\n"
+        context = wake_up(workspace=ws)
+        room = max_chars // 2
+        if len(context) > room:
+            cut = '\n… [session context cut to leave room for the results]'
+            context = context[:room - len(cut)] + cut
+        prefix = context + "\n\n---\n\n"
         _woken_workspaces.add(ws)
 
     if not results:
@@ -787,6 +793,8 @@ def search(
             meta.append(r["project"])
         if r["source"]:
             meta.append(r["source"])
+        if day := recorded_date(r):
+            meta.append('recorded ' + day)
         origin = r.get('recorded_device') or {}
         meta.append('recorded on: ' + (origin.get('name') or 'unknown origin') + (f" [{origin['id']}]" if origin.get('id') else ''))
         path_info = r.get('path_context') or {}
@@ -809,7 +817,10 @@ def search(
         meta_str = " | ".join(meta) if meta else ""
 
         rid = r.get("id") or ""
-        header = f"[{i}] id:{rid}  {meta_str}  (semantic similarity: {r['similarity']:.3f})"
+        score = ("(exact-term match, not scored by meaning)" if r.get("match_type") == "lexical"
+                 else f"(semantic similarity: {r['similarity']:.3f})")
+        # Numbered across pages, as compact output is: page 2 starts at offset + 1.
+        header = f"[{offset + i}] id:{rid}  {meta_str}  {score}"
         lines.append(header)
         if r.get("type") == "pattern":
             lines.append(f"  [cross-project pattern from {r.get('project', '?')}]")
@@ -832,9 +843,10 @@ def search(
             lines.append(f"  · {preview}")
         lines.append("")
 
-    # Hint about more results when we hit the limit
+    # Hint about more results when the page was full, before the threshold
+    # took rows out of it: those rows are passed over, not the ones after them.
     next_offset = offset + limit
-    if len(relevant) == limit:
+    if len(results) >= limit:
         lines.append(
             f"({len(relevant)} results shown. More may exist — call again with offset={next_offset}.)"
         )
@@ -951,9 +963,14 @@ def delete(memory_id: str, workspace: str = "") -> str:
     ws, err = _validate_ws(workspace)
     if err:
         return err
-    if vs.delete(memory_id, workspace=ws):
-        return f"Deleted {memory_id}"
-    return f"Not found: {memory_id}"
+    try:
+        deleted = vs.delete(memory_id, workspace=ws)
+    except Exception as error:
+        # The failure may come before or after the deletion was recorded for
+        # paired devices; deleting again is safe either way.
+        raise RuntimeError(f"Could not delete {memory_id}: {error}. "
+                           "Call delete again once the store answers.") from error
+    return f"Deleted {memory_id}" if deleted else f"Not found: {memory_id}"
 
 
 @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "openWorldHint": False})
@@ -1674,7 +1691,9 @@ def skill_edit(
     """Create or change one of the user's skills or personas when the user
     asks. Imprint writes it into every connected client's folders and syncs
     it to the user's paired devices; the replaced version stays in this
-    device's history. Removing one is the user's, in Imprint.
+    device's history. Removing one is the user's, in Imprint, and so is
+    forking imprint-dispatch or changing its fork. Refused inside a
+    Dispatched session.
 
     Args:
         action: "create" or "edit"

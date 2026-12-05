@@ -12,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
@@ -156,11 +157,14 @@ async def invalidate_summaries_after_writes(request: Request, call_next):
 
 def _scheduled_prompt(entry: dict) -> dict:
     """A scheduled question (ADR 0158): a new chat in the active workspace
-    whose reply runs like any other (ADR 0145); the alert links to it."""
+    whose reply runs like any other (ADR 0145); the alert links to it.
+    A question read-only voice scheduled stays read-only when it runs."""
     question = entry["payload"]["question"]
     workspace = config.get_active_workspace()
+    read_only = entry.get("created_by") == "voice"
     sid = chat_store.create_session(title=entry["title"][:80] or "Scheduled question")
-    chat_replies.start(sid, lambda cancel: _chat_events(sid, [], question, workspace, None, cancel),
+    chat_replies.start(sid, lambda cancel: _chat_events(sid, [], question, workspace, None, cancel,
+                                                        read_only=read_only),
                        prepare=lambda: chat_store.append_message(sid, role="user", content=question),
                        waiting=_WAITING)
     return {"chat": sid}
@@ -175,8 +179,9 @@ async def _start_queue_dispatcher():
         ui_mode.settle()
     except OSError as error:
         print(f"[imprint] could not record the dashboard mode: {error}", file=sys.stderr)
-    asyncio.create_task(job_queue.dispatcher_loop(_after_job))
-    asyncio.create_task(job_queue.reaper_loop())
+    # Held on app.state: the event loop keeps only weak references to tasks.
+    app.state.queue_dispatcher = asyncio.create_task(job_queue.dispatcher_loop(_after_job))
+    app.state.queue_reaper = asyncio.create_task(job_queue.reaper_loop())
     from .sync_pairs import run
     app.state.sync_worker = asyncio.create_task(run())
     # A live link with each paired device, for its agents on the Agents page (ADR 0251).
@@ -1243,7 +1248,7 @@ async def _watch(reply: chat_replies.Reply):
 
 
 def _chat_events(sid: str, prior: list[dict], user_msg: str, workspace: str, summary: dict | None = None,
-                 cancel: threading.Event | None = None, ask=None):
+                 cancel: threading.Event | None = None, ask=None, read_only: bool = False):
     """Stream one reply as SSE and record it in the session, with the
     running summary it updates (ADR 0141). A question the reply asks and its
     answer are recorded as its ask_user tool exchange (ADR 0159)."""
@@ -1254,6 +1259,9 @@ def _chat_events(sid: str, prior: list[dict], user_msg: str, workspace: str, sum
     options = {"cancel_event": cancel} if cancel is not None else {}
     if ask is not None:
         options["ask"] = ask
+    if read_only:
+        # Written in a chat, not spoken, but with voice's tools.
+        options.update(read_only=True, spoken=False)
     try:
         for ev in chat_mod.stream_reply(prior, user_msg, workspace=workspace, summary=summary, **options):
             etype = ev.get("type")
@@ -1767,13 +1775,34 @@ async def api_job_stream(job_id: str):
     return StreamingResponse(gen(), media_type="text/event-stream")
 
 
+def _refuse_command_for_person(request: Request, command: str, args: list[str]) -> JSONResponse | None:
+    """403 for a queued command that acts for the person, unless the request
+    carries the dashboard's secret. The same gate as the person's routes
+    (ADRs 0320, 0344): a queued job runs in the dashboard's environment, so
+    settings, pairing and the dialogs' destructive commands must not be
+    reachable around them, by a new job or a past one queued again."""
+    if dashboard_auth.command_acts_for_person(command, args) and \
+            not dashboard_auth.authorized(request.headers, app.state.dashboard_secret):
+        return JSONResponse({"detail": "Only the person's dashboard may do this"}, status_code=403)
+    return None
+
+
 @app.post("/api/jobs/{job_id}/retry")
-def api_job_retry(job_id: str):
+def api_job_retry(job_id: str, request: Request):
     """Queue a finished job again with the same command, arguments and
     workspace. Replies like ``POST /api/commands/{command}`` plus
     ``retry_of``; an identical waiting job absorbs it (ADR 0068). 404 for an
     unknown job, 409 for one still waiting or running, or whose folder is no
-    longer an approved root (``code: root_not_approved``)."""
+    longer an approved root (``code: root_not_approved``); 403 without the
+    dashboard's secret for a command only the person queues."""
+    job = job_queue.get_job(job_id)
+    if job is not None and job["command"] != job_queue.BACKGROUND:
+        try:
+            args = job_queue.build_command_args(job["command"], job["body"])
+        except (TypeError, ValueError) as error:
+            return JSONResponse({"error": str(error)}, status_code=400)
+        if refused := _refuse_command_for_person(request, job["command"], args):
+            return refused
     try:
         submitted = job_queue.resubmit(job_id)
     except LookupError:
@@ -2078,6 +2107,12 @@ async def api_run_command(command: str, request: Request):
 
     if command not in commands.ALLOWED:
         return JSONResponse({"error": f"unknown command '{command}'"}, status_code=404)
+    try:
+        effective = job_queue.build_command_args(command, body if isinstance(body, dict) else {})
+    except (TypeError, ValueError) as error:
+        return JSONResponse({"error": str(error)}, status_code=400)
+    if refused := _refuse_command_for_person(request, command, effective):
+        return refused
 
     try:
         submitted = job_queue.submit(command, body)
@@ -2113,10 +2148,34 @@ async def api_sync_export(request: Request):
     workspace = body.get("workspace")
     output_dir = Path(body["output"]) if body.get("output") else None
     try:
-        bundle = export_snapshot(output_dir=output_dir, workspace=workspace)
+        # A snapshot of the collection takes long: off the event loop, which
+        # serves every other request and runs the queue.
+        bundle = await asyncio.to_thread(export_snapshot, output_dir=output_dir, workspace=workspace)
         return {"ok": True, "path": str(bundle)}
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+class _QueueBusy(Exception):
+    """The queue lock is held by another job."""
+
+
+def _import_bundle(bundle: Path, workspace: str | None = None) -> None:
+    """Restore a bundle holding the queue lock, as ``imprint sync import``
+    does (ADR 0060): no ingest, learn or tagging run writes into the
+    collection while it is replaced and scrubbed. A job holding the lock
+    makes it refuse rather than wait; background tagging is stopped, as any
+    other lock taker stops it."""
+    from . import queue_lock
+    from .cli_sync import import_snapshot
+    fd = queue_lock.acquire("sync-import", "", block=False)
+    if fd is None:
+        holder = queue_lock.read_holder() or {}
+        raise _QueueBusy(f"{holder.get('command') or 'Another job'} is running; import the bundle when it ends")
+    try:
+        import_snapshot(bundle_path=bundle, workspace=workspace)
+    finally:
+        queue_lock.release(fd)
 
 
 @app.post("/api/sync/import")
@@ -2125,34 +2184,49 @@ async def api_sync_import(request: Request):
     bundle_path = body.get("path")
     if not bundle_path:
         return JSONResponse({"error": "path required"}, status_code=400)
-    from .cli_sync import import_snapshot
     workspace = body.get("workspace")
     try:
-        import_snapshot(bundle_path=Path(bundle_path), workspace=workspace)
+        await asyncio.to_thread(_import_bundle, Path(bundle_path), workspace)
         return {"ok": True}
+    except _QueueBusy as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
 # ── Sync: file download / upload ──────────────────────────────
 
+def _zipped_export() -> tuple[str, str]:
+    """A bundle of the active workspace as a zip file of its own, and its
+    download name. The bundle is made in a temporary folder and removed once
+    zipped, so no copy of the memories stays in the data folder, beyond the
+    reach of scrub, purge and delete."""
+    from .cli_sync import export_snapshot
+    workdir = Path(tempfile.mkdtemp(prefix="imprint-export-"))
+    try:
+        bundle = export_snapshot(output_dir=workdir)
+        handle, zip_path = tempfile.mkstemp(suffix=".zip")
+        try:
+            with os.fdopen(handle, "wb") as raw, zipfile.ZipFile(raw, "w", zipfile.ZIP_DEFLATED) as zf:
+                for f in bundle.rglob("*"):
+                    if f.is_file():
+                        zf.write(f, f.relative_to(bundle.parent))
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(zip_path)
+            raise
+        return zip_path, bundle.name + ".zip"
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
 @app.get("/api/sync/export/download")
 async def api_sync_export_download():
     """Create snapshot bundle, zip it, and stream as browser download."""
-    from .cli_sync import export_snapshot
-
     try:
-        bundle = export_snapshot()
+        zip_path, filename = await asyncio.to_thread(_zipped_export)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
-
-    zip_path = tempfile.mktemp(suffix=".zip")
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for f in bundle.rglob("*"):
-            if f.is_file():
-                zf.write(f, f.relative_to(bundle.parent))
-
-    filename = bundle.name + ".zip"
 
     def _iter_zip():
         try:
@@ -2175,17 +2249,17 @@ async def api_sync_export_download():
 @app.post("/api/sync/import/upload")
 async def api_sync_import_upload(file: UploadFile = File(...)):
     """Accept a zip upload, extract, and restore the snapshot bundle."""
-    tmp_zip = tempfile.mktemp(suffix=".zip")
+    workdir = Path(tempfile.mkdtemp(prefix="imprint-import-"))
     try:
+        tmp_zip = workdir / "upload.zip"
         with open(tmp_zip, "wb") as f:
             while chunk := await file.read(1024 * 1024):
                 f.write(chunk)
 
-        extract_dir = tempfile.mkdtemp()
+        extract_dir = workdir / "bundle"
         with zipfile.ZipFile(tmp_zip) as zf:
             zf.extractall(extract_dir)
-        os.unlink(tmp_zip)
-        tmp_zip = ""
+        tmp_zip.unlink()
 
         # Find the bundle dir (contains manifest.json)
         bundle = None
@@ -2194,21 +2268,16 @@ async def api_sync_import_upload(file: UploadFile = File(...)):
                 bundle = Path(root)
                 break
         if bundle is None:
-            shutil.rmtree(extract_dir, ignore_errors=True)
             return JSONResponse({"error": "No manifest.json found in archive"}, status_code=400)
 
-        from .cli_sync import import_snapshot
-        import_snapshot(bundle_path=bundle)
-        shutil.rmtree(extract_dir, ignore_errors=True)
+        await asyncio.to_thread(_import_bundle, bundle)
         return {"ok": True}
-
+    except _QueueBusy as e:
+        return JSONResponse({"error": str(e)}, status_code=409)
     except Exception as e:
-        if tmp_zip:
-            try:
-                os.unlink(tmp_zip)
-            except OSError:
-                pass
         return JSONResponse({"error": str(e)}, status_code=500)
+    finally:
+        shutil.rmtree(workdir, ignore_errors=True)
 
 
 # ── Sync: live relay sessions (SSE) ──────────────────────────
@@ -2691,6 +2760,11 @@ def main():
 
     url = f"http://{args.host}:{args.port}"
     print(f"\n  \033[0;33m\u2726 Imprint Dashboard at {url}\033[0m")
+    if app.state.container_bind:
+        # No launcher hands a browser the person's secret in a container: this
+        # address carries it, for the published port (ADRs 0320, 0344).
+        mine = dashboard_auth.open_url(f"http://localhost:{args.port}/", app.state.dashboard_secret)
+        print(f"  To act as yourself (settings, the Board, sync), open {mine}")
     print(f"  \033[2mPress Ctrl+C to stop\033[0m\n")
 
     if args.auto_shutdown:

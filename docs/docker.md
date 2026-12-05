@@ -27,7 +27,22 @@ docker run -d \
   ghcr.io/alexandruleca/imprint:latest
 ```
 
-Then browse `http://localhost:8420` for the dashboard. The first request takes
+Then browse `http://localhost:8420` for the dashboard. It opens read-only for
+what only you may do: settings, the Board, sync and pairing, guidelines and
+skills need the dashboard's secret ([ADRs 0320 and 0344](adr/0344-the-dashboard-secret-also-guards-the-board-core-memories-skills-sync-and-settings.md)).
+The container prints an address that carries it when it starts; open that one:
+
+```bash
+docker logs imprint 2>&1 | grep "To act as yourself"
+```
+
+The secret changes with every start. To keep one, set `IMPRINT_DASHBOARD_SECRET`
+in the container's environment (for example `-e IMPRINT_DASHBOARD_SECRET=…`, a
+long random value) and open `http://localhost:8420/#dashboard=<that value>`.
+Anyone who can read the container's logs or environment can act as you on the
+dashboard.
+
+The first request takes
 longer than subsequent ones — Imprint downloads the Qwen3-Embedding-0.6B model
 (~800 MB) and the Qdrant binary (a 33–35 MB download, 96 MB unpacked on
 x86-64) into `/data` on first use, then everything is local. Mount `/data` as a volume so the cache + Qdrant storage

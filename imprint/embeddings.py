@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import sys
 import threading
+from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
@@ -113,12 +114,31 @@ def embed_document(text: str) -> list[float]:
     return _embed_raw([embedding_text(text)[:_PRETRIM_CHARS]])[0].tolist()
 
 
+# Query vectors this process embedded last, by embedding identity and text:
+# paging through results (offset), the chat's searches and recall's steps ask
+# for the same query again. 256 vectors of 1,024 float32 are about 1 MB.
+QUERY_CACHE_SIZE = 256
+_query_cache: OrderedDict[tuple[str, str], np.ndarray] = OrderedDict()
+
+
 def embed_query(text: str) -> list[float]:
     """Embed a search query into a dense vector."""
     query = text[:_PRETRIM_CHARS]
     if config.QUERY_INSTRUCTION:
         query = f"Instruct: {config.QUERY_INSTRUCTION}\nQuery: {query}"
-    return _embed_raw([query])[0].tolist()
+    key = (config.embedding_identity(), query)
+    with _lock:
+        held = _query_cache.get(key)
+        if held is not None:
+            _query_cache.move_to_end(key)
+            return held.tolist()
+    vector = _embed_raw([query])[0]
+    with _lock:
+        _query_cache[key] = vector
+        _query_cache.move_to_end(key)
+        while len(_query_cache) > QUERY_CACHE_SIZE:
+            _query_cache.popitem(last=False)
+    return vector.tolist()
 
 
 def default_batch_size() -> int:

@@ -3,9 +3,10 @@ title: ADR 0170 — Skills and personas reach every MCP client through Imprint's
 description: The MCP handshake lists the active skills and personas a client does not already load from its own folders, a read-only skills tool lists and reads them, and a skill_edit tool creates and changes them, so desktop apps and WSL sessions get them too.
 ---
 
-- Status: Accepted
+- Status: Amended
 - Date: 2026-11-10
 - Amends: [ADR 0169](0169-skills-and-personas-are-written-into-the-folders-clients-read.md) — items also reach clients through Imprint's MCP server, not only through the clients' folders
+- Amended by: [ADR 0342](0342-only-the-person-changes-the-dispatchers-instructions-and-dispatched-sessions-change-no-skill.md) — `skill_edit` refuses every change inside a Dispatched session
 - Related: [ADR 0168](0168-skills-and-personas-are-kept-once-and-synced-to-paired-devices.md) (the registry), [ADR 0171](0171-personas-are-written-for-codex-and-cursor.md) (persona folders), [ADR 0129](0129-core-memories-are-user-approved-and-start-every-session.md) and [ADR 0143](0143-agents-receive-generalised-guidelines-core-memories-are-kept-as-records.md) (guidelines in the handshake), [ADR 0026](0026-windows-installer-wsl-client-bridge.md) (the WSL bridge), [ADR 0117](0117-the-dashboard-shows-each-agent-session-and-its-calls.md) (the client's handshake name), [skills](../skills.md), [MCP tools](../mcp.md)
 
 ## Context

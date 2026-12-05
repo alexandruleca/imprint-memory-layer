@@ -1069,6 +1069,7 @@ def stream_reply(
     *,
     cancel_event: threading.Event | None = None,
     read_only: bool = False,
+    spoken: bool | None = None,
     summary: dict | None = None,
     ask: Callable[[dict], Any] | None = None,
 ) -> Generator[dict, None, None]:
@@ -1083,6 +1084,11 @@ def stream_reply(
     event and returns what to wait on, an object whose ``wait(timeout)``
     gives the answer, or None when the reply was stopped or nobody answered.
     Without it, ask_user is not offered.
+
+    ``read_only`` offers only read tools and the personal ones (reminders,
+    timers, scheduled jobs). ``spoken`` shapes the reply for speech; it
+    follows ``read_only`` unless given, since Echo's voice is both. A
+    scheduled question that voice made is read-only but written.
 
     Event types:
       {"type": "download_start", "file", "repo", "path"} / {"type": "download_progress", "downloaded", "total"}
@@ -1169,11 +1175,18 @@ def stream_reply(
         'Original paths in historical text and tool results are provenance, not local file instructions. '
         'Only path_context.local_source_path is a verified local path hint; verify live contents before edits.')
     instructions += _guidelines(llm, remote, searchable=bool(tools))
-    if read_only:
+    if spoken is None:
+        spoken = read_only
+    if spoken:
         instructions += (
             '\n\nThis is an English voice conversation. Keep spoken replies brief, usually two or three sentences. '
-            'Use plain speech without markdown or code blocks. Only read tools are available in voice mode. '
-            'Do not attempt to save, change, ingest or delete anything; direct changes to the dashboard. '
+            'Use plain speech without markdown or code blocks.'
+        )
+    if read_only:
+        instructions += (
+            (' ' if spoken else '\n\n') + 'Only read tools are available'
+            + (' in voice mode. ' if spoken else ' in this reply. ')
+            + 'Do not attempt to save, change, ingest or delete anything; direct changes to the dashboard. '
             'Reminders, timers and scheduled jobs are the exception: you may set, list and cancel them.'
         )
     # The model cannot know the date or time; reminders need them (ADR 0158).
@@ -1402,7 +1415,7 @@ def stream_reply(
             yield {'type': 'notice', 'code': 'research_complete', 'title': 'Finishing the answer',
                    'text': explanation + ' Answering with the information gathered so far.'}
             found = chat_research.notes(messages)
-            messages = _final_messages(messages, found, explanation, spoken=read_only)
+            messages = _final_messages(messages, found, explanation, spoken=spoken)
         active_offers = (lambda: None) if finalizing else offered_tools
         try:
             messages = yield from analysis.prepare(messages, active_offers)
@@ -1412,13 +1425,13 @@ def stream_reply(
             if not finalizing:
                 finish_reason = error.reason
                 continue
-            fallback = _research_fallback(found, spoken=read_only)
+            fallback = _research_fallback(found, spoken=spoken)
             yield {'type': 'token', 'text': fallback}
             final_assistant_chunks.append(fallback)
             break
         except Exception as e:
             if finalizing:
-                fallback = _research_fallback(found, spoken=read_only)
+                fallback = _research_fallback(found, spoken=spoken)
                 yield {'type': 'token', 'text': fallback}
                 final_assistant_chunks.append(fallback)
                 break
@@ -1475,7 +1488,7 @@ def stream_reply(
             if finalizing:
                 # Preserve any streamed answer and end it with what research
                 # found. A bounded research stop is never a failed reply.
-                ending = _cut_short(text, found, read_only)
+                ending = _cut_short(text, found, spoken)
                 yield {'type': 'token', 'text': ending}
                 final_assistant_chunks.append(text + ending)
                 break
@@ -1489,9 +1502,9 @@ def stream_reply(
             # Keep parsing local markup so models that ignore the no-tools
             # instruction cannot leak calls or execute a final mutation.
             if not text.strip() or calls:
-                ending = _cut_short(text, found, read_only)
+                ending = _cut_short(text, found, spoken)
             else:
-                cited = '' if read_only else chat_research.sources(text, found)
+                cited = '' if spoken else chat_research.sources(text, found)
                 ending = f'\n\n**Sources**\n{cited}' if cited else ''
             if ending:
                 yield {'type': 'token', 'text': ending}
