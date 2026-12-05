@@ -78,6 +78,7 @@ Each memory's `origin` names the Imprint write path that stored it; callers cann
   A core memory without an origin, or naming `user` without that stamp, and a skill whose origin is missing or unknown, are kept as an agent's, not the person's.
 - Where a rule says *newest*, it compares the devices' clocks.
   A device whose clock is far off orders its changes wrongly against its peers, so keep clocks synchronised.
+  Where a time a device takes from another meets its own clock, it counts as at most a day ahead, and the Board's clock never moves past that for an imported event, so a clock far ahead cannot keep a deletion past its retention, keep a copy from later deletions, advance a claim's progress past its renewal or push the Board's timestamps out of the format peers read ([ADR 0384](adr/0384-times-a-paired-device-sends-are-held-to-a-day-past-this-devices-clock.md)).
 
 **The Board.** It gives at-least-once execution, not exactly-once.
 - A claim is a lease, not a lock: it lapses when its holder stops renewing it ([claims](tasks.md#claims)).
