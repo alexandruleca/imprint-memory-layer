@@ -95,9 +95,12 @@ def _linked_worktree(path: str, where: str, distro: str | None) -> tuple[str, st
         raise GitError(f'{path} has an empty worktree link')
     paths = posixpath if distro else os.path
     admin = raw if paths.isabs(raw) else paths.normpath(paths.join(where, raw))
+    gitdir_file = _readable(admin, distro) / 'gitdir'
+    # Linked worktrees keep a gitdir record; submodules and separate git dirs do not.
+    if not gitdir_file.is_file():
+        return None
     try:
-        recorded = (_readable(admin, distro) / 'gitdir').read_text(
-            encoding='utf-8', errors='replace').strip()
+        recorded = gitdir_file.read_text(encoding='utf-8', errors='replace').strip()
     except OSError:
         raise GitError(f'the worktree link of {path} does not name this folder') from None
     if not recorded:
