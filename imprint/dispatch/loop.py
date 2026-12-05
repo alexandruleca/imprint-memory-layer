@@ -24,7 +24,7 @@ import time
 from .. import config, processes, tasks
 from ..tasks import refinement
 from ..tasks.view import _order as board_order
-from . import (clients, dispatched, folders, guards, landing_session, mending, pr_ci, releases, runners, store,
+from . import (claimcheck, clients, dispatched, folders, guards, landing_session, mending, pr_ci, releases, runners, store,
                symptoms, worktrees)
 
 PASS_SECONDS = 30.0
@@ -432,10 +432,14 @@ class Dispatcher:
             # Nothing else starts, but what the Dispatcher passed over is looked at again (ADR 0299).
             self._recheck(workspaces)
             return None
+        eligible = []
         for workspace in workspaces:
             roles = store.roles(workspace)
             if roles & {'work', 'land'}:
                 assume_due(workspace, landing_only='work' not in roles)
+            if claimcheck.hold_reason(workspace):
+                continue
+            eligible.append(workspace)
             # Reviews first among the flow roles (ADR 0221). Build both lists before attempting a start.
             review_tasks, work_tasks = self._listed(workspace, 'review'), self._listed(workspace, 'work')
             for state in review_tasks + work_tasks:
@@ -444,7 +448,7 @@ class Dispatcher:
                     return started
         # Hand-back reviews follow ordinary reviews and work, before refinement (ADR 0271).
         for role in ('handback', 'refine'):
-            for workspace in workspaces:
+            for workspace in eligible:
                 for state in self._listed(workspace, role):
                     started = self._start(state, workspace)
                     if started is not _PASSED:
@@ -461,6 +465,8 @@ class Dispatcher:
                       for state in mending.due(workspace)]
         candidates.sort(key=lambda entry: entry[1]['symptom']['kind'] != symptoms.SWITCH_OFF)
         for workspace, state in candidates:
+            if state.get('id') and claimcheck.hold_reason(workspace):
+                continue
             started = self._start_mend(state, workspace)
             if started is not _PASSED:
                 return started
@@ -493,7 +499,7 @@ class Dispatcher:
                 folder=state.get('folder'),
                 on_wait=self.watch,
                 cancelled=lambda: self._called_off(workspace, mending.ROLE))
-        except dispatched.Cancelled as called_off:
+        except (dispatched.Cancelled, dispatched.ClaimUnconfirmed) as called_off:
             self._clear_pass_over(key)
             print(f"[imprint] dispatcher did not start mending {symptom.get('task') or symptom['kind']}: {called_off}",
                   file=sys.stderr, flush=True)
@@ -621,7 +627,8 @@ class Dispatcher:
 
     def _start_landing(self, state: dict, workspace: str, plan: dict) -> dict | None:
         if ('user' in state['assignees'] or state['id'] in _under_way(workspace)
-                or len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held()):
+                or len(running_runs()) >= max(0, guards.limit('dispatch.concurrency')) or guards.held()
+                or claimcheck.hold_reason(workspace)):
             return None
         started = self._start({**state, 'role': landing_session.ROLE, 'client': None, 'landing': plan}, workspace)
         return None if started is _PASSED else started
@@ -662,10 +669,10 @@ class Dispatcher:
                                          **({'landing': state['landing']} if state.get('landing') else {}),
                                          on_wait=self.watch,  # its sessions are watched while the claim travels
                                          cancelled=lambda: self._called_off(workspace, state['role'], handback=handback))
-        except dispatched.Cancelled as called_off:
+        except (dispatched.Cancelled, dispatched.ClaimUnconfirmed) as called_off:
             self._clear_pass_over(key)
             print(f"[imprint] dispatcher did not start {state['id']}: {called_off}", file=sys.stderr, flush=True)
-            return None  # switched off or stopping: the pass ends
+            return None  # a device or workspace hold ends the pass before any other claim
         except dispatched.StartFailed as failed:
             # A claimed Task that would not start: it counts toward switching off, and ends
             # the pass, so a broken setup fails one Task a pass, not every one (ADR 0228).

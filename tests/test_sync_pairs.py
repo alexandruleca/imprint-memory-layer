@@ -203,11 +203,13 @@ class PairedSyncTests(unittest.TestCase):
             await self.repeat()
             self.assertEqual(self.imports, [])
             self.assertIsNone(sync_pairs.pairs()[0].get('last_board_exchange_began'))
+            self.assertTrue(sync_pairs.pairs()[0]['peer_paused'])
             token = self.side.set('b')
             sync_pairs.set_enabled(pair_id, True)
             self.side.reset(token)
             await self.repeat()
             self.assertEqual(len(self.imports), 2)
+            self.assertFalse(sync_pairs.pairs()[0]['peer_paused'])
         self.scenario(scenario)
 
     def test_forget_requires_confirmation_and_deletes_both_capabilities_after_ack(self):

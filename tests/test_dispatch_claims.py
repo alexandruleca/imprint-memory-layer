@@ -9,7 +9,7 @@ import time
 from unittest.mock import patch
 
 from imprint import sync_pairs, tasks
-from imprint.dispatch import claimcheck, dispatched, store
+from imprint.dispatch import claimcheck, dispatched, loop, status, store
 
 from test_dispatch_run import DispatchCase
 
@@ -158,16 +158,49 @@ class BeforeStartingTests(DispatchCase):
                 self.assertEqual(verdict, claimcheck.UNCONFIRMED)
                 self.assertIn('bedrock', reason)
 
-    def test_receive_only_pair_leaves_the_task_ready_and_records_the_reason(self):
+    def test_receive_only_pair_refuses_a_direct_start_before_claiming(self):
         pair = _pair(seen=30)
         sync_pairs.update(pair['id'], direction='receive')
         with self.assertRaisesRegex(dispatched.ClaimUnconfirmed, 'receive-only'):
             dispatched.run(self.task)
         self.assertFalse(self.record.exists())
         self.assertEqual(tasks.get(self.task)['status'], 'ready')
-        run = store.recent(1)[0]
-        self.assertEqual(run['outcome'], 'stopped')
-        self.assertIn('Board delivery to bedrock', run['detail'])
+        self.assertEqual(store.recent(1), [])
+        self.assertNotIn('claimed', [event['kind'] for event in tasks.history(self.task)])
+        self.assertIn('Board delivery to bedrock', claimcheck.hold_reason('default'))
+
+    def test_known_pairing_holds_do_not_churn_tasks_on_successive_passes(self):
+        pair = _pair(seen=30)
+        other = tasks.create('Another Task', project='shop', status='ready', acceptance=['Done'])['id']
+        before = {task: tasks.history(task) for task in (self.task, other)}
+        store.switch('default', True)
+        dispatcher = loop.Dispatcher(interval=0)
+        for fields, reason in (({'direction': 'receive'}, 'receive-only'),
+                               ({'direction': 'both', 'peer_paused': True}, 'paused')):
+            with self.subTest(reason=reason):
+                sync_pairs.update(pair['id'], **fields)
+                for _ in range(3):
+                    self.assertIsNone(dispatcher.dispatch())
+                self.assertEqual({task: tasks.history(task) for task in before}, before)
+                self.assertEqual(store.recent(10), [])
+                self.assertIn(reason, status.status('default', projects=False)['claim_hold'])
+
+    def test_unexpected_delivery_failure_ends_the_pass_and_defers_retries(self):
+        _pair(seen=30)
+        other = tasks.create('Another Task', project='shop', status='ready', acceptance=['Done'])['id']
+        store.switch('default', True)
+        reason = 'timed out confirming Board delivery to bedrock'
+        dispatcher = loop.Dispatcher(interval=0)
+        with patch.object(claimcheck, 'confirm', return_value=(claimcheck.UNCONFIRMED, reason)) as confirm:
+            for _ in range(3):
+                self.assertIsNone(dispatcher.dispatch())
+        self.assertEqual(confirm.call_count, 1)
+        self.assertEqual(len([event for task in (self.task, other) for event in tasks.history(task)
+                              if event['kind'] == 'claimed']), 1)
+        self.assertEqual(status.status('default', projects=False)['claim_hold'], reason)
+        after_wait = time.monotonic() + claimcheck.WAIT_SECONDS + 1
+        with patch.object(claimcheck.time, 'monotonic', return_value=after_wait):
+            self.assertIsNone(claimcheck.hold_reason('default'))
 
     def test_a_claim_the_person_released_while_waiting_starts_nothing(self):
         pair = _pair(seen=30)

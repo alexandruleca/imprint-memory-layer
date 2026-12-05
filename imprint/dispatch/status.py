@@ -11,7 +11,7 @@ from contextlib import nullcontext
 
 from .. import landing, tasks
 from ..device import current
-from . import base_ci, clients, folders, git, github, guards, loop, setup, store, symptoms, worktrees
+from . import base_ci, claimcheck, clients, folders, git, github, guards, loop, setup, store, symptoms, worktrees
 
 
 def set_roles(workspace: str, roles, *, legacy: set[str] | None = None, review_branches: bool = False,
@@ -221,6 +221,7 @@ def _status(workspace: str, *, projects: bool, refresh: bool, places: list[str],
         'running': [_display_run(r) for r in loop.running_runs() if r.get('workspace') in (workspace, None)],
         'recent': [_display_run(r) for r in store.recent(40) if r.get('workspace') in (workspace, None)][:8],
         'held': guards.held(),
+        'claim_hold': claimcheck.hold_reason(workspace),
         # Today's starts against the limits the person set in Settings (T-pngn6).
         'limits': {'today': guards.started_today(), 'daily': guards.limit('dispatch.daily_limit'),
                    'concurrency': guards.limit('dispatch.concurrency')},

@@ -13,13 +13,16 @@ to another session's claim, released, or ended by the person (ADR 0225).
 
 from __future__ import annotations
 
+import threading
 import time
 
-from .. import tasks
+from .. import config, tasks
 
 WAIT_SECONDS = 120.0
 SEEN_WITHIN = 600.0
 POLL = 1.0
+_deferred: dict[tuple[str, str], tuple[float, str]] = {}
+_deferred_lock = threading.Lock()
 
 
 def peers(workspace: str, now: float | None = None) -> list[dict]:
@@ -29,6 +32,36 @@ def peers(workspace: str, now: float | None = None) -> list[dict]:
     return [pair for pair in sync_pairs.pairs()
             if pair.get('enabled') and pair.get('state') == 'active' and pair.get('workspace') == workspace
             and pair.get('last_seen') and now - float(pair['last_seen']) < SEEN_WITHIN]
+
+
+def _peer_hold(pair: dict) -> str | None:
+    name = pair['peer'].get('hostname') or pair['id']
+    if pair['direction'] == 'receive':
+        return f'Board delivery to {name} is unavailable on a receive-only pairing'
+    if pair.get('peer_paused'):
+        return f'{name} paused the pairing, so it cannot receive Board changes'
+    return None
+
+
+def hold_reason(workspace: str) -> str | None:
+    """One workspace-level hold before claiming, if paired delivery is unavailable."""
+    waiting = peers(workspace)
+    for pair in waiting:
+        if reason := _peer_hold(pair):
+            return reason
+    key = str(config.get_data_dir()), workspace
+    with _deferred_lock:
+        held = _deferred.get(key)
+        if held and waiting and time.monotonic() < held[0]:
+            return held[1]
+        _deferred.pop(key, None)
+    return None
+
+
+def defer(workspace: str, reason: str) -> None:
+    """Wait one claim window before another attempt after an unexpected hold."""
+    with _deferred_lock:
+        _deferred[str(config.get_data_dir()), workspace] = (time.monotonic() + WAIT_SECONDS, reason)
 
 
 HELD, LOST, FINISHED, RELEASED, ENDED = 'held', 'lost', 'finished', 'released', 'ended'
@@ -133,9 +166,9 @@ def exchange(workspace: str, claimed_at: float, *, on_wait=None, wait: float = W
         if not pending:
             return None
         for pair in pending:
+            if reason := _peer_hold(pair):
+                return reason
             name = pair['peer'].get('hostname') or pair['id']
-            if pair['direction'] == 'receive':
-                return f'Board delivery to {name} is unavailable on a receive-only pairing'
             if float(pair.get('last_exchange_began') or 0) >= claimed_at:
                 return f'sync with {name} ended without confirming Board delivery'
         if time.monotonic() >= deadline:

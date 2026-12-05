@@ -924,7 +924,7 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     may omit a Board Task (device symptom) and never claims: a claim
     checkpoint with no branch would empty the Handoff, and claiming a
     Stale Task would release it to Ready (ADR 0311)."""
-    from . import mending
+    from . import claimcheck, mending
     workspace = _workspace(workspace)
     skip_claim = False
     if role == 'mend':
@@ -966,6 +966,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         raise ValueError(mending.one_at_a_time())
     if role == 'mend' and (reason := mending.held()):
         raise ValueError(reason)
+    if task and (reason := claimcheck.hold_reason(workspace)):
+        raise ClaimUnconfirmed(reason)
     if state.get('id'):
         under = next((r for r in store.unfinished() if r['task'] == state['id'] and r['workspace'] == workspace
                       and r['role'] != 'mend'), None)
@@ -1107,7 +1109,6 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
         _call_off(cancelled)
     try:
         if role == 'mend' and task:
-            from . import claimcheck
             reservation = mending.board_mend.claim(
                 task, mending.board_key(symptom), workspace,
                 duration=60 * guards.limit('dispatch.session_minutes') + 600)
@@ -1127,7 +1128,6 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
                 raise ClaimLost(f'{task}: another device claimed the mending first')
         if not skip_claim:
             # The claim must reach the paired devices before the client starts (ADR 0224).
-            from . import claimcheck
             verdict, who = claimcheck.confirm(state['id'], workspace, session_of(run_id), claimed_at, on_wait=waiting)
             if verdict == claimcheck.HELD and _a_feature(state['id'], workspace):
                 verdict, who = claimcheck.ENDED, BECAME_FEATURE  # the exchange brought a Task of its own
@@ -1258,6 +1258,8 @@ def start(task: str, *, workspace: str | None = None, client: str | None = None,
     except ClaimLost:
         raise
     except (Cancelled, ClaimUnconfirmed) as called_off:
+        if isinstance(called_off, ClaimUnconfirmed):
+            claimcheck.defer(workspace, str(called_off))
         finish(run_id, None, reason=f'was not started: {called_off}', stopped=True, started=False)
         raise
     except Exception as error:

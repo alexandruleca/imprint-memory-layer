@@ -235,8 +235,9 @@ async def exchange(channel, pair, peer, *, provider):
             raise ValueError('Forget acknowledgement missing')
         remove_peer(peer['fingerprint'])
         return False
-    update(pair['id'], last_seen=time.time(), last_error='')
-    if not active or remote.get('enabled') is not True or remote.get('state') != 'active':
+    peer_paused = remote.get('enabled') is not True or remote.get('state') != 'active'
+    update(pair['id'], last_seen=time.time(), last_error='', peer_paused=peer_paused)
+    if not active or peer_paused:
         return False
     # Revocation/pause must not depend on opening an index, compatible model
     # settings, or even the workspace still existing. Only inspect data once

@@ -16,12 +16,13 @@ The audit recorded in T-1896z found that the generic exchange timestamp could ad
 
 Record a separate local timestamp for the start of the most recent completed paired exchange that reconciled the Board in the outbound direction. An enabled active peer seen in the last ten minutes confirms a claim only with such an exchange begun at or after the claim was recorded. The Dispatcher requests the exchange at once and waits up to two minutes.
 
-A local receive-only pairing, a completed exchange without the outbound Board phase, and a timeout hold startup. The run records the reason and releases its claim. The Dispatcher also checks that the claim still holds after waiting. Task mending reservations use the same delivery check.
+A local receive-only pairing or an authenticated peer pause holds all new claims in the workspace before a Task is claimed. If delivery fails after the claim was made, the run records the reason, releases its claim, and ends the pass. The workspace holds further claims for one claim window before retrying. Dispatcher status gives one reason for the hold. The Dispatcher also checks that the claim still holds after waiting. Task mending reservations use the same delivery check.
 
 ## Rejected alternatives
 
 - Keep using the generic exchange timestamp and filter local receive-only pairings. A remote pause can still advance that timestamp, as can a remote direction or protocol that prevents outbound Board reconciliation.
 - Treat a timeout as a successful claim check. The peer may still hold an earlier claim that the local device has yet to receive.
+- Continue taking Tasks after a delivery failure. The same workspace-level failure made each candidate acquire and release a claim on every pass.
 
 ## Consequences
 
@@ -33,4 +34,4 @@ If paired sync starts acknowledging individual Board events, use the claim event
 
 ## Validation
 
-Linux regression tests exercise paused and receive-only exchanges, a held start with a recorded reason, two active Dispatchers and the outgoing timestamp on two-way and one-way paired sync. Native Windows and macOS execution for this change remains unverified.
+Linux regression tests exercise paused and receive-only exchanges, repeated passes that leave Tasks untouched, bounded retries after unexpected delivery failure, two active Dispatchers and the outgoing timestamp on two-way and one-way paired sync. Native Windows and macOS execution for this change remains unverified.

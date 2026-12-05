@@ -420,7 +420,9 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
   const setupShown = (data.setup ?? []).filter((s) => s.state !== "ready" || s.imprint_clone);
   const waiting = roles.length > 0 ? data.waiting ?? [] : [];
   const workIdle = roles.includes("work") && data.autonomy === "off";
-  const attention = symptoms.length + paused.length + notes.length + githubNotes.length + failedSetup.length + (workIdle ? 1 : 0);
+  const claimHold = data.claim_hold;
+  const attention = symptoms.length + paused.length + notes.length + githubNotes.length + failedSetup.length
+    + (workIdle ? 1 : 0) + (claimHold ? 1 : 0);
   const first = data.running[0];
 
   const toggle = (
@@ -626,6 +628,9 @@ export function DispatcherStrip({ now, onOpen }: { now: Date; onOpen: (task: str
 
             {attention > 0 && (
               <Part title="Needs a look" count={attention}>
+                {claimHold && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300">Dispatched claims on hold · {claimHold}</p>
+                )}
                 {workIdle && (
                   <p className="text-xs text-amber-700 dark:text-amber-300">
                     Agents take nothing unasked in this workspace, so Work starts nothing.
