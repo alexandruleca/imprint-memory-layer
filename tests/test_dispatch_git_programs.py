@@ -105,7 +105,8 @@ class ProgramTests(unittest.TestCase):
         self.assertIn('evil.sh', self.programs_run())
 
     def test_the_persons_own_signing_program_still_signs(self):
-        mine = self.program('mine.sh', 'echo "[GNUPG:] SIG_CREATED " >&2\n'
+        mine = self.program('mine.sh', 'cat >/dev/null\n'  # git writes the commit to sign; read it all
+                                       'echo "[GNUPG:] SIG_CREATED " >&2\n'
                                        'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"')
         (self.root / 'global').write_text(f'[gpg "openpgp"]\n\tprogram = {mine}\n')
         sh(self.repo, 'config', 'commit.gpgSign', 'true')
@@ -334,7 +335,8 @@ class ProgramTests(unittest.TestCase):
         self.assertIn('alternate.sh', self.programs_run())
 
     def test_the_persons_signing_program_wins_under_either_name(self):
-        mine = self.program('mine.sh', 'echo "[GNUPG:] SIG_CREATED " >&2\n'
+        mine = self.program('mine.sh', 'cat >/dev/null\n'  # git writes the commit to sign; read it all
+                                       'echo "[GNUPG:] SIG_CREATED " >&2\n'
                                        'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"')
         (self.root / 'global').write_text(f'[gpg]\n\tprogram = {mine}\n')
         sh(self.repo, 'config', 'commit.gpgSign', 'true')
