@@ -458,9 +458,31 @@ def export(ids) -> list[dict]:
         return [_record(row) for row in conn.execute('SELECT * FROM core') if row['id'] in wanted]
 
 
+def _imported_origin(record: dict, approved_at: float | None) -> str:
+    """Who made a version a paired device sent. Every release stamps
+    ``approved_at`` on what the user writes, so ``user`` without that stamp,
+    like no origin at all, is taken as an agent's (ADR 0359)."""
+    origin = str(record.get('origin') or 'agent')[:32]
+    return 'agent' if origin == 'user' and approved_at is None else origin
+
+
+def _imported_state(state: str, tier: str, approved_at: float | None) -> str:
+    """The state a received version is kept in: a record is never a
+    proposal, and a guideline is active only with the user's approval
+    stamp, waiting as a proposal without one (ADR 0359)."""
+    if tier == 'record' and state == 'proposed':
+        return 'active'
+    if tier == 'guideline' and state == 'active' and approved_at is None:
+        return 'proposed'
+    return state
+
+
 def import_records(records: list[dict]) -> dict[str, int]:
     """Store records a paired device sent: new ones, and newer versions of
-    held ones. A record that does not validate is skipped."""
+    held ones. A held record keeps its tier, since no change on any device
+    moves one between tiers, and a version is kept only in a state a change
+    here could give it (ADR 0359). A record that does not validate is
+    skipped."""
     stats = {'inserted': 0, 'updated': 0, 'skipped': 0}
     with _db() as conn:
         for record in records:
@@ -468,8 +490,10 @@ def import_records(records: list[dict]) -> dict[str, int]:
                 memory_id = str(record['id'])
                 if not _ID.fullmatch(memory_id) or record.get('state') not in STATES:
                     raise ValueError(memory_id)
-                origin = str(record.get('origin') or 'user')[:32]
-                tier = _tier_of({**record, 'origin': origin})
+                approved_at = None if record.get('approved_at') is None else float(record['approved_at'])
+                origin = _imported_origin(record, approved_at)
+                held = conn.execute('SELECT updated_at, tier FROM core WHERE id=?', (memory_id,)).fetchone()
+                tier = held['tier'] if held is not None else _tier_of({**record, 'origin': origin})
                 amends = str(record.get('amends') or '')
                 if amends and not _ID.fullmatch(amends):
                     raise ValueError(amends)
@@ -478,10 +502,10 @@ def import_records(records: list[dict]) -> dict[str, int]:
                     raise ValueError(memory_id)
                 values = {'id': memory_id, 'text': _text(record.get('text')), 'kind': _kind(record.get('kind')),
                           'scope': _scope(record.get('scope')),
-                          'state': 'active' if tier == 'record' and record['state'] == 'proposed' else record['state'],
+                          'state': _imported_state(record['state'], tier, approved_at),
                           'evidence': json.dumps(_evidence(record.get('evidence'))), 'origin': origin,
                           'created_at': float(record['created_at']), 'updated_at': float(record['updated_at']),
-                          'approved_at': None if record.get('approved_at') is None else float(record['approved_at']),
+                          'approved_at': approved_at,
                           'device': str(record.get('device') or '')[:128], 'tier': tier,
                           'amends': amends if tier == 'guideline' else '',
                           'covers': json.dumps(_covers(covers) if tier == 'guideline' else []),
@@ -489,7 +513,6 @@ def import_records(records: list[dict]) -> dict[str, int]:
             except (KeyError, TypeError, ValueError):
                 stats['skipped'] += 1
                 continue
-            held = conn.execute('SELECT updated_at FROM core WHERE id=?', (memory_id,)).fetchone()
             if held is not None and held['updated_at'] >= values['updated_at']:
                 stats['skipped'] += 1
                 continue

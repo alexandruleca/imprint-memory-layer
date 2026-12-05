@@ -137,6 +137,18 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual([v['hash'] for v in registry.history(mine['id'])], [mine['hash']])
         self.assertEqual(registry.manifest(), {mine['id']: newer['updated_at'], 'f' * 32: theirs['updated_at']})
 
+    def test_an_item_received_without_a_known_origin_is_not_the_users(self):
+        """ADR 0359: only an origin the sender names is kept; without one
+        the item is an agent's."""
+        base = {'kind': 'skill', 'state': 'active', 'device': 'device-b', 'created_at': 1.0, 'updated_at': 1.0}
+        sent = [{**base, 'id': 'a' * 32, 'files': skill(name='none')},
+                {**base, 'id': 'b' * 32, 'files': skill(name='unknown'), 'origin': 'root'},
+                {**base, 'id': 'c' * 32, 'files': skill(name='written'), 'origin': 'user'},
+                {**base, 'id': 'd' * 32, 'files': skill(name='adopted'), 'origin': 'adopted'}]
+        self.assertEqual(registry.import_records(sent), {'inserted': 4, 'updated': 0, 'skipped': 0})
+        self.assertEqual({i['name']: i['origin'] for i in registry.list_all()},
+                         {'none': 'agent', 'unknown': 'agent', 'written': 'user', 'adopted': 'adopted'})
+
     def test_devices_that_made_the_same_name_before_they_synced_agree_on_its_holder(self):
         base = {'kind': 'skill', 'state': 'active', 'origin': 'user', 'device': 'x', 'updated_at': 5.0}
         later = {**base, 'id': 'a' * 32, 'files': skill(body='Later'), 'created_at': 2.0}

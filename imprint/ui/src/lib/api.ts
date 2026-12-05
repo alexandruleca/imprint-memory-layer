@@ -483,7 +483,7 @@ export interface SkillItem {
   state: SkillState;
   /** user: written in Imprint; adopted: from a client's folder; client: first seen as an edit there;
    * builtin: ships with this release, read-only and never synced. */
-  origin: "user" | "adopted" | "client" | "builtin";
+  origin: "user" | "adopted" | "client" | "agent" | "builtin";
   device: string;
   created_at: number;
   updated_at: number;
