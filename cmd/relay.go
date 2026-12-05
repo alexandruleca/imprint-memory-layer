@@ -502,7 +502,6 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 	})
 	defer timer.Stop()
 	progress := func() { timer.Reset(relayFrameTimeout) }
-	body := &progressReader{r: reader, onProgress: progress}
 
 	room.mu.Lock()
 	peer := room.readyPeer(role)
@@ -512,14 +511,16 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 		// No process-wide forward slots: each room reads and writes on its
 		// own, so a stalled peer only delays its room. SetReadLimit still
 		// bounds a complete message before any of it reaches the peer.
-		data, err := io.ReadAll(body)
+		// Read in fixed chunks so the deadline re-arms every 64 KiB even when
+		// the websocket fills a large buffer in one Read (unlike io.ReadAll).
+		data, err := readRelayBody(reader, progress)
 		if err != nil {
 			return false
 		}
 		timer.Stop()
 		return writeRelayFrame(peer, relayFrame{kind: kind, data: data, from: ip}) == nil
 	}
-	data, fits, err := readRelayHeld(body, limit)
+	data, fits, err := readRelayHeld(reader, limit, progress)
 	if err != nil {
 		return false
 	}
@@ -545,31 +546,33 @@ func (room *relayRoom) relayFrame(conn *websocket.Conn, role string, ip netip.Ad
 	return fits
 }
 
-type progressReader struct {
-	r          io.Reader
-	onProgress func()
-	seen       int
-}
-
-func (p *progressReader) Read(b []byte) (int, error) {
-	n, err := p.r.Read(b)
-	if n > 0 {
-		p.seen += n
-		if p.seen >= relayThroughputChunk {
-			p.seen = 0
-			p.onProgress()
+// readRelayBody copies a complete websocket message in fixed-size pieces and
+// calls progress after each piece so a transfer deadline can re-arm.
+func readRelayBody(reader io.Reader, progress func()) ([]byte, error) {
+	var data []byte
+	chunk := make([]byte, relayThroughputChunk)
+	for {
+		n, err := reader.Read(chunk)
+		if n > 0 {
+			progress()
+			data = append(data, chunk[:n]...)
+		}
+		if err == io.EOF {
+			return data, nil
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
-	return n, err
 }
 
-func readRelayHeld(reader io.Reader, limit int) ([]byte, bool, error) {
+func readRelayHeld(reader io.Reader, limit int, progress func()) ([]byte, bool, error) {
 	if limit < 0 {
 		return nil, false, nil
 	}
 	// At most one byte past the available capacity is read, and only a
 	// complete message within the capacity can be queued.
-	data, err := io.ReadAll(io.LimitReader(reader, int64(limit)+1))
+	data, err := readRelayBody(io.LimitReader(reader, int64(limit)+1), progress)
 	if len(data) > limit {
 		return nil, false, err
 	}

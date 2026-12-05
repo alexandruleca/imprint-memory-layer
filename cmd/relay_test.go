@@ -212,15 +212,59 @@ func TestRelayRefusesConnectionsBeyondTheSocketAddressLimit(t *testing.T) {
 
 func TestRelayReadsOnlyWithinTheAvailableHeldBudget(t *testing.T) {
 	const limit = 3
+	noop := func() {}
 	reader := strings.NewReader("a message that does not fit")
 	before := reader.Len()
-	data, fits, err := readRelayHeld(reader, limit)
+	data, fits, err := readRelayHeld(reader, limit, noop)
 	if err != nil || fits || data != nil || before-reader.Len() != limit+1 {
 		t.Fatalf("held read consumed %d bytes, returned %q, fits=%t, err=%v", before-reader.Len(), data, fits, err)
 	}
-	data, fits, err = readRelayHeld(strings.NewReader("abc"), limit)
+	data, fits, err = readRelayHeld(strings.NewReader("abc"), limit, noop)
 	if err != nil || !fits || string(data) != "abc" {
 		t.Fatalf("held read at capacity returned %q, fits=%t, err=%v", data, fits, err)
+	}
+}
+
+// bigSliceReader returns one large slice per Read, like a websocket body that
+// fills io.ReadAll's growing buffer in a single call.
+type bigSliceReader struct {
+	left int
+	size int
+}
+
+func (r *bigSliceReader) Read(p []byte) (int, error) {
+	if r.left <= 0 {
+		return 0, io.EOF
+	}
+	n := r.size
+	if n > r.left {
+		n = r.left
+	}
+	if n > len(p) {
+		n = len(p)
+	}
+	for i := 0; i < n; i++ {
+		p[i] = 'x'
+	}
+	r.left -= n
+	return n, nil
+}
+
+// TestRelayReadBodyRearmsProgressEveryChunk: even when the source fills a
+// large buffer in one Read, progress runs once per throughput chunk.
+func TestRelayReadBodyRearmsProgressEveryChunk(t *testing.T) {
+	const total = 3 * relayThroughputChunk
+	calls := 0
+	data, err := readRelayBody(&bigSliceReader{left: total, size: total}, func() { calls++ })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) != total {
+		t.Fatalf("got %d bytes", len(data))
+	}
+	// One Read of the whole body would fire once; chunked reads fire three times.
+	if calls != 3 {
+		t.Fatalf("progress called %d times, want 3", calls)
 	}
 }
 
