@@ -5,7 +5,7 @@ description: A core MCP tool profile advertises ten compact tool schemas when th
 
 - Status: Amended
 - Date: 2026-12-05
-- Amended by: [ADR 0400](0400-coding-client-mcp-sessions-default-to-the-core-tool-profile.md) — core becomes the default once desktop apps pin full and core-facing hints fit
+- Amended by: [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md) — core becomes the default once desktop apps pin full and core-facing hints fit
 - Related: [MCP tools](../mcp.md), [engineering agent pilot](../evaluation/agent-pilot.md#tool-exposure), [ADR 0170](0170-skills-and-personas-reach-every-mcp-client-through-imprints-server.md)
 
 ## Context

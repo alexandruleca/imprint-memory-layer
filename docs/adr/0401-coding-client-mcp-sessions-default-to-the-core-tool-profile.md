@@ -1,5 +1,5 @@
 ---
-title: ADR 0400 — Coding-client MCP sessions default to the core tool profile
+title: ADR 0401 — Coding-client MCP sessions default to the core tool profile
 description: mcp.tools defaults to core once desktop apps pin full, Codex forwards Dispatched env vars, and every core-facing hint names only core tools.
 ---
 

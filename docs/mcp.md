@@ -11,7 +11,7 @@ Dispatched sessions keep the full tools their prompts need.
 Claude Desktop and OpenClaw registrations pin `IMPRINT_MCP_TOOLS=full` so those apps keep ingestion and graph tools; ChatGPT Desktop shares Codex's entry and uses the core-compatible profile snippet.
 Codex's MCP entry lists `IMPRINT_DISPATCH_RUN`, `IMPRINT_WORKSPACE` and `IMPRINT_DISPATCH_DEADLINE` in `env_vars` so Dispatched Codex runs still receive those pins through Codex's short stdio allowlist.
 The profile changes tool visibility; each tool's existing checks still apply.
-[ADR 0393](adr/0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), amended by [ADR 0400](adr/0400-coding-client-mcp-sessions-default-to-the-core-tool-profile.md).
+[ADR 0393](adr/0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), amended by [ADR 0401](adr/0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md).
 
 Compact search is the default: it returns focused evidence without automatically attaching broad session context. Request `detail="full"` to include workspace context on the first such search in a session.
 
