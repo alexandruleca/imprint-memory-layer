@@ -71,7 +71,9 @@ class CollectionUnavailableError(RuntimeError):
         super().__init__(
             f"Qdrant did not load collection {collection!r}, but its files are at {path}. "
             f"Imprint will not create a new one over them. Check {qdrant_runner._log_file()} "
-            "for why Qdrant skipped it, and back up that folder before repairing it.")
+            "for why Qdrant skipped it. Stop Qdrant (`imprint server stop`), move that folder "
+            "under data/qdrant_set_aside, start Qdrant again, then for notes run "
+            "`imprint restore --notes --apply`.")
         self.collection = collection
         self.path = path
 

@@ -64,7 +64,8 @@ Restore reads snapshots and writes outside the data folder, so it runs beside a 
 New stored notes (no `source_format` snapshot) also go into a per-workspace SQLite journal beside the Board.
 Notes that predate the journal still need a backfill (T-dsbs1).
 `imprint restore --notes` re-embeds what the collection lacks; `--apply` takes the ingest lock.
-When a collection folder is damaged so Qdrant cannot serve it, move it under `data/qdrant_set_aside`, then run `--notes` again.
+When a collection folder is damaged so Qdrant cannot serve it: stop Qdrant (`imprint server stop`), move the folder under `data/qdrant_set_aside`, start Qdrant again, then run `--notes --apply`.
+A note whose source a purge excluded is dropped from the journal during restore so eligible neighbours still return.
 See [ADR 0399](adr/0399-stored-notes-are-journaled-outside-qdrant.md).
 
 ## Evidence and limits

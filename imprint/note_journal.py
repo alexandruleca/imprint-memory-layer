@@ -18,7 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import config
-from .sqlite_wal import enable_wal
+from .sqlite_wal import _busy, enable_wal
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS notes (
@@ -52,6 +52,29 @@ def _open(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def _truncate_wal(conn: sqlite3.Connection, timeout: float = 1.0) -> None:
+    """Best-effort WAL truncate after a successful COMMIT.
+
+    SQLite returns busy at once when another connection holds the WAL, so
+    overlapping forgets would raise after COMMIT and leave the Qdrant delete
+    unrun. Retry briefly; if it stays busy, leave the WAL for a later truncate
+    — the journal change is already durable.
+    """
+    deadline = time.monotonic() + timeout
+    delay = 0.005
+    while True:
+        try:
+            if not conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]:
+                return
+        except sqlite3.OperationalError as error:
+            if not _busy(error):
+                raise
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(delay)
+        delay = min(delay * 2, 0.1)
+
+
 @contextmanager
 def _writing(workspace: str | None, *, truncate: bool = False):
     conn = _open(notes_db_path(workspace))
@@ -63,8 +86,8 @@ def _writing(workspace: str | None, *, truncate: bool = False):
             conn.execute('ROLLBACK')
             raise
         conn.execute('COMMIT')
-        if truncate and conn.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()[0]:
-            raise sqlite3.OperationalError('Could not truncate the notes journal WAL; retry the operation')
+        if truncate:
+            _truncate_wal(conn)
     finally:
         conn.close()
 
@@ -108,10 +131,16 @@ def upsert(payloads: Iterable[dict], workspace: str | None = None) -> int:
 
 
 def rebuild(payloads: Iterable[dict], workspace: str | None = None) -> None:
-    """Replace the journal with notes from a scrubbed snapshot import."""
+    """Replace the journal with notes from a scrubbed snapshot import.
+
+    Rows are materialised before the writer lock so scrolling Qdrant (or any
+    slow producer) does not block unrelated journal writes.
+    """
+    rows = list(_rows(payloads))
     with _writing(workspace, truncate=True) as conn:
         conn.execute('DELETE FROM notes')
-        conn.executemany(_UPSERT, _rows(payloads))
+        if rows:
+            conn.executemany(_UPSERT, rows)
 
 
 def unrecorded(mids: Iterable[str], workspace: str | None = None) -> list[str]:
