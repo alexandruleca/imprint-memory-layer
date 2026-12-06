@@ -33,8 +33,8 @@ GUIDE = "Follow the Supertonic setup in the Echo voice guide, or select LFM in S
 OUTPUT_RATE = 24000
 
 
-def model_root() -> Path:
-    return voice_setup.runtime_root() / "supertonic-3" / REVISION
+def model_root(runtime: Path | None = None) -> Path:
+    return (runtime or voice_setup.runtime_root()) / "supertonic-3" / REVISION
 
 
 def interpreter() -> Path:
@@ -173,9 +173,10 @@ class SpeechWorker:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Provision Echo’s optional Supertonic assets")
     parser.add_argument("command", choices=["install"])
-    parser.parse_args()
+    parser.add_argument("--runtime-dir", type=Path, help="The same runtime directory Echo uses")
+    arguments = parser.parse_args()
     try:
-        root = model_root()
+        root = model_root(arguments.runtime_dir.expanduser().resolve() if arguments.runtime_dir else None)
         install(root)
         print(f"Supertonic assets verified. Create the separate Python environment at {root.parent / 'venv'}")
     except (OSError, ValueError) as error:

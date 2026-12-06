@@ -90,12 +90,13 @@ The Supertonic process receives only the phrase to speak, the look's preset voic
 Once installed, speech runs offline and uses Echo's existing playback, avatar effect and stop controls.
 
 First complete standard Echo setup.
+Use the same runtime directory that Echo uses for LFM.
 Review the archived [Supertonic model terms](https://huggingface.co/supertone-oss-archive/supertonic-3), then run the following with your installation's Python.
 The command verifies revision-pinned assets and prints the path where Supertonic expects its Python environment.
 Allow about 400 MB for model files plus space for the separate Python environment.
 
 ```bash
-/path/to/imprint-python -m imprint.voice_supertonic install
+/path/to/imprint-python -m imprint.voice_supertonic install --runtime-dir /path/to/echo-voice-cache
 ```
 
 Using a platform-native Python with binary wheels for the packages below, create a venv at the path printed by the command.
@@ -111,7 +112,6 @@ Validation of the Supertonic path on native Windows and Apple silicon macOS is p
 
 In Settings select **Supertonic 3 (CPU)** for speech synthesis, or run `imprint config set voice.tts_backend supertonic`.
 Set `voice.tts_language` to `en` or `ro` for an explicit pronunciation hint, or `auto` for the model's language-agnostic mode.
-This setting does not change microphone recognition or translate replies.
 To return to the default voice backend, run `imprint config reset voice.tts_backend` or select **LFM (default)**.
 If an asset is missing or damaged, rerun the model install command.
 [The runtime decision](adr/0400-echo-can-speak-with-an-optional-cpu-model.md) records dependency and packaging details.

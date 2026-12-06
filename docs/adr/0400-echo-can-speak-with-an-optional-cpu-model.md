@@ -20,7 +20,7 @@ These were direct synthesis timings before Echo integration.
 Give the local Chat route an optional Supertonic 3 speech backend.
 Use the archived MIT SDK in a user-installed venv with CPU ONNX Runtime, separate from Imprint’s platform-specific ONNX Runtime.
 The documented asset install fetches only the pinned OpenRAIL-M model files and verifies their sizes and SHA-256 digests before replacement.
-Imprint ships neither the optional dependencies nor the weights in its distributions.
+Operators provision the optional dependencies and weights outside Imprint distributions.
 The API owns a private stdio worker with downloads disabled and passes text one phrase at a time.
 The API resamples its mono output to the existing 24 kHz PCM16 protocol and emits bounded chunks under the existing playback credit.
 A stop can terminate a phrase in progress by reaping its worker.
@@ -47,5 +47,23 @@ If the archive, model terms or optional dependencies no longer permit safe provi
 ## Validation
 
 Focused worker and WebSocket tests check resampling, audio events, phrase order, cancellation and missing asset feedback.
-A standalone Linux x64 WSL trial produced audible-length PCM in English and Romanian with the real archived assets.
-Native Windows and Apple silicon macOS trials remain pending.
+A clean Linux x64 WSL installation fetched all nine asset files, then revalidated the same cache with external networking disabled.
+The integration run used a Ryzen AI Max+ 395 with four speech threads, the bundled LFM engine and Qwen3.5-4B Q4_K_M loaded into memory on CPU.
+Linux network namespaces restricted the run to loopback.
+Replayable Chat fixture text traversed the real Echo WebSocket and synthesized through Supertonic, with the harness acknowledging each PCM event.
+The measurements start at typed submission. They measure delivery to the WebSocket reader and exclude physical speaker and browser latency.
+
+| Fixture | Time to first PCM | Total time inside speech worker calls | Audio delivered | Peak speech process RSS |
+| --- | ---: | ---: | ---: | ---: |
+| English, cold speech worker | 1.75 s | 2.21 s | 5.62 s | 496 MiB |
+| Romanian, warm speech worker | 0.63 s | 1.37 s | 8.90 s | 500 MiB |
+
+The English fixture begins “I found two notes about the backup.” The Romanian fixture begins “Am găsit două notițe despre copia de siguranță.”
+The longest interval between delivered audio events was 0.46 s for English and 0.74 s for Romanian.
+The fixtures fit within a single playback credit window. Existing tests also hold the window full to check backpressure and stop behavior.
+Separate cold Chat turns generated both fixtures word for word with real Qwen inference.
+For English, first text arrived at 108.36 s and first PCM at 111.10 s.
+For Romanian, first text arrived at 102.35 s and first PCM at 105.67 s, with 2.71 s spent in speech worker calls.
+The isolated Romanian smoke used a 240 s harness timeout after an earlier follow-up did not complete within the test window.
+Cold Chat prefill dominated response latency.
+Native Windows and Apple silicon macOS trials and physical speaker latency remain pending.
