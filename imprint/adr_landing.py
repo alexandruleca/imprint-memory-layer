@@ -79,7 +79,8 @@ def land(path: str, target: str, work: str, message: str) -> Landing | None:
     landing = Landing(source=source, renumbered=renumbered)
     tree, landing.conflicts, landing.index = _merge_tree(path, target, source)
     if not landing.conflicts:
-        landing.commit = _run(path, 'commit-tree', tree, '-p', target, '-p', source, '-m', message).strip()
+        landing.commit = _run(path, 'commit-tree', tree, '-p', target, '-p', source,
+                              *_sign(path), '-m', message).strip()
     return landing
 
 
@@ -203,7 +204,7 @@ def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str])
         if base else _run(path, 'ls-tree', '-r', '--name-only', '-z', work).split('\0')
     tree = _rewrite_tree(path, work, changed, renumbered)
     moves = ', '.join(f'{old[:4]} → {new[:4]}' for old, new in renumbered.items())
-    return _run(path, 'commit-tree', tree, '-p', work, '-m',
+    return _run(path, 'commit-tree', tree, '-p', work, *_sign(path), '-m',
                 f'docs(adr): number the records as they land ({moves})').strip()
 
 
@@ -278,7 +279,8 @@ def _picked_commit(path: str, original: str, parent: str, tree: str) -> str:
     message = _run(path, 'show', '-s', '--format=%B', original).rstrip()
     message += f'\n\n(cherry picked from commit {original})\n'
     env = {'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': date}
-    return _git(path, 'commit-tree', tree, '-p', parent, data=message.encode(), env=env)[1].decode().strip()
+    return _git(path, 'commit-tree', tree, '-p', parent, *_sign(path),
+                data=message.encode(), env=env)[1].decode().strip()
 
 
 def consistent(path: str, target: str, tip: str) -> bool:
@@ -601,6 +603,14 @@ def _record_texts(path: str, commit: str) -> dict[str, str]:
 
 # Identity for the one-file commits ``_merge_file`` writes and leaves for git's gc.
 _SCRATCH_IDENTITY = ('-c', 'user.name=Imprint', '-c', 'user.email=imprint@localhost')
+
+
+def _sign(path: str) -> tuple[str, ...]:
+    """``commit-tree`` options that sign a published landing commit the way the
+    project's own merges are signed: by its ``commit.gpgSign`` and key, with
+    the person's signing program (ADRs 0394, 0395). Scratch commits omit this."""
+    from .dispatch.merge_repo import signing
+    return signing({'path': path}, path)
 
 
 def _merge_file(path: str, ours: str, base: str, theirs: str) -> str:

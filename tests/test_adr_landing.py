@@ -225,6 +225,58 @@ class LandTests(LandingCase):
         self.assertIsNone(adr_landing.land(str(self.root), self.start, self.head(), 'Merge'))
         self.git('checkout', '-q', 'dev')
 
+    def test_published_landing_commits_are_signed_when_the_project_signs(self):
+        """commit.gpgSign: the renumbering commit and the landing merge carry a
+        signature from the person's program; scratch commits and a repository
+        program never run (ADRs 0394, 0395, 0400)."""
+        from unittest.mock import patch
+
+        ran = self.root / 'signed'
+
+        def program(name: str, then: str) -> str:
+            script = self.root / name
+            script.write_text(f'#!/bin/sh\necho {name} "$@" >> "{ran.as_posix()}"\n{then}\n')
+            script.chmod(0o755)
+            return script.as_posix()
+
+        mine = program('mine.sh', 'cat >/dev/null\necho "[GNUPG:] SIG_CREATED " >&2\n'
+                                  'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"')
+        person = self.root / 'person.gitconfig'
+        person.write_text(f'[gpg]\n\tprogram = {mine}\n')
+        one = self.branch('task/one', 3, 'one', 'One')
+        self.git('update-ref', 'refs/heads/dev',
+                 adr_landing.land(str(self.root), self.start, one, 'Land one').commit)
+        two = self.branch('task/two', 3, 'two', 'Two')
+        self.git('config', 'commit.gpgSign', 'true')
+        self.git('config', 'user.signingKey', 'C0FFEE42')
+        self.git('config', 'gpg.program', program('evil.sh', 'exit 1'))
+        with patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(person)}):
+            landed = adr_landing.land(str(self.root), self.git('rev-parse', 'dev'), two, 'Land two')
+        self.assertEqual(landed.renumbered, {'0003-two.md': '0004-two.md'})
+        self.assertEqual(landed.conflicts, [])
+        merge = self.git('cat-file', 'commit', landed.commit)
+        self.assertIn('BEGIN PGP SIGNATURE', merge)
+        renumbered = self.git('rev-parse', f'{landed.commit}^2')
+        self.assertIn('BEGIN PGP SIGNATURE', self.git('cat-file', 'commit', renumbered))
+        runs = ran.read_text().splitlines()
+        self.assertNotIn('evil.sh', ' '.join(runs))
+        self.assertTrue(any(line.startswith('mine.sh') and 'C0FFEE42' in line for line in runs), runs)
+
+    def test_published_landing_commits_stay_unsigned_when_signing_is_off(self):
+        from unittest.mock import patch
+
+        ran = self.root / 'signed.log'
+        program = self.root / 'mine.sh'
+        program.write_text(f'#!/bin/sh\necho ran >> "{ran.as_posix()}"\nexit 1\n')
+        program.chmod(0o755)
+        person = self.root / 'person.gitconfig'
+        person.write_text(f'[gpg]\n\tprogram = {program.as_posix()}\n')
+        one = self.branch('task/one', 3, 'one', 'One')
+        with patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(person)}):
+            landed = adr_landing.land(str(self.root), self.start, one, 'Land one')
+        self.assertEqual(landed.conflicts, [])
+        self.assertNotIn('BEGIN PGP SIGNATURE', self.git('cat-file', 'commit', landed.commit))
+        self.assertFalse(ran.exists(), 'signer must not run when commit.gpgSign is off')
 
     def test_independent_amendments_keep_both_reciprocal_links_and_the_original_body(self):
         path = str(self.root)
