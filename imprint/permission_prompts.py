@@ -537,26 +537,35 @@ class Settlement:
         self.shared = shared or (lambda at: False)
         self.main = Path(transcript) if transcript else None
         self.baseline: dict[Path, int] = {}
+        # Subagents' transcripts are watched once found, which can be after a
+        # result came: only what each held when the hook started is old.
+        self.subagents_at_start: dict[Path, int] = {}
         if self.main is not None:
-            self._watch(self.main)
+            self._watch(self.main, _size(self.main))
+            for path in self._subagent_paths():
+                self.subagents_at_start[path] = _size(path)
 
-    def _watch(self, path: Path) -> None:
-        try:
-            size = path.stat().st_size
-        except OSError:
-            size = 0
+    def _watch(self, path: Path, size: int) -> None:
         self.files[path] = max(0, size - TAIL_BYTES)
         self.baseline[path] = size
+
+    def _subagent_paths(self) -> list[Path]:
+        try:
+            return list((self.main.parent / self.main.stem / 'subagents').glob('*.jsonl'))
+        except OSError:
+            return []
 
     def _subagents(self) -> None:
         if self.main is None:
             return
-        try:
-            for path in (self.main.parent / self.main.stem / 'subagents').glob('*.jsonl'):
-                if path not in self.files and path.stat().st_mtime >= self.started - SUBAGENT_RECENT:
-                    self._watch(path)
-        except OSError:
-            pass
+        for path in self._subagent_paths():
+            try:
+                recent = path.stat().st_mtime >= self.started - SUBAGENT_RECENT
+            except OSError:
+                continue
+            if path not in self.files and recent:
+                # One begun after the hook started holds only new lines.
+                self._watch(path, self.subagents_at_start.get(path, 0))
 
     def _lines(self, path: Path):
         offset = self.files[path]
@@ -633,6 +642,13 @@ class Settlement:
             self.ids.clear()
             self.near.clear()
         return prompted and new
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
 
 
 def _when(record: dict) -> float:

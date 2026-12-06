@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 from imprint import agents_live, permission_prompts as pp
 
+from emulation import slack
 from test_agents_live import LiveCase
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -158,8 +159,11 @@ class AnswerTests(unittest.TestCase):
 class WaitTests(DataCase):
     def wait_async(self, payload, **options):
         found = {}
-        thread = threading.Thread(target=lambda: found.update(out=pp.wait(payload, self.data, **options)))
+        # A test that fails leaves a waiter that ends by itself and never keeps the worker running.
+        options.setdefault('wait_seconds', slack(30))
+        thread = threading.Thread(target=lambda: found.update(out=pp.wait(payload, self.data, **options)), daemon=True)
         thread.start()
+        self.addCleanup(thread.join, options['wait_seconds'] + 5)
         for _ in range(100):
             if self.records():
                 break
@@ -172,7 +176,7 @@ class WaitTests(DataCase):
         [record] = pp.pending(self.data)
         self.assertEqual(record['tool'], 'Bash')
         self.assertEqual(pp.answer(self.data, record['id'], {'decision': 'allow_always'}), {'state': 'delivered'})
-        thread.join(5)
+        thread.join(slack(5))
         self.assertEqual(found['out']['hookSpecificOutput']['decision']['updatedPermissions'], [SUGGESTION])
         # Only a marker that it was answered stays a minute, for prompts of identical calls; no input in it.
         [marker] = pp.folder(self.data).iterdir()
@@ -207,7 +211,7 @@ class WaitTests(DataCase):
         started = time.monotonic()
         with open(self.transcript, 'a') as handle:
             handle.write(line(tool_result('c1')))
-        thread.join(5)
+        thread.join(slack(5))
         self.assertLess(time.monotonic() - started, 2)
         self.assertIsNone(found['out'])
         self.assertEqual(self.records(), [])
@@ -225,7 +229,7 @@ class WaitTests(DataCase):
         with open(self.transcript, 'a') as handle:
             handle.write(line({'type': 'user', 'message': {'role': 'user', 'content': [
                 {'type': 'text', 'text': '[Request interrupted by user for tool use]'}]}}))
-        thread.join(5)
+        thread.join(slack(5))
         self.assertFalse(thread.is_alive())
         self.assertIsNone(found['out'])
 
@@ -237,7 +241,7 @@ class WaitTests(DataCase):
         self.assertTrue(thread.is_alive())
         with open(self.transcript, 'a') as handle:
             handle.write(line(tool_result('c9')))
-        thread.join(5)
+        thread.join(slack(5))
         self.assertIsNone(found['out'])
 
     def test_a_subagents_call_is_found_in_its_own_transcript(self):
@@ -247,9 +251,26 @@ class WaitTests(DataCase):
         thread, found = self.wait_async(bash_payload(self.transcript), poll=0.05)
         with open(sub, 'a') as handle:
             handle.write(line(tool_result('s1')))
-        thread.join(5)
+        thread.join(slack(5))
         self.assertFalse(thread.is_alive())
         self.assertIsNone(found['out'])
+
+    def test_a_subagents_result_written_before_the_first_look_ends_it(self):
+        sub = self.root / 'c0nv1' / 'subagents' / 'agent-1.jsonl'
+        sub.parent.mkdir(parents=True)
+        sub.write_text(line(tool_use('s1', 'Bash', {'command': 'npm test', 'description': 'Run the tests'})))
+        settlement = pp.Settlement(str(self.transcript), 'Bash', {'command': 'npm test', 'description': 'Run the tests'})
+        with open(sub, 'a') as handle:  # before the hook first looks, as on a loaded machine
+            handle.write(line(tool_result('s1')))
+        self.assertTrue(settlement.settled())
+
+    def test_a_subagent_begun_after_the_hook_started_is_read_from_its_start(self):
+        settlement = pp.Settlement(str(self.transcript), 'Bash', {'command': 'npm test', 'description': 'Run the tests'})
+        sub = self.root / 'c0nv1' / 'subagents' / 'agent-2.jsonl'
+        sub.parent.mkdir(parents=True)
+        sub.write_text(line(tool_use('s2', 'Bash', {'command': 'npm test', 'description': 'Run the tests'}))
+                       + line(tool_result('s2')))
+        self.assertTrue(settlement.settled())
 
     def test_identical_calls_in_parallel_keep_their_prompts_until_each_has_its_result(self):
         same = {'command': 'npm test', 'description': 'Run the tests'}
@@ -271,8 +292,8 @@ class WaitTests(DataCase):
         self.assertEqual(len(pp.pending(self.data)), 2)
         with open(self.transcript, 'a') as handle:
             handle.write(line(tool_result('c2')))
-        first.join(5)
-        second.join(5)
+        first.join(slack(5))
+        second.join(slack(5))
         self.assertFalse(first.is_alive() or second.is_alive())
         self.assertIsNone(first_found['out'])
         self.assertIsNone(second_found['out'])
@@ -288,7 +309,7 @@ class WaitTests(DataCase):
         first, first_found = self.wait_async(bash_payload(self.transcript), poll=0.05)
         with open(self.transcript, 'a') as handle:  # the terminal answers the first
             handle.write(line(tool_result('c1')))
-        first.join(5)
+        first.join(slack(5))
         self.assertFalse(first.is_alive())
         self.assertIsNone(first_found['out'])
         second, second_found = self.wait_async(bash_payload(self.transcript), poll=0.05)  # then Claude Code asks again
@@ -296,7 +317,7 @@ class WaitTests(DataCase):
         self.assertTrue(second.is_alive())
         with open(self.transcript, 'a') as handle:
             handle.write(line(tool_result('c2')))
-        second.join(5)
+        second.join(slack(5))
         self.assertFalse(second.is_alive())
         self.assertEqual(self.records(), [])
 
@@ -314,7 +335,7 @@ class WaitTests(DataCase):
         self.assertTrue(thread.is_alive())
         with open(self.transcript, 'a') as handle:
             handle.write(line(tool_result('c2')))
-        thread.join(5)
+        thread.join(slack(5))
         self.assertFalse(thread.is_alive())
         self.assertIsNone(found['out'])
 
@@ -333,7 +354,7 @@ class WaitTests(DataCase):
             time.sleep(0.02)
         [second_record] = [r for r in pp.pending(self.data) if r['id'] != first_record['id']]
         self.assertEqual(pp.answer(self.data, second_record['id'], {'decision': 'allow'}), {'state': 'delivered'})
-        second.join(5)
+        second.join(slack(5))
         self.assertIsNotNone(second_found['out'])
         with open(self.transcript, 'a') as handle:  # the call the dashboard allowed ends
             handle.write(line(tool_result('c2')))
@@ -342,7 +363,7 @@ class WaitTests(DataCase):
         self.assertEqual([r['id'] for r in pp.pending(self.data)], [first_record['id']])
         with open(self.transcript, 'a') as handle:
             handle.write(line(tool_result('c1')))
-        first.join(5)
+        first.join(slack(5))
         self.assertFalse(first.is_alive())
         self.assertIsNone(first_found['out'])
 
@@ -359,7 +380,7 @@ class WaitTests(DataCase):
         self.assertTrue(thread.is_alive())
         with open(self.transcript, 'a') as handle:
             handle.write(line(tool_result('c2')))
-        thread.join(5)
+        thread.join(slack(5))
         self.assertFalse(thread.is_alive())
         self.assertIsNone(found['out'])
 
@@ -374,7 +395,7 @@ class WaitTests(DataCase):
         thread, found = self.wait_async(bash_payload(self.transcript), poll=0.05)
         with open(self.transcript, 'a') as handle:
             handle.write(line(tool_result('c1')))
-        thread.join(5)
+        thread.join(slack(5))
         self.assertFalse(thread.is_alive())
         self.assertIsNone(found['out'])
 
@@ -389,7 +410,7 @@ class WaitTests(DataCase):
         self.assertTrue(thread.is_alive())
         with open(self.transcript, 'a') as handle:
             handle.write(line(tool_result('c1')))
-        thread.join(5)
+        thread.join(slack(5))
         self.assertIsNone(found['out'])
 
     def test_an_answer_the_terminal_beat_is_reported_closed_and_left_nowhere(self):
@@ -699,7 +720,7 @@ class CursorRecordTests(DataCase):
 
     def test_the_dashboards_deny_reaches_cursor_and_the_files_go(self):
         result = {}
-        waiter = threading.Thread(target=lambda: result.update(out=pp.cursor_wait(cursor_shell(), self.data, wait_seconds=10, poll=0.05)))
+        waiter = threading.Thread(target=lambda: result.update(out=pp.cursor_wait(cursor_shell(), self.data, wait_seconds=10, poll=0.05)), daemon=True)
         waiter.start()
         for _ in range(100):
             if pp.pending(self.data):
@@ -718,7 +739,7 @@ class CursorRecordTests(DataCase):
     def test_ask_in_the_terminal_now_ends_the_wait_at_once(self):
         result = {}
         started = time.monotonic()
-        waiter = threading.Thread(target=lambda: result.update(out=pp.cursor_wait(cursor_shell(), self.data, wait_seconds=30, poll=0.05)))
+        waiter = threading.Thread(target=lambda: result.update(out=pp.cursor_wait(cursor_shell(), self.data, wait_seconds=30, poll=0.05)), daemon=True)
         waiter.start()
         for _ in range(100):
             if pp.pending(self.data):
