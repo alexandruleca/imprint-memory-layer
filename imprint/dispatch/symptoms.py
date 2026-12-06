@@ -252,7 +252,8 @@ def _conflicts_of(task: str, workspace: str) -> list[tuple[float, list[str]]]:
                 and tag.get('run') not in seen and event['recorded_at'] > after):
             seen.add(tag.get('run'))
             found.append((float(event['recorded_at']), [str(name) for name in tag['conflicts']]))
-    return sorted(found, key=lambda pair: -pair[0])
+    # Newest first; of two recorded in the same clock tick, the later one in history.
+    return [pair for _, pair in sorted(enumerate(found), key=lambda item: (-item[1][0], -item[0]))]
 
 
 def _deploy_conflicts(workspace: str, by_id: dict, *, now: float) -> list[dict]:

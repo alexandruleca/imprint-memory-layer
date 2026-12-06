@@ -13,6 +13,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from imprint import agent_activity, landing, needs_you, tasks, workspace_policy
@@ -363,11 +364,13 @@ class DeployConflictTests(BoardCase):
         self.assertEqual(self.conflicts(now), [])
 
     def test_paired_conflicts_alone_are_a_symptom_until_landed(self):
-        for run, filename in [('peer0', 'a.py'), ('peer1', 'b.py')]:
-            tasks.comment(self.task, 'The Dispatched landing session failed.', actor=SYSTEM,
-                          dispatch={'run': run, 'role': store.LANDING_ROLE, 'outcome': 'failed',
-                                    'started': True, 'conflicts': [filename]})
         now = time.time()
+        # Both recorded in one clock tick, as on a coarse clock: the later one is the most recent.
+        with patch('imprint.tasks.store.time', SimpleNamespace(time=lambda: now)):
+            for run, filename in [('peer0', 'a.py'), ('peer1', 'b.py')]:
+                tasks.comment(self.task, 'The Dispatched landing session failed.', actor=SYSTEM,
+                              dispatch={'run': run, 'role': store.LANDING_ROLE, 'outcome': 'failed',
+                                        'started': True, 'conflicts': [filename]})
         [found] = self.conflicts(now)
         self.assertEqual(found['task'], self.task)
         self.assertIn('2 times', found['facts'])
