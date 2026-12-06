@@ -41,20 +41,29 @@ def main():
         assert 'int8' in ctranslate2.get_supported_compute_types('cpu')
         print(f'Native audio runtime imports passed (PyAV {av.__version__}, faster-whisper {faster_whisper.__version__})')
 
-        async def discover():
-            transport = StdioTransport(command=sys.executable, args=['-m', 'imprint'],
-                                       env=os.environ.copy(),
+        async def discover(profile):
+            env = os.environ.copy()
+            env.pop('IMPRINT_MCP_TOOLS', None)
+            if profile == 'full':
+                env['IMPRINT_MCP_TOOLS'] = 'full'
+            transport = StdioTransport(command=sys.executable, args=['-m', 'imprint'], env=env,
                                        cwd=str(Path(imprint.__file__).resolve().parent.parent),
-                                       log_file=Path(directory) / 'mcp.log')
+                                       log_file=Path(directory) / f'mcp-{profile}.log')
             async with Client(transport) as client:
                 tools = {tool.name: tool for tool in await client.list_tools()}
                 names = set(tools)
-                assert {'search', 'store', 'get_memory', 'status', 'ingest_content'}.issubset(names), names
+                assert {'search', 'store', 'get_memory', 'read_source', 'tasks'}.issubset(names), names
+                if profile == 'full':
+                    assert {'status', 'ingest_content', 'file_chunks', 'use_workspace'}.issubset(names), names
+                else:
+                    # Coding clients get the core profile by default (ADR 0401).
+                    assert not {'status', 'ingest_content'} & names, names
                 assert tools['search'].annotations.read_only_hint is True
                 assert tools['store'].annotations.read_only_hint is False
                 assert tools['search'].input_schema['properties']['query']['maxLength'] == 4000
-                print(f'Stdio MCP handshake and discovery passed ({len(names)} tools)')
-        asyncio.run(discover())
+                print(f'Stdio MCP handshake and discovery passed ({profile} profile, {len(names)} tools)')
+        for profile in ('core', 'full'):
+            asyncio.run(discover(profile))
         mount_static()
         with TestClient(app, base_url='http://127.0.0.1:8420', client=('127.0.0.1', 50000)) as client:
             assert client.get('/api/ping').status_code == 200
