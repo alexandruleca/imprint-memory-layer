@@ -29,7 +29,7 @@ class SupertonicTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(worker.stop)
         worker.process = process
         task = asyncio.create_task(worker.synthesize("Hello.", "echo", "en", 4))
-        self.assertEqual(await asyncio.wait_for(process.stderr.readline(), 10), b"started\n")
+        self.assertEqual((await asyncio.wait_for(process.stderr.readline(), 10)).rstrip(), b"started")
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await asyncio.wait_for(task, 10)
