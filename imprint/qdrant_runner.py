@@ -211,10 +211,18 @@ def _key_file() -> Path:
 
 
 def _read_key(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except FileNotFoundError:
-        return ""
+    # Windows refuses to open a file while another process replaces it, as
+    # processes starting together do when the first one creates the key.
+    for attempt in range(50):
+        try:
+            return path.read_text(encoding="utf-8").strip()
+        except FileNotFoundError:
+            return ""
+        except PermissionError:
+            if os.name != "nt" or attempt == 49:
+                raise
+            time.sleep(.02)
+    return ""
 
 
 def api_key() -> str | None:

@@ -123,6 +123,28 @@ class QdrantKeyTests(unittest.TestCase):
         self.assertEqual(len(keys), 1)
         self.assertEqual(keys, {(self.data / 'qdrant.key').read_text().strip()})
 
+    def test_a_key_being_replaced_is_read_once_windows_lets_go_of_it(self):
+        key_file = self.data / 'qdrant.key'
+        key_file.write_text('settled\n')
+        real = Path.read_text
+        refusals = []
+
+        def read_text(path, *args, **kwargs):
+            if path == key_file and len(refusals) < 3:
+                refusals.append(path)
+                raise PermissionError(13, 'Permission denied', str(path))
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', read_text), patch.object(runner.time, 'sleep'):
+            if os.name == 'nt':
+                self.assertEqual(runner.api_key(), 'settled')
+                self.assertEqual(len(refusals), 3)
+            else:
+                # Elsewhere a refusal is the file's permissions, not a replace.
+                with self.assertRaises(PermissionError):
+                    runner.api_key()
+                self.assertEqual(len(refusals), 1)
+
     def test_the_variable_overrides_the_file(self):
         (self.data / 'qdrant.key').write_text('from-file\n')
         with patch.dict(os.environ, {runner.KEY_ENV: ' shared '}):
