@@ -745,7 +745,10 @@ def _notes_run(workspace: str, entry: dict, run: Pass) -> bool:
     coll = config.collection_name(workspace)
     if not client.collection_exists(coll):
         unloaded = vs._unloaded_on_disk(coll)
-        if unloaded is not None:
+        # A folder whose creation stopped before it held a point has no note to
+        # back up, and the next write sets it aside; failing here would pause
+        # every background job for a workspace nobody may write to again.
+        if unloaded is not None and not vs._never_written(unloaded):
             raise vs.CollectionUnavailableError(coll, unloaded)
         entry.update(version=NOTE_JOURNAL_VERSION, cursor=None, fixed=0, done_at=time.time())
         run.save()

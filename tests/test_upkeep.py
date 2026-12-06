@@ -139,6 +139,28 @@ class NoteJournalStepTests(Store):
             payload={'_mid': mid, 'content': content, 'project': 'p', 'source': source, **extra})])
         return mid
 
+    def test_a_folder_whose_creation_stopped_settles_and_a_written_one_still_fails(self):
+        from imprint import qdrant_runner
+
+        for name in ('cut', 'damaged'):
+            config.register_workspace(name)
+        storage = qdrant_runner._storage_dir() / 'collections'
+        cut = storage / config.collection_name('cut')
+        (cut / '0').mkdir(parents=True)
+        damaged = storage / config.collection_name('damaged')
+        (damaged / '0' / 'wal').mkdir(parents=True)
+        (damaged / '0' / 'wal' / 'open-1').write_bytes(b'x')
+        with patch.object(qdrant_runner, 'DISABLE_SPAWN', False):
+            code, out = self.run_upkeep()
+        self.assertEqual(code, 1, out)
+        self.assertIn(config.collection_name('damaged'), out)
+        self.assertNotIn(config.collection_name('cut'), out)
+        pending = upkeep.due(fresh=True)
+        self.assertNotIn(('cut', 'note-journal'), pending)
+        self.assertIn(('damaged', 'note-journal'), pending)
+        # Upkeep leaves the folder to the next write, which sets it aside.
+        self.assertTrue(cut.is_dir())
+
     def test_upgraded_store_resumes_then_recovers_legacy_notes(self):
         kept = self.legacy_note('A note saved before the upgrade.')
         raw = 'The old AWS access key is ' + 'AKIA' + 'IOSFODNN7EXAMPLE'

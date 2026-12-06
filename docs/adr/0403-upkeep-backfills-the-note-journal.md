@@ -22,6 +22,8 @@ It adds missing journal rows for live notes and leaves the collection and its ve
 Before inserting, it applies the current redaction policy, re-reads the candidates under the workspace write guard and journal transaction, and checks current purge exclusions.
 A note deleted or replaced between discovery and the guarded read cannot be journaled from the earlier payload.
 When redaction changes a note's content, the journal retains the original ID as its lookup key and records the redacted content's ID in the payload for restore.
+A collection folder Qdrant did not load fails the step, and the run reports it, unless the folder never held a point.
+A folder whose creation stopped that early has no note to back up, so the step is done there, and the next write sets the folder aside.
 
 ## Rejected alternatives
 
