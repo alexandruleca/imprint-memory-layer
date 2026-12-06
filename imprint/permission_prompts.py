@@ -57,6 +57,7 @@ DENIED = 'The person declined this from Imprint\'s dashboard.'
 CLOSED = 'This prompt was answered in the terminal or has ended'
 ALREADY = 'This prompt was answered already'
 NOTIFICATION = '<task-notification>'   # Claude Code's notice of a background task, written as a user line
+INTERRUPTED = '[Request interrupted'   # what Claude Code writes when the person stops a turn
 
 
 def folder(data_dir: str | os.PathLike) -> Path:
@@ -537,26 +538,35 @@ class Settlement:
         self.shared = shared or (lambda at: False)
         self.main = Path(transcript) if transcript else None
         self.baseline: dict[Path, int] = {}
+        # Subagents' transcripts are watched once found, which can be after a
+        # result came: only what each held when the hook started is old.
+        self.subagents_at_start: dict[Path, int] = {}
         if self.main is not None:
-            self._watch(self.main)
+            self._watch(self.main, _size(self.main))
+            for path in self._subagent_paths():
+                self.subagents_at_start[path] = _size(path)
 
-    def _watch(self, path: Path) -> None:
-        try:
-            size = path.stat().st_size
-        except OSError:
-            size = 0
+    def _watch(self, path: Path, size: int) -> None:
         self.files[path] = max(0, size - TAIL_BYTES)
         self.baseline[path] = size
+
+    def _subagent_paths(self) -> list[Path]:
+        try:
+            return list((self.main.parent / self.main.stem / 'subagents').glob('*.jsonl'))
+        except OSError:
+            return []
 
     def _subagents(self) -> None:
         if self.main is None:
             return
-        try:
-            for path in (self.main.parent / self.main.stem / 'subagents').glob('*.jsonl'):
-                if path not in self.files and path.stat().st_mtime >= self.started - SUBAGENT_RECENT:
-                    self._watch(path)
-        except OSError:
-            pass
+        for path in self._subagent_paths():
+            try:
+                recent = path.stat().st_mtime >= self.started - SUBAGENT_RECENT
+            except OSError:
+                continue
+            if path not in self.files and recent:
+                # One begun after the hook started holds only new lines.
+                self._watch(path, self.subagents_at_start.get(path, 0))
 
     def _lines(self, path: Path):
         offset = self.files[path]
@@ -585,11 +595,11 @@ class Settlement:
             self._subagents()
         for path in list(self.files):
             for record, new in self._lines(path):
-                if self._settles(record, new):
+                if self._settles(record, new, main=path == self.main):
                     return True
         return False
 
-    def _settles(self, record: dict, new: bool) -> bool:
+    def _settles(self, record: dict, new: bool, main: bool = True) -> bool:
         message = record.get('message') if isinstance(record.get('message'), dict) else {}
         content = message.get('content')
         if record.get('type') == 'assistant' and isinstance(content, list):
@@ -625,14 +635,23 @@ class Settlement:
             texts = [b.get('text') for b in content if isinstance(b, dict) and b.get('type') == 'text']
         else:
             texts = [content]
-        # A background task's notice arrives while calls still run; it is not the person.
-        prompted = any(isinstance(t, str) and t.strip() and not t.lstrip().startswith(NOTIFICATION) for t in texts)
+        # A background task's notice arrives while calls still run; it is not the person. A
+        # subagent's transcript opens with its task, from the agent: there only an interrupt is.
+        prompted = any(isinstance(t, str) and t.strip() and not t.lstrip().startswith(NOTIFICATION)
+                       and (main or t.lstrip().startswith(INTERRUPTED)) for t in texts)
         if prompted and not new and not self.call:
             # A turn the person began before the prompt: the calls before it
             # ended then, even those an interrupt left without a result.
             self.ids.clear()
             self.near.clear()
         return prompted and new
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
 
 
 def _when(record: dict) -> float:
