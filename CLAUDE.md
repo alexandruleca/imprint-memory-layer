@@ -19,7 +19,7 @@ Use explicit workspace/project filters when context must stay isolated.
 ## MCP Tools
 
 Coding-client sessions list **ten core tools** by default (`mcp.tools=core`): `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills`, `skill_edit`.
-`imprint config set mcp.tools full` and a reconnect expose all 24; Dispatched sessions and Claude Desktop / OpenClaw registrations keep the full list ([ADR 0393](docs/adr/0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md)).
+`imprint config set mcp.tools full` and a reconnect expose all 24; Dispatched sessions and Claude Desktop / OpenClaw registrations keep the full list ([ADR 0393](docs/adr/0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), amended by [ADR 0401](docs/adr/0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md)).
 
 | Tool | Purpose |
 |------|---------|

@@ -426,7 +426,7 @@ class SkillDocsTests(unittest.TestCase):
     def test_claude_md_lists_mend_repair(self):
         text = (Path(__file__).resolve().parent.parent / 'CLAUDE.md').read_text(encoding='utf-8')
         self.assertIn('mend_repair', text)
-        self.assertIn('24 total', text)
+        self.assertIn('expose all 24', text)
 
 
 if __name__ == '__main__':

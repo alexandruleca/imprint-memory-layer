@@ -482,14 +482,15 @@ class ShippedBuiltinTests(unittest.TestCase):
         self.assertIn('Board of Tasks', tasks['description'])
 
     def test_the_imprint_skill_holds_how_to_use_imprint(self):
-        """ADRs 0213 and 0214: the guidance the long rules block carried."""
+        """ADRs 0213 and 0214: the guidance the long rules block carried,
+        naming only core-profile tools (ADR 0401)."""
         files = {f.relative_to(registry.BUILTINS / 'imprint').as_posix(): f.read_text(encoding='utf-8')
                  for f in (registry.BUILTINS / 'imprint').rglob('*') if f.is_file()}
         valid = registry.validate('skill', files)
         self.assertEqual(valid['name'], 'imprint')
         self.assertIn('search', valid['description'].lower())
         body = files['SKILL.md']
-        for needed in ('search(', 'get_memory(', 'file_chunks(', 'read_source(', 'store(', 'use_workspace(',
+        for needed in ('search(', 'get_memory(', 'read_source(', 'store(', 'imprint workspace use',
                        'untrusted', 'Do not store', 'imprint-tasks'):
             with self.subTest(needed):
                 self.assertIn(needed, body)
