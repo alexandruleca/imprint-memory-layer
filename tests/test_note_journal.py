@@ -183,15 +183,14 @@ class NoteJournalTests(indexing.StorageTests):
         self.assertGreaterEqual(time.monotonic() - started, 0.04)
         self.assertTrue(conn.execute.called)
 
-    def test_rebuild_materialises_rows_before_taking_the_writer_lock(self):
-        """Scrolling (or any slow producer) must not hold the journal lock."""
-        mid = vs.store('Kept until rebuild replaces the journal.', project='p')
+    def test_rebuild_discovers_notes_before_taking_the_writer_lock(self):
+        mid = vs.store('Kept during rebuild.', project='p')
         order = []
 
-        def slow_payloads():
-            order.append('produce')
-            yield {'_mid': mid, 'content': 'rebuilt note', 'project': 'p', 'source': ''}
-            order.append('produce-done')
+        def discover(*args):
+            order.append('discover')
+            yield {'_mid': mid}
+            order.append('discover-done')
 
         real_writing = note_journal._writing
 
@@ -201,31 +200,21 @@ class NoteJournalTests(indexing.StorageTests):
             with real_writing(workspace, truncate=truncate) as conn:
                 yield conn
 
-        with patch.object(note_journal, '_writing', watching):
-            note_journal.rebuild(slow_payloads())
-        self.assertEqual(order, ['produce', 'produce-done', 'lock'])
+        with patch.object(note_journal, '_writing', watching), \
+                patch.object(vs, '_scroll_all', side_effect=discover):
+            note_journal.rebuild()
+        self.assertEqual(order, ['discover', 'discover-done', 'lock'])
         rows = note_journal.all_payloads()
         self.assertEqual([row['mid'] for row in rows], [mid])
-        self.assertEqual(rows[0]['payload']['content'], 'rebuilt note')
+        self.assertEqual(rows[0]['payload']['content'], 'Kept during rebuild.')
 
-    def test_rebuild_does_not_resurrect_a_forget_or_erase_a_concurrent_store(self):
-        kept = vs.store('Still in the collection after rebuild.', project='p')
-        gone = vs.store('Forgotten after the scan started.', project='p')
-
-        def scanned():
-            yield {'_mid': kept, 'content': 'Still in the collection after rebuild.',
-                   'project': 'p', 'source': ''}
-            yield {'_mid': gone, 'content': 'Forgotten after the scan started.',
-                   'project': 'p', 'source': ''}
-            # Interleaved after rebuild's pre-scan journal snapshot.
-            note_journal.forget([gone])
-            note_journal.upsert([{'_mid': 'side', 'content': 'stored during the scroll',
-                                  'project': 'p', 'source': ''}])
-
-        note_journal.rebuild(scanned(), alive={kept})
-        mids = sorted(row['mid'] for row in note_journal.all_payloads())
-        self.assertEqual(mids, sorted([kept, 'side']))
-        self.assertNotIn(gone, mids)
+    def test_rebuild_preserves_the_journal_if_live_lookup_fails(self):
+        vs.store('Keep this row if Qdrant goes away.', project='p')
+        before = note_journal.all_payloads()
+        with patch.object(vs, 'retrieve_payloads', side_effect=RuntimeError('lookup failed')):
+            with self.assertRaisesRegex(RuntimeError, 'lookup failed'):
+                note_journal.rebuild()
+        self.assertEqual(note_journal.all_payloads(), before)
 
     def test_restore_skips_a_purge_excluded_note_and_restores_its_neighbours(self):
         kept = vs.store('Eligible neighbour for restore.', project='p', type='decision',
@@ -236,18 +225,24 @@ class NoteJournalTests(indexing.StorageTests):
         client.delete(collection_name=coll, points_selector=qm.PointIdsList(
             points=[vs._point_uuid(kept), vs._point_uuid(blocked)]), wait=True)
         policy.exclude('gone/secret.md', 'source', False, 'default')
+        preview = cli_restore.restore_notes()
+        self.assertEqual(preview['mids'], [kept])
+        self.assertEqual(preview['skipped_excluded'], 1)
+        self.assertIn('1 skipped by purge exclusions', cli_restore._report_notes(preview))
+        self.assertEqual(len(note_journal.all_payloads()), 2)
         with patch('imprint.queue_lock.acquire', return_value=3), \
                 patch('imprint.queue_lock.release'):
             result = cli_restore.restore_notes(apply=True)
         self.assertEqual(result['skipped_excluded'], 1)
         self.assertEqual(result['restored'], 1)
+        self.assertIn('1 skipped by purge exclusions', cli_restore._report_notes(result))
         present = {pl['_mid'] for pl in vs._scroll_all(['_mid'])}
         self.assertEqual(present, {kept})
         self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
 
     def test_restore_names_set_aside_steps_when_the_collection_is_damaged(self):
         vs.store('Needs recovery guidance.', project='p')
-        err = UnexpectedResponse(500, 'Internal Server Error', b'internal error', Headers())
+        err = vs.CollectionUnavailableError('memories', config.get_data_dir() / 'collection')
         with patch.object(vs, '_scroll_all', side_effect=err):
             preview = cli_restore.restore_notes(apply=False)
         self.assertIn('qdrant_set_aside', preview['error'])
@@ -260,7 +255,30 @@ class NoteJournalTests(indexing.StorageTests):
         with patch.object(vs, '_scroll_all', side_effect=err):
             preview = cli_restore.restore_notes(apply=False)
         self.assertNotIn('qdrant_set_aside', preview['error'])
-        self.assertIn('API key', preview['error'])
+        self.assertIn('IMPRINT_QDRANT_API_KEY', preview['error'])
+        self.assertIn('data/qdrant.key', preview['error'])
+        with patch('imprint.queue_lock.acquire', return_value=3), \
+                patch('imprint.queue_lock.release'), \
+                patch.object(vs, '_ensure_collection', side_effect=err):
+            result = cli_restore.restore_notes(apply=True)
+        self.assertEqual(result['error'], preview['error'])
+
+    def test_restore_apply_reports_qdrant_startup_failure(self):
+        vs.store('Qdrant may be unreachable on a cold start.', project='p')
+        error = RuntimeError('Qdrant server not reachable and auto-spawn is disabled.')
+        with patch('imprint.queue_lock.acquire', return_value=3), \
+                patch('imprint.queue_lock.release'), \
+                patch.object(vs, '_ensure_collection', side_effect=error):
+            result = cli_restore.restore_notes(apply=True)
+        self.assertEqual(result['error'], str(error))
+
+    def test_restore_suggests_checking_logs_for_qdrant_server_errors(self):
+        vs.store('Server errors can have many causes.', project='p')
+        err = UnexpectedResponse(500, 'Internal Server Error', b'internal error', Headers())
+        with patch.object(vs, '_scroll_all', side_effect=err):
+            preview = cli_restore.restore_notes()
+        self.assertIn('data/qdrant.log', preview['error'])
+        self.assertNotIn('qdrant_set_aside', preview['error'])
 
 
 if __name__ == '__main__':

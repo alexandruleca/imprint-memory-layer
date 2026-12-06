@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from imprint import cli_sync, config, imprint_graph as kg, note_journal
+from imprint import cli_sync, config, imprint_graph as kg, note_journal, vectorstore
 
 
 class FakeClient:
@@ -43,6 +43,9 @@ class FakeClient:
 
     def scroll(self, **kw):
         return self.points, None
+
+    def retrieve(self, *, ids, **kwargs):
+        return [point for point in self.points if vectorstore._point_uuid(point.payload['_mid']) in ids]
 
 
 def _graph(path: Path, subjects: list[str]) -> None:
@@ -110,6 +113,30 @@ class GraphBundleTests(unittest.TestCase):
         with patch('imprint.cli_scrub.scrub', side_effect=scrub):
             cli_sync.import_snapshot(self.bundle(['note']), workspace='default')
         self.assertEqual([row['payload'] for row in note_journal.all_payloads('default')], [note_journal_input])
+
+    def test_import_reconciles_notes_changed_after_the_scan(self):
+        gone = {'_mid': 'a' * 16, 'content': 'Imported and then deleted.'}
+        kept = {'_mid': 'b' * 16, 'content': 'Imported and retained.'}
+        added = {'_mid': 'c' * 16, 'content': 'Stored during the scan.'}
+        self.client.points = [SimpleNamespace(payload=row) for row in (gone, kept)]
+        scroll = cli_sync.vectorstore._scroll_all
+
+        changed = False
+
+        def interleaved(*args, **kwargs):
+            nonlocal changed
+            yield from scroll(*args, **kwargs)
+            if changed or args[0] is True:
+                return
+            changed = True
+            self.client.points = [SimpleNamespace(payload=row) for row in (kept, added)]
+            note_journal.forget([gone['_mid']], 'default')
+            note_journal.upsert([added], 'default')
+
+        with patch.object(cli_sync.vectorstore, '_scroll_all', side_effect=interleaved):
+            cli_sync.import_snapshot(self.bundle(['note']), workspace='default')
+        self.assertEqual(
+            [row['payload'] for row in note_journal.all_payloads('default')], [kept, added])
 
     def test_an_export_holds_the_facts_still_in_the_wal(self):
         for i in range(20):

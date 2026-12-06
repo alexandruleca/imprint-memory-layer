@@ -153,6 +153,8 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         self.assertEqual(objects, {'qdrant', 'naming'})
 
     def test_dry_run_changes_nothing_and_move_removes_source(self):
+        from imprint import note_journal
+
         self.prepare()
         cli_migrate.migrate('default', 'curated', project='shared', dry_run=True)
         self.assertNotIn('curated', config.get_known_workspaces())
@@ -162,6 +164,9 @@ class WorkspaceSyncStorageTests(unittest.TestCase):
         self.assertEqual(moved, 2)
         self.assertEqual(self.count('default', 'shared'), 0)
         self.assertEqual(self.count('default', 'private'), 1)
+        self.assertEqual([row['payload']['project'] for row in note_journal.all_payloads('default')],
+                         ['private'])
+        self.assertEqual(len(note_journal.all_payloads('curated')), 2)
         with self.assertRaisesRegex(ValueError, 'does not exist'):
             cli_migrate.migrate('nowhere', 'curated', project='shared')
 

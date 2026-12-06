@@ -130,50 +130,64 @@ def upsert(payloads: Iterable[dict], workspace: str | None = None) -> int:
     return len(rows)
 
 
-def rebuild(payloads: Iterable[dict], workspace: str | None = None,
-            *, alive: set[str] | None = None) -> None:
-    """Replace the journal with notes from a scrubbed snapshot import.
+def backfill_page(mids: Iterable[str], workspace: str, *, dry_run: bool = False) -> int:
+    """Journal live legacy notes from one upkeep page, without writing vectors."""
+    from . import vectorstore as vs, workspace_policy as policy
 
-    Rows are materialised before the writer lock so scrolling Qdrant does not
-    block unrelated journal writes. Under the lock the replacement is a
-    compare-and-swap against the journal: scanned mids forgotten meanwhile are
-    not reinserted; rows written after the scan started and absent from the
-    scan (a concurrent store) are kept; other journal rows the scan did not
-    see are removed. ``alive``, when given, is the mid set still in the
-    collection just before the lock — mids absent from it are not inserted.
-    """
-    started = time.time()
-    with _reading(workspace) as conn:
-        before = ({row['mid'] for row in conn.execute('SELECT mid FROM notes')}
-                  if conn is not None else set())
-    rows = list(_rows(payloads))
-    scanned = {row[0] for row in rows}
-    with _writing(workspace, truncate=True) as conn:
-        present = {row['mid']: row['updated_at']
-                   for row in conn.execute('SELECT mid, updated_at FROM notes')}
-        upserts = []
-        kept = set()
-        for row in rows:
-            mid = row[0]
-            if alive is not None and mid not in alive:
-                continue
-            if mid in present:
-                upserts.append(row)
-                kept.add(mid)
-            elif mid not in before:
-                # New since the scan started (typical of a snapshot import).
-                upserts.append(row)
-                kept.add(mid)
-            # else: was journaled at scan start and is gone → forgotten; do not
-            # resurrect it for restore.
-        for mid, updated_at in present.items():
-            if mid in kept:
-                continue
-            if mid not in scanned and updated_at >= started:
-                continue  # concurrent store while we scrolled
-            conn.execute('DELETE FROM notes WHERE mid=?', (mid,))
-        if upserts:
-            conn.executemany(_UPSERT, upserts)
+    missing = unrecorded(mids, workspace)
+    if not missing:
+        return 0
+    rules = policy.exclusions(workspace)
+    candidates = [
+        payload for payload in vs.retrieve_payloads(missing, True, workspace)
+        if is_note(payload) and payload.get('content') and not policy.record_excluded(payload, rules)
+    ]
+    if dry_run or not candidates:
+        return len(candidates)
+
+    # Redaction can require inference. Do it before taking the write guard,
+    # then compare the inputs that determined the result with the live note.
+    clean = vs._redacted(candidates, workspace)
+    prepared = {old['_mid']: (old, new['content']) for old, new in zip(candidates, clean)}
+    with policy.write_guard([], workspace) as rules:
+        with _writing(workspace) as conn:
+            rows = []
+            identity = config.embedding_identity()
+            for live in vs.retrieve_payloads(prepared, True, workspace):
+                if not is_note(live) or policy.record_excluded(live, rules):
+                    continue
+                mid = live['_mid']
+                old, content = prepared[mid]
+                if any(live.get(key) != old.get(key)
+                       for key in ('content', 'project', 'source', 'chunk_index', 'source_prefix')):
+                    continue
+                restored_mid = mid if content == live['content'] else vs.relabeled_id(mid, live, content=content)
+                payload = {**live, '_mid': restored_mid, 'content': content}
+                # Forget addresses the original ID. The payload carries the
+                # ID its redacted content takes if the original is lost.
+                rows.append((mid, json.dumps(payload, ensure_ascii=False, sort_keys=True), identity, time.time()))
+            return conn.executemany(
+                'INSERT INTO notes(mid, payload, embedding_identity, updated_at) VALUES(?,?,?,?) '
+                'ON CONFLICT(mid) DO NOTHING', rows).rowcount
+
+
+def rebuild(workspace: str | None = None) -> None:
+    """Replace the journal with live notes after a scrubbed snapshot import."""
+    from . import vectorstore, workspace_policy
+
+    # Discover candidates without blocking note writes or copying source chunks.
+    mids = {payload['_mid'] for payload in
+            vectorstore._scroll_all(['_mid', 'source_format'], workspace) if is_note(payload)}
+    # Stores and deletes use the same policy guard for the Qdrant and journal writes.
+    # Include notes stored during discovery, then re-read the current payloads by ID.
+    with workspace_policy.write_guard([], workspace) as rules:
+        with _writing(workspace, truncate=True) as conn:
+            mids.update(row['mid'] for row in conn.execute('SELECT mid FROM notes'))
+            payloads = vectorstore.retrieve_payloads(mids, True, workspace)
+            conn.execute('DELETE FROM notes')
+            conn.executemany(_UPSERT, _rows(
+                payload for payload in payloads
+                if is_note(payload) and not workspace_policy.record_excluded(payload, rules)))
 
 
 def unrecorded(mids: Iterable[str], workspace: str | None = None) -> list[str]:

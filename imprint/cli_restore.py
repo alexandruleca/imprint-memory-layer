@@ -309,25 +309,20 @@ def _notes_collection_repair(detail: str) -> str:
 
 
 def _notes_qdrant_error(error: BaseException) -> str:
-    """Guidance for a Qdrant HTTP failure while comparing the notes journal.
-
-    Move-aside steps are only for positively identified damage (unloaded
-    collection, or a 5xx from Qdrant). Authentication and other client errors
-    get their own message so a 403 is not treated as a corrupt index.
-    """
+    """Guidance for a Qdrant failure while reading the notes collection."""
     status = getattr(error, 'status_code', None)
     if status is None and getattr(error, 'response', None) is not None:
         status = getattr(error.response, 'status_code', None)
     if status in (401, 403):
         return (f'Could not compare the notes journal with Qdrant ({error}). '
-                'Check the Qdrant API key (qdrant.api_key) and that this device '
-                'may read the collection.')
+                'Check the Qdrant API key (IMPRINT_QDRANT_API_KEY or data/qdrant.key) '
+                'and its permissions for this collection.')
     if isinstance(status, int) and 400 <= status < 500:
         return (f'Could not compare the notes journal with Qdrant ({error}). '
                 'Check qdrant.host/port and that the collection exists.')
     if isinstance(status, int) and status >= 500:
-        return _notes_collection_repair(
-            f'Qdrant returned {status} while reading the notes collection ({error}).')
+        return (f'Qdrant returned {status} while reading the notes collection ({error}). '
+                'Check the Qdrant server log (data/qdrant.log) for the cause.')
     return (f'Could not compare the notes journal with Qdrant ({error}). '
             'Check that Qdrant is running (`imprint server status`) and reachable.')
 
@@ -342,33 +337,46 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
 
     rows = note_journal.all_payloads(workspace)
     identity = config.embedding_identity()
-    skipped_identity = [row for row in rows if row['embedding_identity'] != identity]
     candidates = [row for row in rows if row['embedding_identity'] == identity]
     result = {
         'applied': apply, 'journaled': len(rows), 'missing': 0, 'restored': 0,
-        'already_present': 0, 'skipped_identity': len(skipped_identity),
+        'already_present': 0, 'skipped_identity': len(rows) - len(candidates),
         'skipped_excluded': 0, 'error': '', 'mids': [],
     }
-    if not candidates and not skipped_identity:
+    if not candidates:
         return result
 
-    def against_collection():
+    def eligible_rows(rules):
+        eligible, excluded = [], []
+        for row in candidates:
+            (excluded if record_excluded(row['payload'], rules) else eligible).append(row)
+        result['skipped_excluded'] = len(excluded)
+        return eligible, excluded
+
+    def against_collection(eligible):
         present = {pl.get('_mid') for pl in vectorstore._scroll_all(['_mid'], workspace)}
-        missing = [row for row in candidates if row['mid'] not in present]
+        missing = [row for row in eligible if row['mid'] not in present]
         result['missing'] = len(missing)
-        result['already_present'] = len(candidates) - len(missing)
+        result['already_present'] = len(eligible) - len(missing)
         result['mids'] = [row['mid'] for row in missing]
         return missing, present
 
+    def report_unavailable(error, eligible):
+        result['error'] = _notes_collection_repair(str(error))
+        result['missing'] = len(eligible)
+        result['mids'] = [row['mid'] for row in eligible]
+
     if not apply:
-        try:
-            against_collection()
-        except vectorstore.CollectionUnavailableError as error:
-            result['error'] = _notes_collection_repair(str(error))
-            result['missing'] = len(candidates)
-            result['mids'] = [row['mid'] for row in candidates]
-        except (ResponseHandlingException, UnexpectedResponse) as error:
-            result['error'] = _notes_qdrant_error(error)
+        eligible, _ = eligible_rows(exclusions(workspace))
+        if eligible:
+            try:
+                against_collection(eligible)
+            except vectorstore.CollectionUnavailableError as error:
+                report_unavailable(error, eligible)
+            except (ResponseHandlingException, UnexpectedResponse) as error:
+                result['error'] = _notes_qdrant_error(error)
+            except (RuntimeError, OSError) as error:
+                result['error'] = str(error)
         return result
 
     fd = queue_lock.acquire('restore-notes', '', block=False)
@@ -376,43 +384,40 @@ def restore_notes(workspace: str | None = None, *, apply: bool = False) -> dict:
         result['error'] = 'An ingestion or maintenance job is running; retry after it finishes'
         return result
     try:
-        try:
-            client, coll = vectorstore._ensure_collection(workspace)
-        except vectorstore.CollectionUnavailableError as error:
-            result['error'] = _notes_collection_repair(str(error))
-            result['missing'] = len(candidates)
-            result['mids'] = [row['mid'] for row in candidates]
+        with write_guard([], workspace) as rules:
+            eligible, excluded = eligible_rows(rules)
+            if excluded:
+                note_journal.forget([row['mid'] for row in excluded], workspace)
+        if not eligible:
             return result
         try:
-            missing, present = against_collection()
+            client, coll = vectorstore._ensure_collection(workspace)
+            missing, present = against_collection(eligible)
+        except vectorstore.CollectionUnavailableError as error:
+            report_unavailable(error, eligible)
+            return result
         except (ResponseHandlingException, UnexpectedResponse) as error:
             result['error'] = _notes_qdrant_error(error)
             return result
+        except (RuntimeError, OSError) as error:
+            result['error'] = str(error)
+            return result
         if not missing:
             return result
-        rules = exclusions(workspace)
-        excluded = [row for row in missing if record_excluded(row['payload'], rules)]
-        if excluded:
-            note_journal.forget([row['mid'] for row in excluded], workspace)
-            result['skipped_excluded'] = len(excluded)
-            missing = [row for row in missing if row not in excluded]
-            result['missing'] = len(missing)
-            result['mids'] = [row['mid'] for row in missing]
-            if not missing:
-                return result
         prepared = {}
         sources = {}
         superseded = {}
         clean = vectorstore._redacted([row['payload'] for row in missing], workspace)
         for row, payload in zip(missing, clean):
-            mid = row['mid']
+            original = row['mid']
+            mid = payload.get('_mid') or original
             if payload['content'] != row['payload']['content']:
-                replacement = vectorstore.relabeled_id(mid, row['payload'], content=payload['content'])
-                superseded[mid] = replacement
-                mid = replacement
+                mid = vectorstore.relabeled_id(mid, row['payload'], content=payload['content'])
+            if mid != original:
+                superseded[original] = mid
             if mid not in present:
                 prepared.setdefault(mid, {**payload, '_mid': mid})
-                sources.setdefault(mid, row['mid'])
+                sources.setdefault(mid, original)
         vectors = []
         if prepared:
             vectors = embeddings.embed_documents_batch([row['content'] for row in prepared.values()])
@@ -449,7 +454,8 @@ def _report_notes(result: dict) -> str:
     lines.append(
         f"  {verb} {count} of {result['journaled']} journaled notes"
         f" ({result['already_present']} already in the collection"
-        f", {result['skipped_identity']} skipped for a different embedding identity).")
+        f", {result['skipped_identity']} skipped for a different embedding identity"
+        f", {result['skipped_excluded']} skipped by purge exclusions).")
     if result['applied'] and result['restored']:
         lines.append(f"  Wrote {result['restored']} notes back into the collection.")
     if not result['applied'] and result['missing']:

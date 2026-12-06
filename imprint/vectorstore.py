@@ -1431,7 +1431,7 @@ def _scroll_all(fields: list[str] | bool, workspace: str | None = None, with_vec
             break
 
 
-def retrieve_payloads(memory_ids: Iterable[str], fields: list[str], workspace: str | None = None,
+def retrieve_payloads(memory_ids: Iterable[str], fields: list[str] | bool, workspace: str | None = None,
                       with_vectors: bool = False) -> Iterable[dict]:
     """The payloads of the requested memories that exist, as ``_scroll_all``
     gives them, without scanning the collection."""

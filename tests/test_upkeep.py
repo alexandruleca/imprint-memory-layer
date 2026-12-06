@@ -16,7 +16,9 @@ from unittest.mock import patch
 from qdrant_client import QdrantClient, models as qm
 
 import test_indexing_retrieval as indexing
-from imprint import config, device, imprint_graph as kg, queue, tag_backlog, upkeep
+from imprint import cli_restore, cli_scrub, config, device, imprint_graph as kg, note_journal, queue, tag_backlog, upkeep
+from imprint.redaction import redact
+from imprint import workspace_policy as policy
 from imprint import source_snapshots as ss, vectorstore as vs
 
 _write_log = vs._wal_log
@@ -123,6 +125,106 @@ class Store(unittest.TestCase):
 
     def ledger(self, step, workspace='default'):
         return upkeep.read().get('workspaces', {}).get(workspace, {}).get(step, {})
+
+
+class NoteJournalStepTests(Store):
+    def legacy_note(self, content, source='', **extra):
+        from imprint import qdrant_runner
+
+        client, coll = vs._ensure_collection()
+        (qdrant_runner._storage_dir() / 'collections' / coll).mkdir(parents=True, exist_ok=True)
+        mid = vs._make_id(content, 'p', source)
+        client.upsert(coll, [qm.PointStruct(
+            id=vs._point_uuid(mid), vector={config.QDRANT_VECTOR_NAME: [1., 0., 0.]},
+            payload={'_mid': mid, 'content': content, 'project': 'p', 'source': source, **extra})])
+        return mid
+
+    def test_a_folder_whose_creation_stopped_settles_and_a_written_one_still_fails(self):
+        from imprint import qdrant_runner
+
+        for name in ('cut', 'damaged'):
+            config.register_workspace(name)
+        storage = qdrant_runner._storage_dir() / 'collections'
+        cut = storage / config.collection_name('cut')
+        (cut / '0').mkdir(parents=True)
+        damaged = storage / config.collection_name('damaged')
+        (damaged / '0' / 'wal').mkdir(parents=True)
+        (damaged / '0' / 'wal' / 'open-1').write_bytes(b'x')
+        with patch.object(qdrant_runner, 'DISABLE_SPAWN', False):
+            code, out = self.run_upkeep()
+        self.assertEqual(code, 1, out)
+        self.assertIn(config.collection_name('damaged'), out)
+        self.assertNotIn(config.collection_name('cut'), out)
+        pending = upkeep.due(fresh=True)
+        self.assertNotIn(('cut', 'note-journal'), pending)
+        self.assertIn(('damaged', 'note-journal'), pending)
+        # Upkeep leaves the folder to the next write, which sets it aside.
+        self.assertTrue(cut.is_dir())
+
+    def test_upgraded_store_resumes_then_recovers_legacy_notes(self):
+        kept = self.legacy_note('A note saved before the upgrade.')
+        raw = 'The old AWS access key is ' + 'AKIA' + 'IOSFODNN7EXAMPLE'
+        clean = redact(raw)
+        self.assertIn('[REDACTED:', clean)
+        redacted = self.legacy_note(raw)
+        self.legacy_note('A purged source must stay absent.', source='removed.md')
+        self.legacy_note('A snapshot chunk has its own recovery path.', source_format=1)
+        policy.exclude('removed.md', 'source', False, 'default')
+        self.assertEqual(note_journal.count(), 0)
+        with patch.object(upkeep, '_WRITE', 1), \
+                patch('imprint.embeddings.embed_documents_batch', side_effect=AssertionError('backfill embedded')), \
+                patch('imprint.embeddings.embed_document', side_effect=AssertionError('backfill embedded')):
+            self.assertEqual(self.run_upkeep(dry_run=True)[0], 0)
+            self.assertEqual(note_journal.count(), 0)
+            self.assertEqual(upkeep.read(), {})
+            polls = iter([False, True])
+            self.assertEqual(self.run_upkeep(lambda: next(polls))[0], tag_backlog.YIELDED)
+            self.assertIsNotNone(self.ledger('note-journal')['cursor'])
+            self.assertNotIn('version', self.ledger('note-journal'))
+            self.assertEqual(self.run_upkeep()[0], 0)
+            rows = note_journal.all_payloads()
+            self.assertEqual({row['mid'] for row in rows}, {kept, redacted})
+            self.assertEqual(self.ledger('note-journal')['fixed'], 2)
+            self.assertEqual(self.run_upkeep()[0], 0)
+            self.assertEqual(note_journal.all_payloads(), rows)
+            # If the ledger is lost, a fresh scan still leaves the journal intact.
+            ledger = upkeep.read()
+            del ledger['workspaces']['default']['note-journal']
+            upkeep._write(ledger)
+            self.assertEqual(self.run_upkeep()[0], 0)
+            self.assertEqual(self.ledger('note-journal')['fixed'], 0)
+            self.assertEqual(note_journal.all_payloads(), rows)
+        self.assertEqual({row['payload']['content'] for row in rows},
+                         {'A note saved before the upgrade.', clean})
+        client, coll = vs._ensure_collection()
+        client.delete_collection(coll)
+        vs._collections_ready.discard(coll)
+        with patch('imprint.queue_lock.acquire', return_value=3), patch('imprint.queue_lock.release'):
+            self.assertEqual(cli_restore.restore_notes(apply=True)['restored'], 2)
+        self.assertEqual({payload['_mid'] for payload in vs._scroll_all(['_mid'])},
+                         {kept, vs._make_id(clean, 'p', '')})
+        self.assertEqual({row['payload']['content'] for row in note_journal.all_payloads()},
+                         {'A note saved before the upgrade.', clean})
+
+    def test_deleted_or_scrubbed_note_is_not_backfilled_after_redaction(self):
+        gone = self.legacy_note('A note deleted during backfill.')
+        raw = 'The old AWS access key is ' + 'AKIA' + 'IOSFODNN7EXAMPLE'
+        clean = redact(raw)
+        old = self.legacy_note(raw)
+        redactor = vs._redacted
+
+        def interleave(records, workspace):
+            result = redactor(records, workspace)
+            vs.delete(gone)
+            with patch.object(vs, '_redacted', redactor):
+                cli_scrub.scrub(workspace, apply=True, record=False)
+            return result
+
+        with patch.object(vs, '_redacted', side_effect=interleave):
+            self.assertEqual(self.run_upkeep()[0], 0)
+        self.assertEqual([row['payload']['content'] for row in note_journal.all_payloads()], [clean])
+        self.assertNotIn(old, {payload['_mid'] for payload in vs._scroll_all(['_mid'])})
+
 
 
 class TimestampStepTests(Store):
@@ -577,10 +679,11 @@ class BackgroundTests(Store):
         # A store written to may hold memories from before origins were
         # stamped (ADR 0372); dating back still needs a sync import.
         (self.data / 'wal.jsonl').write_text('{"ts": 1, "op": "store", "count": 1}\n', encoding='utf-8')
-        self.assertEqual(upkeep.due(fresh=True), [('default', 'origins')])
+        self.assertEqual(upkeep.due(fresh=True), [('default', 'origins'), ('default', 'note-journal')])
         with open(self.data / 'wal.jsonl', 'a', encoding='utf-8') as log:
             log.write('{"ts": 2, "op": "store_batch_precomputed", "count": 3}\n')
-        self.assertEqual(upkeep.due(fresh=True), [('default', 'timestamps'), ('default', 'origins')])
+        self.assertEqual(upkeep.due(fresh=True),
+                         [('default', 'timestamps'), ('default', 'origins'), ('default', 'note-journal')])
 
 
 class BoardProjectStepTests(Store):

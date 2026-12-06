@@ -167,14 +167,18 @@ def migrate(
     moved = 0
 
     def transfer(points, ids):
-        vectorstore._upsert_chunked(tgt_client, tgt_coll, points)
         from . import note_journal
-        note_journal.upsert([point.payload or {} for point in points], to_workspace)
-        if not moved:
-            vectorstore._wal_log('migrate', workspace=to_workspace)
-        if not copy:
-            note_journal.forget([(point.payload or {}).get('_mid', '') for point in points], from_workspace)
-            src_client.delete(collection_name=src_coll, points_selector=qm.PointIdsList(points=ids))
+        from .workspace_policy import write_guard
+
+        # A snapshot import may be reconciling either workspace's note journal.
+        with write_guard([], from_workspace):
+            vectorstore._upsert_chunked(tgt_client, tgt_coll, points)
+            note_journal.upsert([point.payload or {} for point in points], to_workspace)
+            if not moved:
+                vectorstore._wal_log('migrate', workspace=to_workspace)
+            if not copy:
+                note_journal.forget([(point.payload or {}).get('_mid', '') for point in points], from_workspace)
+                src_client.delete(collection_name=src_coll, points_selector=qm.PointIdsList(points=ids), wait=True)
 
     scanned = 0
     offset = None
