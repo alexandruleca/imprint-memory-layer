@@ -315,6 +315,27 @@ class DeployTests(DeployCase):
         self.assertEqual(len(calls), 2)
         self.assertTrue(all('C0FFEE42' in call for call in calls), calls)
 
+    def test_land_requests_signing_for_renumbered_conflict_parent(self):
+        from imprint import adr_landing
+
+        first = {1: ('first', 'First')}
+        self.adr_base(first, [1])
+        mine = {**first, 2: ('mine', 'Mine')}
+        files = {'docs/adr/README.md': adr_index(mine, [1, 2]),
+                 'docs/adr/0002-mine.md': adr_record(2, 'Mine'),
+                 'README.md': 'task version\n'}
+        with patch.dict(os.environ, {'FAKE_WRITE': json.dumps(files)}):
+            self.passed()
+        self.adr_base({**first, 2: ('theirs', 'Theirs')}, [1, 2])
+        self.move_base('README.md', 'base version\n')
+        with patch.object(adr_landing, '_sign', return_value=()) as sign, \
+                patch.object(self.dispatcher, '_start_landing') as start:
+            self.dispatcher.land()
+        start.assert_called_once()
+        plan = start.call_args.args[2]
+        self.assertIn('0003-mine.md', _out('-C', str(self.repo), 'ls-tree', '--name-only', f"{plan['merge']}:docs/adr"))
+        sign.assert_called_once()
+
     def test_a_branch_already_in_the_base_is_noted_and_nothing_is_pushed(self):
         handoff = self.passed()
         _git(self.repo, 'push', '-q', 'origin', f"{handoff['commit']}:refs/heads/dev")  # merged by hand

@@ -720,6 +720,10 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                                   f'Identify its own commits before Land can bring them onto {into}.')
                         return None
                     if start_landing:
+                        if direct and merge:
+                            # This renumbered source becomes a parent of the resolved merge.
+                            # Only the preview version can stay unsigned.
+                            merge = adr_landing.land(path, target, work, _message(branch or work[:12], task)).source
                         return start_landing(_landing_plan(
                             path, state, history, into=into, target=target, work=work, stacked=stacked,
                             own=own, branch=branch, pr_remote=(remote, remote_url) if can_open_pr else None,
