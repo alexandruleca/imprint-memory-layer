@@ -342,7 +342,10 @@ def _receiving_repository(path: str, remote: str, urls: list[str], windows: bool
             or _git_dir(path, repository + '/.git', timeout):
         raise GitError(f'{path}: {repository}, where {remote} pushes, is not a folder Imprint can name to '
                        'receive-pack as that repository alone')
-    proc = _read(path, timeout, f'--git-dir={repository}', *isolation.DRIVERS_QUERY)
+    # Read from inside that folder, as receive-pack opens it (``.``): an
+    # include conditional on the git folder's path, or relative to the
+    # current folder, then adds to this read what it adds to receive-pack's.
+    proc = _read(path, timeout, '-C', repository, '--git-dir=.', *isolation.DRIVERS_QUERY)
     if proc.returncode not in (0, 1):  # 1: nothing matched
         err = proc.stderr.decode('utf-8', 'replace').strip()
         raise GitError(diagnostic('', err, f'git config exited with {proc.returncode}'))

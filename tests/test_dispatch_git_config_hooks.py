@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -219,6 +220,35 @@ class SwitchTests(unittest.TestCase):
             with self.assertRaisesRegex(git.GitError, 'named after a git event'):
                 git.result(str(root / 'repo'), 'push', 'origin', 'dev:refs/heads/other', network=True)
             self.assertEqual(sh(remote, 'rev-parse', '--verify', '--quiet', 'other', check=False), '')
+
+    def test_a_push_reads_the_target_settings_as_its_receive_pack_opens_them(self):
+        """An include that applies only as receive-pack opens the target (its
+        git folder's path as ``<folder>/.``, or a path relative to its current
+        folder) adds hooks Imprint switches off, and refuses, as well."""
+        with tempfile.TemporaryDirectory() as temp, patch.object(config, 'get_data_dir', return_value=Path(temp)), \
+                patch.dict(os.environ, WHO):
+            root = Path(temp)
+            remote = root / 'remote.git'
+            sh(root, 'init', '-q', '--bare', str(remote))
+            (remote / 'opened.cfg').write_text('[hook "by-folder"]\n\tcommand = x\n')
+            sh(remote, 'config', 'includeIf.gitdir:**/remote.git/.path', 'opened.cfg')
+            names = ['by-folder']
+            if sys.platform == 'linux':
+                (remote / 'cwd.cfg').write_text('[hook "by-cwd"]\n\tcommand = x\n')
+                sh(remote, 'config', '--add', 'include.path', '/proc/self/cwd/cwd.cfg')
+                names.append('by-cwd')
+            sh(root, 'init', '-q', '-b', 'dev', str(root / 'repo'))
+            sh(root / 'repo', 'commit', '-q', '--allow-empty', '-m', 'a')
+            sh(root / 'repo', 'remote', 'add', 'origin', str(remote))
+            args, _ = git._push_route(str(root / 'repo'), ('push', 'origin', 'dev'), 5)
+            receive = args[1].removeprefix('--receive-pack=')
+            for name in names:
+                self.assertIn(f'-c hook.{name}.enabled=false', receive)
+            with (remote / 'opened.cfg').open('a') as settings:
+                settings.write('[hook "pre-receive"]\n\tcommand = true\n')
+            with self.assertRaisesRegex(git.GitError, 'named after a git event'):
+                git.result(str(root / 'repo'), 'push', 'origin', 'dev', network=True)
+            self.assertEqual(sh(remote, 'rev-parse', '--verify', '--quiet', 'dev', check=False), '')
 
 @unittest.skipIf(VERSION < (2, 54), NO_CONFIG_HOOKS)
 class ConfigHookTests(unittest.TestCase):

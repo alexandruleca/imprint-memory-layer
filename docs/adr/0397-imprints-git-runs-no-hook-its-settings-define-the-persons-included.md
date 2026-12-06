@@ -47,6 +47,7 @@ The repository on this machine Imprint pushes to was defended by the switches by
   Names the person's global and system settings define are switched off like the repository's, so a name both define needs no judgement.
 - **A repository on this machine Imprint pushes to runs none of its hooks, with git 2.54 and later.**
   Before the push ([`_push_route`](../../imprint/dispatch/git.py)), Imprint finds the repository each push URL names where receive-pack looks (`<path>/.git`, `<path>`, `<path>.git/.git`, `<path>.git`) and reads its settings with its own git, which starts no program.
+  It reads them from inside that git folder, as receive-pack opens it, so an include conditional on the folder's path or relative to the current folder adds the same settings to both.
   It refuses the push when they name a hook after an event; otherwise the receive-pack it names ([ADR 0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md)) carries, besides the switches by event and the empty name's, `-c hook.<name>.enabled=false` for every hook name those settings define, each quoted for the shell that runs it ([`local_receive_pack`](../../imprint/git_isolation.py)).
   The switches by name alone keep the hooks from running on git 2.54, so Imprint pushes to repositories on this machine with every git version again.
   The receive-pack receives into that repository's git folder, which Imprint names itself, rather than into a path git derives from the URL, so the settings read are those of the repository that receives.
@@ -67,7 +68,8 @@ The repository on this machine Imprint pushes to was defended by the switches by
   The switch by event costs only command-line length.
 - **Switch off a hook named after an event by its name and go on.**
   That switch reaches that one hook; the event's other hooks would then depend on the read showing every name, which the previous alternative explains it does not.
-  A hook named after an event and given no event never runs, so no working setup is refused.
+  On git 2.55 and later a hook named after an event and given no event never runs, and one given an event stops git itself, so no working setup is refused there.
+  git 2.54 runs such a hook, and Imprint refuses it there too: one rule for every version, and the error names the setting to rename.
 - **Read the settings before the read-only commands too.**
   None of them starts a hook, so the read would protect nothing, and it would double the cost of the commonest commands, among them the reads that tell the person why Imprint refused.
 - **Refuse local pushes with git 2.54** (this record's first version).
