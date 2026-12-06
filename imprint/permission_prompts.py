@@ -534,6 +534,7 @@ class Settlement:
         self.seen = False              # whether the asking call was found in a transcript
         self.ids: set[str] = {self.call} if self.call else set()  # calls that may be the asking one
         self.near: set[str] = set()    # calls of the same tool, should none match exactly
+        self.found_in: dict[str, Path] = {}  # the transcript each of those calls is in
         self.done: set[str] = set()    # calls whose result came after the hook started
         self.shared = shared or (lambda at: False)
         self.main = Path(transcript) if transcript else None
@@ -595,11 +596,12 @@ class Settlement:
             self._subagents()
         for path in list(self.files):
             for record, new in self._lines(path):
-                if self._settles(record, new, main=path == self.main):
+                if self._settles(record, new, path):
                     return True
         return False
 
-    def _settles(self, record: dict, new: bool, main: bool = True) -> bool:
+    def _settles(self, record: dict, new: bool, path: Path | None = None) -> bool:
+        main = path is None or path == self.main
         message = record.get('message') if isinstance(record.get('message'), dict) else {}
         content = message.get('content')
         if record.get('type') == 'assistant' and isinstance(content, list):
@@ -612,6 +614,7 @@ class Settlement:
                 elif block.get('name') == self.tool:
                     exact = block.get('input') == self.input
                     (self.ids if exact else self.near).add(call)
+                    self.found_in[call] = path
                     self.seen = self.seen or exact
             return False
         if record.get('type') != 'user' or record.get('isMeta'):
@@ -640,10 +643,11 @@ class Settlement:
         prompted = any(isinstance(t, str) and t.strip() and not t.lstrip().startswith(NOTIFICATION)
                        and (main or t.lstrip().startswith(INTERRUPTED)) for t in texts)
         if prompted and not new and not self.call:
-            # A turn the person began before the prompt: the calls before it
-            # ended then, even those an interrupt left without a result.
-            self.ids.clear()
-            self.near.clear()
+            # A turn the person began, or an interrupt, before the prompt: the
+            # calls before it in this transcript ended then, even those left
+            # without a result. Another transcript's calls may still be running.
+            self.ids = {call for call in self.ids if self.found_in.get(call) != path}
+            self.near = {call for call in self.near if self.found_in.get(call) != path}
         return prompted and new
 
 

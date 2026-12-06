@@ -300,6 +300,23 @@ class WaitTests(DataCase):
             handle.write(line(tool_result('c1')))
         self.assertTrue(settlement.settled())
 
+    def test_an_old_interrupt_in_a_subagent_clears_only_that_subagents_calls(self):
+        same = {'command': 'npm test', 'description': 'Run the tests'}
+        # The person stopped a subagent's call just before the main agent asked for the same.
+        self.subagent('agent-6', {'type': 'user', 'message': {'role': 'user', 'content': 'Run the suite'}},
+                      tool_use('s6', 'Bash', same),
+                      {'type': 'user', 'message': {'role': 'user', 'content': [
+                          {'type': 'text', 'text': '[Request interrupted by user for tool use]'}]}})
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_use('c1', 'Bash', same)))
+        settlement = pp.Settlement(str(self.transcript), 'Bash', same)
+        self.assertFalse(settlement.settled())
+        self.subagent('agent-6', tool_result('s6'))  # the stopped call is not the one asking
+        self.assertFalse(settlement.settled())
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_result('c1')))
+        self.assertTrue(settlement.settled())
+
     def test_an_interrupt_in_a_subagent_begun_after_the_hook_started_ends_it(self):
         settlement = pp.Settlement(str(self.transcript), 'Bash', {'command': 'npm test', 'description': 'Run the tests'})
         self.subagent('agent-4', {'type': 'user', 'message': {'role': 'user', 'content': 'Run the suite'}},
