@@ -214,9 +214,17 @@ class SnapshotDeletionTests(unittest.TestCase):
         """A peer must not restore a snapshot head for memories deleted here,
         including a differently redacted copy of the same source; a newer
         re-ingest still publishes."""
+        from qdrant_client import QdrantClient
         from imprint import sync_deletions
+        # An imported publish reads the vector store: an in-memory one, rather
+        # than a Qdrant daemon started in the temp folder.
+        client = QdrantClient(':memory:')
+        self.addCleanup(client.close)
+        vectorstore._collections_ready.clear()
+        self.addCleanup(vectorstore._collections_ready.clear)
         with tempfile.TemporaryDirectory() as directory, \
-             patch.object(config, 'get_data_dir', return_value=Path(directory)):
+             patch.object(config, 'get_data_dir', return_value=Path(directory)), \
+             patch.object(vectorstore, '_get_client', return_value=client):
             doc = {'text': 'hello world\n', 'kind': 'text', 'metadata': {}}
             rows = [{'content': doc['text'], 'source_start': 0, 'source_end': len(doc['text']),
                      'source_prefix': '', 'chunk_index': 0}]

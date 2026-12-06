@@ -80,6 +80,7 @@ class Store(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        self.addCleanup(kg._close_all)  # Windows cannot delete an open database
         self.data = Path(self.temp.name) / 'data'
         self.data.mkdir()
         env = patch.dict(os.environ, {'IMPRINT_DATA_DIR': str(self.data), 'IMPRINT_WORKSPACE': 'default',

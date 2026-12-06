@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
 
-from imprint import chat, config, schedule
+from imprint import chat, chat_store, config, schedule
 
 ZONE = "Europe/Bucharest"
 
@@ -31,6 +31,7 @@ class Case(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        self.addCleanup(chat_store._close_all)  # Windows cannot delete an open database
         self.data = Path(temp.name) / "data"
         for item in (patch.dict(os.environ, {"IMPRINT_DATA_DIR": str(self.data), "IMPRINT_WORKSPACE": ""}),
                      patch.object(schedule, "local_zone_name", return_value=ZONE)):

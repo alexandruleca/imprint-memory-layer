@@ -62,7 +62,7 @@ class WslCommandTests(DispatchCase):
         self.assertEqual(seen[2], ['wsl.exe', '-d', DISTRO, '--exec', 'true'])  # a call without a folder, as before
 
     def test_local_git_reads_share_the_deadline_inside_wsl(self):
-        with patch.object(git.sys, 'platform', 'win32'), \
+        with patch.object(git.sys, 'platform', 'win32'), patch.object(git, '_linked_worktree', return_value=None), \
                 patch.object(git.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True), \
                 patch.object(git.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, b'', b'')) as ran, \
                 patch.object(git, 'time') as clock:
@@ -264,6 +264,16 @@ def _removes_only(distro, argv, timeout=None, cwd=None):
 
 
 class WslStartTests(DispatchCase):
+    def setUp(self):
+        super().setUp()
+        # The ref guard reads the main checkout with Imprint's git, which on
+        # Windows would reach wsl.exe through the Popen these tests record.
+        for item in (patch.object(dispatched.refguard, 'snapshot',
+                                  return_value={'path': FOLDER['path'], 'refs': {}, 'head': '', 'grafts': ''}),
+                     patch.object(dispatched.refguard, 'check', return_value=[])):
+            item.start()
+            self.addCleanup(item.stop)
+
     def test_a_task_in_a_distribution_starts_its_client_there_and_stops_it_there(self):
         worktree = {'path': '/home/me/.imprint/worktrees/shop/T-1', 'cwd': '/home/me/.imprint/worktrees/shop/T-1',
                     'branch': 'task/1-x', 'base': 'dev', 'base_commit': 'a' * 40, 'tip': 'a' * 40, 'fresh': True,

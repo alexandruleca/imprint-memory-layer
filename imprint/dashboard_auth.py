@@ -98,10 +98,8 @@ def write_secret_file(directory: str | Path, secret: str) -> Path:
     path = Path(name)
     try:
         os.write(fd, secret.encode('utf-8'))
-        try:
+        if os.name != 'nt':  # Windows: mkstemp already restricts the file to this user
             os.fchmod(fd, 0o600)
-        except OSError:
-            pass  # Windows: CreateTemp already restricts the file to this user
     finally:
         os.close(fd)
     return path

@@ -380,7 +380,8 @@ class OpenProjectsTests(FolderCase):
 
 class GitWhereTheFolderLivesTests(unittest.TestCase):
     def test_a_wsl_folder_on_a_windows_runtime_runs_git_inside_its_distribution(self):
-        with patch.object(sys, 'platform', 'win32'), \
+        # The worktree-link check reads the folder, which only a Windows host with that distribution has.
+        with patch.object(sys, 'platform', 'win32'), patch.object(git, '_linked_worktree', return_value=None), \
              patch.object(git.subprocess, 'CREATE_NO_WINDOW', 0x08000000, create=True):
             argv, options = git.command('\\\\wsl.localhost\\Ubuntu-26.04\\home\\me\\code\\shop', 'status')
 
