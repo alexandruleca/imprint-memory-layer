@@ -12,6 +12,7 @@ The flow is **Work → Review → Land** ([ADR 0291](../adr/0291-work-review-lan
 With **Land** on, a device merges clean work a Dispatched review passed or that you moved to Done ([ADR 0295](../adr/0295-the-persons-done-means-land-it.md)) into its base and pushes it with Imprint's own Git commands: a fast-forward when that branch has not moved, else a merge commit with the repository's git identity, never forced, never touching your checkout, and never to the remote's default branch (usually `main`) unless `dispatch.deploy_branches` lists it.
 Land makes that merge in a repository of Imprint's own, `~/.imprint/merge/<project>.git`, which reads only objects whose content matches their id, never your repository's shared object store ([ADR 0395](../adr/0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md)).
 When your repository signs its commits (`commit.gpgSign`), the merge is signed with its key by your own signing program.
+The same signing setting applies to the published ADR renumbering and landing commits Imprint makes with `commit-tree` ([ADR 0402](../adr/0402-adr-landing-commits-are-signed-like-the-projects-merges.md)).
 A merge repository whose object format differs from the project's is refused with a note naming both formats and the folder to move.
 When the reviewed commit is missing here, Land tells you once and lands nothing, even if the branch tip would conflict.
 The Task stays Done with a "Deployed" note, and the remote Task branch is deleted.

@@ -708,7 +708,9 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                 stacked = pr_landing.stacked_on(path, state, workspace, base, work, target)
                 conflicted, merge = [], None
                 if not stacked:
-                    adr_result = adr_landing.land(path, target, work, _message(branch or work[:12], task))
+                    # Direct Land only previews here. The published commits are made in its vault.
+                    adr_result = adr_landing.land(path, target, work, _message(branch or work[:12], task),
+                                                  sign=None if can_open_pr else ())
                     if adr_result is None:
                         conflicted = pr_landing.conflicts(path, target, work)
                     else:
@@ -726,6 +728,10 @@ def deploy(state: dict, workspace: str, *, pr_only: bool = False, start_landing=
                                   f'Identify its own commits before Land can bring them onto {into}.')
                         return None
                     if start_landing:
+                        if direct and merge:
+                            # This renumbered source becomes a parent of the resolved merge.
+                            # Only the preview version can stay unsigned.
+                            merge = adr_landing.land(path, target, work, _message(branch or work[:12], task)).source
                         return start_landing(_landing_plan(
                             path, state, history, into=into, target=target, work=work, stacked=stacked,
                             own=own, branch=branch, pr_remote=(remote, remote_url) if can_open_pr else None,
@@ -870,16 +876,17 @@ def _merge_and_push(folder: dict, task: str, branch: str, commit: str, remote: s
     try:
         if git.is_ancestor(vault, target, commit):
             how, pushed = f'a fast-forward of {remote}/{base}', commit
-        elif landed := adr_landing.land(vault, target, commit, _message(branch, task)):
-            if not landed.commit:
-                return ('conflict', landed.conflicts)
-            how, pushed = f'merged into {remote}/{base}' + _numbered(landed.renumbered), landed.commit
         else:
-            merged, conflicted = merge_repo.merge(vault, target, commit, _message(branch, task),
-                                                  merge_repo.signing(folder, vault))
-            if conflicted:
-                return ('conflict', conflicted)
-            how, pushed = f'merged into {remote}/{base}', merged
+            sign = merge_repo.signing(folder, vault)
+            if landed := adr_landing.land(vault, target, commit, _message(branch, task), sign=sign):
+                if not landed.commit:
+                    return ('conflict', landed.conflicts)
+                how, pushed = f'merged into {remote}/{base}' + _numbered(landed.renumbered), landed.commit
+            else:
+                merged, conflicted = merge_repo.merge(vault, target, commit, _message(branch, task), sign)
+                if conflicted:
+                    return ('conflict', conflicted)
+                how, pushed = f'merged into {remote}/{base}', merged
         # Require the exact base we evaluated, even if a competing push left
         # another ancestor of the proposed merge. Every update is a fast-forward:
         # the lease's push is forced, and a remote that does not refuse

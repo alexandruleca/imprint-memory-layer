@@ -65,7 +65,8 @@ class Landing:
     index: str | None = None
 
 
-def land(path: str, target: str, work: str, message: str) -> Landing | None:
+def land(path: str, target: str, work: str, message: str, *,
+         sign: tuple[str, ...] | None = None) -> Landing | None:
     """Land ``work`` on ``target`` in the repository at ``path``; None when
     ``target`` keeps no ADR index or ``work`` changed nothing in its folder,
     for an ordinary merge."""
@@ -75,11 +76,13 @@ def land(path: str, target: str, work: str, message: str) -> Landing | None:
     if base and not _run(path, 'diff', '--name-only', base, work, '--', FOLDER).strip():
         return None
     renumbered = numbering(path, target, work, base)
-    source = renumber(path, work, base, renumbered) if renumbered else work
+    sign = _sign(path) if sign is None else sign
+    source = renumber(path, work, base, renumbered, sign=sign) if renumbered else work
     landing = Landing(source=source, renumbered=renumbered)
     tree, landing.conflicts, landing.index = _merge_tree(path, target, source)
     if not landing.conflicts:
-        landing.commit = _run(path, 'commit-tree', tree, '-p', target, '-p', source, '-m', message).strip()
+        landing.commit = _run(path, 'commit-tree', tree, '-p', target, '-p', source,
+                              *sign, '-m', message).strip()
     return landing
 
 
@@ -195,7 +198,8 @@ def rewrite(text: str, renumbered: dict[str, str]) -> str:
     return names.sub(lambda match: renumbered[match.group(1)], text)
 
 
-def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str]) -> str:
+def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str], *,
+             sign: tuple[str, ...] | None = None) -> str:
     """A commit on top of ``work`` that gives its records their landing
     numbers. Only files ``work`` changed since ``base`` are rewritten: a
     number new on the branch can be mentioned only by the branch's lines."""
@@ -203,7 +207,7 @@ def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str])
         if base else _run(path, 'ls-tree', '-r', '--name-only', '-z', work).split('\0')
     tree = _rewrite_tree(path, work, changed, renumbered)
     moves = ', '.join(f'{old[:4]} → {new[:4]}' for old, new in renumbered.items())
-    return _run(path, 'commit-tree', tree, '-p', work, '-m',
+    return _run(path, 'commit-tree', tree, '-p', work, *(_sign(path) if sign is None else sign), '-m',
                 f'docs(adr): number the records as they land ({moves})').strip()
 
 
@@ -265,7 +269,7 @@ def pick_series(path: str, target: str, picks: list[str], *, prefix: int = 0,
         if not replay.pending:
             tree, conflicts, _ = _merge_tree(path, replay.tip, source, base, validate_index=i == len(picks) - 1)
             if not conflicts:
-                replay.tip = _picked_commit(path, pick, replay.tip, tree)
+                replay.tip = _picked_commit(path, pick, replay.tip, tree, sign=_sign(path))
                 continue
         if not mapping:
             source = _picked_commit(path, pick, base, _run(path, 'rev-parse', f'{source}^{{tree}}').strip())
@@ -273,12 +277,14 @@ def pick_series(path: str, target: str, picks: list[str], *, prefix: int = 0,
     return replay
 
 
-def _picked_commit(path: str, original: str, parent: str, tree: str) -> str:
+def _picked_commit(path: str, original: str, parent: str, tree: str, *,
+                   sign: tuple[str, ...] = ()) -> str:
     name, email, date = _run(path, 'show', '-s', '--format=%an%x00%ae%x00%aI', original).strip().split('\0')
     message = _run(path, 'show', '-s', '--format=%B', original).rstrip()
     message += f'\n\n(cherry picked from commit {original})\n'
     env = {'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': date}
-    return _git(path, 'commit-tree', tree, '-p', parent, data=message.encode(), env=env)[1].decode().strip()
+    return _git(path, 'commit-tree', tree, '-p', parent, *sign,
+                data=message.encode(), env=env)[1].decode().strip()
 
 
 def consistent(path: str, target: str, tip: str) -> bool:
@@ -601,6 +607,14 @@ def _record_texts(path: str, commit: str) -> dict[str, str]:
 
 # Identity for the one-file commits ``_merge_file`` writes and leaves for git's gc.
 _SCRATCH_IDENTITY = ('-c', 'user.name=Imprint', '-c', 'user.email=imprint@localhost')
+
+
+def _sign(path: str) -> tuple[str, ...]:
+    """``commit-tree`` options that sign a published landing commit the way the
+    project's own merges are signed: by its ``commit.gpgSign`` and key, with
+    the person's signing program (ADRs 0394, 0395). Scratch commits omit this."""
+    from .dispatch.merge_repo import signing
+    return signing({'path': path}, path)
 
 
 def _merge_file(path: str, ours: str, base: str, theirs: str) -> str:
