@@ -249,8 +249,11 @@ class NoteJournalTests(indexing.StorageTests):
     def rebuilt_after_each_forget(self):
         """Run an import rebuild right after each forget, where one could run,
         unless the forgetting write holds the guard, which a rebuild waits for.
-        Yields each forget's ids and whether the guard was held."""
+        Yields each forget's ids with whether the guard was held, and whether
+        it was held at each Qdrant delete."""
         real, forgets = note_journal.forget, []
+        client = vs._get_client()
+        real_delete, deletes = client.delete, []
 
         def forget(mids, workspace=None):
             removed, held = real(mids, workspace), self.guard_held()
@@ -259,14 +262,18 @@ class NoteJournalTests(indexing.StorageTests):
                 note_journal.rebuild(workspace)
             return removed
 
-        with patch.object(note_journal, 'forget', forget):
-            yield forgets
+        def delete(*args, **kwargs):
+            deletes.append(self.guard_held())
+            return real_delete(*args, **kwargs)
+
+        with patch.object(note_journal, 'forget', forget), patch.object(client, 'delete', delete):
+            yield forgets, deletes
 
     def test_a_move_forgets_and_deletes_before_a_rebuild_can_journal_the_retired_note(self):
         old = vs.store('A decision filed under the wrong project.', project='p', type='decision')
-        with self.rebuilt_after_each_forget() as forgets:
+        with self.rebuilt_after_each_forget() as (forgets, deletes):
             projects.move('p', 'q', apply=True)
-        self.assertEqual(forgets, [([old], True)])
+        self.assertEqual((forgets, deletes), ([([old], True)], [True]))
         [row] = note_journal.all_payloads()
         self.assertNotEqual(row['mid'], old)
         self.assertEqual(row['payload']['project'], 'q')
@@ -277,18 +284,18 @@ class NoteJournalTests(indexing.StorageTests):
             mid = vs.store(f'Deploy key is {secret}', project='p', type='finding')
         client, coll = vs._ensure_collection()
         found = [(vs._point_uuid(mid), f'Deploy key is [REDACTED:anthropic-key:{len(secret)}]')]
-        with self.rebuilt_after_each_forget() as forgets:
+        with self.rebuilt_after_each_forget() as (forgets, deletes):
             cli_scrub._rewrite_memories(client, coll, found, 'default')
-        self.assertEqual(forgets, [([mid], True)])
+        self.assertEqual((forgets, deletes), ([([mid], True)], [True]))
         [row] = note_journal.all_payloads()
         self.assertNotIn(secret, row['payload']['content'])
 
     def test_a_purge_forgets_and_deletes_under_the_guard(self):
         kept = vs.store('A note from another source.', project='p', source='p/kept.md')
         gone = vs.store('A note from a purged source.', project='p', source='p/purged.md')
-        with self.rebuilt_after_each_forget() as forgets:
+        with self.rebuilt_after_each_forget() as (forgets, deletes):
             purge.purge('p/purged.md', kind='source', apply=True)
-        self.assertEqual(forgets, [([gone], True)])
+        self.assertEqual((forgets, deletes), ([([gone], True)], [True]))
         self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
 
     def test_a_note_a_received_snapshot_makes_its_chunk_leaves_the_journal(self):
