@@ -264,6 +264,14 @@ HELP: dict[str, dict[str, str]] = {
         "help": "The folder for Echo's live voice runtime, which voice setup unpacks or builds. Empty uses the voice folder in Imprint's data directory. Setup needs a few gigabytes free there: about 2 GB with the prebuilt bundle, 4 GB when building. Set it to put the runtime on a larger disk or reuse one you already built.",
         "example": "\"/mnt/data/imprint-voice\": when your home drive is short on space.",
     },
+    "voice.tts_backend": {
+        "help": "Speech synthesis for Echo’s Same local model as Chat route. Supertonic 3 runs on CPU and requires separate setup. LFM remains the speech recognizer and powers the Small voice model route.",
+        "example": "supertonic, after completing the optional Supertonic setup in the Echo voice guide.",
+    },
+    "voice.tts_language": {
+        "help": "Supertonic’s language hint. Auto uses the model’s language-agnostic mode. Choose English or Romanian to give it an explicit pronunciation hint.",
+        "example": "ro for Romanian replies.",
+    },
     "voice.avatar": {
         "help": "How Echo, the voice companion, looks and sounds: \"echo\" (the default) is a synaptic core with a robotic voice, \"iris\" has a female voice and \"kai\" a male one. It changes appearance and voice only, not the answers, from the next voice session.",
         "example": "\"iris\": if you prefer a natural female voice to the robotic one.",

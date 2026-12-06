@@ -476,6 +476,12 @@ SETTINGS: list[Setting] = [
 
     # ── Chat (optional local helper in dashboard) ───────────────
     Setting("voice.runtime_dir",   "IMPRINT_VOICE_RUNTIME_DIR",   "",                               str,   "Explicit external cache with the built native live voice runtime"),
+    Setting("voice.tts_backend", "IMPRINT_VOICE_TTS_BACKEND", "lfm", str,
+            "Speech synthesis for Echo’s local Chat route",
+            choices=(Choice("lfm", "LFM (default)"), Choice("supertonic", "Supertonic 3 (CPU)"))),
+    Setting("voice.tts_language", "IMPRINT_VOICE_TTS_LANGUAGE", "auto", str,
+            "Supertonic speech language",
+            choices=(Choice("auto", "Language-agnostic"), Choice("en", "English"), Choice("ro", "Romanian"))),
     Setting("voice.avatar",        "IMPRINT_VOICE_AVATAR",        "echo",                           str,   "How Echo looks and sounds; change it anytime",
             choices=(Choice("echo", "Echo", "Synaptic core with a watching eye; fires as it thinks; robotic voice"),
                      Choice("iris", "Iris", "Indigo straight cut, pale lavender eyes; female voice"),
