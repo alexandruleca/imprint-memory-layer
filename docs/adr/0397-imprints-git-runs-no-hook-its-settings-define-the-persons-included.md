@@ -108,6 +108,13 @@ With the same git and git-lfs 3.8.1, git's trace of its settings showed every gi
 
 In WSL on Linux x64, with the repository's virtual environment and git 2.53, the switch tests (names from the settings read, events on every command line and on the receive-pack, ref writes reading the settings, the refusal with git 2.54) pass, and `ConfigHookTests` skip: git 2.53 runs no hook that settings define.
 
-On 2026-12-06 (the review's findings), see the record's validation note below.
+On 2026-12-06, after the review:
+- Natively on Windows with Git for Windows 2.56.0.windows.4 and the installed runtime's virtual environment, `test_dispatch_git_config_hooks`, `test_dispatch_git_programs`, `test_dispatch_git_history` and `test_dispatch_merge_repo` pass, 73 tests, none skipped.
+  The new `ConfigHookTests` show each hook running under plain git first.
+  Under settings that name a hook after an event, Imprint's checkout, commit, merge (the helper's and the landing script's), update-ref, reset and push are refused before git runs, and nothing runs; a hook with an empty name runs in none of Imprint's commands, also with the switches by event taken off.
+  A pushed-to repository on this machine that names a hook after an event receives nothing; one with a hook of an empty name and one of an ordinary name runs neither, also with the switches by event taken off its receive-pack.
+- With each part of the change reverted in turn (the empty name's match, the refusal, the names on the receive-pack, the refusal at the pushed-to repository, naming its git folder to receive-pack, the empty name's switch, the check for a repository inside that folder, one repository per remote), at least one of these tests fails.
+- With the switches by event taken off every command line and receive-pack, as on git 2.54, which has no such switch, and the empty name's switch kept, `test_dispatch_git_config_hooks` passed on that Windows host except the test that checks for the switches by event: 15 of 16, every hook kept from running by the switches by name alone.
+- In WSL on Linux x64 with git 2.53, the switch tests pass and `ConfigHookTests` skip, and the Dispatcher, Board, landing, ADR and docs tests pass, 1375 tests, 9 skipped.
 
-Not verified: git 2.54 and 2.55 themselves, macOS, and git 2.54 or later inside a WSL distribution.
+Not verified: git 2.54 and 2.55 themselves (2.54 only as simulated above), macOS, and git 2.54 or later inside a WSL distribution.
