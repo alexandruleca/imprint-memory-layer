@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -64,6 +65,21 @@ func EnsureMCPServer(path, name string, spec map[string]any) (bool, error) {
 			}
 		}
 		desired["env"] = environment
+	}
+	if previous, ok := old["env_vars"]; ok {
+		names, err := toStringSlice(previous)
+		if err != nil {
+			return false, fmt.Errorf("existing env_vars: %w", err)
+		}
+		if supplied, ok := spec["env_vars"]; ok {
+			additions, err := toStringSlice(supplied)
+			if err != nil {
+				return false, fmt.Errorf("env_vars: %w", err)
+			}
+			names = append(slices.Clone(names), additions...)
+		}
+		slices.Sort(names)
+		desired["env_vars"] = slices.Compact(names)
 	}
 	block, err := renderSection(name, desired)
 	if err != nil {

@@ -193,3 +193,28 @@ func TestRemoveMCPServer_FileMissing(t *testing.T) {
 		t.Fatalf("expected removed=false for missing file")
 	}
 }
+
+func TestEnsureMCPServerPreservesExistingEnvVars(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	initial := "[mcp_servers.imprint]\ncommand = \"python\"\nenv_vars = [\"MY_CUSTOM_SETTING\", \"IMPRINT_WORKSPACE\"]\n"
+	if err := os.WriteFile(path, []byte(initial), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := spec("/venv/bin/python")
+	s["env_vars"] = []any{"IMPRINT_WORKSPACE", "IMPRINT_DISPATCH_RUN"}
+	if _, err := EnsureMCPServer(path, "imprint", s); err != nil {
+		t.Fatal(err)
+	}
+	delete(s, "env_vars")
+	if _, err := EnsureMCPServer(path, "imprint", s); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `env_vars = ["IMPRINT_DISPATCH_RUN", "IMPRINT_WORKSPACE", "MY_CUSTOM_SETTING"]`
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("want %s in %s", want, data)
+	}
+}

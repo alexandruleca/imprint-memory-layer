@@ -33,7 +33,7 @@ Dispatched sessions keep the full profile through `IMPRINT_DISPATCH_RUN`, as ADR
 
 New coding-client sessions list ten compact schemas unless the person chooses `full`.
 People who already set `mcp.tools=core` see no change; people who relied on the previous default of `full` without setting it get core on the next reconnect and can set `full` explicitly.
-Desktop Claude and OpenClaw keep their previous tool list through the registration pin; reconnect or re-run setup so the pin is written.
+Desktop Claude and OpenClaw keep their previous tool list through the registration pin; re-run setup to write the pin into an existing installation.
 A Dispatched Codex run that predates this `env_vars` line still needs a reconnect or re-setup to forward the pin.
 
 ## Invalidation conditions
