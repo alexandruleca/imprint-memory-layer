@@ -33,15 +33,20 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
   bytes and truncates its WAL. A busy truncate after COMMIT is retried briefly
   and then left for a later truncate, so overlapping forgets never raise after
   the journal row is gone and strand the Qdrant delete.
-- Snapshot-import rebuild materialises the note rows before taking the journal
-  writer lock, so scrolling the collection does not block an MCP `store`, then
-  compare-and-swaps under the lock: forgotten mids are not reinserted, concurrent
-  stores are kept, and an optional live mid set from a second scroll drops
-  deletes that landed after the first.
+- Snapshot-import rebuild first lists the imported collection's note IDs
+  without taking any lock. It then takes the policy write guard, which stores,
+  deletes, restore and migrate hold across their Qdrant and journal writes,
+  and the journal's writer lock. Under both it adds the IDs the journal holds,
+  reads those notes from Qdrant by ID and replaces the journal in one
+  transaction, which a failed read rolls back. A store or delete that overlaps
+  the import therefore finishes before that read or waits for it: a note
+  deleted meanwhile is not journaled again, and a note stored meanwhile keeps
+  its row. Purge-excluded notes are left out. Stores and deletes wait while
+  the replacement runs, longer as the note count grows (T-f4jqh).
 - Classification updates (`set_classifications`, sync retag) patch the journaled payload so a restore does not revive stale tags.
 - Wipe and workspace delete remove the journal with the other per-workspace SQLite stores.
 - The journal is local. Sync already carries notes as the `memories` dataset; a peer journals what it receives.
-- `imprint restore --notes` (preview by default; `--apply` takes the ingest lock) re-embeds journal rows the collection lacks whose embedding identity matches this device. It applies the current redaction policy before embedding. It refuses when the collection folder is damaged and unloaded (`CollectionUnavailableError`), naming stopping Qdrant, setting the folder aside under `data/qdrant_set_aside`, and re-running `--notes --apply`. It skips rows for a different embedding identity, and forgets purge-excluded journal rows so eligible neighbours still restore.
+- `imprint restore --notes` (preview by default; `--apply` takes the ingest lock) re-embeds journal rows the collection lacks whose embedding identity matches this device. It applies the current redaction policy before embedding. It refuses when the collection folder is damaged and unloaded (`CollectionUnavailableError`), naming stopping Qdrant, setting the folder aside under `data/qdrant_set_aside`, and re-running `--notes --apply`. A Qdrant server error points to `data/qdrant.log` and an authentication error to `IMPRINT_QDRANT_API_KEY` and `data/qdrant.key`, never to setting the folder aside. It skips rows for a different embedding identity, and forgets purge-excluded journal rows, counted in its preview and its result, so eligible neighbours still restore.
 
 ## Rejected alternatives
 
