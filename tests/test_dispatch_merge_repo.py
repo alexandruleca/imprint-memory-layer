@@ -229,6 +229,26 @@ class MergeRepoTests(unittest.TestCase):
         vault = merge_repo.ensure(folder)
         self.assertEqual(sh(vault, 'rev-parse', '--show-object-format'), 'sha256')
 
+    def test_a_merge_repository_in_the_other_object_format_is_refused_plainly(self):
+        """An existing vault whose object format differs from the project's is
+        named with both formats and its path; nothing is fetched into it."""
+        project = self.root / 'sha256'
+        sh(self.root, 'init', '-q', '--object-format=sha256', str(project))
+        sh(project, 'commit', '-q', '--allow-empty', '-m', 'x')
+        folder = {**self.folder, 'path': str(project), 'git_dir': str(project / '.git'), 'project': 'clash'}
+        path = merge_repo.location(folder)
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        sh(self.root, 'init', '-q', '--bare', '--object-format=sha1', path)
+        with self.assertRaises(git.GitError) as raised:
+            merge_repo.ensure(folder)
+        note = str(raised.exception)
+        self.assertIn(path, note)
+        self.assertIn('sha1', note)
+        self.assertIn('sha256', note)
+        self.assertIn('move', note.lower())
+        self.assertEqual(sh(path, 'rev-parse', '--show-object-format'), 'sha1')
+        self.assertFalse(sh(path, 'for-each-ref', '--format=%(refname)'))
+
 
 if __name__ == '__main__':
     unittest.main()
