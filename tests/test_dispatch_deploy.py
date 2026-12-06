@@ -286,6 +286,35 @@ class DeployTests(DeployCase):
         self.assertIn('- [ADR 0003](0003-mine.md) **Mine.**', index)
         self.assertIn('0002 → 0003', self.notes('deployed')[0])
 
+    def test_land_uses_project_signing_for_adr_commits_in_the_vault(self):
+        first = {1: ('first', 'First')}
+        self.adr_base(first, [1])
+        mine = {**first, 2: ('mine', 'Mine')}
+        files = {'docs/adr/README.md': adr_index(mine, [1, 2]),
+                 'docs/adr/0002-mine.md': adr_record(2, 'Mine')}
+        with patch.dict(os.environ, {'FAKE_WRITE': json.dumps(files)}):
+            self.passed()
+        self.adr_base({**first, 2: ('theirs', 'Theirs')}, [1, 2])
+        signer = self.root / 'signer.sh'
+        ran = self.root / 'signed'
+        signer.write_text(f'#!/bin/sh\necho "$@" >> "{ran.as_posix()}"\ncat >/dev/null\n'
+                          'echo "[GNUPG:] SIG_CREATED " >&2\n'
+                          'printf -- "-----BEGIN PGP SIGNATURE-----\\nx\\n-----END PGP SIGNATURE-----\\n"\n')
+        signer.chmod(0o755)
+        person = self.root / 'person.gitconfig'
+        person.write_text(f'[gpg]\n  program = {signer.as_posix()}\n')
+        _git(self.repo, 'config', 'commit.gpgSign', 'true')
+        _git(self.repo, 'config', 'user.signingKey', 'C0FFEE42')
+        with patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(person)}):
+            run = self.dispatcher.land()
+        self.assertEqual((run or {}).get('outcome'), 'deployed', run)
+        for ref in ('refs/heads/dev', 'refs/heads/dev^2'):
+            commit = _out('--git-dir', str(self.bare), 'cat-file', 'commit', ref)
+            self.assertIn('BEGIN PGP SIGNATURE', commit)
+        calls = ran.read_text().splitlines()
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(all('C0FFEE42' in call for call in calls), calls)
+
     def test_a_branch_already_in_the_base_is_noted_and_nothing_is_pushed(self):
         handoff = self.passed()
         _git(self.repo, 'push', '-q', 'origin', f"{handoff['commit']}:refs/heads/dev")  # merged by hand

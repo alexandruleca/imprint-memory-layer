@@ -125,11 +125,12 @@ def signing(folder: dict, vault: str) -> tuple[str, ...]:
     signs is the person's own, never one the repository names (ADR 0394).
     ``commit-tree`` signs only when asked, whatever its settings say."""
     path = folder['path']
-    form = _setting(path, 'gpg.format')
-    if form:
-        git.run(vault, 'config', 'gpg.format', form)
-    else:
-        git.result(vault, 'config', '--unset-all', 'gpg.format')
+    if path != vault:
+        form = _setting(path, 'gpg.format')
+        if form:
+            git.run(vault, 'config', 'gpg.format', form)
+        else:
+            git.result(vault, 'config', '--unset-all', 'gpg.format')
     if _setting(path, 'commit.gpgSign', '--type=bool') != 'true':
         return ()
     key = _setting(path, 'user.signingKey')

@@ -65,7 +65,8 @@ class Landing:
     index: str | None = None
 
 
-def land(path: str, target: str, work: str, message: str) -> Landing | None:
+def land(path: str, target: str, work: str, message: str, *,
+         sign: tuple[str, ...] | None = None) -> Landing | None:
     """Land ``work`` on ``target`` in the repository at ``path``; None when
     ``target`` keeps no ADR index or ``work`` changed nothing in its folder,
     for an ordinary merge."""
@@ -75,12 +76,13 @@ def land(path: str, target: str, work: str, message: str) -> Landing | None:
     if base and not _run(path, 'diff', '--name-only', base, work, '--', FOLDER).strip():
         return None
     renumbered = numbering(path, target, work, base)
-    source = renumber(path, work, base, renumbered) if renumbered else work
+    sign = _sign(path) if sign is None else sign
+    source = renumber(path, work, base, renumbered, sign=sign) if renumbered else work
     landing = Landing(source=source, renumbered=renumbered)
     tree, landing.conflicts, landing.index = _merge_tree(path, target, source)
     if not landing.conflicts:
         landing.commit = _run(path, 'commit-tree', tree, '-p', target, '-p', source,
-                              *_sign(path), '-m', message).strip()
+                              *sign, '-m', message).strip()
     return landing
 
 
@@ -196,7 +198,8 @@ def rewrite(text: str, renumbered: dict[str, str]) -> str:
     return names.sub(lambda match: renumbered[match.group(1)], text)
 
 
-def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str]) -> str:
+def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str], *,
+             sign: tuple[str, ...] | None = None) -> str:
     """A commit on top of ``work`` that gives its records their landing
     numbers. Only files ``work`` changed since ``base`` are rewritten: a
     number new on the branch can be mentioned only by the branch's lines."""
@@ -204,7 +207,7 @@ def renumber(path: str, work: str, base: str | None, renumbered: dict[str, str])
         if base else _run(path, 'ls-tree', '-r', '--name-only', '-z', work).split('\0')
     tree = _rewrite_tree(path, work, changed, renumbered)
     moves = ', '.join(f'{old[:4]} → {new[:4]}' for old, new in renumbered.items())
-    return _run(path, 'commit-tree', tree, '-p', work, *_sign(path), '-m',
+    return _run(path, 'commit-tree', tree, '-p', work, *(_sign(path) if sign is None else sign), '-m',
                 f'docs(adr): number the records as they land ({moves})').strip()
 
 
