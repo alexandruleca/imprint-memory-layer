@@ -164,10 +164,10 @@ class WaitTests(DataCase):
         thread = threading.Thread(target=lambda: found.update(out=pp.wait(payload, self.data, **options)), daemon=True)
         thread.start()
         self.addCleanup(thread.join, options['wait_seconds'] + 5)
-        for _ in range(100):
-            if self.records():
-                break
+        deadline = time.monotonic() + slack(2)
+        while not self.records() and time.monotonic() < deadline:
             time.sleep(0.02)
+        self.assertTrue(self.records(), 'the waiter never recorded its prompt')
         return thread, found
 
     def test_the_dashboards_answer_reaches_claude_code_and_the_files_go(self):
@@ -270,6 +270,33 @@ class WaitTests(DataCase):
         sub.parent.mkdir(parents=True)
         sub.write_text(line(tool_use('s2', 'Bash', {'command': 'npm test', 'description': 'Run the tests'}))
                        + line(tool_result('s2')))
+        self.assertTrue(settlement.settled())
+
+    def subagent(self, name, *records):
+        sub = self.root / 'c0nv1' / 'subagents' / f'{name}.jsonl'
+        sub.parent.mkdir(parents=True, exist_ok=True)
+        with open(sub, 'a') as handle:
+            handle.writelines(line(record) for record in records)
+
+    def test_a_subagents_opening_task_is_not_the_persons_prompt(self):
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_use('c1', 'Bash', {'command': 'npm test', 'description': 'Run the tests'})))
+        settlement = pp.Settlement(str(self.transcript), 'Bash', {'command': 'npm test', 'description': 'Run the tests'})
+        # Claude Code starts a subagent before the hook first looks: its transcript opens with its task.
+        self.subagent('agent-3', {'type': 'user', 'message': {'role': 'user', 'content': 'Review the change'}},
+                      {'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'Look at a.py'}]}})
+        self.assertFalse(settlement.settled())
+        with open(self.transcript, 'a') as handle:
+            handle.write(line(tool_result('c1')))
+        self.assertTrue(settlement.settled())
+
+    def test_an_interrupt_in_a_subagent_begun_after_the_hook_started_ends_it(self):
+        settlement = pp.Settlement(str(self.transcript), 'Bash', {'command': 'npm test', 'description': 'Run the tests'})
+        self.subagent('agent-4', {'type': 'user', 'message': {'role': 'user', 'content': 'Run the suite'}},
+                      tool_use('s4', 'Bash', {'command': 'npm test', 'description': 'Run the tests'}))
+        self.assertFalse(settlement.settled())
+        self.subagent('agent-4', {'type': 'user', 'message': {'role': 'user', 'content': [
+            {'type': 'text', 'text': '[Request interrupted by user for tool use]'}]}})
         self.assertTrue(settlement.settled())
 
     def test_identical_calls_in_parallel_keep_their_prompts_until_each_has_its_result(self):

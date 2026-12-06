@@ -57,6 +57,7 @@ DENIED = 'The person declined this from Imprint\'s dashboard.'
 CLOSED = 'This prompt was answered in the terminal or has ended'
 ALREADY = 'This prompt was answered already'
 NOTIFICATION = '<task-notification>'   # Claude Code's notice of a background task, written as a user line
+INTERRUPTED = '[Request interrupted'   # what Claude Code writes when the person stops a turn
 
 
 def folder(data_dir: str | os.PathLike) -> Path:
@@ -594,11 +595,11 @@ class Settlement:
             self._subagents()
         for path in list(self.files):
             for record, new in self._lines(path):
-                if self._settles(record, new):
+                if self._settles(record, new, main=path == self.main):
                     return True
         return False
 
-    def _settles(self, record: dict, new: bool) -> bool:
+    def _settles(self, record: dict, new: bool, main: bool = True) -> bool:
         message = record.get('message') if isinstance(record.get('message'), dict) else {}
         content = message.get('content')
         if record.get('type') == 'assistant' and isinstance(content, list):
@@ -634,8 +635,10 @@ class Settlement:
             texts = [b.get('text') for b in content if isinstance(b, dict) and b.get('type') == 'text']
         else:
             texts = [content]
-        # A background task's notice arrives while calls still run; it is not the person.
-        prompted = any(isinstance(t, str) and t.strip() and not t.lstrip().startswith(NOTIFICATION) for t in texts)
+        # A background task's notice arrives while calls still run; it is not the person. A
+        # subagent's transcript opens with its task, from the agent: there only an interrupt is.
+        prompted = any(isinstance(t, str) and t.strip() and not t.lstrip().startswith(NOTIFICATION)
+                       and (main or t.lstrip().startswith(INTERRUPTED)) for t in texts)
         if prompted and not new and not self.call:
             # A turn the person began before the prompt: the calls before it
             # ended then, even those an interrupt left without a result.
