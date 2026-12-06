@@ -635,7 +635,7 @@ def write_guard(records, workspace=None):
         rules = [{'kind': kind, 'path': path, 'recursive': bool(recursive)} for kind, path, recursive in
                  conn.execute('SELECT kind, path, recursive FROM exclusions WHERE workspace=?', (ws,))]
         _check_records(records, rules)
-        yield
+        yield rules
 
 
 def restore(target, kind, workspace=None):

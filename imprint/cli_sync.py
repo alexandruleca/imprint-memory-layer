@@ -142,7 +142,8 @@ def import_snapshot(
 
     if meta.get("embedding_identity") != config.embedding_identity():
         raise ValueError("Snapshot embedding profile mismatch or missing identity; reindex/export with the same model settings before importing")
-    from .workspace_policy import exclusions
+    from .workspace_policy import exclusions, workspace_name
+    workspace = workspace_name(workspace)
     if exclusions(workspace):
         raise ValueError('Snapshot restore would bypass purge exclusions. Import into a fresh workspace or explicitly restore its exclusions first.')
     graph_file = bundle / "imprint_graph.sqlite3"
@@ -187,11 +188,7 @@ def import_snapshot(
         from .cli_scrub import scrub, summary
         print(summary(scrub(workspace, apply=True, record=record)), file=sys.stderr)
         from . import note_journal
-        # Scroll once for payloads, again for mids still in the collection so a
-        # delete between the two does not get reinserted into the journal.
-        scanned = list(vectorstore._scroll_all(True, workspace))
-        alive = {pl.get('_mid') for pl in vectorstore._scroll_all(['_mid'], workspace) if pl.get('_mid')}
-        note_journal.rebuild(scanned, workspace, alive=alive)
+        note_journal.rebuild(workspace)
         task.update(4)
         task.finish("Import complete.")
 
