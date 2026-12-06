@@ -13,7 +13,8 @@ from qdrant_client import models as qm
 from qdrant_client.http.exceptions import UnexpectedResponse
 
 import test_indexing_retrieval as indexing
-from imprint import cli_restore, cli_scrub, config, note_journal, vectorstore as vs
+from imprint import cli_restore, cli_scrub, config, note_journal, projects, purge, vectorstore as vs
+from imprint import source_snapshots as ss
 from imprint import workspace_policy as policy
 
 
@@ -233,6 +234,80 @@ class NoteJournalTests(indexing.StorageTests):
         with patch.object(policy, 'write_guard', guard):
             yield
         self.assertTrue(ran)
+
+    @staticmethod
+    def guard_held() -> bool:
+        """Whether another writer, such as an import rebuild, would wait for the policy guard now."""
+        with closing(sqlite3.connect(config.get_data_dir() / 'workspace-policy.sqlite3', timeout=0)) as conn:
+            try:
+                conn.execute('BEGIN IMMEDIATE')
+            except sqlite3.OperationalError:
+                return True
+            return False
+
+    @contextmanager
+    def rebuilt_after_each_forget(self):
+        """Run an import rebuild right after each forget, where one could run,
+        unless the forgetting write holds the guard, which a rebuild waits for.
+        Yields each forget's ids with whether the guard was held, and whether
+        it was held at each Qdrant delete."""
+        real, forgets = note_journal.forget, []
+        client = vs._get_client()
+        real_delete, deletes = client.delete, []
+
+        def forget(mids, workspace=None):
+            removed, held = real(mids, workspace), self.guard_held()
+            forgets.append(([mid for mid in mids if mid], held))
+            if not held:
+                note_journal.rebuild(workspace)
+            return removed
+
+        def delete(*args, **kwargs):
+            deletes.append(self.guard_held())
+            return real_delete(*args, **kwargs)
+
+        with patch.object(note_journal, 'forget', forget), patch.object(client, 'delete', delete):
+            yield forgets, deletes
+
+    def test_a_move_forgets_and_deletes_before_a_rebuild_can_journal_the_retired_note(self):
+        old = vs.store('A decision filed under the wrong project.', project='p', type='decision')
+        with self.rebuilt_after_each_forget() as (forgets, deletes):
+            projects.move('p', 'q', apply=True)
+        self.assertEqual((forgets, deletes), ([([old], True)], [True]))
+        [row] = note_journal.all_payloads()
+        self.assertNotEqual(row['mid'], old)
+        self.assertEqual(row['payload']['project'], 'q')
+
+    def test_a_scrub_forgets_and_deletes_before_a_rebuild_can_journal_the_secret(self):
+        secret = 'sk-ant-api03-' + ('b' * 95)
+        with patch('imprint.vectorstore._redacted', side_effect=lambda records, workspace: records):
+            mid = vs.store(f'Deploy key is {secret}', project='p', type='finding')
+        client, coll = vs._ensure_collection()
+        found = [(vs._point_uuid(mid), f'Deploy key is [REDACTED:anthropic-key:{len(secret)}]')]
+        with self.rebuilt_after_each_forget() as (forgets, deletes):
+            cli_scrub._rewrite_memories(client, coll, found, 'default')
+        self.assertEqual((forgets, deletes), ([([mid], True)], [True]))
+        [row] = note_journal.all_payloads()
+        self.assertNotIn(secret, row['payload']['content'])
+
+    def test_a_purge_forgets_and_deletes_under_the_guard(self):
+        kept = vs.store('A note from another source.', project='p', source='p/kept.md')
+        gone = vs.store('A note from a purged source.', project='p', source='p/purged.md')
+        with self.rebuilt_after_each_forget() as (forgets, deletes):
+            purge.purge('p/purged.md', kind='source', apply=True)
+        self.assertEqual((forgets, deletes), ([([gone], True)], [True]))
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [kept])
+
+    def test_a_note_a_received_snapshot_makes_its_chunk_leaves_the_journal(self):
+        text = 'A note a peer indexed as part of a file.'
+        mid = vs.store(text, project='p')
+        other = vs.store('A note no snapshot names.', project='p')
+        meta = {'manifest': [{'id': mid, 'prefix': '', 'start': 0, 'end': len(text)}], 'version': 'v1',
+                'schema': 1, 'indexer_profile': 'test', 'content_hash': 'h'}
+        ss._align_received_chunks(meta, text, 'default')
+        [payload] = vs.retrieve_payloads([mid], ['source_format'], 'default')
+        self.assertEqual(payload['source_format'], 1)
+        self.assertEqual([row['mid'] for row in note_journal.all_payloads()], [other])
 
     def test_rebuild_reads_notes_in_full_only_before_the_guard(self):
         mids = sorted(vs.store(f'Note {i} kept through the import.', project='p') for i in range(3))

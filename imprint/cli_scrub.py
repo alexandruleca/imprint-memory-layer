@@ -21,7 +21,7 @@ from collections import Counter
 
 from qdrant_client import models as qm
 
-from . import config, embeddings, imprint_graph as kg, vectorstore as vs
+from . import config, embeddings, imprint_graph as kg, note_journal, vectorstore as vs
 from ._cli_signals import install as _install_signals
 from .progress import Task
 from .redaction import kinds, redact_all
@@ -55,6 +55,7 @@ def _rewrite_memories(client, coll: str, found: list[tuple], workspace: str, pro
     """Store each memory under its redacted content, unless that version is
     already stored, then drop the old point. Interrupted, the old point stays
     and the next scrub finishes it. ``progress(done)`` follows each batch."""
+    from .workspace_policy import write_guard
     for start in range(0, len(found), _BATCH):
         contents = dict(found[start:start + _BATCH])
         points = client.retrieve(collection_name=coll, ids=list(contents), with_payload=True, with_vectors=False)
@@ -69,15 +70,17 @@ def _rewrite_memories(client, coll: str, found: list[tuple], workspace: str, pro
             qm.PointStruct(id=vs._point_uuid(targets[point.id]), vector={config.QDRANT_VECTOR_NAME: vector},
                            payload={**(point.payload or {}), "_mid": targets[point.id], "content": contents[point.id]})
             for point, vector in zip(writes, vectors)], workspace)
-        from . import note_journal
         vs._journal_existing_notes(client, coll, stored, workspace)
-        note_journal.forget(
-            [(point.payload or {}).get('_mid', '') for point in points
-             if (point.payload or {}).get('_mid') and (point.payload or {}).get('_mid') != targets[point.id]],
-            workspace)
         kept = {vs._point_uuid(target) for target in targets.values()}
-        client.delete(collection_name=coll, wait=True, points_selector=qm.PointIdsList(
-            points=[point.id for point in points if point.id not in kept]))
+        # Under the guard, as every delete: an import rebuild between the
+        # forget and the delete would journal the unredacted note again.
+        with write_guard([], workspace):
+            note_journal.forget(
+                [(point.payload or {}).get('_mid', '') for point in points
+                 if (point.payload or {}).get('_mid') and (point.payload or {}).get('_mid') != targets[point.id]],
+                workspace)
+            client.delete(collection_name=coll, wait=True, points_selector=qm.PointIdsList(
+                points=[point.id for point in points if point.id not in kept]))
         if progress:
             progress(min(start + _BATCH, len(found)))
 

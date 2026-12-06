@@ -72,10 +72,13 @@ def purge(target, *, workspace=None, kind='path', recursive=False, apply=False):
         # A purge is the user's own deletion: paired devices delete these too (ADR 0176).
         vs._propagate(ws, purged, 'all')
         from . import note_journal
-        note_journal.forget([pl.get('_mid', '') for pl in purged], ws)
         for start in range(0, len(point_ids), 256):
-            client.delete(collection_name=collection,
-                          points_selector=qm.PointIdsList(points=point_ids[start:start + 256]), wait=True)
+            # Under the guard, as every delete, a batch at a time: the
+            # exclusion already keeps an import rebuild from journaling these.
+            with policy.write_guard([], ws):
+                note_journal.forget([pl.get('_mid', '') for pl in purged[start:start + 256]], ws)
+                client.delete(collection_name=collection,
+                              points_selector=qm.PointIdsList(points=point_ids[start:start + 256]), wait=True)
         for metadata in snapshot_matches:
             source_snapshots.remove(metadata['source'], metadata['project'], ws)
         vs._wal_log('purge', workspace=ws, target=target, kind=kind, recursive=recursive, chunks=len(point_ids))

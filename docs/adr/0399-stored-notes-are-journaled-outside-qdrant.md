@@ -27,13 +27,16 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
   and repairs its journal row without embedding it again.
 - Snapshot import rebuilds the journal from the imported collection after
   scrub. Journal rows that the snapshot replaced are removed.
-- Delete, scrub and replacement remove old journal rows before deleting the
-  corresponding Qdrant points, so a failed deletion can be retried from the
-  Qdrant metadata. An operation that fails after the journal removal can
-  temporarily leave the old point in Qdrant. SQLite overwrites removed record
-  bytes and truncates its WAL. A busy truncate after COMMIT is retried briefly
-  and then left for a later truncate, so overlapping forgets never raise after
-  the journal row is gone and strand the Qdrant delete.
+- Delete, scrub, moves, purge and the retirement of a less redacted stored
+  version remove old journal rows before deleting the corresponding Qdrant
+  points, so a failed deletion can be retried from the Qdrant metadata. Each
+  holds the policy write guard across both, so a snapshot-import rebuild
+  cannot journal the old note between them (T-91emv). An operation that fails
+  after the journal removal can temporarily leave the old point in Qdrant.
+  SQLite overwrites removed record bytes and truncates its WAL. A busy
+  truncate after COMMIT is retried briefly and then left for a later truncate,
+  so overlapping forgets never raise after the journal row is gone and strand
+  the Qdrant delete.
 - Snapshot-import rebuild reads before it locks. Without a lock it notes when
   each journal row was written, lists the imported collection's note IDs and
   reads those notes in full by ID. It then takes the policy write guard, which
@@ -54,6 +57,7 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
   changes (T-f4jqh). Policy reads take no write lock, so they never wait for
   the guard.
 - Classification updates (`set_classifications`, sync retag) patch the journaled payload so a restore does not revive stale tags.
+- A received source snapshot that names a stored note as one of its chunks gives that point a `source_format`. The note's journal row is removed in the same guarded step (T-91emv).
 - Wipe and workspace delete remove the journal with the other per-workspace SQLite stores.
 - The journal is local. Sync already carries notes as the `memories` dataset; a peer journals what it receives.
 - `imprint restore --notes` (preview by default; `--apply` takes the ingest lock) re-embeds journal rows the collection lacks whose embedding identity matches this device. It applies the current redaction policy before embedding. It refuses when the collection folder is damaged and unloaded (`CollectionUnavailableError`), naming stopping Qdrant, setting the folder aside under `data/qdrant_set_aside`, and re-running `--notes --apply`. A Qdrant server error points to `data/qdrant.log` and an authentication error to `IMPRINT_QDRANT_API_KEY` and `data/qdrant.key`, never to setting the folder aside. It skips rows for a different embedding identity, and forgets purge-excluded journal rows, counted in its preview and its result, so eligible neighbours still restore.
@@ -125,3 +129,7 @@ first read and the guard, a note the journal never held deleted meanwhile, a
 purge exclusion added meanwhile, a row rewritten within one clock tick or after
 the clock moved back, no full read under the guard, rows rewritten only when
 they differ, and policy reads finishing while another thread holds the guard.
+Further tests check that a move, a scrub and a purge hold the guard when they
+forget and when they delete, with a rebuild run right after each forget
+wherever one could run, and that a note a received snapshot turns into a chunk leaves
+the journal (T-91emv).
