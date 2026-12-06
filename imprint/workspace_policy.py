@@ -27,7 +27,10 @@ def workspace_name(workspace=None):
 
 
 @contextmanager
-def _db():
+def _db(*, immediate: bool = True):
+    """The policy database in one transaction. ``immediate`` takes the write
+    lock at once, as every change and :func:`write_guard` do; a read leaves
+    it out, so it never waits for a guard held across Qdrant writes."""
     directory = config.get_data_dir()
     directory.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(directory / 'workspace-policy.sqlite3', timeout=10)
@@ -45,7 +48,7 @@ def _db():
         from .private_store import add_column
         add_column(conn, 'placements', 'updated_at', 'REAL NOT NULL DEFAULT 0')
         conn.commit()
-        conn.execute('BEGIN IMMEDIATE')
+        conn.execute('BEGIN IMMEDIATE' if immediate else 'BEGIN')
         yield conn
         conn.commit()
     except Exception:
@@ -81,7 +84,7 @@ def _add_root(conn, ws, path, allow_overlap):
 
 def roots(workspace=None):
     ws = workspace_name(workspace)
-    with _db() as conn:
+    with _db(immediate=False) as conn:
         return [row[0] for row in conn.execute('SELECT path FROM roots WHERE workspace=? ORDER BY path', (ws,))]
 
 
@@ -139,7 +142,7 @@ def unapproved_root(path, workspace=None, *, bind_first=True):
     """
     ws, path = workspace_name(workspace), canonical(path)
     root = ingest_root(path)
-    with _db() as conn:
+    with _db(immediate=False) as conn:
         approved = [Path(row[0]) for row in conn.execute('SELECT path FROM roots WHERE workspace=?', (ws,))]
         if any(contains(other, path) for other in approved):
             return None
@@ -190,7 +193,7 @@ def transcript_allowed(path, workspace=None):
     """
     from .transcripts import cwds
     ws = workspace_name(workspace)
-    with _db() as conn:
+    with _db(immediate=False) as conn:
         claims = _claims(conn)
     # Clients repeat the cwd on most records. Resolve each one once: through
     # \\wsl.localhost every resolution is a filesystem round trip.
@@ -304,7 +307,7 @@ class Place:
 
 def place(directory, claims=None, *, git=True):
     if claims is None:
-        with _db() as conn:
+        with _db(immediate=False) as conn:
             claims = _claims(conn)
     return Place(directory, claims, git=git)
 
@@ -578,7 +581,7 @@ def exclude(target, kind, recursive, workspace=None):
 
 def exclusions(workspace=None):
     ws = workspace_name(workspace)
-    with _db() as conn:
+    with _db(immediate=False) as conn:
         return [{'kind': kind, 'path': path, 'recursive': bool(recursive)} for kind, path, recursive in
                 conn.execute('SELECT kind, path, recursive FROM exclusions WHERE workspace=? ORDER BY kind, path', (ws,))]
 
@@ -673,12 +676,12 @@ def map_project(project, path, workspace=None):
 def mapped_roots(workspace=None):
     """Every folder a project is mapped to in this workspace on this device."""
     ws = workspace_name(workspace)
-    with _db() as conn:
+    with _db(immediate=False) as conn:
         return [row[0] for row in conn.execute('SELECT path FROM project_roots WHERE workspace=?', (ws,))]
 
 
 def project_root(project, workspace=None):
     ws = workspace_name(workspace)
-    with _db() as conn:
+    with _db(immediate=False) as conn:
         row = conn.execute('SELECT path FROM project_roots WHERE workspace=? AND project=?', (ws, project)).fetchone()
         return row[0] if row else None

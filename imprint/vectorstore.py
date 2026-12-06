@@ -1432,14 +1432,15 @@ def _scroll_all(fields: list[str] | bool, workspace: str | None = None, with_vec
 
 
 def retrieve_payloads(memory_ids: Iterable[str], fields: list[str] | bool, workspace: str | None = None,
-                      with_vectors: bool = False) -> Iterable[dict]:
+                      with_vectors: bool = False, batch: int = 256) -> Iterable[dict]:
     """The payloads of the requested memories that exist, as ``_scroll_all``
-    gives them, without scanning the collection."""
+    gives them, without scanning the collection. Each request asks for
+    ``batch`` IDs: a larger batch saves round trips when few fields come back."""
     client, coll = _ensure_collection(workspace)
     requested = list(dict.fromkeys(memory_ids))
-    for start in range(0, len(requested), 256):
+    for start in range(0, len(requested), batch):
         points = client.retrieve(collection_name=coll,
-                                 ids=[_point_uuid(mid) for mid in requested[start:start + 256]],
+                                 ids=[_point_uuid(mid) for mid in requested[start:start + batch]],
                                  with_payload=fields, with_vectors=with_vectors)
         for p in points:
             rec = p.payload or {}

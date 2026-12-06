@@ -34,16 +34,25 @@ A note is a point whose payload has no top-level `source_format`; file chunks ke
   bytes and truncates its WAL. A busy truncate after COMMIT is retried briefly
   and then left for a later truncate, so overlapping forgets never raise after
   the journal row is gone and strand the Qdrant delete.
-- Snapshot-import rebuild first lists the imported collection's note IDs
-  without taking any lock. It then takes the policy write guard, which stores,
-  deletes, restore and migrate hold across their Qdrant and journal writes,
-  and the journal's writer lock. Under both it adds the IDs the journal holds,
-  reads those notes from Qdrant by ID and replaces the journal in one
-  transaction, which a failed read rolls back. A store or delete that overlaps
-  the import therefore finishes before that read or waits for it: a note
-  deleted meanwhile is not journaled again, and a note stored meanwhile keeps
-  its row. Purge-excluded notes are left out. Stores and deletes wait while
-  the replacement runs, longer as the note count grows (T-f4jqh).
+- Snapshot-import rebuild reads before it locks. Without a lock it notes when
+  each journal row was written, lists the imported collection's note IDs and
+  reads those notes in full by ID. It then takes the policy write guard, which
+  stores, deletes, restore and migrate hold across their Qdrant and journal
+  writes, and the journal's writer lock. Under both it asks Qdrant only which
+  of those notes, and of the journal's, still exist and when each was last
+  classified. It reads in full again the notes that are new since the first
+  read, were classified since or whose journal row was written since. In one
+  transaction, which a failed read rolls back, it deletes the rows of notes
+  that are gone or purge-excluded and rewrites only rows whose payload or
+  embedding identity differs. A store or delete that overlaps the import
+  therefore finishes before that check or waits for it: a note deleted
+  meanwhile is not journaled again, a note stored meanwhile keeps its row, and
+  a classification made meanwhile is kept. Fields that writers change in
+  Qdrant without the journal, such as tagging's pending marks, are copied as
+  the first read saw them; the journal does not follow those fields at other
+  times either. Stores and deletes wait only for that check and the rows it
+  changes (T-f4jqh). Policy reads take no write lock, so they never wait for
+  the guard.
 - Classification updates (`set_classifications`, sync retag) patch the journaled payload so a restore does not revive stale tags.
 - Wipe and workspace delete remove the journal with the other per-workspace SQLite stores.
 - The journal is local. Sync already carries notes as the `memories` dataset; a peer journals what it receives.
@@ -91,3 +100,23 @@ at the merged commit `48b7ea6b`:
   needed the documented set-aside of the collection folder before
   `--notes` could fill an empty collection.
 - Native Windows and macOS and upkeep against a large live store remain unverified.
+
+On 2026-12-06, natively on Windows x64 against a local Qdrant server started
+from the installed `qdrant.exe`, with synthetic notes of 800 characters, the
+rebuild held the policy write guard for these times (T-f4jqh):
+
+| Notes | Journal before the rebuild | Reading every payload under the guard | Checking which notes exist under it |
+|---:|---|---:|---:|
+| 20,000 | matches the collection | 2.52 s | 0.46 s |
+| 20,000 | empty | 2.35 s | 0.58 s |
+| 100,000 | matches the collection | 12.21 s | 2.52 s |
+| 100,000 | empty | 11.66 s | 2.66 s |
+
+A store waits 10 seconds for the guard, so at 100,000 notes the earlier rebuild
+made overlapping stores fail. Reading only `_mid` and `tagged_at` for 100,000
+notes took 6.15 s at 256 IDs per request and 1.36 s at 4,096. Focused tests
+cover a note deleted, stored, classified or changed in the journal between the
+first read and the guard, a note the journal never held deleted meanwhile, a
+purge exclusion added meanwhile, a row rewritten within one clock tick or after
+the clock moved back, no full read under the guard, rows rewritten only when
+they differ, and policy reads finishing while another thread holds the guard.
