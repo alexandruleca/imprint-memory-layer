@@ -141,8 +141,11 @@ class WorkspacePolicyTests(unittest.TestCase):
             self.assertEqual(config.get_active_workspace(), 'alpha')
             self.assertEqual(server._validate_ws('beta'), ('beta', None))
         # run_module starts a session as well as pinning its environment. Keep
-        # its first-tool notice out of later in-process MCP reader tests.
-        with patch.object(server.mcp, 'run', side_effect=serve), patch.dict(server._session, {}, clear=True):
+        # its first-tool notice out of later in-process MCP reader tests, and
+        # do not flip the shared in-process tool list to core (default).
+        with patch.object(server.mcp, 'run', side_effect=serve), \
+                patch.object(server, 'configure_session_tools'), \
+                patch.dict(server._session, {}, clear=True):
             runpy.run_module('imprint', run_name='__main__')
         # The ended session holds no database open (Windows could not remove the data directory).
         from imprint import agent_activity

@@ -508,13 +508,13 @@ class HookTests(Fixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
         self.assertIn('Imprint memory is available', context)
-        self.assertIn('call use_workspace', context)
-        with patch.dict(os.environ, {'IMPRINT_MCP_TOOLS': 'core'}):
-            core = self.hook('session-start', {'cwd': str(repo), 'source': 'startup'})
-        self.assertEqual(core.returncode, 0, core.stderr)
-        core_context = json.loads(core.stdout)['hookSpecificOutput']['additionalContext']
-        self.assertIn('imprint workspace use', core_context)
-        self.assertNotIn('call use_workspace', core_context)
+        self.assertIn('imprint workspace use', context)
+        self.assertNotIn('call use_workspace', context)
+        with patch.dict(os.environ, {'IMPRINT_MCP_TOOLS': 'full'}):
+            full = self.hook('session-start', {'cwd': str(repo), 'source': 'startup'})
+        self.assertEqual(full.returncode, 0, full.stderr)
+        full_context = json.loads(full.stdout)['hookSpecificOutput']['additionalContext']
+        self.assertIn('call use_workspace', full_context)
         policy.use_workspace('beta', repo)
         result = self.hook('copilot-session-start', {'cwd': str(repo)})
         context = json.loads(result.stdout)['additionalContext']

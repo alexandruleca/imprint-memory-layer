@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -14,8 +15,9 @@ import (
 )
 
 // EnsureMCPServer upserts an `[mcp_servers.<name>]` section with command,
-// args, and env fields. Creates the file (and parent dir) if missing.
-// Returns true if the file changed, false if the section was already identical.
+// args, env and optional env_vars fields. Creates the file (and parent dir)
+// if missing. Returns true if the file changed, false if the section was
+// already identical.
 //
 // Section format emitted:
 //
@@ -23,8 +25,10 @@ import (
 //	command = "<command>"
 //	args = ["...", "..."]
 //	env = { KEY1 = "v1", KEY2 = "v2" }
+//	env_vars = ["NAME1", "NAME2"]
 //
-// Keys in `env` are serialized in sorted order so re-runs are idempotent.
+// Keys in `env` and names in `env_vars` are serialized in sorted order so
+// re-runs are idempotent.
 func EnsureMCPServer(path, name string, spec map[string]any) (bool, error) {
 
 	var existing string
@@ -62,13 +66,28 @@ func EnsureMCPServer(path, name string, spec map[string]any) (bool, error) {
 		}
 		desired["env"] = environment
 	}
+	if previous, ok := old["env_vars"]; ok {
+		names, err := toStringSlice(previous)
+		if err != nil {
+			return false, fmt.Errorf("existing env_vars: %w", err)
+		}
+		if supplied, ok := spec["env_vars"]; ok {
+			additions, err := toStringSlice(supplied)
+			if err != nil {
+				return false, fmt.Errorf("env_vars: %w", err)
+			}
+			names = append(slices.Clone(names), additions...)
+		}
+		slices.Sort(names)
+		desired["env_vars"] = slices.Compact(names)
+	}
 	block, err := renderSection(name, desired)
 	if err != nil {
 		return false, err
 	}
 	extras := make(map[string]any)
 	for key, value := range old {
-		if key != "command" && key != "args" && key != "env" {
+		if key != "command" && key != "args" && key != "env" && key != "env_vars" {
 			extras[key] = value
 		}
 	}
@@ -299,6 +318,22 @@ func renderSection(name string, spec map[string]any) (string, error) {
 			fmt.Fprintf(&b, "%s = %s", k, tomlString(envMap[k]))
 		}
 		b.WriteString("}\n")
+	}
+
+	if envVarsAny, hasEnvVars := spec["env_vars"]; hasEnvVars {
+		names, err := toStringSlice(envVarsAny)
+		if err != nil {
+			return "", fmt.Errorf("env_vars: %w", err)
+		}
+		sort.Strings(names)
+		b.WriteString("env_vars = [")
+		for i, name := range names {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(tomlString(name))
+		}
+		b.WriteString("]\n")
 	}
 
 	return b.String(), nil

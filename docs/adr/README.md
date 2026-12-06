@@ -198,7 +198,8 @@ The records in force, by area. An amended record is listed with the records that
 - [ADR 0301](0301-skills-and-personas-reach-the-homes-of-registered-wsl-profiles.md) **Skills and personas reach the homes of registered WSL profiles.** On a Windows runtime, each WSL profile a client is registered in is a connected client of its own reading the same folders in that home, addressed as `\\wsl.localhost` and read or written as that profile's registered Linux user by the same rules, only while the distribution runs.
 - [ADR 0142](0142-agents-are-reminded-to-search-imprint-never-refused.md) **Agents are reminded to search Imprint, never refused.** The read hook reminds a session that has not searched Imprint, once, to prefer searching first, and always lets Read, Grep and Glob run; Cursor gets the reminder after the read.
 - [ADR 0214](0214-the-rules-block-shrinks-to-a-stub-once-agents-keep-searching-first.md) **The rules block shrinks to a stub once agents keep searching first.** Four always-on lines point to the `imprint` skill for Claude Code, Codex, Cursor, Copilot and OpenCode; upkeep restores a client's full block once if its search-first sessions fall by more than 10 points.
-- [ADR 0393](0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md) **Coding-client MCP sessions can use a core tool profile.** `mcp.tools=core` advertises ten compact schemas; the full list stays the default until desktop apps and every hint fit core.
+- [ADR 0393](0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md) **Coding-client MCP sessions can use a core tool profile.** `mcp.tools` advertises ten compact schemas as the core profile. Amended by [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md) (core is the default; desktop apps pin full; Codex forwards Dispatched env vars).
+- [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md) **Coding-client MCP sessions default to the core tool profile.** `mcp.tools` defaults to core once desktop apps pin full, Codex forwards Dispatched env vars, and core-facing hints name only core tools.
 
 ### The Board
 
@@ -865,7 +866,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0390](0390-the-person-can-repoint-a-ported-task-to-the-project-base.md) | 2026-12-05 | Accepted | The person can re-point a ported Task to the project base |
 | [0391](0391-imprint-pushes-with-hooks-off-and-uploads-lfs-itself.md) | 2026-12-05 | Accepted | Imprint pushes with hooks off and uploads LFS itself |
 | [0392](0392-search-pages-give-every-result-its-own-block-again.md) | 2026-12-05 | Accepted | Search pages give every result its own block again |
-| [0393](0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md) | 2026-12-05 | Accepted | Coding-client MCP sessions can use a core tool profile |
+| [0393](0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md) | 2026-12-05 | Amended by [ADR 0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md) | Coding-client MCP sessions can use a core tool profile |
 | [0394](0394-imprints-git-uses-only-its-own-transports-the-persons-signing-programs-and-gits-own-pack-programs.md) | 2026-12-05 | Amended by [ADR 0397](0397-imprints-git-runs-no-hook-its-settings-define-the-persons-included.md), [ADR 0398](0398-imprints-git-uses-the-persons-network-credential-programs.md) | Imprint's git uses only its own transports, the person's signing programs and git's own pack programs |
 | [0395](0395-deploy-and-land-merge-in-a-repository-of-imprints-own.md) | 2026-12-05 | Accepted | Deploy and Land merge in a repository of Imprint's own |
 | [0396](0396-on-windows-imprints-git-looks-for-hooks-under-an-empty-file.md) | 2026-12-05 | Accepted | On Windows, Imprint's git looks for hooks under an empty file |
@@ -873,6 +874,7 @@ Every record in number order. *Date* is when the decision was made.
 | [0398](0398-imprints-git-uses-the-persons-network-credential-programs.md) | 2026-12-05 | Accepted | Imprint's git uses the person's network credential programs |
 | [0399](0399-stored-notes-are-journaled-outside-qdrant.md) | 2026-12-05 | Accepted | Stored notes are journaled outside Qdrant |
 | [0400](0400-echo-can-speak-with-an-optional-cpu-model.md) | 2026-12-06 | Accepted | Echo can speak with an optional CPU model |
+| [0401](0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md) | 2026-12-06 | Accepted | Coding-client MCP sessions default to the core tool profile |
 
 ## How to write and maintain ADRs
 

@@ -91,8 +91,9 @@ func buildClaudeDesktopSpec(bp backendPaths) map[string]any {
 			"command": bp.VenvPython,
 			"args":    []any{"-m", "imprint"},
 			"env": map[string]any{
-				"PYTHONPATH":       bp.ProjectDir,
-				"IMPRINT_DATA_DIR": bp.DataDir,
+				"PYTHONPATH":        bp.ProjectDir,
+				"IMPRINT_DATA_DIR":  bp.DataDir,
+				"IMPRINT_MCP_TOOLS": "full",
 			},
 		}
 	}
@@ -106,13 +107,15 @@ func buildClaudeDesktopSpec(bp backendPaths) map[string]any {
 	// wsl.exe -d <distro> -- env KEY=VAL <python> -m imprint
 	// `env` sets the WSL-side environment before execing python. Passing
 	// env via `env` keeps us out of the double-quoting swamp a shell wrap
-	// would create.
+	// would create. IMPRINT_MCP_TOOLS=full keeps desktop ingestion and graph
+	// tools when coding clients default to core (ADR 0393 / T-y91xj).
 	args := []any{
 		"-d", distro,
 		"--",
 		"env",
 		"PYTHONPATH=" + bp.ProjectDir,
 		"IMPRINT_DATA_DIR=" + bp.DataDir,
+		"IMPRINT_MCP_TOOLS=full",
 		bp.VenvPython,
 		"-m", "imprint",
 	}

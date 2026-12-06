@@ -4,8 +4,14 @@ description: The full and core MCP tool profiles Imprint exposes to coding agent
 ---
 ## MCP Tools
 
-MCP sessions expose all 24 tools documented on this page by default. Run `imprint config set mcp.tools core` on this device and reconnect the client to expose **ten core tools** with shorter schemas instead: `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills` and `skill_edit`. `IMPRINT_MCP_TOOLS=core` also selects the core profile for a new process. Dispatched sessions keep the full tools their prompts need.
-The profile changes tool visibility; each tool's existing checks still apply. Desktop apps start the same server, so a core profile reaches them too. [ADR 0393](adr/0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md)
+Coding-client MCP sessions expose **ten core tools** by default: `search`, `recall`, `get_memory`, `read_source`, `store`, `tasks`, `task_edit`, `device_context`, `skills` and `skill_edit`, with shorter schemas.
+Run `imprint config set mcp.tools full` on this device and reconnect the client to expose all 24 tools documented on this page.
+`IMPRINT_MCP_TOOLS=full` also selects the full profile for a new process.
+Dispatched sessions keep the full tools their prompts need.
+Claude Desktop and OpenClaw registrations pin `IMPRINT_MCP_TOOLS=full` so those apps keep ingestion and graph tools; ChatGPT Desktop shares Codex's entry and uses the core-compatible profile snippet.
+Codex's MCP entry lists `IMPRINT_DISPATCH_RUN`, `IMPRINT_WORKSPACE` and `IMPRINT_DISPATCH_DEADLINE` in `env_vars` so Dispatched Codex runs still receive those pins through Codex's short stdio allowlist.
+The profile changes tool visibility; each tool's existing checks still apply.
+[ADR 0393](adr/0393-coding-client-mcp-sessions-can-use-a-core-tool-profile.md), amended by [ADR 0401](adr/0401-coding-client-mcp-sessions-default-to-the-core-tool-profile.md).
 
 Compact search is the default: it returns focused evidence without automatically attaching broad session context. Request `detail="full"` to include workspace context on the first such search in a session.
 

@@ -106,7 +106,7 @@ _CORE_ARGUMENT_HINTS = {
     'search': {'detail': 'compact excerpts or full session context'},
     'get_memory': {'memory_id': 'Public ID from a search result', 'start': 'Character offset'},
     'read_source': {'version': 'Reuse the returned version for continuation', 'start': 'Character offset'},
-    'recall': {'plan': 'Reads with tool and args fields. Omit for a default search.'},
+    'recall': {'plan': 'Optional concurrent evidence reads (tool + args); omit for a default search'},
     'store': {'content': 'The note, specific, with its reasoning',
               'type': 'decision, pattern, finding, bug, architecture, milestone or preference'},
     'tasks': {'action': 'board, list, get, history, next, handoff, inbox or progress'},
@@ -578,7 +578,7 @@ def search(
         query, project=project, type=type, lang=lang, layer=layer, kind=kind, domain=domain,
         limit=limit, offset=offset, workspace=ws, mode=mode, source=source, detail=detail,
         max_chars=max_chars, read_rows=search_rows, relevance=(RELEVANCE_THRESHOLD, RELEVANCE_LEXICAL_MIN),
-        full_context=_search_context,
+        full_context=_search_context, graph_followups=not _core_tool_profile,
     )
 
 
